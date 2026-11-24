@@ -97,7 +97,7 @@ public class AppMenuBarTests {
             return (VisibleLayout(menu), refresh.Gesture, refresh.IsEnabled);
         });
 
-        await Assert.That(layout).IsEqualTo("Minimize|Zoom|Toggle Full Screen|Refresh|Search Sessions…|Command Palette…|Back|Forward|-|kcap|Launch approvals…|-|Bring All to Front");
+        await Assert.That(layout).IsEqualTo("Minimize|Zoom|Toggle Full Screen|Refresh|Search Sessions…|Command Palette…|Toggle Focus Mode|Back|Forward|-|kcap|Launch approvals…|-|Bring All to Front");
         await Assert.That(gesture).IsEqualTo(RefreshShortcut.Primary);
         await Assert.That(enabled).IsFalse();
     }
@@ -443,7 +443,7 @@ public class AppMenuBarTests {
             return (VisibleLayout(menu), Item(menu, "Search Sessions…").Gesture, Item(menu, "Toggle Full Screen").Gesture);
         });
 
-        await Assert.That(layout).IsEqualTo("Refresh|Search Sessions…|Command Palette…|Back|Forward|-|Toggle Full Screen|-|Launch approvals…");
+        await Assert.That(layout).IsEqualTo("Refresh|Search Sessions…|Command Palette…|Toggle Focus Mode|Back|Forward|-|Toggle Full Screen|-|Launch approvals…");
         await Assert.That(search).IsEqualTo(new KeyGesture(Key.K, KeyModifiers.Control));
         await Assert.That(fullScreen).IsEqualTo(OperatingSystem.IsWindows() ? new KeyGesture(Key.F11) : null);
     }

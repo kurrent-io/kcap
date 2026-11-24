@@ -51,6 +51,10 @@ Appearance also offers **Classic** and **Modern** under **Look and feel**, both 
 
 Appearance offers Comfortable and Compact density. Compact reduces padding and row gaps while preserving minimum targets. Transcript prose uses 24 DIP line height in Comfortable and 22 DIP in Compact. Density and font changes remeasure visible rows and preserve the user's reading anchor. Inter is the default reading face. Monospace uses embedded Spline Sans Mono with platform fallbacks and leaves code and terminal metrics intact. Higher contrast strengthens text and edges and honors system contrast when the OS reports it. These preferences apply across profiles.
 
+## Focus mode
+
+Window → Toggle Focus Mode temporarily hides the rail and inspector without changing saved pane preferences, and widens the chat's reading column from 100 to 140 average characters. Entering moves keyboard focus to the composer, or to the transcript when the session takes no input. The Exit Focus action takes the rail toggle's place, remains in pane traversal and keeps the attention badge. Exiting restores the panes that fit the current width; focus left in the chat stays there, and focus on Exit Focus returns to where it was before entering.
+
 ## Transcript message metadata
 
 Right-aligned inset prompts and left-aligned assistant prose distinguish roles by shape and placement. Ordinary author labels are hidden. When the transcript identifies a different participant, their name stays visible beside their prompt.
