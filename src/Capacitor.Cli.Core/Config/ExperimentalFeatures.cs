@@ -56,7 +56,15 @@ public static class ExperimentalFeatures {
         DesktopAppOnly: true,
         OnByDefault: false);
 
-    public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, InAppPages, LauncherNextWork, ChatMarks, SimplifiedSidebar, ChatTurnNavigator, UnifiedPullRequestReader];
+    public static ExperimentalFeature DesktopCommandPalette { get; } = new(
+        "desktop-command-palette",
+        "Command palette",
+        "Find desktop navigation and actions from one searchable list, opened from the Window menu or with Cmd/Ctrl+Shift+P.",
+        AppliesLive: true,
+        DesktopAppOnly: true,
+        OnByDefault: false);
+
+    public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, InAppPages, LauncherNextWork, ChatMarks, SimplifiedSidebar, ChatTurnNavigator, UnifiedPullRequestReader, DesktopCommandPalette];
 
     /// <summary>Ids are matched exactly, case included.</summary>
     public static ExperimentalFeature? Find(string id) =>
