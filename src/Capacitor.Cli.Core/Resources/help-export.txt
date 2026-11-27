@@ -1,0 +1,13 @@
+Export a recorded session as an ATIF-v1.7 trajectory.
+
+Usage: kcap export <session-id> --format atif --output <new-file.json> [--redact-values <file>]
+
+Reads canonical events through the server's existing access checks, follows event pages,
+and embeds recorded subagent streams. The destination must not already exist.
+Secret redaction runs again on export. --redact-values supplies a UTF-8 file containing
+one exact customer-sensitive value per line; empty lines are ignored. This is literal,
+case-sensitive replacement, not automatic personal-data detection.
+
+Unknown harness versions and repository starting snapshots are not inferred. Non-chat
+event counts are recorded in extra.kcap. Missing tool calls or unreadable child streams
+fail the export. The export contains recorded text, not downloadable image attachments.

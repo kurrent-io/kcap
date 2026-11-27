@@ -29,6 +29,7 @@ public static class CapacitorHttpServices {
         services.AddSingleton<ICredentialSource, ResolvingCredentialSource>();
         services.AddSingleton<ICapacitorHttpClient, CapacitorHttpClient>();
         services.AddSingleton<ISessionsApi, SessionsApi>();
+        services.AddSingleton<ITrajectoryApi, TrajectoryApi>();
         services.AddSingleton<IProjectsApi, ProjectsApi>();
         services.AddSingleton<IRepositoriesApi, RepositoriesApi>();
         services.AddSingleton<IFeedbackApi, FeedbackApi>();

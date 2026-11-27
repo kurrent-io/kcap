@@ -1,0 +1,143 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.Json.Nodes;
+
+namespace Capacitor.Cli.Export;
+
+internal static class AtifExporter {
+    public static JsonObject Convert(string sessionId, JsonObject metadata, JsonArray events, string? agentId = null) {
+        var steps = new JsonArray();
+        var calls = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        var kcap = new JsonObject { ["session_id"] = sessionId };
+        var repo = new JsonObject();
+        Copy(metadata, repo, "repo_owner", "owner");
+        Copy(metadata, repo, "repo_name", "name");
+        Copy(metadata, repo, "repo_branch", "branch");
+        kcap["repo"] = repo;
+        var pr = new JsonObject();
+        Copy(metadata, pr, "pr_number", "number");
+        Copy(metadata, pr, "pr_url", "url");
+        if (pr.Count > 0) kcap["pr"] = pr;
+        var omitted = new SortedDictionary<string, int>(StringComparer.Ordinal);
+        string? harnessVersion = null;
+        foreach (var node in events) {
+            var evt = node as JsonObject ?? throw new JsonException("Invalid event.");
+            var type = Text(evt, "event_type") ?? throw new JsonException("Missing event type.");
+            var body = (evt["payload"] ?? evt["data"]) as JsonObject ?? throw new JsonException($"Missing payload for {type}.");
+            if (type == "SessionStarted" && body["extensions"]?["codex"] is JsonObject codex) {
+                harnessVersion ??= Text(codex, "cli_version");
+                if (codex["git"] is JsonObject git && repo["start_sha"] is null) {
+                    Copy(git, repo, "commit_hash", "start_sha");
+                    Copy(git, repo, "repository_url", "url");
+                    Copy(git, repo, "branch", "start_branch");
+                    repo["start_source"] = "codex.session_meta";
+                }
+            }
+            if (type == "RepositoryDetected") {
+                if (repo["url"] is null && Text(body, "owner") == Text(repo, "owner") && Text(body, "repo_name") == Text(repo, "name"))
+                    Copy(body, repo, "remote_url", "url");
+            }
+            if (type == "CodexUsageBackfilled") {
+                var backfills = kcap["unattributed_usage_backfills"] as JsonArray;
+                if (backfills is null) kcap["unattributed_usage_backfills"] = backfills = new JsonArray();
+                backfills.Add(body.DeepClone());
+            }
+            if (type == "ToolResultReceived") {
+                var id = Text(body, "call_id") ?? throw new JsonException("Tool result has no call id.");
+                if (!calls.TryGetValue(id, out var callStep)) throw new JsonException($"Tool result has no preceding call: {id}.");
+                var observation = callStep["observation"] as JsonObject;
+                if (observation is null) callStep["observation"] = observation = new JsonObject { ["results"] = new JsonArray() };
+                ((JsonArray)observation["results"]!).Add((JsonNode)new JsonObject {
+                    ["source_call_id"] = id,
+                    ["content"] = Text(body, "result") ?? "",
+                    ["extra"] = new JsonObject { ["kcap"] = body.DeepClone() }
+                });
+                continue;
+            }
+            string? source = type switch {
+                "UserMessageReceived" => "user",
+                "AssistantTextGenerated" or "AssistantThinkingGenerated" or "AssistantToolCallsGenerated" => "agent",
+                "ContextCompacted" => "system",
+                _ => null
+            };
+            if (source is null) {
+                omitted[type] = omitted.GetValueOrDefault(type) + 1;
+                continue;
+            }
+            var step = new JsonObject {
+                ["step_id"] = steps.Count + 1,
+                ["source"] = source,
+                ["message"] = type is "AssistantThinkingGenerated" or "AssistantToolCallsGenerated" ? "" : Text(body, "content") ?? Text(body, "summary") ?? "",
+                ["extra"] = new JsonObject { ["kcap"] = new JsonObject {
+                    ["event_type"] = type, ["event_number"] = evt["event_number"]?.DeepClone(),
+                    ["extensions"] = body["extensions"]?.DeepClone()
+                } }
+            };
+            var timestamp = Text(evt, "timestamp") ?? Text(body, "timestamp");
+            if (timestamp is not null) {
+                if (!DateTimeOffset.TryParse(timestamp, CultureInfo.InvariantCulture, DateTimeStyles.None, out var parsed))
+                    throw new JsonException("Invalid event timestamp.");
+                step["timestamp"] = parsed.ToUniversalTime().ToString("O", CultureInfo.InvariantCulture);
+            }
+            if (type == "AssistantThinkingGenerated") {
+                if (body["encrypted"]?.GetValue<bool>() == true) {
+                    step["extra"]!["kcap"]!["encrypted_reasoning_omitted"] = true;
+                } else step["reasoning_content"] = Text(body, "content") ?? "";
+            }
+            if (type == "ContextCompacted") step["extra"]!["context_management"] = body.DeepClone();
+            if (type == "AssistantToolCallsGenerated") {
+                if (body["tool_calls"] is not JsonArray toolCalls) throw new JsonException("Missing tool calls.");
+                var mapped = new JsonArray();
+                foreach (var callNode in toolCalls) {
+                    var call = callNode as JsonObject ?? throw new JsonException("Invalid tool call.");
+                    var id = Text(call, "call_id") ?? throw new JsonException("Missing tool call id.");
+                    if (!calls.TryAdd(id, step)) throw new JsonException($"Duplicate tool call id: {id}.");
+                    mapped.Add((JsonNode)new JsonObject {
+                        ["tool_call_id"] = id,
+                        ["function_name"] = Text(call, "tool_name") ?? throw new JsonException("Missing tool name."),
+                        ["arguments"] = call["arguments"]?.DeepClone() ?? new JsonObject(),
+                        ["extra"] = new JsonObject { ["kcap"] = call.DeepClone() }
+                    });
+                    if (mapped[^1]!["arguments"] is not JsonObject) throw new JsonException("Tool arguments must be an object.");
+                }
+                step["tool_calls"] = mapped;
+            }
+            if (source == "agent" && evt["usage"] is JsonObject usage && evt["usage_is_echo"]?.GetValue<bool>() != true) {
+                var metrics = new JsonObject();
+                // Canonical total includes cached input across vendors; input alone does not.
+                var total = Count(usage, "total_tokens");
+                var output = Count(usage, "output_tokens");
+                if (total is not null && output is not null && total >= output) metrics["prompt_tokens"] = total - output;
+                if (output is not null) metrics["completion_tokens"] = output;
+                if (Count(usage, "cached_input_tokens") is { } cached) metrics["cached_tokens"] = cached;
+                metrics["extra"] = new JsonObject { ["kcap_usage"] = usage.DeepClone(), ["cache_creation_input_tokens"] = evt["cache_creation_tokens"]?.DeepClone() };
+                step["metrics"] = metrics;
+                Copy(usage, step, "model", "model_name");
+            }
+            steps.Add((JsonNode)step);
+        }
+        if (steps.Count == 0) throw new JsonException("Session has no exportable conversation events.");
+        var omittedNode = new JsonObject();
+        foreach (var (type, count) in omitted) omittedNode[type] = count;
+        kcap["omitted_event_types"] = omittedNode;
+        kcap["repository_snapshot_available"] = repo["start_sha"] is not null;
+        var agent = new JsonObject { ["name"] = Text(metadata, "vendor") ?? "unknown", ["version"] = harnessVersion ?? "unknown" };
+        Copy(metadata, agent, "model", "model_name");
+        return new JsonObject {
+            ["schema_version"] = "ATIF-v1.7", ["session_id"] = sessionId,
+            ["trajectory_id"] = agentId is null ? sessionId : $"{sessionId}:{agentId}",
+            ["agent"] = agent, ["steps"] = steps,
+            ["final_metrics"] = new JsonObject { ["total_steps"] = steps.Count },
+            ["notes"] = "Canonical event boundaries are preserved; they are not guaranteed to be LLM inference boundaries. Unrecorded harness versions and repository snapshots are unknown. Non-conversation event counts are in extra.kcap. Deferred usage lacking event-id correlation is preserved in extra.kcap.unattributed_usage_backfills, outside step metrics.",
+            ["extra"] = new JsonObject { ["kcap"] = kcap }
+        };
+    }
+
+    internal static string? Text(JsonObject obj, string key) => obj[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
+    static long? Count(JsonObject obj, string key) => obj[key] is JsonValue value
+        ? value.TryGetValue<long>(out var count) ? count : value.TryGetValue<string>(out var text) && long.TryParse(text, out count) ? count : null
+        : null;
+    static void Copy(JsonObject source, JsonObject target, string from, string to) {
+        if (source[from] is { } value) target[to] = value.DeepClone();
+    }
+}

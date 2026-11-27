@@ -105,6 +105,7 @@ Once setup finishes, **start a new session** in any configured coding agent (hoo
 | `kcap daemon` | Manage the background daemon and OS auto-start service |
 | `kcap local` | Manage a local server (`status`, `start`, `stop`, `upgrade`, `logs`) |
 | `kcap import` | Backfill historical sessions from detected agents |
+| `kcap export <session>` | Export a recorded session as an ATIF trajectory for Harbor tooling |
 | `kcap update` | Upgrade the CLI (and local server) and refresh agent integrations |
 | `kcap uninstall` | Remove kcap hooks, services, and local configuration |
 
