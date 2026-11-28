@@ -39,6 +39,12 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     // Short, so a registration behind it still answers the mod inside its own wait for an attach.
     static readonly TimeSpan ProbeWait = TimeSpan.FromSeconds(1);
 
+    // What an attach may spend before it answers, counted from the request: the mod waits a little longer.
+    static readonly TimeSpan AttachReplyBudget = ProbeWait + RegistrationBudget;
+
+    // Short, since a running report holds its agent's gate; sending one again costs nothing.
+    static readonly TimeSpan ReportBudget = TimeSpan.FromSeconds(2);
+
     /// <summary>All one poll spends on the server, whatever it asks: short of the mod's own wait for an answer, so a
     /// handover the server gives always reaches a mod still waiting for it.</summary>
     internal static readonly TimeSpan NextBudget = TimeSpan.FromSeconds(8);
@@ -67,6 +73,8 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     const string AttachmentsUnsupported = "attachments_unsupported";
     const string AttachmentEndedReason  = "attachment_ended";
 
+    const string RunningStatus = "Running";
+
     readonly ServerConnection      _server;
     readonly ModAttachmentStore    _store;
     readonly ModReportQueue        _reports;
@@ -85,6 +93,9 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     readonly Dictionary<string, ModAttachedAgentRuntime> _live = new(StringComparer.Ordinal);
     readonly HashSet<string> _unregistered      = new(StringComparer.Ordinal);
     readonly HashSet<string> _unregisterPending = new(StringComparer.Ordinal);
+
+    // Registered, and not yet reported running: the server shows them starting until it is told.
+    readonly HashSet<string> _unreported = new(StringComparer.Ordinal);
     readonly Dictionary<Guid, ModHandover> _handedOver = [];
 
     // Handed over, with the reply carrying them to the mod not yet written: an idle poll may come before it arrives.
@@ -167,6 +178,8 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// <summary>Registers the mod's session with the server and answers with the agent id it attached as, or why not.
     /// The same process attaching again gets the same id and keeps what is held for it.</summary>
     public async Task<SteeringAttachReply> AttachAsync(string sessionId, string processKey, string? replacesAgentId, CancellationToken ct) {
+        var requested = _time.GetTimestamp();
+
         if (!SteeringOn) return SteeringAttachReply.Refusal(SteeringOffAnswer, retry: false);
 
         var session = SessionIds.Canonical(sessionId)!;
@@ -210,11 +223,16 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
             return SteeringAttachReply.Refusal(reason, retry);
         }
 
-        if (Admit(new ModAttachmentRecord(agentId, sessionId, processKey, replacesAgentId, _time.GetUtcNow())) is { } refused) {
+        var record = new ModAttachmentRecord(agentId, sessionId, processKey, replacesAgentId, _time.GetUtcNow());
+
+        if (Admit(record) is { } refused) {
             await UnregisterAsync(agentId);
 
             return SteeringAttachReply.Refusal(refused, retry: false);
         }
+
+        var left = AttachReplyBudget - _time.GetElapsedTime(requested);
+        await ReportRunningAsync(record, left < ReportBudget ? left : ReportBudget);
 
         LogAttached(agentId, replacesAgentId);
 
@@ -826,6 +844,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
         if (answer.Registered) {
             lock (_gate) _unregistered.Remove(agentId);
+            await ReportRunningAsync(record, ReportBudget);
 
             return;
         }
@@ -842,6 +861,51 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         Save();
         _status?.Pulse();
     }
+
+    /// <summary>The server publishes every registration as starting until the daemon says otherwise, and the app sends
+    /// nothing to a starting agent. Run under the agent's serial gate, so it never follows the agent's unregistration, and
+    /// only for the attachment still held. One with no time left, or that does not go, is the sweep's to send on its own:
+    /// registering again would put the agent back to starting.</summary>
+    async Task ReportRunningAsync(ModAttachmentRecord record, TimeSpan budget) {
+        lock (_gate) {
+            if (!_live.TryGetValue(record.AgentId, out var runtime) || runtime.Attachment != record) {
+                _unreported.Remove(record.AgentId);
+
+                return;
+            }
+
+            _unreported.Add(record.AgentId);
+        }
+
+        if (budget <= TimeSpan.Zero) return;
+
+        try {
+            await _server.AgentStatusChangedAsync(record.AgentId, RunningStatus, record.SessionId).WaitAsync(budget, _time, CancellationToken.None);
+        } catch (Exception ex) {
+            LogRunningReportFailed(record.AgentId, ex.Message);
+
+            return;
+        }
+
+        lock (_gate) _unreported.Remove(record.AgentId);
+    }
+
+    /// <summary>The running reports that did not go, each under its own agent's gate. One whose registration has not gone
+    /// either waits for it, which reports it.</summary>
+    Task ReportPendingAsync(string[] due) =>
+        Task.WhenAll(due.Select(async agentId => {
+            using var serial = await _serial.EnterAsync(agentId, CancellationToken.None);
+
+            ModAttachmentRecord record;
+
+            lock (_gate) {
+                if (!_unreported.Contains(agentId) || _unregistered.Contains(agentId) || !_live.TryGetValue(agentId, out var runtime)) return;
+
+                record = runtime.Attachment;
+            }
+
+            await ReportRunningAsync(record, ReportBudget);
+        }));
 
     /// <summary>The reports go at once, whatever stage a sweep already running has reached, and the server is asked
     /// whether it takes attached agents before a mod asks to attach.</summary>
@@ -877,11 +941,18 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
             if (!_server.IsReady) return;
 
-            string[] pending;
-            lock (_gate) pending = [.. _unregistered];
+            string[] pending, unreported;
+
+            // Taken together, so a report that fails in this sweep's own registration waits for the next sweep.
+            lock (_gate) {
+                pending = [.. _unregistered];
+                _unreported.RemoveWhere(agentId => !_live.ContainsKey(agentId));
+                unreported = [.. _unreported.Where(agentId => !_unregistered.Contains(agentId))];
+            }
 
             if (pending.Length > 0) await RegisterAllAsync(pending);
 
+            await ReportPendingAsync(unreported);
             await SendPendingUnregistrationsAsync();
             await _reports.FlushAsync(sweep: true);
         } catch (Exception ex) {
@@ -942,6 +1013,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         lock (_gate) {
             _live.Clear();
             _unregistered.Clear();
+            _unreported.Clear();
             _handedOver.Clear();
             _replying.Clear();
             _replaced.Clear();
@@ -991,6 +1063,9 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Attached agent {AgentId} could not be registered: {Why}")]
     partial void LogRegistrationFailed(string agentId, string why);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Attached agent {AgentId} could not be reported running: {Why}; a later sweep reports it again")]
+    partial void LogRunningReportFailed(string agentId, string why);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Attached agent {AgentId} detached")]
     partial void LogDetached(string agentId);

@@ -337,6 +337,101 @@ public class ModAttachmentsTests {
         await Assert.That(json).DoesNotContain("replaces_agent_id");
     }
 
+    /// <summary>The server publishes every registration as starting, and the app offers a starting agent no send: an
+    /// attach and a reconnect's registration each report the agent running, and a refused one reports nothing.</summary>
+    [Test]
+    public async Task A_registered_attachment_is_reported_running() {
+        var server = new CaptureServerConnection();
+        await using var attachments = Attachments(server);
+
+        var agentId = await AttachAsync(attachments);
+
+        await Assert.That(server.StatusChangedWithSession).IsEquivalentTo([(agentId, "Running", (string?)Session)]);
+
+        await attachments.ReRegisterAsync();
+
+        await Assert.That(server.StatusChangedCalls).IsEquivalentTo([(agentId, "Running"), (agentId, "Running")]);
+
+        server.AttachedRegistrationAnswer = _ => new AgentRegisteredResponse(false, "session_attached");
+        await attachments.AttachAsync(Later, OtherKey, null, CancellationToken.None);
+        await attachments.ReRegisterAsync();
+
+        await Assert.That(server.StatusChangedCalls.Count).IsEqualTo(2);
+    }
+
+    /// <summary>A running report that never reached the server would leave the agent starting there, so a later sweep
+    /// sends it again on its own: registering again would put the agent back to starting. The mod is attached either
+    /// way.</summary>
+    [Test]
+    public async Task A_running_report_that_could_not_be_sent_is_sent_alone_on_a_later_sweep() {
+        var server = new CaptureServerConnection { StatusChangedThrow = new IOException("connection reset") };
+        await using var attachments = Attachments(server);
+
+        var agentId = await AttachAsync(attachments);
+
+        server.StatusChangedThrow = null;
+        await Within(attachments.SweepAsync());
+        await Within(attachments.SweepAsync());
+
+        await Assert.That(server.AttachedRegistrations.Count).IsEqualTo(1);
+        await Assert.That(server.StatusChangedCalls).IsEquivalentTo([(agentId, "Running")]);
+    }
+
+    /// <summary>A sweep that registers an attachment and then fails to report it running leaves the report to the next
+    /// sweep, rather than waiting on the server for it twice while every other session's reports wait behind it.</summary>
+    [Test]
+    public async Task A_sweep_tries_each_running_report_once() {
+        await using (var before = Attachments(new CaptureServerConnection())) await AttachAsync(before);
+
+        var server = new CaptureServerConnection { StatusChangedThrow = new IOException("connection reset") };
+        await using var attachments = Attachments(server);
+
+        await Within(attachments.SweepAsync());
+
+        await Assert.That(server.StatusChangedAttempts).IsEqualTo(1);
+
+        await Within(attachments.SweepAsync());
+
+        await Assert.That(server.StatusChangedAttempts).IsEqualTo(2);
+        await Assert.That(server.AttachedRegistrations.Count).IsEqualTo(1);
+    }
+
+    /// <summary>The mod stops waiting for an attach answer soon after the registration's budget, counted from its request,
+    /// time behind the agent's gate included. An attach with none of it left answers at once and leaves its running report
+    /// to the sweep.</summary>
+    [Test]
+    public async Task An_attach_with_no_time_left_leaves_its_running_report_to_the_sweep() {
+        var server = new CaptureServerConnection();
+        await using var attachments = Attachments(server);
+        var agentId = await AttachAsync(attachments);
+
+        var holding = Gate();
+        server.AttachedRegistrationGate = holding;
+        var reregister = attachments.ReRegisterAsync();
+        await Within(server.AttachedRegistrationEntered.Task);
+
+        var answering = Gate();
+        server.AttachedRegistrationGate    = answering;
+        server.AttachedRegistrationEntered = Gate();
+        var reattach = attachments.AttachAsync(Session, Key, null, CancellationToken.None);
+
+        _time.Advance(TimeSpan.FromSeconds(10));
+        holding.SetResult();
+        await Within(reregister);
+        await Within(server.AttachedRegistrationEntered.Task);
+
+        _time.Advance(TimeSpan.FromSeconds(6));
+        answering.SetResult();
+
+        await Assert.That((await Within(reattach)).AgentId).IsEqualTo(agentId);
+        await Assert.That(server.StatusChangedCalls.Count).IsEqualTo(2);
+
+        await Within(attachments.SweepAsync());
+
+        await Assert.That(server.StatusChangedCalls.Count).IsEqualTo(3);
+        await Assert.That(server.AttachedRegistrations.Count).IsEqualTo(3);
+    }
+
     /// <summary>Through the seam the platform check takes, so it runs everywhere: where steering is not offered the
     /// capability is not advertised and nothing attaches.</summary>
     [Test]
@@ -973,7 +1068,8 @@ public class ModAttachmentsTests {
     }
 
     /// <summary>A reconnect is registering the attachment again when a stop lands: the unregistration waits for that
-    /// registration, so the server's last word is the unregistration and the stopped attachment stays gone.</summary>
+    /// registration, so the server's last word is the unregistration and the stopped attachment stays gone. Nor is it
+    /// reported running, which would offer a send to an agent the daemon no longer holds.</summary>
     [Test]
     public async Task A_stop_landing_during_a_reconnect_registration_is_not_undone() {
         var server = new CaptureServerConnection();
@@ -994,6 +1090,7 @@ public class ModAttachmentsTests {
 
         await Assert.That(attachments.Holds(agentId)).IsFalse();
         await Assert.That(string.Join(",", server.AttachedCallOrder)).IsEqualTo($"register:{agentId},register:{agentId},unregister:{agentId}");
+        await Assert.That(server.StatusChangedCalls).IsEquivalentTo([(agentId, "Running")]);
     }
 
     /// <summary>A server stop runs on the lane every launch and stop shares, so it ends the attachment and returns while

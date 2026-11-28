@@ -412,7 +412,14 @@ sealed class CaptureServerConnection : ServerConnection {
     /// <summary>Thrown by every AgentStatusChangedAsync call while set.</summary>
     public Exception? StatusChangedThrow { get; set; }
 
+    /// <summary>Every AgentStatusChangedAsync call, a thrown one included.</summary>
+    public int StatusChangedAttempts => Volatile.Read(ref _statusChangedAttempts);
+
+    int _statusChangedAttempts;
+
     public override Task AgentStatusChangedAsync(string agentId, string status, string? sessionId) {
+        Interlocked.Increment(ref _statusChangedAttempts);
+
         if (StatusChangedThrow is { } ex) return Task.FromException(ex);
 
         // Capture BEFORE recording: was a launch-window verdict already published when this
@@ -725,7 +732,7 @@ sealed class CaptureServerConnection : ServerConnection {
     /// <see cref="AttachedRegistrationEntered"/> completes once one is held.</summary>
     public TaskCompletionSource? AttachedRegistrationGate { get; set; }
 
-    public TaskCompletionSource AttachedRegistrationEntered { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    public TaskCompletionSource AttachedRegistrationEntered { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     internal override async Task<AgentRegisteredResponse?> InvokeAgentRegisteredAckedRawAsync(AgentRegistered registration) {
         lock (AttachedRegistrations) AttachedRegistrations.Add(registration);
