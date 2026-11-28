@@ -736,6 +736,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     readonly SingleFlightRefresh _capabilityRefresh = new();
     int                          _republishRequested;
     int                          _catalogProbeRequested;
+    // Vendors whose catalog alone a pass must re-probe; sticky for the same reason as the flags.
+    readonly ConcurrentDictionary<string, byte> _catalogRetries = new(StringComparer.Ordinal);
     int                          _rediscoveryRequested;
     bool                         _discoveryPublicationPending;
     bool                         _unattendedClassificationPending;
@@ -1751,6 +1753,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             RefreshAdvertisedCapabilities("agent discovery", probeCatalogs: false, rediscoverVendors: true);
     }
 
+    /// <summary>Re-probes <paramref name="vendor"/>'s catalog alone. Every other vendor is left out, since probing
+    /// one whose own probe is still stuck would turn it away and have it ask for a retry in turn.</summary>
+    internal void RefreshVendorCatalog(string vendor, string reason) {
+        _catalogRetries[vendor] = 0;
+        RefreshAdvertisedCapabilities(reason, probeCatalogs: false);
+    }
+
     /// <summary>Refreshes installed vendors, reviewer capabilities and catalogs through one coalescing lane.</summary>
     /// <param name="republishUnchanged">Re-send even when the local advertisement already
     /// reads the same, for a caller that knows the server's copy differs.</param>
@@ -1808,10 +1817,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 var previousCatalog   = _config.VendorModels;
                 var previousByAccount = _config.VendorModelsByAccount;
                 var supported         = _config.SupportedVendors ?? [];
-                var catalogVendors    = !probeCatalog ? [] : _runtimeFactories.Values
+                var retried           = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var vendor in _catalogRetries.Keys)
+                    if (_catalogRetries.TryRemove(vendor, out _)) retried.Add(vendor);
+                var catalogVendors    = _runtimeFactories.Values
                     .Where(f => supported.Contains(f.Vendor, StringComparer.Ordinal))
-                    .Where(f => f.CatalogFingerprintPaths.Count > 0 || (previousCatalog?.ContainsKey(f.Vendor) ?? false)
-                             || _config.LateCatalogKeys.ContainsKey(f.Vendor))
+                    .Where(f => probeCatalog
+                        ? f.CatalogFingerprintPaths.Count > 0 || (previousCatalog?.ContainsKey(f.Vendor) ?? false)
+                       || _config.LateCatalogKeys.ContainsKey(f.Vendor)
+                        : retried.Contains(f.Vendor))
                     .Select(f => f.Vendor)
                     .ToArray();
                 var accountFactory = probeCatalog ? VendorModelCatalogs.AccountFactory(_runtimeFactories.Values, supported) : null;

@@ -59,7 +59,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         ReportedModelCatalog? reportedModels = null,
         // The vendor's own model-list command; a vendor with one is listed by it alone.
         ICliModelList? modelList = null,
-        // Asks the daemon to re-probe its catalogs; null never asks.
+        // Asks the daemon to re-probe the named vendor's catalog alone; null never asks.
         Action<string>? requestCatalogRefresh = null,
         // The server's policy judge for a call the launch's policy leaves undecided; null never consults.
         PolicyJudgeGateway? policyJudge = null
@@ -163,7 +163,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             Vendor, () => ResolveCli(descriptor, config), modelList,
             CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
             config.Binaries, _timeProvider, _logger, ct,
-            retry: () => requestCatalogRefresh?.Invoke($"a skipped {Vendor} model list probe"));
+            retry: () => requestCatalogRefresh?.Invoke(Vendor));
     }
 
     public IReadOnlyList<string> CatalogFingerprintPaths =>

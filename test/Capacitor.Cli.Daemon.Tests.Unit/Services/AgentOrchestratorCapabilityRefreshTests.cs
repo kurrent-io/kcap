@@ -273,6 +273,34 @@ public class AgentOrchestratorCapabilityRefreshTests {
         await Assert.That(server.RegisterDaemonCalls).IsEqualTo(2);
     }
 
+    /// <summary>A retry for one vendor must not probe another: one still stuck would be turned away and ask
+    /// for a retry of its own, and two slow vendors would keep each other probing.</summary>
+    [Test]
+    public async Task A_vendor_catalog_refresh_probes_that_vendor_alone() {
+        var cursor = new StubCatalogFactory("cursor", [new("composer-2.5", "Composer 2.5")], ["/cursor/cli-config.json"]);
+        var other  = new StubCatalogFactory("opencode", [new("opencode/big-pickle", "Big Pickle")], ["/opencode/auth.json"]);
+        DaemonConfig? captured = null;
+        var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            extraRuntimeFactories: [cursor, other],
+            configure: config => {
+                config.UnattendedVendors            = [];
+                config.UnattendedVendorCapabilities = [];
+                config.VendorModels                 = new(StringComparer.Ordinal);
+                config.SupportedVendors             = ["cursor", "opencode"];
+                captured = config;
+            });
+        await using var _ = orch;
+
+        orch.RefreshVendorCatalog("cursor", "test");
+        await orch.CapabilityRefreshForTest;
+
+        await Assert.That(cursor.ProbeCalls).IsEqualTo(1);
+        await Assert.That(other.ProbeCalls).IsEqualTo(0);
+        await Assert.That(captured!.VendorModels!["cursor"].Single().Value).IsEqualTo("composer-2.5");
+        await Assert.That(captured.VendorModels.ContainsKey("opencode")).IsFalse();
+    }
+
     [Test]
     public async Task A_changed_catalog_is_republished_by_reference_swap_and_pulses_status() {
         var (orch, server, config) = BuildWithCatalog(new StubCatalogFactory("pi", [new("p/a", "A · p")]), Catalog());

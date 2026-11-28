@@ -37,6 +37,13 @@ public class AntigravityModelListTests {
     }
 
     [Test]
+    [Arguments("\tAuto\n")]
+    [Arguments("   Auto\n")]
+    public async Task A_row_with_no_id_is_not_a_model(string stdout) {
+        await Assert.That(List.Parse(stdout)).IsNull();
+    }
+
+    [Test]
     public async Task Progress_and_error_text_is_not_a_model() {
         var models = List.Parse("Fetching available models...\r\ngemini-4-neon-high\tGemini 4 Neon (High)\r\n");
 

@@ -23,7 +23,8 @@ internal sealed partial class AntigravityModelList(AntigravityPaths paths) : ICl
     public IReadOnlyList<VendorModelOption>? Parse(string stdout) {
         var models = new List<VendorModelOption>();
         foreach (var raw in stdout.Split('\n')) {
-            var line  = raw.Trim();
+            // Only the end is trimmed: a row that starts with a separator has an empty id column.
+            var line  = raw.TrimEnd();
             var split = Separator().Match(line);
             var id    = (split.Success ? line[..split.Index] : line).Trim();
             var label = split.Success ? line[(split.Index + split.Length)..].Trim() : "";

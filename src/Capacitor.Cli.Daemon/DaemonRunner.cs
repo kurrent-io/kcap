@@ -541,7 +541,7 @@ public static partial class DaemonRunner {
                         : null,
                     modelList: CliModelListFor(descriptor.Harness, harnesses),
                     // Resolved per call: the orchestrator is built from the runtime factories.
-                    requestCatalogRefresh: reason => sp.GetRequiredService<AgentOrchestrator>().RefreshAdvertisedCapabilities(reason),
+                    requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe"),
                     policyJudge: sp.GetRequiredService<PolicyJudgeGateway>()
                 );
             });
@@ -557,7 +557,7 @@ public static partial class DaemonRunner {
                 sp.GetRequiredService<ILoggerFactory>(),
                 time,
                 modelList: new AntigravityModelList(harnesses.Of<Core.Harness.Antigravity.AntigravityHarness>().Paths),
-                requestCatalogRefresh: reason => sp.GetRequiredService<AgentOrchestrator>().RefreshAdvertisedCapabilities(reason)
+                requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe")
             )
         );
 
