@@ -7,15 +7,13 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity;
 
 /// <summary><c>agy models</c>: one line per model, its id then its label, and <c>--model</c> takes the id. A
 /// TAB separates them when the output is piped; a terminal gets space-aligned columns instead.
-/// Under the Google Cloud credentials the daemon gives hosted launches (<c>AGY_ADC_AUTH=1</c>) agy
-/// refuses to list models, so the command runs on the account sign-in instead. Its list can differ
-/// from what a launch on those credentials may run.</summary>
+/// The command runs on agy's own sign-in, as hosted launches do unless the operator gave the daemon
+/// <see cref="AntigravityAdcFlag.Variable"/>: under that flag agy lists no models, and a launch on
+/// Google Cloud credentials may be offered another set.</summary>
 internal sealed partial class AntigravityModelList(AntigravityPaths paths) : ICliModelList {
-    internal const string AdcFlagVariable = "AGY_ADC_AUTH";
-
     public IReadOnlyList<string> ArgumentsFor(string cliPath) => ["models"];
 
-    public void PrepareEnvironment(IDictionary<string, string?> environment) => environment.Remove(AdcFlagVariable);
+    public void PrepareEnvironment(IDictionary<string, string?> environment) => environment.Remove(AntigravityAdcFlag.Variable);
 
     /// <summary>Custom models are declared in agy's CLI settings; the sign-in itself is in the keyring.</summary>
     public IReadOnlyList<string> FingerprintPaths => [paths.CliSettingsJson];
