@@ -233,7 +233,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         }
 
         var left = AttachReplyBudget - _time.GetElapsedTime(requested);
-        await ReportRunningAsync(record, left < ReportBudget ? left : ReportBudget, new object());
+        await ReportRunningAsync(record, left < ReportBudget ? left : ReportBudget);
 
         LogAttached(agentId, replacesAgentId);
 
@@ -845,7 +845,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
         if (answer.Registered) {
             lock (_gate) _unregistered.Remove(agentId);
-            await ReportRunningAsync(record, ReportBudget, new object());
+            await ReportRunningAsync(record, ReportBudget);
 
             return;
         }
@@ -867,8 +867,9 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// nothing to a starting agent. Run under the agent's serial gate, so it never follows the agent's unregistration, and
     /// only for the attachment still held. One with no time left, or that does not go, is the sweep's to send on its own:
     /// registering again would put the agent back to starting.</summary>
-    /// <param name="sent">The registration being reported: a new one for each registration, the same for its retries.</param>
-    async Task ReportRunningAsync(ModAttachmentRecord record, TimeSpan budget, object sent) {
+    async Task ReportRunningAsync(ModAttachmentRecord record, TimeSpan budget) {
+        var registration = new object();
+
         lock (_gate) {
             if (!_live.TryGetValue(record.AgentId, out var runtime) || runtime.Attachment != record) {
                 _unreported.Remove(record.AgentId);
@@ -876,9 +877,15 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
                 return;
             }
 
-            _unreported[record.AgentId] = sent;
+            _unreported[record.AgentId] = registration;
         }
 
+        await SendRunningAsync(record, budget, registration);
+    }
+
+    /// <summary>Sends the report for <paramref name="registration"/>, settling it on any answer. It never records the report
+    /// as owed: only a registration does, so a retry cannot undo an answer that came in meanwhile.</summary>
+    async Task SendRunningAsync(ModAttachmentRecord record, TimeSpan budget, object registration) {
         if (budget <= TimeSpan.Zero) return;
 
         // Armed before the call goes, so a test that waits for the call to arrive and then moves its clock finds it running.
@@ -891,27 +898,27 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
             LogRunningReportFailed(record.AgentId, ex.Message);
 
             // The call goes on past the budget, and a slow server that answers it has taken the report.
-            if (deadline.IsCancellationRequested) _ = SettleLateAsync(report, record.AgentId, sent);
+            if (deadline.IsCancellationRequested) _ = SettleLateAsync(report, record.AgentId, registration);
 
             return;
         }
 
-        Reported(record.AgentId, sent);
+        Reported(record.AgentId, registration);
     }
 
-    async Task SettleLateAsync(Task report, string agentId, object sent) {
+    async Task SettleLateAsync(Task report, string agentId, object registration) {
         try {
             await report;
         } catch (Exception) {
             return;
         }
 
-        Reported(agentId, sent);
+        Reported(agentId, registration);
     }
 
-    void Reported(string agentId, object sent) {
+    void Reported(string agentId, object registration) {
         lock (_gate) {
-            if (_unreported.TryGetValue(agentId, out var pending) && pending == sent) _unreported.Remove(agentId);
+            if (_unreported.TryGetValue(agentId, out var pending) && pending == registration) _unreported.Remove(agentId);
         }
     }
 
@@ -930,7 +937,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
                 record = runtime.Attachment;
             }
 
-            await ReportRunningAsync(record, ReportBudget, sent);
+            await SendRunningAsync(record, ReportBudget, sent);
         }));
 
     /// <summary>The reports go at once, whatever stage a sweep already running has reached, and the server is asked
