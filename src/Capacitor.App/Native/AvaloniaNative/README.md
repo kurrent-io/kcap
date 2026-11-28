@@ -20,8 +20,10 @@ references with every `*.patch` here applied, and loaded in place of the package
   app moves to carries AvaloniaUI/Avalonia#22998, the upstream fix, which also changes the managed
   side and so cannot ship as a patch here.
 
-When no patch is left, delete this directory, `PatchedAvaloniaNative` and the bundle check in
-`desktop.yml`.
+When no patch is left, delete this directory and everything that ships or checks the library:
+`PatchedAvaloniaNative` and its use in `MacDesktopHost`, `PatchedAvaloniaNativeTests`, the macOS copy
+entries in `Capacitor.App.csproj`, the bundle check in `desktop.yml` and the rebuild note on the
+Avalonia group in `dependabot.yml`.
 
 Rebuild after every Avalonia version bump or patch change: `./build.sh`, then commit the new
 binary and the version stamp beside it, which `PatchedAvaloniaNativeTests` holds to the
