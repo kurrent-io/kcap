@@ -9,15 +9,17 @@ namespace Capacitor.App.Views;
 /// Handles presses on blank custom title-bar space. Buttons consume their own presses.
 public static class WindowChrome {
     // Windows share one mouse device, which counts clicks by window-local position, so a click in one
-    // window and a press at the same spot in another arrive as a double-click.
-    static WeakReference<TopLevel>? _lastPress, _previousPress;
+    // window carries into a press at the same spot in another. Clicks count from the press that
+    // entered the current window.
+    static WeakReference<TopLevel>? _runRoot;
+    static int _runStart;
 
     public static void BeginDrag(Visual host, PointerPressedEventArgs e) {
         if (TopLevel.GetTopLevel(host) is not Window window) return;
-        var followsPressHere = FollowsPressIn(window);
+        var clicks = ClicksIn(window, e);
         if (e.GetCurrentPoint(host).Properties.PointerUpdateKind != PointerUpdateKind.LeftButtonPressed) return;
 
-        if (e.ClickCount == 2 && followsPressHere) {
+        if (clicks == 2) {
             e.Handled = true;
             if (!window.CanResize || window.WindowState == WindowState.FullScreen) return;
 
@@ -29,18 +31,24 @@ public static class WindowChrome {
         window.BeginMoveDrag(e);
     }
 
-    /// Whether the press before this one, in any window, went to <paramref name="window"/>.
-    static bool FollowsPressIn(Window window) {
-        if (_lastPress is null) {
-            // Registered on the first press here, which has already tunnelled past it, so that press is recorded by hand.
-            InputElement.PointerPressedEvent.AddClassHandler<TopLevel>((root, _) => {
-                _previousPress = _lastPress;
-                _lastPress = new(root);
-            }, RoutingStrategies.Tunnel, handledEventsToo: true);
-            _lastPress = new(window);
-            return false;
+    /// The press's click count within <paramref name="window"/>.
+    static int ClicksIn(Window window, PointerPressedEventArgs e) {
+        if (_runRoot is null) {
+            InputElement.PointerPressedEvent.AddClassHandler<TopLevel>((root, args) => Track(root, args.ClickCount),
+                RoutingStrategies.Tunnel, handledEventsToo: true);
+            // This press has already tunnelled past the handler.
+            Track(window, e.ClickCount);
         }
-        return _previousPress is not null && _previousPress.TryGetTarget(out var previous) && previous == window;
+        return e.ClickCount - _runStart + 1;
+    }
+
+    static void Track(TopLevel root, int clickCount) {
+        if (_runRoot is not null && _runRoot.TryGetTarget(out var current) && current == root) {
+            if (clickCount == 1) _runStart = 1;
+            return;
+        }
+        _runRoot = new(root);
+        _runStart = clickCount;
     }
 
     internal static WindowState DoubleClickState(WindowState current, string? macAction) => macAction switch {

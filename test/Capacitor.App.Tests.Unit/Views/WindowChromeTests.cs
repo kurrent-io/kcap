@@ -55,13 +55,12 @@ public class WindowChromeTests {
         });
     }
 
-    /// Desktop windows share one mouse device, which counts a click in one window and a press at the same
-    /// spot in another as a double-click. Headless windows get a device each, so the test delivers the
-    /// second press as that shared device would; the same press right after one in this window proves it
-    /// reaches the double-click path.
+    /// Desktop windows share one mouse device, so a click in another window followed by a double-click
+    /// here at the same spot arrives as clicks 1, 2 and 3. Headless windows get a device each, so the
+    /// test delivers this window's presses with the counts the shared device would give them.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_press_after_a_click_in_another_window_is_not_a_double_click() {
+    public async Task A_double_click_after_a_click_in_another_window_counts_from_this_window() {
         await AvaloniaSession.RunOnUiAsync(async () => {
             var strip = new Border { Background = Brushes.Transparent };
             var window = new Window { Content = strip, Width = 400, Height = 300 };
@@ -82,20 +81,19 @@ public class WindowChromeTests {
                 Dispatcher.UIThread.RunJobs();
 
                 var point = new Point(42, 21);
-                void SharedDeviceSecondClick() => strip.RaiseEvent(new PointerPressedEventArgs(strip,
+                void SharedDeviceClick(int clickCount) => strip.RaiseEvent(new PointerPressedEventArgs(strip,
                     new Pointer(Pointer.GetNextFreeId(), PointerType.Mouse, true), window, point, 0,
                     new PointerPointProperties(RawInputModifiers.LeftMouseButton, PointerUpdateKind.LeftButtonPressed),
-                    KeyModifiers.None, clickCount: 2));
+                    KeyModifiers.None, clickCount));
 
-                window.MouseDown(point, MouseButton.Left);
-                window.MouseUp(point, MouseButton.Left);
                 other.MouseDown(point, MouseButton.Left);
                 other.MouseUp(point, MouseButton.Left);
-                SharedDeviceSecondClick();
+                SharedDeviceClick(2);
                 await Assert.That(window.WindowState).IsEqualTo(WindowState.Normal);
 
-                SharedDeviceSecondClick();
-                await Assert.That(handled).IsEquivalentTo([false, false, true], CollectionOrdering.Matching);
+                SharedDeviceClick(3);
+                await Assert.That(handled).IsEquivalentTo([false, true], CollectionOrdering.Matching);
+                await Assert.That(window.WindowState).IsEqualTo(WindowState.Maximized);
             } finally {
                 other.Close();
                 window.Close();
