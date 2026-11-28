@@ -150,7 +150,9 @@ public class RailKeyboardSmokeTests {
             window.Classes.Add("modern");
             Pump(window);
             var newBtn = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SimplifiedNewSessionButton");
+            var searchBtn = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SimplifiedSearchButton");
             var composeIcon = newBtn.GetVisualDescendants().OfType<AppIcon>().Single(i => i.Classes.Contains("newSessionCompose"));
             await Assert.That(composeIcon.IsEffectivelyVisible).IsTrue();
+            await Assert.That(newBtn.Bounds.Right).IsLessThanOrEqualTo(searchBtn.Bounds.Left);
         }));
 }

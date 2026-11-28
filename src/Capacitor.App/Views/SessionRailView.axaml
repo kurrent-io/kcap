@@ -348,9 +348,12 @@
             <Setter Property="Padding" Value="6,5" />
             <Setter Property="MinHeight" Value="28" />
         </Style>
+        <Style Selector="views|SessionRailView.simplified Button.railPr">
+            <Setter Property="Margin" Value="4,0,6,4" />
+        </Style>
         <Style Selector="views|SessionRailView.simplified Button.railPr.singleLinePr">
             <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Margin" Value="4,0,4,0" />
+            <Setter Property="Margin" Value="4,0,0,0" />
         </Style>
         <Style Selector="views|SessionRailView.simplified StackPanel#RailPaging">
             <Setter Property="Margin" Value="2,8,2,6" />
@@ -629,8 +632,20 @@
 
                 <!-- Simplified top bar + consolidated view/filter popover (when simplified-sidebar is on). -->
                 <StackPanel x:Name="SimplifiedRailHeader" Margin="10,0,10,6" Spacing="6" IsVisible="{Binding SimplifiedRail}">
-                    <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="4">
-                        <Button x:Name="SimplifiedSearchButton" Classes="kcapField kcapLauncher simplifiedSearch"
+                    <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+                        <Button x:Name="SimplifiedNewSessionButton" Grid.Column="0" Classes="kcapChip simplifiedNewSession"
+                                Command="{Binding NewSessionCommand}"
+                                ToolTip.Tip="{x:Static views:ShortcutLabels.NewSession}"
+                                AutomationProperties.Name="New session">
+                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" HorizontalAlignment="Center">
+                                <views:AppIcon Classes="newSessionPlus" Kind="Plus" Size="13" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
+                                <views:AppIcon Classes="newSessionCompose" Kind="SquarePen" Size="14" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
+                                <TextBlock Classes="newSessionWord" Text="New" FontSize="{StaticResource KcapFontSizeSmall}"
+                                           FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
+                            </StackPanel>
+                        </Button>
+
+                        <Button x:Name="SimplifiedSearchButton" Grid.Column="1" Classes="kcapField kcapLauncher simplifiedSearch"
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                 Command="{Binding OpenSearchCommand}" AutomationProperties.Name="Search sessions">
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
@@ -642,7 +657,7 @@
                             </Grid>
                         </Button>
 
-                        <Panel Grid.Column="1" IsVisible="{Binding Rail, Converter={x:Static ObjectConverters.IsNotNull}}">
+                        <Panel Grid.Column="2" IsVisible="{Binding Rail, Converter={x:Static ObjectConverters.IsNotNull}}">
                             <Button x:Name="SimplifiedFilterButton" Classes="kcapGhost kcapIcon"
                                     DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
                                     Classes.custom="{Binding FiltersDiffer}"
@@ -793,18 +808,6 @@
                                 <Ellipse Classes="simplifiedFilterDot" Width="5" Height="5" />
                             </Border>
                         </Panel>
-
-                        <Button x:Name="SimplifiedNewSessionButton" Grid.Column="2" Classes="kcapChip simplifiedNewSession"
-                                Command="{Binding NewSessionCommand}"
-                                ToolTip.Tip="{x:Static views:ShortcutLabels.NewSession}"
-                                AutomationProperties.Name="New session">
-                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                <views:AppIcon Classes="newSessionPlus" Kind="Plus" Size="13" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
-                                <views:AppIcon Classes="newSessionCompose" Kind="SquarePen" Size="14" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
-                                <TextBlock Classes="newSessionWord" Text="New" FontSize="{StaticResource KcapFontSizeSmall}"
-                                           FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
-                            </StackPanel>
-                        </Button>
                     </Grid>
 
                     <!-- Active filter pills: completely collapsed (0px) when viewing defaults; 1-click removable when narrowed. -->
@@ -1137,8 +1140,8 @@
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:RailSessionViewModel">
                                                     <Border Classes="railSession" Classes.selected="{Binding IsSelected}" Margin="0,2,0,0">
-                                                        <Grid>
-                                                            <Button Command="{Binding OpenCommand}" HorizontalAlignment="Stretch"
+                                                        <Grid ColumnDefinitions="*,Auto,Auto">
+                                                            <Button Grid.ColumnSpan="3" Command="{Binding OpenCommand}" HorizontalAlignment="Stretch"
                                                                     HorizontalContentAlignment="Stretch" Padding="{DynamicResource KcapSessionRowPadding}"
                                                                     AutomationProperties.Name="{Binding RowAccessibleName}"
                                                                     Classes="railRow" Classes.selected="{Binding IsSelected}">
@@ -1233,16 +1236,16 @@
                                                                     </StackPanel>
 
                                                                     <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                                                        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+                                                                        <Grid ColumnDefinitions="*,Auto,Auto">
                                                                             <TextBlock x:Name="SimplifiedRowTitle" Grid.Column="0" Text="{Binding DisplayTitle}"
                                                                                        FontSize="{StaticResource KcapFontSizeBody}" LineHeight="18"
                                                                                        Classes="rowTitle" Foreground="{StaticResource KcapTextBrush}"
                                                                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                                            <TextBlock x:Name="SimplifiedRowAge" Grid.Column="1" Text="{Binding CompactAge}" Classes="railMeta"
+                                                                            <Border Grid.Column="1" Width="{Binding #SessionPullRequestLink.Bounds.Width}" Margin="6,0,0,0"
+                                                                                    IsVisible="{Binding ShowsInlinePullRequest}" />
+                                                                            <TextBlock x:Name="SimplifiedRowAge" Grid.Column="2" Margin="6,0,0,0" Text="{Binding CompactAge}" Classes="railMeta"
                                                                                        IsVisible="{Binding CompactAge, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                                                        Foreground="{StaticResource KcapFaintBrush}" VerticalAlignment="Center" />
-                                                                            <Border Grid.Column="2" Width="{Binding #SessionPullRequestLink.Bounds.Width}" Margin="2,0,0,0"
-                                                                                    IsVisible="{Binding ShowsInlinePullRequest}" />
                                                                         </Grid>
 
                                                                         <Grid ColumnDefinitions="*,Auto" MinHeight="16" IsVisible="{Binding HasSimplifiedSubline}">
@@ -1262,8 +1265,8 @@
                                                                 </Grid>
                                                                 </Panel>
                                                         </Button>
-                                                            <Button x:Name="SessionPullRequestLink" Classes="railPr"
-                                                                Classes.singleLinePr="{Binding !HasSimplifiedSubline}"
+                                                            <Button x:Name="SessionPullRequestLink" Grid.Column="1" Classes="railPr"
+                                                                Classes.singleLinePr="{Binding ShowsInlinePullRequest}"
                                                                 Command="{Binding OpenPullRequestCommand}" Click="OnPullRequestClick"
                                                                 IsVisible="{Binding HasPullRequest}"
                                                                 AutomationProperties.Name="{Binding PullRequestAccessibleName}"
@@ -1280,6 +1283,16 @@
                                                                            IsVisible="{Binding $parent[views:SessionRailView].((vm:MainWindowViewModel)DataContext).SimplifiedRail, FallbackValue=False}" />
                                                             </StackPanel>
                                                         </Button>
+                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" IsHitTestVisible="False" Margin="0,0,6,0">
+                                                            <StackPanel.IsVisible>
+                                                                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                                    <Binding Path="$parent[views:SessionRailView].((vm:MainWindowViewModel)DataContext).SimplifiedRail" FallbackValue="False" />
+                                                                    <Binding Path="ShowsInlinePullRequest" />
+                                                                </MultiBinding>
+                                                            </StackPanel.IsVisible>
+                                                            <Border Width="{Binding #SimplifiedRowAge.Bounds.Width}" Margin="6,0,0,0"
+                                                                    IsVisible="{Binding CompactAge, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                                        </StackPanel>
                                                         </Grid>
                                                     </Border>
                                                 </DataTemplate>
