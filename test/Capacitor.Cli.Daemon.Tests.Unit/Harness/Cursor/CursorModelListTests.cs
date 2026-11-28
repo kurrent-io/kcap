@@ -7,7 +7,8 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Cursor;
 /// <summary>The output shape is the one <c>cursor-agent</c>'s <c>models</c> command formats, colours
 /// already stripped by the probe.</summary>
 public class CursorModelListTests {
-    static readonly CursorModelList List = new(new CursorPaths(new UserHome("/home/u")));
+    static readonly CursorPaths Paths = new(new UserHome("/home/u"));
+    static readonly CursorModelList List = new(Paths, _ => null);
 
     [Test]
     public async Task Each_listed_model_becomes_an_option_with_its_name() {
@@ -55,6 +56,31 @@ public class CursorModelListTests {
 
     [Test]
     public async Task A_sign_in_change_is_a_catalog_change() {
-        await Assert.That(List.FingerprintPaths.Single()).IsEqualTo(Path.Combine("/home/u", ".cursor", "cli-config.json"));
+        await Assert.That(List.FingerprintPaths.Single()).IsEqualTo(Path.Combine(Paths.CursorDir, "cli-config.json"));
+    }
+
+    [Test]
+    public async Task An_explicit_config_dir_holds_the_config_file() {
+        var list = new CursorModelList(Paths, n => n == "CURSOR_CONFIG_DIR" ? "/etc/cursor-config" : null);
+
+        await Assert.That(list.FingerprintPaths.Single()).IsEqualTo(Path.Combine("/etc/cursor-config", "cli-config.json"));
+    }
+
+    [Test]
+    public async Task An_xdg_config_home_holds_the_config_file_under_cursor() {
+        var list = new CursorModelList(Paths, n => n == "XDG_CONFIG_HOME" ? "/home/u/.xdg" : null);
+
+        await Assert.That(list.FingerprintPaths.Single()).IsEqualTo(Path.Combine("/home/u/.xdg", "cursor", "cli-config.json"));
+    }
+
+    [Test]
+    public async Task An_explicit_config_dir_outranks_xdg() {
+        var list = new CursorModelList(Paths, n => n switch {
+            "CURSOR_CONFIG_DIR" => "/etc/cursor-config",
+            "XDG_CONFIG_HOME"   => "/home/u/.xdg",
+            _                   => null,
+        });
+
+        await Assert.That(list.FingerprintPaths.Single()).IsEqualTo(Path.Combine("/etc/cursor-config", "cli-config.json"));
     }
 }

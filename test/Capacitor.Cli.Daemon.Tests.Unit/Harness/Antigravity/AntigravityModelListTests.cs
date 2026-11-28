@@ -45,7 +45,12 @@ public class AntigravityModelListTests {
     /// list models at all.</summary>
     [Test]
     public async Task The_command_runs_on_the_account_sign_in() {
-        await Assert.That(List.UnsetVariables.SequenceEqual(["AGY_ADC_AUTH"])).IsTrue();
+        var environment = new Dictionary<string, string?> { ["AGY_ADC_AUTH"] = "1", ["GOOGLE_CLOUD_PROJECT"] = "p" };
+
+        List.PrepareEnvironment(environment);
+
+        await Assert.That(environment.ContainsKey("AGY_ADC_AUTH")).IsFalse();
+        await Assert.That(environment["GOOGLE_CLOUD_PROJECT"]).IsEqualTo("p");
     }
 
     [Test]

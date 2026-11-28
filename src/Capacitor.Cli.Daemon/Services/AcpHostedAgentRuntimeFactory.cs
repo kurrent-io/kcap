@@ -57,7 +57,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         PermissionDecisionLog? permissionDecisionLog = null,
         // Where each interactive launch's model list is kept for the catalog; null keeps none.
         ReportedModelCatalog? reportedModels = null,
-        // The vendor's own model-list command, asked only while no launch has reported a list.
+        // The vendor's own model-list command; a vendor with one is listed by it alone.
         ICliModelList? modelList = null,
         // The server's policy judge for a call the launch's policy leaves undecided; null never consults.
         PolicyJudgeGateway? policyJudge = null
@@ -150,28 +150,27 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
     public bool IsAvailable() => ResolveCli(descriptor, config) is not null;
 
-    /// <summary>The list the last interactive launch reported, else the vendor's own list command. A
-    /// vendor that cannot apply a model publishes none: a pick would be dropped at launch.</summary>
+    /// <summary>The vendor's own list command when it has one, else the list its last interactive launch
+    /// reported. One source per vendor, so a picker never sees the same model under two ids. A vendor
+    /// that cannot apply a model publishes none: a pick would be dropped at launch.</summary>
     public Task<IReadOnlyList<VendorModelOption>?> ProbeModelsAsync(CancellationToken ct) {
         if (!SupportsModelSelection) return Task.FromResult<IReadOnlyList<VendorModelOption>?>(null);
-        if (reportedModels?.Read(Vendor) is { } reported) return Task.FromResult<IReadOnlyList<VendorModelOption>?>(reported);
-        if (modelList is null || ResolveCli(descriptor, config) is not { } cli) return Task.FromResult<IReadOnlyList<VendorModelOption>?>(null);
+        if (modelList is null) return Task.FromResult(reportedModels?.Read(Vendor));
+        if (ResolveCli(descriptor, config) is not { } cli) return Task.FromResult<IReadOnlyList<VendorModelOption>?>(null);
 
         return CliModelListProbe.RunAsync(
             Vendor, cli, modelList, CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
             config.Binaries, _timeProvider, _logger, ct);
     }
 
-    public IReadOnlyList<string> CatalogFingerprintPaths {
-        get {
-            if (!SupportsModelSelection) return [];
-            IReadOnlyList<string> reported = reportedModels is null ? [] : [reportedModels.PathFor(Vendor)];
-            return [.. reported, .. modelList?.FingerprintPaths ?? []];
-        }
-    }
+    public IReadOnlyList<string> CatalogFingerprintPaths =>
+        !SupportsModelSelection           ? []
+        : modelList is not null           ? modelList.FingerprintPaths
+        : reportedModels is not null      ? [reportedModels.PathFor(Vendor)]
+        :                                   [];
 
     void RecordReportedModels(AcpHostedAgentRuntime runtime) {
-        if (reportedModels is null || !SupportsModelSelection) return;
+        if (reportedModels is null || modelList is not null || !SupportsModelSelection) return;
 
         try {
             if (reportedModels.Record(Vendor, runtime.AvailableModels))
@@ -490,8 +489,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
         LogSurfaceOnceIfEstablished();
 
-        // A reviewer may run under another home, whose list need not be the user's.
-        if (!ctx.IsReviewFlow) RecordReportedModels(runtime);
+        // Only a fresh interactive session says what a new launch is offered: a reviewer may run under
+        // another home, and a resumed session reports the one it reopened.
+        if (!ctx.IsReviewFlow && resumeSessionId is null) RecordReportedModels(runtime);
 
         // The runtime IS the transcript source (it implements
         // IAcpTranscriptSource directly) — hand it back on HostedRuntimeStart so the orchestrator can

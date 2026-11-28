@@ -1,6 +1,8 @@
 using System.Diagnostics;
+using System.Text;
 using System.Text.RegularExpressions;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Headless;
 using Capacitor.Cli.Core.Setup;
 using Microsoft.Extensions.Logging;
 
@@ -11,8 +13,6 @@ namespace Capacitor.Cli.Daemon.Services;
 internal static partial class CliModelListProbe {
     internal static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
 
-    static readonly TimeSpan DrainGrace = TimeSpan.FromSeconds(2);
-
     const int OutputCap    = 512 * 1024;
     const int StderrLogCap = 512;
 
@@ -21,79 +21,42 @@ internal static partial class CliModelListProbe {
     internal static async Task<IReadOnlyList<VendorModelOption>?> RunAsync(
             string vendor, string cliPath, ICliModelList list, string workingDirectory, BinaryProbe binaries,
             TimeProvider time, ILogger logger, CancellationToken ct, TimeSpan? deadline = null) {
-        Process? process;
+        // Resolving a Windows shim and starting the process block, and the daemon's startup ceiling can only
+        // bound a task it already holds.
+        await Task.Yield();
+
+        ProcessStartInfo psi;
         try {
             Directory.CreateDirectory(workingDirectory);
-            var psi = new ProcessStartInfo(cliPath) {
-                WorkingDirectory       = workingDirectory,
-                RedirectStandardInput  = true,
-                RedirectStandardOutput = true,
-                RedirectStandardError  = true,
-                UseShellExecute        = false,
-                CreateNoWindow         = true,
-            };
+            psi = new ProcessStartInfo(cliPath) { WorkingDirectory = workingDirectory };
             foreach (var argument in list.Arguments) psi.ArgumentList.Add(argument);
             psi.Environment["NO_COLOR"] = "1";
-            foreach (var name in list.UnsetVariables) psi.Environment.Remove(name);
-            process = Process.Start(WindowsLaunchCommand.Apply(psi, binaries));
+            list.PrepareEnvironment(psi.Environment);
+            psi = WindowsLaunchCommand.Apply(psi, binaries);
         } catch (Exception ex) {
             LogCouldNotStart(logger, ex, vendor);
             return null;
         }
-        if (process is null) return null;
 
-        using (process) {
-            // A command that asks for input reads end-of-file instead of waiting out the deadline.
-            try { process.StandardInput.Close(); } catch (IOException) { }
+        var stdout = new StringBuilder();
+        var exit = await HeadlessProcess.RunAsync(
+            psi, stdin: null,
+            line => { if (stdout.Length < OutputCap) stdout.Append(line).Append('\n'); },
+            onStderr: null, deadline ?? Deadline, time, message => LogProcess(logger, vendor, message), ct).ConfigureAwait(false);
 
-            using var stop   = new CancellationTokenSource();
-            var stdout       = ProcessPipeDrain.Start(process.StandardOutput, OutputCap, stop.Token);
-            var stderr       = ProcessPipeDrain.Start(process.StandardError, OutputCap, stop.Token);
-            using var budget = new CancellationTokenSource(deadline ?? Deadline, time);
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
-
-            try {
-                await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
-            } catch (OperationCanceledException) {
-                ProcessTree.Kill(process);
-                stop.Cancel();
-                await WaitForDrainsAsync(stdout, stderr, time).ConfigureAwait(false);
-                ct.ThrowIfCancellationRequested();
-                LogNoAnswer(logger, vendor, deadline ?? Deadline);
-                return null;
-            }
-
-            // A descendant that inherited the pipes can hold them open past the command's own exit.
-            if (!await WaitForDrainsAsync(stdout, stderr, time).ConfigureAwait(false)) {
-                ProcessTree.Kill(process);
-                stop.Cancel();
-                await WaitForDrainsAsync(stdout, stderr, time).ConfigureAwait(false);
-            }
-
-            if (process.ExitCode != 0) {
-                LogFailed(logger, vendor, process.ExitCode, Capped(stderr));
-                return null;
-            }
-
-            var models = list.Parse(AnsiEscape().Replace(Result(stdout), ""));
-            if (models is null) LogNoModels(logger, vendor, Capped(stderr));
-            return models;
+        if (exit is null) return null;
+        if (exit.TimedOut || exit.ExitCode != 0) {
+            LogFailed(logger, vendor, exit.ExitCode, exit.TimedOut, Capped(exit.Stderr));
+            return null;
         }
+
+        var models = list.Parse(AnsiEscape().Replace(stdout.ToString(), ""));
+        if (models is null) LogNoModels(logger, vendor, Capped(exit.Stderr));
+        return models;
     }
 
-    static async Task<bool> WaitForDrainsAsync(Task<string> stdout, Task<string> stderr, TimeProvider time) {
-        try {
-            await Task.WhenAll(stdout, stderr).WaitAsync(DrainGrace, time).ConfigureAwait(false);
-            return true;
-        } catch (TimeoutException) {
-            return false;
-        }
-    }
-
-    static string Result(Task<string> drain) => drain.IsCompletedSuccessfully ? drain.Result : "";
-
-    static string Capped(Task<string> drain) {
-        var text = Result(drain).Trim();
+    static string Capped(string stderr) {
+        var text = stderr.Trim();
         return text.Length > StderrLogCap ? text[..StderrLogCap] : text;
     }
 
@@ -103,11 +66,11 @@ internal static partial class CliModelListProbe {
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Vendor} model list probe could not start")]
     static partial void LogCouldNotStart(ILogger logger, Exception ex, string vendor);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "{Vendor} model list probe: no answer within {Deadline}")]
-    static partial void LogNoAnswer(ILogger logger, string vendor, TimeSpan deadline);
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Vendor} model list probe: {Message}")]
+    static partial void LogProcess(ILogger logger, string vendor, string message);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "{Vendor} model list probe: exit {ExitCode}; stderr: {Stderr}")]
-    static partial void LogFailed(ILogger logger, string vendor, int exitCode, string stderr);
+    [LoggerMessage(Level = LogLevel.Information, Message = "{Vendor} model list probe: exit {ExitCode}, timed out {TimedOut}; stderr: {Stderr}")]
+    static partial void LogFailed(ILogger logger, string vendor, int? exitCode, bool timedOut, string stderr);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Vendor} model list probe: no models in the output; stderr: {Stderr}")]
     static partial void LogNoModels(ILogger logger, string vendor, string stderr);

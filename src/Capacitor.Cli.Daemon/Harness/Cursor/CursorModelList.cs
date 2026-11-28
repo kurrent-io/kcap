@@ -8,13 +8,20 @@ namespace Capacitor.Cli.Daemon.Harness.Cursor;
 /// <summary><c>cursor-agent models</c>: an "Available models" heading, one <c>id - Name</c> line per
 /// model, marked <c>(current, default)</c> where it applies, then a tip. The ids are Cursor's display
 /// ids, which a launch resolves against its session's parameterized ones.</summary>
-internal sealed partial class CursorModelList(CursorPaths paths) : ICliModelList {
+internal sealed partial class CursorModelList(CursorPaths paths, Func<string, string?> variable) : ICliModelList {
     const string Heading = "Available models";
     const string Tip     = "Tip:";
 
     public IReadOnlyList<string> Arguments => ["models"];
 
-    public IReadOnlyList<string> FingerprintPaths => [Path.Combine(paths.CursorDir, "cli-config.json")];
+    public IReadOnlyList<string> FingerprintPaths => [Path.Combine(ConfigDir, "cli-config.json")];
+
+    /// <summary>The directory the CLI resolves its config in: <c>CURSOR_CONFIG_DIR</c>, then
+    /// <c>XDG_CONFIG_HOME/cursor</c>, then <c>~/.cursor</c>.</summary>
+    string ConfigDir =>
+        Set("CURSOR_CONFIG_DIR") ?? (Set("XDG_CONFIG_HOME") is { } xdg ? Path.Combine(xdg, "cursor") : paths.CursorDir);
+
+    string? Set(string name) => variable(name) is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;
 
     public IReadOnlyList<VendorModelOption>? Parse(string stdout) {
         var lines = stdout.Split('\n').Select(l => l.Trim()).ToArray();

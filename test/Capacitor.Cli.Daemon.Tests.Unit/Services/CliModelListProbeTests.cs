@@ -1,3 +1,4 @@
+using System.Globalization;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Services;
@@ -13,8 +14,10 @@ public class CliModelListProbeTests {
 
     sealed class LineList(params string[] arguments) : ICliModelList {
         public IReadOnlyList<string> Arguments { get; } = arguments;
-        public IReadOnlyList<string> UnsetVariables { get; init; } = [];
+        public Action<IDictionary<string, string?>> Prepare { get; init; } = _ => { };
         public IReadOnlyList<string> FingerprintPaths => [];
+
+        public void PrepareEnvironment(IDictionary<string, string?> environment) => Prepare(environment);
         public string? Seen { get; private set; }
 
         public IReadOnlyList<VendorModelOption>? Parse(string stdout) {
@@ -43,16 +46,32 @@ public class CliModelListProbeTests {
         await Assert.That(models!.Select(m => m.Value).SequenceEqual(["models", "--standalone"])).IsTrue();
     }
 
-    /// <summary>The variable is set in this process, so its absence in the child proves the removal.</summary>
     [Test]
-    [NotInParallel]
-    public async Task A_variable_the_list_unsets_does_not_reach_the_command() {
-        using var _ = EnvScope.Exclusive("KCAP_TEST_MODEL_LIST_AUTH", "1");
+    public async Task The_lists_environment_reaches_the_command() {
+        var models = await Run("""echo "pure:${KCAP_TEST_MODEL_LIST_PURE:-unset}" """,
+            new LineList { Prepare = env => env["KCAP_TEST_MODEL_LIST_PURE"] = "1" });
 
-        var models = await Run("""echo "auth:${KCAP_TEST_MODEL_LIST_AUTH:-unset}" """,
-            new LineList { UnsetVariables = ["KCAP_TEST_MODEL_LIST_AUTH"] });
+        await Assert.That(models!.Single().Value).IsEqualTo("pure:1");
+    }
 
-        await Assert.That(models!.Single().Value).IsEqualTo("auth:unset");
+    /// <summary>A descendant that keeps the output open after the command exits is killed with the run, so
+    /// the probe answers within its deadline rather than when the descendant decides to exit.</summary>
+    [Test]
+    public async Task A_descendant_holding_the_output_is_ended_with_the_probe() {
+        var pidFile = Tmp.PathTo("descendant.pid");
+        var probe   = Run($"sleep 30 & echo $! > '{pidFile}'; sleep 1; echo model", new LineList(), deadline: TimeSpan.FromSeconds(3));
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (!File.Exists(pidFile) || new FileInfo(pidFile).Length == 0) {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException("the script never wrote its descendant's pid");
+            await Task.Delay(20);
+        }
+        var pid      = int.Parse(File.ReadAllText(pidFile).Trim(), CultureInfo.InvariantCulture);
+        var identity = PidIdentity.Capture(pid);
+
+        await probe.WaitAsync(TimeSpan.FromSeconds(20));
+
+        await PidIdentity.WaitUntilGoneAsync(pid, identity, TimeSpan.FromSeconds(10));
     }
 
     [Test]

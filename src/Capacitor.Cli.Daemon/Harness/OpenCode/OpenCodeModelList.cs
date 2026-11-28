@@ -7,14 +7,18 @@ namespace Capacitor.Cli.Daemon.Harness.OpenCode;
 
 /// <summary><c>opencode models</c>: one <c>provider/model</c> id per line, the value <c>opencode acp</c>'s
 /// model option takes. <c>--standalone</c> answers from a private server, so the probe never starts
-/// OpenCode's background service.</summary>
-internal sealed partial class OpenCodeModelList(OpenCodePaths paths) : ICliModelList {
+/// OpenCode's background service. It runs in a directory of its own, so no repository's config adds to
+/// the list.</summary>
+internal sealed partial class OpenCodeModelList(OpenCodePaths paths, Func<string, string?> variable) : ICliModelList {
     public IReadOnlyList<string> Arguments => ["models", "--standalone"];
 
+    /// <summary>Hosted launches run without external plugins, and a plugin can add a provider.</summary>
+    public void PrepareEnvironment(IDictionary<string, string?> environment) =>
+        environment[OpenCodeLaunchEnvironment.PureVariable] = "1";
+
     public IReadOnlyList<string> FingerprintPaths => [
+        .. OpenCodeHeadlessConfig.UserConfigFiles(paths, variable),
         Path.Combine(paths.DataDir, "auth.json"),
-        Path.Combine(paths.ConfigDir, "opencode.json"),
-        Path.Combine(paths.ConfigDir, "opencode.jsonc"),
     ];
 
     public IReadOnlyList<VendorModelOption>? Parse(string stdout) {

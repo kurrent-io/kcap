@@ -8,8 +8,8 @@ using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
-/// <summary>The catalog an ACP factory advertises: the list the last interactive launch reported, else
-/// the vendor's own list command, and nothing for a vendor that cannot apply a model.</summary>
+/// <summary>The catalog an ACP factory advertises: the vendor's own list command when it has one, else
+/// the list its last fresh interactive launch reported, and nothing for a vendor that cannot apply a model.</summary>
 public partial class AcpHostedAgentRuntimeFactoryTests {
     sealed class CountingModelList : ICliModelList {
         public int Parsed { get; private set; }
@@ -32,7 +32,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
             ReportedModelCatalog reported, FakeAcpAgent? fake = null, ICliModelList? modelList = null,
             DaemonConfig? config = null, AcpVendorDescriptor? descriptor = null) =>
         new(
-            descriptor: descriptor ?? AcpVendorDescriptors.Cursor,
+            descriptor: descriptor ?? AcpVendorDescriptors.Copilot,
             config: config ?? BareConfig(),
             loggerFactory: NullLoggerFactory.Instance,
             connection: new CaptureServerConnection(),
@@ -57,14 +57,16 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
         await fake.DisposeAsync();
     }
 
+    static RuntimeStartContext CopilotContext() => MakeContext("agent-1") with { Vendor = "copilot" };
+
     [Test]
     public async Task An_interactive_launch_keeps_the_models_its_session_offered_for_the_catalog() {
         using var tmp = new TempDir();
         var reported  = new ReportedModelCatalog(tmp.PathTo("reported"));
         var fake      = new FakeAcpAgent();
-        var factory   = CatalogFactory(reported, fake);
+        var factory   = CatalogFactory(reported, fake, config: new DaemonConfig { CopilotPath = "copilot" });
 
-        await LaunchAsync(factory, fake, MakeContext("agent-1"));
+        await LaunchAsync(factory, fake, CopilotContext());
 
         var models = await factory.ProbeModelsAsync(CancellationToken.None);
         await Assert.That(models!.SequenceEqual([
@@ -76,13 +78,13 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
     /// <summary>The daemon's watcher re-probes when a fingerprinted file changes, which is how a
     /// launch's report reaches the advertised catalog without a restart.</summary>
     [Test]
-    public async Task The_reported_list_is_a_fingerprinted_catalog_file() {
+    public async Task Without_a_list_command_the_reported_list_is_the_fingerprinted_catalog_file() {
         using var tmp = new TempDir();
         var reported  = new ReportedModelCatalog(tmp.PathTo("reported"));
 
-        var paths = CatalogFactory(reported, modelList: new CountingModelList()).CatalogFingerprintPaths;
+        var paths = CatalogFactory(reported).CatalogFingerprintPaths;
 
-        await Assert.That(paths.SequenceEqual([reported.PathFor("cursor"), "/home/u/.cursor/cli-config.json"])).IsTrue();
+        await Assert.That(paths.SequenceEqual([reported.PathFor("copilot")])).IsTrue();
     }
 
     [Test]
@@ -90,7 +92,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
         using var tmp = new TempDir();
         var reported  = new ReportedModelCatalog(tmp.PathTo("reported"));
         var fake      = new FakeAcpAgent();
-        var factory   = CatalogFactory(reported, fake, config: new DaemonConfig());
+        var factory   = CatalogFactory(reported, fake, config: new DaemonConfig(), descriptor: AcpVendorDescriptors.Cursor);
 
         await LaunchAsync(factory, fake, ReviewContext());
 
@@ -98,27 +100,44 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
     }
 
     [Test]
-    public async Task A_reported_list_is_advertised_without_running_the_list_command() {
+    public async Task A_restart_resume_keeps_no_list() {
         using var tmp = new TempDir();
         var reported  = new ReportedModelCatalog(tmp.PathTo("reported"));
-        reported.Record("cursor", [new("composer-2.5[fast=true]", "composer-2.5")]);
-        var modelList = new CountingModelList();
+        var fake      = new FakeAcpAgent();
+        var factory   = CatalogFactory(reported, fake, config: new DaemonConfig { CursorPath = "cursor-agent" }, descriptor: AcpVendorDescriptors.Cursor);
 
-        var models = await CatalogFactory(reported, modelList: modelList).ProbeModelsAsync(CancellationToken.None);
+        await LaunchAsync(factory, fake, MakeContext("agent-1") with { ResumeSessionId = "vendor-session-1", Prompt = "the nudge" });
 
-        await Assert.That(models!.Single().Value).IsEqualTo("composer-2.5[fast=true]");
-        await Assert.That(modelList.Parsed).IsEqualTo(0);
+        await Assert.That(fake.ReceivedCalls.Select(c => c.Method)).Contains("session/load");
+        await Assert.That(reported.Read("cursor")).IsNull();
+    }
+
+    /// <summary>One source per vendor: a session's ids would replace the command's for the same models,
+    /// and a pick made from one list would read as withdrawn from the other.</summary>
+    [Test]
+    public async Task A_vendor_with_a_list_command_keeps_no_launch_report() {
+        using var tmp = new TempDir();
+        var reported  = new ReportedModelCatalog(tmp.PathTo("reported"));
+        var fake      = new FakeAcpAgent();
+        var factory   = CatalogFactory(reported, fake, new CountingModelList(),
+            new DaemonConfig { CursorPath = "cursor-agent" }, AcpVendorDescriptors.Cursor);
+
+        await LaunchAsync(factory, fake, MakeContext("agent-1"));
+
+        await Assert.That(reported.Read("cursor")).IsNull();
+        await Assert.That(factory.CatalogFingerprintPaths.SequenceEqual(["/home/u/.cursor/cli-config.json"])).IsTrue();
     }
 
     [Test]
     [RunOn(OS.Linux | OS.MacOs)]
-    public async Task Before_any_launch_the_vendors_list_command_answers() {
+    public async Task A_vendor_with_a_list_command_is_listed_by_it() {
         using var tmp = new TempDir();
         var reported  = new ReportedModelCatalog(tmp.PathTo("reported"));
+        reported.Record("cursor", [new("composer-2.5[fast=true]", "composer-2.5")]);
         var cli       = tmp.CreateExecutable("cursor-agent", "#!/bin/sh\n[ \"$1\" = models ] && printf 'auto\\ncomposer-2.5\\n'\n");
         var config    = new DaemonConfig { Name = "bare", Store = NewPaths(), CursorPath = cli, Binaries = BinaryProbe.FromEnvironment() };
 
-        var models = await CatalogFactory(reported, modelList: new CountingModelList(), config: config)
+        var models = await CatalogFactory(reported, modelList: new CountingModelList(), config: config, descriptor: AcpVendorDescriptors.Cursor)
             .ProbeModelsAsync(CancellationToken.None).WaitAsync(HangGuard);
 
         await Assert.That(models!.Select(m => m.Value).SequenceEqual(["auto", "composer-2.5"])).IsTrue();

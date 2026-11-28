@@ -6,8 +6,8 @@ namespace Capacitor.Cli.Daemon.Services;
 internal interface ICliModelList {
     IReadOnlyList<string> Arguments { get; }
 
-    /// <summary>Daemon environment variables the command must not inherit.</summary>
-    IReadOnlyList<string> UnsetVariables => [];
+    /// <summary>Adjusts the daemon environment the command inherits, so it lists what a hosted launch is offered.</summary>
+    void PrepareEnvironment(IDictionary<string, string?> environment) { }
 
     /// <summary>Files whose change can change the list, such as the vendor's sign-in or provider config.</summary>
     IReadOnlyList<string> FingerprintPaths { get; }

@@ -11,7 +11,9 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity;
 internal sealed class AntigravityModelList(AntigravityPaths paths) : ICliModelList {
     public IReadOnlyList<string> Arguments => ["models"];
 
-    public IReadOnlyList<string> UnsetVariables => ["AGY_ADC_AUTH"];
+    internal const string AdcFlagVariable = "AGY_ADC_AUTH";
+
+    public void PrepareEnvironment(IDictionary<string, string?> environment) => environment.Remove(AdcFlagVariable);
 
     /// <summary>Custom models are declared in agy's CLI settings; the sign-in itself is in the keyring.</summary>
     public IReadOnlyList<string> FingerprintPaths => [paths.CliSettingsJson];

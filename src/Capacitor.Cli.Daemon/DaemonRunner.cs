@@ -1657,8 +1657,10 @@ public static partial class DaemonRunner {
 
     /// <summary>The model-list command of an ACP vendor whose CLI has one.</summary>
     internal static ICliModelList? CliModelListFor(HarnessId harness, HarnessRegistry harnesses) => harness switch {
-        HarnessId.Cursor   => new Harness.Cursor.CursorModelList(harnesses.Of<Core.Harness.Cursor.CursorHarness>().Paths),
-        HarnessId.OpenCode => new OpenCodeModelList(harnesses.Of<Core.Harness.OpenCode.OpenCodeHarness>().Paths),
+        HarnessId.Cursor   => new Harness.Cursor.CursorModelList(
+            harnesses.Of<Core.Harness.Cursor.CursorHarness>().Paths, Environment.GetEnvironmentVariable),
+        HarnessId.OpenCode => new OpenCodeModelList(
+            harnesses.Of<Core.Harness.OpenCode.OpenCodeHarness>().Paths, Environment.GetEnvironmentVariable),
         _                  => null,
     };
 
