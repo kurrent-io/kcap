@@ -981,6 +981,9 @@ public class WorkContextViewSmokeTests {
                 var button = host.Find<Button>(name);
                 await Assert.That(button.IsEffectivelyVisible).IsTrue();
                 var origin = button.TranslatePoint(new Point(button.Bounds.Width / 2, button.Bounds.Height / 2), host.Window)!.Value;
+                // Leave the last row first, as a real pointer does: its Copied tip opens just below the pointer, over the next
+                // row, and a pointer that jumps straight onto a tip keeps it open and presses the tip instead.
+                host.Window.MouseMove(new Point(0, 0));
                 host.Window.MouseMove(origin);
                 host.Window.MouseDown(origin, MouseButton.Left);
                 host.Window.MouseUp(origin, MouseButton.Left);
