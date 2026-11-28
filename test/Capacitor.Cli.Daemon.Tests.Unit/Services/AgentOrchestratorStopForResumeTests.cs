@@ -159,6 +159,21 @@ public class AgentOrchestratorStopForResumeTests {
         await Assert.That(server.ShutdownReports.Any(r => r.AgentId == "park-on-shutdown")).IsFalse();
     }
 
+    /// Only a review-flow agent parks: an interactive Codex agent on the app-server transport stops for
+    /// resume like any other interactive agent.
+    [Test]
+    public async Task An_interactive_app_server_agent_is_prepared_for_resume_not_parked() {
+        var server = new CaptureServerConnection { ParkOutcome = ParkAck.Parked };
+        var orch   = Build(server);
+        var agent  = Seed(orch, "interactive-app-server", runtime: new AgentOrchestratorReviewerParkTests.FakeAppServerRuntime("thread-interactive"));
+
+        await orch.DisposeAsync();
+
+        await Assert.That(server.ParkReports.Any(r => r.AgentId == "interactive-app-server")).IsFalse();
+        await Assert.That(agent.ResumePending).IsTrue();
+        await Assert.That(Ledger().TryRead("interactive-app-server")!.State).IsEqualTo(ResumeState.Resuming);
+    }
+
     /// A park waiting on the interactive stops would report its ack only after their grace, late in
     /// the exit budget; it goes out while a stuck interactive agent is still in its grace.
     [Test]
@@ -402,7 +417,7 @@ public class AgentOrchestratorStopForResumeTests {
     }
 
     static AgentInstance Seed(
-            AgentOrchestrator orch, string id, string? worktree = null, FakeHostedAgentRuntime? runtime = null) {
+            AgentOrchestrator orch, string id, string? worktree = null, IHostedAgentRuntime? runtime = null) {
         var agent = AgentOrchestratorHarness.SeedAcpAgent(
             orch, id, runtime ?? new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: true), worktreePath: worktree);
         orch.WriteLedger(agent, cmd: null, origin: "server", consent: null);

@@ -1430,15 +1430,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// <see cref="ReviewerParkedResumableReason"/> (which would suppress that end).</summary>
     const string ReviewerParkRejectedReason = "reviewer_park_rejected";
 
-    /// <summary>Resume-capability predicate: true only for an app-server hosted Codex
-    /// reviewer, whose <c>thread/start</c> handshake bound a Codex thread id that a later
-    /// <c>thread/resume</c> can reopen — the one runtime that reports the app-server transport
-    /// (<see cref="Harness.Codex.CodexAppServerHostedAgentRuntime"/>; every other runtime reports the
-    /// "pty" default). A PTY / non-Codex reviewer has no resumable thread and never matches. Read off
-    /// the transport label rather than type-switching the runtime — the same value the server validates
-    /// its launch decision against on registration.</summary>
+    /// <summary>A review-flow agent on the Codex app-server transport, whose thread a later
+    /// <c>thread/resume</c> can reopen, so it parks rather than ends. The kind check matters on its own:
+    /// an interactive app-server agent has a thread too, but parking it ends its session for good.</summary>
     static bool IsResumableReviewer(AgentInstance a) =>
-        a.RuntimeTransport == CodexTransportDecision.AppServer;
+        a is { Kind: LaunchKind.ReviewFlow, RuntimeTransport: CodexTransportDecision.AppServer };
 
     /// <summary>The Running ReviewFlow agents the heartbeat should reap now, the daemon's backstop for a
     /// dead or disconnected server. A zero config value disables its rule.
