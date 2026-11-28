@@ -248,12 +248,16 @@
         <Setter Property="Padding" Value="16,12" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
-        <Setter Property="BorderThickness" Value="0,1,0,0" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="Template">
             <ControlTemplate TargetType="ListBoxItem">
-                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                        BorderThickness="{TemplateBinding BorderThickness}">
+                <Panel>
+                    <Border Name="ChoiceRowFill" Background="{TemplateBinding Background}"
+                            CornerRadius="{TemplateBinding CornerRadius}" />
+                    <Border Name="TopDivider" Height="1" VerticalAlignment="Top"
+                            Background="{TemplateBinding BorderBrush}" />
                     <Border Name="FocusRing" BorderThickness="2" BorderBrush="Transparent" CornerRadius="8" Margin="2"
                             Padding="12,8">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
@@ -267,15 +271,36 @@
                                               Foreground="{TemplateBinding Foreground}" />
                         </Grid>
                     </Border>
-                </Border>
+                </Panel>
             </ControlTemplate>
         </Setter>
     </Style>
+    <Style Selector="ListBox.settingsChoices ListBoxItem:nth-child(1) /template/ Border#TopDivider">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:nth-child(1)">
-        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="7,7,0,0" />
+    </Style>
+    <Style Selector="ListBox.settingsChoices ListBoxItem:nth-last-child(1)">
+        <Setter Property="CornerRadius" Value="0,0,7,7" />
+    </Style>
+    <Style Selector="ListBox.settingsChoices ListBoxItem:nth-child(1):nth-last-child(1)">
+        <Setter Property="CornerRadius" Value="7" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:nth-child(1)">
+        <Setter Property="CornerRadius" Value="11,11,0,0" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:nth-last-child(1)">
+        <Setter Property="CornerRadius" Value="0,0,11,11" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:nth-child(1):nth-last-child(1)">
+        <Setter Property="CornerRadius" Value="11" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:pointerover">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass ListBox.settingsChoices ListBoxItem:pointerover">
+        <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:pointerover /template/ Ellipse#Ring">
         <Setter Property="Stroke" Value="{StaticResource KcapMutedBrush}" />
