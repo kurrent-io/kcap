@@ -20,10 +20,10 @@ public class CliModelListProbeTests {
             Interlocked.Increment(ref _argumentCalls);
             return arguments;
         }
-        public Action<IDictionary<string, string?>> Prepare { get; init; } = _ => { };
+        public Action<IDictionary<string, string?>, string> Prepare { get; init; } = (_, _) => { };
         public IReadOnlyList<string> FingerprintPaths => [];
 
-        public void PrepareEnvironment(IDictionary<string, string?> environment) => Prepare(environment);
+        public void PrepareEnvironment(IDictionary<string, string?> environment, string workingDirectory) => Prepare(environment, workingDirectory);
         public string? Seen { get; private set; }
 
         public IReadOnlyList<VendorModelOption>? Parse(string stdout) {
@@ -61,10 +61,12 @@ public class CliModelListProbeTests {
 
     [Test]
     public async Task The_lists_environment_reaches_the_command() {
+        string? seenDirectory = null;
         var models = await Run("""echo "pure:${KCAP_TEST_MODEL_LIST_PURE:-unset}" """,
-            new LineList { Prepare = env => env["KCAP_TEST_MODEL_LIST_PURE"] = "1" });
+            new LineList { Prepare = (env, dir) => { env["KCAP_TEST_MODEL_LIST_PURE"] = "1"; seenDirectory = dir; } });
 
         await Assert.That(models!.Single().Value).IsEqualTo("pure:1");
+        await Assert.That(seenDirectory).IsEqualTo(Tmp.PathTo("work"));
     }
 
     /// <summary>A descendant that keeps the output open after the command exits is killed with the run, so

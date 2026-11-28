@@ -91,7 +91,7 @@ internal static partial class CliModelListProbe {
             psi = new ProcessStartInfo(cliPath) { WorkingDirectory = workingDirectory };
             foreach (var argument in arguments) psi.ArgumentList.Add(argument);
             psi.Environment["NO_COLOR"] = "1";
-            list.PrepareEnvironment(psi.Environment);
+            list.PrepareEnvironment(psi.Environment, workingDirectory);
             psi = WindowsLaunchCommand.Apply(psi, binaries);
         } catch (Exception ex) {
             LogCouldNotStart(logger, ex, vendor);

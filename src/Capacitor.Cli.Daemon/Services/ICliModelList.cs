@@ -7,8 +7,9 @@ internal interface ICliModelList {
     /// <summary>The command's arguments for the CLI at <paramref name="cliPath"/>, whose build may decide them.</summary>
     IReadOnlyList<string> ArgumentsFor(string cliPath);
 
-    /// <summary>Adjusts the daemon environment the command inherits, so it lists what a hosted launch is offered.</summary>
-    void PrepareEnvironment(IDictionary<string, string?> environment) { }
+    /// <summary>Adjusts the daemon environment the command inherits, so it lists what a hosted launch is offered.
+    /// <paramref name="workingDirectory"/> is the probe's own and already exists.</summary>
+    void PrepareEnvironment(IDictionary<string, string?> environment, string workingDirectory) { }
 
     /// <summary>Files whose change can change the list, such as the vendor's sign-in or provider config.</summary>
     IReadOnlyList<string> FingerprintPaths { get; }

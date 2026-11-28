@@ -556,7 +556,8 @@ public static partial class DaemonRunner {
                 sp.GetRequiredService<DaemonConfig>(),
                 sp.GetRequiredService<ILoggerFactory>(),
                 time,
-                modelList: new AntigravityModelList(harnesses.Of<Core.Harness.Antigravity.AntigravityHarness>().Paths),
+                modelList: new AntigravityModelList(
+                    sp.GetRequiredService<DaemonConfig>().Home.Path, sp.GetRequiredService<ILoggerFactory>().CreateLogger<AntigravityModelList>()),
                 requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe")
             )
         );

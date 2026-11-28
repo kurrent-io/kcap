@@ -20,7 +20,7 @@ internal sealed partial class OpenCodeModelList(
     /// <summary>Hosted launches run without external plugins, and a plugin can add a provider. A relative
     /// config layer is made absolute: the probe runs in a directory of its own, where it would name another
     /// file than the one <see cref="FingerprintPaths"/> watches.</summary>
-    public void PrepareEnvironment(IDictionary<string, string?> environment) {
+    public void PrepareEnvironment(IDictionary<string, string?> environment, string workingDirectory) {
         environment[OpenCodeLaunchEnvironment.PureVariable]          = "1";
         environment[OpenCodeLaunchEnvironment.ProjectConfigVariable] = "1";
 

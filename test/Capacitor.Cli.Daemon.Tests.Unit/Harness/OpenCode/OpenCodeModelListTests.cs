@@ -80,7 +80,7 @@ public class OpenCodeModelListTests {
     public async Task The_command_runs_without_plugins_or_project_config() {
         var environment = new Dictionary<string, string?>();
 
-        List.PrepareEnvironment(environment);
+        List.PrepareEnvironment(environment, "/probe");
 
         await Assert.That(environment[OpenCodeLaunchEnvironment.PureVariable]).IsEqualTo("1");
         await Assert.That(environment[OpenCodeLaunchEnvironment.ProjectConfigVariable]).IsEqualTo("1");
@@ -101,7 +101,7 @@ public class OpenCodeModelListTests {
         var environment = new Dictionary<string, string?> { ["OPENCODE_CONFIG"] = Path.Combine("team", "opencode.json") };
         var absolute    = Path.GetFullPath(Path.Combine("team", "opencode.json"));
 
-        list.PrepareEnvironment(environment);
+        list.PrepareEnvironment(environment, "/probe");
 
         await Assert.That(list.FingerprintPaths).Contains(absolute);
         await Assert.That(environment["OPENCODE_CONFIG"]).IsEqualTo(absolute);

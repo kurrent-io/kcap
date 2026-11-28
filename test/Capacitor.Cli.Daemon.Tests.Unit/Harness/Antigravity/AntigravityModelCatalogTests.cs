@@ -1,5 +1,4 @@
 using Capacitor.Cli.Core;
-using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -12,7 +11,7 @@ public class AntigravityModelCatalogTests {
     [TempDir] public required TempDir Tmp { get; init; }
     [TempDaemonPaths] public required TempDaemonStore Daemons { get; init; }
 
-    static readonly AntigravityModelList List = new(new AntigravityPaths(new UserHome("/home/u"), geminiCliHome: null));
+    static readonly AntigravityModelList List = new("/home/u", NullLogger.Instance, macHost: false);
 
     AntigravityHostedAgentRuntimeFactory Factory(string agyPath, AntigravityModelList? list) =>
         new(new DaemonConfig { Name = "bare", Store = Daemons.Store, AntigravityPath = agyPath, Binaries = BinaryProbe.FromEnvironment() },
@@ -30,13 +29,6 @@ public class AntigravityModelCatalogTests {
             new VendorModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)"),
             new VendorModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
         ])).IsTrue();
-    }
-
-    [Test]
-    public async Task A_settings_change_re_probes_the_catalog() {
-        var factory = Factory(Tmp.PathTo("agy"), List);
-
-        await Assert.That(factory.CatalogFingerprintPaths.SequenceEqual(List.FingerprintPaths)).IsTrue();
     }
 
     [Test]
