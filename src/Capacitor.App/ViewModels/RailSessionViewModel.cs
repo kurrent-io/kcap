@@ -157,6 +157,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
                 this.RaisePropertyChanged(nameof(LinkedPullRequestTip));
                 this.RaisePropertyChanged(nameof(HasPullRequest));
                 this.RaisePropertyChanged(nameof(HasSimplifiedSubline));
+                this.RaisePropertyChanged(nameof(ShowsInlinePullRequest));
                 this.RaisePropertyChanged(nameof(PullRequestAccessibleName));
             }).DisposeWith(_disposables);
         // Pending launches open a local workspace; publication must keep that row selected.
@@ -183,6 +184,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             .Subscribe(_ => {
                 this.RaisePropertyChanged(nameof(ShowsActiveStatus));
                 this.RaisePropertyChanged(nameof(HasSimplifiedSubline));
+                this.RaisePropertyChanged(nameof(ShowsInlinePullRequest));
             })
             .DisposeWith(_disposables);
 
@@ -295,7 +297,9 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
 
     public bool ShowsActiveStatus => Status is { HasLabel: true, IsDone: false };
 
-    public bool HasSimplifiedSubline => ShowsActiveStatus || HasPullRequest || !string.IsNullOrEmpty(CompactSubtleMeta);
+    public bool HasSimplifiedSubline => ShowsActiveStatus || !string.IsNullOrEmpty(CompactSubtleMeta);
+
+    public bool ShowsInlinePullRequest => HasPullRequest && !HasSimplifiedSubline;
 
     void RefreshMeta() => RefreshMeta(_row.Value);
 
@@ -304,6 +308,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         CompactAge = IsStarting || row.Origin == AgentOrigin.Remote ? "" : CompactAgeFor(row);
         CompactSubtleMeta = SubtleMetaFor(row);
         this.RaisePropertyChanged(nameof(HasSimplifiedSubline));
+        this.RaisePropertyChanged(nameof(ShowsInlinePullRequest));
     }
 
     string CompactAgeFor(AgentRow row) {

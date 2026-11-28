@@ -140,5 +140,17 @@ public class RailKeyboardSmokeTests {
             Pump(window);
             Press(window, PhysicalKey.ArrowDown);
             await Assert.That(Describe(Focused(window))).IsEqualTo("row:First");
+
+            // Row title and compact age never overlap horizontally, and Modern's compose icon renders visibly.
+            var firstRow = list.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("railRow"));
+            var titleBlock = firstRow.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SimplifiedRowTitle");
+            var ageBlock = firstRow.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SimplifiedRowAge");
+            await Assert.That(ageBlock.Bounds.Left).IsGreaterThanOrEqualTo(titleBlock.Bounds.Right);
+
+            window.Classes.Add("modern");
+            Pump(window);
+            var newBtn = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SimplifiedNewSessionButton");
+            var composeIcon = newBtn.GetVisualDescendants().OfType<AppIcon>().Single(i => i.Classes.Contains("newSessionCompose"));
+            await Assert.That(composeIcon.IsEffectivelyVisible).IsTrue();
         }));
 }
