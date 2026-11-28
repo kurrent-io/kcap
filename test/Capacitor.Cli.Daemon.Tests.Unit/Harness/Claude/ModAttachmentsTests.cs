@@ -377,6 +377,30 @@ public class ModAttachmentsTests {
         await Assert.That(server.StatusChangedCalls).IsEquivalentTo([(agentId, "Running")]);
     }
 
+    /// <summary>A running report the server answers after its budget still landed: once it does, nothing is sent again,
+    /// however slow the server stays.</summary>
+    [Test]
+    public async Task A_running_report_answered_after_its_budget_is_not_sent_again() {
+        var server = new CaptureServerConnection();
+        await using var attachments = Attachments(server);
+
+        // Completes inline, so the late answer is settled before the sweeps below run.
+        var answering = new TaskCompletionSource();
+        server.StatusChangedGate = answering;
+
+        var attach = AttachAsync(attachments);
+        await Within(server.StatusChangedEntered.Task);
+        _time.Advance(TimeSpan.FromSeconds(2));
+        await Within(attach);
+
+        server.StatusChangedGate = null;
+        answering.SetResult();
+        await Within(attachments.SweepAsync());
+        await Within(attachments.SweepAsync());
+
+        await Assert.That(server.StatusChangedAttempts).IsEqualTo(1);
+    }
+
     /// <summary>A sweep that registers an attachment and then fails to report it running leaves the report to the next
     /// sweep, rather than waiting on the server for it twice while every other session's reports wait behind it.</summary>
     [Test]

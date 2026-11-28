@@ -94,8 +94,9 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     readonly HashSet<string> _unregistered      = new(StringComparer.Ordinal);
     readonly HashSet<string> _unregisterPending = new(StringComparer.Ordinal);
 
-    // Registered, and not yet reported running: the server shows them starting until it is told.
-    readonly HashSet<string> _unreported = new(StringComparer.Ordinal);
+    // Registered, and not yet reported running: the server shows them starting until it is told. Each names the report
+    // last sent for it, so an answer that comes late settles only that one.
+    readonly Dictionary<string, object> _unreported = new(StringComparer.Ordinal);
     readonly Dictionary<Guid, ModHandover> _handedOver = [];
 
     // Handed over, with the reply carrying them to the mod not yet written: an idle poll may come before it arrives.
@@ -867,6 +868,8 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// only for the attachment still held. One with no time left, or that does not go, is the sweep's to send on its own:
     /// registering again would put the agent back to starting.</summary>
     async Task ReportRunningAsync(ModAttachmentRecord record, TimeSpan budget) {
+        var sent = new object();
+
         lock (_gate) {
             if (!_live.TryGetValue(record.AgentId, out var runtime) || runtime.Attachment != record) {
                 _unreported.Remove(record.AgentId);
@@ -874,20 +877,43 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
                 return;
             }
 
-            _unreported.Add(record.AgentId);
+            _unreported[record.AgentId] = sent;
         }
 
         if (budget <= TimeSpan.Zero) return;
 
+        // Armed before the call goes, so a test that waits for the call to arrive and then moves its clock finds it running.
+        using var deadline = new CancellationTokenSource(budget, _time);
+        var report = _server.AgentStatusChangedAsync(record.AgentId, RunningStatus, record.SessionId);
+
         try {
-            await _server.AgentStatusChangedAsync(record.AgentId, RunningStatus, record.SessionId).WaitAsync(budget, _time, CancellationToken.None);
+            await report.WaitAsync(deadline.Token);
         } catch (Exception ex) {
             LogRunningReportFailed(record.AgentId, ex.Message);
+
+            // The call goes on past the budget, and a slow server that answers it has taken the report.
+            if (deadline.IsCancellationRequested) _ = SettleLateAsync(report, record.AgentId, sent);
 
             return;
         }
 
-        lock (_gate) _unreported.Remove(record.AgentId);
+        Reported(record.AgentId, sent);
+    }
+
+    async Task SettleLateAsync(Task report, string agentId, object sent) {
+        try {
+            await report;
+        } catch (Exception) {
+            return;
+        }
+
+        Reported(agentId, sent);
+    }
+
+    void Reported(string agentId, object sent) {
+        lock (_gate) {
+            if (_unreported.TryGetValue(agentId, out var pending) && pending == sent) _unreported.Remove(agentId);
+        }
     }
 
     /// <summary>The running reports that did not go, each under its own agent's gate. One whose registration has not gone
@@ -899,7 +925,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
             ModAttachmentRecord record;
 
             lock (_gate) {
-                if (!_unreported.Contains(agentId) || _unregistered.Contains(agentId) || !_live.TryGetValue(agentId, out var runtime)) return;
+                if (!_unreported.ContainsKey(agentId) || _unregistered.Contains(agentId) || !_live.TryGetValue(agentId, out var runtime)) return;
 
                 record = runtime.Attachment;
             }
@@ -946,8 +972,10 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
             // Taken together, so a report that fails in this sweep's own registration waits for the next sweep.
             lock (_gate) {
                 pending = [.. _unregistered];
-                _unreported.RemoveWhere(agentId => !_live.ContainsKey(agentId));
-                unreported = [.. _unreported.Where(agentId => !_unregistered.Contains(agentId))];
+
+                foreach (var agentId in _unreported.Keys.Where(agentId => !_live.ContainsKey(agentId)).ToList()) _unreported.Remove(agentId);
+
+                unreported = [.. _unreported.Keys.Where(agentId => !_unregistered.Contains(agentId))];
             }
 
             if (pending.Length > 0) await RegisterAllAsync(pending);

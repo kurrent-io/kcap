@@ -417,6 +417,12 @@ sealed class CaptureServerConnection : ServerConnection {
 
     int _statusChangedAttempts;
 
+    /// <summary>While set, every AgentStatusChangedAsync call is recorded and then held until this completes;
+    /// <see cref="StatusChangedEntered"/> completes once one is held.</summary>
+    public TaskCompletionSource? StatusChangedGate { get; set; }
+
+    public TaskCompletionSource StatusChangedEntered { get; set; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
     public override Task AgentStatusChangedAsync(string agentId, string status, string? sessionId) {
         Interlocked.Increment(ref _statusChangedAttempts);
 
@@ -431,7 +437,11 @@ sealed class CaptureServerConnection : ServerConnection {
         lock (StatusChangedCalls) StatusChangedCalls.Add((agentId, status));
         lock (StatusChangedWithSession) StatusChangedWithSession.Add((agentId, status, sessionId));
 
-        return Task.CompletedTask;
+        if (StatusChangedGate is not { } gate) return Task.CompletedTask;
+
+        StatusChangedEntered.TrySetResult();
+
+        return gate.Task;
     }
 
     /// <summary>Invoked when AgentUnregisteredAsync runs — the last step of
