@@ -114,18 +114,28 @@ static class ServiceEnvironment {
     const string TokenCommandKey = "KCAP_COPILOT_TOKEN_CMD";
 
     /// <summary>Production entry point: capture from the current process env, completing the
-    /// Antigravity ADC trio from gcloud's own on-disk state where the operator exported nothing —
-    /// the same silent capture every other key gets. Install time is the one moment this is
+    /// Antigravity ADC trio from gcloud's own on-disk state where
+    /// <see cref="Harness.Antigravity.AntigravityAdcTrio.Derives"/> allows it and the operator exported
+    /// nothing — the same silent capture every other key gets. Install time is the one moment this is
     /// legitimate: the operator is running the command, and the daemon itself still never reads a
     /// credential location of its own accord.</summary>
     public static IReadOnlyDictionary<string, string> Capture(string? profileName, Core.ConfigRoot config, Core.UserHome home) {
-        // Windows derives nothing, so it must also LOOK at nothing: reading the credential location
-        // and discarding the result downstream is still the probe the boundary forbids.
-        var isWindows = OperatingSystem.IsWindows();
-        var gcloud    = isWindows ? null : GcloudConfig.ConfigDir(home);
+        var isWindows       = OperatingSystem.IsWindows();
+        var signInReachable = Harness.Antigravity.AntigravityAdcTrio.SignInReachable;
+        var source          = Snapshot();
 
-        return Build(profileName, Snapshot(), config, isWindows,
-            adcCredentialsPath: Harness.Antigravity.AntigravityAdcTrio.ExistingCredentialsPath(gcloud),
+        // Windows derives nothing, so it LOOKS at nothing, and the ADC file is looked for only where it
+        // will be used: reading a credential location and discarding the result is still the probe the
+        // boundary forbids. The active project is not a credential.
+        source.TryGetValue(Harness.Antigravity.AntigravityAdcTrio.FlagKey, out var flag);
+        var gcloud      = isWindows ? null : GcloudConfig.ConfigDir(home);
+        var credentials = Harness.Antigravity.AntigravityAdcTrio.Derives(signInReachable, flag)
+            ? Harness.Antigravity.AntigravityAdcTrio.ExistingCredentialsPath(gcloud)
+            : null;
+
+        return Build(profileName, source, config, isWindows,
+            adcCredentialsPath: credentials,
+            signInReachable:    signInReachable,
             gcloudProject:      GcloudConfig.DefaultProject(gcloud));
     }
 
@@ -151,9 +161,13 @@ static class ServiceEnvironment {
     /// <summary>Pure: select the relevant keys from <paramref name="source"/>, pin the profile and the
     /// config root.</summary>
     /// <param name="isWindows">Platform, passed rather than probed so the exclusion is testable.</param>
+    /// <param name="signInReachable">Whether a hosted agy reaches its own sign-in
+    /// (<see cref="Harness.Antigravity.AntigravityAdcTrio.SignInReachable"/>), passed for the same reason.</param>
     public static IReadOnlyDictionary<string, string> Build(
             string? profileName, IReadOnlyDictionary<string, string> source, Core.ConfigRoot config,
-            bool isWindows = false, string? adcCredentialsPath = null, string? gcloudProject = null) {
+            bool isWindows = false, string? adcCredentialsPath = null,
+            bool signInReachable = false,
+            string? gcloudProject = null) {
         var env = new Dictionary<string, string>(StringComparer.Ordinal);
         string[] keys = isWindows
             ? [.. Keys, .. ReviewerConsentKeys, .. GoogleConfigKeys]
@@ -166,8 +180,14 @@ static class ServiceEnvironment {
 
         // POSIX only: Windows carries no GOOGLE_APPLICATION_CREDENTIALS at all (no owner-only unit
         // guarantee), so the trio can never complete there and a derived half would only mislead.
-        if (!isWindows)
-            Harness.Antigravity.AntigravityAdcTrio.Complete(env, adcCredentialsPath, gcloudProject);
+        if (!isWindows) {
+            env.TryGetValue(Harness.Antigravity.AntigravityAdcTrio.FlagKey, out var flag);
+
+            if (Harness.Antigravity.AntigravityAdcTrio.Derives(signInReachable, flag))
+                Harness.Antigravity.AntigravityAdcTrio.Complete(env, adcCredentialsPath, gcloudProject);
+            else
+                Harness.Antigravity.AntigravityAdcTrio.CompleteProject(env, gcloudProject);
+        }
 
         // From the installer's context rather than captured from its environment: a unit inherits
         // nothing, so a captured root would be baked only when one happened to be exported — and the

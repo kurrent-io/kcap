@@ -22,6 +22,43 @@ public class AntigravityAdcTrioTests {
         await Assert.That(AntigravityAdcTrio.ExistingCredentialsPath(null)).IsNull();
     }
 
+    /// <summary>Where a hosted agy reaches its own sign-in, the flag would turn it away from that sign-in,
+    /// so only an operator who exported the flag gets the rest filled in. Elsewhere ADC is the only way in.</summary>
+    [Test]
+    [Arguments(true, null, false)]
+    [Arguments(true, "", false)]
+    [Arguments(true, "0", false)]
+    [Arguments(true, "1", true)]
+    [Arguments(true, " 1 ", false)]
+    [Arguments(false, null, true)]
+    public async Task The_trio_is_derived_unasked_only_where_the_sign_in_is_unreachable(
+            bool signInReachable, string? exportedFlag, bool derives) =>
+        await Assert.That(AntigravityAdcTrio.Derives(signInReachable, exportedFlag)).IsEqualTo(derives);
+
+    /// <summary>Where a hosted agy uses its own sign-in, a project exported for Gemini says nothing about
+    /// agy, so it must not read as a partial trio. The flag is what puts agy on ADC.</summary>
+    [Test]
+    public async Task Where_the_sign_in_is_reachable_only_the_flag_makes_a_trio_worth_reporting() {
+        var projectOnly = AntigravityAdcTrio.Status(
+            new Dictionary<string, string> { ["GOOGLE_CLOUD_PROJECT"] = "p" }, signInReachable: true);
+        await Assert.That(projectOnly.AnyPresent).IsFalse();
+
+        // An empty flag is the operator refusing ADC, which leaves agy on its own sign-in.
+        var refused = AntigravityAdcTrio.Status(
+            new Dictionary<string, string> { ["AGY_ADC_AUTH"] = "", ["GOOGLE_CLOUD_PROJECT"] = "p" }, signInReachable: true);
+        await Assert.That(refused.AnyPresent).IsFalse();
+
+        // agy reads only the literal 1, so a padded value leaves it on its own sign-in.
+        var padded = AntigravityAdcTrio.Status(
+            new Dictionary<string, string> { ["AGY_ADC_AUTH"] = " 1 " }, signInReachable: true);
+        await Assert.That(padded.AnyPresent).IsFalse();
+
+        var flagOnly = AntigravityAdcTrio.Status(
+            new Dictionary<string, string> { ["AGY_ADC_AUTH"] = "1" }, signInReachable: true);
+        await Assert.That(flagOnly.AnyPresent).IsTrue();
+        await Assert.That(flagOnly.Missing).IsEquivalentTo(new[] { "GOOGLE_CLOUD_PROJECT", "GOOGLE_APPLICATION_CREDENTIALS" });
+    }
+
     [Test]
     public async Task AgyTrio_reports_complete_partial_and_absent() {
         var complete = AntigravityAdcTrio.Status(new Dictionary<string, string> {

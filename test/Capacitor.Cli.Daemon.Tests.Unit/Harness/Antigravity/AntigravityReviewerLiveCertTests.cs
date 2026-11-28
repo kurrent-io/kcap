@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Services;
@@ -30,11 +31,10 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity;
 /// <para><b>Gated</b> behind <c>KCAP_ANTIGRAVITY_REVIEWER_LIVE=1</c>: CI has no <c>agy</c> binary and
 /// no Google account, and each case spends real model turns. Requires <c>agy</c> on <c>PATH</c> (or
 /// <c>KCAP_ANTIGRAVITY_PATH</c>) — the harness records that build as this daemon's minimum, exactly
-/// as enabling the reviewer does — plus the same durable ADC
-/// credentials a supervised daemon needs — <c>gcloud auth application-default login</c>,
-/// <c>GOOGLE_CLOUD_PROJECT</c> and <c>AGY_ADC_AUTH=1</c> — which the launch path deliberately
-/// INHERITS from this process's environment rather than re-stamping, exactly as it inherits them
-/// from the daemon's.</para>
+/// as enabling the reviewer does — plus whatever auth a hosted agy uses on this host: agy's own sign-in
+/// on macOS and Windows, or, on Linux or with <c>AGY_ADC_AUTH=1</c> exported, the durable ADC credentials
+/// a supervised daemon needs (<c>gcloud auth application-default login</c>, <c>GOOGLE_CLOUD_PROJECT</c>).
+/// The harness hands this process's flag to the launch the way a daemon's boot does.</para>
 /// </summary>
 public class AntigravityReviewerLiveCertTests {
     const string GateEnvVar = "KCAP_ANTIGRAVITY_REVIEWER_LIVE";
@@ -59,17 +59,18 @@ public class AntigravityReviewerLiveCertTests {
     static void Gate() {
         Skip.Unless(Environment.GetEnvironmentVariable(GateEnvVar) == "1",
             $"Gated live certification of the unattended Antigravity reviewer — set {GateEnvVar}=1 to run "
-          + "(spends real agy turns; needs `agy` on PATH, and the daemon's "
+          + "(spends real agy turns; needs `agy` on PATH and signed in, or on Linux the daemon's "
           + "own ADC credentials: gcloud auth application-default login, GOOGLE_CLOUD_PROJECT=<project>, "
           + "AGY_ADC_AUTH=1). Re-run it against a new agy before recommending that build to operators.");
 
-        // A signed-in agy on Windows authenticates under the redirected home without ADC, so there is
-        // no ADC environment to demand there.
-        if (!OperatingSystem.IsWindows()
+        // A signed-in agy authenticates under the private home on macOS and Windows, so ADC is demanded
+        // only where it is the way in, or where the operator chose it.
+        var adc = Environment.GetEnvironmentVariable(AntigravityAdcFlag.Variable) == "1";
+        if ((adc || !(OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()))
          && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GOOGLE_CLOUD_PROJECT")))
             throw new InvalidOperationException(
                 $"{GateEnvVar}=1 but GOOGLE_CLOUD_PROJECT is unset. The launch path inherits the ADC "
-              + "variables from this process rather than re-stamping them, so agy would sit on an "
+              + "credentials from this process rather than re-stamping them, so agy would sit on an "
               + "interactive login and the run would fail as antigravity_reviewer_launch_timeout — "
               + "naming the deadline rather than the missing project. Export GOOGLE_CLOUD_PROJECT (and "
               + "AGY_ADC_AUTH=1) and re-run.");
@@ -271,7 +272,9 @@ public class AntigravityReviewerLiveCertTests {
                 Name                                  = "agy-live-cert",
                 DaemonEpoch                           = "cert-" + Guid.NewGuid().ToString("N")[..8],
                 Binaries                               = BinaryProbe.FromEnvironment(),
-                Store                                 = daemons.Store
+                Store                                 = daemons.Store,
+                Home                                  = UserHome.FromEnvironment(),
+                AntigravityAdcAuth                    = Environment.GetEnvironmentVariable(AntigravityAdcFlag.Variable),
             };
 
             // Seeded through the DAEMON's own path, not a hand-written record: production records the
