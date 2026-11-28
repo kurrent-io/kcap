@@ -94,8 +94,8 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     readonly HashSet<string> _unregistered      = new(StringComparer.Ordinal);
     readonly HashSet<string> _unregisterPending = new(StringComparer.Ordinal);
 
-    // Registered, and not yet reported running: the server shows them starting until it is told. Each names the report
-    // last sent for it, so an answer that comes late settles only that one.
+    // Registered, and not yet reported running: the server shows them starting until it is told. Each names the
+    // registration being reported, so any answer to it settles it, late or not, and none to an earlier one does.
     readonly Dictionary<string, object> _unreported = new(StringComparer.Ordinal);
     readonly Dictionary<Guid, ModHandover> _handedOver = [];
 
@@ -233,7 +233,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         }
 
         var left = AttachReplyBudget - _time.GetElapsedTime(requested);
-        await ReportRunningAsync(record, left < ReportBudget ? left : ReportBudget);
+        await ReportRunningAsync(record, left < ReportBudget ? left : ReportBudget, new object());
 
         LogAttached(agentId, replacesAgentId);
 
@@ -845,7 +845,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
         if (answer.Registered) {
             lock (_gate) _unregistered.Remove(agentId);
-            await ReportRunningAsync(record, ReportBudget);
+            await ReportRunningAsync(record, ReportBudget, new object());
 
             return;
         }
@@ -867,9 +867,8 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// nothing to a starting agent. Run under the agent's serial gate, so it never follows the agent's unregistration, and
     /// only for the attachment still held. One with no time left, or that does not go, is the sweep's to send on its own:
     /// registering again would put the agent back to starting.</summary>
-    async Task ReportRunningAsync(ModAttachmentRecord record, TimeSpan budget) {
-        var sent = new object();
-
+    /// <param name="sent">The registration being reported: a new one for each registration, the same for its retries.</param>
+    async Task ReportRunningAsync(ModAttachmentRecord record, TimeSpan budget, object sent) {
         lock (_gate) {
             if (!_live.TryGetValue(record.AgentId, out var runtime) || runtime.Attachment != record) {
                 _unreported.Remove(record.AgentId);
@@ -923,14 +922,15 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
             using var serial = await _serial.EnterAsync(agentId, CancellationToken.None);
 
             ModAttachmentRecord record;
+            object              sent;
 
             lock (_gate) {
-                if (!_unreported.ContainsKey(agentId) || _unregistered.Contains(agentId) || !_live.TryGetValue(agentId, out var runtime)) return;
+                if (!_unreported.TryGetValue(agentId, out sent!) || _unregistered.Contains(agentId) || !_live.TryGetValue(agentId, out var runtime)) return;
 
                 record = runtime.Attachment;
             }
 
-            await ReportRunningAsync(record, ReportBudget);
+            await ReportRunningAsync(record, ReportBudget, sent);
         }));
 
     /// <summary>The reports go at once, whatever stage a sweep already running has reached, and the server is asked

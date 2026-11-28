@@ -401,6 +401,41 @@ public class ModAttachmentsTests {
         await Assert.That(server.StatusChangedAttempts).IsEqualTo(1);
     }
 
+    /// <summary>A sweep's retry reports the same registration as the report before it, so an answer to the earlier one that
+    /// arrives while the retry waits settles it all the same, and later sweeps send nothing more.</summary>
+    [Test]
+    public async Task A_late_answer_settles_a_report_its_retry_is_still_waiting_on() {
+        var server = new CaptureServerConnection();
+        await using var attachments = Attachments(server);
+
+        // Completes inline, so the late answer is settled before the sweeps below run.
+        var first = new TaskCompletionSource();
+        server.StatusChangedGate = first;
+
+        var attach = AttachAsync(attachments);
+        await Within(server.StatusChangedEntered.Task);
+        _time.Advance(TimeSpan.FromSeconds(2));
+        await Within(attach);
+
+        var retry = Gate();
+        server.StatusChangedGate    = retry;
+        server.StatusChangedEntered = Gate();
+        var retrying = attachments.SweepAsync();
+        await Within(server.StatusChangedEntered.Task);
+
+        first.SetResult();
+        _time.Advance(TimeSpan.FromSeconds(2));
+        await Within(retrying);
+
+        server.StatusChangedGate = null;
+        await Within(attachments.SweepAsync());
+        await Within(attachments.SweepAsync());
+
+        await Assert.That(server.StatusChangedAttempts).IsEqualTo(2);
+
+        retry.SetException(new IOException("connection reset"));
+    }
+
     /// <summary>A sweep that registers an attachment and then fails to report it running leaves the report to the next
     /// sweep, rather than waiting on the server for it twice while every other session's reports wait behind it.</summary>
     [Test]
