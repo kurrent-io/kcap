@@ -1,0 +1,39 @@
+using System.Text.RegularExpressions;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Cursor;
+using Capacitor.Cli.Daemon.Services;
+
+namespace Capacitor.Cli.Daemon.Harness.Cursor;
+
+/// <summary><c>cursor-agent models</c>: an "Available models" heading, one <c>id - Name</c> line per
+/// model, marked <c>(current, default)</c> where it applies, then a tip. The ids are Cursor's display
+/// ids, which a launch resolves against its session's parameterized ones.</summary>
+internal sealed partial class CursorModelList(CursorPaths paths) : ICliModelList {
+    const string Heading = "Available models";
+    const string Tip     = "Tip:";
+
+    public IReadOnlyList<string> Arguments => ["models"];
+
+    public IReadOnlyList<string> FingerprintPaths => [Path.Combine(paths.CursorDir, "cli-config.json")];
+
+    public IReadOnlyList<VendorModelOption>? Parse(string stdout) {
+        var lines = stdout.Split('\n').Select(l => l.Trim()).ToArray();
+        var start = Array.IndexOf(lines, Heading);
+        if (start < 0) return null;
+
+        var models = new List<VendorModelOption>();
+        foreach (var line in lines.Skip(start + 1)) {
+            if (line.StartsWith(Tip, StringComparison.Ordinal)) break;
+
+            var entry = Markers().Replace(line, "");
+            var dash  = entry.IndexOf(" - ", StringComparison.Ordinal);
+            var id    = (dash < 0 ? entry : entry[..dash]).Trim();
+            var name  = dash < 0 ? "" : entry[(dash + 3)..].Trim();
+            if (id.Length > 0) models.Add(new(id, name.Length > 0 ? name : id));
+        }
+        return models.Count == 0 ? null : models;
+    }
+
+    [GeneratedRegex(@"\s+\((?:current|default)(?:,\s*(?:current|default))*\)$")]
+    private static partial Regex Markers();
+}

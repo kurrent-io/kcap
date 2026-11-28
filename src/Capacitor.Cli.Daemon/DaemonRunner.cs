@@ -527,17 +527,21 @@ public static partial class DaemonRunner {
         ];
 
         foreach (var descriptor in acpVendors) {
-            builder.Services.AddSingleton<IHostedAgentRuntimeFactory>(sp =>
-                new AcpHostedAgentRuntimeFactory(
+            builder.Services.AddSingleton<IHostedAgentRuntimeFactory>(sp => {
+                var daemonConfig = sp.GetRequiredService<DaemonConfig>();
+                return new AcpHostedAgentRuntimeFactory(
                     descriptor,
-                    sp.GetRequiredService<DaemonConfig>(),
+                    daemonConfig,
                     sp.GetRequiredService<ILoggerFactory>(),
                     sp.GetRequiredService<ServerConnection>(), time,
                     permissionBroker: sp.GetRequiredService<PermissionPromptBroker>(),
                     permissionDecisionLog: sp.GetRequiredService<PermissionDecisionLog>(),
+                    reportedModels: new ReportedModelCatalog(
+                        ReportedModelCatalog.DirectoryFor(daemonConfig.Store.StateDirectory(daemonConfig.Name))),
+                    modelList: CliModelListFor(descriptor.Harness, harnesses),
                     policyJudge: sp.GetRequiredService<PolicyJudgeGateway>()
-                )
-            );
+                );
+            });
         }
 
         // Not an ACP factory: agy speaks NDJSON over one child process PER TURN, so it carries its own
@@ -548,7 +552,8 @@ public static partial class DaemonRunner {
             new AntigravityHostedAgentRuntimeFactory(
                 sp.GetRequiredService<DaemonConfig>(),
                 sp.GetRequiredService<ILoggerFactory>(),
-                time
+                time,
+                modelList: new AntigravityModelList(harnesses.Of<Core.Harness.Antigravity.AntigravityHarness>().Paths)
             )
         );
 
@@ -1649,6 +1654,13 @@ public static partial class DaemonRunner {
     }
 
     static bool IsCodex(string vendor) => HarnessNames.From(vendor) == HarnessId.Codex;
+
+    /// <summary>The model-list command of an ACP vendor whose CLI has one.</summary>
+    internal static ICliModelList? CliModelListFor(HarnessId harness, HarnessRegistry harnesses) => harness switch {
+        HarnessId.Cursor   => new Harness.Cursor.CursorModelList(harnesses.Of<Core.Harness.Cursor.CursorHarness>().Paths),
+        HarnessId.OpenCode => new OpenCodeModelList(harnesses.Of<Core.Harness.OpenCode.OpenCodeHarness>().Paths),
+        _                  => null,
+    };
 
     /// <summary>Fingerprints, then probes, each advertised vendor's catalog and, for the vendor whose
     /// catalog depends on the account, each registered account's catalog under its own directory.</summary>

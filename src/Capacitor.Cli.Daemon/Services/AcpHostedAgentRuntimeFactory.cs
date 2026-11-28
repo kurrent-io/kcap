@@ -55,6 +55,10 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         PermissionPromptBroker? permissionBroker = null,
         // Audit sink for locally-settled permissions; null (tests) skips the record.
         PermissionDecisionLog? permissionDecisionLog = null,
+        // Where each interactive launch's model list is kept for the catalog; null keeps none.
+        ReportedModelCatalog? reportedModels = null,
+        // The vendor's own model-list command, asked only while no launch has reported a list.
+        ICliModelList? modelList = null,
         // The server's policy judge for a call the launch's policy leaves undecided; null never consults.
         PolicyJudgeGateway? policyJudge = null
     ) : IHostedAgentRuntimeFactory {
@@ -145,6 +149,37 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         : config.PathSlot(descriptor.Harness).Read();
 
     public bool IsAvailable() => ResolveCli(descriptor, config) is not null;
+
+    /// <summary>The list the last interactive launch reported, else the vendor's own list command. A
+    /// vendor that cannot apply a model publishes none: a pick would be dropped at launch.</summary>
+    public Task<IReadOnlyList<VendorModelOption>?> ProbeModelsAsync(CancellationToken ct) {
+        if (!SupportsModelSelection) return Task.FromResult<IReadOnlyList<VendorModelOption>?>(null);
+        if (reportedModels?.Read(Vendor) is { } reported) return Task.FromResult<IReadOnlyList<VendorModelOption>?>(reported);
+        if (modelList is null || ResolveCli(descriptor, config) is not { } cli) return Task.FromResult<IReadOnlyList<VendorModelOption>?>(null);
+
+        return CliModelListProbe.RunAsync(
+            Vendor, cli, modelList, CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
+            config.Binaries, _timeProvider, _logger, ct);
+    }
+
+    public IReadOnlyList<string> CatalogFingerprintPaths {
+        get {
+            if (!SupportsModelSelection) return [];
+            IReadOnlyList<string> reported = reportedModels is null ? [] : [reportedModels.PathFor(Vendor)];
+            return [.. reported, .. modelList?.FingerprintPaths ?? []];
+        }
+    }
+
+    void RecordReportedModels(AcpHostedAgentRuntime runtime) {
+        if (reportedModels is null || !SupportsModelSelection) return;
+
+        try {
+            if (reportedModels.Record(Vendor, runtime.AvailableModels))
+                LogReportedModels(Vendor, runtime.AvailableModels.Count);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            LogReportedModelsNotKept(ex, Vendor);
+        }
+    }
 
     static string? ResolveCli(AcpVendorDescriptor descriptor, DaemonConfig config) {
         var command = config.PathSlot(descriptor.Harness).Read();
@@ -454,6 +489,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         }
 
         LogSurfaceOnceIfEstablished();
+
+        // A reviewer may run under another home, whose list need not be the user's.
+        if (!ctx.IsReviewFlow) RecordReportedModels(runtime);
 
         // The runtime IS the transcript source (it implements
         // IAcpTranscriptSource directly) — hand it back on HostedRuntimeStart so the orchestrator can
@@ -1332,6 +1370,12 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "ACP hosted agent launch: agentId={AgentId} vendor={Vendor} cwd={Cwd}")]
     partial void LogLaunching(string agentId, string vendor, string cwd);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "ACP {Vendor} reported {Count} models; kept for the model catalog")]
+    partial void LogReportedModels(string vendor, int count);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "ACP {Vendor} reported models could not be kept for the model catalog")]
+    partial void LogReportedModelsNotKept(Exception ex, string vendor);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "ACP reviewer MCP surface: agentId={AgentId} vendor={Vendor} transport={Transport} servers=[{ServerNames}]")]
     partial void LogReviewerMcpSurface(string agentId, string vendor, string transport, string serverNames);
