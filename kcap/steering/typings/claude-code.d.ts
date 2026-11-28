@@ -1,5 +1,5 @@
 // The part of Claude Code's mod API this plugin uses, for `tsc` alone: the engine's own declarations are not ours to
-// ship. `claude plugin test` runs the real engine, so this drifting from it shows there.
+// ship. `claude plugin validate --strict` type-checks against the engine's own, so drift from them fails there.
 
 interface AbortSignal {
   readonly aborted: boolean
@@ -110,7 +110,12 @@ declare module 'claude-code' {
     isStderrTruncated: boolean
   }
 
-  export type HttpInit = { method?: string; headers?: Record<string, string>; body?: string; socketPath?: string }
+  export type HttpInit = {
+    method?: string
+    headers?: Record<string, string>
+    body?: string | { base64: string }
+    socketPath?: string
+  }
 
   export type HttpResponse = { status: number; ok: boolean; headers: Record<string, string>; text: string }
 
