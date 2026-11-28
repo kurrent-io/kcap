@@ -23,6 +23,19 @@ public class AntigravityModelListTests {
         ])).IsTrue();
     }
 
+    /// <summary>The terminal shape: columns aligned with spaces rather than a TAB.</summary>
+    [Test]
+    public async Task Space_aligned_columns_parse_alike() {
+        var models = List.Parse(
+            "gemini-4-neon-high             Gemini 4 Neon (High)\n"
+          + "gemini-pro-orchestrator-argon  Orchestrator (Argon)\n");
+
+        await Assert.That(models!.SequenceEqual([
+            new VendorModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)"),
+            new VendorModelOption("gemini-pro-orchestrator-argon", "Orchestrator (Argon)"),
+        ])).IsTrue();
+    }
+
     [Test]
     public async Task Progress_and_error_text_is_not_a_model() {
         var models = List.Parse("Fetching available models...\r\ngemini-4-neon-high\tGemini 4 Neon (High)\r\n");
