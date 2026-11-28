@@ -107,7 +107,9 @@ function world(on: On, options: { socket?: string; alive?: Record<string, string
 
   on('http.fetch', async (_, e) => {
     const route = new URL(e.url).pathname
-    const body = JSON.parse(e.init?.body ?? '{}') as Body
+    const raw = e.init?.body ?? '{}'
+    if (typeof raw !== 'string') throw new Error(`unexpected binary body for ${route}`)
+    const body = JSON.parse(raw) as Body
     calls.push({ route, body, socketPath: e.init?.socketPath })
 
     const reply = w.down ? 'refused' : await (w.replies[route] ?? (b => daemon(route, b)))(body)

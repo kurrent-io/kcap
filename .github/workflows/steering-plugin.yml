@@ -1,0 +1,52 @@
+name: Steering plugin
+
+# Claude Code's mod API is early access and changes without notice, so the kcap-steering mod is checked
+# against the newest release daily, not only when it changes. Kept out of `CI passed`: a Claude Code
+# release must not block merges that never touch the mod.
+on:
+  pull_request:
+    paths:
+      - 'kcap/steering/**'
+      - '.github/workflows/steering-plugin.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'kcap/steering/**'
+      - '.github/workflows/steering-plugin.yml'
+  schedule:
+    - cron: '0 6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  steering-plugin:
+    name: Steering plugin on the newest Claude Code
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC: '1'
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Claude Code
+        run: |
+          set -euo pipefail
+          curl -fsSL https://claude.ai/install.sh | bash -s latest
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Claude Code version
+        run: claude --version
+
+      # Validate type-checks the mod and its tests against the engine's own declarations, and reports a
+      # type error as a warning, which --strict fails on.
+      - name: Validate
+        run: claude plugin validate --strict kcap/steering
+
+      - name: Test
+        run: claude plugin test kcap/steering
