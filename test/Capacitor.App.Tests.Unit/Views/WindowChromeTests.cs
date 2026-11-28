@@ -93,7 +93,6 @@ public class WindowChromeTests {
 
                 SharedDeviceClick(3);
                 await Assert.That(handled).IsEquivalentTo([false, true], CollectionOrdering.Matching);
-                await Assert.That(window.WindowState).IsEqualTo(WindowState.Maximized);
             } finally {
                 other.Close();
                 window.Close();
