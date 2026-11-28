@@ -89,8 +89,8 @@ public class OpenCodeModelListTests {
     [Test]
     public async Task A_provider_sign_in_or_global_config_change_is_a_catalog_change() {
         await Assert.That(List.FingerprintPaths).Contains(Path.Combine(Paths.DataDir, "auth.json"));
-        await Assert.That(List.FingerprintPaths).Contains(Path.Combine(Paths.GlobalConfigDir, "opencode.json"));
-        await Assert.That(List.FingerprintPaths).Contains(Path.Combine("/home/u", ".opencode", "opencode.json"));
+        await Assert.That(List.FingerprintPaths).Contains(Path.GetFullPath(Path.Combine(Paths.GlobalConfigDir, "opencode.json")));
+        await Assert.That(List.FingerprintPaths).Contains(Path.GetFullPath(Path.Combine("/home/u", ".opencode", "opencode.json")));
     }
 
     /// <summary>The probe runs in a directory of its own, so a relative layer must name the file the
@@ -115,8 +115,8 @@ public class OpenCodeModelListTests {
             _                     => null,
         }, _ => "2.4.1");
 
-        await Assert.That(list.FingerprintPaths).Contains("/etc/opencode/team.json");
-        await Assert.That(list.FingerprintPaths).Contains(Path.Combine("/srv/opencode", "opencode.json"));
-        await Assert.That(list.FingerprintPaths).Contains(Path.Combine(Paths.GlobalConfigDir, "opencode.json"));
+        await Assert.That(list.FingerprintPaths).Contains(Path.GetFullPath("/etc/opencode/team.json"));
+        await Assert.That(list.FingerprintPaths).Contains(Path.GetFullPath(Path.Combine("/srv/opencode", "opencode.json")));
+        await Assert.That(list.FingerprintPaths).Contains(Path.GetFullPath(Path.Combine(Paths.GlobalConfigDir, "opencode.json")));
     }
 }

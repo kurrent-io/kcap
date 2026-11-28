@@ -14,8 +14,7 @@ namespace Capacitor.Cli.Daemon.Services;
 internal static partial class CliModelListProbe {
     internal static readonly TimeSpan Deadline = TimeSpan.FromSeconds(10);
 
-    const int OutputCap    = 512 * 1024;
-    const int StderrLogCap = 512;
+    const int OutputCap = 512 * 1024;
 
     internal static string DirectoryFor(string stateDir, string vendor) => Path.Combine(stateDir, "model-probe", vendor);
 
@@ -114,7 +113,7 @@ internal static partial class CliModelListProbe {
 
         if (exit is null) return null;
         if (exit.TimedOut || exit.ExitCode != 0) {
-            if (logger.IsEnabled(LogLevel.Information)) LogFailed(logger, vendor, exit.ExitCode, exit.TimedOut, Capped(exit.Stderr));
+            LogFailed(logger, vendor, exit.ExitCode, exit.TimedOut, exit.Stderr);
             return null;
         }
         if (overflow) {
@@ -123,13 +122,8 @@ internal static partial class CliModelListProbe {
         }
 
         var models = list.Parse(AnsiEscape().Replace(stdout.ToString(), ""));
-        if (models is null && logger.IsEnabled(LogLevel.Information)) LogNoModels(logger, vendor, Capped(exit.Stderr));
+        if (models is null) LogNoModels(logger, vendor, exit.Stderr);
         return models;
-    }
-
-    static string Capped(string stderr) {
-        var text = stderr.Trim();
-        return text.Length > StderrLogCap ? text[..StderrLogCap] : text;
     }
 
     [GeneratedRegex(@"\x1B\[[0-9;?]*[ -/]*[@-~]")]
