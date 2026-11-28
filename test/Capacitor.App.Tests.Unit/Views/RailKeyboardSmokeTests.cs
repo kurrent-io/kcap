@@ -106,4 +106,39 @@ public class RailKeyboardSmokeTests {
         await Assert.That(after).IsNotNull();
         await Assert.That(after!.GetVisualAncestors().Contains(list)).IsFalse();
     }));
+
+    [Test]
+    public Task Simplified_rail_flag_switches_chrome_live_and_preserves_keyboard_and_filter_pills() =>
+        AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, list) => {
+            var vm = (MainWindowViewModel)window.DataContext!;
+            var legacyHeader = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "LegacyRailHeader");
+            var simplifiedHeader = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "SimplifiedRailHeader");
+            var activeFilters = window.GetVisualDescendants().OfType<WrapPanel>().Single(p => p.Name == "SimplifiedActiveFilters");
+
+            await Assert.That(legacyHeader.IsEffectivelyVisible).IsTrue();
+            await Assert.That(simplifiedHeader.IsEffectivelyVisible).IsFalse();
+
+            vm.SimplifiedRail = true;
+            Pump(window);
+
+            await Assert.That(legacyHeader.IsEffectivelyVisible).IsFalse();
+            await Assert.That(simplifiedHeader.IsEffectivelyVisible).IsTrue();
+            await Assert.That(activeFilters.IsEffectivelyVisible).IsFalse();
+
+            // Narrowing state shows a dismissible active-filter pill; resetting returns to 0px.
+            vm.Rail!.State = RailState.Live;
+            Pump(window);
+            await Assert.That(activeFilters.IsEffectivelyVisible).IsTrue();
+
+            vm.Rail.ResetFiltersCommand.Execute().Subscribe();
+            Pump(window);
+            await Assert.That(activeFilters.IsEffectivelyVisible).IsFalse();
+
+            // Arrow navigation across headers and rows remains identical under the simplified rail.
+            var first = list.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("railRepoHeader"));
+            first.Focus(NavigationMethod.Tab);
+            Pump(window);
+            Press(window, PhysicalKey.ArrowDown);
+            await Assert.That(Describe(Focused(window))).IsEqualTo("row:First");
+        }));
 }

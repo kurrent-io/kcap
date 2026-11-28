@@ -74,6 +74,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaisePropertyChanged(nameof(IsTeam));
             if (_sessions is not null) _sessions.Scope = value;
             this.RaisePropertyChanged(nameof(FiltersDiffer));
+            this.RaisePropertyChanged(nameof(HasNarrowingFilters));
             Persist();
         }
     }
@@ -95,9 +96,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaisePropertyChanged(nameof(IsAll));
             this.RaisePropertyChanged(nameof(IsLive));
             this.RaisePropertyChanged(nameof(IsEnded));
+            this.RaisePropertyChanged(nameof(StateFilterLabel));
             _stateFilter.OnNext(StateFilter());
             _stateChanges.OnNext(value);
             this.RaisePropertyChanged(nameof(FiltersDiffer));
+            this.RaisePropertyChanged(nameof(HasNarrowingFilters));
             Persist();
         }
     }
@@ -105,6 +108,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     public bool IsAll => _state == RailState.All;
     public bool IsLive => _state == RailState.Live;
     public bool IsEnded => _state == RailState.Ended;
+    public string StateFilterLabel => _state switch {
+        RailState.Live => "Live",
+        RailState.Ended => "Ended",
+        _ => "All",
+    };
 
     RailGrouping _grouping;
     public RailGrouping Grouping {
@@ -114,6 +122,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             if (_grouping == value) return;
             this.RaiseAndSetIfChanged(ref _grouping, value);
             this.RaisePropertyChanged(nameof(GroupingLabel));
+            this.RaisePropertyChanged(nameof(IsGroupedByRepository));
+            this.RaisePropertyChanged(nameof(IsGroupedByDate));
+            this.RaisePropertyChanged(nameof(IsGroupedByStatus));
+            this.RaisePropertyChanged(nameof(IsGroupedByNone));
             _groupComparer.OnNext(GroupComparer(value));
             _groupingChanges.OnNext(value);
             _regroup.OnNext(Unit.Default);
@@ -123,6 +135,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     }
 
     public string GroupingLabel => GroupingName(_grouping);
+    public bool IsGroupedByRepository => _grouping == RailGrouping.Repository;
+    public bool IsGroupedByDate => _grouping == RailGrouping.Date;
+    public bool IsGroupedByStatus => _grouping == RailGrouping.Status;
+    public bool IsGroupedByNone => _grouping == RailGrouping.None;
 
     public static string GroupingName(RailGrouping grouping) => grouping switch {
         RailGrouping.None => "No grouping",
@@ -139,6 +155,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             if (_sort == value) return;
             this.RaiseAndSetIfChanged(ref _sort, value);
             this.RaisePropertyChanged(nameof(SortLabel));
+            this.RaisePropertyChanged(nameof(IsSortedByLastUpdated));
+            this.RaisePropertyChanged(nameof(IsSortedByCreated));
+            this.RaisePropertyChanged(nameof(IsSortedByTitle));
+            this.RaisePropertyChanged(nameof(IsSortedByNeedsYou));
             _rowComparer.OnNext(RowComparer(value, Descending));
             _sortChanges.OnNext(value);
             this.RaisePropertyChanged(nameof(FiltersDiffer));
@@ -147,6 +167,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     }
 
     public string SortLabel => SortName(_sort);
+    public bool IsSortedByLastUpdated => _sort == RailSort.LastUpdated;
+    public bool IsSortedByCreated => _sort == RailSort.Created;
+    public bool IsSortedByTitle => _sort == RailSort.Title;
+    public bool IsSortedByNeedsYou => _sort == RailSort.NeedsYou;
 
     public static string SortName(RailSort sort) => sort switch {
         RailSort.LastUpdated => "Last updated",
@@ -227,6 +251,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         this.RaisePropertyChanged(nameof(HarnessTip));
         _stateFilter.OnNext(StateFilter());
         this.RaisePropertyChanged(nameof(FiltersDiffer));
+        this.RaisePropertyChanged(nameof(HasNarrowingFilters));
         Persist();
     }
 
@@ -248,6 +273,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         }
     }
 
+    /// True when scope, status, or harness filters actively narrow or widen which sessions appear.
+    public bool HasNarrowingFilters => IsTeam || _state != RailState.All || IsHarnessNarrowed;
+
     /// Starts collapsed on every launch; never persisted.
     public bool FiltersOpen {
         get;
@@ -262,6 +290,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     public ReactiveCommand<Unit, Unit> ToggleDirectionCommand { get; }
     public ReactiveCommand<Unit, Unit> ToggleAllHarnessesCommand { get; }
     public ReactiveCommand<Unit, Unit> ShowAllHarnessesCommand { get; }
+    public ReactiveCommand<Unit, Unit> ResetFiltersCommand { get; }
+    public ReactiveCommand<Unit, Unit> ResetScopeCommand { get; }
+    public ReactiveCommand<Unit, Unit> ClearStateFilterCommand { get; }
 
     public RailPreferences Preferences =>
         new(Scope, State, Grouping, Sort, Descending, [.. _collapsed.Order(StringComparer.Ordinal)],
@@ -332,6 +363,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         ToggleDirectionCommand = ReactiveCommand.Create(() => { Descending = !Descending; }).DisposeWith(_disposables);
         ToggleAllHarnessesCommand = ReactiveCommand.Create(ToggleAllHarnesses).DisposeWith(_disposables);
         ShowAllHarnessesCommand = ReactiveCommand.Create(() => SetAllHarnessesShown(true)).DisposeWith(_disposables);
+        ResetScopeCommand = ReactiveCommand.Create(() => { Scope = RailScope.Mine; }).DisposeWith(_disposables);
+        ClearStateFilterCommand = ReactiveCommand.Create(() => { State = RailState.All; }).DisposeWith(_disposables);
+        ResetFiltersCommand = ReactiveCommand.Create(ResetFilters).DisposeWith(_disposables);
         ToggleFiltersCommand = ReactiveCommand.Create(() => { FiltersOpen = !FiltersOpen; }).DisposeWith(_disposables);
         OpenPreviousSessionCommand = ReactiveCommand.Create(() => { OpenAdjacent(-1); }).DisposeWith(_disposables);
         OpenNextSessionCommand = ReactiveCommand.Create(() => { OpenAdjacent(1); }).DisposeWith(_disposables);
@@ -465,6 +499,23 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                 foreach (var group in Groups.Where(g => g.Sessions.Any(s => s is { IsServer: true, IsEnded: true } && !loaded.Contains(s.Key))))
                     group.Expand();
             });
+    }
+
+    void ResetFilters() {
+        if (_disposables.IsDisposed) return;
+        var defaults = RailPreferences.Default;
+        _applying = true;
+        try {
+            Scope = IsScopeLocked ? RailScope.Mine : defaults.Scope;
+            State = defaults.State;
+            Grouping = defaults.Grouping;
+            Sort = defaults.Sort;
+            Descending = defaults.Descending;
+            SetHiddenHarnesses([]);
+        } finally {
+            _applying = false;
+        }
+        Persist();
     }
 
     /// Another user's remembered shape, or this user's set now that the lane has named them: applied

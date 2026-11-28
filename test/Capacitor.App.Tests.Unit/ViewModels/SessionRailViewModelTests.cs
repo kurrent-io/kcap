@@ -1214,4 +1214,39 @@ public class SessionRailViewModelTests {
             }
         });
     }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Simplified_rail_projections_split_repo_headers_quiet_done_rows_and_reset_in_one_save() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, _, persisted, rail) = BuildWithControls();
+            using (directory) using (sessions) using (rail) {
+                directory.Rows.AddOrUpdate(Server("done1", title: "Finished work", lastActivity: Noon.AddHours(-5)));
+                directory.Rows.AddOrUpdate(Local("live1", awaiting: false));
+
+                var group = rail.Groups.Single();
+                await Assert.That(group.OwnerPrefix).IsEqualTo("kurrent-io/");
+                await Assert.That(group.PrimaryLabel).IsEqualTo("kcap-cli");
+
+                var doneRow = group.Sessions.Single(r => r.Id == "done1");
+                var liveRow = group.Sessions.Single(r => r.Id == "live1");
+                await Assert.That(doneRow.ShowsActiveStatus).IsFalse();
+                await Assert.That(doneRow.HasSimplifiedSubline).IsFalse();
+                await Assert.That(doneRow.CompactAge).IsEqualTo("5h");
+                await Assert.That(liveRow.ShowsActiveStatus).IsTrue();
+                await Assert.That(liveRow.HasSimplifiedSubline).IsTrue();
+
+                rail.Scope = RailScope.Team;
+                rail.State = RailState.Live;
+                rail.Sort = RailSort.Created;
+                await Assert.That(rail.HasNarrowingFilters).IsTrue();
+                persisted.Clear();
+
+                await rail.ResetFiltersCommand.Execute();
+                await Assert.That(rail.FiltersDiffer).IsFalse();
+                await Assert.That(rail.HasNarrowingFilters).IsFalse();
+                await Assert.That(persisted.Count).IsEqualTo(1);
+            }
+        });
+    }
 }
