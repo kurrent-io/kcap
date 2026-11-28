@@ -20,7 +20,7 @@
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern views|ChatMessageRow Border.userMessageBody">
-        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="CornerRadius" Value="12" />
     </Style>
     <Style Selector="views|ChatMessageRow Border.undelivered Border.userMessageBody">
         <Setter Property="Background" Value="Transparent" />

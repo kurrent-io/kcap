@@ -20,7 +20,7 @@
             <Setter Property="Cursor" Value="Ibeam" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.titleAction">
-            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="CornerRadius" Value="8" />
         </Style>
     </UserControl.Styles>
 

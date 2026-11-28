@@ -227,7 +227,7 @@
                                             <ListBox.ItemTemplate>
                                                 <DataTemplate x:DataType="app:DesktopColorScheme">
                                                     <StackPanel Spacing="4">
-                                                        <Border Classes="appearanceFrame" Padding="2" BorderThickness="2" CornerRadius="9">
+                                                        <Border Classes="appearanceFrame" Padding="2" BorderThickness="2" CornerRadius="7">
                                                             <views:AppearanceThumbnail Scheme="{Binding .}" Height="62" />
                                                         </Border>
                                                         <TextBlock Classes="appearanceCaption" Text="{Binding .}" HorizontalAlignment="Center" />
@@ -258,7 +258,7 @@
                                             <ListBox.ItemTemplate>
                                                 <DataTemplate x:DataType="app:DesktopLookAndFeel">
                                                     <StackPanel Spacing="4">
-                                                        <Border Classes="appearanceFrame" Padding="2" BorderThickness="2" CornerRadius="9">
+                                                        <Border Classes="appearanceFrame" Padding="2" BorderThickness="2" CornerRadius="7">
                                                             <views:AppearanceThumbnail LookAndFeel="{Binding .}" FollowActiveLookAndFeel="False" FollowActiveTheme="True" Height="62" />
                                                         </Border>
                                                         <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center" MinHeight="18">

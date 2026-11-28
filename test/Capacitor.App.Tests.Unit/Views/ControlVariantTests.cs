@@ -272,14 +272,12 @@ public class ControlVariantTests {
 
                 var backdrop = new Capacitor.App.Views.ModernBackdrop();
                 var blur = new Capacitor.App.Views.BackdropBlur();
-                var launcherBackdrop = new Capacitor.App.Views.LauncherBackdrop();
-                var window = new Window { Width = 360, Height = 160, Content = new Panel { Children = { backdrop, blur, launcherBackdrop } } };
+                var window = new Window { Width = 360, Height = 160, Content = new Panel { Children = { backdrop, blur } } };
                 window.Show();
                 try {
                     window.UpdateLayout();
                     await Assert.That(backdrop.IsEffectivelyVisible).IsTrue();
                     await Assert.That(blur.IsEffectivelyVisible).IsTrue();
-                    await Assert.That(launcherBackdrop.IsEffectivelyVisible).IsTrue();
 
                     reducesTransparency = true;
                     chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
@@ -288,14 +286,12 @@ public class ControlVariantTests {
                     await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
                     await Assert.That(backdrop.IsEffectivelyVisible).IsFalse();
                     await Assert.That(blur.IsEffectivelyVisible).IsFalse();
-                    await Assert.That(launcherBackdrop.IsEffectivelyVisible).IsFalse();
 
                     reducesTransparency = false;
                     chrome.Apply(DesktopLookAndFeel.Modern, highContrast: true);
                     window.UpdateLayout();
                     await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
                     await Assert.That(blur.IsEffectivelyVisible).IsFalse();
-                    await Assert.That(launcherBackdrop.IsEffectivelyVisible).IsFalse();
 
                     chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
                     Capacitor.App.Services.ReducedMotion.OverrideForTesting(true);

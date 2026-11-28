@@ -1,7 +1,5 @@
 using System.Collections.Specialized;
 using Avalonia;
-using Avalonia.Animation;
-using Avalonia.Animation.Easings;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
@@ -10,11 +8,10 @@ using Capacitor.App.Services;
 
 namespace Capacitor.App.Views;
 
-/// Attaches a sliding capsule thumb behind <c>Border.kcapSegment</c> items in Modern mode so switching
-/// tabs glides smoothly between active items while updating text and accessibility states immediately.
+/// Attaches a sliding pill thumb behind <c>Border.kcapSegment</c> items in Modern mode so switching
+/// tabs glides smoothly without layout-loop re-entrancy while updating active text immediately.
 public static class SegmentPill {
-    static readonly Easing GlideEasing = new SplineEasing(0.22, 1.0, 0.36, 1.0);
-    static readonly TimeSpan GlideDuration = TimeSpan.FromMilliseconds(180);
+    static readonly TimeSpan GlideDuration = TimeSpan.FromMilliseconds(170);
 
     public static readonly AttachedProperty<bool> EnabledProperty =
         AvaloniaProperty.RegisterAttached<Border, bool>("Enabled", typeof(SegmentPill));
@@ -43,22 +40,23 @@ public static class SegmentPill {
         readonly Panel _wrapper;
         readonly Border _thumb;
         readonly TranslateTransform _translate = new();
-        readonly Transitions _thumbTransitions;
-        readonly Transitions _translateTransitions;
+        double _currentX;
+        double _currentWidth;
+        double _fromX;
+        double _fromWidth;
+        double _lastTargetX = double.NaN;
+        double _lastTargetWidth = double.NaN;
+        TimeSpan? _animStart;
+        bool _animating;
         bool _positioned;
         bool _detached;
 
         public Host(Border segment) {
             _segment = segment;
-            _thumbTransitions = [
-                new DoubleTransition { Property = Layoutable.WidthProperty, Duration = GlideDuration, Easing = GlideEasing },
-            ];
-            _translateTransitions = [
-                new DoubleTransition { Property = TranslateTransform.XProperty, Duration = GlideDuration, Easing = GlideEasing },
-            ];
             _thumb = new Border {
                 Classes = { "kcapSegmentThumb" },
-                CornerRadius = new CornerRadius(999),
+                CornerRadius = new CornerRadius(7),
+                BorderThickness = new Thickness(1),
                 HorizontalAlignment = HorizontalAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Stretch,
                 IsHitTestVisible = false,
@@ -82,7 +80,7 @@ public static class SegmentPill {
 
         void OnChildrenCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) {
             if (_items is not null) HookChildren(_items);
-            Sync(animate: false);
+            Sync(allowAnimate: false);
         }
 
         void HookChildren(StackPanel stack) {
@@ -94,11 +92,11 @@ public static class SegmentPill {
         }
 
         void OnButtonClassesChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
-            Dispatcher.UIThread.Post(() => Sync(animate: true), DispatcherPriority.Render);
+            Dispatcher.UIThread.Post(() => Sync(allowAnimate: true), DispatcherPriority.Render);
 
-        void OnLayoutUpdated(object? sender, EventArgs e) => Sync(animate: _positioned);
+        void OnLayoutUpdated(object? sender, EventArgs e) => Sync(allowAnimate: false);
 
-        void Sync(bool animate) {
+        void Sync(bool allowAnimate) {
             if (_detached || _items is null) return;
             Button? active = null;
             foreach (var child in _items.Children) {
@@ -109,41 +107,92 @@ public static class SegmentPill {
             }
 
             if (active is null || active.Bounds.Width <= 0) {
+                _animating = false;
+                _animStart = null;
                 _thumb.Opacity = 0;
                 _positioned = false;
+                _lastTargetX = double.NaN;
+                _lastTargetWidth = double.NaN;
                 return;
             }
 
             var targetX = active.Bounds.X;
             var targetWidth = active.Bounds.Width;
-            var canAnimate = animate
+
+            // Never restart or fight an in-flight glide when LayoutUpdated fires for the same target.
+            if (_positioned
+                && Math.Abs(_lastTargetX - targetX) < 0.5
+                && Math.Abs(_lastTargetWidth - targetWidth) < 0.5) {
+                return;
+            }
+
+            var top = TopLevel.GetTopLevel(_segment);
+            var canAnimate = allowAnimate
                 && _positioned
                 && !ReducedMotion.IsOn
-                && TopLevel.GetTopLevel(_segment)?.Classes.Contains(DesktopModernChrome.MotionClass) == true;
+                && top?.Classes.Contains(DesktopModernChrome.MotionClass) == true;
 
-            if (!canAnimate) {
-                _thumb.Transitions = null;
-                _translate.Transitions = null;
-                _thumb.Width = targetWidth;
-                _translate.X = targetX;
-                _thumb.Opacity = 1;
+            _lastTargetX = targetX;
+            _lastTargetWidth = targetWidth;
+
+            if (!canAnimate || top is null) {
+                _animating = false;
+                _animStart = null;
+                ApplyImmediate(targetX, targetWidth);
                 _positioned = true;
                 return;
             }
 
-            if (Math.Abs(_thumb.Width - targetWidth) < 0.5 && Math.Abs(_translate.X - targetX) < 0.5 && _thumb.Opacity >= 1)
-                return;
+            _fromX = _currentX;
+            _fromWidth = _currentWidth;
+            _animStart = null;
+            _thumb.Opacity = 1;
+            if (!_animating) {
+                _animating = true;
+                top.RequestAnimationFrame(StepGlide);
+            }
+        }
 
-            _thumb.Transitions = _thumbTransitions;
-            _translate.Transitions = _translateTransitions;
-            _thumb.Width = targetWidth;
-            _translate.X = targetX;
+        void StepGlide(TimeSpan frameTime) {
+            if (!_animating || _detached) return;
+            if (ReducedMotion.IsOn
+                || !_segment.IsEffectivelyVisible
+                || TopLevel.GetTopLevel(_segment) is not { } top
+                || !top.Classes.Contains(DesktopModernChrome.MotionClass)) {
+                _animating = false;
+                _animStart = null;
+                ApplyImmediate(_lastTargetX, _lastTargetWidth);
+                return;
+            }
+
+            _animStart ??= frameTime;
+            var elapsed = Math.Max(0.0, (frameTime - _animStart.Value).TotalSeconds);
+            var t = Math.Clamp(elapsed / GlideDuration.TotalSeconds, 0.0, 1.0);
+            var eased = 1.0 - Math.Pow(1.0 - t, 3.0);
+
+            var x = _fromX + (_lastTargetX - _fromX) * eased;
+            var w = _fromWidth + (_lastTargetWidth - _fromWidth) * eased;
+            ApplyImmediate(x, w);
+
+            if (t < 1.0) top.RequestAnimationFrame(StepGlide);
+            else {
+                _animating = false;
+                _animStart = null;
+            }
+        }
+
+        void ApplyImmediate(double x, double width) {
+            _currentX = x;
+            _currentWidth = width;
+            _translate.X = x;
+            _thumb.Width = Math.Max(0, width);
             _thumb.Opacity = 1;
         }
 
         public void Detach() {
             if (_detached) return;
             _detached = true;
+            _animating = false;
             _segment.LayoutUpdated -= OnLayoutUpdated;
             _segment.Classes.Remove("pillReady");
             if (_items is not null) {

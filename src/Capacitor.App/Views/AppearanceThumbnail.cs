@@ -56,6 +56,8 @@ public sealed class AppearanceThumbnail : Control {
         public IBrush Selection { get; } = Brush("KcapSelectionBrush", palette);
         public IBrush Accent { get; } = Brush("KcapInfoBrush", palette);
         public IBrush Primary { get; } = Brush("KcapPrimaryBrush", palette);
+        public IBrush ModernSelection { get; } = new ImmutableSolidColorBrush(light ? Color.FromRgb(0xE6, 0xE3, 0xEC) : Color.FromRgb(0x34, 0x36, 0x3C));
+        public IBrush ModernActiveInk { get; } = Brush("KcapTextBrush", palette);
         public IBrush ModernDesk { get; } = new ImmutableSolidColorBrush(light ? Color.FromRgb(0xF3, 0xF1, 0xF6) : Color.FromRgb(0x16, 0x17, 0x19));
         public IBrush ModernSidebar { get; } = Brush(light ? "KcapSurfaceBrush" : "KcapCanvasBrush", palette);
         public IBrush DropShadow { get; } = new ImmutableSolidColorBrush(light ? Color.FromArgb(0x20, 0x17, 0x13, 0x20) : Color.FromArgb(0x90, 0x00, 0x00, 0x00));
@@ -126,8 +128,8 @@ public sealed class AppearanceThumbnail : Control {
         context.DrawRectangle(colors.ModernSidebar, colors.GlassEdge, new Rect(4.5, 5, 22, 51), 5.5, 5.5);
         for (var i = 0; i < 3; i++)
             context.DrawEllipse(colors.Subtle, null, new Point(9.5 + 3.6 * i, 10.5), 1, 1);
-        context.FillRectangle(colors.Selection, new Rect(7.5, 17.5, 16, 5.5), 2.75f);
-        context.FillRectangle(colors.Accent, new Rect(10, 19.7, 9.5, 1.1), 0.55f);
+        context.FillRectangle(colors.ModernSelection, new Rect(7.5, 17.5, 16, 5.5), 2.2f);
+        context.FillRectangle(colors.ModernActiveInk, new Rect(10, 19.6, 9.5, 1.3), 0.65f);
         context.FillRectangle(colors.Subtle, new Rect(10, 27, 11, 1.8), 0.9f);
         context.FillRectangle(colors.Subtle, new Rect(10, 32.5, 8.5, 1.8), 0.9f);
 

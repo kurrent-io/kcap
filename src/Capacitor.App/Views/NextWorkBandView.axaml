@@ -39,6 +39,14 @@
                          Grid.nwbRowHost.filled.busy Button.nwbRow /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         </Style>
+        <Style Selector=":is(TopLevel).modern Button.nwbRow.filled">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.nwbRow.filled /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modern Grid.nwbRowHost.filled:pointerover Button.nwbRow /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modern Grid.nwbRowHost.filled.busy Button.nwbRow /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+        </Style>
         <Style Selector="Button.nwbRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
             <Setter Property="BorderThickness" Value="1" />

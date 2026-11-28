@@ -34,13 +34,25 @@
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.searchTab">
-            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.searchTab.active">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.searchTab.active /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modern Button.searchTab.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSelectionBorderBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.searchHit">
-            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="CornerRadius" Value="8" />
         </Style>
-        <Style Selector=":is(TopLevel).modernGlass Button.searchHit.highlighted /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+        <Style Selector=":is(TopLevel).modern Button.searchHit.highlighted">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.searchHit.highlighted /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
         </Style>
         <Style Selector="TextBlock.searchMeta">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
@@ -52,7 +64,7 @@
     <Border x:Name="SearchBackground" PointerPressed="OnBackgroundPointerPressed">
         <DockPanel MaxWidth="760" Margin="24,20,24,16">
             <Panel DockPanel.Dock="Top">
-                <views:BackdropBlur Kind="Card" CornerRadius="18" TintOpacity="0.76" />
+                <views:BackdropBlur Kind="Card" CornerRadius="14" TintOpacity="0.76" />
                 <Border Classes="searchModalCard">
                 <StackPanel>
                     <Grid Height="52" ColumnDefinitions="Auto,*,Auto" Margin="14,0">

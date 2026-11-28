@@ -59,12 +59,6 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.markRemove,
-                         :is(TopLevel).modern Button.bookmarkColor,
-                         :is(TopLevel).modern Button.bookmarkSwatch,
-                         :is(TopLevel).modern Button.iconButton">
-            <Setter Property="CornerRadius" Value="999" />
-        </Style>
         <Style Selector="TextBlock.cardEyebrow">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
             <Setter Property="FontWeight" Value="Bold" />
@@ -138,7 +132,7 @@
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.toggle">
-            <Setter Property="CornerRadius" Value="14" />
+            <Setter Property="CornerRadius" Value="12" />
         </Style>
         <Style Selector="Button.toggle:focus-visible Border.card">
             <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
@@ -193,6 +187,12 @@
         </Style>
         <Style Selector="TextBlock.planTask.settled">
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.markRemove,
+                         :is(TopLevel).modern Button.bookmarkColor,
+                         :is(TopLevel).modern Button.bookmarkSwatch,
+                         :is(TopLevel).modern Button.iconButton">
+            <Setter Property="CornerRadius" Value="8" />
         </Style>
     </UserControl.Styles>
     <UserControl.Resources>

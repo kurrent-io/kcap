@@ -61,13 +61,13 @@
             <Setter Property="CornerRadius" Value="0,7,7,0" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.kcapPrimary#SendButton">
-            <Setter Property="CornerRadius" Value="999,0,0,999" />
+            <Setter Property="CornerRadius" Value="8,0,0,8" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.kcapPrimary#SendButton.alone">
-            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="CornerRadius" Value="8" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.kcapPrimary#SendModeButton">
-            <Setter Property="CornerRadius" Value="0,999,999,0" />
+            <Setter Property="CornerRadius" Value="0,8,8,0" />
         </Style>
         <Style Selector="Button.topicHere">
             <Setter Property="Opacity" Value="0" />
@@ -160,6 +160,12 @@
         <Style Selector="Button.topicHeader.folded /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         </Style>
+        <Style Selector=":is(TopLevel).modern Button.topicHeader.folded">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.topicHeader.folded /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+        </Style>
         <Style Selector="Button.toolSummary:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.toolSummary:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
@@ -187,6 +193,10 @@
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.kcapGhost.tasksToggle,
+                         :is(TopLevel).modern Button.taskRow">
+            <Setter Property="CornerRadius" Value="8" />
         </Style>
         <Style Selector="Button.taskRow /template/ ContentPresenter#PART_ContentPresenter,
                          Button.taskRow:disabled /template/ ContentPresenter#PART_ContentPresenter">
@@ -787,7 +797,7 @@
         <Border x:Name="FindBar" Grid.Row="2" ZIndex="6" Classes="findBar" Padding="0" DataContext="{Binding Find}" x:DataType="vm:ChatFindViewModel"
                 IsVisible="{Binding IsOpen}">
             <Panel>
-                <views:BackdropBlur Kind="Card" CornerRadius="14" TintOpacity="0.84" />
+                <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.84" />
                 <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="2" Margin="6,4">
                     <views:AppIcon Kind="Search" Size="14" Margin="4,0,2,0" Foreground="{StaticResource KcapMutedBrush}" />
                     <TextBox x:Name="FindInput" Grid.Column="1" Classes="kcapEmbedded" VerticalAlignment="Center"
@@ -827,7 +837,7 @@
                 <!-- The subagents and commands that outlive the turn, folded to a count until opened. 5px
                      here plus the toggle's 8px puts the title where the queue banner puts its text. -->
                 <Panel Grid.Row="0" Margin="0,0,0,8" IsVisible="{Binding Tasks.HasRows}" IsHitTestVisible="False">
-                    <views:BackdropBlur Kind="Card" CornerRadius="14" TintOpacity="0.82" />
+                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
                 </Panel>
                 <Border x:Name="BackgroundTasksBanner" Classes="composerTrayCard" Grid.Row="0" Margin="0,0,0,8" Padding="5,4"
                         DataContext="{Binding Tasks}" x:DataType="vm:BackgroundTasksViewModel"
@@ -949,7 +959,7 @@
                 </ScrollViewer>
 
                 <Panel Grid.Row="2" Margin="0,0,0,8" IsVisible="{Binding HasQueuedMessages}" IsHitTestVisible="False">
-                    <views:BackdropBlur Kind="Card" CornerRadius="14" TintOpacity="0.82" />
+                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
                 </Panel>
                 <Border x:Name="QueuedMessagesBanner" Classes="composerTrayCard" Grid.Row="2" Margin="0,0,0,8" Padding="13,10"
                         IsVisible="{Binding HasQueuedMessages}">
@@ -1002,7 +1012,7 @@
 
                 <!-- Messages held for the owner's approval: the owner decides each, a sender may withdraw their own. -->
                 <Panel Grid.Row="3" Margin="0,0,0,8" IsVisible="{Binding Held.HasItems, FallbackValue=False}" IsHitTestVisible="False">
-                    <views:BackdropBlur Kind="Card" CornerRadius="14" TintOpacity="0.82" />
+                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
                 </Panel>
                 <Border x:Name="HeldMessagesBanner" Classes="composerTrayCard" Grid.Row="3" Margin="0,0,0,8" Padding="13,10"
                         IsVisible="{Binding Held.HasItems, FallbackValue=False}">
@@ -1074,7 +1084,7 @@
                 </StackPanel>
 
                 <Panel Grid.Row="5" IsVisible="{Binding ShowsReadOnlyBanner}" IsHitTestVisible="False">
-                    <views:BackdropBlur Kind="Card" CornerRadius="14" TintOpacity="0.68" />
+                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.68" />
                 </Panel>
                 <Border x:Name="ReadOnlyBanner" Classes="readOnlyComposerBanner" Grid.Row="5" IsVisible="{Binding ShowsReadOnlyBanner}">
                     <TextBlock Text="{Binding ReadOnlyNotice, StringFormat='Read-only: {0}'}"
@@ -1095,7 +1105,7 @@
                     <views:HandoffComposerView x:Name="HandoffComposer" DataContext="{Binding Handoff}" />
                 </Panel>
                 <Panel Grid.Row="5" IsVisible="{Binding ShowsComposer}" IsHitTestVisible="False">
-                    <views:BackdropBlur Kind="Card" CornerRadius="20" TintOpacity="0.82" />
+                    <views:BackdropBlur Kind="Card" CornerRadius="16" TintOpacity="0.82" />
                 </Panel>
                 <Border x:Name="ComposerCard" Classes="composerCard attachTarget" Grid.Row="5" IsVisible="{Binding ShowsComposer}"
                         Padding="{DynamicResource KcapComposerPadding}">

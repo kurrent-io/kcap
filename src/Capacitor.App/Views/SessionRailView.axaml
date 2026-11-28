@@ -217,6 +217,30 @@
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
+        <Style Selector=":is(TopLevel).modern Border.railSession.selected">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSelectionBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.selected">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.selected /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modern Button.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modern Button.selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.railHarness.narrowed /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modern Button.railHarness.narrowed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSelectionBorderBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.railHarness.narrowed">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
         <Style Selector=":is(TopLevel).modernGlass Button.railRow:not(.selected):pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
@@ -226,10 +250,10 @@
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Border.railSession">
-            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="CornerRadius" Value="8" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.railRow">
-            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="CornerRadius" Value="8" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.railPicker,
                          :is(TopLevel).modern Button.railHarness">
@@ -240,7 +264,7 @@
         </Style>
         <Style Selector=":is(TopLevel).modern Button#RailInboxButton,
                          :is(TopLevel).modern Button#RailHelpButton">
-            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="CornerRadius" Value="8" />
         </Style>
     </UserControl.Styles>
 
