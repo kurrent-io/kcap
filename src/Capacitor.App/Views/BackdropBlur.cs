@@ -127,11 +127,14 @@ public sealed class BackdropBlur : Control {
             if (skRect.Width <= 0 || skRect.Height <= 0) return;
 
             var skTint = new SKColor(Tint.R, Tint.G, Tint.B, Tint.A);
-            if (Kind == BackdropBlurKind.Card) RenderCard(canvas, skRect, skTint);
-            else RenderEdge(canvas, skRect, skTint, top: Kind == BackdropBlurKind.TopEdge);
+            // Offscreen snapshots (e.g. WorkspaceSwitchCover's RenderTargetBitmap) have no GPU GrContext;
+            // skip expensive CPU Gaussian SaveLayer convolutions so session switching stays instantaneous.
+            var gpu = lease.GrContext is not null;
+            if (Kind == BackdropBlurKind.Card) RenderCard(canvas, skRect, skTint, gpu);
+            else RenderEdge(canvas, skRect, skTint, top: Kind == BackdropBlurKind.TopEdge, gpu);
         }
 
-        void RenderCard(SKCanvas canvas, SKRect skRect, SKColor skTint) {
+        void RenderCard(SKCanvas canvas, SKRect skRect, SKColor skTint, bool gpu) {
             var maxRadius = Math.Min(skRect.Width, skRect.Height) * 0.5f;
             float Clamp(double r) => (float)Math.Clamp(r, 0, maxRadius);
             using var clipRRect = new SKRoundRect();
@@ -141,6 +144,13 @@ public sealed class BackdropBlur : Control {
                 new SKPoint(Clamp(CornerRadius.BottomRight), Clamp(CornerRadius.BottomRight)),
                 new SKPoint(Clamp(CornerRadius.BottomLeft), Clamp(CornerRadius.BottomLeft)),
             ]);
+
+            if (!gpu) {
+                var fastTint = skTint.WithAlpha(Math.Max(skTint.Alpha, (byte)236));
+                using var fastPaint = new SKPaint { Color = fastTint, IsAntialias = true };
+                canvas.DrawRoundRect(clipRRect, fastPaint);
+                return;
+            }
 
             var outer = canvas.Save();
             canvas.ClipRoundRect(clipRRect, SKClipOperation.Intersect, antialias: true);
@@ -168,7 +178,25 @@ public sealed class BackdropBlur : Control {
             canvas.RestoreToCount(outer);
         }
 
-        static void RenderEdge(SKCanvas canvas, SKRect skRect, SKColor skTint, bool top) {
+        static void RenderEdge(SKCanvas canvas, SKRect skRect, SKColor skTint, bool top, bool gpu) {
+            var start = top ? new SKPoint(0, 0) : new SKPoint(0, skRect.Height);
+            var end = top ? new SKPoint(0, skRect.Height) : new SKPoint(0, 0);
+            var mask = top ? TopEdgeMask : BottomEdgeMask;
+            var stops = top ? TopEdgeStops : BottomEdgeStops;
+
+            if (!gpu) {
+                var baseAlpha = Math.Max((int)skTint.Alpha, 232);
+                var colors = new SKColor[mask.Length];
+                for (var i = 0; i < mask.Length; i++) {
+                    var a = (byte)((baseAlpha * mask[i].Alpha) / 255);
+                    colors[i] = new SKColor(skTint.Red, skTint.Green, skTint.Blue, a);
+                }
+                using var fastShader = SKShader.CreateLinearGradient(start, end, colors, stops, SKShaderTileMode.Clamp);
+                using var fastPaint = new SKPaint { Shader = fastShader, IsAntialias = true };
+                canvas.DrawRect(skRect, fastPaint);
+                return;
+            }
+
             var outer = canvas.Save();
             canvas.ClipRect(skRect);
 
@@ -180,10 +208,6 @@ public sealed class BackdropBlur : Control {
             using (var tintPaint = new SKPaint { Color = skTint, IsAntialias = true })
                 canvas.DrawRect(skRect, tintPaint);
 
-            var start = top ? new SKPoint(0, 0) : new SKPoint(0, skRect.Height);
-            var end = top ? new SKPoint(0, skRect.Height) : new SKPoint(0, 0);
-            var mask = top ? TopEdgeMask : BottomEdgeMask;
-            var stops = top ? TopEdgeStops : BottomEdgeStops;
             using (var maskShader = SKShader.CreateLinearGradient(start, end, mask, stops, SKShaderTileMode.Clamp))
             using (var maskPaint = new SKPaint { Shader = maskShader, BlendMode = SKBlendMode.DstIn })
                 canvas.DrawRect(skRect, maskPaint);

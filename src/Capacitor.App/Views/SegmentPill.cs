@@ -116,6 +116,13 @@ public static class SegmentPill {
                 return;
             }
 
+            var outerRadius = _segment.CornerRadius.TopLeft;
+            var innerRadius = outerRadius >= 100.0
+                ? 999.0
+                : Math.Max(4.0, outerRadius - _segment.Padding.Left);
+            if (Math.Abs(_thumb.CornerRadius.TopLeft - innerRadius) > 0.1)
+                _thumb.CornerRadius = new CornerRadius(innerRadius);
+
             var targetX = active.Bounds.X;
             var targetWidth = active.Bounds.Width;
 

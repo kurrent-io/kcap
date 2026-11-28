@@ -124,7 +124,7 @@
             <TextBlock DockPanel.Dock="Bottom" x:Name="SearchFooter" Text="↑↓ move · ↵ open · tab switch · esc close"
                        FontSize="{StaticResource KcapFontSizeCaption}" Foreground="{StaticResource KcapFaintBrush}" HorizontalAlignment="Center" Margin="0,12,0,0" />
 
-            <Panel Margin="0,10,0,0">
+            <Panel x:Name="SearchResultsHost" Margin="0,10,0,0">
                 <StackPanel x:Name="SearchSignInPrompt" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Top"
                             Margin="0,24,0,0" IsVisible="{Binding SearchShowsSignIn}">
                     <TextBlock Text="Sign in to search sessions" FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapMutedBrush}"

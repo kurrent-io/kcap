@@ -159,10 +159,11 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+        <Setter Property="ClipToBounds" Value="True" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.railChrome,
                      :is(TopLevel).modernGlass Border.workContextChrome">
-        <Setter Property="Background" Value="{DynamicResource KcapModernGlassGlazeBrush}" />
+        <Setter Property="Background" Value="{DynamicResource KcapModernRailCutoutBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KcapModernIslandRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>
@@ -199,9 +200,10 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+        <Setter Property="ClipToBounds" Value="True" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass TabControl.settingsSidebar /template/ Border#PART_SidebarBorder">
-        <Setter Property="Background" Value="{DynamicResource KcapModernGlassGlazeBrush}" />
+        <Setter Property="Background" Value="{DynamicResource KcapModernRailCutoutBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KcapModernIslandRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>
@@ -224,12 +226,28 @@
         <Setter Property="ClipToBounds" Value="True" />
     </Style>
 
-    <!-- Scrollbar corner clearance inside 16-DIP rounded islands. -->
+    <!-- Scrollbar corner clearance and feathered scroll-edge opacity masks inside rounded islands & overlays. -->
     <Style Selector=":is(TopLevel).modern views|WorkContextView ScrollBar:vertical,
                      :is(TopLevel).modern views|SessionRailView ScrollBar:vertical,
                      :is(TopLevel).modern TabControl.settingsSidebar ScrollBar:vertical,
                      :is(TopLevel).modern views|LauncherPaneView ScrollBar:vertical">
         <Setter Property="Margin" Value="0,12,1,12" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|SessionRailView ScrollViewer#RailScroll,
+                     :is(TopLevel).modern views|WorkContextView ScrollViewer#PaneScroll,
+                     :is(TopLevel).modern views|LauncherPaneView > ScrollViewer,
+                     :is(TopLevel).modern TabControl.settingsSidebar /template/ ScrollViewer#PART_SidebarScroll,
+                     :is(TopLevel).modern ScrollViewer#InboxList">
+        <Setter Property="views:ScrollEdgeFade.FadeLength" Value="22" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|SessionSearchView Panel#SearchResultsHost">
+        <Setter Property="Margin" Value="0,2,0,0" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|SessionSearchView ItemsControl#SearchHits">
+        <Setter Property="views:ScrollEdgeFade.FadeLength" Value="26" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|SessionSearchView ItemsControl#SearchHits /template/ ItemsPresenter#PART_ItemsPresenter">
+        <Setter Property="Margin" Value="0,8,0,8" />
     </Style>
 
     <!-- Splitters: subtle capsule grabber in the gutter, crisp highlight on hover, focus, or drag. -->
@@ -362,12 +380,15 @@
         <Setter Property="Margin" Value="32,48,32,36" />
     </Style>
 
-    <!-- Concentric segmented controls (10-DIP outer - 3-DIP padding = 7-DIP inner thumb & items) with grayscale active pill. -->
+    <!-- Concentric segmented controls (10-DIP outer -> 7-DIP inner in rail; 999 capsule on Workspace/Chat header) with grayscale active pill. -->
     <Style Selector=":is(TopLevel).modern Border.kcapSegment">
         <Setter Property="CornerRadius" Value="10" />
         <Setter Property="Background" Value="{DynamicResource KcapModernSegmentTrackBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassRimBrush}" />
         <Setter Property="views:SegmentPill.Enabled" Value="True" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.kcapSegment.workspaceSegment">
+        <Setter Property="CornerRadius" Value="999" />
     </Style>
     <Style Selector="Border.kcapSegmentThumb">
         <Setter Property="Background" Value="{DynamicResource KcapModernSegmentThumbBrush}" />
@@ -381,6 +402,12 @@
     </Style>
     <Style Selector=":is(TopLevel).modern Button.kcapSegmentItem /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="CornerRadius" Value="7" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.kcapSegment.workspaceSegment Button.kcapSegmentItem">
+        <Setter Property="CornerRadius" Value="999" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.kcapSegment.workspaceSegment Button.kcapSegmentItem /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="CornerRadius" Value="999" />
     </Style>
     <Style Selector=":is(TopLevel).modern Button.kcapSegmentItem.active">
         <Setter Property="FontWeight" Value="SemiBold" />
@@ -711,14 +738,6 @@
             </Transitions>
         </Setter>
     </Style>
-    <Style Selector=":is(TopLevel).modernMotion TabItem.settingsNav">
-        <Setter Property="Transitions">
-            <Transitions>
-                <BrushTransition Property="Background" Duration="0:0:0.14" Easing="CubicEaseOut" />
-                <BrushTransition Property="BorderBrush" Duration="0:0:0.14" Easing="CubicEaseOut" />
-            </Transitions>
-        </Setter>
-    </Style>
     <Style Selector=":is(TopLevel).modernMotion Border.composerCard,
                      :is(TopLevel).modernMotion Border.launcherGoalCard">
         <Setter Property="Transitions">
@@ -731,7 +750,6 @@
     </Style>
     <Style Selector=":is(TopLevel).modernMotion views|WorkContextView Border.card,
                      :is(TopLevel).modernMotion Border.settingsCard,
-                     :is(TopLevel).modernMotion Border.railSession,
                      :is(TopLevel).modernMotion Border.findBar,
                      :is(TopLevel).modernMotion Border.searchModalCard,
                      :is(TopLevel).modernMotion TextBox.kcapField /template/ Border#PART_BorderElement,

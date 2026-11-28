@@ -18,17 +18,14 @@
                          TabControl's Tag is the sidebar header: the profile the grouped pages edit. -->
                     <Border Name="PART_SidebarBorder" Background="{StaticResource KcapSurfaceBrush}"
                             BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,1,0">
-                        <Panel>
-                            <views:BackdropBlur Kind="Card" CornerRadius="16" TintOpacity="0.68" UseCanvasInDark="True" />
-                            <Grid Name="PART_SidebarInner" RowDefinitions="Auto,*" Margin="0,44,0,0">
-                                <ContentPresenter Content="{TemplateBinding Tag}" Margin="10,0,10,6" />
-                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                                              HorizontalScrollBarVisibility="Disabled">
-                                    <ItemsPresenter Name="PART_ItemsPresenter" Margin="10,0,10,16"
-                                                    ItemsPanel="{TemplateBinding ItemsPanel}" />
-                                </ScrollViewer>
-                            </Grid>
-                        </Panel>
+                        <Grid Name="PART_SidebarInner" RowDefinitions="Auto,*" Margin="0,44,0,0">
+                            <ContentPresenter Content="{TemplateBinding Tag}" Margin="10,0,10,6" />
+                            <ScrollViewer Name="PART_SidebarScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                          HorizontalScrollBarVisibility="Disabled">
+                                <ItemsPresenter Name="PART_ItemsPresenter" Margin="10,0,10,16"
+                                                ItemsPanel="{TemplateBinding ItemsPanel}" />
+                            </ScrollViewer>
+                        </Grid>
                     </Border>
                     <Border Name="PART_ContentIslandShadow" Grid.Column="1">
                         <Border Name="PART_ContentIsland">

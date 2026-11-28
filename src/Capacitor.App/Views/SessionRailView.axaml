@@ -269,9 +269,7 @@
     </UserControl.Styles>
 
     <Border Classes="railChrome">
-        <Panel>
-            <views:BackdropBlur Kind="Card" CornerRadius="16" TintOpacity="0.68" UseCanvasInDark="True" />
-            <DockPanel Margin="0">
+        <DockPanel Margin="0">
             <StackPanel DockPanel.Dock="Top">
                 <!-- 44px chrome row, under the macOS traffic lights and the window's own controls
                      (the window extends the client area into the title bar). It drags the window —
@@ -797,7 +795,6 @@
                     </Panel>
                 </StackPanel>
             </ScrollViewer>
-            </DockPanel>
-        </Panel>
+        </DockPanel>
     </Border>
 </UserControl>

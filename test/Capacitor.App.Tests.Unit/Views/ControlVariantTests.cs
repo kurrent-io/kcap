@@ -301,6 +301,48 @@ public class ControlVariantTests {
                 } finally {
                     window.Close();
                 }
+
+                var tallStack = new StackPanel();
+                for (var i = 0; i < 20; i++)
+                    tallStack.Children.Add(new Border { Height = 28 });
+                var scroller = new ScrollViewer { Content = tallStack };
+                Capacitor.App.Views.ScrollEdgeFade.SetFadeLength(scroller, 22);
+                var scrollWindow = new Window { Width = 240, Height = 160, Content = scroller };
+                scrollWindow.Show();
+                try {
+                    scrollWindow.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+
+                    // At top (Offset.Y == 0), top edge is completely crisp (alpha 255) and bottom edge fades out (alpha 0).
+                    var topMask = scroller.OpacityMask as LinearGradientBrush;
+                    await Assert.That(topMask).IsNotNull();
+                    await Assert.That(topMask!.GradientStops[0].Color.A).IsEqualTo((byte)255);
+                    await Assert.That(topMask.GradientStops[^1].Color.A).IsEqualTo((byte)0);
+
+                    // Mid-scroll, both top and bottom edges feather out.
+                    scroller.Offset = new Vector(0, 120);
+                    scrollWindow.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                    var midMask = scroller.OpacityMask as LinearGradientBrush;
+                    await Assert.That(midMask).IsNotNull();
+                    await Assert.That(midMask!.GradientStops[0].Color.A).IsEqualTo((byte)0);
+                    await Assert.That(midMask.GradientStops[^1].Color.A).IsEqualTo((byte)0);
+
+                    // Scrolled to bottom, bottom edge becomes completely crisp (alpha 255).
+                    scroller.Offset = new Vector(0, scroller.Extent.Height);
+                    scrollWindow.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                    var endMask = scroller.OpacityMask as LinearGradientBrush;
+                    await Assert.That(endMask).IsNotNull();
+                    await Assert.That(endMask!.GradientStops[0].Color.A).IsEqualTo((byte)0);
+                    await Assert.That(endMask.GradientStops[^1].Color.A).IsEqualTo((byte)255);
+
+                    // Disabling FadeLength clears OpacityMask cleanly.
+                    Capacitor.App.Views.ScrollEdgeFade.SetFadeLength(scroller, 0);
+                    await Assert.That(scroller.OpacityMask).IsNull();
+                } finally {
+                    scrollWindow.Close();
+                }
             } finally {
                 Capacitor.App.Services.ReducedMotion.OverrideForTesting(null);
                 Capacitor.App.Services.ReducedMotion.SetUserPreference(false);

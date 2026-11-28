@@ -405,14 +405,10 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <Border x:Name="WorkContextChrome" Classes="workContextChrome">
-        <Panel>
-            <views:BackdropBlur Kind="Card" CornerRadius="16" TintOpacity="0.68" UseCanvasInDark="True" />
-            <ScrollViewer x:Name="PaneScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-                <StackPanel Margin="16,16,16,16" Spacing="0">
-
+    <Border x:Name="WorkContextChrome" Classes="workContextChrome" ClipToBounds="True">
+        <DockPanel>
             <!-- Header: full-width drag chrome; refresh stays a button (handler skips Buttons). -->
-            <Grid ColumnDefinitions="*,Auto" MinHeight="30" Background="Transparent"
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" MinHeight="30" Margin="16,16,16,8" Background="Transparent"
                   PointerPressed="OnHeaderPointerPressed">
                 <TextBlock Grid.Column="0" Text="ABOUT THIS WORK" Classes="eyebrow"
                            VerticalAlignment="Center" />
@@ -451,8 +447,11 @@
                 </StackPanel>
             </Grid>
 
+            <ScrollViewer x:Name="PaneScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="16,8,16,16" Spacing="0">
+
             <!-- Work item summary. -->
-            <Border Margin="0,16,0,0">
+            <Border Margin="0">
                 <StackPanel Spacing="0">
                     <!-- Ready body. -->
                     <StackPanel IsVisible="{Binding IsReady}" Spacing="22">
@@ -1173,6 +1172,6 @@
             </StackPanel>
                 </StackPanel>
             </ScrollViewer>
-        </Panel>
+        </DockPanel>
     </Border>
 </UserControl>
