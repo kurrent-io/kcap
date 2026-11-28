@@ -13,7 +13,13 @@ public class CliModelListProbeTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
     sealed class LineList(params string[] arguments) : ICliModelList {
-        public IReadOnlyList<string> ArgumentsFor(string cliPath) => arguments;
+        int _argumentCalls;
+        public int ArgumentCalls => Volatile.Read(ref _argumentCalls);
+
+        public IReadOnlyList<string> ArgumentsFor(string cliPath) {
+            Interlocked.Increment(ref _argumentCalls);
+            return arguments;
+        }
         public Action<IDictionary<string, string?>> Prepare { get; init; } = _ => { };
         public IReadOnlyList<string> FingerprintPaths => [];
 
@@ -137,13 +143,62 @@ public class CliModelListProbeTests {
     /// <summary>A catalog refresh has no outer bound, so a lookup that stalls must still end at the deadline.</summary>
     [Test]
     public async Task A_stalled_binary_lookup_answers_no_list_within_the_deadline() {
+        using var stall = new ManualResetEventSlim();
         var started = Environment.TickCount64;
 
-        var models = await Probe(() => { Thread.Sleep(TimeSpan.FromSeconds(30)); return null; }, new LineList(),
-            deadline: TimeSpan.FromMilliseconds(300)).WaitAsync(TimeSpan.FromSeconds(25));
+        try {
+            var models = await Probe(() => { stall.Wait(TimeSpan.FromSeconds(30)); return null; }, new LineList(),
+                deadline: TimeSpan.FromMilliseconds(300)).WaitAsync(TimeSpan.FromSeconds(25));
+
+            await Assert.That(models).IsNull();
+            await Assert.That(Environment.TickCount64 - started).IsLessThan(15_000);
+        } finally {
+            stall.Set();
+        }
+    }
+
+    /// <summary>For OpenCode the arguments come from a version probe, a process of its own.</summary>
+    [Test]
+    public async Task A_lookup_that_returns_after_the_deadline_starts_nothing() {
+        var cli  = Tmp.CreateExecutable("vendor", "#!/bin/sh\necho model\n");
+        var list = new LineList();
+        using var late = new ManualResetEventSlim();
+
+        var models = await Probe(() => { Thread.Sleep(TimeSpan.FromSeconds(1)); late.Set(); return cli; }, list,
+            deadline: TimeSpan.FromMilliseconds(200)).WaitAsync(TimeSpan.FromSeconds(20));
+        late.Wait(TimeSpan.FromSeconds(10));
+        await Task.Delay(TimeSpan.FromMilliseconds(500));
 
         await Assert.That(models).IsNull();
-        await Assert.That(Environment.TickCount64 - started).IsLessThan(15_000);
+        await Assert.That(list.ArgumentCalls).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_stuck_probe_holds_its_directory_until_it_ends() {
+        var cli = Tmp.CreateExecutable("vendor", "#!/bin/sh\necho model\n");
+        using var stall = new ManualResetEventSlim();
+        var lookups = 0;
+
+        try {
+            await Probe(() => { Interlocked.Increment(ref lookups); stall.Wait(TimeSpan.FromSeconds(30)); return cli; }, new LineList(),
+                deadline: TimeSpan.FromMilliseconds(200)).WaitAsync(TimeSpan.FromSeconds(20));
+
+            var second = await Probe(() => { Interlocked.Increment(ref lookups); return cli; }, new LineList());
+
+            await Assert.That(second).IsNull();
+            await Assert.That(Volatile.Read(ref lookups)).IsEqualTo(1);
+        } finally {
+            stall.Set();
+        }
+
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
+        IReadOnlyList<VendorModelOption>? after;
+        do {
+            after = await Probe(() => cli, new LineList());
+            if (after is null) await Task.Delay(50);
+        } while (after is null && DateTime.UtcNow < deadline);
+
+        await Assert.That(after!.Single().Value).IsEqualTo("model");
     }
 
     [Test]

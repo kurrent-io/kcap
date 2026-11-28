@@ -539,7 +539,7 @@ public static partial class DaemonRunner {
                     reportedModels: ReportsMachineWideModels(descriptor.Harness)
                         ? new ReportedModelCatalog(ReportedModelCatalog.DirectoryFor(daemonConfig.Store.StateDirectory(daemonConfig.Name)))
                         : null,
-                    modelList: CliModelListFor(descriptor.Harness, harnesses, daemonConfig.Binaries),
+                    modelList: CliModelListFor(descriptor.Harness, harnesses),
                     policyJudge: sp.GetRequiredService<PolicyJudgeGateway>()
                 );
             });
@@ -1657,12 +1657,12 @@ public static partial class DaemonRunner {
     static bool IsCodex(string vendor) => HarnessNames.From(vendor) == HarnessId.Codex;
 
     /// <summary>The model-list command of an ACP vendor whose CLI has one.</summary>
-    internal static ICliModelList? CliModelListFor(HarnessId harness, HarnessRegistry harnesses, BinaryProbe binaries) => harness switch {
+    internal static ICliModelList? CliModelListFor(HarnessId harness, HarnessRegistry harnesses) => harness switch {
         HarnessId.Cursor   => new Harness.Cursor.CursorModelList(
             harnesses.Of<Core.Harness.Cursor.CursorHarness>().Paths, Environment.GetEnvironmentVariable),
         HarnessId.OpenCode => new OpenCodeModelList(
             harnesses.Of<Core.Harness.OpenCode.OpenCodeHarness>().Paths, Environment.GetEnvironmentVariable,
-            new VendorVersionResolver(binaries).Resolve),
+            ProbeCliVersionForLaunch),
         _                  => null,
     };
 

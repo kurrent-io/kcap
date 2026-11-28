@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Text;
 using System.Text.RegularExpressions;
@@ -18,16 +19,31 @@ internal static partial class CliModelListProbe {
 
     internal static string DirectoryFor(string stateDir, string vendor) => Path.Combine(stateDir, "model-probe", vendor);
 
+    /// <summary>The running probe per working directory, kept until it actually ends, past its deadline too.</summary>
+    static readonly ConcurrentDictionary<string, Task> InFlight = new(StringComparer.Ordinal);
+
     /// <summary>The whole probe, binary lookup and spawn included, runs off the caller's thread under one
     /// deadline: a catalog refresh has no outer bound of its own. A start that returns after the deadline is
-    /// killed by <see cref="HeadlessProcess"/> on its expired budget.</summary>
+    /// killed by <see cref="HeadlessProcess"/> on its expired budget. While a probe for the same directory is
+    /// still running, even one abandoned at its deadline, another answers null at once, which keeps the
+    /// advertised list, so a stuck installation holds one worker however often the catalog refreshes.</summary>
     internal static async Task<IReadOnlyList<VendorModelOption>?> RunAsync(
             string vendor, Func<string?> resolveCli, ICliModelList list, string workingDirectory, BinaryProbe binaries,
             TimeProvider time, ILogger logger, CancellationToken ct, TimeSpan? deadline = null) {
+        var claim = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!InFlight.TryAdd(workingDirectory, claim.Task)) {
+            LogStillRunning(logger, vendor);
+            return null;
+        }
+
         var budget  = deadline ?? Deadline;
         var started = time.GetTimestamp();
         var run     = Task.Run(() => RunUnboundedAsync(vendor, resolveCli, list, workingDirectory, binaries, time, logger, budget, started, ct),
             CancellationToken.None);
+        _ = run.ContinueWith(_ => {
+            InFlight.TryRemove(new KeyValuePair<string, Task>(workingDirectory, claim.Task));
+            claim.TrySetResult();
+        }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
 
         try {
             return await run.WaitAsync(budget + HeadlessProcess.CleanupLimit, time, ct).ConfigureAwait(false);
@@ -50,13 +66,19 @@ internal static partial class CliModelListProbe {
     static async Task<IReadOnlyList<VendorModelOption>?> RunUnboundedAsync(
             string vendor, Func<string?> resolveCli, ICliModelList list, string workingDirectory, BinaryProbe binaries,
             TimeProvider time, ILogger logger, TimeSpan budget, long started, CancellationToken ct) {
+        // Each step can block, and one that returns after the caller gave up must not start the next.
+        bool Expired() => ct.IsCancellationRequested || time.GetElapsedTime(started) >= budget;
+
         ProcessStartInfo psi;
         try {
-            if (resolveCli() is not { } cliPath) return null;
+            if (resolveCli() is not { } cliPath || Expired()) return null;
+
+            var arguments = list.ArgumentsFor(cliPath);
+            if (Expired()) return null;
 
             Directory.CreateDirectory(workingDirectory);
             psi = new ProcessStartInfo(cliPath) { WorkingDirectory = workingDirectory };
-            foreach (var argument in list.ArgumentsFor(cliPath)) psi.ArgumentList.Add(argument);
+            foreach (var argument in arguments) psi.ArgumentList.Add(argument);
             psi.Environment["NO_COLOR"] = "1";
             list.PrepareEnvironment(psi.Environment);
             psi = WindowsLaunchCommand.Apply(psi, binaries);
@@ -66,10 +88,7 @@ internal static partial class CliModelListProbe {
         }
 
         var remaining = budget - time.GetElapsedTime(started);
-        if (remaining <= TimeSpan.Zero) {
-            LogNoAnswer(logger, vendor, budget);
-            return null;
-        }
+        if (Expired()) return null;
 
         var stdout   = new StringBuilder();
         var overflow = false;
@@ -109,6 +128,9 @@ internal static partial class CliModelListProbe {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Vendor} model list probe failed")]
     static partial void LogProbeFailed(ILogger logger, Exception ex, string vendor);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Vendor} model list probe skipped: the previous one is still stuck")]
+    static partial void LogStillRunning(ILogger logger, string vendor);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Vendor} model list probe: {Message}")]
     static partial void LogProcess(ILogger logger, string vendor, string message);
