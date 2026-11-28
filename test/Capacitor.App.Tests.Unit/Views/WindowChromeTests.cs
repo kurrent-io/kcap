@@ -21,17 +21,17 @@ public class WindowChromeTests {
         await Assert.That(WindowChrome.DoubleClickState(current, action)).IsEqualTo(expected);
     }
 
-    /// Avalonia counts a click after any button's press, so a right press then a left one reads as a double-click.
+    /// A right press then a left one must start a drag, not toggle the window as a title-bar double-click.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task A_left_press_after_a_right_press_is_not_a_double_click() {
         await AvaloniaSession.RunOnUiAsync(async () => {
             var strip = new Border { Background = Brushes.Transparent };
             var window = new Window { Content = strip, Width = 400, Height = 300 };
-            var clicks = new List<int>();
+            var handled = new List<bool>();
             strip.PointerPressed += (_, e) => {
-                clicks.Add(e.ClickCount);
                 WindowChrome.BeginDrag(strip, e);
+                handled.Add(e.Handled);
             };
 
             window.Show();
@@ -47,7 +47,7 @@ public class WindowChromeTests {
                 window.MouseDown(point, MouseButton.Left);
                 window.MouseUp(point, MouseButton.Left);
 
-                await Assert.That(clicks).IsEquivalentTo([1, 2], CollectionOrdering.Matching);
+                await Assert.That(handled).IsEquivalentTo([false, false], CollectionOrdering.Matching);
                 await Assert.That(window.WindowState).IsEqualTo(WindowState.Normal);
             } finally {
                 window.Close();
