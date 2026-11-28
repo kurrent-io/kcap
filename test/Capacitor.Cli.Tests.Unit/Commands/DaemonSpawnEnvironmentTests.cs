@@ -90,9 +90,10 @@ public class DaemonSpawnEnvironmentTests {
     }
 
     /// <summary>On macOS a hosted agy signs in from the keychain, which the flag would turn it away from,
-    /// so a gcloud login alone derives nothing.</summary>
+    /// so a gcloud login alone derives no credentials. The active project is still derived: it is not a
+    /// credential, and hosted Gemini needs it.</summary>
     [Test]
-    public async Task On_macos_a_gcloud_login_alone_derives_nothing() {
+    public async Task On_macos_a_gcloud_login_alone_derives_only_the_project() {
         var env = new Dictionary<string, string?>();
 
         DaemonCommands.ApplySpawnEnvironment(
@@ -103,7 +104,7 @@ public class DaemonSpawnEnvironmentTests {
 
         await Assert.That(env.ContainsKey("AGY_ADC_AUTH")).IsFalse();
         await Assert.That(env.ContainsKey("GOOGLE_APPLICATION_CREDENTIALS")).IsFalse();
-        await Assert.That(env.ContainsKey("GOOGLE_CLOUD_PROJECT")).IsFalse();
+        await Assert.That(env["GOOGLE_CLOUD_PROJECT"]).IsEqualTo("gcloud-proj");
     }
 
     /// <summary>A credentials path exported for Gemini must not drag the agy flag in with it.</summary>

@@ -45,7 +45,7 @@ static class AntigravityAdcTrio {
     /// hosted agy cannot reach its own sign-in. Elsewhere the flag would turn agy away from that sign-in,
     /// so only an operator who exported the flag has the rest filled in.</summary>
     public static bool Derives(bool signInReachable, string? exportedFlag) =>
-        !signInReachable || exportedFlag?.Trim() == FlagEnabled;
+        !signInReachable || exportedFlag == FlagEnabled;
 
     /// <summary>Fills whatever the operator's shell left silent. Exported values always win —
     /// derivation completes a configuration, it never argues with one. The canonical project spelling
@@ -61,6 +61,12 @@ static class AntigravityAdcTrio {
         if (env.ContainsKey(CredentialsKey) && !env.ContainsKey(FlagKey))
             env[FlagKey] = FlagEnabled;
 
+        CompleteProject(env, gcloudProject);
+    }
+
+    /// <summary>The project leg alone, for a spawn that leaves agy on its own sign-in. The active gcloud
+    /// project is not a credential, and hosted Gemini needs it as much as agy does.</summary>
+    public static void CompleteProject(IDictionary<string, string> env, string? gcloudProject) {
         if (!env.ContainsKey(ProjectKey) && !string.IsNullOrEmpty(gcloudProject))
             env[ProjectKey] = gcloudProject;
     }
@@ -104,13 +110,13 @@ static class AntigravityAdcTrio {
             IReadOnlyDictionary<string, string> env, bool signInReachable = false) {
         var missing = new List<string>();
         if (!env.ContainsKey(ProjectKey))                                        missing.Add(ProjectKey);
-        if (!env.TryGetValue(FlagKey, out var flag) || flag.Trim() != FlagEnabled) missing.Add($"{FlagKey}={FlagEnabled}");
+        if (!env.TryGetValue(FlagKey, out var flag) || flag != FlagEnabled)        missing.Add($"{FlagKey}={FlagEnabled}");
         if (!env.ContainsKey(CredentialsKey))                                    missing.Add(CredentialsKey);
 
         // Where agy can reach its own sign-in only the flag puts it on ADC, and the other two may be
         // Gemini's. Elsewhere any member counts, so an exported AGY_ADC_AUTH=0 still draws the warning.
         var anyPresent = signInReachable
-            ? flag?.Trim() == FlagEnabled
+            ? flag == FlagEnabled
             : env.ContainsKey(ProjectKey) || env.ContainsKey(FlagKey) || env.ContainsKey(CredentialsKey);
 
         return (anyPresent, missing);

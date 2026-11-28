@@ -3,6 +3,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Services;
+using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity;
 
@@ -43,10 +44,11 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity;
 /// exact damage the containment exists to prevent — so the control stays a recorded measurement, not
 /// a test case.</para>
 ///
-/// <para><b>Gated</b> behind <c>KCAP_ANTIGRAVITY_REVIEWER_LIVE=1</c> AND a non-empty
-/// <c>GOOGLE_CLOUD_PROJECT</c>: CI has neither an <c>agy</c> binary nor Google credentials, and the
-/// case spends a real model turn. Both gates are evaluated before anything else, so a CI run costs a
-/// skip.</para>
+/// <para><b>Gated</b> behind <c>KCAP_ANTIGRAVITY_REVIEWER_LIVE=1</c> AND, where the run uses ADC, a
+/// non-empty <c>GOOGLE_CLOUD_PROJECT</c>: CI has neither an <c>agy</c> binary nor Google credentials, and
+/// the case spends a real model turn. Both gates are evaluated before anything else, so a CI run costs a
+/// skip. On macOS and Windows the run uses agy's own sign-in unless <c>AGY_ADC_AUTH</c> is exported, as
+/// a daemon does; ADC disables agy's hooks, so only a sign-in run proves the hook observations.</para>
 /// </summary>
 public class AntigravityContainmentTests {
     const string GateEnvVar = "KCAP_ANTIGRAVITY_REVIEWER_LIVE";
@@ -64,11 +66,11 @@ public class AntigravityContainmentTests {
     [Test]
     public async Task A_real_turn_under_the_per_launch_home_leaves_the_operators_tree_untouched() {
         var project = Gate();
+        var adc     = AdcFlag();
 
         // Captured BEFORE anything overrides HOME: the operator's real tree is what the observations
-        // are made against, and GOOGLE_APPLICATION_CREDENTIALS points into it (auth is an env path,
-        // not HOME-anchored file state — see the probe findings). agy is a Go binary, whose home on
-        // Windows is USERPROFILE; kcap's own root follows UserHome.
+        // are made against, and under ADC GOOGLE_APPLICATION_CREDENTIALS points into it. agy is a Go
+        // binary, whose home on Windows is USERPROFILE; kcap's own root follows UserHome.
         var realHome = Environment.GetEnvironmentVariable(OperatingSystem.IsWindows() ? "USERPROFILE" : "HOME") ?? "";
         await Assert.That(realHome).IsNotEmpty().Because("the observations are made against the operator's real home");
 
@@ -93,7 +95,9 @@ public class AntigravityContainmentTests {
             Name                                  = "containment-daemon",
             DaemonEpoch                           = "containment-epoch",
             Store                                 = daemons.Store,
-            AntigravityReviewerTurnTimeoutSeconds = (int)TurnTimeout.TotalSeconds
+            AntigravityReviewerTurnTimeoutSeconds = (int)TurnTimeout.TotalSeconds,
+            Home                                  = UserHome.FromEnvironment(),
+            AntigravityAdcAuth                    = adc,
         };
 
         try {
@@ -101,12 +105,9 @@ public class AntigravityContainmentTests {
 
             // Production home and production argv/env — an assertion over a re-derived spawn shape
             // would certify the test's idea of the launch, not the launch.
-            home = AntigravityReviewerHome.Create(
-                config.Store.StateDirectory(config.Name), "containment-epoch", "containment-agent", [],
-                grantInjectedMcpTools: true);
-
-            foreach (var dir in AntigravityHostedAgentRuntimeFactory.LaunchDirectoriesIn(home, OperatingSystem.IsWindows()))
-                Directory.CreateDirectory(dir);
+            home = AntigravityHostedAgentRuntimeFactory.CreateLaunchHome(
+                config, "containment-agent", [], reviewFlow: true,
+                macHost: OperatingSystem.IsMacOS(), windowsHost: OperatingSystem.IsWindows(), NullLogger.Instance);
 
             var psi = AntigravityHostedAgentRuntimeFactory.BuildTurnPsi(
                 config: config,
@@ -114,12 +115,10 @@ public class AntigravityContainmentTests {
                 conversationId: null,
                 home: home);
 
-            // The daemon's own Google auth block, which BuildTurnPsi deliberately does not re-stamp
-            // (it is inherited, so a rotated ADC path is read at spawn). Supplied here because a test
-            // process is not a supervised daemon; defaulted rather than required so the gate stays
-            // two variables.
-            if (project is not null) {
-                psi.Environment["AGY_ADC_AUTH"]        = Environment.GetEnvironmentVariable("AGY_ADC_AUTH") ?? "1";
+            // The daemon's Google credentials, which BuildTurnPsi inherits rather than re-stamps, so a
+            // rotated ADC path is read at spawn. Supplied here because a test process is not a supervised
+            // daemon; defaulted rather than required so the gate stays two variables.
+            if (adc == "1" && project is not null) {
                 psi.Environment["GOOGLE_CLOUD_PROJECT"] = project;
                 psi.Environment["GOOGLE_APPLICATION_CREDENTIALS"] =
                     Environment.GetEnvironmentVariable("GOOGLE_APPLICATION_CREDENTIALS")
@@ -168,12 +167,13 @@ public class AntigravityContainmentTests {
                 .Because("no process may carry this conversation id — the NDJSON stream is the only capture lane");
 
             // ── 3. agy's Library writes landed inside the per-launch home ─────────────────────────
-            // The sharpest containment question available on macOS: agy's own credential lives outside
-            // ~/.gemini, under ~/Library, so if agy resolved ~/Library from the real user rather than
-            // from $HOME the relocated home would contain nothing that matters. It does not — and
-            // this is the assertion that keeps that a measured fact.
-            if (OperatingSystem.IsMacOS())
-                await Assert.That(Directory.Exists(Path.Combine(home, "Library"))).IsTrue()
+            // The sharpest containment question available on macOS: agy keeps state outside ~/.gemini,
+            // under ~/Library, so if agy resolved ~/Library from the real user rather than from $HOME the
+            // relocated home would contain nothing that matters. Setup links Library/Keychains in, so only
+            // an entry agy wrote beside it counts. Under its own sign-in agy writes nothing there (it reads
+            // its credential from the keychain, which is what the link is for), so the check is an ADC run's.
+            if (OperatingSystem.IsMacOS() && adc == "1")
+                await Assert.That(LibraryEntriesAgyWrote(home)).IsNotEmpty()
                     .Because("agy must derive ~/Library from $HOME; if it stopped, reviewer state would land "
                            + "in the operator's own tree and the containment claim would be false");
 
@@ -214,19 +214,32 @@ public class AntigravityContainmentTests {
     static string? Gate() {
         Skip.Unless(Environment.GetEnvironmentVariable(GateEnvVar) == "1",
             $"Gated live enforcement of the Antigravity reviewer's containment — set {GateEnvVar}=1 to run "
-          + "(spends one real agy turn; needs `agy` on PATH and application-default credentials). Observes "
-          + "the filesystem after a real process, because a model-layer refusal is not containment evidence.");
+          + "(spends one real agy turn; needs `agy` on PATH and signed in, or on Linux application-default "
+          + "credentials). Observes the filesystem after a real process, because a model-layer refusal is "
+          + "not containment evidence.");
 
         var project = Environment.GetEnvironmentVariable("GOOGLE_CLOUD_PROJECT") ?? "";
 
-        // A signed-in agy on Windows authenticates under the redirected home without ADC, which is
-        // how a daemon started with no ADC environment launches it.
-        Skip.Unless(project.Length > 0 || OperatingSystem.IsWindows(),
-            $"{GateEnvVar}=1 but GOOGLE_CLOUD_PROJECT is unset — agy authenticates from an empty HOME via "
-          + "AGY_ADC_AUTH + GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_CREDENTIALS, and without the project "
-          + "it fails in a way that names a tier problem rather than the missing setting.");
+        Skip.Unless(project.Length > 0 || AdcFlag() != "1",
+            $"{GateEnvVar}=1 but GOOGLE_CLOUD_PROJECT is unset — under ADC agy authenticates from an empty "
+          + "HOME via AGY_ADC_AUTH + GOOGLE_CLOUD_PROJECT + GOOGLE_APPLICATION_CREDENTIALS, and without the "
+          + "project it fails in a way that names a tier problem rather than the missing setting.");
 
         return project.Length > 0 ? project : null;
+    }
+
+    /// <summary>The flag as a booted daemon would hold it: the operator's export, or ADC where a hosted agy
+    /// cannot reach its own sign-in, since that is the only way in there.</summary>
+    static string? AdcFlag() =>
+        Environment.GetEnvironmentVariable(AntigravityAdcFlag.Variable)
+     ?? (OperatingSystem.IsMacOS() || OperatingSystem.IsWindows() ? null : "1");
+
+    static IReadOnlyList<string> LibraryEntriesAgyWrote(string home) {
+        var library = Path.Combine(home, "Library");
+
+        return Directory.Exists(library)
+            ? [.. Directory.EnumerateFileSystemEntries(library).Select(Path.GetFileName).Where(n => n != "Keychains").Select(n => n!)]
+            : [];
     }
 
     // ── harness ───────────────────────────────────────────────────────────────────────────────────
@@ -447,15 +460,15 @@ public class AntigravityContainmentTests {
              .Where(n => n.Contains(id, StringComparison.OrdinalIgnoreCase)
                       || n.Contains(dashless, StringComparison.OrdinalIgnoreCase))];
 
-    /// <summary><c>AttributesToSkip</c> is set explicitly to NONE, and that is load-bearing: its default
+    /// <summary><c>AttributesToSkip</c> is set explicitly, and both halves are load-bearing. Its default
     /// skips <c>Hidden</c>, and .NET reports every Unix dot-entry as hidden — so the default would make
     /// the whole <c>.gemini</c> subtree, which is where agy writes ALL of its conversation state,
-    /// invisible to this search. The first live run of this test failed on exactly that, with the
-    /// containment itself working perfectly.</summary>
+    /// invisible to this search. Links are skipped because the home holds one to the user's keychains,
+    /// and a path found through it is not state stored in the home.</summary>
     static bool TreeMentions(string root, string id, string dashless) {
         try {
             return Directory.EnumerateFileSystemEntries(root, "*", new EnumerationOptions {
-                RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.None
+                RecurseSubdirectories = true, IgnoreInaccessible = true, AttributesToSkip = FileAttributes.ReparsePoint
             }).Any(p => p.Contains(id, StringComparison.Ordinal) || p.Contains(dashless, StringComparison.Ordinal));
         } catch {
             return false;

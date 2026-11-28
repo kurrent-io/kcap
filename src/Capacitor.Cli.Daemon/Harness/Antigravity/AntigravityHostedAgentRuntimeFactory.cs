@@ -226,19 +226,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         // its own watcher session, while this runtime is already the transcript source. An inherited
         // HOME would duplicate capture, not add it.
         var stateDir = ReviewerStateDir(config);
-        // The grant is review-only for the same reason the result channel is: a hosted launch already
-        // runs with --dangerously-skip-permissions, so an allow-rule for it would be dead config, and
-        // its injected servers are a caller's rather than a review definition's.
-        var home     = AntigravityReviewerHome.Create(
-            stateDir, config.DaemonEpoch ?? "unpinned", ctx.AgentId, injected,
-            grantInjectedMcpTools: ctx.IsReviewFlow, _logger);
-
-        // Created here rather than left to agy: the temp and profile directories the environment names
-        // must exist before the child writes into them, and they sit inside the home so they inherit its
-        // restriction and are removed with it.
-        foreach (var dir in LaunchDirectoriesIn(home, _windowsHost)) Directory.CreateDirectory(dir);
-
-        if (_macHost) AntigravityHomeKeychain.Apply(config.Home.Path, home, _logger);
+        var home     = CreateLaunchHome(config, ctx.AgentId, injected, ctx.IsReviewFlow, _macHost, _windowsHost, _logger);
 
         var model = ResolveModel(config, ctx);
 
@@ -317,6 +305,28 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         return new HostedRuntimeStart(runtime, McpConfigPath: null, Transcript: runtime);
     }
 
+    /// <summary>The per-launch home, ready for a turn. The launch and the live containment check both build
+    /// it here, so the check certifies the home a launch actually gets.</summary>
+    internal static string CreateLaunchHome(
+            DaemonConfig config, string agentId, IReadOnlyList<AcpMcpServerSpec> injected, bool reviewFlow,
+            bool macHost, bool windowsHost, ILogger log) {
+        // The grant is review-only for the same reason the result channel is: a hosted launch already
+        // runs with --dangerously-skip-permissions, so an allow-rule for it would be dead config, and
+        // its injected servers are a caller's rather than a review definition's.
+        var home = AntigravityReviewerHome.Create(
+            ReviewerStateDir(config), config.DaemonEpoch ?? "unpinned", agentId, injected,
+            grantInjectedMcpTools: reviewFlow, log);
+
+        // Created here rather than left to agy: the temp and profile directories the environment names
+        // must exist before the child writes into them, and they sit inside the home so they inherit its
+        // restriction and are removed with it.
+        foreach (var dir in LaunchDirectoriesIn(home, windowsHost)) Directory.CreateDirectory(dir);
+
+        if (macHost) AntigravityHomeKeychain.Apply(config.Home.Path, home, log);
+
+        return home;
+    }
+
     /// <summary>The reviewer's injected MCP surface — the <c>kcap-flow-result</c> submit channel plus
     /// the flow definition's allowlist — or a throw naming what makes it undeliverable. Called for a
     /// review flow ONLY: every refusal in here describes a review, and a hosted launch that hit one
@@ -386,13 +396,15 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
               + "On macOS and Windows a hosted agy uses agy's own sign-in: run `agy` once in a terminal as "
               + "this daemon's user and sign in. A daemon carrying AGY_ADC_AUTH=1 puts agy on Google Cloud "
               + "credentials instead, so to use the sign-in re-run `kcap daemon service install`, or stop "
-              + "and start the daemon, from a shell without AGY_ADC_AUTH. On Linux, or to use Google Cloud "
-              + "credentials: `gcloud auth application-default login`, set a project (`gcloud config set "
-              + "project <id>`), then stop and start the daemon (`kcap daemon stop` then `kcap daemon "
-              + "start` or `-d`) or re-run `kcap daemon service install`, on macOS and Windows with "
-              + "AGY_ADC_AUTH=1 set for that command. That derives GOOGLE_APPLICATION_CREDENTIALS and "
-              + "GOOGLE_CLOUD_PROJECT; the explicit credentials path matters even though ADC has a "
-              + "default location, because the launch redirects HOME and that default is not visible to it.",
+              + "and start the daemon, from a shell without AGY_ADC_AUTH. To use Google Cloud credentials "
+              + "instead, the only way on Linux: `gcloud auth application-default login`, set a project "
+              + "(`gcloud config set project <id>`), then stop and start the daemon (`kcap daemon stop` then "
+              + "`kcap daemon start` or `-d`), or on macOS and Linux re-run `kcap daemon service install`. On "
+              + "macOS and Windows set AGY_ADC_AUTH=1 for that command; a Windows service cannot carry the "
+              + "credentials path, so there it has to be a daemon you start yourself. That derives "
+              + "GOOGLE_APPLICATION_CREDENTIALS and GOOGLE_CLOUD_PROJECT; the explicit credentials path matters "
+              + "even though ADC has a default location, because the launch redirects HOME and that default "
+              + "is not visible to it.",
                 cause);
 
         if (launchToken.IsCancellationRequested && !callerToken.IsCancellationRequested)

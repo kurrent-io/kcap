@@ -1241,6 +1241,9 @@ public class AntigravityReviewerLaunchTests {
         await Assert.That(ex.Message).Contains("On macOS and Windows a hosted agy uses agy's own sign-in");
         await Assert.That(ex.Message).Contains("without AGY_ADC_AUTH");
 
+        // A Windows unit drops the credentials path, so the ADC route there cannot be a service install.
+        await Assert.That(ex.Message).Contains("a Windows service cannot carry the credentials path");
+
         // ALL THREE: naming only the switch and the project leaves an operator following it exactly
         // still getting `authentication required` — because ADC's default location is under the HOME
         // this launch redirects, and neither of those two carries a path. A remedy that leaves the operator

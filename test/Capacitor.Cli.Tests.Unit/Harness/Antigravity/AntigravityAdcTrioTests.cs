@@ -29,7 +29,7 @@ public class AntigravityAdcTrioTests {
     [Arguments(true, "", false)]
     [Arguments(true, "0", false)]
     [Arguments(true, "1", true)]
-    [Arguments(true, " 1 ", true)]
+    [Arguments(true, " 1 ", false)]
     [Arguments(false, null, true)]
     public async Task The_trio_is_derived_unasked_only_where_the_sign_in_is_unreachable(
             bool signInReachable, string? exportedFlag, bool derives) =>
@@ -47,6 +47,11 @@ public class AntigravityAdcTrioTests {
         var refused = AntigravityAdcTrio.Status(
             new Dictionary<string, string> { ["AGY_ADC_AUTH"] = "", ["GOOGLE_CLOUD_PROJECT"] = "p" }, signInReachable: true);
         await Assert.That(refused.AnyPresent).IsFalse();
+
+        // agy reads only the literal 1, so a padded value leaves it on its own sign-in.
+        var padded = AntigravityAdcTrio.Status(
+            new Dictionary<string, string> { ["AGY_ADC_AUTH"] = " 1 " }, signInReachable: true);
+        await Assert.That(padded.AnyPresent).IsFalse();
 
         var flagOnly = AntigravityAdcTrio.Status(
             new Dictionary<string, string> { ["AGY_ADC_AUTH"] = "1" }, signInReachable: true);

@@ -298,16 +298,16 @@ public sealed class DaemonCommands(
         var isWindows       = OperatingSystem.IsWindows();
         var signInReachable = Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.SignInReachable;
 
-        // gcloud's state is read only when the trio will be completed from it: looking and then
-        // discarding the result is still the probe the daemon's credential boundary forbids.
+        // The ADC file is looked for only where it will be used: looking and then discarding the result
+        // is still the probe the daemon's credential boundary forbids. The active project is not a
+        // credential, so it is read wherever ApplySpawnEnvironment completes it.
         env.TryGetValue(Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.FlagKey, out var flag);
-        var gcloud = Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.Derives(signInReachable, flag)
-            ? GcloudConfig.ConfigDir(home)
-            : null;
+        var derives = Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.Derives(signInReachable, flag);
+        var gcloud  = derives || !isWindows ? GcloudConfig.ConfigDir(home) : null;
 
         ApplySpawnEnvironment(
             env, store.Directory, config.Directory, isWindows,
-            adcCredentialsPath: Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.ExistingCredentialsPath(gcloud),
+            adcCredentialsPath: derives ? Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.ExistingCredentialsPath(gcloud) : null,
             signInReachable:    signInReachable,
             gcloudProject:      GcloudConfig.DefaultProject(gcloud));
     }
@@ -345,6 +345,8 @@ public sealed class DaemonCommands(
 
         if (Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.Derives(signInReachable, flag))
             Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.Complete(trio, adcCredentialsPath, gcloudProject);
+        else if (!isWindows)
+            Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.CompleteProject(trio, gcloudProject);
 
         foreach (var (k, v) in trio) env[k] = v;
     }

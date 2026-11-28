@@ -65,7 +65,7 @@ public class AntigravityReviewerLiveCertTests {
 
         // A signed-in agy authenticates under the private home on macOS and Windows, so ADC is demanded
         // only where it is the way in, or where the operator chose it.
-        var adc = Environment.GetEnvironmentVariable(AntigravityAdcFlag.Variable)?.Trim() == "1";
+        var adc = Environment.GetEnvironmentVariable(AntigravityAdcFlag.Variable) == "1";
         if ((adc || !(OperatingSystem.IsMacOS() || OperatingSystem.IsWindows()))
          && string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("GOOGLE_CLOUD_PROJECT")))
             throw new InvalidOperationException(

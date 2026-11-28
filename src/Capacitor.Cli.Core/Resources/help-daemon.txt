@@ -91,10 +91,11 @@ resuming them at start. Tuning, read from the environment:
 
 Hosted Antigravity (agy) uses agy's own sign-in on macOS and Windows: run `agy`
 once in a terminal and sign in. To use Google Cloud credentials (ADC) instead,
-export AGY_ADC_AUTH=1 for `daemon start` or `daemon service install`, which then
-fill in GOOGLE_APPLICATION_CREDENTIALS and GOOGLE_CLOUD_PROJECT from gcloud. On
-Linux they fill in all three unasked. The daemon hands AGY_ADC_AUTH to agy only,
-never to other agents or their shells.
+export AGY_ADC_AUTH=1 for `daemon start` or, on macOS, `daemon service install`,
+which then fill in GOOGLE_APPLICATION_CREDENTIALS and GOOGLE_CLOUD_PROJECT from
+gcloud. A Windows service cannot carry the credentials path, so ADC there needs a
+daemon you start yourself. On Linux both commands fill in all three unasked. The
+daemon hands AGY_ADC_AUTH to agy only, never to other agents or their shells.
 
 Options for doctor:
   --clean                 Remove stale entries (lock files whose holder is

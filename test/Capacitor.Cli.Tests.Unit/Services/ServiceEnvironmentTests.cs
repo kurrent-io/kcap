@@ -465,15 +465,16 @@ public class ServiceEnvironmentTests {
     }
 
     /// <summary>On macOS a hosted agy signs in from the keychain, which the flag would turn it away from,
-    /// so a gcloud login alone puts nothing into the unit.</summary>
+    /// so a gcloud login alone puts no credentials into the unit. The active project still goes in: it is
+    /// not a credential, and hosted Gemini needs it.</summary>
     [Test]
-    public async Task Where_the_sign_in_is_reachable_a_gcloud_login_alone_derives_nothing() {
+    public async Task Where_the_sign_in_is_reachable_a_gcloud_login_alone_derives_only_the_project() {
         var env = ServiceEnvironment.Build(null, new Dictionary<string, string>(), Config.Root,
             adcCredentialsPath: "/derived/adc.json", signInReachable: true, gcloudProject: "gcloud-proj");
 
         await Assert.That(env.ContainsKey("GOOGLE_APPLICATION_CREDENTIALS")).IsFalse();
         await Assert.That(env.ContainsKey("AGY_ADC_AUTH")).IsFalse();
-        await Assert.That(env.ContainsKey("GOOGLE_CLOUD_PROJECT")).IsFalse();
+        await Assert.That(env["GOOGLE_CLOUD_PROJECT"]).IsEqualTo("gcloud-proj");
     }
 
     /// <summary>A credentials path exported for Gemini must not drag the agy flag in with it.</summary>
