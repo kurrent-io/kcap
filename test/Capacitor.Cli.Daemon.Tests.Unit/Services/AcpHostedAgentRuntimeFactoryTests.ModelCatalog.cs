@@ -13,7 +13,7 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 public partial class AcpHostedAgentRuntimeFactoryTests {
     sealed class CountingModelList : ICliModelList {
         public int Parsed { get; private set; }
-        public IReadOnlyList<string> Arguments => ["models"];
+        public IReadOnlyList<string> ArgumentsFor(string cliPath) => ["models"];
         public IReadOnlyList<string> FingerprintPaths => ["/home/u/.cursor/cli-config.json"];
 
         public IReadOnlyList<VendorModelOption>? Parse(string stdout) {

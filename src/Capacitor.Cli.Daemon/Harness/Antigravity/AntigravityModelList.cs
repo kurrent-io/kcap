@@ -9,7 +9,7 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity;
 /// refuses to list models, so the command runs on the account sign-in instead. Its list can differ
 /// from what a launch on those credentials may run.</summary>
 internal sealed class AntigravityModelList(AntigravityPaths paths) : ICliModelList {
-    public IReadOnlyList<string> Arguments => ["models"];
+    public IReadOnlyList<string> ArgumentsFor(string cliPath) => ["models"];
 
     internal const string AdcFlagVariable = "AGY_ADC_AUTH";
 

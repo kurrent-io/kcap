@@ -18,18 +18,45 @@ internal static partial class CliModelListProbe {
 
     internal static string DirectoryFor(string stateDir, string vendor) => Path.Combine(stateDir, "model-probe", vendor);
 
+    /// <summary>The whole probe, binary lookup and spawn included, runs off the caller's thread under one
+    /// deadline: a catalog refresh has no outer bound of its own. A start that returns after the deadline is
+    /// killed by <see cref="HeadlessProcess"/> on its expired budget.</summary>
     internal static async Task<IReadOnlyList<VendorModelOption>?> RunAsync(
-            string vendor, string cliPath, ICliModelList list, string workingDirectory, BinaryProbe binaries,
+            string vendor, Func<string?> resolveCli, ICliModelList list, string workingDirectory, BinaryProbe binaries,
             TimeProvider time, ILogger logger, CancellationToken ct, TimeSpan? deadline = null) {
-        // Resolving a Windows shim and starting the process block, and the daemon's startup ceiling can only
-        // bound a task it already holds.
-        await Task.Yield();
+        var budget  = deadline ?? Deadline;
+        var started = time.GetTimestamp();
+        var run     = Task.Run(() => RunUnboundedAsync(vendor, resolveCli, list, workingDirectory, binaries, time, logger, budget, started, ct),
+            CancellationToken.None);
 
+        try {
+            return await run.WaitAsync(budget + HeadlessProcess.CleanupLimit, time, ct).ConfigureAwait(false);
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            Observe(run);
+            throw;
+        } catch (TimeoutException) {
+            Observe(run);
+            LogNoAnswer(logger, vendor, budget);
+            return null;
+        } catch (Exception ex) {
+            LogProbeFailed(logger, ex, vendor);
+            return null;
+        }
+    }
+
+    static void Observe(Task task) =>
+        task.ContinueWith(t => _ = t.Exception, CancellationToken.None, TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
+
+    static async Task<IReadOnlyList<VendorModelOption>?> RunUnboundedAsync(
+            string vendor, Func<string?> resolveCli, ICliModelList list, string workingDirectory, BinaryProbe binaries,
+            TimeProvider time, ILogger logger, TimeSpan budget, long started, CancellationToken ct) {
         ProcessStartInfo psi;
         try {
+            if (resolveCli() is not { } cliPath) return null;
+
             Directory.CreateDirectory(workingDirectory);
             psi = new ProcessStartInfo(cliPath) { WorkingDirectory = workingDirectory };
-            foreach (var argument in list.Arguments) psi.ArgumentList.Add(argument);
+            foreach (var argument in list.ArgumentsFor(cliPath)) psi.ArgumentList.Add(argument);
             psi.Environment["NO_COLOR"] = "1";
             list.PrepareEnvironment(psi.Environment);
             psi = WindowsLaunchCommand.Apply(psi, binaries);
@@ -38,15 +65,29 @@ internal static partial class CliModelListProbe {
             return null;
         }
 
-        var stdout = new StringBuilder();
+        var remaining = budget - time.GetElapsedTime(started);
+        if (remaining <= TimeSpan.Zero) {
+            LogNoAnswer(logger, vendor, budget);
+            return null;
+        }
+
+        var stdout   = new StringBuilder();
+        var overflow = false;
         var exit = await HeadlessProcess.RunAsync(
             psi, stdin: null,
-            line => { if (stdout.Length < OutputCap) stdout.Append(line).Append('\n'); },
-            onStderr: null, deadline ?? Deadline, time, message => LogProcess(logger, vendor, message), ct).ConfigureAwait(false);
+            line => {
+                if (overflow || stdout.Length + line.Length >= OutputCap) overflow = true;
+                else stdout.Append(line).Append('\n');
+            },
+            onStderr: null, remaining, time, message => LogProcess(logger, vendor, message), ct).ConfigureAwait(false);
 
         if (exit is null) return null;
         if (exit.TimedOut || exit.ExitCode != 0) {
             LogFailed(logger, vendor, exit.ExitCode, exit.TimedOut, Capped(exit.Stderr));
+            return null;
+        }
+        if (overflow) {
+            LogOversized(logger, vendor, OutputCap);
             return null;
         }
 
@@ -66,11 +107,20 @@ internal static partial class CliModelListProbe {
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Vendor} model list probe could not start")]
     static partial void LogCouldNotStart(ILogger logger, Exception ex, string vendor);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Vendor} model list probe failed")]
+    static partial void LogProbeFailed(ILogger logger, Exception ex, string vendor);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "{Vendor} model list probe: {Message}")]
     static partial void LogProcess(ILogger logger, string vendor, string message);
 
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Vendor} model list probe: no answer within {Deadline}")]
+    static partial void LogNoAnswer(ILogger logger, string vendor, TimeSpan deadline);
+
     [LoggerMessage(Level = LogLevel.Information, Message = "{Vendor} model list probe: exit {ExitCode}, timed out {TimedOut}; stderr: {Stderr}")]
     static partial void LogFailed(ILogger logger, string vendor, int? exitCode, bool timedOut, string stderr);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "{Vendor} model list probe: output passed {Cap} characters; no list published")]
+    static partial void LogOversized(ILogger logger, string vendor, int cap);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "{Vendor} model list probe: no models in the output; stderr: {Stderr}")]
     static partial void LogNoModels(ILogger logger, string vendor, string stderr);

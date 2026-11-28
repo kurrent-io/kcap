@@ -81,11 +81,12 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     public bool IsAvailable() => _binaryExists(config.AntigravityPath);
 
     public Task<IReadOnlyList<VendorModelOption>?> ProbeModelsAsync(CancellationToken ct) =>
-        modelList is not null && config.Binaries.Resolve(config.AntigravityPath) is { } cli
-            ? CliModelListProbe.RunAsync(
-                Vendor, cli, modelList, CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
-                config.Binaries, time, _logger, ct)
-            : Task.FromResult<IReadOnlyList<VendorModelOption>?>(null);
+        modelList is null
+            ? Task.FromResult<IReadOnlyList<VendorModelOption>?>(null)
+            : CliModelListProbe.RunAsync(
+                Vendor, () => config.Binaries.Resolve(config.AntigravityPath), modelList,
+                CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
+                config.Binaries, time, _logger, ct);
 
     public IReadOnlyList<string> CatalogFingerprintPaths => modelList?.FingerprintPaths ?? [];
 

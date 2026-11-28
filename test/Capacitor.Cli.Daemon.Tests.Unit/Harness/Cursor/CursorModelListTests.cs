@@ -47,11 +47,17 @@ public class CursorModelListTests {
 
     [Test]
     [Arguments("Error: Authentication required. Run 'agent login', pass --api-key/--auth-token, or set CURSOR_API_KEY/CURSOR_AUTH_TOKEN.")]
-    [Arguments("No models available for this account.")]
     [Arguments("Available models\n\nTip: use --model <id> to switch.")]
     [Arguments("")]
     public async Task Output_without_a_model_is_no_list(string stdout) {
         await Assert.That(List.Parse(stdout)).IsNull();
+    }
+
+    /// <summary>An answer, not a failure: it withdraws the models an earlier account was offered, where a
+    /// null would leave them advertised.</summary>
+    [Test]
+    public async Task An_account_with_no_models_is_an_empty_list() {
+        await Assert.That(List.Parse("No models available for this account.\n")).IsEmpty();
     }
 
     [Test]

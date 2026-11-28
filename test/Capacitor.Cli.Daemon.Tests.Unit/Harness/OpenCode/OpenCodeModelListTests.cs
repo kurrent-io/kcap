@@ -6,7 +6,7 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.OpenCode;
 
 public class OpenCodeModelListTests {
     static readonly OpenCodePaths Paths = new(new UserHome("/home/u"), configDir: null, xdgConfigHome: null, xdgDataHome: null);
-    static readonly OpenCodeModelList List = new(Paths, _ => null);
+    static readonly OpenCodeModelList List = new(Paths, _ => null, _ => "2.4.1");
 
     [Test]
     public async Task Each_provider_model_line_becomes_an_option() {
@@ -41,18 +41,49 @@ public class OpenCodeModelListTests {
     }
 
     [Test]
-    public async Task The_probe_never_starts_the_background_service() {
-        await Assert.That(List.Arguments.SequenceEqual(["models", "--standalone"])).IsTrue();
+    [Arguments("2.4.1")]
+    [Arguments("2.0.0")]
+    public async Task A_2x_cli_answers_without_starting_the_background_service(string version) {
+        var list = new OpenCodeModelList(Paths, _ => null, _ => version);
+
+        await Assert.That(list.ArgumentsFor("/opt/opencode").SequenceEqual(["models", "--standalone"])).IsTrue();
     }
 
-    /// <summary>A hosted launch runs with external plugins off, so a plugin's provider must not be listed.</summary>
+    /// <summary>1.x has no background service and rejects <c>--standalone</c> as an unknown argument.</summary>
     [Test]
-    public async Task The_command_runs_without_external_plugins_like_a_hosted_launch() {
+    public async Task A_1x_cli_is_asked_without_the_flag_it_does_not_know() {
+        var list = new OpenCodeModelList(Paths, _ => null, _ => "1.18.31");
+
+        await Assert.That(list.ArgumentsFor("/opt/opencode").SequenceEqual(["models"])).IsTrue();
+    }
+
+    [Test]
+    public async Task An_unknown_build_is_asked_as_a_current_one() {
+        var list = new OpenCodeModelList(Paths, _ => null, _ => null);
+
+        await Assert.That(list.ArgumentsFor("/opt/opencode").SequenceEqual(["models", "--standalone"])).IsTrue();
+    }
+
+    [Test]
+    public async Task The_version_is_read_from_the_cli_the_probe_runs() {
+        string? asked = null;
+        var list = new OpenCodeModelList(Paths, _ => null, path => { asked = path; return "2.4.1"; });
+
+        list.ArgumentsFor("/opt/opencode");
+
+        await Assert.That(asked).IsEqualTo("/opt/opencode");
+    }
+
+    /// <summary>A hosted launch runs with external plugins off, and a plugin can add a provider; and the
+    /// probe directory may sit inside a checkout whose project config must not reach the machine's list.</summary>
+    [Test]
+    public async Task The_command_runs_without_plugins_or_project_config() {
         var environment = new Dictionary<string, string?>();
 
         List.PrepareEnvironment(environment);
 
         await Assert.That(environment[OpenCodeLaunchEnvironment.PureVariable]).IsEqualTo("1");
+        await Assert.That(environment[OpenCodeLaunchEnvironment.ProjectConfigVariable]).IsEqualTo("1");
     }
 
     [Test]
@@ -68,7 +99,7 @@ public class OpenCodeModelListTests {
             "OPENCODE_CONFIG"     => "/etc/opencode/team.json",
             "OPENCODE_CONFIG_DIR" => "/srv/opencode",
             _                     => null,
-        });
+        }, _ => "2.4.1");
 
         await Assert.That(list.FingerprintPaths).Contains("/etc/opencode/team.json");
         await Assert.That(list.FingerprintPaths).Contains(Path.Combine("/srv/opencode", "opencode.json"));

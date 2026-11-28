@@ -11,8 +11,9 @@ namespace Capacitor.Cli.Daemon.Harness.Cursor;
 internal sealed partial class CursorModelList(CursorPaths paths, Func<string, string?> variable) : ICliModelList {
     const string Heading = "Available models";
     const string Tip     = "Tip:";
+    const string None    = "No models available for this account.";
 
-    public IReadOnlyList<string> Arguments => ["models"];
+    public IReadOnlyList<string> ArgumentsFor(string cliPath) => ["models"];
 
     public IReadOnlyList<string> FingerprintPaths => [Path.Combine(ConfigDir, "cli-config.json")];
 
@@ -25,6 +26,8 @@ internal sealed partial class CursorModelList(CursorPaths paths, Func<string, st
 
     public IReadOnlyList<VendorModelOption>? Parse(string stdout) {
         var lines = stdout.Split('\n').Select(l => l.Trim()).ToArray();
+        if (lines.Contains(None)) return [];
+
         var start = Array.IndexOf(lines, Heading);
         if (start < 0) return null;
 

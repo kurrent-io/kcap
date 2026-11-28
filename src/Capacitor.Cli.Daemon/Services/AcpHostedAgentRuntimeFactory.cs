@@ -156,10 +156,10 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     public Task<IReadOnlyList<VendorModelOption>?> ProbeModelsAsync(CancellationToken ct) {
         if (!SupportsModelSelection) return Task.FromResult<IReadOnlyList<VendorModelOption>?>(null);
         if (modelList is null) return Task.FromResult(reportedModels?.Read(Vendor));
-        if (ResolveCli(descriptor, config) is not { } cli) return Task.FromResult<IReadOnlyList<VendorModelOption>?>(null);
 
         return CliModelListProbe.RunAsync(
-            Vendor, cli, modelList, CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
+            Vendor, () => ResolveCli(descriptor, config), modelList,
+            CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
             config.Binaries, _timeProvider, _logger, ct);
     }
 

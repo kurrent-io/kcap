@@ -13,7 +13,7 @@ public class CliModelListProbeTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
     sealed class LineList(params string[] arguments) : ICliModelList {
-        public IReadOnlyList<string> Arguments { get; } = arguments;
+        public IReadOnlyList<string> ArgumentsFor(string cliPath) => arguments;
         public Action<IDictionary<string, string?>> Prepare { get; init; } = _ => { };
         public IReadOnlyList<string> FingerprintPaths => [];
 
@@ -27,9 +27,15 @@ public class CliModelListProbeTests {
         }
     }
 
-    Task<IReadOnlyList<VendorModelOption>?> Run(string script, ICliModelList list, TimeSpan? deadline = null, CancellationToken ct = default) =>
+    Task<IReadOnlyList<VendorModelOption>?> Run(string script, ICliModelList list, TimeSpan? deadline = null, CancellationToken ct = default) {
+        var cli = Tmp.CreateExecutable("vendor", "#!/bin/sh\n" + script);
+        return Probe(() => cli, list, deadline, ct);
+    }
+
+    Task<IReadOnlyList<VendorModelOption>?> Probe(
+            Func<string?> resolveCli, ICliModelList list, TimeSpan? deadline = null, CancellationToken ct = default) =>
         CliModelListProbe.RunAsync(
-            "test", Tmp.CreateExecutable("vendor", "#!/bin/sh\n" + script), list, Tmp.PathTo("work"),
+            "test", resolveCli, list, Tmp.PathTo("work"),
             BinaryProbe.FromEnvironment(), TimeProvider.System, NullLogger.Instance, ct, deadline);
 
     [Test]
@@ -116,11 +122,28 @@ public class CliModelListProbeTests {
 
     [Test]
     public async Task A_missing_binary_answers_no_list() {
-        var models = await CliModelListProbe.RunAsync(
-            "test", Tmp.PathTo("absent"), new LineList(), Tmp.PathTo("work"),
-            BinaryProbe.FromEnvironment(), TimeProvider.System, NullLogger.Instance, CancellationToken.None);
+        await Assert.That(await Probe(() => Tmp.PathTo("absent"), new LineList())).IsNull();
+        await Assert.That(await Probe(() => null, new LineList())).IsNull();
+    }
+
+    /// <summary>A partial list would hide models the vendor offers, so an oversized output publishes none.</summary>
+    [Test]
+    public async Task Output_past_the_cap_answers_no_list() {
+        var models = await Run("yes composer-2.5 | head -n 100000", new LineList()).WaitAsync(TimeSpan.FromSeconds(20));
 
         await Assert.That(models).IsNull();
+    }
+
+    /// <summary>A catalog refresh has no outer bound, so a lookup that stalls must still end at the deadline.</summary>
+    [Test]
+    public async Task A_stalled_binary_lookup_answers_no_list_within_the_deadline() {
+        var started = Environment.TickCount64;
+
+        var models = await Probe(() => { Thread.Sleep(TimeSpan.FromSeconds(30)); return null; }, new LineList(),
+            deadline: TimeSpan.FromMilliseconds(300)).WaitAsync(TimeSpan.FromSeconds(25));
+
+        await Assert.That(models).IsNull();
+        await Assert.That(Environment.TickCount64 - started).IsLessThan(15_000);
     }
 
     [Test]
