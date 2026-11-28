@@ -544,6 +544,12 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             argv.Add(model);
         }
 
+        // agy scopes --effort to one CLI session and every turn is its own process, so each spawn carries it.
+        if (!string.IsNullOrEmpty(ctx.Effort)) {
+            argv.Add("--effort");
+            argv.Add(ctx.Effort);
+        }
+
         var psi = new ProcessStartInfo(config.AntigravityPath, argv) {
             WorkingDirectory = ctx.Worktree.Path,
             // Carries the prompt and is then CLOSED (see AgyTurnProcess): nothing can consume a pasted

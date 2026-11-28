@@ -75,11 +75,12 @@ public class AntigravityReviewerLaunchTests {
             string? serverUrl = "http://kcap.test", string capacitorPath = "/usr/local/bin/kcap",
             string[]? mcpAllowlist = null, IReadOnlyList<AcpMcpServerSpec>? mcpServers = null,
             bool isReview = false, bool? brokeredResultDelivery = null,
+            string? effort = null,
             string? flowResultCapabilityUrl = CapabilityUrl) => new(
         AgentId: "agent-1", Vendor: "antigravity", SourceRepoPath: "/repo",
         Worktree: new WorktreeInfo(Path: "/abs/wt", Branch: "b", SourceRepo: "/repo"),
         Prompt: "review this",
-        Model: model, Effort: null, Tools: null,
+        Model: model, Effort: effort, Tools: null,
         IsReview: isReview, IsReviewFlow: isReviewFlow,
         Review: isReview ? new ReviewLaunchInfo("owner", "repo", 42) : null,
         Cols: 80, Rows: 24,
@@ -668,6 +669,26 @@ public class AntigravityReviewerLaunchTests {
 
         // The widened argv reaches the real spawn path, not merely the pure builder.
         await Assert.That(spy.Spawns[0].ArgumentList).Contains("--dangerously-skip-permissions");
+    }
+
+    /// <summary>The launcher's effort reaches agy as <c>--effort</c> on every turn's spawn, not only
+    /// the first: agy applies it to one process, and each turn is a new one.</summary>
+    [Test]
+    public async Task A_chosen_effort_is_passed_on_every_turn() {
+        var spy   = new SpyTurnSource();
+        var start = await Factory(EnabledConfig(), spy.SpawnAsync)
+            .StartAsync(Ctx(isReviewFlow: false, effort: "xhigh"), CancellationToken.None).WaitAsync(HangGuard);
+
+        await using var runtime = start.Runtime;
+
+        await runtime.SendUserInputAsync("turn 2").WaitAsync(HangGuard);
+        await SpawnedAtLeast(spy, 2);
+
+        foreach (var argv in spy.Spawns.Take(2).Select(s => s.ArgumentList)) {
+            var i = argv.IndexOf("--effort");
+            await Assert.That(i).IsGreaterThanOrEqualTo(0);
+            await Assert.That(argv[i + 1]).IsEqualTo("xhigh");
+        }
     }
 
     /// <summary>
