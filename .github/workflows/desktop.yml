@@ -217,7 +217,7 @@ jobs:
           "$APP/Contents/MacOS/kcap" --version --no-update-check
           "$APP/Contents/MacOS/kcap-daemon" --version
           # The app loads the patched Avalonia.Native; a bundle that carries the stock bytes under
-          # that name would drop its patches without any other symptom.
+          # that name would reintroduce the accessibility leak without any other symptom.
           test -f "$APP/Contents/MacOS/libAvaloniaNative.patched.dylib"
           if cmp -s "$APP/Contents/MacOS/libAvaloniaNative.patched.dylib" "$APP/Contents/MacOS/libAvaloniaNative.dylib"; then
             echo "::error::libAvaloniaNative.patched.dylib is the stock library"; exit 1

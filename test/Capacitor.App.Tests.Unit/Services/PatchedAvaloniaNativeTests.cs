@@ -7,7 +7,7 @@ namespace Capacitor.App.Tests.Unit.Services;
 public class PatchedAvaloniaNativeTests {
     /// The build copies the patched library beside every executable that references the app,
     /// this test host included, where the package's own copy lands too; the two must differ, or
-    /// the app would be loading the bug it means to avoid.
+    /// the app would be loading the leak it means to avoid.
     [Test]
     public async Task The_patched_library_ships_beside_the_stock_one_and_differs_from_it() {
         if (!OperatingSystem.IsMacOS()) return;
