@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Services;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit;
@@ -47,6 +48,37 @@ public class BootCarrierTests {
 
         await Assert.That(config.ConsentSeedDirective).IsEqualTo("");
         await Assert.That(config.ConsentSeedDirective).IsNotNull();
+    }
+
+    /// <summary>agy's ADC flag leaves the ambient env at boot as well: under it agy fires no hooks, so every
+    /// agent and shell the daemon starts would otherwise run its own agy uncaptured. An empty value is the
+    /// operator refusing ADC and must survive as empty.</summary>
+    [Test]
+    [Arguments("1")]
+    [Arguments("")]
+    public async Task Capture_moves_the_antigravity_adc_flag_out_of_ambient(string value) {
+        var env    = new Dictionary<string, string?> { [AntigravityAdcFlag.Variable] = value, ["OTHER"] = "kept" };
+        var config = new DaemonConfig();
+        DaemonRunner.CaptureBootCarriers(config, env.GetValueOrDefault, k => env.Remove(k));
+
+        await Assert.That(config.AntigravityAdcAuth).IsEqualTo(value);
+        await Assert.That(env.ContainsKey(AntigravityAdcFlag.Variable)).IsFalse();
+        await Assert.That(env["OTHER"]).IsEqualTo("kept");
+    }
+
+    /// <summary>The successor inherits the predecessor's scrubbed env, so the flag has to be handed over or an
+    /// update silently moves hosted agy off ADC.</summary>
+    [Test]
+    [Arguments("1")]
+    [Arguments("")]
+    public async Task Respawn_successor_env_reinjects_the_antigravity_adc_flag(string value) {
+        using var root = new TempConfigRoot();
+
+        var captured = DetachedRespawnStrategy.SuccessorEnvOverlay(new DaemonConfig { AntigravityAdcAuth = value, ConfigRoot = root.Root });
+        var absent   = DetachedRespawnStrategy.SuccessorEnvOverlay(new DaemonConfig { ConfigRoot = root.Root });
+
+        await Assert.That(captured[AntigravityAdcFlag.Variable]).IsEqualTo(value);
+        await Assert.That(absent.ContainsKey(AntigravityAdcFlag.Variable)).IsFalse();
     }
 
     [Test]

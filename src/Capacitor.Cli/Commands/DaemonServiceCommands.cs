@@ -751,7 +751,8 @@ sealed class DaemonServiceCommands(
             // The hosted-agy trio's state, said out loud for the same reason the consent flags are:
             // the unit outlives the shell, and a partial trio is never a working agy configuration —
             // silence here is how a reinstall that changed nothing goes unnoticed.
-            var (agyPresent, agyMissing) = Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.Status(env);
+            var (agyPresent, agyMissing) = Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.Status(
+                env, Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.SignInReachable);
             if (agyPresent && agyMissing.Count == 0
                 && Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.MismatchedQuotaProject(env) is { } quotaProject) {
                 var project = env[Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.ProjectKey];
