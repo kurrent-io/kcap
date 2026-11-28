@@ -19,19 +19,31 @@ internal static partial class CliModelListProbe {
 
     internal static string DirectoryFor(string stateDir, string vendor) => Path.Combine(stateDir, "model-probe", vendor);
 
-    /// <summary>The running probe per working directory, kept until it actually ends, past its deadline too.</summary>
-    static readonly ConcurrentDictionary<string, Task> InFlight = new(StringComparer.Ordinal);
+    /// <summary>A running probe, kept per working directory until it actually ends, past its deadline too.
+    /// <see cref="Skipped"/> is set by a probe it turned away.</summary>
+    sealed class Claim {
+        public int Skipped;
+    }
+
+    static readonly ConcurrentDictionary<string, Claim> InFlight = new(StringComparer.Ordinal);
 
     /// <summary>The whole probe, binary lookup and spawn included, runs off the caller's thread under one
     /// deadline: a catalog refresh has no outer bound of its own. A start that returns after the deadline is
     /// killed by <see cref="HeadlessProcess"/> on its expired budget. While a probe for the same directory is
     /// still running, even one abandoned at its deadline, another answers null at once, which keeps the
-    /// advertised list, so a stuck installation holds one worker however often the catalog refreshes.</summary>
+    /// advertised list, so a stuck installation holds one worker however often the catalog refreshes. A
+    /// probe that turned one away calls <paramref name="retry"/> when it ends, so the change that prompted
+    /// it is still probed.</summary>
     internal static async Task<IReadOnlyList<VendorModelOption>?> RunAsync(
             string vendor, Func<string?> resolveCli, ICliModelList list, string workingDirectory, BinaryProbe binaries,
-            TimeProvider time, ILogger logger, CancellationToken ct, TimeSpan? deadline = null) {
-        var claim = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        if (!InFlight.TryAdd(workingDirectory, claim.Task)) {
+            TimeProvider time, ILogger logger, CancellationToken ct, TimeSpan? deadline = null, Action? retry = null) {
+        ct.ThrowIfCancellationRequested();
+
+        var claim = new Claim();
+        if (!InFlight.TryAdd(workingDirectory, claim)) {
+            if (InFlight.TryGetValue(workingDirectory, out var running)) Interlocked.Exchange(ref running.Skipped, 1);
+            // The running probe may have ended between the two reads, past its own look at the flag.
+            if (!InFlight.TryGetValue(workingDirectory, out var current) || !ReferenceEquals(current, running)) retry?.Invoke();
             LogStillRunning(logger, vendor);
             return null;
         }
@@ -41,8 +53,8 @@ internal static partial class CliModelListProbe {
         var run     = Task.Run(() => RunUnboundedAsync(vendor, resolveCli, list, workingDirectory, binaries, time, logger, budget, started, ct),
             CancellationToken.None);
         _ = run.ContinueWith(_ => {
-            InFlight.TryRemove(new KeyValuePair<string, Task>(workingDirectory, claim.Task));
-            claim.TrySetResult();
+            InFlight.TryRemove(new KeyValuePair<string, Claim>(workingDirectory, claim));
+            if (Volatile.Read(ref claim.Skipped) == 1) retry?.Invoke();
         }, CancellationToken.None, TaskContinuationOptions.None, TaskScheduler.Default);
 
         try {
@@ -71,7 +83,7 @@ internal static partial class CliModelListProbe {
 
         ProcessStartInfo psi;
         try {
-            if (resolveCli() is not { } cliPath || Expired()) return null;
+            if (Expired() || resolveCli() is not { } cliPath || Expired()) return null;
 
             var arguments = list.ArgumentsFor(cliPath);
             if (Expired()) return null;

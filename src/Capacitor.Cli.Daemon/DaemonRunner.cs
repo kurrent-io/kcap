@@ -540,6 +540,8 @@ public static partial class DaemonRunner {
                         ? new ReportedModelCatalog(ReportedModelCatalog.DirectoryFor(daemonConfig.Store.StateDirectory(daemonConfig.Name)))
                         : null,
                     modelList: CliModelListFor(descriptor.Harness, harnesses),
+                    // Resolved per call: the orchestrator is built from the runtime factories.
+                    requestCatalogRefresh: reason => sp.GetRequiredService<AgentOrchestrator>().RefreshAdvertisedCapabilities(reason),
                     policyJudge: sp.GetRequiredService<PolicyJudgeGateway>()
                 );
             });
@@ -554,7 +556,8 @@ public static partial class DaemonRunner {
                 sp.GetRequiredService<DaemonConfig>(),
                 sp.GetRequiredService<ILoggerFactory>(),
                 time,
-                modelList: new AntigravityModelList(harnesses.Of<Core.Harness.Antigravity.AntigravityHarness>().Paths)
+                modelList: new AntigravityModelList(harnesses.Of<Core.Harness.Antigravity.AntigravityHarness>().Paths),
+                requestCatalogRefresh: reason => sp.GetRequiredService<AgentOrchestrator>().RefreshAdvertisedCapabilities(reason)
             )
         );
 
@@ -1842,8 +1845,11 @@ public static partial class DaemonRunner {
             var drained = false;
             try { drained = Task.WaitAll([stdout, stderr], DrainGraceMs); }
             catch { /* a faulted drain is a miss, same as a timeout */ }
-            if (!drained) {
+            // A child can close both streams and still not exit; drained pipes say nothing about it.
+            if (!exited || !drained) {
                 try { ProcessTree.Kill(process); } catch { /* ignored */ }
+            }
+            if (!drained) {
                 // Ask the drains to return what they already read. Closing the readers here deadlocks:
                 // a blocked read holds the reader lock that dispose needs.
                 stop.Cancel();

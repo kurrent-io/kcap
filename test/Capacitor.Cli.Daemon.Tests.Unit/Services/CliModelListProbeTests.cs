@@ -39,10 +39,11 @@ public class CliModelListProbeTests {
     }
 
     Task<IReadOnlyList<VendorModelOption>?> Probe(
-            Func<string?> resolveCli, ICliModelList list, TimeSpan? deadline = null, CancellationToken ct = default) =>
+            Func<string?> resolveCli, ICliModelList list, TimeSpan? deadline = null, CancellationToken ct = default,
+            Action? retry = null) =>
         CliModelListProbe.RunAsync(
             "test", resolveCli, list, Tmp.PathTo("work"),
-            BinaryProbe.FromEnvironment(), TimeProvider.System, NullLogger.Instance, ct, deadline);
+            BinaryProbe.FromEnvironment(), TimeProvider.System, NullLogger.Instance, ct, deadline, retry);
 
     [Test]
     public async Task The_command_output_is_parsed_into_the_vendors_options() {
@@ -173,32 +174,55 @@ public class CliModelListProbeTests {
         await Assert.That(list.ArgumentCalls).IsEqualTo(0);
     }
 
+    /// <summary>The probe it turned away was asked for by a change on disk, so the stuck one asks for
+    /// another refresh when it ends rather than leaving that change unprobed.</summary>
     [Test]
-    public async Task A_stuck_probe_holds_its_directory_until_it_ends() {
-        var cli = Tmp.CreateExecutable("vendor", "#!/bin/sh\necho model\n");
+    public async Task A_stuck_probe_holds_its_directory_and_asks_for_a_retry_when_it_ends() {
+        var cli     = Tmp.CreateExecutable("vendor", "#!/bin/sh\necho model\n");
+        var retried = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         using var stall = new ManualResetEventSlim();
         var lookups = 0;
 
         try {
             await Probe(() => { Interlocked.Increment(ref lookups); stall.Wait(TimeSpan.FromSeconds(30)); return cli; }, new LineList(),
-                deadline: TimeSpan.FromMilliseconds(200)).WaitAsync(TimeSpan.FromSeconds(20));
+                deadline: TimeSpan.FromMilliseconds(200), retry: () => retried.TrySetResult()).WaitAsync(TimeSpan.FromSeconds(20));
 
             var second = await Probe(() => { Interlocked.Increment(ref lookups); return cli; }, new LineList());
 
             await Assert.That(second).IsNull();
             await Assert.That(Volatile.Read(ref lookups)).IsEqualTo(1);
+            await Assert.That(retried.Task.IsCompleted).IsFalse();
         } finally {
             stall.Set();
         }
 
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(15);
-        IReadOnlyList<VendorModelOption>? after;
-        do {
-            after = await Probe(() => cli, new LineList());
-            if (after is null) await Task.Delay(50);
-        } while (after is null && DateTime.UtcNow < deadline);
+        await retried.Task.WaitAsync(TimeSpan.FromSeconds(15));
+        await Assert.That((await Probe(() => cli, new LineList()))!.Single().Value).IsEqualTo("model");
+    }
 
-        await Assert.That(after!.Single().Value).IsEqualTo("model");
+    [Test]
+    public async Task A_probe_that_nobody_skipped_asks_for_no_retry() {
+        var cli     = Tmp.CreateExecutable("vendor", "#!/bin/sh\necho model\n");
+        var retries = 0;
+
+        await Probe(() => cli, new LineList(), retry: () => Interlocked.Increment(ref retries));
+        await Task.Delay(TimeSpan.FromMilliseconds(200));
+
+        await Assert.That(Volatile.Read(ref retries)).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task An_already_cancelled_probe_neither_looks_up_nor_claims_its_directory() {
+        var cli     = Tmp.CreateExecutable("vendor", "#!/bin/sh\necho model\n");
+        var lookups = 0;
+        using var cancelled = new CancellationTokenSource();
+        await cancelled.CancelAsync();
+
+        await Assert.That(async () => await Probe(() => { Interlocked.Increment(ref lookups); return cli; }, new LineList(), ct: cancelled.Token))
+            .Throws<OperationCanceledException>();
+
+        await Assert.That(Volatile.Read(ref lookups)).IsEqualTo(0);
+        await Assert.That((await Probe(() => cli, new LineList()))!.Single().Value).IsEqualTo("model");
     }
 
     [Test]

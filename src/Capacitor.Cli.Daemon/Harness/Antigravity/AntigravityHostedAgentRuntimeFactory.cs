@@ -53,6 +53,8 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         Func<string, string?>?                                           resolveVersion = null,
         // agy's own model-list command; null publishes no catalog.
         ICliModelList?                                                   modelList = null,
+        // Asks the daemon to re-probe its catalogs; null never asks.
+        Action<string>?                                                  requestCatalogRefresh = null,
         bool?                                                            windowsHost = null
     ) : IHostedAgentRuntimeFactory {
     readonly ILogger _logger = loggerFactory.CreateLogger<AntigravityHostedAgentRuntimeFactory>();
@@ -86,7 +88,8 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             : CliModelListProbe.RunAsync(
                 Vendor, () => config.Binaries.Resolve(config.AntigravityPath), modelList,
                 CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
-                config.Binaries, time, _logger, ct);
+                config.Binaries, time, _logger, ct,
+                retry: () => requestCatalogRefresh?.Invoke($"a skipped {Vendor} model list probe"));
 
     public IReadOnlyList<string> CatalogFingerprintPaths => modelList?.FingerprintPaths ?? [];
 
