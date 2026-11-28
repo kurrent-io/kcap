@@ -464,6 +464,40 @@ public class ServiceEnvironmentTests {
         await Assert.That(env["GOOGLE_CLOUD_PROJECT_ID"]).IsEqualTo("exported-id");
     }
 
+    /// <summary>On macOS a hosted agy signs in from the keychain, which the flag would turn it away from,
+    /// so a gcloud login alone puts nothing into the unit.</summary>
+    [Test]
+    public async Task Where_the_sign_in_is_reachable_a_gcloud_login_alone_derives_nothing() {
+        var env = ServiceEnvironment.Build(null, new Dictionary<string, string>(), Config.Root,
+            adcCredentialsPath: "/derived/adc.json", signInReachable: true, gcloudProject: "gcloud-proj");
+
+        await Assert.That(env.ContainsKey("GOOGLE_APPLICATION_CREDENTIALS")).IsFalse();
+        await Assert.That(env.ContainsKey("AGY_ADC_AUTH")).IsFalse();
+        await Assert.That(env.ContainsKey("GOOGLE_CLOUD_PROJECT")).IsFalse();
+    }
+
+    /// <summary>A credentials path exported for Gemini must not drag the agy flag in with it.</summary>
+    [Test]
+    public async Task Where_the_sign_in_is_reachable_an_exported_credentials_path_never_manufactures_the_flag() {
+        var env = ServiceEnvironment.Build(null,
+            new Dictionary<string, string> { ["GOOGLE_APPLICATION_CREDENTIALS"] = "/custom/adc.json" },
+            Config.Root, signInReachable: true);
+
+        await Assert.That(env["GOOGLE_APPLICATION_CREDENTIALS"]).IsEqualTo("/custom/adc.json");
+        await Assert.That(env.ContainsKey("AGY_ADC_AUTH")).IsFalse();
+    }
+
+    [Test]
+    public async Task Where_the_sign_in_is_reachable_an_exported_flag_has_the_rest_derived() {
+        var env = ServiceEnvironment.Build(null,
+            new Dictionary<string, string> { ["AGY_ADC_AUTH"] = "1" },
+            Config.Root, adcCredentialsPath: "/derived/adc.json", signInReachable: true, gcloudProject: "gcloud-proj");
+
+        await Assert.That(env["GOOGLE_APPLICATION_CREDENTIALS"]).IsEqualTo("/derived/adc.json");
+        await Assert.That(env["AGY_ADC_AUTH"]).IsEqualTo("1");
+        await Assert.That(env["GOOGLE_CLOUD_PROJECT"]).IsEqualTo("gcloud-proj");
+    }
+
     /// <summary>Windows carries no GOOGLE_APPLICATION_CREDENTIALS at all (unit files there have no
     /// owner-only guarantee), so the trio can never complete and derivation stays off wholesale.
     /// <see cref="ServiceEnvironment.Capture"/> also skips looking either source up on Windows —

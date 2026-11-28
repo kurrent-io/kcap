@@ -1,15 +1,15 @@
 namespace Capacitor.Cli.Harness.Antigravity;
 
 /// <summary>
-/// The three environment variables a daemon-hosted agy needs, and how the CLI completes them when it
-/// stamps a daemon spawn's environment — a <c>daemon service install</c> unit and a direct
-/// <c>daemon start</c> / <c>-d</c> alike. A hosted launch redirects HOME, so ADC's well-known location
-/// is invisible to the child and the credential path has to be explicit; the flag selects the auth
-/// mode, without which agy demands an interactive login it has no stdin for.
+/// The three environment variables that put a daemon-hosted agy on Google Cloud credentials (ADC)
+/// instead of its own sign-in, and how the CLI completes them when it stamps a daemon spawn's
+/// environment — a <c>daemon service install</c> unit and a direct <c>daemon start</c> / <c>-d</c>
+/// alike. A hosted launch redirects HOME, so ADC's well-known location is invisible to the child and
+/// the credential path has to be explicit.
 ///
 /// <para>Deriving belongs to whichever CLI the operator runs, never to the daemon, which goes looking
-/// for a credential nowhere. It is stamped only onto a daemon the CLI spawns, never exported into the
-/// operator's interactive shell: <c>AGY_ADC_AUTH=1</c> there disables agy's own hook capture.</para>
+/// for a credential nowhere. The daemon hands the flag to agy turns only: <c>AGY_ADC_AUTH=1</c> in any
+/// other process disables agy's own hook capture there.</para>
 /// </summary>
 static class AntigravityAdcTrio {
     internal const string ProjectKey     = "GOOGLE_CLOUD_PROJECT";
@@ -36,12 +36,16 @@ static class AntigravityAdcTrio {
         }
     }
 
-    /// <summary>Whether a daemon spawn completes the trio from gcloud's own state. Off Windows, always:
-    /// the redirected home hides agy's sign-in there, so ADC is the only way in. On Windows that sign-in
-    /// survives the redirect, and the flag turns agy away from it to credentials that are rarely
-    /// complete — so only an operator who exported the flag has the rest filled in.</summary>
-    public static bool Derives(bool isWindows, string? exportedFlag) =>
-        !isWindows || exportedFlag?.Trim() == FlagEnabled;
+    /// <summary>Whether a hosted agy reaches its own sign-in under the private home a launch gives it.
+    /// macOS keeps it in the login keychain, which the launch links into that home; Windows keeps it in
+    /// Credential Manager, which the home does not move.</summary>
+    public static bool SignInReachable => OperatingSystem.IsMacOS() || OperatingSystem.IsWindows();
+
+    /// <summary>Whether a daemon spawn completes the trio from gcloud's own state. Unasked only where a
+    /// hosted agy cannot reach its own sign-in. Elsewhere the flag would turn agy away from that sign-in,
+    /// so only an operator who exported the flag has the rest filled in.</summary>
+    public static bool Derives(bool signInReachable, string? exportedFlag) =>
+        !signInReachable || exportedFlag?.Trim() == FlagEnabled;
 
     /// <summary>Fills whatever the operator's shell left silent. Exported values always win —
     /// derivation completes a configuration, it never argues with one. The canonical project spelling
@@ -93,19 +97,21 @@ static class AntigravityAdcTrio {
             : $"set \"quota_project_id\" to \"{project}\" in {credentialsPath}";
 
     /// <summary>The trio's state in a built environment, for the install path to report:
-    /// <c>AnyPresent</c> false means agy is simply not configured (nothing to say); <c>Missing</c>
+    /// <c>AnyPresent</c> false means agy is simply not on ADC (nothing to say); <c>Missing</c>
     /// non-empty with <c>AnyPresent</c> true is a partial trio — never a working agy configuration,
     /// so always worth a warning.</summary>
     public static (bool AnyPresent, IReadOnlyList<string> Missing) Status(
-            IReadOnlyDictionary<string, string> env) {
+            IReadOnlyDictionary<string, string> env, bool signInReachable = false) {
         var missing = new List<string>();
         if (!env.ContainsKey(ProjectKey))                                        missing.Add(ProjectKey);
         if (!env.TryGetValue(FlagKey, out var flag) || flag.Trim() != FlagEnabled) missing.Add($"{FlagKey}={FlagEnabled}");
         if (!env.ContainsKey(CredentialsKey))                                    missing.Add(CredentialsKey);
 
-        // Keyed on presence, not on the values above: an operator who exported AGY_ADC_AUTH=0 has
-        // configured agy, wrongly, and needs the warning rather than silence.
-        var anyPresent = env.ContainsKey(ProjectKey) || env.ContainsKey(FlagKey) || env.ContainsKey(CredentialsKey);
+        // Where agy can reach its own sign-in only the flag puts it on ADC, and the other two may be
+        // Gemini's. Elsewhere any member counts, so an exported AGY_ADC_AUTH=0 still draws the warning.
+        var anyPresent = signInReachable
+            ? flag?.Trim() == FlagEnabled
+            : env.ContainsKey(ProjectKey) || env.ContainsKey(FlagKey) || env.ContainsKey(CredentialsKey);
 
         return (anyPresent, missing);
     }

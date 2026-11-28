@@ -295,18 +295,20 @@ public sealed class DaemonCommands(
     /// leave hosted Antigravity without it just because the daemon didn't come from a service install.
     /// </summary>
     void ApplyEnvironment(IDictionary<string, string?> env) {
-        var isWindows = OperatingSystem.IsWindows();
+        var isWindows       = OperatingSystem.IsWindows();
+        var signInReachable = Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.SignInReachable;
 
         // gcloud's state is read only when the trio will be completed from it: looking and then
         // discarding the result is still the probe the daemon's credential boundary forbids.
         env.TryGetValue(Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.FlagKey, out var flag);
-        var gcloud = Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.Derives(isWindows, flag)
+        var gcloud = Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.Derives(signInReachable, flag)
             ? GcloudConfig.ConfigDir(home)
             : null;
 
         ApplySpawnEnvironment(
             env, store.Directory, config.Directory, isWindows,
             adcCredentialsPath: Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.ExistingCredentialsPath(gcloud),
+            signInReachable:    signInReachable,
             gcloudProject:      GcloudConfig.DefaultProject(gcloud));
     }
 
@@ -325,7 +327,9 @@ public sealed class DaemonCommands(
     /// agy cannot read.</summary>
     internal static void ApplySpawnEnvironment(
             IDictionary<string, string?> env, string daemonsDir, string configDir, bool isWindows,
-            string? adcCredentialsPath, string? gcloudProject) {
+            string? adcCredentialsPath,
+            bool signInReachable,
+            string? gcloudProject) {
         env[DaemonStore.DaemonsDirEnvVar] = daemonsDir;
         env[ConfigRoot.ConfigDirEnvVar]   = configDir;
 
@@ -339,7 +343,7 @@ public sealed class DaemonCommands(
 
         trio.TryGetValue(Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.FlagKey, out var flag);
 
-        if (Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.Derives(isWindows, flag))
+        if (Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.Derives(signInReachable, flag))
             Capacitor.Cli.Harness.Antigravity.AntigravityAdcTrio.Complete(trio, adcCredentialsPath, gcloudProject);
 
         foreach (var (k, v) in trio) env[k] = v;

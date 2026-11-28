@@ -6,6 +6,7 @@ using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
+using TUnit.Core.Enums;
 using static Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity.AntigravityRuntimeFakes;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity;
@@ -318,21 +319,35 @@ public class AntigravityReviewerLaunchTests {
         await Assert.That(psi.Environment.ContainsKey("GEMINI_CLI_HOME")).IsFalse();
     }
 
-    /// <summary>Google auth is INHERITED from the daemon's own environment (<c>UseShellExecute</c> is
-    /// false, so the child gets the daemon's block plus our overrides). Re-stamping it here would mean
-    /// a rotated ADC path resolved at daemon start rather than at spawn.</summary>
+    /// <summary>Google credentials are INHERITED from the daemon's own environment (<c>UseShellExecute</c>
+    /// is false, so the child gets the daemon's block plus our overrides). Re-stamping them here would
+    /// mean a rotated ADC path resolved at daemon start rather than at spawn.</summary>
     [Test]
     [NotInParallel]
-    public async Task Google_auth_variables_are_inherited_rather_than_restamped() {
-        using var adc   = EnvScope.Exclusive("AGY_ADC_AUTH", "1");
+    public async Task Google_credentials_are_inherited_rather_than_restamped() {
         using var creds = EnvScope.Exclusive("GOOGLE_APPLICATION_CREDENTIALS", "/tmp/kcap-adc-probe.json");
 
         var psi = BuildPsi(EnabledConfig());
 
         await Assert.That(psi.UseShellExecute).IsFalse();
-        await Assert.That(psi.Environment.TryGetValue("AGY_ADC_AUTH", out var auth) ? auth : null).IsEqualTo("1");
         await Assert.That(psi.Environment.TryGetValue("GOOGLE_APPLICATION_CREDENTIALS", out var path) ? path : null)
             .IsEqualTo("/tmp/kcap-adc-probe.json");
+    }
+
+    /// <summary>The ADC flag a turn gets is the one the daemon captured at boot, never an inherited one:
+    /// boot clears it from the daemon's own env so no other child sees it. The ambient value below is what
+    /// makes the absence the builder's doing rather than an unset variable.</summary>
+    [Test]
+    [NotInParallel]
+    public async Task The_adc_flag_is_the_one_the_daemon_captured_at_boot() {
+        using var ambient = EnvScope.Exclusive("AGY_ADC_AUTH", "ambient");
+
+        var captured = EnabledConfig();
+        captured.AntigravityAdcAuth = "1";
+
+        await Assert.That(BuildPsi(captured).Environment.TryGetValue("AGY_ADC_AUTH", out var auth) ? auth : null)
+            .IsEqualTo("1");
+        await Assert.That(BuildPsi(EnabledConfig()).Environment.ContainsKey("AGY_ADC_AUTH")).IsFalse();
     }
 
     // ── advertisement ─────────────────────────────────────────────────────────────────────────────
@@ -349,9 +364,10 @@ public class AntigravityReviewerLaunchTests {
             Func<AgyTurnSpawn, CancellationToken, Task<IAgyTurnProcess>>? turnSource = null,
             bool binaryExists = true,
             string? version = "1.1.10",
+            bool macHost = false,
             bool windowsHost = false) =>
         new(config, NullLoggerFactory.Instance, TimeProvider.System, turnSource, _ => binaryExists, _ => version,
-            windowsHost);
+            macHost, windowsHost);
 
     /// <summary>A launcher only offers what the daemon advertises, and that is binary presence alone on
     /// either platform: a Windows daemon that withheld the vendor would hide it from the desktop app.</summary>
@@ -588,6 +604,54 @@ public class AntigravityReviewerLaunchTests {
 
         // >1 is only reachable if a stamp ran against THIS clock instance during the launch.
         await Assert.That(clock.ActivitySeq).IsGreaterThan(1UL);
+    }
+
+    /// <summary>On a mac host each turn finds the user's keychains in its private home, which is where agy
+    /// keeps its sign-in, and disposing the launch removes the home without touching what the link pointed at.</summary>
+    [Test]
+    [RunOn(OS.Linux | OS.MacOs)]
+    public async Task On_a_mac_host_a_turn_signs_in_from_the_user_keychains_and_disposal_leaves_them() {
+        using var user     = new TempDir("kc");
+        var       keychain = user.CreateFile(["Library", "Keychains", "login.keychain-db"], "kc");
+        var       config   = EnabledConfig();
+        config.Home = new UserHome(user.Path);
+
+        var seen = new List<string>();
+        var spy  = new SpyTurnSource();
+        var start = await Factory(config, (spawn, ct) => {
+                    var linked = Path.Combine(spawn.Psi.Environment["HOME"]!, "Library", "Keychains", "login.keychain-db");
+                    if (File.Exists(linked)) seen.Add(File.ReadAllText(linked));
+                    return spy.SpawnAsync(spawn, ct);
+                }, macHost: true)
+            .StartAsync(Ctx(isReviewFlow: false), CancellationToken.None).WaitAsync(HangGuard);
+        var home = spy.Spawns[0].Environment["HOME"]!;
+
+        await start.Runtime.DisposeAsync();
+
+        await Assert.That(seen).IsEquivalentTo(["kc"]);
+        await Assert.That(Directory.Exists(home)).IsFalse();
+        await Assert.That(File.ReadAllText(keychain)).IsEqualTo("kc");
+    }
+
+    /// <summary>The control: off a mac host the private home stays as isolated as before.</summary>
+    [Test]
+    public async Task On_another_host_a_turn_gets_no_keychain_link() {
+        using var user   = new TempDir("kc");
+        user.CreateFile(["Library", "Keychains", "login.keychain-db"], "kc");
+        var       config = EnabledConfig();
+        config.Home = new UserHome(user.Path);
+
+        var linked = new List<bool>();
+        var spy    = new SpyTurnSource();
+        var start  = await Factory(config, (spawn, ct) => {
+                    linked.Add(Path.Exists(Path.Combine(spawn.Psi.Environment["HOME"]!, "Library")));
+                    return spy.SpawnAsync(spawn, ct);
+                }, macHost: false)
+            .StartAsync(Ctx(isReviewFlow: false), CancellationToken.None).WaitAsync(HangGuard);
+
+        await start.Runtime.DisposeAsync();
+
+        await Assert.That(linked).IsEquivalentTo([false]);
     }
 
     /// <summary>Any local user can read a process's command line and environment, so neither may carry
@@ -1160,11 +1224,11 @@ public class AntigravityReviewerLaunchTests {
     /// <summary>
     /// The measured unauthenticated shapes: an immediate `authentication required` error, or an OAuth
     /// URL followed by an interactive wait. Either way the child says so and produces no <c>init</c>,
-    /// so the launch must fail with the coded, non-retryable reason NAMING the ADC remedy — a generic
-    /// launch failure would send an operator looking at the wrong thing.
+    /// so the launch must fail with the coded, non-retryable reason NAMING both remedies — agy's own
+    /// sign-in and ADC — since a generic launch failure would send an operator looking at the wrong thing.
     /// </summary>
     [Test]
-    public async Task An_unauthenticated_first_turn_fails_with_the_coded_adc_remedy() {
+    public async Task An_unauthenticated_first_turn_fails_with_the_coded_sign_in_and_adc_remedies() {
         var factory = Factory(EnabledConfig(), (_, _) => Task.FromResult<IAgyTurnProcess>(
             new UnauthenticatedTurnProcess()));
 
@@ -1172,6 +1236,10 @@ public class AntigravityReviewerLaunchTests {
             factory.StartAsync(Ctx(), CancellationToken.None).WaitAsync(HangGuard));
 
         await Assert.That(ex!.Message).StartsWith("antigravity_reviewer_auth_unavailable");
+
+        // On macOS and Windows the fix is agy's own sign-in, which the flag would turn agy away from.
+        await Assert.That(ex.Message).Contains("On macOS and Windows a hosted agy uses agy's own sign-in");
+        await Assert.That(ex.Message).Contains("without AGY_ADC_AUTH");
 
         // ALL THREE: naming only the switch and the project leaves an operator following it exactly
         // still getting `authentication required` — because ADC's default location is under the HOME

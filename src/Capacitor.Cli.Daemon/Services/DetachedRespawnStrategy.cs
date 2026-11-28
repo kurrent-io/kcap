@@ -22,7 +22,8 @@ internal sealed partial class DetachedRespawnStrategy(
 
     /// <summary>
     /// Pure: the env to re-apply on a self-respawned successor's <see cref="ProcessStartInfo"/> — the
-    /// config root, plus the boot carriers.
+    /// config root, the boot carriers, and agy's ADC flag, all of which boot cleared from the env the
+    /// successor inherits.
     /// Re-injects <see cref="DaemonRunner.BootCarriers.Seed"/>/<see cref="DaemonRunner.BootCarriers.Expect"/>
     /// (the successor needs the same consent-seed directive and expected server URL its predecessor was
     /// booted with) but deliberately NOT <see cref="DaemonRunner.BootCarriers.Attempt"/> — an attempt id
@@ -32,6 +33,7 @@ internal sealed partial class DetachedRespawnStrategy(
         var env = new Dictionary<string, string>();
         if (!string.IsNullOrEmpty(config.ConsentSeedDirective)) env[DaemonRunner.BootCarriers.Seed] = config.ConsentSeedDirective;
         if (!string.IsNullOrEmpty(config.ExpectedServerUrl))    env[DaemonRunner.BootCarriers.Expect] = config.ExpectedServerUrl;
+        if (config.AntigravityAdcAuth is { } adc)               env[Harness.Antigravity.AntigravityAdcFlag.Variable] = adc;
 
         env[ConfigRoot.ConfigDirEnvVar] = config.ConfigRoot.Directory;
 

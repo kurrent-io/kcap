@@ -17,6 +17,7 @@ public class DaemonSpawnEnvironmentTests {
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: false,
             adcCredentialsPath: "/h/.config/gcloud/application_default_credentials.json",
+            signInReachable: false,
             gcloudProject: "gcloud-proj");
 
         await Assert.That(env["GOOGLE_APPLICATION_CREDENTIALS"])
@@ -31,7 +32,7 @@ public class DaemonSpawnEnvironmentTests {
 
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: false,
-            adcCredentialsPath: null, gcloudProject: null);
+            adcCredentialsPath: null, signInReachable: false, gcloudProject: null);
 
         await Assert.That(env.ContainsKey("GOOGLE_APPLICATION_CREDENTIALS")).IsFalse();
         await Assert.That(env.ContainsKey("AGY_ADC_AUTH")).IsFalse();
@@ -48,6 +49,7 @@ public class DaemonSpawnEnvironmentTests {
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: true,
             adcCredentialsPath: @"C:\Users\op\AppData\Roaming\gcloud\application_default_credentials.json",
+            signInReachable: true,
             gcloudProject: "gcloud-proj");
 
         await Assert.That(env.ContainsKey("AGY_ADC_AUTH")).IsFalse();
@@ -63,6 +65,7 @@ public class DaemonSpawnEnvironmentTests {
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: true,
             adcCredentialsPath: @"C:\Users\op\AppData\Roaming\gcloud\application_default_credentials.json",
+            signInReachable: true,
             gcloudProject: "gcloud-proj");
 
         await Assert.That(env["GOOGLE_APPLICATION_CREDENTIALS"])
@@ -81,9 +84,55 @@ public class DaemonSpawnEnvironmentTests {
 
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: true,
-            adcCredentialsPath: null, gcloudProject: "gcloud-proj");
+            adcCredentialsPath: null, signInReachable: true, gcloudProject: "gcloud-proj");
 
         await Assert.That(env["GOOGLE_CLOUD_PROJECT"]).IsEqualTo("operator-proj");
+    }
+
+    /// <summary>On macOS a hosted agy signs in from the keychain, which the flag would turn it away from,
+    /// so a gcloud login alone derives nothing.</summary>
+    [Test]
+    public async Task On_macos_a_gcloud_login_alone_derives_nothing() {
+        var env = new Dictionary<string, string?>();
+
+        DaemonCommands.ApplySpawnEnvironment(
+            env, "/daemons", "/config", isWindows: false,
+            adcCredentialsPath: "/h/.config/gcloud/application_default_credentials.json",
+            signInReachable: true,
+            gcloudProject: "gcloud-proj");
+
+        await Assert.That(env.ContainsKey("AGY_ADC_AUTH")).IsFalse();
+        await Assert.That(env.ContainsKey("GOOGLE_APPLICATION_CREDENTIALS")).IsFalse();
+        await Assert.That(env.ContainsKey("GOOGLE_CLOUD_PROJECT")).IsFalse();
+    }
+
+    /// <summary>A credentials path exported for Gemini must not drag the agy flag in with it.</summary>
+    [Test]
+    public async Task On_macos_an_exported_credentials_path_never_manufactures_the_flag() {
+        var env = new Dictionary<string, string?> { ["GOOGLE_APPLICATION_CREDENTIALS"] = "/custom/adc.json" };
+
+        DaemonCommands.ApplySpawnEnvironment(
+            env, "/daemons", "/config", isWindows: false,
+            adcCredentialsPath: null, signInReachable: true, gcloudProject: null);
+
+        await Assert.That(env["GOOGLE_APPLICATION_CREDENTIALS"]).IsEqualTo("/custom/adc.json");
+        await Assert.That(env.ContainsKey("AGY_ADC_AUTH")).IsFalse();
+    }
+
+    [Test]
+    public async Task On_macos_an_exported_flag_has_the_rest_derived() {
+        var env = new Dictionary<string, string?> { ["AGY_ADC_AUTH"] = "1" };
+
+        DaemonCommands.ApplySpawnEnvironment(
+            env, "/daemons", "/config", isWindows: false,
+            adcCredentialsPath: "/h/.config/gcloud/application_default_credentials.json",
+            signInReachable: true,
+            gcloudProject: "gcloud-proj");
+
+        await Assert.That(env["GOOGLE_APPLICATION_CREDENTIALS"])
+            .IsEqualTo("/h/.config/gcloud/application_default_credentials.json");
+        await Assert.That(env["AGY_ADC_AUTH"]).IsEqualTo("1");
+        await Assert.That(env["GOOGLE_CLOUD_PROJECT"]).IsEqualTo("gcloud-proj");
     }
 
     [Test]
@@ -92,7 +141,7 @@ public class DaemonSpawnEnvironmentTests {
 
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: false,
-            adcCredentialsPath: "/derived/adc.json", gcloudProject: null);
+            adcCredentialsPath: "/derived/adc.json", signInReachable: false, gcloudProject: null);
 
         await Assert.That(env["GOOGLE_APPLICATION_CREDENTIALS"]).IsEqualTo("/custom/adc.json");
     }
@@ -103,7 +152,7 @@ public class DaemonSpawnEnvironmentTests {
 
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: false,
-            adcCredentialsPath: null, gcloudProject: "gcloud-proj");
+            adcCredentialsPath: null, signInReachable: false, gcloudProject: "gcloud-proj");
 
         await Assert.That(env["GOOGLE_CLOUD_PROJECT"]).IsEqualTo("operator-proj");
     }
@@ -114,7 +163,7 @@ public class DaemonSpawnEnvironmentTests {
 
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: false,
-            adcCredentialsPath: "/derived/adc.json", gcloudProject: null);
+            adcCredentialsPath: "/derived/adc.json", signInReachable: false, gcloudProject: null);
 
         await Assert.That(env["GOOGLE_APPLICATION_CREDENTIALS"]).IsEqualTo("/derived/adc.json");
         await Assert.That(env["AGY_ADC_AUTH"]).IsEqualTo("1");
@@ -126,7 +175,7 @@ public class DaemonSpawnEnvironmentTests {
 
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: false,
-            adcCredentialsPath: null, gcloudProject: null);
+            adcCredentialsPath: null, signInReachable: false, gcloudProject: null);
 
         await Assert.That(env.ContainsKey("AGY_ADC_AUTH")).IsFalse();
     }
@@ -137,7 +186,7 @@ public class DaemonSpawnEnvironmentTests {
 
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: false,
-            adcCredentialsPath: null, gcloudProject: "gcloud-proj");
+            adcCredentialsPath: null, signInReachable: false, gcloudProject: "gcloud-proj");
 
         await Assert.That(env["GOOGLE_CLOUD_PROJECT"]).IsEqualTo("gcloud-proj");
     }
@@ -150,7 +199,7 @@ public class DaemonSpawnEnvironmentTests {
 
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: false,
-            adcCredentialsPath: "/derived/adc.json", gcloudProject: null);
+            adcCredentialsPath: "/derived/adc.json", signInReachable: false, gcloudProject: null);
 
         await Assert.That(env["AGY_ADC_AUTH"]).IsEqualTo("");
     }
@@ -161,7 +210,7 @@ public class DaemonSpawnEnvironmentTests {
 
         DaemonCommands.ApplySpawnEnvironment(
             env, "/daemons", "/config", isWindows: false,
-            adcCredentialsPath: null, gcloudProject: null);
+            adcCredentialsPath: null, signInReachable: false, gcloudProject: null);
 
         await Assert.That(env[DaemonStore.DaemonsDirEnvVar]).IsEqualTo("/daemons");
         await Assert.That(env[ConfigRoot.ConfigDirEnvVar]).IsEqualTo("/config");

@@ -172,7 +172,8 @@ public class DaemonRunnerAntigravityFloorTests {
             turnSource: (_, _) => {
                 spawned = true;
                 throw new NotSupportedException("the launch itself is not what this test is about");
-            });
+            },
+            macHost: false);
 
         try {
             await factory.StartAsync(HostedCtx(), CancellationToken.None);

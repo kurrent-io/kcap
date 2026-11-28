@@ -1197,7 +1197,8 @@ public static partial class DaemonRunner {
     }
 
     /// <summary>
-    /// Reads <see cref="BootCarriers.Seed"/>/<see cref="BootCarriers.Expect"/>/<see cref="BootCarriers.Attempt"/>
+    /// Reads <see cref="BootCarriers.Seed"/>/<see cref="BootCarriers.Expect"/>/<see cref="BootCarriers.Attempt"/>,
+    /// and agy's ADC flag (<see cref="AntigravityAdcFlag"/>),
     /// off ambient env into <paramref name="config"/> and immediately clears them via
     /// <paramref name="clear"/> — called from <see cref="RunAsync"/> right after
     /// <c>config.OriginalArgs = args;</c>, BEFORE anything else reads env or the host builder
@@ -1211,6 +1212,8 @@ public static partial class DaemonRunner {
         clear(BootCarriers.Seed);
         clear(BootCarriers.Expect);
         clear(BootCarriers.Attempt);
+
+        AntigravityAdcFlag.Capture(config, get, clear);
     }
 
     /// <summary>
