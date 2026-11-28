@@ -368,7 +368,7 @@ public class AntigravityReviewerLaunchTests {
             bool macHost = false,
             bool windowsHost = false) =>
         new(config, NullLoggerFactory.Instance, TimeProvider.System, turnSource, _ => binaryExists, _ => version,
-            macHost, windowsHost);
+            macHost: macHost, windowsHost: windowsHost);
 
     /// <summary>A launcher only offers what the daemon advertises, and that is binary presence alone on
     /// either platform: a Windows daemon that withheld the vendor would hide it from the desktop app.</summary>

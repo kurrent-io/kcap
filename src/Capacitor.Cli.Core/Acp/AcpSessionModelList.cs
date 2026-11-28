@@ -142,7 +142,7 @@ public static class AcpSessionModelList {
 
             // The `value` is what set_config_option requires; `name` is the display label, which
             // AcpModelResolver's third arm lets a caller request instead.
-            return [.. (option!.Options ?? [])
+            return [.. (option!.Options ?? []).OfType<ConfigOptionChoiceDto>()
                 .Where(choice => !string.IsNullOrWhiteSpace(choice.Value))
                 .Select(choice => new AvailableModelDto(choice.Value, choice.Name))];
         }

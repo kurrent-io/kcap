@@ -42,16 +42,7 @@ sealed record OpenCodeHeadlessConfig(string ConfigContent, string Permission, st
         string? model    = null;
         var     provider = new JsonObject();
 
-        foreach (var name in GlobalFiles) Merge(FromFile(Path.Combine(paths.GlobalConfigDir, name)));
-
-        if (Set(ConfigFileVariable) is { } file) Merge(FromFile(file));
-
-        var home = Set(TestHomeVariable) ?? paths.Home;
-        foreach (var name in DirFiles) Merge(FromFile(Path.Combine(home, ".opencode", name)));
-
-        if (Set(ConfigDirVariable) is { } dir) {
-            foreach (var name in DirFiles) Merge(FromFile(Path.Combine(dir, name)));
-        }
+        foreach (var file in UserConfigFiles(paths, inheritedEnv.GetValueOrDefault)) Merge(FromFile(file));
 
         if (Set(ConfigContentVariable) is { } inline) Merge(Parse(inline, ConfigContentVariable));
 
@@ -84,6 +75,23 @@ sealed record OpenCodeHeadlessConfig(string ConfigContent, string Permission, st
                 provider[id] = provider[id] is JsonObject earlier ? DeepMerge(earlier, value) : value.DeepClone();
             }
         }
+    }
+
+    /// <summary>The config files of <see cref="UserModelAndProvider"/>'s layers, in merge order, whether or not each
+    /// exists.</summary>
+    public static IReadOnlyList<string> UserConfigFiles(OpenCodePaths paths, Func<string, string?> variable) {
+        var files = GlobalFiles.Select(name => Path.Combine(paths.GlobalConfigDir, name)).ToList();
+
+        if (Set(ConfigFileVariable) is { } file) files.Add(file);
+
+        var home = Set(TestHomeVariable) ?? paths.Home;
+        files.AddRange(DirFiles.Select(name => Path.Combine(home, ".opencode", name)));
+
+        if (Set(ConfigDirVariable) is { } dir) files.AddRange(DirFiles.Select(name => Path.Combine(dir, name)));
+
+        return files;
+
+        string? Set(string name) => variable(name) is { } value && !string.IsNullOrWhiteSpace(value) ? value : null;
     }
 
     /// <summary>OpenCode's own merge: objects merge key by key, anything else is replaced by the later value.</summary>

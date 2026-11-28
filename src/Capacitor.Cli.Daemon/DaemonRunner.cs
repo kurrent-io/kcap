@@ -527,17 +527,24 @@ public static partial class DaemonRunner {
         ];
 
         foreach (var descriptor in acpVendors) {
-            builder.Services.AddSingleton<IHostedAgentRuntimeFactory>(sp =>
-                new AcpHostedAgentRuntimeFactory(
+            builder.Services.AddSingleton<IHostedAgentRuntimeFactory>(sp => {
+                var daemonConfig = sp.GetRequiredService<DaemonConfig>();
+                return new AcpHostedAgentRuntimeFactory(
                     descriptor,
-                    sp.GetRequiredService<DaemonConfig>(),
+                    daemonConfig,
                     sp.GetRequiredService<ILoggerFactory>(),
                     sp.GetRequiredService<ServerConnection>(), time,
                     permissionBroker: sp.GetRequiredService<PermissionPromptBroker>(),
                     permissionDecisionLog: sp.GetRequiredService<PermissionDecisionLog>(),
+                    reportedModels: ReportsMachineWideModels(descriptor.Harness)
+                        ? new ReportedModelCatalog(ReportedModelCatalog.DirectoryFor(daemonConfig.Store.StateDirectory(daemonConfig.Name)))
+                        : null,
+                    modelList: CliModelListFor(descriptor.Harness, harnesses),
+                    // Resolved per call: the orchestrator is built from the runtime factories.
+                    requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe"),
                     policyJudge: sp.GetRequiredService<PolicyJudgeGateway>()
-                )
-            );
+                );
+            });
         }
 
         // Not an ACP factory: agy speaks NDJSON over one child process PER TURN, so it carries its own
@@ -548,7 +555,10 @@ public static partial class DaemonRunner {
             new AntigravityHostedAgentRuntimeFactory(
                 sp.GetRequiredService<DaemonConfig>(),
                 sp.GetRequiredService<ILoggerFactory>(),
-                time
+                time,
+                modelList: new AntigravityModelList(
+                    sp.GetRequiredService<DaemonConfig>().Home.Path, sp.GetRequiredService<ILoggerFactory>().CreateLogger<AntigravityModelList>()),
+                requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe")
             )
         );
 
@@ -1653,6 +1663,20 @@ public static partial class DaemonRunner {
 
     static bool IsCodex(string vendor) => HarnessNames.From(vendor) == HarnessId.Codex;
 
+    /// <summary>The model-list command of an ACP vendor whose CLI has one.</summary>
+    internal static ICliModelList? CliModelListFor(HarnessId harness, HarnessRegistry harnesses) => harness switch {
+        HarnessId.Cursor   => new Harness.Cursor.CursorModelList(
+            harnesses.Of<Core.Harness.Cursor.CursorHarness>().Paths, Environment.GetEnvironmentVariable),
+        HarnessId.OpenCode => new OpenCodeModelList(
+            harnesses.Of<Core.Harness.OpenCode.OpenCodeHarness>().Paths, Environment.GetEnvironmentVariable,
+            ProbeCliVersionForLaunch),
+        _                  => null,
+    };
+
+    /// <summary>Whether a session's model list holds for every repository. Mistral Vibe builds its list from the
+    /// project's own <c>.vibe/config.toml</c> when the project has one.</summary>
+    internal static bool ReportsMachineWideModels(HarnessId harness) => harness is not HarnessId.MistralVibe;
+
     /// <summary>Fingerprints, then probes, each advertised vendor's catalog and, for the vendor whose
     /// catalog depends on the account, each registered account's catalog under its own directory.</summary>
     internal static async Task ProbeVendorCatalogsAsync(
@@ -1825,8 +1849,11 @@ public static partial class DaemonRunner {
             var drained = false;
             try { drained = Task.WaitAll([stdout, stderr], DrainGraceMs); }
             catch { /* a faulted drain is a miss, same as a timeout */ }
-            if (!drained) {
+            // A child can close both streams and still not exit; drained pipes say nothing about it.
+            if (!exited || !drained) {
                 try { ProcessTree.Kill(process); } catch { /* ignored */ }
+            }
+            if (!drained) {
                 // Ask the drains to return what they already read. Closing the readers here deadlocks:
                 // a blocked read holds the reader lock that dispose needs.
                 stop.Cancel();

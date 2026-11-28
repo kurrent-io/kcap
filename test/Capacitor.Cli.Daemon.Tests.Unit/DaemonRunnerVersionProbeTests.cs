@@ -73,6 +73,40 @@ public class DaemonRunnerVersionProbeTests {
         await Assert.That(DaemonRunner.ProbeCliVersionForLaunch(cli)).IsEqualTo("9.9.9");
     }
 
+    /// <summary>Closed streams say nothing about the process: one that closes both and then hangs is
+    /// still killed at the probe's budget, or every catalog refresh would leave another behind.</summary>
+    [Test]
+    public async Task A_cli_that_closes_its_streams_and_hangs_is_killed_at_the_budget() {
+        Skip.Unless(!OperatingSystem.IsWindows(), "The stub binary is a POSIX shell script.");
+        using var tmp = new TempDir();
+        var pidFile = tmp.PathTo("faketool.pid");
+        var cli = tmp.CreateExecutable(
+            "faketool", $"#!/bin/sh\necho $$ > {ShellQuote(pidFile)}\nexec >&- 2>&-\nsleep 30\n");
+
+        var probe = Task.Run(() => DaemonRunner.ProbeCliVersionForLaunch(cli));
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
+        while (!File.Exists(pidFile) || new FileInfo(pidFile).Length == 0) {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException("the stub never wrote its pid");
+            await Task.Delay(20);
+        }
+        var pid = int.Parse(File.ReadAllText(pidFile).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+
+        // A starved test can resume after the probe has already killed the child. Capture throws then,
+        // and also for a live process whose identity is unreadable, so absence is checked on its own.
+        string? identity = null;
+        try {
+            identity = PidIdentity.Capture(pid);
+        } catch (InvalidOperationException) {
+            try {
+                using var process = System.Diagnostics.Process.GetProcessById(pid);
+                if (!process.HasExited) throw;
+            } catch (ArgumentException) { /* gone */ }
+        }
+
+        await Assert.That(await probe.WaitAsync(TimeSpan.FromSeconds(20))).IsNull();
+        if (identity is not null) await PidIdentity.WaitUntilGoneAsync(pid, identity, TimeSpan.FromSeconds(10));
+    }
+
     /// <summary>The version sits at the front and a flood follows on the same stream: the probe keeps
     /// only a bounded prefix (so a noisy CLI cannot grow the buffer without limit) yet must keep
     /// draining past the cap, or the child blocks on the full pipe and the probe stalls to its

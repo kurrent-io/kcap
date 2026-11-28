@@ -57,6 +57,41 @@ public class SingleFlightRefreshTests {
         await Assert.That(passes).IsEqualTo(2);   // the original + exactly one coalesced rerun
     }
 
+    /// <summary>A request racing the end of a pass — its try-enter failing just before the pass releases the
+    /// gate and takes its last look at the flag — is still served by a pass that starts after it. Repeated
+    /// so the window is hit; with the request recorded only after the failed try-enter, some iterations end
+    /// with the request unserved and no pass left.</summary>
+    [Test] public async Task A_request_racing_the_end_of_a_pass_is_never_stranded() {
+        var stranded = 0;
+
+        for (var i = 0; i < 2_000; i++) {
+            var refresh   = new SingleFlightRefresh();
+            var requested = 0;
+            var served    = 0;
+            Task Pass() {
+                Volatile.Write(ref served, Volatile.Read(ref requested));
+                return Task.CompletedTask;
+            }
+
+            Interlocked.Increment(ref requested);
+            refresh.Trigger(Pass);
+            await Task.Run(() => {
+                Interlocked.Increment(ref requested);
+                refresh.Trigger(Pass);
+            });
+
+            Task current;
+            do {
+                current = refresh.Current;
+                await current;
+            } while (!ReferenceEquals(current, refresh.Current));
+
+            if (Volatile.Read(ref served) != 2) stranded++;
+        }
+
+        await Assert.That(stranded).IsEqualTo(0);
+    }
+
     // Passes never overlap — that is what makes "last write wins" mean "newest wins".
     [Test] public async Task Passes_never_run_concurrently() {
         var refresh    = new SingleFlightRefresh();

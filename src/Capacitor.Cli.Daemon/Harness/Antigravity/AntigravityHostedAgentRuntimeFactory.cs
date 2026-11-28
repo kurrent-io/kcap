@@ -51,6 +51,10 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         Func<AgyTurnSpawn, CancellationToken, Task<IAgyTurnProcess>>?    turnSource = null,
         Func<string, bool>?                                              binaryExists = null,
         Func<string, string?>?                                           resolveVersion = null,
+        // agy's own model-list command; null publishes no catalog.
+        ICliModelList?                                                   modelList = null,
+        // Asks the daemon to re-probe the named vendor's catalog alone; null never asks.
+        Action<string>?                                                  requestCatalogRefresh = null,
         bool?                                                            macHost = null,
         bool?                                                            windowsHost = null
     ) : IHostedAgentRuntimeFactory {
@@ -80,6 +84,17 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     public string CliPath => config.AntigravityPath;
 
     public bool IsAvailable() => _binaryExists(config.AntigravityPath);
+
+    public Task<IReadOnlyList<VendorModelOption>?> ProbeModelsAsync(CancellationToken ct) =>
+        modelList is null
+            ? Task.FromResult<IReadOnlyList<VendorModelOption>?>(null)
+            : CliModelListProbe.RunAsync(
+                Vendor, () => config.Binaries.Resolve(config.AntigravityPath), modelList,
+                CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
+                config.Binaries, time, _logger, ct,
+                retry: () => requestCatalogRefresh?.Invoke(Vendor));
+
+    public IReadOnlyList<string> CatalogFingerprintPaths => modelList?.FingerprintPaths ?? [];
 
     public bool SupportsUnattended => DescribeUnattendedSupport().Supported;
 
