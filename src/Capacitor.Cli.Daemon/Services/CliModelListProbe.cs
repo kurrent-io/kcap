@@ -114,7 +114,7 @@ internal static partial class CliModelListProbe {
 
         if (exit is null) return null;
         if (exit.TimedOut || exit.ExitCode != 0) {
-            LogFailed(logger, vendor, exit.ExitCode, exit.TimedOut, Capped(exit.Stderr));
+            if (logger.IsEnabled(LogLevel.Information)) LogFailed(logger, vendor, exit.ExitCode, exit.TimedOut, Capped(exit.Stderr));
             return null;
         }
         if (overflow) {
@@ -123,7 +123,7 @@ internal static partial class CliModelListProbe {
         }
 
         var models = list.Parse(AnsiEscape().Replace(stdout.ToString(), ""));
-        if (models is null) LogNoModels(logger, vendor, Capped(exit.Stderr));
+        if (models is null && logger.IsEnabled(LogLevel.Information)) LogNoModels(logger, vendor, Capped(exit.Stderr));
         return models;
     }
 

@@ -35,12 +35,12 @@ public class CliModelListProbeTests {
 
     Task<IReadOnlyList<VendorModelOption>?> Run(string script, ICliModelList list, TimeSpan? deadline = null, CancellationToken ct = default) {
         var cli = Tmp.CreateExecutable("vendor", "#!/bin/sh\n" + script);
-        return Probe(() => cli, list, deadline, ct);
+        return Probe(() => cli, list, deadline, ct: ct);
     }
 
     Task<IReadOnlyList<VendorModelOption>?> Probe(
-            Func<string?> resolveCli, ICliModelList list, TimeSpan? deadline = null, CancellationToken ct = default,
-            Action? retry = null) =>
+            Func<string?> resolveCli, ICliModelList list, TimeSpan? deadline = null, Action? retry = null,
+            CancellationToken ct = default) =>
         CliModelListProbe.RunAsync(
             "test", resolveCli, list, Tmp.PathTo("work"),
             BinaryProbe.FromEnvironment(), TimeProvider.System, NullLogger.Instance, ct, deadline, retry);

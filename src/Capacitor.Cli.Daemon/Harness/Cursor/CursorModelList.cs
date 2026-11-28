@@ -31,17 +31,20 @@ internal sealed partial class CursorModelList(CursorPaths paths, Func<string, st
         var start = Array.IndexOf(lines, Heading);
         if (start < 0) return null;
 
-        var models = new List<VendorModelOption>();
-        foreach (var line in lines.Skip(start + 1)) {
-            if (line.StartsWith(Tip, StringComparison.Ordinal)) break;
+        var models = lines.Skip(start + 1)
+            .TakeWhile(line => !line.StartsWith(Tip, StringComparison.Ordinal))
+            .Select(Entry)
+            .OfType<VendorModelOption>()
+            .ToArray();
+        return models.Length == 0 ? null : models;
+    }
 
-            var entry = Markers().Replace(line, "");
-            var dash  = entry.IndexOf(" - ", StringComparison.Ordinal);
-            var id    = (dash < 0 ? entry : entry[..dash]).Trim();
-            var name  = dash < 0 ? "" : entry[(dash + 3)..].Trim();
-            if (id.Length > 0) models.Add(new(id, name.Length > 0 ? name : id));
-        }
-        return models.Count == 0 ? null : models;
+    static VendorModelOption? Entry(string line) {
+        var entry = Markers().Replace(line, "");
+        var dash  = entry.IndexOf(" - ", StringComparison.Ordinal);
+        var id    = (dash < 0 ? entry : entry[..dash]).Trim();
+        var name  = dash < 0 ? "" : entry[(dash + 3)..].Trim();
+        return id.Length > 0 ? new(id, name.Length > 0 ? name : id) : null;
     }
 
     [GeneratedRegex(@"\s+\((?:current|default)(?:,\s*(?:current|default))*\)$")]

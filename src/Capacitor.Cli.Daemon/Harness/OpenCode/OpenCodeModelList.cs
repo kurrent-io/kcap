@@ -17,16 +17,32 @@ internal sealed partial class OpenCodeModelList(
             ? ["models"]
             : ["models", "--standalone"];
 
-    /// <summary>Hosted launches run without external plugins, and a plugin can add a provider.</summary>
+    /// <summary>Hosted launches run without external plugins, and a plugin can add a provider. A relative
+    /// config layer is made absolute: the probe runs in a directory of its own, where it would name another
+    /// file than the one <see cref="FingerprintPaths"/> watches.</summary>
     public void PrepareEnvironment(IDictionary<string, string?> environment) {
         environment[OpenCodeLaunchEnvironment.PureVariable]          = "1";
         environment[OpenCodeLaunchEnvironment.ProjectConfigVariable] = "1";
+
+        foreach (var name in (string[])[OpenCodeLaunchEnvironment.ConfigFileVariable, OpenCodeLaunchEnvironment.ConfigDirVariable]) {
+            if (environment.TryGetValue(name, out var value) && !string.IsNullOrWhiteSpace(value))
+                environment[name] = Absolute(value);
+        }
     }
 
     public IReadOnlyList<string> FingerprintPaths => [
-        .. OpenCodeHeadlessConfig.UserConfigFiles(paths, variable),
+        .. OpenCodeHeadlessConfig.UserConfigFiles(paths, variable).Select(Absolute),
         Path.Combine(paths.DataDir, "auth.json"),
     ];
+
+    /// <summary>Resolved against the daemon's working directory, as the daemon's own reads resolve it.</summary>
+    static string Absolute(string path) {
+        try {
+            return Path.GetFullPath(path);
+        } catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException) {
+            return path;
+        }
+    }
 
     public IReadOnlyList<VendorModelOption>? Parse(string stdout) {
         var models = stdout.Split('\n')

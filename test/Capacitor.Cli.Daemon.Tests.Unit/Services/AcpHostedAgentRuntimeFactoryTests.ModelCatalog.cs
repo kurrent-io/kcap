@@ -11,13 +11,11 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 /// <summary>The catalog an ACP factory advertises: the vendor's own list command when it has one, else
 /// the list its last fresh interactive launch reported, and nothing for a vendor that cannot apply a model.</summary>
 public partial class AcpHostedAgentRuntimeFactoryTests {
-    sealed class CountingModelList : ICliModelList {
-        public int Parsed { get; private set; }
+    sealed class LineModelList : ICliModelList {
         public IReadOnlyList<string> ArgumentsFor(string cliPath) => ["models"];
         public IReadOnlyList<string> FingerprintPaths => ["/home/u/.cursor/cli-config.json"];
 
         public IReadOnlyList<VendorModelOption>? Parse(string stdout) {
-            Parsed++;
             var lines = stdout.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
             return lines.Length == 0 ? null : [.. lines.Select(l => new VendorModelOption(l, l))];
         }
@@ -119,7 +117,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
         using var tmp = new TempDir();
         var reported  = new ReportedModelCatalog(tmp.PathTo("reported"));
         var fake      = new FakeAcpAgent();
-        var factory   = CatalogFactory(reported, fake, new CountingModelList(),
+        var factory   = CatalogFactory(reported, fake, new LineModelList(),
             new DaemonConfig { CursorPath = "cursor-agent" }, AcpVendorDescriptors.Cursor);
 
         await LaunchAsync(factory, fake, MakeContext("agent-1"));
@@ -137,7 +135,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
         var cli       = tmp.CreateExecutable("cursor-agent", "#!/bin/sh\n[ \"$1\" = models ] && printf 'auto\\ncomposer-2.5\\n'\n");
         var config    = new DaemonConfig { Name = "bare", Store = NewPaths(), CursorPath = cli, Binaries = BinaryProbe.FromEnvironment() };
 
-        var models = await CatalogFactory(reported, modelList: new CountingModelList(), config: config, descriptor: AcpVendorDescriptors.Cursor)
+        var models = await CatalogFactory(reported, modelList: new LineModelList(), config: config, descriptor: AcpVendorDescriptors.Cursor)
             .ProbeModelsAsync(CancellationToken.None).WaitAsync(HangGuard);
 
         await Assert.That(models!.Select(m => m.Value).SequenceEqual(["auto", "composer-2.5"])).IsTrue();

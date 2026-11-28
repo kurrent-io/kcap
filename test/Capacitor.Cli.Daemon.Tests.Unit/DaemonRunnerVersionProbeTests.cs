@@ -89,11 +89,22 @@ public class DaemonRunnerVersionProbeTests {
             if (DateTime.UtcNow > deadline) throw new TimeoutException("the stub never wrote its pid");
             await Task.Delay(20);
         }
-        var pid      = int.Parse(File.ReadAllText(pidFile).Trim(), System.Globalization.CultureInfo.InvariantCulture);
-        var identity = PidIdentity.Capture(pid);
+        var pid = int.Parse(File.ReadAllText(pidFile).Trim(), System.Globalization.CultureInfo.InvariantCulture);
+
+        // A starved test can resume after the probe has already killed the child. Capture throws then,
+        // and also for a live process whose identity is unreadable, so absence is checked on its own.
+        string? identity = null;
+        try {
+            identity = PidIdentity.Capture(pid);
+        } catch (InvalidOperationException) {
+            try {
+                using var process = System.Diagnostics.Process.GetProcessById(pid);
+                if (!process.HasExited) throw;
+            } catch (ArgumentException) { /* gone */ }
+        }
 
         await Assert.That(await probe.WaitAsync(TimeSpan.FromSeconds(20))).IsNull();
-        await PidIdentity.WaitUntilGoneAsync(pid, identity, TimeSpan.FromSeconds(10));
+        if (identity is not null) await PidIdentity.WaitUntilGoneAsync(pid, identity, TimeSpan.FromSeconds(10));
     }
 
     /// <summary>The version sits at the front and a flood follows on the same stream: the probe keeps

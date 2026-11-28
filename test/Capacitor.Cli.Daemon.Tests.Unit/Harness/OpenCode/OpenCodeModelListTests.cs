@@ -93,6 +93,20 @@ public class OpenCodeModelListTests {
         await Assert.That(List.FingerprintPaths).Contains(Path.Combine("/home/u", ".opencode", "opencode.json"));
     }
 
+    /// <summary>The probe runs in a directory of its own, so a relative layer must name the file the
+    /// fingerprint watches, which the daemon resolves against its own working directory.</summary>
+    [Test]
+    public async Task A_relative_config_layer_is_watched_and_handed_to_the_probe_as_one_absolute_path() {
+        var list        = new OpenCodeModelList(Paths, name => name == "OPENCODE_CONFIG" ? Path.Combine("team", "opencode.json") : null, _ => "2.4.1");
+        var environment = new Dictionary<string, string?> { ["OPENCODE_CONFIG"] = Path.Combine("team", "opencode.json") };
+        var absolute    = Path.GetFullPath(Path.Combine("team", "opencode.json"));
+
+        list.PrepareEnvironment(environment);
+
+        await Assert.That(list.FingerprintPaths).Contains(absolute);
+        await Assert.That(environment["OPENCODE_CONFIG"]).IsEqualTo(absolute);
+    }
+
     [Test]
     public async Task The_config_layers_the_daemon_environment_names_are_watched_too() {
         var list = new OpenCodeModelList(Paths, name => name switch {
