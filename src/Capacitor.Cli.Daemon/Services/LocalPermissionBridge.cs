@@ -90,6 +90,10 @@ internal sealed partial class LocalPermissionBridge(
     /// <summary>The judge's share of one hosted permission request.</summary>
     internal TimeSpan JudgeBudget { get; init; } = ClaudeHostedPolicySeam.JudgeBudget;
 
+    /// <summary>How long a reviewer's escalation waits for the daemon to learn the session it names. A fresh PTY
+    /// reviewer can escalate before its rollout is discovered, which waits on the launch's server registration.</summary>
+    internal TimeSpan ReviewerSessionWait { get; init; } = TimeSpan.FromSeconds(15);
+
     internal PermissionPromptBroker BrokerForTest => _broker;
     internal PermissionDecisionLog? DecisionLogForTest => _decisionLog;
 
@@ -693,7 +697,7 @@ internal sealed partial class LocalPermissionBridge(
                     // request names is its own, and that session is where the policy decision and the
                     // judge's consultation would be recorded.
                     var reviewerSession = PermissionWire.Canonical(sessionId);
-                    if (reviewerSession is null || !IsOwnSession(reviewer, reviewerSession)) {
+                    if (reviewerSession is null || !await IsOwnSessionAsync(reviewer, reviewerSession, ct)) {
                         LogReviewerSessionUnproven(logger, sessionId, reviewer.AgentId);
                         decision = new PermissionDecision("deny", null, null);
                     } else if (await UnattendedBehaviorAsync(reviewer, reviewerGrant.Refusals, vendor, reviewerSession, node, toolName, toolInput, ct) is { } behavior) {
@@ -1085,9 +1089,20 @@ internal sealed partial class LocalPermissionBridge(
     }
 
     /// <summary>Whether the daemon holds <paramref name="sessionId"/> as <paramref name="agent"/>'s own session, looked up by
-    /// the session alone: the agent id and cwd a request carries are its own claims.</summary>
-    bool IsOwnSession(AttributedAgent agent, string sessionId) =>
-        AttributeHandler?.Invoke(new PermissionAttribution(null, sessionId, null)) is { } owner && owner.AgentId == agent.AgentId;
+    /// the session alone: the agent id and cwd a request carries are its own claims. A session no agent holds yet may be
+    /// the reviewer's own, not yet discovered, so it is asked again until <see cref="ReviewerSessionWait"/> runs out; one
+    /// another agent holds is refused at once.</summary>
+    async Task<bool> IsOwnSessionAsync(AttributedAgent agent, string sessionId, CancellationToken ct) {
+        var deadline = time.GetUtcNow() + ReviewerSessionWait;
+        while (true) {
+            if (AttributeHandler?.Invoke(new PermissionAttribution(null, sessionId, null)) is { } owner)
+                return owner.AgentId == agent.AgentId;
+            if (time.GetUtcNow() >= deadline) return false;
+            await Task.Delay(ReviewerSessionPoll, time, ct);
+        }
+    }
+
+    static readonly TimeSpan ReviewerSessionPoll = TimeSpan.FromMilliseconds(200);
 
     /// <summary>
     /// An unattended agent's permission request: denied, or null when Codex's own reviewer is to decide it. The

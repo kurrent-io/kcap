@@ -72,6 +72,7 @@ public class LocalPermissionBridgeJudgeTests {
                 // Far above production's: a cold first consultation under a loaded suite can outlive
                 // it and park the request on a card nothing settles.
                 JudgeBudget = TimeSpan.FromSeconds(20),
+                ReviewerSessionWait = TimeSpan.FromMilliseconds(300),
             };
         }
 

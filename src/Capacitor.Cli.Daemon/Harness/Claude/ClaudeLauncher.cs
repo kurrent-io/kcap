@@ -181,13 +181,13 @@ internal sealed partial class ClaudeLauncher(
                 // Bash etc.; it just can't fan out subagents.
                 //
                 // For a borrowed or dontAsk reviewer, additionally deny the write/execute surface —
-                // Edit/MultiEdit/Write/NotebookEdit/Bash — composed into the SAME --disallowedTools
+                // Edit/MultiEdit/Write/NotebookEdit/Bash/PowerShell — composed into the SAME --disallowedTools
                 // value: the Claude CLI takes one comma-or-space-separated list per flag, not
                 // repeated flags, so both denials must be merged into a single argument. A deny
                 // outranks any allow rule; Read/Grep/Glob and the flow-result MCP tool stay available.
                 args.Add("--disallowedTools");
                 args.Add(ctx.Work == WorkLocation.BorrowedCwd || dontAsk
-                    ? "Agent,Edit,MultiEdit,Write,NotebookEdit,Bash"
+                    ? "Agent,Edit,MultiEdit,Write,NotebookEdit,Bash,PowerShell"
                     : "Agent");
             } else if (ctx.PermissionMode is { Length: > 0 } permissionMode) {
                 args.Add("--permission-mode");

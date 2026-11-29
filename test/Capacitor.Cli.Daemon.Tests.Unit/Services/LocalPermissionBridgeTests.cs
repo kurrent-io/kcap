@@ -1080,8 +1080,50 @@ public class LocalPermissionBridgeTests {
         } finally { await bridge.DisposeAsync(); }
     }
 
+    /// <summary>A fresh reviewer can escalate before the daemon has discovered its session, so a session no agent
+    /// holds yet is asked again, and the escalation goes ahead once it turns out to be the reviewer's.</summary>
+    [Test, NotInParallel(nameof(LocalPermissionBridgeTests))]
+    public async Task Codex_reviewer_escalation_waits_for_its_session_to_be_discovered() {
+        var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
+        try {
+            var asked = 0;
+            bridge.AttributeHandler = q => q.SessionId == ReviewerSession && Interlocked.Increment(ref asked) > 2 ? AutoReviewer() : null;
+            await bridge.StartAsync(CancellationToken.None);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
+
+            using var client = CreateClient();
+            using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request",
+                JsonContent.Create(new { session_id = ReviewerSession, tool_name = "Bash" }));
+
+            await Assert.That(await r.Content.ReadAsStringAsync()).IsEqualTo("{}");
+            await Assert.That(Volatile.Read(ref asked)).IsGreaterThan(2);
+            await Assert.That(server.Calls.Count).IsEqualTo(0);
+        } finally { await bridge.DisposeAsync(); }
+    }
+
+    /// <summary>A session the daemon never comes to hold is not the reviewer's.</summary>
+    [Test, NotInParallel(nameof(LocalPermissionBridgeTests))]
+    public async Task Codex_reviewer_escalation_naming_a_session_never_discovered_is_denied() {
+        var server = new FakeServerConnection(null);
+        var bridge = new LocalPermissionBridge(server, NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance, TimeProvider.System) {
+            AttributeHandler    = _ => null,
+            ReviewerSessionWait = TimeSpan.FromMilliseconds(300),
+        };
+        try {
+            await bridge.StartAsync(CancellationToken.None);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
+
+            using var client = CreateClient();
+            using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request",
+                JsonContent.Create(new { session_id = ReviewerSession, tool_name = "Bash" }));
+
+            await Assert.That(await Behavior(r)).IsEqualTo("deny");
+            await Assert.That(server.Calls.Count).IsEqualTo(0);
+        } finally { await bridge.DisposeAsync(); }
+    }
+
     /// <summary>The session a reviewer's escalation names is where its decision would be recorded, so one the
-    /// daemon does not hold as the reviewer's own is denied rather than evaluated or left to Codex.</summary>
+    /// daemon holds as another agent's is denied rather than evaluated or left to Codex.</summary>
     [Test, NotInParallel(nameof(LocalPermissionBridgeTests))]
     [Arguments("6ba7b8109dad11d180b400c04fd430c8")]
     [Arguments("not-a-session")]

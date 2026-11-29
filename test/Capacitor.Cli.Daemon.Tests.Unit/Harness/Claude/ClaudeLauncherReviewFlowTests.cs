@@ -79,7 +79,7 @@ public class ClaudeLauncherReviewFlowTests {
         var args = NewLauncher(hooksWired: false).BuildArgs(NewCtx(isReviewFlow: true)).Args;
 
         await Assert.That(args[Array.IndexOf(args, "--permission-mode") + 1]).IsEqualTo("dontAsk");
-        await Assert.That(args[Array.IndexOf(args, "--disallowedTools") + 1]).IsEqualTo("Agent,Edit,MultiEdit,Write,NotebookEdit,Bash");
+        await Assert.That(args[Array.IndexOf(args, "--disallowedTools") + 1]).IsEqualTo("Agent,Edit,MultiEdit,Write,NotebookEdit,Bash,PowerShell");
         await Assert.That(args).Contains("--allowedTools");
     }
 
