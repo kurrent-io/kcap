@@ -31,6 +31,12 @@ public static class WindowChrome {
         window.BeginMoveDrag(e);
     }
 
+    /// A pane header stands in for the title bar under Classic only; Modern's islands float below their own drag strip.
+    public static void BeginHeaderDrag(Visual host, PointerPressedEventArgs e) {
+        if (TopLevel.GetTopLevel(host) is { } top && top.Classes.Contains(DesktopModernChrome.ModernClass)) return;
+        BeginDrag(host, e);
+    }
+
     /// The press's click count within <paramref name="window"/>.
     static int ClicksIn(Window window, PointerPressedEventArgs e) {
         if (_runRoot is null) {

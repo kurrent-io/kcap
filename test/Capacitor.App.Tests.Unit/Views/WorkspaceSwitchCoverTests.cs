@@ -68,6 +68,85 @@ public class WorkspaceSwitchCoverTests {
         });
     }
 
+    /// Modern islands clip to a 15px corner radius and apply scroll-edge opacity masks — both allocate
+    /// offscreen layers that Avalonia's ImmediateRenderer double-magnifies if captured above 96 DPI.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Modern_switch_cover_shows_rounded_island_and_edge_fade_unmagnified_at_2x() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var sampled = await AvaloniaSession.DispatchAsync(() => {
+                using var appearance = new AppearanceScope();
+                appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern, highContrast: false, reduceMotion: true);
+                var service = new FakeDaemonClientService();
+                var actions = NewActions();
+                var time = new FakeTimeProvider();
+                var vm = new MainWindowViewModel(
+                    service, CancellationToken.None, TestActivity.New(), time,
+                    workspaceFactory: agentId => new WorkspaceViewModel(
+                        agentId, service, actions, new FakeTerminalAttachClientFactory().Factory, () => new FakeTerminalSurface(),
+                        new FakeTimeProvider(), new RecordingOpener(), new FakePermissionService(), new FakeWorkContextSource(),
+                        new ScriptedLocalControlOps(), new NoAttachmentUploader()));
+                var window = new MainWindow { DataContext = vm, Width = 1200, Height = 800 };
+                window.Show();
+                window.SetRenderScaling(2);
+                try {
+                    window.RailSplitter.IsVisible = false;
+                    Named<Control>(window, "LauncherIslandShadow").IsVisible = false;
+                    var pane = Named<Panel>(window, "ContentPane");
+                    var cover = Named<Control>(window, "SwitchCover");
+                    var scroller = new ScrollViewer {
+                        VerticalScrollBarVisibility = Avalonia.Controls.Primitives.ScrollBarVisibility.Hidden,
+                        Content = new Border { Height = 1400, Child = Quadrants() },
+                    };
+                    ScrollEdgeFade.SetFadeLength(scroller, 22);
+                    var outgoing = new Border {
+                        Classes = { "workspaceIslandShadow" },
+                        Child = new Border {
+                            Classes = { "workspaceIsland" },
+                            Child = scroller,
+                        },
+                    };
+                    pane.Children.Insert(pane.Children.IndexOf(cover), outgoing);
+                    Dispatcher.UIThread.RunJobs();
+                    scroller.Offset = new Vector(0, 300);
+                    Dispatcher.UIThread.RunJobs();
+
+                    var area = new Rect(outgoing.TranslatePoint(default, window)!.Value, outgoing.Bounds.Size).Deflate(20);
+                    var before = Pixels(window.CaptureRenderedFrame()!, area);
+
+                    vm.OpenSession("0123456789abcdef0123456789abcdef");
+                    outgoing.IsVisible = false;
+                    Dispatcher.UIThread.RunJobs();
+                    var during = Pixels(window.CaptureRenderedFrame()!, area);
+
+                    return (distinct: before.Distinct().Count(), shifted: ShiftedPixels(before, during, tolerance: 2), covered: cover.IsVisible);
+                } finally {
+                    vm.CloseWorkspace();
+                    window.Close();
+                    Dispatcher.UIThread.RunJobs();
+                }
+            });
+
+            await Assert.That(sampled.covered).IsTrue();
+            await Assert.That(sampled.distinct).IsGreaterThanOrEqualTo(4);
+            await Assert.That(sampled.shifted).IsEqualTo(0);
+        });
+    }
+
+    static int ShiftedPixels(int[] before, int[] during, int tolerance) {
+        var count = 0;
+        for (var i = 0; i < before.Length; i++) {
+            var a = before[i];
+            var b = during[i];
+            if (a == b) continue;
+            if (Math.Abs(((a >> 16) & 0xFF) - ((b >> 16) & 0xFF)) > tolerance
+                || Math.Abs(((a >> 8) & 0xFF) - ((b >> 8) & 0xFF)) > tolerance
+                || Math.Abs((a & 0xFF) - (b & 0xFF)) > tolerance)
+                count++;
+        }
+        return count;
+    }
+
     static T Named<T>(Window window, string name) where T : Control =>
         window.GetVisualDescendants().OfType<T>().First(c => c.Name == name);
 

@@ -90,8 +90,8 @@ public partial class SessionRailView : UserControl {
         }, RoutingStrategies.Bubble);
     }
 
-    // The rail's 44px chrome row IS the title bar on this surface — see WindowChrome.
-    void OnChromePointerPressed(object? sender, PointerPressedEventArgs e) => WindowChrome.BeginDrag(this, e);
+    // Under Classic the rail's chrome row is the title bar on this side.
+    void OnChromePointerPressed(object? sender, PointerPressedEventArgs e) => WindowChrome.BeginHeaderDrag(this, e);
 
 
     // Button.OnClick raises ClickEvent before reading Command, and Flyout.Hide detaches the popup

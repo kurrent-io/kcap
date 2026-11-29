@@ -217,22 +217,69 @@
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
+        <Style Selector=":is(TopLevel).modern Border.railSession.selected">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSelectionBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.selected">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.selected /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modern Button.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modern Button.selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.railHarness.narrowed /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modern Button.railHarness.narrowed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSelectionBorderBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.railHarness.narrowed">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass Button.railRow:not(.selected):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass Button.railRow:not(.selected):pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernGhostPressedBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Border.railSession">
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.railRow">
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.railPicker,
+                         :is(TopLevel).modern Button.railHarness">
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
+        <Style Selector="Button#RailInboxButton, Button#RailHelpButton">
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button#RailInboxButton,
+                         :is(TopLevel).modern Button#RailHelpButton">
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
     </UserControl.Styles>
 
-    <Border Background="{StaticResource KcapSurfaceBrush}"
-            BorderThickness="0,0,1,0" BorderBrush="{StaticResource KcapBorderBrush}">
+    <Border Classes="railChrome">
         <DockPanel Margin="0">
             <StackPanel DockPanel.Dock="Top">
                 <!-- 44px chrome row, under the macOS traffic lights and the window's own controls
                      (the window extends the client area into the title bar). It drags the window —
                      wired in code-behind. -->
-                <Grid Height="44" Background="Transparent" PointerPressed="OnChromePointerPressed" />
+                <Grid Classes="railTopChrome" Background="Transparent" PointerPressed="OnChromePointerPressed" />
 
                 <!-- Deselects the workspace (the pane's empty state IS the launcher), or nudges the launcher already showing. -->
                 <Button x:Name="RailNewSessionButton" Classes="kcapChip" HorizontalAlignment="Stretch" Margin="10,0,10,10"
                         Command="{Binding NewSessionCommand}"
-                        Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
-                        BorderThickness="1" CornerRadius="7" Padding="11,7" AutomationProperties.Name="New session">
+                        AutomationProperties.Name="New session">
                     <DockPanel>
                         <TextBlock x:Name="RailNewSessionShortcut" DockPanel.Dock="Right" Text="{x:Static views:ShortcutLabels.NewSession}" FontSize="{StaticResource KcapFontSizeCaption}"
                                    Foreground="{StaticResource KcapFaintBrush}" VerticalAlignment="Center" />
@@ -406,7 +453,7 @@
 
             <!-- The footer always states the connection: Connected while healthy, the alert otherwise.
                  Settings › About holds each component's status and version. -->
-            <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="{StaticResource KcapBorderBrush}">
+            <Border DockPanel.Dock="Bottom" Classes="railFooter">
                 <StackPanel x:Name="RailFooterPanel" Margin="16,10,16,10" Spacing="2">
                     <!-- A daemon launchd holds in the background band throttles every hosted agent; the
                          block offers the reload and keeps its last outcome readable until a success clears it. -->
@@ -478,7 +525,7 @@
                          offer notifications to this user. -->
                     <Panel Grid.Column="1" VerticalAlignment="Bottom" Margin="10,0,0,0" IsVisible="{Binding Inbox.IsVisible, FallbackValue=False}">
                         <Button x:Name="RailInboxButton" Classes="kcapChip" DataContext="{Binding Inbox}"
-                                Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0" CornerRadius="6"
+                                Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0"
                                 ToolTip.Tip="Notifications" AutomationProperties.Name="{Binding AccessibleName, FallbackValue=Notifications}">
                             <views:AppIcon Kind="Bell" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                             <Button.Flyout>
@@ -488,16 +535,16 @@
                                 </Flyout>
                             </Button.Flyout>
                         </Button>
-                        <Border x:Name="RailInboxBadge" IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        <Border x:Name="RailInboxBadge" Classes="railInboxBadge" IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top"
                                 Margin="0,-6,-6,0" MinWidth="18" Height="18" Padding="5,0" CornerRadius="9"
                                 Background="{StaticResource KcapDangerBrush}" BorderBrush="{StaticResource KcapSurfaceBrush}" BorderThickness="2"
                                 IsVisible="{Binding Inbox.HasUnread, FallbackValue=False}">
-                            <TextBlock Text="{Binding Inbox.BadgeText, FallbackValue=''}" FontSize="10.5" FontWeight="Bold"
+                            <TextBlock Text="{Binding Inbox.BadgeText, FallbackValue=''}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="Bold"
                                        Foreground="{StaticResource KcapCanvasBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                     </Panel>
                     <Button x:Name="RailHelpButton" Grid.Column="2" Classes="kcapChip" VerticalAlignment="Bottom"
-                            Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0" CornerRadius="6" Margin="10,0,0,0"
+                            Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0" Margin="10,0,0,0"
                             ToolTip.Tip="Help and support" AutomationProperties.Name="Help and support">
                         <views:AppIcon Kind="CircleQuestionMark" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
                         <Button.Flyout>

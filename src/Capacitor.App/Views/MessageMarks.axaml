@@ -6,6 +6,24 @@
              x:DataType="vm:ChatItemViewModel"
              VerticalAlignment="Center"
              IsVisible="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).ShowsMarks, FallbackValue=False}">
+    <UserControl.Styles>
+        <Style Selector="Button.bookmarkHere">
+            <Setter Property="AutomationProperties.Name" Value="Bookmark message" />
+            <Setter Property="ToolTip.Tip" Value="Bookmark this message" />
+        </Style>
+        <Style Selector="Button.bookmarkHere.on">
+            <Setter Property="AutomationProperties.Name" Value="Remove message bookmark" />
+            <Setter Property="ToolTip.Tip" Value="Remove this message's bookmark" />
+        </Style>
+        <Style Selector="Button.topicHere">
+            <Setter Property="AutomationProperties.Name" Value="Change of topic" />
+            <Setter Property="ToolTip.Tip" Value="Start a new topic at this message" />
+        </Style>
+        <Style Selector="Button.topicHere.on">
+            <Setter Property="AutomationProperties.Name" Value="Remove topic" />
+            <Setter Property="ToolTip.Tip" Value="Remove this topic" />
+        </Style>
+    </UserControl.Styles>
     <StackPanel x:Name="Toggles" Orientation="Horizontal" Spacing="2">
         <Button x:Name="BookmarkButton" Classes="kcapGhost kcapIcon bookmarkHere"
                 Classes.on="{Binding Bookmark, Converter={x:Static ObjectConverters.IsNotNull}}"

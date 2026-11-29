@@ -1,16 +1,22 @@
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Threading;
+using Capacitor.App.Platform.Linux;
 using Capacitor.App.Platform.Mac;
 
 namespace Capacitor.App.Services;
 
-/// The OS "reduce motion" setting: macOS Accessibility → Display → Reduce motion, or Windows "Show
-/// animations in Windows" turned off. Read at start and again whenever an app window is activated,
-/// which is where a user comes back from changing it. Linux reads as off.
+/// Reduced motion from either the user's Appearance toggle or the OS setting (macOS Accessibility,
+/// Windows client-area animations, or the Linux XDG settings portal). Re-checked on window activation.
 public static partial class ReducedMotion {
     static bool _installed;
     static bool? _override;
+    static bool _userPreferred;
+    static bool _system;
+    static bool _linuxSystem;
+    static int _linuxReading;
+    static int _linuxRereadWanted;
 
     public static bool IsOn { get; private set; }
 
@@ -26,14 +32,25 @@ public static partial class ReducedMotion {
         });
     }
 
+    public static void SetUserPreference(bool reduce) {
+        if (_userPreferred == reduce) return;
+        _userPreferred = reduce;
+        Refresh();
+    }
+
     public static void Refresh() {
-        var on = _override ?? Read();
+        _system = Read();
+        Publish();
+    }
+
+    static void Publish() {
+        var on = _override ?? (_userPreferred || _system);
         if (on == IsOn) return;
         IsOn = on;
         Changed?.Invoke();
     }
 
-    /// Pins the setting for a test, or hands it back to the OS with null.
+    /// Pins the setting for a test, or hands it back to the OS and user preference with null.
     internal static void OverrideForTesting(bool? on) {
         _override = on;
         Refresh();
@@ -47,10 +64,35 @@ public static partial class ReducedMotion {
             }
             if (OperatingSystem.IsWindows())
                 return SystemParametersInfo(GetClientAreaAnimation, 0, out var animations, 0) && animations == 0;
+            if (OperatingSystem.IsLinux()) {
+                StartLinuxRead();
+                return _linuxSystem;
+            }
         } catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) {
             return false;
         }
         return false;
+    }
+
+    // The portal answers over D-Bus, so the UI thread takes the last answer and publishes the next one when it lands.
+    // A refresh asked for mid-read runs one more read after it, so a change made meanwhile is not missed.
+    static void StartLinuxRead() {
+        if (Interlocked.Exchange(ref _linuxReading, 1) == 1) {
+            Volatile.Write(ref _linuxRereadWanted, 1);
+            return;
+        }
+        _ = Task.Run(async () => {
+            var reduced = await LinuxReducedMotion.PrefersReducedAsync().ConfigureAwait(false);
+            Dispatcher.UIThread.Post(() => {
+                Volatile.Write(ref _linuxReading, 0);
+                if (reduced is { } value && value != _linuxSystem) {
+                    _linuxSystem = value;
+                    _system = value;
+                    Publish();
+                }
+                if (Interlocked.Exchange(ref _linuxRereadWanted, 0) == 1) StartLinuxRead();
+            });
+        });
     }
 
     const uint GetClientAreaAnimation = 0x1042;

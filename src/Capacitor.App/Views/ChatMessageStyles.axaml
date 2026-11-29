@@ -19,6 +19,9 @@
         <Setter Property="CornerRadius" Value="10" />
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
     </Style>
+    <Style Selector=":is(TopLevel).modern views|ChatMessageRow Border.userMessageBody">
+        <Setter Property="CornerRadius" Value="12" />
+    </Style>
     <Style Selector="views|ChatMessageRow Border.undelivered Border.userMessageBody">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
@@ -112,5 +115,19 @@
     <Style Selector="views|ChatMessageRow:not(:show-details) Button.topicHere:not(.on),
                      views|ChatMessageRow:not(:show-details) Button.bookmarkHere:not(.on)">
         <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernMotion views|ChatMessageRow TextBlock.messageTime,
+                     :is(TopLevel).modernMotion views|ChatMessageRow views|MessageCopyButton,
+                     :is(TopLevel).modernMotion views|ChatMessageRow Button.topicHere,
+                     :is(TopLevel).modernMotion views|ChatMessageRow Button.bookmarkHere,
+                     :is(TopLevel).modernMotion views|ReplyFooter TextBlock.messageTime,
+                     :is(TopLevel).modernMotion views|ReplyFooter views|MessageCopyButton,
+                     :is(TopLevel).modernMotion views|ReplyFooter Button.topicHere,
+                     :is(TopLevel).modernMotion views|ReplyFooter Button.bookmarkHere">
+        <Setter Property="Transitions">
+            <Transitions>
+                <DoubleTransition Property="Opacity" Duration="0:0:0.12" Easing="CubicEaseOut" />
+            </Transitions>
+        </Setter>
     </Style>
 </Styles>

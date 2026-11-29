@@ -132,4 +132,40 @@ public class WindowChromeTests {
             }
         });
     }
+
+    /// The second press of a double-click is consumed only where the header stands in for the title bar.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task A_pane_header_acts_as_the_title_bar_only_outside_modern(bool modern, bool consumed) {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var header = new Border { Background = Brushes.Transparent };
+            var window = new Window { Content = header, Width = 400, Height = 300, CanResize = false };
+            if (modern) window.Classes.Add(DesktopModernChrome.ModernClass);
+            var handled = new List<bool>();
+            header.PointerPressed += (_, e) => {
+                WindowChrome.BeginHeaderDrag(header, e);
+                handled.Add(e.Handled);
+            };
+
+            window.Show();
+            try {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+
+                var point = new Point(42, 21);
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+                window.MouseDown(point, MouseButton.Left);
+                window.MouseUp(point, MouseButton.Left);
+
+                await Assert.That(handled).IsEquivalentTo([false, consumed], CollectionOrdering.Matching);
+            } finally {
+                window.Close();
+            }
+        });
+    }
 }

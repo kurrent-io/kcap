@@ -120,6 +120,10 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
     </Style>
+    <Style Selector="ComboBox.kcapField:focus /template/ Border#Background,
+                     ComboBox.kcapField:focus-visible /template/ Border#Background">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+    </Style>
     <Style Selector="ComboBox.kcapField /template/ Border#HighlightBackground">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />

@@ -14,7 +14,7 @@
                      MinWidth="{x:Static svc:WindowSizeMemory.MinWidth}"
                      Height="{x:Static svc:WindowSizeMemory.DefaultHeight}"
                      MinHeight="{x:Static svc:WindowSizeMemory.MinHeight}"
-                     Background="{StaticResource KcapCanvasBrush}"
+                     Classes="mainShellWindow"
                      ExtendClientAreaToDecorationsHint="True">
     <!-- Title names the window for the taskbar, Alt+Tab and screen readers; the drawn title bar prints none of it.
          The template binds the panel's IsVisible, which outranks a plain style setter: only a selector with a
@@ -36,6 +36,7 @@
          only receives presses where no surface content is hit-testable — rail and workspace
          headers carry their own drag handlers. -->
     <Panel>
+        <views:ModernBackdrop />
         <!-- Live regions for LiveAnnouncer: drawn at no size, so only a screen reader meets them. -->
         <TextBlock x:Name="PoliteAnnouncer" Width="1" Height="1" Opacity="0" IsHitTestVisible="False"
                    HorizontalAlignment="Left" VerticalAlignment="Top" AutomationProperties.LiveSetting="Polite" />
@@ -54,34 +55,38 @@
                         <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
                     <views:SessionRailView x:Name="SessionRail" Grid.Column="0" />
-                    <Panel x:Name="ContentPane" Grid.Column="1">
+                    <Panel x:Name="ContentPane" Grid.Column="1" Background="Transparent">
                         <!-- Hidden, never removed, under the search cover: the workspace and its watches carry on. -->
-                        <Grid x:Name="LauncherPane" RowDefinitions="Auto,*" Margin="24,20,24,24">
-                            <Grid.IsVisible>
-                                <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                    <Binding Path="CurrentWorkspace" Converter="{x:Static ObjectConverters.IsNull}" />
-                                    <Binding Path="!IsSearchOpen" />
-                                </MultiBinding>
-                            </Grid.IsVisible>
-                            <Grid x:Name="LauncherHeader" Grid.Row="0" ColumnDefinitions="*,Auto" Background="Transparent"
-                                  PointerPressed="OnChromePointerPressed">
-                                <!-- Daemon recovery sits in LauncherPaneView's connection banner (same
-                                     place as sign-in), not here in the chrome. -->
+                        <Border x:Name="LauncherIslandShadow" Classes="launcherIslandShadow" IsVisible="{Binding #LauncherPane.IsVisible}">
+                            <Border Classes="launcherIsland">
+                                <Grid x:Name="LauncherPane" RowDefinitions="Auto,*">
+                                        <Grid.IsVisible>
+                                            <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                                <Binding Path="CurrentWorkspace" Converter="{x:Static ObjectConverters.IsNull}" />
+                                                <Binding Path="!IsSearchOpen" />
+                                            </MultiBinding>
+                                        </Grid.IsVisible>
+                                        <Grid x:Name="LauncherHeader" Grid.Row="0" ColumnDefinitions="*,Auto" Background="Transparent"
+                                              PointerPressed="OnHeaderPointerPressed">
+                                            <!-- Daemon recovery sits in LauncherPaneView's connection banner (same
+                                                 place as sign-in), not here in the chrome. -->
 
-                                <Button Grid.Column="1" x:Name="OpenWebButton" Classes="kcapChip" VerticalAlignment="Top"
-                                        HorizontalAlignment="Right" Command="{Binding Web.OpenCommand}"
-                                        IsVisible="{Binding Web.IsVisible, FallbackValue=False}"
-                                        ToolTip.Tip="{Binding Web.Tooltip}"
-                                        AutomationProperties.Name="{Binding Web.Label}">
-                                    <StackPanel Orientation="Horizontal" Spacing="7">
-                                        <TextBlock Text="{Binding Web.Label}" VerticalAlignment="Center" />
-                                        <views:AppIcon Kind="ExternalLink" Size="14" />
-                                    </StackPanel>
-                                </Button>
-                            </Grid>
+                                            <Button Grid.Column="1" x:Name="OpenWebButton" Classes="kcapChip" VerticalAlignment="Top"
+                                                    HorizontalAlignment="Right" Command="{Binding Web.OpenCommand}"
+                                                    IsVisible="{Binding Web.IsVisible, FallbackValue=False}"
+                                                    ToolTip.Tip="{Binding Web.Tooltip}"
+                                                    AutomationProperties.Name="{Binding Web.Label}">
+                                                <StackPanel Orientation="Horizontal" Spacing="7">
+                                                    <TextBlock Text="{Binding Web.Label}" VerticalAlignment="Center" />
+                                                    <views:AppIcon Kind="ExternalLink" Size="14" />
+                                                </StackPanel>
+                                            </Button>
+                                        </Grid>
 
-                            <views:LauncherPaneView x:Name="LauncherView" Grid.Row="1" DataContext="{Binding Home}" HistoryImport="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).HistoryImportBanner}" />
-                        </Grid>
+                                        <views:LauncherPaneView x:Name="LauncherView" Grid.Row="1" DataContext="{Binding Home}" HistoryImport="{Binding $parent[views:MainWindow].((vm:MainWindowViewModel)DataContext).HistoryImportBanner}" />
+                                </Grid>
+                            </Border>
+                        </Border>
 
                         <ContentControl x:Name="WorkspaceHost" Content="{Binding CurrentWorkspace}">
                             <ContentControl.IsVisible>
@@ -102,15 +107,21 @@
 
                         <views:SessionSearchView x:Name="SearchCover" IsVisible="{Binding IsSearchOpen}" />
 
-                        <Border x:Name="SwitchCover" Background="{StaticResource KcapCanvasBrush}" IsVisible="False">
+                        <Border x:Name="SwitchCover" Classes="switchCover" IsVisible="False">
                             <views:StillImage x:Name="SwitchCoverStill" />
                         </Border>
                     </Panel>
                     <!-- Last child so it hit-tests above the content pane it overhangs. -->
                     <GridSplitter x:Name="RailSplitter" Grid.Column="0" HorizontalAlignment="Right" Classes="sidebarSplitter"
+                                  AutomationProperties.Name="Resize session sidebar"
                                   Margin="0,0,-6,0" ResizeDirection="Columns"
                                   DragDelta="OnRailSplitterDragDelta" DragCompleted="OnRailSplitterDragCompleted" />
                 </Grid>
+
+                <!-- Modern's title bar: the gap above the islands, over whatever transparent surface lies beneath it.
+                     The islands' own headers do not drag there. Inside the scale, as the islands' top margin is. -->
+                <Border x:Name="ModernDragStrip" Classes="modernDragStrip" VerticalAlignment="Top" Background="Transparent"
+                        IsVisible="{Binding !IsSearchOpen}" PointerPressed="OnChromePointerPressed" />
 
                 <!-- Window controls that never move: over the rail's chrome row while it shows, in a
                      title-bar row over the content once it collapses to nothing, which each header
@@ -145,11 +156,11 @@
                              out of the icon's strokes. -->
                         <Panel x:Name="RailAttentionMark" IsVisible="False" IsHitTestVisible="False"
                                HorizontalAlignment="Left" VerticalAlignment="Top">
-                            <Ellipse Width="10" Height="10" Margin="1,1,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            <Ellipse Classes="railAttentionCutout" Width="10" Height="10" Margin="1,1,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
                                      Fill="{Binding RailAttentionBrush}"
                                      Stroke="{StaticResource KcapCanvasBrush}" StrokeThickness="2"
                                      IsVisible="{Binding !RailAttention.HasSessionCount}" />
-                            <Border CornerRadius="7" Padding="1.5" Margin="3,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
+                            <Border Classes="railAttentionCutout" CornerRadius="7" Padding="1.5" Margin="3,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
                                     Background="{StaticResource KcapCanvasBrush}"
                                     IsVisible="{Binding RailAttention.HasSessionCount}">
                                 <Border MinWidth="11" Height="11" CornerRadius="5.5" Padding="2.5,0"

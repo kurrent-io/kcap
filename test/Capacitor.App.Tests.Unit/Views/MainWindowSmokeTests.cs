@@ -2537,4 +2537,146 @@ public class MainWindowSmokeTests {
         host.Settle();
         await Assert.That(host.Vm.History.CanGoBack).IsFalse();
     });
+
+    /// The switch still is taken with the islands' shadows held back, and they come straight back on the live islands.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Modern_session_switch_keeps_the_island_shadows() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var appearance = new AppearanceScope();
+        FakeDaemonClientService? service = null;
+        using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
+        service = host.Service;
+        appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern);
+        AppearanceScope.Pump(host.Window);
+        var launcher = host.Window.FindControl<Border>("LauncherIslandShadow")!;
+        var shadow = launcher.BoxShadow;
+        await Assert.That(shadow.Count).IsGreaterThan(0);
+
+        const string id = "0123456789abcdef0123456789abcdef";
+        service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id));
+        host.Vm.OpenSession(id);
+
+        await Assert.That(host.Window.FindControl<Border>("SwitchCover")!.IsVisible).IsTrue();
+        await Assert.That(launcher.BoxShadow).IsEqualTo(shadow);
+    });
+
+    /// Modern's whole gap above the islands drags the window, while the window controls in it stay clickable.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Modern_drags_the_window_from_the_gap_above_the_islands() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var appearance = new AppearanceScope();
+        FakeDaemonClientService? service = null;
+        using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
+        service = host.Service;
+        const string id = "0123456789abcdef0123456789abcdef";
+        host.Vm.OpenSession(id);
+        service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id));
+        host.Settle();
+
+        var strip = host.Window.FindControl<Border>("ModernDragStrip")!;
+        var back = host.Window.FindControl<Button>("BackButton")!;
+        var header = host.Window.GetVisualDescendants().OfType<WorkspaceView>().Single().FindControl<Border>("SessionHeader")!;
+        var gap = new Point(host.Window.Bounds.Width * 0.6, 12);
+        var backCentre = back.TranslatePoint(new Point(back.Bounds.Width / 2, back.Bounds.Height / 2), host.Window)!.Value;
+
+        await Assert.That(host.Window.InputHitTest(gap)).IsNotSameReferenceAs(strip);
+
+        appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern);
+        AppearanceScope.Pump(host.Window);
+        host.Settle();
+
+        await Assert.That(host.Window.InputHitTest(gap)).IsSameReferenceAs(strip);
+        await Assert.That((host.Window.InputHitTest(backCentre) as Visual)?.FindAncestorOfType<Button>(includeSelf: true)).IsSameReferenceAs(back);
+        await Assert.That(header.TranslatePoint(default, host.Window)!.Value.Y).IsGreaterThanOrEqualTo(strip.Bounds.Height - 0.5);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Modern_workspace_floats_sidebars_and_scrolls_transcript_under_header_and_composer_without_obscuring_ends() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var tmp = new TempDir();
+        var transcript = tmp.CreateFile("session.jsonl", Enumerable.Range(0, 30).SelectMany(i => new[] {
+            $$$"""{"type":"user","message":{"role":"user","content":"question {{{i}}}"}}""",
+            $$$"""{"type":"assistant","message":{"content":[{"type":"text","text":"answer {{{i}}}"}]}}""",
+        }).ToArray());
+        using var appearance = new AppearanceScope();
+        FakeDaemonClientService? service = null;
+        using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
+        service = host.Service;
+
+        const string id = "0123456789abcdef0123456789abcdef";
+        host.Vm.OpenSession(id);
+        service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id) with {
+            TranscriptPath = transcript,
+        });
+        var workspace = (WorkspaceViewModel)host.Vm.CurrentWorkspace!;
+        await (workspace.Chat.PendingReadForTesting ?? Task.CompletedTask);
+        host.Settle();
+
+        var view = host.Window.GetVisualDescendants().OfType<WorkspaceView>().Single();
+        var header = view.FindControl<Border>("SessionHeader")!;
+        var chat = view.FindControl<ChatTabView>("ChatHost")!;
+        var items = chat.FindControl<ChatItemsControl>("ChatItems")!;
+        var composerBand = chat.FindControl<Border>("ComposerBand")!;
+        var railChrome = host.Window.GetVisualDescendants().OfType<SessionRailView>().Single()
+            .GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("railChrome"));
+        var workChrome = view.FindControl<WorkContextView>("WorkContextHost")!
+            .FindControl<Border>("WorkContextChrome")!;
+
+        // Classic starts ChatItems below SessionHeader and ends it above ComposerBand.
+        var classicHeaderBottom = header.TranslatePoint(new Point(0, header.Bounds.Height), host.Window)!.Value.Y;
+        var classicItemsTop = items.TranslatePoint(default, host.Window)!.Value.Y;
+        var classicItemsBottom = items.TranslatePoint(new Point(0, items.Bounds.Height), host.Window)!.Value.Y;
+        var classicComposerTop = composerBand.TranslatePoint(default, host.Window)!.Value.Y;
+        await Assert.That(classicItemsTop).IsGreaterThanOrEqualTo(classicHeaderBottom - 0.5);
+        await Assert.That(classicItemsBottom).IsLessThanOrEqualTo(classicComposerTop + 0.5);
+
+        // Modern detaches sidebars from the window edges and extends ChatItems beneath both bars while keeping ends clear.
+        appearance.Apply(DesktopTheme.Dark, DesktopLookAndFeel.Modern);
+        AppearanceScope.Pump(host.Window);
+        host.Settle();
+
+        var railTopLeft = railChrome.TranslatePoint(default, host.Window)!.Value;
+        var workBottomRight = workChrome.TranslatePoint(new Point(workChrome.Bounds.Width, workChrome.Bounds.Height), host.Window)!.Value;
+        await Assert.That(railTopLeft.X).IsGreaterThan(0);
+        await Assert.That(railTopLeft.Y).IsGreaterThan(0);
+        await Assert.That(workBottomRight.X).IsLessThan(host.Window.Bounds.Width);
+        await Assert.That(workBottomRight.Y).IsLessThan(host.Window.Bounds.Height);
+
+        var modernHeaderTop = header.TranslatePoint(default, host.Window)!.Value.Y;
+        var modernHeaderBottom = header.TranslatePoint(new Point(0, header.Bounds.Height), host.Window)!.Value.Y;
+        var modernItemsTop = items.TranslatePoint(default, host.Window)!.Value.Y;
+        var modernItemsBottom = items.TranslatePoint(new Point(0, items.Bounds.Height), host.Window)!.Value.Y;
+        var modernComposerTop = composerBand.TranslatePoint(default, host.Window)!.Value.Y;
+        var modernComposerBottom = composerBand.TranslatePoint(new Point(0, composerBand.Bounds.Height), host.Window)!.Value.Y;
+
+        await Assert.That(modernItemsTop).IsLessThanOrEqualTo(modernHeaderTop + 0.5);
+        await Assert.That(modernItemsBottom).IsGreaterThanOrEqualTo(modernComposerBottom - 0.5);
+
+        var scroll = items.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "ChatScroll");
+        // A reader's own scroll, so the transcript stops following its tail.
+        var inside = scroll.TranslatePoint(new Point(scroll.Bounds.Width / 2, scroll.Bounds.Height / 2), host.Window)!.Value;
+        for (var i = 0; i < 200 && scroll.Offset.Y > 0; i++) {
+            host.Window.MouseWheel(inside, new Vector(0, 10));
+            host.Settle();
+        }
+        await Assert.That(scroll.Offset.Y).IsEqualTo(0);
+        var firstRow = items.ContainerFromIndex(0)!;
+        var firstRowTop = firstRow.TranslatePoint(default, host.Window)!.Value.Y;
+        await Assert.That(firstRowTop).IsGreaterThanOrEqualTo(modernHeaderBottom - 0.5);
+
+        scroll.ScrollToEnd();
+        host.Settle();
+        await Assert.That(scroll.Offset.Y).IsGreaterThan(0);
+        var lastRow = items.ContainerFromIndex(items.ItemCount - 1)!;
+        var lastRowBottom = lastRow.TranslatePoint(new Point(0, lastRow.Bounds.Height), host.Window)!.Value.Y;
+        await Assert.That(lastRowBottom).IsLessThanOrEqualTo(modernComposerTop + 0.5);
+
+        // Returning to Classic restores the non-overlapping bounds immediately.
+        appearance.Apply(DesktopTheme.Dark, DesktopLookAndFeel.Classic);
+        AppearanceScope.Pump(host.Window);
+        host.Settle();
+        await Assert.That(chat.HeaderOverlap).IsEqualTo(0);
+        await Assert.That(items.TranslatePoint(default, host.Window)!.Value.Y)
+            .IsGreaterThanOrEqualTo(header.TranslatePoint(new Point(0, header.Bounds.Height), host.Window)!.Value.Y - 0.5);
+    });
 }

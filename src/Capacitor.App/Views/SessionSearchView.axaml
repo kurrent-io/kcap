@@ -33,6 +33,27 @@
         <Style Selector="Button.searchHit.highlighted /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         </Style>
+        <Style Selector=":is(TopLevel).modern Button.searchTab">
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.searchTab.active">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.searchTab.active /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modern Button.searchTab.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSelectionBorderBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.searchHit">
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.searchHit.highlighted TextBlock#SearchHitTitle">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.searchHit.highlighted /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+        </Style>
         <Style Selector="TextBlock.searchMeta">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
@@ -40,10 +61,11 @@
         </Style>
     </UserControl.Styles>
 
-    <Border x:Name="SearchBackground" Background="{StaticResource KcapCanvasBrush}" PointerPressed="OnBackgroundPointerPressed">
+    <Border x:Name="SearchBackground" PointerPressed="OnBackgroundPointerPressed">
         <DockPanel MaxWidth="760" Margin="24,20,24,16">
-            <Border DockPanel.Dock="Top" Background="{StaticResource KcapSurfaceBrush}"
-                    BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="1" CornerRadius="10">
+            <Panel DockPanel.Dock="Top">
+                <views:BackdropBlur Kind="Card" CornerRadius="14" TintOpacity="0.76" />
+                <Border Classes="searchModalCard">
                 <StackPanel>
                     <Grid Height="52" ColumnDefinitions="Auto,*,Auto" Margin="14,0">
                         <views:AppIcon Kind="Search" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
@@ -96,12 +118,13 @@
                         </Button>
                     </StackPanel>
                 </StackPanel>
-            </Border>
+                </Border>
+            </Panel>
 
             <TextBlock DockPanel.Dock="Bottom" x:Name="SearchFooter" Text="↑↓ move · ↵ open · tab switch · esc close"
                        FontSize="{StaticResource KcapFontSizeCaption}" Foreground="{StaticResource KcapFaintBrush}" HorizontalAlignment="Center" Margin="0,12,0,0" />
 
-            <Panel Margin="0,10,0,0">
+            <Panel x:Name="SearchResultsHost" Margin="0,10,0,0">
                 <StackPanel x:Name="SearchSignInPrompt" Spacing="10" HorizontalAlignment="Center" VerticalAlignment="Top"
                             Margin="0,24,0,0" IsVisible="{Binding SearchShowsSignIn}">
                     <TextBlock Text="Sign in to search sessions" FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapMutedBrush}"

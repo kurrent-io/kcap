@@ -799,23 +799,41 @@ public class SettingsWindowSmokeTests {
             window.Show();
             window.FindControl<TabItem>("AppearanceTab")!.IsSelected = true;
             Settle(window);
+            var lookAndFeel = window.FindControl<ListBox>("LookAndFeelPicker")!;
             var density = window.FindControl<ComboBox>("DensityPicker")!;
             var font = window.FindControl<ComboBox>("ReadingFontPicker")!;
             var contrast = window.FindControl<CheckBox>("HigherContrastToggle")!;
+            var reduceMotion = window.FindControl<CheckBox>("ReduceMotionToggle")!;
+            var classicItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(0)!;
+            await Assert.That(classicItem.IsSelected).IsTrue();
+            await Assert.That(ControlAutomationPeer.CreatePeerForElement(classicItem).GetName()).IsEqualTo("Classic");
+            await Assert.That(classicItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Beta" && t.IsEffectivelyVisible)).IsFalse();
+            await Assert.That(classicItem.Focus(NavigationMethod.Tab)).IsTrue();
+            window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            Settle(window);
+            var modernItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(1)!;
+            await Assert.That(modernItem.IsFocused && modernItem.IsSelected).IsTrue();
+            await Assert.That(ControlAutomationPeer.CreatePeerForElement(modernItem).GetName()).IsEqualTo("Modern (Beta)");
+            await Assert.That(modernItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Beta" && t.IsEffectivelyVisible)).IsTrue();
             foreach (var picker in new[] { density, font }) {
                 await Assert.That(picker.Focus(NavigationMethod.Tab)).IsTrue();
                 window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
                 window.KeyReleaseQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
                 Settle(window);
             }
-            await Assert.That(contrast.Focus(NavigationMethod.Tab)).IsTrue();
-            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
-            window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
-            Settle(window);
+            foreach (var toggle in new[] { contrast, reduceMotion }) {
+                await Assert.That(toggle.Focus(NavigationMethod.Tab)).IsTrue();
+                window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+                window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+                Settle(window);
+            }
             await reading.PendingSave;
+            await Assert.That(reading.LookAndFeel).IsEqualTo(DesktopLookAndFeel.Modern);
             await Assert.That(reading.Density).IsEqualTo(DesktopDensity.Compact);
             await Assert.That(reading.ReadingFont).IsEqualTo(DesktopReadingFont.Monospace);
             await Assert.That(reading.HighContrast).IsTrue();
+            await Assert.That(reading.ReduceMotion).IsTrue();
             await Assert.That(density.SelectedItem).IsEqualTo(DesktopDensity.Compact);
         } finally { window.Close(); }
     });

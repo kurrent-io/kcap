@@ -24,7 +24,8 @@ internal sealed class DesktopPalette(Application application) {
     /// <returns>False, with nothing changed, when the theme's dictionary is missing an entry.</returns>
     public bool TryApply(DesktopTheme theme) {
         var light = theme == DesktopTheme.Light;
-        if (!application.TryFindResource(light ? LightTheme : DarkTheme, out var value) || value is not ResourceDictionary { Count: > 0 } palette)
+        var dictionaryKey = light ? LightTheme : DarkTheme;
+        if (!application.TryFindResource(dictionaryKey, out var value) || value is not ResourceDictionary { Count: > 0 } palette)
             return false;
         // Higher contrast mixes these into other entries.
         if (ContrastSources.Any(key => !palette.TryGetValue(key, out var source) || source is not Color)) return false;

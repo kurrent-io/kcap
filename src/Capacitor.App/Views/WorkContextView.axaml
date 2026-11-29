@@ -5,7 +5,6 @@
              xmlns:client="clr-namespace:Capacitor.Client;assembly=Capacitor.Client"
              x:Class="Capacitor.App.Views.WorkContextView"
              x:DataType="vm:WorkContextViewModel"
-             Background="{StaticResource KcapSurfaceBrush}"
              AutomationProperties.Name="Work context" AutomationProperties.ControlTypeOverride="Group"
              AutomationProperties.LandmarkType="Complementary">
     <UserControl.Styles>
@@ -31,8 +30,10 @@
              button has keyboard focus, so it does not repeat down the list. -->
         <Style Selector="Button.markRemove">
             <Setter Property="Opacity" Value="0" />
-            <Setter Property="Width" Value="22" />
-            <Setter Property="Height" Value="22" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="MinWidth" Value="24" />
+            <Setter Property="MinHeight" Value="24" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="VerticalAlignment" Value="Top" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -49,16 +50,14 @@
             <Setter Property="Opacity" Value="1" />
         </Style>
         <Style Selector="Button.bookmarkColor, Button.bookmarkSwatch">
-            <Setter Property="Width" Value="20" />
-            <Setter Property="Height" Value="20" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="MinWidth" Value="24" />
+            <Setter Property="MinHeight" Value="24" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Cursor" Value="Hand" />
-        </Style>
-        <Style Selector="Button.bookmarkSwatch">
-            <Setter Property="Width" Value="24" />
-            <Setter Property="Height" Value="24" />
         </Style>
         <Style Selector="TextBlock.cardEyebrow">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
@@ -128,13 +127,32 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.toggle">
+            <Setter Property="CornerRadius" Value="12" />
+        </Style>
+        <Style Selector="Button.toggle:focus-visible Border.card">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
         </Style>
         <Style Selector="Button.toggle:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.toggle:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <!-- A run row has no card to carry focus, so its own edge does; reserved at rest so focus never shifts it. -->
+        <Style Selector="Button.toggle.runRow">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.toggle.runRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.toggle.runRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
         </Style>
         <!-- Header refresh: a square hit target, not a 13px orphan path. -->
         <Style Selector="Button.iconButton">
@@ -152,6 +170,12 @@
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
+        <Style Selector=":is(TopLevel).modernGlass Button.iconButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass Button.iconButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernGhostPressedBrush}" />
+        </Style>
         <Style Selector="Button.iconButton:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Opacity" Value="0.4" />
@@ -160,22 +184,12 @@
         <Style Selector="Button.iconButton.refreshing:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Opacity" Value="1" />
         </Style>
-        <Style Selector="Border.card">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="13" />
-        </Style>
         <Style Selector="Button.toggle:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Opacity" Value="1" />
         </Style>
         <Style Selector="Button.toggle.openable">
             <Setter Property="Cursor" Value="Hand" />
-        </Style>
-        <Style Selector="Button.toggle:pointerover Border.card">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapFaintBrush}" />
         </Style>
         <!-- A settled task steps back through the class, so a local Foreground must not be set on it. -->
         <Style Selector="TextBlock.planTask">
@@ -185,6 +199,12 @@
         </Style>
         <Style Selector="TextBlock.planTask.settled">
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.markRemove,
+                         :is(TopLevel).modern Button.bookmarkColor,
+                         :is(TopLevel).modern Button.bookmarkSwatch,
+                         :is(TopLevel).modern Button.iconButton">
+            <Setter Property="CornerRadius" Value="8" />
         </Style>
     </UserControl.Styles>
     <UserControl.Resources>
@@ -297,7 +317,7 @@
         <DataTemplate x:Key="RunItem" x:DataType="vm:RunRow">
             <!-- Only a subagent whose id is known opens. Any other row is disabled, so it is neither a tab stop nor
                  announced as actionable, but it reads the same; a subagent row says why it does not open. -->
-            <Button x:Name="RunRowButton" Classes="toggle" Classes.openable="{Binding CanOpen}" IsEnabled="{Binding CanOpen}"
+            <Button x:Name="RunRowButton" Classes="toggle runRow" Classes.openable="{Binding CanOpen}" IsEnabled="{Binding CanOpen}"
                     ToolTip.Tip="{Binding UnopenableReason}" ToolTip.ShowOnDisabled="True"
                     AutomationProperties.HelpText="{Binding UnopenableReason}"
                     Command="{Binding $parent[views:WorkContextView].((vm:WorkContextViewModel)DataContext).OpenRunCommand}"
@@ -397,11 +417,10 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <ScrollViewer x:Name="PaneScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="16,16,16,16" Spacing="0">
-
+    <Border x:Name="WorkContextChrome" Classes="workContextChrome" ClipToBounds="True">
+        <DockPanel>
             <!-- Header: full-width drag chrome; refresh stays a button (handler skips Buttons). -->
-            <Grid ColumnDefinitions="*,Auto" MinHeight="30" Background="Transparent"
+            <Grid DockPanel.Dock="Top" ColumnDefinitions="*,Auto" MinHeight="30" Margin="16,16,16,8" Background="Transparent"
                   PointerPressed="OnHeaderPointerPressed">
                 <TextBlock Grid.Column="0" Text="ABOUT THIS WORK" Classes="eyebrow"
                            VerticalAlignment="Center" />
@@ -440,8 +459,11 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Work item card. -->
-            <Border Classes="card" Margin="0,16,0,0" Background="Transparent" BorderThickness="0" Padding="0">
+            <ScrollViewer x:Name="PaneScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="16,8,16,16" Spacing="0">
+
+            <!-- Work item summary. -->
+            <Border Margin="0">
                 <StackPanel Spacing="0">
                     <!-- Ready body. -->
                     <StackPanel IsVisible="{Binding IsReady}" Spacing="22">
@@ -1160,6 +1182,8 @@
                     </Border>
                 </StackPanel>
             </StackPanel>
-        </StackPanel>
-    </ScrollViewer>
+                </StackPanel>
+            </ScrollViewer>
+        </DockPanel>
+    </Border>
 </UserControl>
