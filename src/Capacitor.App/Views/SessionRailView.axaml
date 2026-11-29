@@ -432,7 +432,6 @@
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="FocusAdorner" Value="{x:Null}" />
-            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="Template">
                 <ControlTemplate TargetType="RadioButton">
