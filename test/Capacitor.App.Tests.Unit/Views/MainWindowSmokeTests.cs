@@ -2538,6 +2538,28 @@ public class MainWindowSmokeTests {
         await Assert.That(host.Vm.History.CanGoBack).IsFalse();
     });
 
+    /// The switch still is taken with the islands' shadows held back, and they come straight back on the live islands.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Modern_session_switch_keeps_the_island_shadows() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var appearance = new AppearanceScope();
+        FakeDaemonClientService? service = null;
+        using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
+        service = host.Service;
+        appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern);
+        AppearanceScope.Pump(host.Window);
+        var launcher = host.Window.FindControl<Border>("LauncherIslandShadow")!;
+        var shadow = launcher.BoxShadow;
+        await Assert.That(shadow.Count).IsGreaterThan(0);
+
+        const string id = "0123456789abcdef0123456789abcdef";
+        service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id));
+        host.Vm.OpenSession(id);
+
+        await Assert.That(host.Window.FindControl<Border>("SwitchCover")!.IsVisible).IsTrue();
+        await Assert.That(launcher.BoxShadow).IsEqualTo(shadow);
+    });
+
     /// Modern's whole gap above the islands drags the window, while the window controls in it stay clickable.
     [Test]
     [NotInParallel("AvaloniaSession")]

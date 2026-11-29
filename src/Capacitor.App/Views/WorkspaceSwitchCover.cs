@@ -3,8 +3,10 @@ using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using Avalonia;
 using Avalonia.Controls;
+using Avalonia.Data;
 using Avalonia.Media.Imaging;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Capacitor.App.ViewModels;
 
 namespace Capacitor.App.Views;
@@ -48,6 +50,7 @@ public sealed class WorkspaceSwitchCover {
         // 96 DPI + synchronous root ScaleTransform avoids Avalonia ImmediateRenderer's double-DPI
         // magnification on offscreen layers (rounded ClipToBounds islands and scroll OpacityMasks).
         var still = new RenderTargetBitmap(PixelSize.FromSize(size, scale));
+        using (SuppressIslandShadows())
         using (var context = still.CreateDrawingContext()) {
             using var scaled = context.PushTransform(Matrix.CreateScale(scale, scale));
             var bounds = new RelativeRect(size, RelativeUnit.Absolute);
@@ -60,6 +63,20 @@ public sealed class WorkspaceSwitchCover {
         }
         _still.Source = still;
         _cover.IsVisible = true;
+    }
+
+    // A still is drawn on the CPU, where Modern's wide island shadows cost several times the rest of the pane.
+    // The islands stand where they were for every session, so the cover lets the live shadows show around them.
+    IDisposable SuppressIslandShadows() {
+        if (TopLevel.GetTopLevel(_pane) is not { } top || !top.Classes.Contains(DesktopModernChrome.ModernClass))
+            return Disposable.Empty;
+        var restore = new CompositeDisposable();
+        foreach (var island in _pane.GetVisualDescendants().OfType<Border>()) {
+            if (island.Classes.Contains("workspaceIslandShadow") || island.Classes.Contains("launcherIslandShadow")
+                || island.Classes.Contains("workContextChrome"))
+                restore.Add(island.SetValue(Border.BoxShadowProperty, default, BindingPriority.Animation) ?? Disposable.Empty);
+        }
+        return restore;
     }
 
     void Hold(ISessionWorkspace? workspace, TimeProvider time) {

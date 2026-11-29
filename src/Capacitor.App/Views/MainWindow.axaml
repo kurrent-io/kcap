@@ -107,7 +107,7 @@
 
                         <views:SessionSearchView x:Name="SearchCover" IsVisible="{Binding IsSearchOpen}" />
 
-                        <Border x:Name="SwitchCover" Background="{StaticResource KcapCanvasBrush}" IsVisible="False">
+                        <Border x:Name="SwitchCover" Classes="switchCover" IsVisible="False">
                             <views:StillImage x:Name="SwitchCoverStill" />
                         </Border>
                     </Panel>
