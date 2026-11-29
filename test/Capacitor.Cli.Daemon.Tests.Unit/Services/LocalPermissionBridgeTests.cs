@@ -38,6 +38,8 @@ public class LocalPermissionBridgeTests {
     // anything past 5s indicates a regression worth surfacing fast.
     static HttpClient CreateClient() => new() { Timeout = TimeSpan.FromSeconds(5) };
 
+    static AttributedAgent AutoReviewer() => new("reviewer-1", ApprovalsReviewer: "auto_review", Unattended: true);
+
     // ---------------------------------------------------------------------------------
     // Shutdown must be idempotent AND non-throwing.
     //
@@ -1021,6 +1023,24 @@ public class LocalPermissionBridgeTests {
         } finally { await bridge.DisposeAsync(); }
     }
 
+    /// <summary>A bound server's name is not enough: a tool this daemon has not classified as
+    /// unattended-safe, as an MCP binary of another version could expose, is denied.</summary>
+    [Test, NotInParallel(nameof(LocalPermissionBridgeTests))]
+    public async Task Reviewer_token_denies_an_unclassified_tool_on_a_bound_server() {
+        var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
+        try {
+            await bridge.StartAsync(CancellationToken.None);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"]);
+
+            using var client = CreateClient();
+            var payload = new { session_id = "abc", tool_name = "mcp__kcap_review__post_review_comment" };
+            using var r = await client.PostAsync($"{reviewerUrl}/claude/permission-request", JsonContent.Create(payload));
+
+            await Assert.That(await Behavior(r)).IsEqualTo("deny");
+            await Assert.That(server.Calls.Count).IsEqualTo(0);
+        } finally { await bridge.DisposeAsync(); }
+    }
+
     /// <summary>A Codex sandbox escalation arrives under a bare name too, so a bare name is a kcap tool
     /// only when it is one of the bound servers' unattended-safe tools.</summary>
     [Test, NotInParallel(nameof(LocalPermissionBridgeTests))]
@@ -1045,7 +1065,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], approvalsReviewer: "auto_review");
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
 
             using var client = CreateClient();
             var payload = new { session_id = "abc", tool_name = "Bash" };
@@ -1062,7 +1082,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], approvalsReviewer: "auto_review");
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
 
             using var client = CreateClient();
             using var bound = await client.PostAsync($"{reviewerUrl}/codex/permission-request",
@@ -1085,7 +1105,7 @@ public class LocalPermissionBridgeTests {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], approvalsReviewer: "auto_review");
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
 
             using var client = CreateClient();
             using var r = await client.PostAsync($"{reviewerUrl}/claude/permission-request",

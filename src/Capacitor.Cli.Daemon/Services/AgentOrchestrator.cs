@@ -1232,7 +1232,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// one, such as an older session resumed inside the agent, may carry refusals this daemon never saw.</summary>
     AttributedAgent Attributed(AgentInstance agent, string canonicalSession) =>
         new(agent.Id, agent.PolicySnapshot, agent.ApprovalsReviewer, PersonDeadlineOf(agent),
-            PolicyUnavailable: agent.PolicyUnavailable, BridgedSinceStart: FreshIn(agent, canonicalSession));
+            PolicyUnavailable: agent.PolicyUnavailable, BridgedSinceStart: FreshIn(agent, canonicalSession),
+            Unattended: agent.Kind == LaunchKind.ReviewFlow);
 
     /// <summary>An app-server Codex on auto-review raises its person-lane prompts through the bridge rather
     /// than its own approval bridge, so they keep that bridge's fail-closed deadline.</summary>
@@ -2884,6 +2885,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
+        // A PR review's posture assumes its own worktree; in the user's checkout it could approve writes there.
+        if (isReview && cmd.Borrowed) {
+            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
+                "Borrowed PR reviews are not supported; retry with an owned review worktree.");
+
+            return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
+        }
+
         if (ScratchLaunchRejection(cmd) is { } scratchRejection) {
             await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, scratchRejection);
 
@@ -3264,7 +3273,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                     : null;
                 var reviewerUrl = _permissionBridge.RegisterReviewerToken(
                     reviewerServers, reviewGeneration, activityClock,
-                    codexReviewer ? CodexPosturePolicy.Reviewer(work, isReview, isReviewFlow, null) : null,
+                    new AttributedAgent(agentId, policySnapshot,
+                        codexReviewer ? CodexPosturePolicy.Reviewer(work, isReview, isReviewFlow, null) : null,
+                        PolicyUnavailable: policyUnavailable, Unattended: true),
                     // Only a reviewer that cannot reach its own token store gets a submit forwarder.
                     // Every other reviewer authenticates for itself and must NOT be handed a
                     // daemon-credentialed relay it has no need for. Withholding it also keeps the
@@ -4005,7 +4016,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         var outputActivity = new TerminalOutputActivity();
 
         // An UNATTENDED reviewer (no human present) can wedge forever on a
-        // one-time consent/trust dialog — the original silent failure. Watch its PTY stream for the
+        // one-time consent/trust dialog. Watch its PTY stream for the
         // known banners and fail the launch fast with an actionable reason instead of dying at the
         // server's session-id timeout. Only for unattended review-flow agents: an interactive agent's
         // human viewer can dismiss the prompt themselves, so we must not fail-fast for them.

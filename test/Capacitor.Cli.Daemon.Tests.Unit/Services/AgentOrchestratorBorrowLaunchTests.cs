@@ -61,6 +61,28 @@ public class AgentOrchestratorBorrowLaunchTests {
 
     }
 
+    /// A PR review's auto posture assumes its own worktree, so a borrowed one is refused whatever the vendor
+    /// supports for review flows.
+    [Test]
+    public async Task Borrowed_PR_review_is_refused_without_spawning() {
+        using var cwd = GitRepo.CreateWithCommit();
+        var server = new CaptureServerConnection();
+        var factory = new SpyHostedAgentRuntimeFactory("codex") { SupportsUnattended = true, SupportsBorrowedReviewFlow = true };
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(),
+            new Dictionary<string, IHostedAgentLauncher>(), extraRuntimeFactories: [factory]);
+        var cmd = new LaunchAgentCommand(
+            "agent-borrowed-pr-review", null, "default", null, cwd, null, null,
+            Vendor: "codex", Kind: LaunchKind.Review, Review: new ReviewLaunchInfo("acme", "widgets", 42),
+            Borrowed: true, BorrowCwd: cwd);
+
+        await orch.HandleLaunchAgentForTest(cmd);
+
+        await Assert.That(server.LaunchFailedCalls).Count().IsEqualTo(1);
+        await Assert.That(server.LaunchFailedCalls[0].Reason).Contains("Borrowed PR reviews are not supported");
+        await Assert.That(factory.StartCalls).IsEqualTo(0);
+        await Assert.That(Directory.Exists(cwd)).IsTrue();
+    }
+
     [Test]
     public async Task Borrowed_Cursor_review_flow_runs_in_owned_dirty_snapshot_and_refreshes_between_rounds() {
         using var cwd = GitRepo.CreateWithCommit();

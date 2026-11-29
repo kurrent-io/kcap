@@ -24,7 +24,9 @@ internal readonly record struct AttributedAgent(
     TimeSpan? PersonDeadline = null,
     // The launch could not build its policy, so a missing snapshot is not a missing policy.
     bool PolicyUnavailable = false,
-    bool BridgedSinceStart = false
+    bool BridgedSinceStart = false,
+    // No person watches the run, so a request the policy leaves for one is denied rather than raised.
+    bool Unattended = false
 );
 
 /// <summary>
@@ -322,12 +324,12 @@ internal sealed partial class LocalPermissionBridge(
     public string RegisterReviewerToken(
             IReadOnlyList<string> allowlistServers,
             BorrowedReviewContextGeneration? reviewContext = null,
-            // The launch's activity clock, so a tool-call hit on this token advances it. Optional and
-            // trailing so pre-existing call sites keep compiling; production always supplies one.
+            // The launch's activity clock, so a tool-call hit on this token advances it. Production
+            // always supplies one.
             AgentActivityClock? activityClock = null,
-            // A Codex reviewer on auto-review: a request that is not one of its kcap tools goes to
-            // Codex's own reviewer instead of being denied.
-            string? approvalsReviewer = null,
+            // The launched reviewer: its policy, and for a Codex reviewer on auto-review the reviewer
+            // that a request its policy leaves open goes to instead of being denied.
+            AttributedAgent? agent = null,
             // Relays a borrowed reviewer's submission under the DAEMON's credential; null for every
             // other reviewer, which authenticates for itself. On the GRANT so it is revoked with the
             // token — a submit path outliving its reviewer could report into an already-reaped flow.
@@ -342,7 +344,7 @@ internal sealed partial class LocalPermissionBridge(
 
             _listener.Prefixes.Add($"http://127.0.0.1:{_port}/{token}/");
             _reviewerTokens[token] = new ReviewerGrant(
-                [.. allowlistServers], reviewContext, activityClock, approvalsReviewer, submitForwarder);
+                [.. allowlistServers], reviewContext, activityClock, agent, submitForwarder);
 
             // Prefixes are never removed on revoke, so this count only rises — surface a warning at
             // each high-water step so a leak is diagnosable (the count grows by one per launch).
@@ -686,12 +688,19 @@ internal sealed partial class LocalPermissionBridge(
                     // no human can answer.
                     decision = new PermissionDecision("allow", null, null);
                 } else if (vendor == "codex" && !toolName.StartsWith("mcp__", StringComparison.Ordinal)
-                        && reviewerGrant.ApprovalsReviewer == CodexApprovalsReviewers.AutoReview) {
-                    // A sandbox escalation: Codex's own reviewer decides it, as it would for an
-                    // attended launch on auto-review. An empty answer is "no decision" to the hook.
-                    LogReviewerYieldedToCodexAutoReview(logger, sessionId, toolName);
-                    await WriteResponseAsync(context, "{}", time);
-                    return;
+                        && reviewerGrant.Agent is { ApprovalsReviewer: CodexApprovalsReviewers.AutoReview } reviewer) {
+                    // A sandbox escalation: the launch's policy answers first, and Codex's own reviewer
+                    // decides what it leaves open, as for an attended launch on auto-review.
+                    if (await UnattendedPolicyBehaviorAsync(reviewer, sessionId, node, toolName, toolInput, ct) is { } behavior) {
+                        RecordRefusal(vendor, reviewer, PermissionWire.Canonical(sessionId), node, toolName, toolInput, behavior);
+                        decision = new PermissionDecision(behavior, null, null);
+                    } else {
+                        // An empty answer is "no decision" to the hook. Codex's refusals never pass through here.
+                        if (PermissionWire.Canonical(sessionId) is { } refused) _refusals.MarkIncomplete(refused);
+                        LogReviewerYieldedToCodexAutoReview(logger, sessionId, toolName);
+                        await WriteResponseAsync(context, "{}", time);
+                        return;
+                    }
                 } else {
                     LogReviewerToolDenied(logger, sessionId, toolName);
                     decision = new PermissionDecision("deny", null, null);
@@ -762,6 +771,13 @@ internal sealed partial class LocalPermissionBridge(
                     _refusals.MarkIncomplete(canonicalSessionId!);
                     LogYieldedToCodexAutoReview(logger, autoReviewed.AgentId, toolName);
                     await WriteResponseAsync(context, "{}", time);
+                    return;
+                }
+
+                if (attributed is { Unattended: true } unattended) {
+                    LogUnattendedRequestDenied(logger, toolName, unattended.AgentId);
+                    RecordRefusal(vendor, attributed, canonicalSessionId, node, toolName, toolInput, PermissionSettlements.Deny);
+                    await WriteResponseAsync(context, BuildHookResponseJson(PermissionSettlements.DenyDecision, vendor, suggestions, toolName), time);
                     return;
                 }
 
@@ -1026,15 +1042,16 @@ internal sealed partial class LocalPermissionBridge(
     /// under a bare name. Any other vendor's bare name (e.g. Claude's built-in <c>Bash</c>) is NOT
     /// proven to be a kcap tool → denied. A SERVER-QUALIFIED name
     /// (Claude's <c>mcp__&lt;server&gt;__&lt;tool&gt;</c>) is allowed only when <c>&lt;server&gt;</c>
-    /// is in the bound allowlist. Server matching is hyphen/underscore- and case-insensitive.
+    /// is in the bound allowlist and <c>&lt;tool&gt;</c> is one of its unattended-safe tools, so an
+    /// MCP binary exposing a tool this daemon has not classified gets no approval. Server matching is
+    /// hyphen/underscore- and case-insensitive.
     /// </summary>
     static bool IsReviewerToolAllowed(string vendor, string toolName, string[] boundAllowlist) {
         const string prefix = "mcp__";
 
         if (!toolName.StartsWith(prefix, StringComparison.Ordinal))
             return string.Equals(vendor, "codex", StringComparison.Ordinal)
-                && boundAllowlist.Any(server => KcapMcpRegistry.ReviewFlowUnattendedSafeTools.TryGetValue(server, out var tools)
-                                             && tools.Contains(toolName));
+                && boundAllowlist.Any(server => IsUnattendedSafeTool(server, toolName));
 
         var afterPrefix = toolName[prefix.Length..];
         var sep         = afterPrefix.IndexOf("__", StringComparison.Ordinal);
@@ -1042,13 +1059,49 @@ internal sealed partial class LocalPermissionBridge(
         if (sep <= 0) return false;   // malformed qualified name → deny (fail-safe)
 
         var server = afterPrefix[..sep].Replace('-', '_');
+        var tool   = afterPrefix[(sep + 2)..];
 
-        foreach (var allowed in boundAllowlist) {
-            if (string.Equals(server, allowed.Replace('-', '_'), StringComparison.OrdinalIgnoreCase))
-                return true;
+        return boundAllowlist.Any(allowed =>
+            string.Equals(server, allowed.Replace('-', '_'), StringComparison.OrdinalIgnoreCase)
+         && IsUnattendedSafeTool(allowed, tool));
+
+        static bool IsUnattendedSafeTool(string server, string tool) =>
+            KcapMcpRegistry.ReviewFlowUnattendedSafeTools.TryGetValue(server, out var tools) && tools.Contains(tool);
+    }
+
+    /// <summary>
+    /// The launch's policy at an unattended Codex reviewer's sandbox escalation: the behavior to answer with, or null
+    /// for a call it leaves to Codex's own reviewer. A call the policy would keep for a person is denied, since no
+    /// person is there to answer it.
+    /// </summary>
+    async Task<string?> UnattendedPolicyBehaviorAsync(AttributedAgent reviewer, string sessionId, JsonNode node,
+            string toolName, JsonElement? toolInput, CancellationToken ct) {
+        var keepForPerson = reviewer.PolicyUnavailable;
+
+        if (reviewer.PolicySnapshot is { IsEmpty: false } snapshot) {
+            keepForPerson |= snapshot.Degraded;
+            try {
+                var call = new ClaudeHostedPermissionCall(PermissionWire.Canonical(sessionId) ?? sessionId, reviewer.AgentId,
+                    toolName, toolInput, node["cwd"]?.GetValue<string>(), ToolUseIdOf(node), TranscriptPathOf(node));
+
+                if (await CodexPtyPolicySeam.EvaluateAsync(call, snapshot, time, policyJudge, JudgeBudget, logger, _refusals, ct) is { } decided) {
+                    _ = server.AppendAgentRunEventAsync(reviewer.AgentId, decided.Event);
+                    if (decided.Outcome == PolicyOutcome.Allow) return PermissionSettlements.Allow;
+                    if (decided.Outcome == PolicyOutcome.Deny) return PermissionSettlements.Deny;
+
+                    keepForPerson |= decided.Outcome == PolicyOutcome.Ask
+                                  || decided.Event.FailureClass is { } failure && failure != PolicyJudgeResult.Uncertain;
+                }
+            } catch (Exception ex) {
+                LogUnattendedPolicyEvaluationFailed(logger, ex, reviewer.AgentId);
+                keepForPerson = true;
+            }
         }
 
-        return false;
+        if (!keepForPerson) return null;
+
+        LogUnattendedRequestDenied(logger, toolName, reviewer.AgentId);
+        return PermissionSettlements.Deny;
     }
 
     /// <summary>
@@ -1267,7 +1320,7 @@ internal sealed partial class LocalPermissionBridge(
         string[] AllowlistServers,
         BorrowedReviewContextGeneration? ReviewContext,
         AgentActivityClock? ActivityClock = null,
-        string? ApprovalsReviewer = null,
+        AttributedAgent? Agent = null,
         Func<string, string, CancellationToken, Task<(int Status, string Body)>>? SubmitForwarder = null);
 
     static string BuildHookResponseJson(PermissionDecision decision, string vendor, JsonElement? suggestions, string? toolName) =>
@@ -1337,6 +1390,12 @@ internal sealed partial class LocalPermissionBridge(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Left {ToolName} to Codex auto-review for unattended participant session {SessionId}")]
     static partial void LogReviewerYieldedToCodexAutoReview(ILogger logger, string sessionId, string toolName);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Denied {ToolName} for unattended agent {AgentId}: its policy leaves it for a person")]
+    static partial void LogUnattendedRequestDenied(ILogger logger, string? toolName, string agentId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Policy evaluation failed for unattended agent {AgentId}; the permission request is denied")]
+    static partial void LogUnattendedPolicyEvaluationFailed(ILogger logger, Exception exception, string agentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Policy evaluation failed for agent {AgentId}; the permission request takes the human lane")]
     static partial void LogPolicyEvaluationFailed(ILogger logger, Exception exception, string agentId);
