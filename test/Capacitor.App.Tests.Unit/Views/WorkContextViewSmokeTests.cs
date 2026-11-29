@@ -835,8 +835,8 @@ public class WorkContextViewSmokeTests {
         });
     }
 
-    /// "Copied" is set as a local tip; leaving the button has to put the full id back, or the
-    /// flash sticks as the tip.
+    /// "Copied" is set as a local tip; leaving the button has to close it and put the full id back,
+    /// or the flash sticks as the tip.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Copying_the_session_id_keeps_the_full_id_on_the_next_hover() {
@@ -862,6 +862,7 @@ public class WorkContextViewSmokeTests {
 
             host.Window.MouseMove(new Point(1, 1));
             Dispatcher.UIThread.RunJobs();
+            await Assert.That(ToolTip.GetIsOpen(button)).IsFalse();
             await Assert.That(ToolTip.GetTip(button) as string).IsEqualTo(SessionA);
         });
     }
