@@ -49,10 +49,19 @@ public class ClaudeCreatedPullRequestAdapterTests {
         await Assert.That(ClaudeCreatedPullRequestAdapter.FromLine(line)).IsNull();
     }
 
-    // Claude Code annotates a create whenever the command mentions `gh pr create` and the output holds a PR URL
-    // anywhere, here a test-fixture line printed by grep.
+    // A create piped away and followed by `gh pr list --json number,url` prints its URL only inside JSON.
     [Test]
-    public async Task An_annotated_url_the_output_does_not_print_on_its_own_line_links_nothing() {
+    public async Task An_annotated_url_the_output_does_not_print_on_its_own_line_is_unconfirmed_as_of_the_line() {
+        const string line = """{"type":"user","timestamp":"2026-11-26T12:53:04.303Z","toolUseResult":{"stdout":"[{\"number\":3105,\"url\":\"https://github.com/kurrent-io/kcap/pull/3105\"}]","stderr":"","gitOperation":{"pr":{"number":3105,"url":"https://github.com/kurrent-io/kcap/pull/3105","action":"created"}}}}""";
+
+        await Assert.That(ClaudeCreatedPullRequestAdapter.FromLine(line)).IsEqualTo(new CreatedPullRequest(
+            "kurrent-io", "kcap", 3105, "https://github.com/kurrent-io/kcap/pull/3105", new DateTimeOffset(2026, 11, 26, 12, 53, 4, 303, TimeSpan.Zero)));
+    }
+
+    // Claude Code annotates a create whenever the command mentions `gh pr create` and the output holds a PR URL
+    // anywhere, here a test-fixture line printed by grep. Without the line's time nothing can confirm it.
+    [Test]
+    public async Task An_unconfirmed_url_on_a_line_without_a_time_links_nothing() {
         const string line = """{"type":"user","toolUseResult":{"stdout":"36:    [Arguments(\"printf '%s\\\\n' https://github.com/o/r/pull/1; bash -c 'gh pr create --repo o/r --fill' >/dev/null\")]\nBuild succeeded.","stderr":"","gitOperation":{"pr":{"number":1,"url":"https://github.com/o/r/pull/1","action":"created"}}}}""";
 
         await Assert.That(ClaudeCreatedPullRequestAdapter.FromLine(line)).IsNull();
