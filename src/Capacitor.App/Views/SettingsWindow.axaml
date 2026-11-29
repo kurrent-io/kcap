@@ -24,21 +24,22 @@
                             IsEnabled="{Binding Profiles, Converter={x:Static ObjectConverters.IsNotNull}}"
                             AutomationProperties.Name="{Binding ProfileCardHint}"
                             ToolTip.Tip="{Binding ProfileCardHint}" ToolTip.ShowOnDisabled="True">
-                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
-                            <Border Classes="settingsGlyphTile" Width="30" Height="30">
-                                <views:AppIcon Kind="UserRound" Size="16" HorizontalAlignment="Center" VerticalAlignment="Center" />
+                        <!-- The avatar heads the card beside the manage action, so the name and server below
+                             get the card's full width. -->
+                        <Grid ColumnDefinitions="Auto,*,Auto" RowDefinitions="Auto,Auto,Auto" ColumnSpacing="8">
+                            <Border Classes="settingsGlyphTile" Width="22" Height="22" CornerRadius="5">
+                                <views:AppIcon Kind="UserRound" Size="13" HorizontalAlignment="Center" VerticalAlignment="Center" />
                             </Border>
-                            <StackPanel Grid.Column="1" Spacing="1" VerticalAlignment="Center">
-                                <TextBlock Text="{Binding ProfileName}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
-                                           Foreground="{StaticResource KcapTextBrush}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Text="{Binding ServerLabel}" FontSize="{StaticResource KcapFontSizeSmall}"
-                                           Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" />
-                                <TextBlock Classes="profileManageLabel" Text="{Binding ProfileCardLabel}" FontSize="{StaticResource KcapFontSizeSmall}" Margin="0,5,0,0"
-                                           TextWrapping="Wrap" />
-                            </StackPanel>
+                            <TextBlock Grid.Column="1" Classes="profileManageLabel" Text="{Binding ProfileCardLabel}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                       VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             <views:AppIcon Grid.Column="2" Kind="ChevronRight" Size="14" VerticalAlignment="Center"
                                            Foreground="{StaticResource KcapFaintBrush}"
                                            IsVisible="{Binding Profiles, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            <TextBlock Grid.Row="1" Grid.ColumnSpan="3" Margin="0,7,0,0" Text="{Binding ProfileName}"
+                                       FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                                       Foreground="{StaticResource KcapTextBrush}" TextTrimming="CharacterEllipsis" />
+                            <TextBlock Grid.Row="2" Grid.ColumnSpan="3" Margin="0,1,0,0" Text="{Binding ServerLabel}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                       Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" />
                         </Grid>
                     </Button>
                 </StackPanel>
