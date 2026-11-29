@@ -217,22 +217,36 @@
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
+        <Style Selector=":is(TopLevel).modernGlass Button.railRow:not(.selected):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass Button.railRow:not(.selected):pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernGhostPressedBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Border.railSession">
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.railRow">
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
     </UserControl.Styles>
 
-    <Border Background="{StaticResource KcapSurfaceBrush}"
-            BorderThickness="0,0,1,0" BorderBrush="{StaticResource KcapBorderBrush}">
-        <DockPanel Margin="0">
+    <Border Classes="railChrome">
+        <Panel>
+            <views:BackdropBlur Kind="Card" CornerRadius="16" TintOpacity="0.68" UseCanvasInDark="True" />
+            <DockPanel Margin="0">
             <StackPanel DockPanel.Dock="Top">
                 <!-- 44px chrome row, under the macOS traffic lights and the window's own controls
                      (the window extends the client area into the title bar). It drags the window —
                      wired in code-behind. -->
-                <Grid Height="44" Background="Transparent" PointerPressed="OnChromePointerPressed" />
+                <Grid Classes="railTopChrome" Background="Transparent" PointerPressed="OnChromePointerPressed" />
 
                 <!-- Deselects the workspace (the pane's empty state IS the launcher), or nudges the launcher already showing. -->
                 <Button x:Name="RailNewSessionButton" Classes="kcapChip" HorizontalAlignment="Stretch" Margin="10,0,10,10"
                         Command="{Binding NewSessionCommand}"
-                        Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
-                        BorderThickness="1" CornerRadius="7" Padding="11,7" AutomationProperties.Name="New session">
+                        AutomationProperties.Name="New session">
                     <DockPanel>
                         <TextBlock x:Name="RailNewSessionShortcut" DockPanel.Dock="Right" Text="{x:Static views:ShortcutLabels.NewSession}" FontSize="{StaticResource KcapFontSizeCaption}"
                                    Foreground="{StaticResource KcapFaintBrush}" VerticalAlignment="Center" />
@@ -406,7 +420,7 @@
 
             <!-- The footer always states the connection: Connected while healthy, the alert otherwise.
                  Settings › About holds each component's status and version. -->
-            <Border DockPanel.Dock="Bottom" BorderThickness="0,1,0,0" BorderBrush="{StaticResource KcapBorderBrush}">
+            <Border DockPanel.Dock="Bottom" Classes="railFooter">
                 <StackPanel x:Name="RailFooterPanel" Margin="16,10,16,10" Spacing="2">
                     <!-- A daemon launchd holds in the background band throttles every hosted agent; the
                          block offers the reload and keeps its last outcome readable until a success clears it. -->
@@ -748,6 +762,7 @@
                     </Panel>
                 </StackPanel>
             </ScrollViewer>
-        </DockPanel>
+            </DockPanel>
+        </Panel>
     </Border>
 </UserControl>

@@ -92,7 +92,9 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     /// How far down from the content pane's top a header pads to clear the window controls; zero while
     /// the rail shows.
-    public double RailClearanceTop => Panes.RailCollapsed ? RailClearance.Top(_scale, _captionTop / _scale) : 0;
+    public double RailClearanceTop => Panes.RailCollapsed
+        ? RailClearance.Top(_scale, Math.Max(_captionTop / _scale, Classes.Contains(DesktopModernChrome.ModernClass) ? 34 : 0))
+        : 0;
 
     public event EventHandler? RailClearanceChanged;
 
@@ -245,6 +247,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
         ShowInstanceTitle();
         BindFullScreenShortcut();
         BindAppMenu();
+        Classes.CollectionChanged += (_, _) => ApplyRailClearance();
         Closing += (_, e) => {
             if (CloseInterceptor?.Invoke() == true) e.Cancel = true;
         };

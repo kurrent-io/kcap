@@ -16,39 +16,49 @@
                 <Grid ColumnDefinitions="208,*">
                     <!-- The window's buttons sit over the top of the sidebar, so it starts below them. The
                          TabControl's Tag is the sidebar header: the profile the grouped pages edit. -->
-                    <Border Background="{StaticResource KcapSurfaceBrush}"
+                    <Border Name="PART_SidebarBorder" Background="{StaticResource KcapSurfaceBrush}"
                             BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,1,0">
-                        <Grid RowDefinitions="Auto,*" Margin="0,44,0,0">
-                            <ContentPresenter Content="{TemplateBinding Tag}" Margin="10,0,10,6" />
-                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
-                                          HorizontalScrollBarVisibility="Disabled">
-                                <ItemsPresenter Name="PART_ItemsPresenter" Margin="10,0,10,16"
-                                                ItemsPanel="{TemplateBinding ItemsPanel}" />
-                            </ScrollViewer>
-                        </Grid>
+                        <Panel>
+                            <views:BackdropBlur Kind="Card" CornerRadius="16" TintOpacity="0.68" UseCanvasInDark="True" />
+                            <Grid Name="PART_SidebarInner" RowDefinitions="Auto,*" Margin="0,44,0,0">
+                                <ContentPresenter Content="{TemplateBinding Tag}" Margin="10,0,10,6" />
+                                <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                                              HorizontalScrollBarVisibility="Disabled">
+                                    <ItemsPresenter Name="PART_ItemsPresenter" Margin="10,0,10,16"
+                                                    ItemsPanel="{TemplateBinding ItemsPanel}" />
+                                </ScrollViewer>
+                            </Grid>
+                        </Panel>
                     </Border>
-                    <Grid Grid.Column="1" RowDefinitions="40,*">
-                        <!-- The page title shrinks into this strip once its large title scrolls away. -->
-                        <Border Name="PART_CompactHeader" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1"
-                                IsHitTestVisible="False">
-                            <TextBlock Name="PART_CompactTitle" Margin="32,0" VerticalAlignment="Center"
-                                       FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}"
-                                       TextTrimming="CharacterEllipsis" Opacity="0">
-                                <TextBlock.Transitions>
-                                    <Transitions>
-                                        <DoubleTransition Property="Opacity" Duration="0:0:0.18" Easing="CubicEaseOut" />
-                                        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
-                                    </Transitions>
-                                </TextBlock.Transitions>
-                            </TextBlock>
+                    <Border Name="PART_ContentIslandShadow" Grid.Column="1">
+                        <Border Name="PART_ContentIsland">
+                            <Grid RowDefinitions="40,*">
+                                <!-- The page title shrinks into this strip once its large title scrolls away. -->
+                                <Panel Grid.Row="0" ZIndex="4" IsHitTestVisible="False">
+                                    <views:BackdropBlur Name="PART_CompactHeaderBlur" Kind="TopEdge" Margin="0,0,0,-24" TintOpacity="0.64" Opacity="0" />
+                                    <Border Name="PART_CompactHeader" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1"
+                                            IsHitTestVisible="False">
+                                        <TextBlock Name="PART_CompactTitle" Margin="32,0" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}"
+                                                   TextTrimming="CharacterEllipsis" Opacity="0">
+                                            <TextBlock.Transitions>
+                                                <Transitions>
+                                                    <DoubleTransition Property="Opacity" Duration="0:0:0.18" Easing="CubicEaseOut" />
+                                                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
+                                                </Transitions>
+                                            </TextBlock.Transitions>
+                                        </TextBlock>
+                                    </Border>
+                                </Panel>
+                                <!-- Each page pads inside its own ScrollViewer, so the scrollbar sits at the window edge. -->
+                                <ContentPresenter Grid.Row="1" Name="PART_SelectedContentHost"
+                                                  HorizontalContentAlignment="Stretch"
+                                                  VerticalContentAlignment="Stretch"
+                                                  Content="{TemplateBinding SelectedContent}"
+                                                  ContentTemplate="{TemplateBinding SelectedContentTemplate}" />
+                            </Grid>
                         </Border>
-                        <!-- Each page pads inside its own ScrollViewer, so the scrollbar sits at the window edge. -->
-                        <ContentPresenter Grid.Row="1" Name="PART_SelectedContentHost"
-                                          HorizontalContentAlignment="Stretch"
-                                          VerticalContentAlignment="Stretch"
-                                          Content="{TemplateBinding SelectedContent}"
-                                          ContentTemplate="{TemplateBinding SelectedContentTemplate}" />
-                    </Grid>
+                    </Border>
                 </Grid>
             </ControlTemplate>
         </Setter>
@@ -465,6 +475,22 @@
     <Style Selector="ListBox.appearancePicker TextBlock.appearanceCaption">
         <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+    </Style>
+    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge">
+        <Setter Property="Padding" Value="6,1" />
+        <Setter Property="CornerRadius" Value="999" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
+    </Style>
+    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge TextBlock">
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="LineHeight" Value="14" />
+        <Setter Property="Foreground" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ListBox#LookAndFeelPicker ListBoxItem:nth-child(2)">
+        <Setter Property="AutomationProperties.Name" Value="Modern (Beta)" />
     </Style>
     <Style Selector="ListBox.appearancePicker ListBoxItem:pointerover Border.appearanceFrame">
         <Setter Property="BorderBrush" Value="{StaticResource KcapChoiceBorderBrush}" />

@@ -295,8 +295,8 @@
                 <!-- The nudge ring overlays the card rather than recolouring it, so its fade never
                      delays the drop ring on GoalCard itself. -->
                 <Panel>
-                    <Border x:Name="GoalCard" Classes="attachTarget" Background="{StaticResource KcapSurfaceBrush}"
-                            BorderThickness="1" CornerRadius="12" Padding="14">
+                    <views:BackdropBlur Kind="Card" CornerRadius="20" TintOpacity="0.72" />
+                    <Border x:Name="GoalCard" Classes="launcherGoalCard attachTarget" Padding="14">
                         <StackPanel Spacing="12">
                             <!-- The picked next-work task: the launch sends its line, then the goal as context, then the prompt the server
                                  built for it. -->
@@ -426,8 +426,7 @@
                             </Border>
                         </StackPanel>
                     </Border>
-                    <Border x:Name="GoalNudgeRing" Classes="goalNudgeRing" IsHitTestVisible="False"
-                            BorderThickness="1" CornerRadius="12" />
+                    <Border x:Name="GoalNudgeRing" Classes="goalNudgeRing" IsHitTestVisible="False" />
                 </Panel>
 
                 <!-- Once per device: the usage-data disclosure, until acknowledged here or in the wizard.

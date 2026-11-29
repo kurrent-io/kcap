@@ -20,6 +20,7 @@ public partial class RemoteSessionView : UserControl {
         ContextPaneSizing.Attach(this, SplitGrid.ColumnDefinitions[1], ContextColumn, WorkContextHost, ContextSplitter,
             ContextShowButton);
         RailClearance.Attach(this, SessionHeader);
+        ModernHeaderOverlap.Attach(this, HeaderOverlay, AccessBanner, ChatHost);
         TerminalClipboard.Attach(this, TerminalHost);
         TerminalHost.ViewportChanged += (cols, rows) => {
             if (DataContext is RemoteSessionViewModel model) model.Terminal?.SetViewport(cols, rows);

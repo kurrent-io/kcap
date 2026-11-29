@@ -30,7 +30,16 @@ public class ReducedMotionTests {
             ReducedMotion.OverrideForTesting(false);
             Dispatcher.UIThread.RunJobs();
             await Assert.That(mascot.IsStepping).IsTrue();
+
+            ReducedMotion.OverrideForTesting(null);
+            ReducedMotion.SetUserPreference(true);
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(ReducedMotion.IsOn).IsTrue();
+            await Assert.That(mascot.IsStepping).IsFalse();
+            await Assert.That(PulseClock.IsRunning).IsFalse();
+            await Assert.That(dot.Opacity).IsEqualTo(1);
         } finally {
+            ReducedMotion.SetUserPreference(false);
             ReducedMotion.OverrideForTesting(null);
             window.Close();
         }

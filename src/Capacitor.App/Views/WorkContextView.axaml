@@ -5,7 +5,6 @@
              xmlns:client="clr-namespace:Capacitor.Client;assembly=Capacitor.Client"
              x:Class="Capacitor.App.Views.WorkContextView"
              x:DataType="vm:WorkContextViewModel"
-             Background="{StaticResource KcapSurfaceBrush}"
              AutomationProperties.Name="Work context" AutomationProperties.ControlTypeOverride="Group"
              AutomationProperties.LandmarkType="Complementary">
     <UserControl.Styles>
@@ -160,22 +159,12 @@
         <Style Selector="Button.iconButton.refreshing:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Opacity" Value="1" />
         </Style>
-        <Style Selector="Border.card">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="13" />
-        </Style>
         <Style Selector="Button.toggle:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Opacity" Value="1" />
         </Style>
         <Style Selector="Button.toggle.openable">
             <Setter Property="Cursor" Value="Hand" />
-        </Style>
-        <Style Selector="Button.toggle:pointerover Border.card">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapFaintBrush}" />
         </Style>
         <!-- A settled task steps back through the class, so a local Foreground must not be set on it. -->
         <Style Selector="TextBlock.planTask">
@@ -397,8 +386,11 @@
         </DataTemplate>
     </UserControl.Resources>
 
-    <ScrollViewer x:Name="PaneScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
-        <StackPanel Margin="16,16,16,16" Spacing="0">
+    <Border x:Name="WorkContextChrome" Classes="workContextChrome">
+        <Panel>
+            <views:BackdropBlur Kind="Card" CornerRadius="16" TintOpacity="0.68" UseCanvasInDark="True" />
+            <ScrollViewer x:Name="PaneScroll" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                <StackPanel Margin="16,16,16,16" Spacing="0">
 
             <!-- Header: full-width drag chrome; refresh stays a button (handler skips Buttons). -->
             <Grid ColumnDefinitions="*,Auto" MinHeight="30" Background="Transparent"
@@ -440,8 +432,8 @@
                 </StackPanel>
             </Grid>
 
-            <!-- Work item card. -->
-            <Border Classes="card" Margin="0,16,0,0" Background="Transparent" BorderThickness="0" Padding="0">
+            <!-- Work item summary. -->
+            <Border Margin="0,16,0,0">
                 <StackPanel Spacing="0">
                     <!-- Ready body. -->
                     <StackPanel IsVisible="{Binding IsReady}" Spacing="22">
@@ -1160,6 +1152,8 @@
                     </Border>
                 </StackPanel>
             </StackPanel>
-        </StackPanel>
-    </ScrollViewer>
+                </StackPanel>
+            </ScrollViewer>
+        </Panel>
+    </Border>
 </UserControl>

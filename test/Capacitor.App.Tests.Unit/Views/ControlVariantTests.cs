@@ -149,16 +149,20 @@ public class ControlVariantTests {
     });
 
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public Task Each_theme_keeps_unchecked_choice_controls_distinguishable_from_their_surface(bool light) => AvaloniaSession.RunOnUiAsync(async () => {
+    [Arguments(true, DesktopLookAndFeel.Classic)]
+    [Arguments(false, DesktopLookAndFeel.Classic)]
+    [Arguments(true, DesktopLookAndFeel.Modern)]
+    [Arguments(false, DesktopLookAndFeel.Modern)]
+    public Task Each_theme_keeps_unchecked_choice_controls_distinguishable_from_their_surface(bool light, DesktopLookAndFeel lookAndFeel) => AvaloniaSession.RunOnUiAsync(async () => {
         var app = Application.Current!;
         var palette = new DesktopPalette(app);
+        using var chrome = new DesktopModernChrome(app, () => false);
         var radio = new RadioButton { Content = "Branch" };
         var check = new CheckBox { Content = "Include drafts" };
         var window = new Window { Content = new StackPanel { Children = { radio, check } } };
         try {
             await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            chrome.Apply(lookAndFeel, highContrast: false);
             var surface = (ISolidColorBrush)app.FindResource("KcapSurfaceBrush")!;
             window.Background = surface;
             window.Show();
@@ -174,10 +178,13 @@ public class ControlVariantTests {
     });
 
     [Test]
-    public async Task Higher_contrast_strengthens_faded_code_and_preserves_hover_readability() =>
+    [Arguments(DesktopLookAndFeel.Classic)]
+    [Arguments(DesktopLookAndFeel.Modern)]
+    public async Task Higher_contrast_strengthens_faded_code_and_preserves_hover_readability(DesktopLookAndFeel lookAndFeel) =>
         await AvaloniaSession.RunOnUiAsync(async () => {
             var app = Application.Current!;
             var palette = new DesktopPalette(app);
+            using var chrome = new DesktopModernChrome(app, () => false);
             Color Ink(string key) => ((ISolidColorBrush)app.FindResource(key)!).Color;
             double FadedCodeContrast(string grade) {
                 var fill = Over(Ink($"ProgressiveDisclosure{grade}CodeFadeBrush"), Ink("KcapCanvasBrush"));
@@ -187,10 +194,12 @@ public class ControlVariantTests {
             try {
                 foreach (var theme in new[] { DesktopTheme.Light, DesktopTheme.Dark }) {
                     palette.SetHigherContrast(false);
+                    chrome.Apply(lookAndFeel, highContrast: false);
                     await Assert.That(palette.TryApply(theme)).IsTrue();
                     var detail = FadedCodeContrast("Detail");
                     var footnote = FadedCodeContrast("Footnote");
                     palette.SetHigherContrast(true);
+                    chrome.Apply(lookAndFeel, highContrast: true);
 
                     var higherDetail = FadedCodeContrast("Detail");
                     var higherFootnote = FadedCodeContrast("Footnote");
@@ -212,6 +221,78 @@ public class ControlVariantTests {
                 }
             } finally {
                 palette.SetHigherContrast(false);
+                palette.TryApply(DesktopTheme.Light);
+            }
+        });
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task Modern_variants_keep_label_readability_focus_and_degrade_under_reduced_motion_and_transparency(bool light) =>
+        AvaloniaSession.RunOnUiAsync(async () => {
+            var theme = light ? DesktopTheme.Light : DesktopTheme.Dark;
+            var reducesTransparency = false;
+            var app = Application.Current!;
+            var palette = new DesktopPalette(app);
+            using var chrome = new DesktopModernChrome(app, () => reducesTransparency);
+            try {
+                Capacitor.App.Services.ReducedMotion.OverrideForTesting(false);
+                await Assert.That(palette.TryApply(theme)).IsTrue();
+                chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
+
+                foreach (var variant in new[] { "kcapPrimary", "kcapChip", "kcapGhost", "kcapDanger", "kcapDangerFill", "acpOption" }) {
+                    using var rig = new Rig(variant);
+                    await Assert.That(rig.Window.Classes.Contains(DesktopModernChrome.ModernClass)).IsTrue();
+                    await Assert.That(rig.Window.Classes.Contains(DesktopModernChrome.GlassClass)).IsTrue();
+                    await Assert.That(rig.Window.Classes.Contains(DesktopModernChrome.MotionClass)).IsTrue();
+                    var rest = rig.Read();
+                    await Assert.That(Contrast(rest.Foreground, rest.Background)).IsGreaterThanOrEqualTo(4.5);
+                    rig.Hover();
+                    var hover = rig.Read();
+                    await Assert.That(hover).IsNotEqualTo(rest);
+                    await Assert.That(Contrast(hover.Foreground, hover.Background)).IsGreaterThanOrEqualTo(4.5);
+                    if (variant is "kcapChip" or "kcapGhost") {
+                        await Assert.That(Contrast(hover.Background, rig.Canvas)).IsGreaterThanOrEqualTo(1.22);
+                    }
+                    rig.Press();
+                    await Assert.That(rig.Read()).IsNotEqualTo(rest);
+                    rig.Release();
+                    await Assert.That(rig.Read()).IsEqualTo(rest);
+                }
+
+                var backdrop = new Capacitor.App.Views.ModernBackdrop();
+                var blur = new Capacitor.App.Views.BackdropBlur();
+                var window = new Window { Width = 360, Height = 160, Content = new Panel { Children = { backdrop, blur } } };
+                window.Show();
+                try {
+                    window.UpdateLayout();
+                    await Assert.That(backdrop.IsEffectivelyVisible).IsTrue();
+                    await Assert.That(blur.IsEffectivelyVisible).IsTrue();
+
+                    reducesTransparency = true;
+                    chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
+                    window.UpdateLayout();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.ModernClass)).IsTrue();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
+                    await Assert.That(backdrop.IsEffectivelyVisible).IsFalse();
+                    await Assert.That(blur.IsEffectivelyVisible).IsFalse();
+
+                    reducesTransparency = false;
+                    chrome.Apply(DesktopLookAndFeel.Modern, highContrast: true);
+                    window.UpdateLayout();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
+                    await Assert.That(blur.IsEffectivelyVisible).IsFalse();
+
+                    chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
+                    Capacitor.App.Services.ReducedMotion.OverrideForTesting(true);
+                    window.UpdateLayout();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.MotionClass)).IsFalse();
+                } finally {
+                    window.Close();
+                }
+            } finally {
+                Capacitor.App.Services.ReducedMotion.OverrideForTesting(null);
+                Capacitor.App.Services.ReducedMotion.SetUserPreference(false);
                 palette.TryApply(DesktopTheme.Light);
             }
         });

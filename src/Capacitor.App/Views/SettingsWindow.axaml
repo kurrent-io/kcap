@@ -8,12 +8,10 @@
         Title="kcap — Settings"
         Icon="avares://kcap-desktop/Assets/kcap-icon.png"
         Width="860" Height="640" MinWidth="760" MinHeight="520" CanResize="True" WindowStartupLocation="CenterOwner"
-        Background="{StaticResource KcapCanvasBrush}"
+        Classes="settingsShellWindow"
         ExtendClientAreaToDecorationsHint="True">
-    <Window.Styles>
-        <StyleInclude Source="avares://kcap-desktop/Views/SettingsStyles.axaml" />
-    </Window.Styles>
     <Panel>
+        <views:ModernBackdrop />
         <LayoutTransformControl x:Name="ScaleHost">
         <TabControl x:Name="SettingsTabs" Classes="settingsSidebar" TabStripPlacement="Left" SelectedIndex="2">
             <TabControl.Tag>
@@ -248,6 +246,39 @@
                             </StackPanel>
                         </Border>
 
+                        <Border Classes="settingsCard" IsVisible="{Binding Appearance.Reading, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
+                            <StackPanel Margin="16,14" Spacing="8">
+                                <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
+                                    <TextBlock Classes="kcapLabel" Text="Look and feel" VerticalAlignment="Top" Margin="0,8,0,0" />
+                                    <Viewbox Grid.Column="1" Stretch="Uniform" StretchDirection="DownOnly" HorizontalAlignment="Right">
+                                        <ListBox x:Name="LookAndFeelPicker" Classes="appearancePicker"
+                                                 AutomationProperties.Name="Look and feel"
+                                                 ItemsSource="{x:Static vm:DesktopAppearanceSettings.LookAndFeels}"
+                                                 SelectedItem="{Binding Appearance.Reading.LookAndFeel, Mode=TwoWay}">
+                                            <ListBox.ItemTemplate>
+                                                <DataTemplate x:DataType="app:DesktopLookAndFeel">
+                                                    <StackPanel Spacing="4">
+                                                        <Border Classes="appearanceFrame" Padding="2" BorderThickness="2" CornerRadius="9">
+                                                            <views:AppearanceThumbnail LookAndFeel="{Binding .}" FollowActiveLookAndFeel="False" FollowActiveTheme="True" Height="62" />
+                                                        </Border>
+                                                        <StackPanel Orientation="Horizontal" Spacing="5" HorizontalAlignment="Center" MinHeight="18">
+                                                            <TextBlock Classes="appearanceCaption" Text="{Binding .}" VerticalAlignment="Center" />
+                                                            <Border Classes="appearanceBetaBadge"
+                                                                    IsVisible="{Binding ., Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static app:DesktopLookAndFeel.Modern}}">
+                                                                <TextBlock Text="Beta" />
+                                                            </Border>
+                                                        </StackPanel>
+                                                    </StackPanel>
+                                                </DataTemplate>
+                                            </ListBox.ItemTemplate>
+                                        </ListBox>
+                                    </Viewbox>
+                                </Grid>
+                                <TextBlock Classes="kcapHint" TextWrapping="Wrap"
+                                           Text="Classic uses flat, bordered panes. Modern floats sidebars and cards as glass islands and blurs scrolling content under borderless bars." />
+                            </StackPanel>
+                        </Border>
+
                         <StackPanel Classes="settingsGroup" IsVisible="{Binding Appearance.Reading, Converter={x:Static ObjectConverters.IsNotNull}, FallbackValue=False}">
                             <TextBlock Classes="settingsGroupTitle" Text="Accessibility" />
                             <Border Classes="settingsCard">
@@ -267,6 +298,8 @@
                                     <WrapPanel ItemSpacing="24" LineSpacing="4">
                                         <CheckBox x:Name="HigherContrastToggle" Content="Use higher contrast"
                                                   IsChecked="{Binding Appearance.Reading.HighContrast, Mode=TwoWay}" />
+                                        <CheckBox x:Name="ReduceMotionToggle" Content="Reduce motion"
+                                                  IsChecked="{Binding Appearance.Reading.ReduceMotion, Mode=TwoWay}" />
                                     </WrapPanel>
                                     <TextBlock Foreground="{StaticResource KcapDangerBrush}" TextWrapping="Wrap"
                                                AutomationProperties.LiveSetting="Polite"

@@ -4,14 +4,17 @@
              xmlns:views="clr-namespace:Capacitor.App.Views"
              xmlns:services="clr-namespace:Capacitor.App.Services"
              x:Class="Capacitor.App.Views.RemoteSessionView"
-             x:DataType="vm:RemoteSessionViewModel"
-             Background="{StaticResource KcapCanvasBrush}">
+             x:DataType="vm:RemoteSessionViewModel">
     <!-- The session's process lives on another machine: the header, the switch over the server's
          streams, and the two actions that reach across. -->
     <Grid x:Name="SplitGrid" ColumnDefinitions="*,320">
-    <Grid Grid.Column="0" RowDefinitions="Auto,Auto,*">
-        <Border x:Name="SessionHeader" Grid.Row="0" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1"
-                Padding="20,16,16,16" Background="Transparent" PointerPressed="OnHeaderPointerPressed">
+    <Border Grid.Column="0" Classes="workspaceIslandShadow">
+    <Border Classes="workspaceIsland">
+    <Grid RowDefinitions="Auto,Auto,*">
+        <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5">
+            <views:BackdropBlur Kind="TopEdge" Margin="0,0,0,-28" TintOpacity="0.64" />
+            <Border x:Name="SessionHeader" Classes="workspaceHeader"
+                    Padding="20,16,16,16" PointerPressed="OnHeaderPointerPressed">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                 <StackPanel Spacing="6" VerticalAlignment="Center" Margin="0,0,8,0">
                     <views:SessionTitleEditor x:Name="RemoteTitle" DataContext="{Binding TitleEditor}" />
@@ -63,9 +66,10 @@
                     </Button>
                 </StackPanel>
             </Grid>
-        </Border>
+            </Border>
+        </Panel>
 
-        <Border x:Name="AccessBanner" Grid.Row="1"
+        <Border x:Name="AccessBanner" Grid.Row="1" ZIndex="5"
                 IsVisible="{Binding HasAccessNotice}">
             <Panel>
                 <views:SessionConnectionNotice IsCompact="True" DataContext="{Binding ConnectionNotice}">
@@ -164,6 +168,8 @@
             <ContentControl x:Name="ArtefactsPane" IsVisible="{Binding ShowsArtefactsPane}" />
         </Grid>
     </Grid>
+    </Border>
+    </Border>
     <!-- Collapsing hides this wrapper, so the pane's own visibility binding stays intact. -->
     <Panel x:Name="ContextColumn" Grid.Column="1">
         <views:WorkContextView x:Name="WorkContextHost" DataContext="{Binding WorkContext}"

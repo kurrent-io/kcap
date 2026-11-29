@@ -1134,6 +1134,7 @@ public partial class App : Application {
 
     void ConfigureDesktopAppearance() {
         var palette = new DesktopPalette(this);
+        var modernChrome = new DesktopModernChrome(this);
         var platform = PlatformSettings;
         var system = new SystemColorScheme(platform, OperatingSystem.IsLinux() ? LinuxColorScheme.PrefersDark() : null);
         var systemChanges = platform is null ? Observable.Never<Unit>() :
@@ -1141,12 +1142,18 @@ public partial class App : Application {
                 .Select(_ => Unit.Default).ObserveOn(RxSchedulers.MainThreadScheduler);
         var reading = new DesktopReadingResources(this);
         var contrastWatch = new SerialDisposable();
-        // Contrast is settled before the first paint, so the scheme paints once.
+        // Look and feel, motion and contrast settle before the first paint, so the scheme paints once.
         var appearance = new DesktopAppearanceSettings(_appState, _openingDesktopAppearance, preferences => {
             reading.Apply(preferences);
+            ReducedMotion.SetUserPreference(preferences.ReduceMotion);
             var highContrast = preferences.HighContrast;
-            void ApplyContrast() => palette.SetHigherContrast(highContrast ||
-                platform?.GetColorValues().ContrastPreference == ColorContrastPreference.High);
+            var lookAndFeel = preferences.LookAndFeel;
+            void ApplyContrast() {
+                var effectiveHighContrast = highContrast ||
+                    platform?.GetColorValues().ContrastPreference == ColorContrastPreference.High;
+                palette.SetHigherContrast(effectiveHighContrast);
+                modernChrome.Apply(lookAndFeel, effectiveHighContrast);
+            }
             contrastWatch.Disposable = !highContrast ? systemChanges.Subscribe(_ => ApplyContrast()) : null;
             ApplyContrast();
         });
@@ -1154,7 +1161,7 @@ public partial class App : Application {
         _colorScheme = new DesktopColorSchemeSettings(_appState, _openingDesktopColorScheme,
             palette.TryApply, () => system.IsDark, systemChanges);
         _desktopAppearance = appearance;
-        _appearanceSubscription = new CompositeDisposable(system, contrastWatch, zoomWatch);
+        _appearanceSubscription = new CompositeDisposable(system, modernChrome, contrastWatch, zoomWatch);
     }
 
     void BuildDaemonGraph(

@@ -39,6 +39,7 @@ public partial class SettingsWindow : Window {
         };
         SettingsTabs.TemplateApplied += (_, e) => {
             _compactHeader = e.NameScope.Find<Border>("PART_CompactHeader");
+            _compactHeaderBlur = e.NameScope.Find<BackdropBlur>("PART_CompactHeaderBlur");
             _compactTitle = e.NameScope.Find<TextBlock>("PART_CompactTitle");
             ShowCompactTitle(0, null);
         };
@@ -88,6 +89,7 @@ public partial class SettingsWindow : Window {
     // Scrolled this far, the large title has gone under the strip and only the compact one is left.
     const double TitleHandoff = 80;
     Border? _compactHeader;
+    BackdropBlur? _compactHeaderBlur;
     TextBlock? _compactTitle;
     ScrollViewer? _pageScroll;
 
@@ -118,6 +120,7 @@ public partial class SettingsWindow : Window {
         _compactTitle.Text = text;
         _compactTitle.Opacity = progress;
         _compactTitle.RenderTransform = TransformOperations.Parse(FormattableString.Invariant($"translateY({(1 - progress) * 8}px)"));
+        _compactHeaderBlur?.SetCurrentValue(OpacityProperty, progress);
         _compactHeader.BorderBrush = progress > 0 ? (IBrush?)this.FindResource("KcapBorderBrush") : Brushes.Transparent;
     }
 

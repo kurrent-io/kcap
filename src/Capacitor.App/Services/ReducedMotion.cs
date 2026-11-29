@@ -1,16 +1,17 @@
 using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
+using Capacitor.App.Platform.Linux;
 using Capacitor.App.Platform.Mac;
 
 namespace Capacitor.App.Services;
 
-/// The OS "reduce motion" setting: macOS Accessibility → Display → Reduce motion, or Windows "Show
-/// animations in Windows" turned off. Read at start and again whenever an app window is activated,
-/// which is where a user comes back from changing it. Linux reads as off.
+/// Reduced motion from either the user's Appearance toggle or the OS setting (macOS Accessibility,
+/// Windows client-area animations, or the Linux XDG settings portal). Re-checked on window activation.
 public static partial class ReducedMotion {
     static bool _installed;
     static bool? _override;
+    static bool _userPreferred;
 
     public static bool IsOn { get; private set; }
 
@@ -26,14 +27,20 @@ public static partial class ReducedMotion {
         });
     }
 
+    public static void SetUserPreference(bool reduce) {
+        if (_userPreferred == reduce) return;
+        _userPreferred = reduce;
+        Refresh();
+    }
+
     public static void Refresh() {
-        var on = _override ?? Read();
+        var on = _override ?? (_userPreferred || Read());
         if (on == IsOn) return;
         IsOn = on;
         Changed?.Invoke();
     }
 
-    /// Pins the setting for a test, or hands it back to the OS with null.
+    /// Pins the setting for a test, or hands it back to the OS and user preference with null.
     internal static void OverrideForTesting(bool? on) {
         _override = on;
         Refresh();
@@ -47,6 +54,8 @@ public static partial class ReducedMotion {
             }
             if (OperatingSystem.IsWindows())
                 return SystemParametersInfo(GetClientAreaAnimation, 0, out var animations, 0) && animations == 0;
+            if (OperatingSystem.IsLinux())
+                return LinuxReducedMotion.PrefersReduced() == true;
         } catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) {
             return false;
         }

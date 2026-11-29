@@ -23,6 +23,7 @@ public partial class WorkspaceView : UserControl {
         ContextPaneSizing.Attach(this, SplitGrid.ColumnDefinitions[1], WorkContextHost, WorkContextHost, ContextSplitter,
             ContextShowButton);
         RailClearance.Attach(this, SessionHeader);
+        ModernHeaderOverlap.Attach(this, HeaderOverlay, ConnectionBanner, ChatHost);
         TerminalClipboard.Attach(this, TerminalHost);
         // Focus when the terminal becomes usable, including after a quiet attach. The active-tab
         // check keeps a background attach from taking focus from the composer.
