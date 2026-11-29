@@ -919,19 +919,13 @@ class ImportCommand(
         var totalDiscovered = discoveriesPerSource.Sum(d => d.Count);
 
         if (totalDiscovered == 0) {
-            // When --session was given but nothing matched, surface the legacy
-            // not-found error instead of the friendly "No transcript files" exit.
-            // Keep the message aligned with the dead branch lower in this method
-            // (cleanup follow-up) so downstream tooling sees consistent output.
-            if (filterSession is not null) {
-                if (discoverOnly) return WriteEmptyDiscoveryReport(discoverySink, ScannedVendors(sources), windowsAsOf, time);
+            if (discoverOnly) return WriteEmptyDiscoveryReport(discoverySink, ScannedVendors(sources), windowsAsOf, time);
 
+            if (filterSession is not null) {
                 await console.Error.WriteLineAsync($"Session not found: {NormalizeGuid(filterSession)}");
 
                 return 1;
             }
-
-            if (discoverOnly) return WriteEmptyDiscoveryReport(discoverySink, ScannedVendors(sources), windowsAsOf, time);
 
             display.Line("No transcript files found.");
 
