@@ -697,7 +697,8 @@ internal sealed partial class LocalPermissionBridge(
                     // request names is its own, and that session is where the policy decision and the
                     // judge's consultation would be recorded.
                     var reviewerSession = PermissionWire.Canonical(sessionId);
-                    if (reviewerSession is null || !await IsOwnSessionAsync(reviewer, reviewerSession, ct)) {
+                    if (reviewerSession is null
+                     || !await IsOwnSessionAsync(reviewer, reviewerSession, () => IsLive(token, reviewerGrant), ct)) {
                         LogReviewerSessionUnproven(logger, sessionId, reviewer.AgentId);
                         decision = new PermissionDecision("deny", null, null);
                     } else if (await UnattendedBehaviorAsync(reviewer, reviewerGrant.Refusals, vendor, reviewerSession, node, toolName, toolInput, ct) is { } behavior) {
@@ -1091,18 +1092,26 @@ internal sealed partial class LocalPermissionBridge(
     /// <summary>Whether the daemon holds <paramref name="sessionId"/> as <paramref name="agent"/>'s own session, looked up by
     /// the session alone: the agent id and cwd a request carries are its own claims. A session no agent holds yet may be
     /// the reviewer's own, not yet discovered, so it is asked again until <see cref="ReviewerSessionWait"/> runs out; one
-    /// another agent holds is refused at once.</summary>
-    async Task<bool> IsOwnSessionAsync(AttributedAgent agent, string sessionId, CancellationToken ct) {
-        var deadline = time.GetUtcNow() + ReviewerSessionWait;
-        while (true) {
+    /// another agent holds is refused at once. A grant revoked while it waits is refused too, so a stopped reviewer's
+    /// policy never decides a request.</summary>
+    async Task<bool> IsOwnSessionAsync(AttributedAgent agent, string sessionId, Func<bool> granted, CancellationToken ct) {
+        var started = time.GetTimestamp();
+        while (granted()) {
             if (AttributeHandler?.Invoke(new PermissionAttribution(null, sessionId, null)) is { } owner)
                 return owner.AgentId == agent.AgentId;
-            if (time.GetUtcNow() >= deadline) return false;
+            if (time.GetElapsedTime(started) >= ReviewerSessionWait) return false;
             await Task.Delay(ReviewerSessionPoll, time, ct);
         }
+
+        return false;
     }
 
     static readonly TimeSpan ReviewerSessionPoll = TimeSpan.FromMilliseconds(200);
+
+    /// <summary>Whether <paramref name="token"/> still holds <paramref name="grant"/>: a request that waited may have
+    /// outlived the grant's revocation.</summary>
+    bool IsLive(string token, ReviewerGrant grant) =>
+        _reviewerTokens.TryGetValue(token, out var current) && ReferenceEquals(current, grant);
 
     /// <summary>
     /// An unattended agent's permission request: denied, or null when Codex's own reviewer is to decide it. The

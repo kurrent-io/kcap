@@ -1101,6 +1101,32 @@ public class LocalPermissionBridgeTests {
         } finally { await bridge.DisposeAsync(); }
     }
 
+    /// <summary>A reviewer stopped while its escalation waits for discovery has had its grant revoked, so its policy
+    /// must not decide the request even when the session then turns up.</summary>
+    [Test, NotInParallel(nameof(LocalPermissionBridgeTests))]
+    public async Task Codex_reviewer_escalation_whose_grant_is_revoked_while_waiting_is_denied() {
+        var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
+        try {
+            await bridge.StartAsync(CancellationToken.None);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
+            var asked       = 0;
+            bridge.AttributeHandler = _ => {
+                if (Interlocked.Increment(ref asked) == 1) {
+                    bridge.RevokeReviewerToken(reviewerUrl);
+                    return null;
+                }
+                return AutoReviewer();
+            };
+
+            using var client = CreateClient();
+            using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request",
+                JsonContent.Create(new { session_id = ReviewerSession, tool_name = "Bash" }));
+
+            await Assert.That(await Behavior(r)).IsEqualTo("deny");
+            await Assert.That(Volatile.Read(ref asked)).IsEqualTo(1);
+        } finally { await bridge.DisposeAsync(); }
+    }
+
     /// <summary>A session the daemon never comes to hold is not the reviewer's.</summary>
     [Test, NotInParallel(nameof(LocalPermissionBridgeTests))]
     public async Task Codex_reviewer_escalation_naming_a_session_never_discovered_is_denied() {
