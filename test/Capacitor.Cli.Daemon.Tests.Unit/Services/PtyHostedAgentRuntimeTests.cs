@@ -1982,6 +1982,19 @@ public class PtyHostedAgentRuntimeTests {
         await Assert.That(Stored(tmp.PathTo("log.json"))!.Entries).IsEmpty();
     }
 
+    /// <summary>The paste reaches the composer without its ESC bytes, so the row it becomes still matches its entry</summary>
+    [Test]
+    public async Task A_message_with_escape_bytes_matches_the_row_its_paste_makes() {
+        using var tmp = new TempDir();
+        var log     = new InputLog(tmp.PathTo("log.json"), TimeProvider.System);
+        var runtime = new PtyHostedAgentRuntime("claude", new RecordingPty(), TimeProvider.System, inputLog: log, agentId: Agent);
+
+        await await runtime.SendDispatchedInputAsync("failed: \e[31mred\e[0m", Dispatched);
+
+        await Assert.That(log.Match(1, "line 1", "failed: [31mred[0m")).IsEqualTo(new Core.LineStamp(1, Dispatched, Agent, IsLocal: false));
+        await Assert.That(log.IsSuspended).IsFalse();
+    }
+
     /// <summary>A daemon killed between the entry and the paste must find the entry on disk, or the row the paste makes
     /// would take the next entry's stamp</summary>
     [Test]

@@ -59,7 +59,7 @@ internal sealed partial class InputLog {
     public long AppendPending(InputAuthor author, string text) {
         lock (_gate) {
             var position = _nextPosition++;
-            _entries.Add(new InputLogEntry(position, author.DispatchId, author.AgentId, author.IsOwner, TextHash(text), Written: false, _time.GetUtcNow()));
+            _entries.Add(new InputLogEntry(position, author.DispatchId, author.AgentId, author.IsOwner, TextHash(BracketedPaste.Content(text)), Written: false, _time.GetUtcNow()));
             Persist();
 
             return position;
