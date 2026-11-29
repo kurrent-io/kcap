@@ -12,6 +12,7 @@ internal sealed class DesktopModernChrome : IDisposable {
     public const string ModernClass = "modern";
     public const string GlassClass = "modernGlass";
     public const string MotionClass = "modernMotion";
+    public const string ReduceMotionClass = "reduceMotion";
     internal const string LookAndFeelResource = "KcapLookAndFeel";
 
     static readonly HashSet<WindowBase> Roots = [];
@@ -71,20 +72,31 @@ internal sealed class DesktopModernChrome : IDisposable {
     void SyncAll() {
         var modern = _lookAndFeel == DesktopLookAndFeel.Modern;
         var glass = modern && !_highContrast && !ReducesTransparency();
-        var motion = modern && !ReducedMotion.IsOn;
-        foreach (var root in Roots) ApplyClasses(root, modern, glass, motion);
+        var reduceMotion = ReducedMotion.IsOn;
+        var motion = modern && !reduceMotion;
+        foreach (var root in Roots) ApplyClasses(root, modern, glass, motion, reduceMotion);
     }
 
     void Sync(WindowBase root) {
         var modern = _lookAndFeel == DesktopLookAndFeel.Modern;
         var glass = modern && !_highContrast && !ReducesTransparency();
-        var motion = modern && !ReducedMotion.IsOn;
-        ApplyClasses(root, modern, glass, motion);
+        var reduceMotion = ReducedMotion.IsOn;
+        var motion = modern && !reduceMotion;
+        ApplyClasses(root, modern, glass, motion, reduceMotion);
     }
 
     bool ReducesTransparency() => _systemReducesTransparency?.Invoke() ?? OsReducesTransparency();
 
     static bool OsReducesTransparency() {
+        if (OperatingSystem.IsWindows()) {
+            try {
+                return Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "EnableTransparency", 1) is 0;
+            } catch {
+                return false;
+            }
+        }
         if (!OperatingSystem.IsMacOS()) return false;
         try {
             var workspace = AppKitInterop.Send(AppKitInterop.GetClass("NSWorkspace"), AppKitInterop.Selector("sharedWorkspace"));
@@ -101,13 +113,14 @@ internal sealed class DesktopModernChrome : IDisposable {
             && (AppKitInterop.Send(target, selector) & 0xFF) != 0;
     }
 
-    static void ApplyClasses(WindowBase root, bool modern, bool glass, bool motion) {
+    static void ApplyClasses(WindowBase root, bool modern, bool glass, bool motion, bool reduceMotion) {
         root.Classes.Set(ModernClass, modern);
         root.Classes.Set(GlassClass, glass);
         root.Classes.Set(MotionClass, motion);
+        root.Classes.Set(ReduceMotionClass, reduceMotion);
     }
 
-    static void Clear(WindowBase root) => ApplyClasses(root, false, false, false);
+    static void Clear(WindowBase root) => ApplyClasses(root, false, false, false, false);
 
     public void Dispose() {
         if (_disposed) return;

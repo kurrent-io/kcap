@@ -11,8 +11,8 @@ internal static class ModernHeaderOverlap {
         TopLevel? root = null;
 
         void Apply() {
-            var modern = root?.Classes.Contains(DesktopModernChrome.ModernClass) == true;
-            var overlap = modern && headerOverlay.IsVisible && banner?.IsVisible != true
+            var glass = root?.Classes.Contains(DesktopModernChrome.GlassClass) == true;
+            var overlap = glass && headerOverlay.IsVisible && banner?.IsVisible != true
                 ? Math.Max(0, headerOverlay.Bounds.Height)
                 : 0;
             chatHost.Margin = overlap > 0 ? new Thickness(0, -overlap, 0, 0) : default;

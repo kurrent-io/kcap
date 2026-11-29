@@ -91,8 +91,12 @@ public sealed class BackdropBlur : Control {
         var baseColor = this.TryFindResource(sourceKey, out var found) && found is ISolidColorBrush brush
             ? brush.Color
             : dark ? Color.FromRgb(0x20, 0x21, 0x23) : Colors.White;
+        if (dark && UseCanvasInDark && kind == BackdropBlurKind.Card) {
+            context.FillRectangle(new ImmutableSolidColorBrush(baseColor), new Rect(0, 0, w, h), (float)CornerRadius.TopLeft);
+            return;
+        }
         var effectiveOpacity = dark
-            ? Math.Max(TintOpacity, kind == BackdropBlurKind.Card ? 0.92 : 0.84)
+            ? Math.Max(TintOpacity, kind == BackdropBlurKind.Card ? 0.86 : 0.84)
             : TintOpacity;
         var alpha = (byte)Math.Clamp(Math.Round(effectiveOpacity * 255.0), 0, 255);
         var tint = Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B);

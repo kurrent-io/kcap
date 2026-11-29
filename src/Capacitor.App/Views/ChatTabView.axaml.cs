@@ -132,13 +132,13 @@ public partial class ChatTabView : UserControl {
     }
 
     void UpdateModernScrollInsets() {
-        var modern = _pointerRoot?.Classes.Contains(DesktopModernChrome.ModernClass) == true;
-        Grid.SetRowSpan(ChatItems, modern ? 2 : 1);
-        var topOverlap = modern ? Math.Max(0, HeaderOverlap) : 0;
+        var glass = _pointerRoot?.Classes.Contains(DesktopModernChrome.GlassClass) == true;
+        Grid.SetRowSpan(ChatItems, glass ? 2 : 1);
+        var topOverlap = glass ? Math.Max(0, HeaderOverlap) : 0;
         var hasTopBanner = HandoffOutcomeCard.IsVisible || ChatConnectionBanner.IsVisible;
         Padding = hasTopBanner && topOverlap > 0 ? new Thickness(0, topOverlap, 0, 0) : default;
         var topInset = hasTopBanner ? 0 : topOverlap;
-        var bottomInset = modern && ComposerBand.IsVisible ? Math.Max(0, ComposerBand.Bounds.Height) : 0;
+        var bottomInset = glass && ComposerBand.IsVisible ? Math.Max(0, ComposerBand.Bounds.Height) : 0;
         _effectiveTopInset = topInset;
         _effectiveBottomInset = bottomInset;
         if (_tailPanel is not null) {
@@ -149,8 +149,16 @@ public partial class ChatTabView : UserControl {
         ChatEmptyState.Margin = new Thickness(0, topInset, 0, bottomInset);
         _verticalScrollBar ??= _scroll?.GetVisualDescendants().OfType<ScrollBar>()
             .FirstOrDefault(sb => sb.Orientation == Avalonia.Layout.Orientation.Vertical);
-        if (_verticalScrollBar is not null)
-            _verticalScrollBar.Margin = new Thickness(0, topInset > 0 ? topInset + 4 : 0, 0, bottomInset > 0 ? bottomInset + 4 : 0);
+        if (_verticalScrollBar is not null) {
+            var topBar = topInset > 0 ? topInset + 4 : 0;
+            var bottomBar = bottomInset > 0 ? bottomInset + 4 : 0;
+            if (_scroll is { Bounds.Height: > 64 } sv && topBar + bottomBar > sv.Bounds.Height - 48) {
+                var scale = Math.Max(0, sv.Bounds.Height - 48) / (topBar + bottomBar);
+                topBar *= scale;
+                bottomBar *= scale;
+            }
+            _verticalScrollBar.Margin = new Thickness(0, topBar, 0, bottomBar);
+        }
     }
 
     internal ChatColumnSizing ColumnSizing { get; }
@@ -573,14 +581,21 @@ public partial class ChatTabView : UserControl {
             || sender is not Button { DataContext: ToolCallItem { IsExpanded: true } } button
             || !ReferenceEquals(e.Source, button)) return;
         EnsureChatScroll();
-        if (_scroll is null || button.TranslatePoint(default, _scroll) is not { } point
-            || point.Y >= _effectiveTopInset && point.Y + button.Bounds.Height <= _scroll.Viewport.Height - _effectiveBottomInset) return;
+        if (_scroll is null || button.TranslatePoint(default, _scroll) is not { } point) return;
+        var findBottom = FindBar.IsVisible ? FindBar.Bounds.Bottom + 8 : 0;
+        var clearTop = Math.Max(_effectiveTopInset, findBottom);
+        var clearBottom = Math.Max(clearTop + 24, _scroll.Viewport.Height - _effectiveBottomInset);
+        if (point.Y >= clearTop && point.Y + button.Bounds.Height <= clearBottom) return;
         // Chat disables automatic focus scrolling; returning from output must still expose
-        // the row's collapse action without changing pointer-driven reading positions.
+        // the row's collapse action inside the unobscured band between header/Find and composer.
         _followTail = false;
         CancelSmoothScroll();
         DropToggleAnchor();
-        button.BringIntoView();
+        var delta = point.Y < clearTop
+            ? point.Y - clearTop - 8
+            : (point.Y + button.Bounds.Height) - clearBottom + 8;
+        var maxOffset = Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height);
+        _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + delta, 0, maxOffset));
     }
 
     void CaptureToggleAnchor(object? source) {

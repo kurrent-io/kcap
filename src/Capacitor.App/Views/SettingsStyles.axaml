@@ -39,6 +39,7 @@
                                     <Border Name="PART_CompactHeader" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1"
                                             IsHitTestVisible="False">
                                         <TextBlock Name="PART_CompactTitle" Margin="32,0" VerticalAlignment="Center"
+                                                   AutomationProperties.AccessibilityView="Raw"
                                                    FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}"
                                                    TextTrimming="CharacterEllipsis" Opacity="0">
                                             <TextBlock.Transitions>
@@ -256,8 +257,8 @@
             <ControlTemplate TargetType="ListBoxItem">
                 <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
                         BorderThickness="{TemplateBinding BorderThickness}">
-                    <Border Name="FocusRing" BorderThickness="0" BorderBrush="{StaticResource KcapInfoBrush}"
-                            Padding="{TemplateBinding Padding}">
+                    <Border Name="FocusRing" BorderThickness="2" BorderBrush="Transparent" CornerRadius="8" Margin="2"
+                            Padding="12,8">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                             <Panel Width="16" Height="16" VerticalAlignment="Top" Margin="0,1,0,0">
                                 <Ellipse Name="Ring" Width="16" Height="16" StrokeThickness="1.5"
@@ -289,7 +290,7 @@
         <Setter Property="IsVisible" Value="True" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:focus-visible /template/ Border#FocusRing">
-        <Setter Property="BorderThickness" Value="2" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:disabled">
         <Setter Property="Opacity" Value="0.5" />

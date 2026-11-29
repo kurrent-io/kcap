@@ -153,7 +153,7 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="services:SpecialKeyChoice">
-                                    <Button Classes="specialKey kcapChip" Content="{Binding Label}" Click="OnTerminalKeyClick" Padding="10,4" FontSize="{StaticResource KcapFontSizeSmall}" CornerRadius="7"
+                                    <Button Classes="specialKey kcapChip" Content="{Binding Label}" Click="OnTerminalKeyClick" Padding="10,4" FontSize="{StaticResource KcapFontSizeSmall}"
                                             Command="{Binding $parent[views:RemoteSessionView].((vm:RemoteSessionViewModel)DataContext).Terminal.SendKeyCommand}"
                                             CommandParameter="{Binding Key}" />
                                 </DataTemplate>
@@ -177,6 +177,7 @@
     </Panel>
     <!-- Last child so it hit-tests above the workspace column it overhangs. -->
     <GridSplitter x:Name="ContextSplitter" Grid.Column="1" HorizontalAlignment="Left" Classes="sidebarSplitter"
+                  AutomationProperties.Name="Resize work details"
                   Margin="-6,0,0,0" ResizeDirection="Columns" />
     </Grid>
 </UserControl>

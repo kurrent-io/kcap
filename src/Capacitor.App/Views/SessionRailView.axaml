@@ -231,6 +231,17 @@
         <Style Selector=":is(TopLevel).modern Button.railRow">
             <Setter Property="CornerRadius" Value="10" />
         </Style>
+        <Style Selector=":is(TopLevel).modern Button.railPicker,
+                         :is(TopLevel).modern Button.railHarness">
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
+        <Style Selector="Button#RailInboxButton, Button#RailHelpButton">
+            <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button#RailInboxButton,
+                         :is(TopLevel).modern Button#RailHelpButton">
+            <Setter Property="CornerRadius" Value="999" />
+        </Style>
     </UserControl.Styles>
 
     <Border Classes="railChrome">
@@ -492,7 +503,7 @@
                          offer notifications to this user. -->
                     <Panel Grid.Column="1" VerticalAlignment="Bottom" Margin="10,0,0,0" IsVisible="{Binding Inbox.IsVisible, FallbackValue=False}">
                         <Button x:Name="RailInboxButton" Classes="kcapChip" DataContext="{Binding Inbox}"
-                                Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0" CornerRadius="6"
+                                Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0"
                                 ToolTip.Tip="Notifications" AutomationProperties.Name="{Binding AccessibleName, FallbackValue=Notifications}">
                             <views:AppIcon Kind="Bell" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                             <Button.Flyout>
@@ -502,16 +513,16 @@
                                 </Flyout>
                             </Button.Flyout>
                         </Button>
-                        <Border x:Name="RailInboxBadge" IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top"
+                        <Border x:Name="RailInboxBadge" Classes="railInboxBadge" IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top"
                                 Margin="0,-6,-6,0" MinWidth="18" Height="18" Padding="5,0" CornerRadius="9"
                                 Background="{StaticResource KcapDangerBrush}" BorderBrush="{StaticResource KcapSurfaceBrush}" BorderThickness="2"
                                 IsVisible="{Binding Inbox.HasUnread, FallbackValue=False}">
-                            <TextBlock Text="{Binding Inbox.BadgeText, FallbackValue=''}" FontSize="10.5" FontWeight="Bold"
+                            <TextBlock Text="{Binding Inbox.BadgeText, FallbackValue=''}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="Bold"
                                        Foreground="{StaticResource KcapCanvasBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                     </Panel>
                     <Button x:Name="RailHelpButton" Grid.Column="2" Classes="kcapChip" VerticalAlignment="Bottom"
-                            Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0" CornerRadius="6" Margin="10,0,0,0"
+                            Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0" Margin="10,0,0,0"
                             ToolTip.Tip="Help and support" AutomationProperties.Name="Help and support">
                         <views:AppIcon Kind="CircleQuestionMark" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
                         <Button.Flyout>

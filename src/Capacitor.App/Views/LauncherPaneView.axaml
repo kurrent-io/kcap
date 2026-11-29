@@ -295,7 +295,7 @@
                 <!-- The nudge ring overlays the card rather than recolouring it, so its fade never
                      delays the drop ring on GoalCard itself. -->
                 <Panel>
-                    <views:BackdropBlur Kind="Card" CornerRadius="20" TintOpacity="0.72" />
+                    <views:BackdropBlur Kind="Card" CornerRadius="22" TintOpacity="0.78" />
                     <Border x:Name="GoalCard" Classes="launcherGoalCard attachTarget" Padding="14">
                         <StackPanel Spacing="12">
                             <!-- The picked next-work task: the launch sends its line, then the goal as context, then the prompt the server
@@ -309,7 +309,7 @@
                                     <TextBlock Text="Picked up" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
                                     <TextBlock Text="{Binding NextWorkSource.Label, FallbackValue={x:Null}}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapTextBrush}"
                                                MaxWidth="360" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                    <Button x:Name="ClearNextWorkSourceButton" Classes="kcapGhost" Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0"
+                                    <Button x:Name="ClearNextWorkSourceButton" Classes="kcapGhost kcapIcon" Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" MinWidth="{StaticResource KcapMinTargetSize}" MinHeight="{StaticResource KcapMinTargetSize}" Padding="0"
                                             HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                             Click="OnClearNextWorkSource" ToolTip.Tip="Unpick this task" AutomationProperties.Name="Unpick the task">
                                         <views:AppIcon Kind="X" Size="12" Foreground="{StaticResource KcapMutedBrush}" />

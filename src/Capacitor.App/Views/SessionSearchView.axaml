@@ -33,6 +33,15 @@
         <Style Selector="Button.searchHit.highlighted /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         </Style>
+        <Style Selector=":is(TopLevel).modern Button.searchTab">
+            <Setter Property="CornerRadius" Value="999" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.searchHit">
+            <Setter Property="CornerRadius" Value="10" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass Button.searchHit.highlighted /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+        </Style>
         <Style Selector="TextBlock.searchMeta">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />

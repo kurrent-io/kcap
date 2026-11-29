@@ -20,7 +20,7 @@ public class ControlVariantTests {
         "onboardingPrimary", "onboardingSecondary", "onboardingQuiet", "onboardingLink",
     }.Select(v => (Func<string>)(() => v));
 
-    readonly record struct Look(Color Background, Color Border, Color Foreground, double Opacity);
+    readonly record struct Look(Color Background, Color Border, Color Foreground, double Opacity, BoxShadows Shadow);
 
     sealed class Rig : IDisposable {
         public Window Window { get; }
@@ -50,12 +50,16 @@ public class ControlVariantTests {
         public void Hover() { Window.MouseMove(Centre); Pump(); }
         public void Press() { Window.MouseMove(Centre); Window.MouseDown(Centre, MouseButton.Left); Pump(); }
         public void Release() { Window.MouseUp(Centre, MouseButton.Left); Window.MouseMove(new Point(1, 1)); Pump(); }
-        public void TabFocus() { Button.Focus(NavigationMethod.Tab); Pump(); }
+        public void TabFocus() {
+            Window.GetVisualDescendants().OfType<TextBox>().First().Focus(NavigationMethod.Pointer);
+            Button.Focus(NavigationMethod.Tab);
+            Pump();
+        }
 
         public Look Read() {
             var presenter = Button.GetVisualDescendants().OfType<ContentPresenter>().First(p => p.Name == "PART_ContentPresenter");
             var background = Over(Solid(presenter.Background), Canvas);
-            return new(background, Over(Solid(presenter.BorderBrush), background), Over(Solid(presenter.Foreground), background), Button.Opacity * presenter.Opacity);
+            return new(background, Over(Solid(presenter.BorderBrush), background), Over(Solid(presenter.Foreground), background), Button.Opacity * presenter.Opacity, presenter.BoxShadow);
         }
 
         public void Dispose() => Window.Close();
@@ -258,16 +262,24 @@ public class ControlVariantTests {
                     await Assert.That(rig.Read()).IsNotEqualTo(rest);
                     rig.Release();
                     await Assert.That(rig.Read()).IsEqualTo(rest);
+                    rig.TabFocus();
+                    await Assert.That(rig.Button.IsFocused).IsTrue();
+                    var focused = rig.Read();
+                    var layer = AdornerLayer.GetAdornerLayer(rig.Button);
+                    var adorned = layer?.Children.Any(c => c.IsVisible && ReferenceEquals(AdornerLayer.GetAdornedElement(c), rig.Button)) == true;
+                    await Assert.That(focused != rest || adorned).IsTrue();
                 }
 
                 var backdrop = new Capacitor.App.Views.ModernBackdrop();
                 var blur = new Capacitor.App.Views.BackdropBlur();
-                var window = new Window { Width = 360, Height = 160, Content = new Panel { Children = { backdrop, blur } } };
+                var launcherBackdrop = new Capacitor.App.Views.LauncherBackdrop();
+                var window = new Window { Width = 360, Height = 160, Content = new Panel { Children = { backdrop, blur, launcherBackdrop } } };
                 window.Show();
                 try {
                     window.UpdateLayout();
                     await Assert.That(backdrop.IsEffectivelyVisible).IsTrue();
                     await Assert.That(blur.IsEffectivelyVisible).IsTrue();
+                    await Assert.That(launcherBackdrop.IsEffectivelyVisible).IsTrue();
 
                     reducesTransparency = true;
                     chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
@@ -276,17 +288,20 @@ public class ControlVariantTests {
                     await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
                     await Assert.That(backdrop.IsEffectivelyVisible).IsFalse();
                     await Assert.That(blur.IsEffectivelyVisible).IsFalse();
+                    await Assert.That(launcherBackdrop.IsEffectivelyVisible).IsFalse();
 
                     reducesTransparency = false;
                     chrome.Apply(DesktopLookAndFeel.Modern, highContrast: true);
                     window.UpdateLayout();
                     await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
                     await Assert.That(blur.IsEffectivelyVisible).IsFalse();
+                    await Assert.That(launcherBackdrop.IsEffectivelyVisible).IsFalse();
 
                     chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
                     Capacitor.App.Services.ReducedMotion.OverrideForTesting(true);
                     window.UpdateLayout();
                     await Assert.That(window.Classes.Contains(DesktopModernChrome.MotionClass)).IsFalse();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.ReduceMotionClass)).IsTrue();
                 } finally {
                     window.Close();
                 }

@@ -25,8 +25,8 @@
                             </Panel>
                             <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" Content="{TemplateBinding Content}"
                                               ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center" />
-                            <Button Grid.Column="2" Classes="kcapGhost toastClose" NotificationCard.CloseOnClick="True"
-                                    Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0" Margin="8,0,0,0" VerticalAlignment="Top"
+                            <Button Grid.Column="2" Classes="kcapGhost kcapIcon toastClose" NotificationCard.CloseOnClick="True"
+                                    Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" MinWidth="{StaticResource KcapMinTargetSize}" MinHeight="{StaticResource KcapMinTargetSize}" Padding="0" Margin="8,0,0,0" VerticalAlignment="Top"
                                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                     AutomationProperties.Name="Dismiss notification">
                                 <views:AppIcon Kind="X" Size="12" Foreground="{StaticResource KcapMutedBrush}" />

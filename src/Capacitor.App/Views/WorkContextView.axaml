@@ -30,8 +30,10 @@
              button has keyboard focus, so it does not repeat down the list. -->
         <Style Selector="Button.markRemove">
             <Setter Property="Opacity" Value="0" />
-            <Setter Property="Width" Value="22" />
-            <Setter Property="Height" Value="22" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="MinWidth" Value="24" />
+            <Setter Property="MinHeight" Value="24" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="VerticalAlignment" Value="Top" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -48,16 +50,20 @@
             <Setter Property="Opacity" Value="1" />
         </Style>
         <Style Selector="Button.bookmarkColor, Button.bookmarkSwatch">
-            <Setter Property="Width" Value="20" />
-            <Setter Property="Height" Value="20" />
+            <Setter Property="Width" Value="24" />
+            <Setter Property="Height" Value="24" />
+            <Setter Property="MinWidth" Value="24" />
+            <Setter Property="MinHeight" Value="24" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
-        <Style Selector="Button.bookmarkSwatch">
-            <Setter Property="Width" Value="24" />
-            <Setter Property="Height" Value="24" />
+        <Style Selector=":is(TopLevel).modern Button.markRemove,
+                         :is(TopLevel).modern Button.bookmarkColor,
+                         :is(TopLevel).modern Button.bookmarkSwatch,
+                         :is(TopLevel).modern Button.iconButton">
+            <Setter Property="CornerRadius" Value="999" />
         </Style>
         <Style Selector="TextBlock.cardEyebrow">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
@@ -127,8 +133,15 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="0" />
             <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.toggle">
+            <Setter Property="CornerRadius" Value="14" />
+        </Style>
+        <Style Selector="Button.toggle:focus-visible Border.card">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
         </Style>
         <Style Selector="Button.toggle:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.toggle:pressed /template/ ContentPresenter#PART_ContentPresenter">
@@ -150,6 +163,12 @@
                          Button.iconButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass Button.iconButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass Button.iconButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernGhostPressedBrush}" />
         </Style>
         <Style Selector="Button.iconButton:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
