@@ -8,12 +8,12 @@ static class LinuxReducedMotion {
     const string Path = "/org/freedesktop/portal/desktop";
     const uint ReducedValue = 1;
 
-    static readonly TimeSpan Wait = TimeSpan.FromMilliseconds(250);
+    static readonly TimeSpan Wait = TimeSpan.FromSeconds(2);
 
-    public static bool? PrefersReduced() {
+    /// Null when the portal is missing, slow or answers with something else.
+    public static async Task<bool?> PrefersReducedAsync() {
         try {
-            var read = Task.Run(ReadAsync);
-            return read.Wait(Wait) ? read.Result : null;
+            return await ReadAsync().WaitAsync(Wait, TimeProvider.System).ConfigureAwait(false);
         } catch (Exception) {
             return null;
         }

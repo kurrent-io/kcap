@@ -148,7 +148,7 @@ public partial class ChatTabView : UserControl {
         FindBar.Margin = new Thickness(0, 10 + topInset, 22, 0);
         ChatEmptyState.Margin = new Thickness(0, topInset, 0, bottomInset);
         _verticalScrollBar ??= _scroll?.GetVisualDescendants().OfType<ScrollBar>()
-            .FirstOrDefault(sb => sb.Orientation == Avalonia.Layout.Orientation.Vertical);
+            .FirstOrDefault(sb => sb.Orientation == Avalonia.Layout.Orientation.Vertical && ReferenceEquals(sb.TemplatedParent, _scroll));
         if (_verticalScrollBar is not null) {
             var topBar = topInset > 0 ? topInset + 4 : 0;
             var bottomBar = bottomInset > 0 ? bottomInset + 4 : 0;
@@ -578,7 +578,7 @@ public partial class ChatTabView : UserControl {
 
     void OnToolRowGotFocus(object? sender, FocusChangedEventArgs e) {
         if (e.NavigationMethod is not (NavigationMethod.Tab or NavigationMethod.Directional)
-            || sender is not Button { DataContext: ToolCallItem { IsExpanded: true } } button
+            || sender is not Button { DataContext: ToolCallItem } button
             || !ReferenceEquals(e.Source, button)) return;
         EnsureChatScroll();
         if (_scroll is null || button.TranslatePoint(default, _scroll) is not { } point) return;
@@ -586,8 +586,8 @@ public partial class ChatTabView : UserControl {
         var clearTop = Math.Max(_effectiveTopInset, findBottom);
         var clearBottom = Math.Max(clearTop + 24, _scroll.Viewport.Height - _effectiveBottomInset);
         if (point.Y >= clearTop && point.Y + button.Bounds.Height <= clearBottom) return;
-        // Chat disables automatic focus scrolling; returning from output must still expose
-        // the row's collapse action inside the unobscured band between header/Find and composer.
+        // Chat disables automatic focus scrolling, and BringIntoView counts the band under a Modern
+        // header or composer as visible, so a keyboard-focused toggle is placed in the clear band here.
         _followTail = false;
         CancelSmoothScroll();
         DropToggleAnchor();
@@ -925,8 +925,15 @@ public partial class ChatTabView : UserControl {
         CancelSmoothScroll();
         var wasGesture = _readerGesture;
         _readerGesture = true;
-        if (up) _scroll.PageUp();
-        else _scroll.PageDown();
+        if (_effectiveTopInset <= 0 && _effectiveBottomInset <= 0) {
+            if (up) _scroll.PageUp();
+            else _scroll.PageDown();
+        } else {
+            // A page is what the reader can see between a Modern header and composer, not the whole viewport.
+            var page = Math.Max(24, _scroll.Viewport.Height - _effectiveTopInset - _effectiveBottomInset);
+            var max = Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height);
+            _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + (up ? -page : page), 0, max));
+        }
         if (!wasGesture) Dispatcher.UIThread.Post(() => _readerGesture = false, DispatcherPriority.Background);
         return true;
     }

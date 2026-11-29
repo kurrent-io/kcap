@@ -36,7 +36,7 @@ internal sealed class DesktopModernChrome : IDisposable {
     static void EnsureHooked() {
         if (_hooked) return;
         _hooked = true;
-        WindowBase.IsVisibleProperty.Changed.AddClassHandler<WindowBase>((root, e) => {
+        Visual.IsVisibleProperty.Changed.AddClassHandler<WindowBase>((root, e) => {
             if (e.NewValue is true) {
                 if (Roots.Add(root)) root.Closed += OnRootClosed;
                 _active?.Sync(root);

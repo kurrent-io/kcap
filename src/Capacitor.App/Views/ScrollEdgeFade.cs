@@ -176,8 +176,7 @@ public static class ScrollEdgeFade {
                 return;
             _lastTopKey = 0;
             _lastBottomKey = 0;
-            if (_scroller is not null)
-                _scroller.OpacityMask = null;
+            _scroller?.OpacityMask = null;
         }
 
         public void Detach() {

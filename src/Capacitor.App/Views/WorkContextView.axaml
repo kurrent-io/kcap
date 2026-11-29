@@ -142,6 +142,18 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
+        <!-- A run row has no card to carry focus, so its own edge does; reserved at rest so focus never shifts it. -->
+        <Style Selector="Button.toggle.runRow">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.toggle.runRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.toggle.runRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+            <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
+        </Style>
         <!-- Header refresh: a square hit target, not a 13px orphan path. -->
         <Style Selector="Button.iconButton">
             <Setter Property="Background" Value="Transparent" />
@@ -305,7 +317,7 @@
         <DataTemplate x:Key="RunItem" x:DataType="vm:RunRow">
             <!-- Only a subagent whose id is known opens. Any other row is disabled, so it is neither a tab stop nor
                  announced as actionable, but it reads the same; a subagent row says why it does not open. -->
-            <Button x:Name="RunRowButton" Classes="toggle" Classes.openable="{Binding CanOpen}" IsEnabled="{Binding CanOpen}"
+            <Button x:Name="RunRowButton" Classes="toggle runRow" Classes.openable="{Binding CanOpen}" IsEnabled="{Binding CanOpen}"
                     ToolTip.Tip="{Binding UnopenableReason}" ToolTip.ShowOnDisabled="True"
                     AutomationProperties.HelpText="{Binding UnopenableReason}"
                     Command="{Binding $parent[views:WorkContextView].((vm:WorkContextViewModel)DataContext).OpenRunCommand}"

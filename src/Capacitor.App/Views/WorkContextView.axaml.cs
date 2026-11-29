@@ -94,7 +94,7 @@ public partial class WorkContextView : UserControl {
     void OnHeaderPointerPressed(object? sender, PointerPressedEventArgs e) {
         if (e.Source is Visual source && source.FindAncestorOfType<Button>(includeSelf: true) is not null)
             return;
-        WindowChrome.BeginDrag(this, e);
+        WindowChrome.BeginHeaderDrag(this, e);
     }
 
     async void OnSessionIdClick(object? sender, RoutedEventArgs e) {

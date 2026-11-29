@@ -67,7 +67,7 @@
                                             </MultiBinding>
                                         </Grid.IsVisible>
                                         <Grid x:Name="LauncherHeader" Grid.Row="0" ColumnDefinitions="*,Auto" Background="Transparent"
-                                              PointerPressed="OnChromePointerPressed">
+                                              PointerPressed="OnHeaderPointerPressed">
                                             <!-- Daemon recovery sits in LauncherPaneView's connection banner (same
                                                  place as sign-in), not here in the chrome. -->
 
@@ -117,6 +117,11 @@
                                   Margin="0,0,-6,0" ResizeDirection="Columns"
                                   DragDelta="OnRailSplitterDragDelta" DragCompleted="OnRailSplitterDragCompleted" />
                 </Grid>
+
+                <!-- Modern's title bar: the gap above the islands, over whatever transparent surface lies beneath it.
+                     The islands' own headers do not drag there. Inside the scale, as the islands' top margin is. -->
+                <Border x:Name="ModernDragStrip" Classes="modernDragStrip" VerticalAlignment="Top" Background="Transparent"
+                        IsVisible="{Binding !IsSearchOpen}" PointerPressed="OnChromePointerPressed" />
 
                 <!-- Window controls that never move: over the rail's chrome row while it shows, in a
                      title-bar row over the content once it collapses to nothing, which each header
