@@ -2783,7 +2783,10 @@ public partial class App : Application {
         railOwner = window;
         window.DataContext = vm;
         if (simplifiedSidebarEnabled is not null && nextWorkSwitchMayChange is not null) {
-            var railSwitchWatch = ExperimentalSwitch.Flips(simplifiedSidebarEnabled, () => vm.SimplifiedRail, nextWorkSwitchMayChange, TaskPoolScheduler.Default)
+            // Every read is applied, in order: filtering against the applied value drops a read made while an
+            // earlier one is still queued for the UI thread, and the rail then disagrees with the saved setting.
+            var railSwitchWatch = nextWorkSwitchMayChange
+                .ObserveOn(TaskPoolScheduler.Default)
                 .Select(_ => simplifiedSidebarEnabled())
                 .ObserveOn(RxSchedulers.MainThreadScheduler)
                 .Subscribe(on => vm.SimplifiedRail = on);
