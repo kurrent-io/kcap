@@ -152,12 +152,15 @@ internal sealed partial class ClaudeLauncher(
                 // write/execute surface instead. Deliberately NOT --permission-mode plan — that
                 // reshapes tool use more broadly and can block/reshape the injected flow-result
                 // MCP tool too.
+                // Auto mode can still prompt, and only kcap's permission hook answers a prompt nobody
+                // watches. Without it, a prompt would wait in the terminal until the round times
+                // out, so Claude is told to deny instead of asking. That mode honours the checkout's
+                // own allow rules where auto mode drops a blanket one, so the reviewer also loses
+                // the write/execute surface below.
+                var dontAsk = ctx.Work != WorkLocation.BorrowedCwd && !HooksWired(ctx);
                 if (ctx.Work != WorkLocation.BorrowedCwd) {
-                    // Auto mode can still prompt, and only kcap's permission hook answers a prompt
-                    // nobody watches. Without it, a prompt would wait in the terminal until the
-                    // round times out, so Claude is told to deny instead of asking.
                     args.Add("--permission-mode");
-                    args.Add(HooksWired(ctx) ? ClaudePermissionModes.Auto : ClaudePermissionModes.DontAsk);
+                    args.Add(dontAsk ? ClaudePermissionModes.DontAsk : ClaudePermissionModes.Auto);
                 }
 
                 args.Add("--strict-mcp-config");
@@ -177,13 +180,13 @@ internal sealed partial class ClaudeLauncher(
                 // flow, escaping the empty-MCP boundary above. The reviewer keeps Read/Grep/
                 // Bash etc.; it just can't fan out subagents.
                 //
-                // For a borrowed reviewer, additionally deny the write/execute surface — Edit/
-                // MultiEdit/Write/NotebookEdit/Bash — composed into the SAME --disallowedTools
+                // For a borrowed or dontAsk reviewer, additionally deny the write/execute surface —
+                // Edit/MultiEdit/Write/NotebookEdit/Bash — composed into the SAME --disallowedTools
                 // value: the Claude CLI takes one comma-or-space-separated list per flag, not
-                // repeated flags, so both denials must be merged into a single argument
-                // Read/Grep/Glob and the flow-result MCP tool stay available.
+                // repeated flags, so both denials must be merged into a single argument. A deny
+                // outranks any allow rule; Read/Grep/Glob and the flow-result MCP tool stay available.
                 args.Add("--disallowedTools");
-                args.Add(ctx.Work == WorkLocation.BorrowedCwd
+                args.Add(ctx.Work == WorkLocation.BorrowedCwd || dontAsk
                     ? "Agent,Edit,MultiEdit,Write,NotebookEdit,Bash"
                     : "Agent");
             } else if (ctx.PermissionMode is { Length: > 0 } permissionMode) {

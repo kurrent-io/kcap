@@ -689,10 +689,14 @@ internal sealed partial class LocalPermissionBridge(
                     decision = new PermissionDecision("allow", null, null);
                 } else if (vendor == "codex" && !toolName.StartsWith("mcp__", StringComparison.Ordinal)
                         && reviewerGrant.Agent is { ApprovalsReviewer: CodexApprovalsReviewers.AutoReview } reviewer) {
-                    // A sandbox escalation. Its refusals go to the grant's own ledger: the token proves
-                    // the reviewer, not that the session the request names is the reviewer's.
-                    var reviewerSession = PermissionWire.Canonical(sessionId) ?? sessionId;
-                    if (await UnattendedBehaviorAsync(reviewer, reviewerGrant.Refusals, vendor, reviewerSession, node, toolName, toolInput, ct) is { } behavior) {
+                    // A sandbox escalation. The token proves the reviewer, not that the session the
+                    // request names is its own, and that session is where the policy decision and the
+                    // judge's consultation would be recorded.
+                    var reviewerSession = PermissionWire.Canonical(sessionId);
+                    if (reviewerSession is null || !IsOwnSession(reviewer, reviewerSession)) {
+                        LogReviewerSessionUnproven(logger, sessionId, reviewer.AgentId);
+                        decision = new PermissionDecision("deny", null, null);
+                    } else if (await UnattendedBehaviorAsync(reviewer, reviewerGrant.Refusals, vendor, reviewerSession, node, toolName, toolInput, ct) is { } behavior) {
                         RecordRefusal(reviewerGrant.Refusals, vendor, reviewer, reviewerSession, node, toolName, toolInput, behavior);
                         decision = new PermissionDecision(behavior, null, null);
                     } else {
@@ -746,7 +750,7 @@ internal sealed partial class LocalPermissionBridge(
                         var call = new ClaudeHostedPermissionCall(canonicalSessionId!, governed.AgentId, toolName, toolInput,
                             node["cwd"]?.GetValue<string>(), ToolUseIdOf(node), TranscriptPathOf(node));
                         policy = vendor == "codex"
-                            ? await CodexPtyPolicySeam.EvaluateAsync(call, snapshot, time, policyJudge, JudgeBudget, logger, _refusals, ct)
+                            ? await CodexPtyPolicySeam.EvaluateAsync(call, snapshot, time, policyJudge, JudgeBudget, logger, _refusals, EvaluationMode.Full, ct)
                             : await ClaudeHostedPolicySeam.EvaluateAsync(call, snapshot, time, policyJudge, judgeState, JudgeBudget, logger, _refusals, ct);
                     } catch (Exception ex) {
                         LogPolicyEvaluationFailed(logger, ex, governed.AgentId);
@@ -1080,10 +1084,16 @@ internal sealed partial class LocalPermissionBridge(
             KcapMcpRegistry.ReviewFlowUnattendedSafeTools.TryGetValue(server, out var tools) && tools.Contains(tool);
     }
 
+    /// <summary>Whether the daemon holds <paramref name="sessionId"/> as <paramref name="agent"/>'s own session, looked up by
+    /// the session alone: the agent id and cwd a request carries are its own claims.</summary>
+    bool IsOwnSession(AttributedAgent agent, string sessionId) =>
+        AttributeHandler?.Invoke(new PermissionAttribution(null, sessionId, null)) is { } owner && owner.AgentId == agent.AgentId;
+
     /// <summary>
     /// An unattended agent's permission request: denied, or null when Codex's own reviewer is to decide it. The
-    /// policy only restricts here: it was read from the checkout under review, so its allow must not widen what the
-    /// agent may do, and an incomplete policy, or a call it would ask a person about, is denied.
+    /// policy only restricts here, since it was read from the checkout under review: its rules apply as
+    /// <see cref="EvaluationMode.TightenOnly"/>, so an allow rule skips neither the judge nor Codex's reviewer, and an
+    /// incomplete policy, or a call it would ask a person about, is denied.
     /// </summary>
     async Task<string?> UnattendedBehaviorAsync(AttributedAgent agent, PermissionRefusalLedger refusals, string vendor,
             string sessionId, JsonNode node, string? toolName, JsonElement? toolInput, CancellationToken ct) {
@@ -1096,7 +1106,8 @@ internal sealed partial class LocalPermissionBridge(
                 var call = new ClaudeHostedPermissionCall(sessionId, agent.AgentId, toolName, toolInput,
                     node["cwd"]?.GetValue<string>(), ToolUseIdOf(node), TranscriptPathOf(node));
 
-                if (await CodexPtyPolicySeam.EvaluateAsync(call, snapshot, time, policyJudge, JudgeBudget, logger, refusals, ct) is { } decided) {
+                if (await CodexPtyPolicySeam.EvaluateAsync(
+                        call, snapshot, time, policyJudge, JudgeBudget, logger, refusals, EvaluationMode.TightenOnly, ct) is { } decided) {
                     leaveToCodex &= decided.Outcome is PolicyOutcome.Allow or PolicyOutcome.None
                                  && (decided.Event.FailureClass is null || decided.Event.FailureClass == PolicyJudgeResult.Uncertain);
                     _ = server.AppendAgentRunEventAsync(agent.AgentId,
@@ -1402,6 +1413,9 @@ internal sealed partial class LocalPermissionBridge(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Left {ToolName} to Codex auto-review for unattended participant session {SessionId}")]
     static partial void LogReviewerYieldedToCodexAutoReview(ILogger logger, string sessionId, string toolName);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Denied a request from reviewer {AgentId} naming session {SessionId}, which the daemon does not hold as its own")]
+    static partial void LogReviewerSessionUnproven(ILogger logger, string sessionId, string agentId);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Denied {ToolName} for unattended agent {AgentId}: nothing but a person could allow it")]
     static partial void LogUnattendedRequestDenied(ILogger logger, string? toolName, string agentId);

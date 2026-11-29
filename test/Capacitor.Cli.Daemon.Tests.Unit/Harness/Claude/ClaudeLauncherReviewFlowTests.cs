@@ -72,12 +72,14 @@ public class ClaudeLauncherReviewFlowTests {
     }
 
     /// <summary>Only kcap's permission hook answers an unattended prompt, so without it the reviewer must
-    /// not be put in a mode that can prompt.</summary>
+    /// not be put in a mode that can prompt. That mode honours a blanket allow rule the checkout under
+    /// review could carry, so the write/execute surface is denied outright.</summary>
     [Test]
-    public async Task Review_flow_launch_without_kcap_hooks_runs_in_dont_ask_mode() {
+    public async Task Review_flow_launch_without_kcap_hooks_runs_read_only_in_dont_ask_mode() {
         var args = NewLauncher(hooksWired: false).BuildArgs(NewCtx(isReviewFlow: true)).Args;
 
         await Assert.That(args[Array.IndexOf(args, "--permission-mode") + 1]).IsEqualTo("dontAsk");
+        await Assert.That(args[Array.IndexOf(args, "--disallowedTools") + 1]).IsEqualTo("Agent,Edit,MultiEdit,Write,NotebookEdit,Bash");
         await Assert.That(args).Contains("--allowedTools");
     }
 

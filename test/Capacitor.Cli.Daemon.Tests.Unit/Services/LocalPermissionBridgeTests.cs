@@ -38,6 +38,8 @@ public class LocalPermissionBridgeTests {
     // anything past 5s indicates a regression worth surfacing fast.
     static HttpClient CreateClient() => new() { Timeout = TimeSpan.FromSeconds(5) };
 
+    const string ReviewerSession = "0f8fad5bd9cb469fa16570867728950e";
+
     static AttributedAgent AutoReviewer() => new("reviewer-1", ApprovalsReviewer: "auto_review", Unattended: true);
 
     // ---------------------------------------------------------------------------------
@@ -1064,16 +1066,38 @@ public class LocalPermissionBridgeTests {
     public async Task Codex_reviewer_on_auto_review_leaves_a_sandbox_escalation_to_codex() {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
+            bridge.AttributeHandler = q => q.SessionId == ReviewerSession ? AutoReviewer() : null;
             await bridge.StartAsync(CancellationToken.None);
             var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
 
             using var client = CreateClient();
-            var payload = new { session_id = "abc", tool_name = "Bash" };
+            var payload = new { session_id = ReviewerSession, tool_name = "Bash" };
             using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request", JsonContent.Create(payload));
 
             await Assert.That((int)r.StatusCode).IsEqualTo(200);
             await Assert.That(server.Calls.Count).IsEqualTo(0);
             await Assert.That(await r.Content.ReadAsStringAsync()).IsEqualTo("{}");
+        } finally { await bridge.DisposeAsync(); }
+    }
+
+    /// <summary>The session a reviewer's escalation names is where its decision would be recorded, so one the
+    /// daemon does not hold as the reviewer's own is denied rather than evaluated or left to Codex.</summary>
+    [Test, NotInParallel(nameof(LocalPermissionBridgeTests))]
+    [Arguments("6ba7b8109dad11d180b400c04fd430c8")]
+    [Arguments("not-a-session")]
+    public async Task Codex_reviewer_escalation_naming_a_session_not_its_own_is_denied(string sessionId) {
+        var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
+        try {
+            bridge.AttributeHandler = q => q.SessionId == ReviewerSession ? AutoReviewer() : new AttributedAgent("someone-else");
+            await bridge.StartAsync(CancellationToken.None);
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
+
+            using var client = CreateClient();
+            using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request",
+                JsonContent.Create(new { session_id = sessionId, tool_name = "Bash" }));
+
+            await Assert.That(await Behavior(r)).IsEqualTo("deny");
+            await Assert.That(server.Calls.Count).IsEqualTo(0);
         } finally { await bridge.DisposeAsync(); }
     }
 

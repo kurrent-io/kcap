@@ -335,12 +335,12 @@ public class LocalPermissionBridgePolicyTests {
         await Assert.That(h.Server.BeginCount).IsEqualTo(0);
     }
 
-    /// The reviewed revision could add the allow rule itself, so an allow, like a call no rule decides, still
-    /// goes to Codex's reviewer.
+    /// The reviewed revision could add the allow rule itself, so an allow rule is not applied: the call goes to
+    /// Codex's reviewer exactly as one no rule matches.
     [Test, NotInParallel(nameof(LocalPermissionBridgePolicyTests))]
-    [Arguments("git status", "allow")]
-    [Arguments("cargo build", null)]
-    public async Task A_codex_reviewer_escalation_its_policy_does_not_refuse_is_left_to_codex(string command, string? requested) {
+    [Arguments("git status")]
+    [Arguments("cargo build")]
+    public async Task A_codex_reviewer_escalation_its_policy_does_not_refuse_is_left_to_codex(string command) {
         await using var h = new Harness(null);
         await h.StartAsync();
         var reviewer = h.RegisterAutoReviewer(Governed);
@@ -348,13 +348,7 @@ public class LocalPermissionBridgePolicyTests {
         var response = await h.PostToAsync(reviewer, command);
 
         await Assert.That(await response.Content.ReadAsStringAsync()).IsEqualTo("{}");
-        var events = h.Server.PolicyEvents();
-        if (requested is null) {
-            await Assert.That(events).IsEmpty();
-        } else {
-            await Assert.That(events.Single().RequestedOutcome).IsEqualTo(requested);
-            await Assert.That(events.Single().EffectiveOutcome).IsEqualTo("pass_through");
-        }
+        await Assert.That(h.Server.PolicyEvents()).IsEmpty();
     }
 
     /// A policy that did not build, or dropped a document, may have refused the call, so Codex's reviewer never
