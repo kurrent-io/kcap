@@ -451,22 +451,22 @@ public class SessionRailViewModelTests {
             using (rail) {
                 service.Agents.AddOrUpdate(Dto("a1", "/dev/alpha"));
                 service.Agents.AddOrUpdate(Dto("b1", "/dev/beta"));
-                var alpha = rail.Groups[0];
+                var alpha = rail.Groups.Single(g => g.Label == "alpha");
                 await Assert.That(alpha.IsExpanded).IsTrue();
                 alpha.ToggleCommand.Execute().Subscribe();
                 service.Agents.AddOrUpdate(Dto("a2", "/dev/alpha"));
                 rail.SelectedSessionKey = "local:a2";
                 await Assert.That(alpha.IsExpanded).IsFalse();
                 await Assert.That(alpha.CountText).IsEqualTo("2 live");
-                await Assert.That(rail.Groups[1].IsExpanded).IsTrue();
+                await Assert.That(rail.Groups.Single(g => g.Label == "beta").IsExpanded).IsTrue();
                 service.Agents.RemoveKeys(["a1", "a2"]);
                 service.Agents.AddOrUpdate(Dto("a3", "/dev/alpha"));
-                var recreated = rail.Groups[0];
+                var recreated = rail.Groups.Single(g => g.Label == "alpha");
                 await Assert.That(recreated.IsExpanded).IsFalse();
                 recreated.ToggleCommand.Execute().Subscribe();
                 service.Agents.RemoveKey("a3");
                 service.Agents.AddOrUpdate(Dto("a4", "/dev/alpha"));
-                await Assert.That(rail.Groups[0].IsExpanded).IsTrue();
+                await Assert.That(rail.Groups.Single(g => g.Label == "alpha").IsExpanded).IsTrue();
             }
         });
     }
@@ -1265,6 +1265,82 @@ public class SessionRailViewModelTests {
             await lockedRail.ResetFiltersCommand.Execute();
             await Assert.That(lockedRail.Scope).IsEqualTo(RailScope.Mine);
             await Assert.That(lockedRail.State).IsEqualTo(RailState.All);
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Repository_grouping_places_repositories_before_folders_before_no_repository_and_sorts_within_each_section() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var pending = new BehaviorSubject<IReadOnlySet<string>>(FrozenSet<string>.Empty);
+            using var directory = new FakeAgentDirectory();
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(Noon));
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time, agentsWithPending: pending);
+
+            AgentRow Repo(string id, string slug, DateTime created, DateTime? updated = null) =>
+                AgentRow.FromLocal(Dto(id, $"/src/{slug}", created: created),
+                    new RepoIdentity($"repo:{slug.ToLowerInvariant()}", slug)) with { LastActivityAt = updated };
+            AgentRow Folder(string id, string path, string leaf, DateTime created, DateTime? updated = null) =>
+                AgentRow.FromLocal(Dto(id, path, created: created),
+                    new RepoIdentity($"path:{path}", leaf)) with { LastActivityAt = updated };
+
+            directory.Rows.AddOrUpdate([
+                // Newer folder than some repos: must still sit in the Folders section below all Repositories.
+                Folder("f-perf", "/tmp/kcap-performance", "kcap-performance", Noon.AddDays(-5), Noon.AddMinutes(-1)),
+                Folder("f-user", "/Users/norton", "nortonandreev", Noon.AddDays(-1), Noon.AddDays(-10)),
+                Repo("r-web", "kurrent-io/kcap-web", Noon.AddDays(-2), Noon.AddDays(-20)),
+                Repo("r-cli", "kurrent-io/kcap", Noon.AddDays(-14), Noon.AddMinutes(-5)),
+                Repo("r-srv", "acme/alpha-server", Noon.AddDays(-30), Noon.AddDays(-12)),
+                AgentRow.FromLocal(Dto("none", null, created: Noon), RepoIdentity.NoRepository),
+            ]);
+
+            // Default (LastUpdated Descending): Repositories newest-updated first, then Folders newest-updated first, then No repository.
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["kurrent-io/kcap", "acme/alpha-server", "kurrent-io/kcap-web", "kcap-performance", "nortonandreev", "No repository"],
+                CollectionOrdering.Matching);
+            await Assert.That(rail.Groups.Select(g => g.IsSectionStart)).IsEquivalentTo(
+                [false, false, false, true, false, true],
+                CollectionOrdering.Matching);
+
+            // Ascending flips within each section while keeping Repositories -> Folders -> No repository.
+            rail.Descending = false;
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["kurrent-io/kcap-web", "acme/alpha-server", "kurrent-io/kcap", "nortonandreev", "kcap-performance", "No repository"],
+                CollectionOrdering.Matching);
+
+            // Created Descending orders each section by latest session CreatedAt.
+            rail.Descending = true;
+            rail.Sort = RailSort.Created;
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["kurrent-io/kcap-web", "kurrent-io/kcap", "acme/alpha-server", "nortonandreev", "kcap-performance", "No repository"],
+                CollectionOrdering.Matching);
+
+            // NeedsYou floats groups with live attention to the top of their section when pending changes without a row revision.
+            rail.Sort = RailSort.NeedsYou;
+            pending.OnNext(new HashSet<string>(StringComparer.Ordinal) { "r-web", "f-user" });
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["kurrent-io/kcap-web", "kurrent-io/kcap", "acme/alpha-server", "nortonandreev", "kcap-performance", "No repository"],
+                CollectionOrdering.Matching);
+            pending.OnNext(FrozenSet<string>.Empty);
+
+            // Title Ascending orders A-Z within Repositories and A-Z within Folders; Descending flips Z-A within each.
+            rail.Sort = RailSort.Title;
+            rail.Descending = false;
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["acme/alpha-server", "kurrent-io/kcap", "kurrent-io/kcap-web", "kcap-performance", "nortonandreev", "No repository"],
+                CollectionOrdering.Matching);
+            rail.Descending = true;
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["kurrent-io/kcap-web", "kurrent-io/kcap", "acme/alpha-server", "nortonandreev", "kcap-performance", "No repository"],
+                CollectionOrdering.Matching);
+
+            // Date grouping clears repository section dividers and follows chronological direction under Updated/Created.
+            rail.Sort = RailSort.LastUpdated;
+            rail.Grouping = RailGrouping.Date;
+            await Assert.That(rail.Groups.Any(g => g.IsSectionStart)).IsFalse();
+            var descDays = Labels(rail).ToArray();
+            rail.Descending = false;
+            await Assert.That(Labels(rail)).IsEquivalentTo(descDays.Reverse(), CollectionOrdering.Matching);
         });
     }
 }

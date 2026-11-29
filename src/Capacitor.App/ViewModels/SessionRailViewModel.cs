@@ -126,7 +126,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaisePropertyChanged(nameof(IsGroupedByDate));
             this.RaisePropertyChanged(nameof(IsGroupedByStatus));
             this.RaisePropertyChanged(nameof(IsGroupedByNone));
-            _groupComparer.OnNext(GroupComparer(value));
+            _groupComparer.OnNext(GroupComparer(value, Sort, Descending));
             _groupingChanges.OnNext(value);
             _regroup.OnNext(Unit.Default);
             this.RaisePropertyChanged(nameof(FiltersDiffer));
@@ -160,6 +160,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaisePropertyChanged(nameof(IsSortedByTitle));
             this.RaisePropertyChanged(nameof(IsSortedByNeedsYou));
             _rowComparer.OnNext(RowComparer(value, Descending));
+            _groupComparer.OnNext(GroupComparer(Grouping, value, Descending));
             _sortChanges.OnNext(value);
             this.RaisePropertyChanged(nameof(FiltersDiffer));
             Persist();
@@ -188,6 +189,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaiseAndSetIfChanged(ref _descending, value);
             this.RaisePropertyChanged(nameof(DirectionLabel));
             _rowComparer.OnNext(RowComparer(Sort, value));
+            _groupComparer.OnNext(GroupComparer(Grouping, Sort, value));
             this.RaisePropertyChanged(nameof(FiltersDiffer));
             Persist();
         }
@@ -378,7 +380,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         if (shownRows is not null) _stateFilter.Subscribe(shownRows.OnNext).DisposeWith(_disposables);
         _stateChanges = new BehaviorSubject<RailState>(_state).DisposeWith(_disposables);
         _rowComparer = new BehaviorSubject<IComparer<RailSessionViewModel>>(RowComparer(_sort, _descending)).DisposeWith(_disposables);
-        _groupComparer = new BehaviorSubject<IComparer<RailGroupViewModel>>(GroupComparer(_grouping)).DisposeWith(_disposables);
+        _groupComparer = new BehaviorSubject<IComparer<RailGroupViewModel>>(GroupComparer(_grouping, _sort, _descending)).DisposeWith(_disposables);
         _groupingChanges = new BehaviorSubject<RailGrouping>(_grouping).DisposeWith(_disposables);
         _sortChanges = new BehaviorSubject<RailSort>(_sort).DisposeWith(_disposables);
         _disposables.Add(_regroup);
@@ -454,7 +456,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         Groups = new ReadOnlyObservableCollection<RailGroupViewModel>(_groupsSource);
         Observable.FromEventPattern<NotifyCollectionChangedEventHandler, NotifyCollectionChangedEventArgs>(
                 handler => _groupsSource.CollectionChanged += handler, handler => _groupsSource.CollectionChanged -= handler)
-            .Subscribe(_ => QualifyRepositoryLabels())
+            .Subscribe(_ => {
+                QualifyRepositoryLabels();
+                UpdateGroupSectionStarts();
+            })
             .DisposeWith(_disposables);
         directory.Rows.Connect()
             .Filter(_stateFilter)
@@ -468,6 +473,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                     Persist();
                 }, ageTicks, openServerSession, _groupingChanges, _rowComparer, _sortChanges, sessionActions, endedListPartial))
             .DisposeMany()
+            .AutoRefreshOnObservable(g => g.SortKeyChanged)
             .SortAndBind(_groupsSource, _groupComparer)
             .Subscribe()
             .DisposeWith(_disposables);
@@ -635,6 +641,15 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         foreach (var group in repositories) group.Relabel(shown[group.Key], qualified: true);
     }
 
+    void UpdateGroupSectionStarts() {
+        for (var i = 0; i < _groupsSource.Count; i++) {
+            var group = _groupsSource[i];
+            group.IsSectionStart = i > 0
+                && group.Kind == RailGrouping.Repository
+                && GroupTier(_groupsSource[i - 1]) != GroupTier(group);
+        }
+    }
+
     string DayLabel(string key) {
         if (!DateOnly.TryParseExact(key["day:".Length..], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) return key;
         if (day == _today) return "Today";
@@ -670,26 +685,47 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     /// then a session the user must recover, even once ended; then everything else, which the
     /// direction orders by last updated. A Resuming row keeps the input wait of its last snapshot,
     /// so only a live Idle or Working row's wait counts.
-    internal static int AttentionRank(RailSessionViewModel row) => row.Status.Kind switch {
+    internal static int AttentionRank(RailSessionViewModel row) => AttentionRank(row.Row, row.Status.Kind);
+
+    internal static int AttentionRank(AgentRow row, AgentStatusKind statusKind) => statusKind switch {
         AgentStatusKind.NeedsYou or AgentStatusKind.Answer => 0,
-        AgentStatusKind.Idle or AgentStatusKind.Working when SessionStatusDots.WaitsOnUser(row.Row) => 0,
+        AgentStatusKind.Idle or AgentStatusKind.Working when SessionStatusDots.WaitsOnUser(row) => 0,
         AgentStatusKind.Failed or AgentStatusKind.DaemonDown or AgentStatusKind.Interrupted => 1,
         _ => 2,
     };
 
-    /// Repositories by label with "No repository" last; days newest first; statuses in their fixed order.
-    internal static IComparer<RailGroupViewModel> GroupComparer(RailGrouping grouping) =>
+    /// Repositories first, then folders, then "No repository" — ordered within each section by the
+    /// active sort; days newest first (or oldest first when ascending chronologically); statuses fixed.
+    internal static IComparer<RailGroupViewModel> GroupComparer(RailGrouping grouping, RailSort sort = RailSort.LastUpdated, bool descending = true) =>
         Comparer<RailGroupViewModel>.Create((a, b) => grouping switch {
-            RailGrouping.Repository => CompareRepositories(a, b),
-            RailGrouping.Date => string.CompareOrdinal(b.Key, a.Key),
+            RailGrouping.Repository => CompareRepositories(a, b, sort, descending),
+            RailGrouping.Date => sort is RailSort.LastUpdated or RailSort.Created && !descending
+                ? string.CompareOrdinal(a.Key, b.Key)
+                : string.CompareOrdinal(b.Key, a.Key),
             _ => string.CompareOrdinal(a.Key, b.Key),
         });
 
-    static int CompareRepositories(RailGroupViewModel a, RailGroupViewModel b) {
-        var byNoRepo = a.IsNoRepository.CompareTo(b.IsNoRepository);
-        if (byNoRepo != 0) return byNoRepo;
-        // The label before qualification: a qualified label changes as groups come and go, and the
-        // groups it tells apart stay side by side, in key order, which is their folder path's order.
+    static int GroupTier(RailGroupViewModel group) =>
+        group.IsNoRepository ? 2 : group.IsFolder ? 1 : 0;
+
+    static int CompareRepositories(RailGroupViewModel a, RailGroupViewModel b, RailSort sort, bool descending) {
+        var byTier = GroupTier(a).CompareTo(GroupTier(b));
+        if (byTier != 0) return byTier;
+
+        if (sort == RailSort.NeedsYou) {
+            var byRank = a.BestAttentionRank.CompareTo(b.BestAttentionRank);
+            if (byRank != 0) return byRank;
+        }
+
+        var (left, right) = descending ? (b, a) : (a, b);
+        var order = sort switch {
+            RailSort.Created => left.LatestCreatedAt.CompareTo(right.LatestCreatedAt),
+            RailSort.Title => StringComparer.OrdinalIgnoreCase.Compare(left.BaseLabel, right.BaseLabel),
+            _ => left.LatestActivityAt.CompareTo(right.LatestActivityAt),
+        };
+        if (order != 0) return order;
+
+        // Disambiguated groups sharing a BaseLabel stay side by side in path key order.
         var byLabel = StringComparer.OrdinalIgnoreCase.Compare(a.BaseLabel, b.BaseLabel);
         return byLabel != 0 ? byLabel : string.CompareOrdinal(a.Key, b.Key);
     }
