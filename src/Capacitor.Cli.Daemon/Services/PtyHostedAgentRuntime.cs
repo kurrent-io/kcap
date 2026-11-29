@@ -561,7 +561,7 @@ internal sealed partial class PtyHostedAgentRuntime(
         lock (_dialogGate) {
             if (_dialogGone is not null) return CompactionStart.PromptOpen;
 
-            _heldSends = WriteAfterAsync(_heldSends, "/compact", InputAuthor.Daemon);
+            _heldSends = WriteAfterAsync(_heldSends, "/compact", Dispatched(dispatchId));
 
             return CompactionStart.Started(_heldSends, finished: null);
         }

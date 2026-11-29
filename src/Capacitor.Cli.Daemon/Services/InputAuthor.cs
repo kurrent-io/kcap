@@ -21,7 +21,6 @@ internal readonly record struct InputAuthor {
     /// <summary>The session's owner, at a local surface such as the desktop composer</summary>
     public static InputAuthor Owner { get; } = new(null, null, true);
 
-    /// <summary>The daemon's own text, such as a resume nudge or a compaction: its row consumes its entry and takes no
-    /// stamp</summary>
+    /// <summary>The daemon's own text, such as a resume nudge: its row consumes its entry and takes no stamp</summary>
     public static InputAuthor Daemon { get; } = new(null, null, false);
 }

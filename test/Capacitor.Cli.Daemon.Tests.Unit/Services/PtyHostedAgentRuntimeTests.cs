@@ -1945,6 +1945,7 @@ public class PtyHostedAgentRuntimeTests {
     }
 
     static readonly Guid Dispatched = Guid.Parse("70000000-0000-4000-8000-000000000001");
+    static readonly Guid Compaction = Guid.Parse("70000000-0000-4000-8000-000000000003");
     const string Agent = "70000000000040008000000000000002";
 
     static InputLogState? Stored(string path) =>
@@ -1970,13 +1971,13 @@ public class PtyHostedAgentRuntimeTests {
         await await runtime.SendDispatchedInputAsync("run the tests", Dispatched);
         await runtime.SendOwnerInputAsync("look at the failure");
         await runtime.SendUserInputAsync("carry on where you left off");
-        await runtime.StartCompaction(Guid.NewGuid()).Written!;
+        await runtime.StartCompaction(Compaction).Written!;
 
         await Assert.That(Stored(tmp.PathTo("log.json"))!.Entries!.All(entry => entry.Written)).IsTrue();
         await Assert.That(log.Match(1, "line 1", "run the tests")).IsEqualTo(new Core.LineStamp(1, Dispatched, Agent, IsLocal: false));
         await Assert.That(log.Match(2, "line 2", "look at the failure")).IsEqualTo(new Core.LineStamp(2, null, null, IsLocal: true));
         await Assert.That(log.Match(3, "line 3", "carry on where you left off")).IsNull();
-        await Assert.That(log.Match(4, "line 4", "/compact")).IsNull();
+        await Assert.That(log.Match(4, "line 4", "/compact")).IsEqualTo(new Core.LineStamp(4, Compaction, Agent, IsLocal: false));
         await Assert.That(log.IsSuspended).IsFalse();
         await Assert.That(Stored(tmp.PathTo("log.json"))!.Entries).IsEmpty();
     }
