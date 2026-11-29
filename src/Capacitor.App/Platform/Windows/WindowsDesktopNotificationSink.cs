@@ -1,4 +1,3 @@
-using System.Security;
 using Avalonia;
 using Avalonia.Labs.Notifications;
 using Avalonia.Threading;
@@ -7,8 +6,8 @@ using Capacitor.App.Services.Notifications;
 
 namespace Capacitor.App.Platform.Windows;
 
-/// Windows toasts through Avalonia.Labs, which interpolates titles, bodies and labels into toast
-/// XML unescaped, and exposes async-void Initialize/Show/Close.
+/// Windows toasts through Avalonia.Labs, which exposes async-void Initialize/Show/Close. Labs
+/// escapes titles, bodies and labels into the toast XML itself, so they go in as plain text.
 internal sealed class WindowsDesktopNotificationSink : IDesktopNotificationSink, IDesktopNotificationAccess {
     const string AppUserModelId = "io.kurrent.kcap";
 
@@ -68,13 +67,13 @@ internal sealed class WindowsDesktopNotificationSink : IDesktopNotificationSink,
         try {
             var native = _manager.CreateNotification("attention");
             if (native is null) return;
-            native.Title = SecurityElement.Escape(notification.Title);
-            native.Message = SecurityElement.Escape(notification.Body);
+            native.Title = notification.Title;
+            native.Message = notification.Body;
             native.Tag = Guid.NewGuid().ToString("N");
             // Labs' numeric IDs restart at 1 in a new process. A queued COM action from an
             // old toast must not answer a new request that happens to reuse its numeric ID.
             var actions = notification.Actions.Select(a =>
-                (Source: a, Native: new NativeNotificationAction(SecurityElement.Escape(a.Label), Guid.NewGuid().ToString("N")))).ToArray();
+                (Source: a, Native: new NativeNotificationAction(a.Label, Guid.NewGuid().ToString("N")))).ToArray();
             native.SetActions(actions.Select(a => a.Native).ToArray());
             var actionIds = actions.ToDictionary(a => a.Native.Tag, a => a.Source.Id, StringComparer.Ordinal);
             _pending.Add(notification.Id, new(notification, native, actionIds, activated));

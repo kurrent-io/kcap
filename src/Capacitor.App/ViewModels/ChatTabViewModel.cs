@@ -310,14 +310,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public bool ShowsConnectionBanner => HasWorkspaceNotice && HasMessages;
     public bool ShowsEmptyState => EmptyState is not null;
     public SessionConnectionPresentation? EmptyState => HasMessages ? null : WorkspaceNotice ??
-        (PhaseNote.Length == 0 ? null : new SessionConnectionPresentation(PhaseNote,
+        (ShowsNotResumed ? TerminalNotices.NotResumed(_interruption) :
+         PhaseNote.Length == 0 ? null : new SessionConnectionPresentation(PhaseNote,
             ShowsTerminalOffer ? "The agent may be waiting for input in Terminal." : "",
             Phase is ChatTabPhase.Waiting or ChatTabPhase.Reading && !_launchPromptUnconfirmed,
             "Open Terminal", ShowsTerminalOffer ? ShowTerminalCommand : null));
 
     /// A working agent's chat is never empty for long, so an empty one is still waiting, read or not,
-    /// until the session ends.
+    /// until the session ends — unless a daemon restart left it with no process to wait for.
     public string PhaseNote => HasWorkspaceNotice || _items.Count > 0 ? "" : Phase switch {
+        ChatTabPhase.Waiting or ChatTabPhase.Reading when ShowsNotResumed => TerminalNotices.NotResumed(_interruption).Title,
         ChatTabPhase.Waiting or ChatTabPhase.Reading when !_ended && _launchPromptUnconfirmed => LaunchPromptUnconfirmedNote,
         ChatTabPhase.Waiting or ChatTabPhase.Reading when !_ended => "Waiting for chat…",
         ChatTabPhase.Missing     => _missingNote ?? "The transcript file is missing",
@@ -332,7 +334,20 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     /// Nothing in the chat yet can mean the agent is held at a prompt only its terminal shows, so
     /// the empty chat's note points there, unless the terminal-menu card already does.
-    public bool ShowsTerminalOffer => ShowTerminal is not null && PhaseNote.Length > 0 && !_ended && !ShowsTerminalMenu;
+    public bool ShowsTerminalOffer => ShowTerminal is not null && PhaseNote.Length > 0 && !_ended && !ShowsTerminalMenu && !NotResumed;
+
+    /// The daemon restarted and did not resume this agent. Its row has no process and no transcript
+    /// path, so no feed ever opens and nothing will arrive until a `kcap agent resume`.
+    bool NotResumed => !_ended && _status == InterruptedStatus;
+
+    /// An empty chat stands in for its rows with the not-resumed notice; a failed or missing read
+    /// keeps its own reason.
+    bool ShowsNotResumed => NotResumed && Phase is ChatTabPhase.Waiting or ChatTabPhase.Reading;
+
+    /// The not-resumed notice stands in for the chat's rows, so it is on screen only while there are none.
+    bool ShowsNotResumedNotice => !HasMessages && !HasWorkspaceNotice && ShowsNotResumed;
+
+    const string InterruptedStatus = "Interrupted";
 
     /// The empty-chat offer sits over the messages, so a chat with history has this one beside the
     /// activity row's warning instead.
@@ -348,6 +363,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         this.RaisePropertyChanged(nameof(ShowsConnectionBanner));
         this.RaisePropertyChanged(nameof(EmptyState));
         this.RaisePropertyChanged(nameof(ShowsEmptyState));
+        this.RaisePropertyChanged(nameof(ComposerHint));
     }
 
     /// The chips staged for the next prompt. A send clears the ones it carried, never the tray.
@@ -489,7 +505,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     }
 
     readonly ObservableAsPropertyHelper<string> _composerHint;
-    public string ComposerHint => HasWorkspaceNotice && _input.Availability != SendAvailability.Ready ? "" : _composerHint.Value;
+    /// A notice over the chat already says why nothing can be sent, so the composer does not repeat it.
+    public string ComposerHint =>
+        (HasWorkspaceNotice || ShowsNotResumedNotice) && _input.Availability != SendAvailability.Ready ? "" : _composerHint.Value;
 
     UsageLimitNoticeDto? _usageLimit;
     TerminalDialogDto? _terminalDialog;
@@ -643,6 +661,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public string UserTitle => _origin == AgentOrigin.Local || _isOwnedByCurrentUser ? "You" : "User";
 
     public string ModelLabel { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "default";
+
+    SessionModelCatalog _models = SessionModelCatalog.Empty;
+    ChatSessionInfo? _labelledSession;
+
+    void RefreshModelLabel() {
+        if (_labelledSession is { } info) ModelLabel = _models.LabelFor(info.Host, info.Vendor, info.Model, info.AccountId);
+    }
 
     /// The label and the bars come from one snapshot row, so they are swapped as one value.
     sealed record AccountStripState(string? Label, AccountUsageView? Usage);
@@ -912,13 +937,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<DateTimeOffset>? usageClock = null, IObservable<Unit>? signInCompleted = null,
             IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, Action<string>? openLink = null,
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
+            IObservable<SessionModelCatalog>? models = null,
             ChatMarks? chatMarks = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
-               findMemory: findMemory, chatMarks: chatMarks) { }
+               findMemory: findMemory, models: models, chatMarks: chatMarks) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -931,6 +957,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<Unit>? signInCompleted = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null,
             Action<string>? openLink = null, IObservable<AgentViewerAccess>? viewerAccess = null,
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
+            IObservable<SessionModelCatalog>? models = null,
             ChatMarks? chatMarks = null) {
         Topics = new(_items, chatMarks);
         Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
@@ -1032,6 +1059,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         session
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Subscribe(OnSession)
+            .DisposeWith(_disposables);
+        models?.ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(catalog => {
+                _models = catalog;
+                RefreshModelLabel();
+            })
             .DisposeWith(_disposables);
 
         if (accountReadings is not null)
@@ -1379,10 +1412,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _root = info.Root;
         _rootSubject.OnNext(info.Root);
         VendorLabel = HostedHarnessCatalog.LabelFor(_options, info.Vendor);
-        ModelLabel = HostedHarnessCatalog.ModelLabelFor(info.Vendor, info.Model ?? "");
+        _labelledSession = info;
+        RefreshModelLabel();
         ApplyAccount(info);
+        var wasNotResumed = NotResumed;
+        var previousInterruption = _interruption;
         _status = info.Status;
         _interruption = info.Interruption;
+        if (wasNotResumed != NotResumed || NotResumed && previousInterruption != _interruption) RaisePhaseNote();
         var writerDone = info is { Ended: true, WriterDone: true };
         if (writerDone && !_writerDone) _settleEpoch++;
         _writerDone = writerDone;

@@ -3,6 +3,7 @@ using System.Collections.Frozen;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Capacitor.App.Services;
+using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
@@ -146,6 +147,22 @@ public class RailSessionViewModelTests {
 
             row.Update(Row(status: "Completed") with { SessionId = "s1" });
             await Assert.That(Can(row.TerminateCommand)).IsFalse();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_status_tip_labels_a_remote_model_from_its_daemon_catalog_once_it_arrives() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var feeds = new SessionModelFeeds();
+            var remote = RemoteRow("a1") with { Vendor = "cursor", Model = "composer-2.5[fast=true]" };
+            using var row = new RailSessionViewModel(remote, new BehaviorSubject<string?>(null), NoPending, NotStale,
+                _ => { }, _ => { }, TimeProvider.System, models: feeds.Catalog);
+            await Assert.That(row.Status.Tip).Contains("Model\ncomposer-2.5[fast=true]");
+
+            feeds.Registry.OnNext([SessionModelFeeds.Daemon("work-mac", "u1", "cursor", ("composer-2.5", "Composer 2.5"))]);
+
+            await Assert.That(row.Status.Tip).Contains("Model\nComposer 2.5 (fast=true)");
         });
     }
 

@@ -18,6 +18,7 @@ public class PrCreateCommandTests {
     [Arguments("(git push || true) && gh pr create --fill")]
     [Arguments("url=$(gh pr create --fill) &&\necho \"$url\"")]
     [Arguments("GH_TOKEN=x /opt/homebrew/bin/gh pr create --fill")]
+    [Arguments("rtk gh pr create --fill")]
     [Arguments("bash -lc 'cd app && gh pr create --fill'")]
     [Arguments("url=$(gh pr create --fill) && echo \"$url\"")]
     [Arguments("url=$(gh pr create --fill) && echo ${url}")]
