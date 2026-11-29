@@ -655,7 +655,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             Title: _row.Title, WorktreePath: _workAccessDenied ? null : _row.WorktreePath,
             WorkLocation: _workAccessDenied ? null : _row.WorkLocation,
             BorrowedFrom: _workAccessDenied ? null : _row.BorrowedFrom, SessionId: sessionId,
-            Branch: _workAccessDenied ? null : _row.Branch, AwaitingInput: _row.AwaitingInput));
+            Branch: _workAccessDenied ? null : _row.Branch, AwaitingInput: _row.AwaitingInput, AccountId: _row.AccountId));
         if (string.IsNullOrEmpty(sessionId)) PullRequests?.ClearSession();
     }
 

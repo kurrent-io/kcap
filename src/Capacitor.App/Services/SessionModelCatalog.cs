@@ -19,17 +19,18 @@ public sealed class SessionModelCatalog {
 
     readonly Catalog _server;
     readonly MachineCatalog _local;
-    readonly IReadOnlyDictionary<(string Owner, string Name), MachineCatalog> _remote;
+    readonly FrozenDictionary<(string Owner, string Name), MachineCatalog> _remote;
 
     SessionModelCatalog(Catalog server, (Catalog? Models, Catalog? ByAccount) local, IReadOnlyList<DaemonInfo> registry) {
         _server = HomeViewModel.MergeCatalogs(null, server);
         _local = (HomeViewModel.MergeCatalogs(local.Models, server), local.ByAccount);
         var remote = new Dictionary<(string, string), MachineCatalog>();
-        foreach (var daemon in registry)
-            if (daemon.OwnerUserId is { } owner)
-                remote.TryAdd((owner, daemon.Name), (
-                    HomeViewModel.MergeCatalogs(VendorModelMaps.FromRegistry(daemon.VendorModels), server),
-                    VendorModelMaps.FromRegistry(daemon.VendorModelsByAccount)));
+        foreach (var daemon in registry) {
+            if (daemon.OwnerUserId is not { } owner) continue;
+            remote.TryAdd((owner, daemon.Name), (
+                HomeViewModel.MergeCatalogs(VendorModelMaps.FromRegistry(daemon.VendorModels), server),
+                VendorModelMaps.FromRegistry(daemon.VendorModelsByAccount)));
+        }
         _remote = remote.ToFrozenDictionary();
     }
 
