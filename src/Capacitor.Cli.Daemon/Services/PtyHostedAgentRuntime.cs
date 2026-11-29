@@ -628,8 +628,7 @@ internal sealed partial class PtyHostedAgentRuntime(
         long? entry    = null;
         var pasted     = false;
         var submitted  = false;
-        var delivery   = 0;
-        var keystrokes = 0;
+        int delivery, keystrokes;
         Task? arrived  = null;
 
         try {
