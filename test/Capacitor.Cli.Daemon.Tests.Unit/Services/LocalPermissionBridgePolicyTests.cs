@@ -39,19 +39,28 @@ public class LocalPermissionBridgePolicyTests {
         LocalPermissionBridge  Bridge { get; }
 
         public Harness(
-                PolicySnapshot? snapshot, string? approvalsReviewer = null, TimeSpan? personDeadline = null, bool policyUnavailable = false) {
+                PolicySnapshot? snapshot, string? approvalsReviewer = null, TimeSpan? personDeadline = null, bool policyUnavailable = false,
+                bool unattended = false) {
             Log    = new PermissionDecisionLog(Tmp.Path, NullLogger.Instance);
             Bridge = new LocalPermissionBridge(Server, NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance, TimeProvider.System, Broker, Log) {
-                AttributeHandler = _ => new AttributedAgent("agent-1", snapshot, approvalsReviewer, personDeadline, policyUnavailable),
+                AttributeHandler = _ => new AttributedAgent("agent-1", snapshot, approvalsReviewer, personDeadline, policyUnavailable, Unattended: unattended),
             };
         }
 
         public async Task StartAsync() => await Bridge.StartAsync(CancellationToken.None);
 
+        /// A reviewer token for an unattended Codex reviewer on auto-review, governed by its launch's policy.
+        public string RegisterAutoReviewer(PolicySnapshot? snapshot, bool policyUnavailable = false) =>
+            Bridge.RegisterReviewerToken(["kcap-review"],
+                agent: new AttributedAgent("agent-1", snapshot, "auto_review", PolicyUnavailable: policyUnavailable, Unattended: true));
+
         /// Posts a hook payload for one Bash command; the returned task completes when the hook is
         /// answered — immediately for a policy decision, on settlement for a parked request.
         public Task<HttpResponseMessage> PostAsync(string command, string vendor = "claude") =>
-            Client.PostAsync($"{Bridge.BaseUrl}/{vendor}/permission-request",
+            PostToAsync(Bridge.BaseUrl!, command, vendor);
+
+        public Task<HttpResponseMessage> PostToAsync(string baseUrl, string command, string vendor = "codex") =>
+            Client.PostAsync($"{baseUrl}/{vendor}/permission-request",
                 JsonContent.Create(new {
                     session_id = Session, tool_name = "Bash", tool_input = new { command },
                     agent_id = "agent-1", cwd = "/wt",
@@ -302,6 +311,79 @@ public class LocalPermissionBridgePolicyTests {
         h.Broker.TrySettle(pending.RequestId, Allow, "allow", "app");
 
         await Assert.That(await Harness.BehaviorOf(await response)).IsEqualTo("allow");
+    }
+
+    // === Unattended reviewers: the policy only restricts, Codex's reviewer decides the rest, nobody is asked ===
+
+    /// A reviewer's policy comes from the checkout under review, so its deny and ask refuse the escalation
+    /// and the audit records the deny it got, not a park nothing will settle.
+    [Test, NotInParallel(nameof(LocalPermissionBridgePolicyTests))]
+    [Arguments("git push --force", "deny")]
+    [Arguments("gh pr merge", "ask")]
+    public async Task A_codex_reviewer_escalation_its_policy_refuses_is_denied(string command, string requested) {
+        await using var h = new Harness(null);
+        await h.StartAsync();
+        var reviewer = h.RegisterAutoReviewer(Governed);
+
+        var response = await h.PostToAsync(reviewer, command);
+
+        await Assert.That(await Harness.BehaviorOf(response)).IsEqualTo("deny");
+        var evt = h.Server.PolicyEvents().Single();
+        await Assert.That(evt.Seam).IsEqualTo(PolicySeams.HostedCodexPermission);
+        await Assert.That(evt.RequestedOutcome).IsEqualTo(requested);
+        await Assert.That(evt.EffectiveOutcome).IsEqualTo("deny");
+        await Assert.That(h.Server.BeginCount).IsEqualTo(0);
+    }
+
+    /// The reviewed revision could add the allow rule itself, so an allow rule is not applied: the call goes to
+    /// Codex's reviewer exactly as one no rule matches.
+    [Test, NotInParallel(nameof(LocalPermissionBridgePolicyTests))]
+    [Arguments("git status")]
+    [Arguments("cargo build")]
+    public async Task A_codex_reviewer_escalation_its_policy_does_not_refuse_is_left_to_codex(string command) {
+        await using var h = new Harness(null);
+        await h.StartAsync();
+        var reviewer = h.RegisterAutoReviewer(Governed);
+
+        var response = await h.PostToAsync(reviewer, command);
+
+        await Assert.That(await response.Content.ReadAsStringAsync()).IsEqualTo("{}");
+        await Assert.That(h.Server.PolicyEvents()).IsEmpty();
+    }
+
+    /// A policy that did not build, or dropped a document, may have refused the call, so Codex's reviewer never
+    /// gets it, even when a surviving rule allows it.
+    [Test, NotInParallel(nameof(LocalPermissionBridgePolicyTests))]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_codex_reviewer_escalation_under_an_incomplete_policy_is_denied(bool policyUnavailable) {
+        await using var h = new Harness(null);
+        await h.StartAsync();
+        var reviewer = policyUnavailable
+            ? h.RegisterAutoReviewer(null, policyUnavailable: true)
+            : h.RegisterAutoReviewer(Governed with { Degraded = true, Degradations = ["/wt/.kcap/broken.yaml: unreadable"] });
+
+        var response = await h.PostToAsync(reviewer, "git status");
+
+        await Assert.That(await Harness.BehaviorOf(response)).IsEqualTo("deny");
+        await Assert.That(h.Server.BeginCount).IsEqualTo(0);
+    }
+
+    /// An unattended Claude reviewer prompts only where nothing has allowed the call, and nobody is there to
+    /// answer, so the shared token denies it at once, whatever its policy says.
+    [Test, NotInParallel(nameof(LocalPermissionBridgePolicyTests))]
+    [Arguments("git status")]
+    [Arguments("gh pr merge")]
+    [Arguments("cargo build")]
+    public async Task An_unattended_claude_request_is_denied_without_a_card(string command) {
+        await using var h = new Harness(Governed, unattended: true);
+        await h.StartAsync();
+
+        var response = await h.PostAsync(command);
+
+        await Assert.That(await Harness.BehaviorOf(response)).IsEqualTo("deny");
+        await Assert.That(h.Broker.PendingSnapshot().Count).IsEqualTo(0);
+        await Assert.That(h.Server.BeginCount).IsEqualTo(0);
     }
 }
 

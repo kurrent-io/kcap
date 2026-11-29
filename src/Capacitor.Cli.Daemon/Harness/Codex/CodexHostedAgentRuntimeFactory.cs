@@ -31,8 +31,8 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
     /// real <c>codex app-server</c> child is spawned via <see cref="Process"/>. A test can substitute
     /// an in-process fake peer to drive the app-server route without a child process.</param>
     /// <param name="connection">The server connection whose <c>RequestAcpInteractionAsync</c> forwards an
-    /// interactive launch's approvals to the user. Null in tests that never exercise interactive
-    /// approvals; reviewers (approvalPolicy:never) never build an approval bridge regardless.</param>
+    /// launch's approvals to the user. Null in tests that never exercise approvals; a launch under
+    /// approvalPolicy:never builds no approval bridge regardless.</param>
     /// <param name="refreshCapabilities">Asks the daemon to re-probe and re-advertise, when a launch finds the
     /// installed Codex no longer matches what was advertised. Null leaves the advertisement to the next refresh.</param>
     /// <param name="installedVersion">Test seam only: production probes the Codex at the PTY factory's CLI path.</param>
@@ -63,8 +63,8 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
     readonly PolicyJudgeGateway? _policyJudge;
     readonly AccountReadingSink? _readings;
 
-    /// <summary>A governed interactive launch evaluates each approval before it reaches a card; a reviewer
-    /// (approvals never raised) and an ungoverned launch take none.</summary>
+    /// <summary>A governed launch evaluates each approval before it reaches a card; one under <c>never</c>
+    /// raises none, and an ungoverned launch takes none.</summary>
     CodexHostedPolicySeam? PolicySeamFor(RuntimeStartContext ctx, string approval) =>
         ctx.PolicySnapshot is { IsEmpty: false } snapshot && _connection is { } connection
      && !string.Equals(approval, "never", StringComparison.Ordinal)
@@ -212,7 +212,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
             Approval:      approval,
             WritableRoots: [ctx.Worktree.Path],
             ClientVersion: string.IsNullOrEmpty(_config.Version) ? "0.0.0" : _config.Version,
-            ApprovalsReviewer: CodexPosturePolicy.Reviewer(ctx.CodexPosture),
+            ApprovalsReviewer: ReviewerOf(ctx),
             // Non-null only for a parked reviewer relaunch: the runtime reopens this thread via
             // thread/resume instead of thread/start (and the orchestrator suppresses the second
             // SessionStarted, since the resumed thread keeps its canonical id).
@@ -284,10 +284,13 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         // Only an envelope-sourced session carries this marker, so its rollout is not ingested a second
         // time beside the envelopes.
         if (emitEnvelopeTranscript) env[HostedAgent.HostedAppServerVar] = "1";
-        if (CodexPosturePolicy.Reviewer(ctx.CodexPosture) is CodexApprovalsReviewers.AutoReview)
+        if (ReviewerOf(ctx) is CodexApprovalsReviewers.AutoReview)
             env[HostedAgent.CodexAutoReviewVar] = "1";
         return env;
     }
+
+    static string? ReviewerOf(RuntimeStartContext ctx) =>
+        CodexPosturePolicy.Reviewer(ctx.Work, ctx.IsReview, ctx.IsReviewFlow, ctx.CodexPosture);
 
     // Materialize the child's environment over the daemon's own, where nothing inherited may speak for
     // this launch: an inherited envelope marker would make a non-emitting child's hook watcher stand

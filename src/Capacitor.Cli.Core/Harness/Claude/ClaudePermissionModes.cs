@@ -9,6 +9,10 @@ public static class ClaudePermissionModes {
     public const string Auto              = "auto";
     public const string BypassPermissions = "bypassPermissions";
 
+    /// <summary>Denies whatever would prompt. Not offered: the daemon uses it for an unattended reviewer
+    /// whose prompts no hook can answer.</summary>
+    public const string DontAsk = "dontAsk";
+
     public static readonly IReadOnlyList<string> Offered = [Manual, AcceptEdits, Auto, BypassPermissions];
 
     public static bool IsOffered(string token) => Offered.Contains(token, StringComparer.Ordinal);

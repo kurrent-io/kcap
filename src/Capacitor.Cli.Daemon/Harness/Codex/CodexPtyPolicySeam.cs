@@ -17,9 +17,9 @@ internal static class CodexPtyPolicySeam {
 
     internal static async Task<ClaudeHostedPolicyResult?> EvaluateAsync(
             ClaudeHostedPermissionCall call, PolicySnapshot snapshot, TimeProvider time, PolicyJudgeGateway? judge, TimeSpan judgeBudget,
-            ILogger logger, PermissionRefusalLedger refusals, CancellationToken ct) {
+            ILogger logger, PermissionRefusalLedger refusals, EvaluationMode mode, CancellationToken ct) {
         var action     = CodexHookActions.Normalize(call.ToolName, call.ToolInput, call.Cwd);
-        var evaluation = PolicyEngine.Evaluate(snapshot, action, EvaluationMode.Full);
+        var evaluation = PolicyEngine.Evaluate(snapshot, action, mode);
 
         switch (evaluation.Outcome) {
             case PolicyOutcome.Allow: return Result(PolicyOutcome.Allow, "allow", "allow", null);
@@ -51,7 +51,7 @@ internal static class CodexPtyPolicySeam {
         ClaudeHostedPolicyResult Result(PolicyOutcome outcome, string requested, string effective, PolicyJudgeResult? j) =>
             new(outcome, PolicyWire.Decision(
                 sessionId: call.SessionId, agentId: call.AgentId, vendor: Vendor, seam: PolicySeams.HostedCodexPermission,
-                snapshot: snapshot, mode: EvaluationMode.Full, requestedOutcome: requested, effectiveOutcome: effective,
+                snapshot: snapshot, mode: mode, requestedOutcome: requested, effectiveOutcome: effective,
                 action: PolicyWire.ToWire(action), matchedRules: PolicyWire.ToWire(evaluation.MatchedRules), time: time,
                 failureClass: j?.FailureClass, judge: j?.Consultation));
     }
