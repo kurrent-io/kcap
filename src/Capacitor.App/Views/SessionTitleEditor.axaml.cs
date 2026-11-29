@@ -37,31 +37,40 @@ public partial class SessionTitleEditor : UserControl {
     // Entering edit mode selects the whole title; a failed save hands the field back as it was; leaving
     // it from inside returns focus to the title, so a keyboard rename ends where it began.
     void OnModelChanged(object? sender, PropertyChangedEventArgs e) {
-        if (e.PropertyName == nameof(SessionTitleEditorViewModel.CanBeginRename)) SyncRenameHelp();
-        var editingChanged = e.PropertyName == nameof(SessionTitleEditorViewModel.IsEditing);
-        if (editingChanged && sender is SessionTitleEditorViewModel { IsEditing: false } && EditHoldsFocus()) {
-            var method = _endedByKey ? NavigationMethod.Tab : NavigationMethod.Unspecified;
-            Dispatcher.UIThread.Post(() => {
-                if (ReferenceEquals(sender, _model) && TitleText.Focusable) TitleText.Focus(method);
-            }, DispatcherPriority.Loaded);
-            return;
+        if (sender is not SessionTitleEditorViewModel model) return;
+        switch (e.PropertyName) {
+            case nameof(SessionTitleEditorViewModel.CanBeginRename):
+                SyncRenameHelp();
+                break;
+            case nameof(SessionTitleEditorViewModel.IsEditing) when model.IsEditing:
+                _endedByKey = false;
+                FocusInput(model, selectAll: true);
+                break;
+            case nameof(SessionTitleEditorViewModel.IsEditing) when EditHoldsFocus():
+                var method = _endedByKey ? NavigationMethod.Tab : NavigationMethod.Unspecified;
+                Dispatcher.UIThread.Post(() => {
+                    if (ReferenceEquals(model, _model) && TitleText.Focusable) TitleText.Focus(method);
+                }, DispatcherPriority.Loaded);
+                break;
+            case nameof(SessionTitleEditorViewModel.IsSaving) when model is { IsEditing: true, IsSaving: false }:
+                FocusInput(model, selectAll: false);
+                break;
         }
-        if (!editingChanged && e.PropertyName != nameof(SessionTitleEditorViewModel.IsSaving)) return;
-        if (sender is not SessionTitleEditorViewModel { IsEditing: true, IsSaving: false }) return;
-        if (editingChanged) _endedByKey = false;
-        Dispatcher.UIThread.Post(() => {
-            if (!ReferenceEquals(sender, _model) || !_model.IsInputEnabled) return;
-            TitleInput.Focus();
-            if (editingChanged) TitleInput.SelectAll();
-        }, DispatcherPriority.Loaded);
     }
+
+    void FocusInput(SessionTitleEditorViewModel model, bool selectAll) =>
+        Dispatcher.UIThread.Post(() => {
+            if (!ReferenceEquals(model, _model) || !model.IsInputEnabled) return;
+            TitleInput.Focus();
+            if (selectAll) TitleInput.SelectAll();
+        }, DispatcherPriority.Loaded);
 
     // Set when Enter or Escape ends the edit, so the title it returns to shows keyboard focus.
     bool _endedByKey;
 
     // A save disables the field, which drops its focus to nothing; focus somewhere else was the user's choice.
     bool EditHoldsFocus() =>
-        TitleEditing.IsKeyboardFocusWithin || TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() is null or TopLevel;
+        TitleEditing.IsKeyboardFocusWithin || TopLevel.GetTopLevel(this)?.FocusManager.GetFocusedElement() is null or TopLevel;
 
     void OnTitlePressed(object? sender, PointerPressedEventArgs e) {
         if (_model is not { CanBeginRename: true }) return;
