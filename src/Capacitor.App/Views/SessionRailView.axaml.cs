@@ -35,7 +35,7 @@ public partial class SessionRailView : UserControl {
 
         var focused = TopLevel.GetTopLevel(this)?.FocusManager.GetFocusedElement() as Visual;
         if (simplified) {
-            var hadHeaderFocus = focused is not null && focused.GetSelfAndVisualAncestors().Contains(LegacyRailHeader);
+            var hadHeaderFocus = Within(focused, LegacyRailHeader, RailGroupButton, RailSortButton, RailHarnessButton);
             foreach (var btn in new[] { RailGroupButton, RailSortButton, RailHarnessButton })
                 btn.Flyout?.Hide();
             if (hadHeaderFocus) {
@@ -45,7 +45,7 @@ public partial class SessionRailView : UserControl {
                 Avalonia.Threading.Dispatcher.UIThread.Post(() => target.Focus(NavigationMethod.Tab));
             }
         } else {
-            var hadHeaderFocus = focused is not null && focused.GetSelfAndVisualAncestors().Contains(SimplifiedRailHeader);
+            var hadHeaderFocus = Within(focused, SimplifiedRailHeader, SimplifiedFilterButton);
             SimplifiedFilterButton.Flyout?.Hide();
             if (hadHeaderFocus) {
                 var target = ReferenceEquals(focused, SimplifiedNewSessionButton) ? RailNewSessionButton
@@ -55,6 +55,12 @@ public partial class SessionRailView : UserControl {
             }
         }
     }
+
+    // An open menu's content sits in its own popup, outside the header's visual tree.
+    static bool Within(Visual? focused, Visual header, params Button[] menuAnchors) =>
+        focused?.GetSelfAndVisualAncestors() is { } ancestors
+        && (ancestors.Contains(header)
+            || menuAnchors.Any(a => a.Flyout is Flyout { IsOpen: true, Content: Visual menu } && ancestors.Contains(menu)));
 
     /// Calls <paramref name="painted"/> once, on the UI thread, with the time the first frame showing a
     /// session row was drawn: a row inside the scrolled viewport of a visible rail. Data alone does not

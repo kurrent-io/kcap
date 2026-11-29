@@ -246,4 +246,31 @@ public class RailKeyboardSmokeTests {
             static void Select(RadioButton choice) =>
                 ((Avalonia.Automation.Provider.ISelectionItemProvider)Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(choice)).Select();
         }));
+
+    /// Focus inside a header menu lives in the menu's popup, not under the header, and must still land on the
+    /// other header's matching button when the setting flips with the menu open.
+    [Test]
+    [Arguments(true, "SimplifiedFilterButton", "RailFilterButton")]
+    [Arguments(false, "RailGroupButton", "SimplifiedFilterButton")]
+    public Task Flipping_the_rail_with_a_header_menu_focused_moves_focus_to_the_other_header(bool fromSimplified, string menuButton, string expected) =>
+        AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, _) => {
+            var vm = (MainWindowViewModel)window.DataContext!;
+            vm.SimplifiedRail = fromSimplified;
+            Pump(window);
+            var anchor = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == menuButton);
+            var flyout = (Flyout)anchor.Flyout!;
+            flyout.ShowAt(anchor);
+            Pump(window);
+            var choice = ((Control)flyout.Content!).GetVisualDescendants().OfType<Control>()
+                .First(c => c is Button or RadioButton && c is { Focusable: true, IsEffectivelyVisible: true, IsEffectivelyEnabled: true });
+            choice.Focus(NavigationMethod.Tab);
+            Pump(window);
+            await Assert.That(choice.IsFocused).IsTrue();
+
+            vm.SimplifiedRail = !fromSimplified;
+            Pump(window);
+
+            await Assert.That(flyout.IsOpen).IsFalse();
+            await Assert.That(Focused(window)?.Name).IsEqualTo(expected);
+        }));
 }
