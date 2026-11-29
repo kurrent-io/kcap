@@ -265,4 +265,11 @@ public class ExperimentalCommandTests {
         await Assert.That(exit).IsEqualTo(1);
         await Assert.That(error).Contains("Usage: kcap experimental");
     }
+
+    [Test]
+    public async Task Help_lists_every_registered_experimental_feature() {
+        var help = EmbeddedResources.Load("help-experimental.txt");
+        foreach (var feature in ExperimentalFeatures.All)
+            await Assert.That(help).Contains(feature.Id);
+    }
 }

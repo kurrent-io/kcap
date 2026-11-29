@@ -1246,7 +1246,25 @@ public class SessionRailViewModelTests {
                 await Assert.That(rail.FiltersDiffer).IsFalse();
                 await Assert.That(rail.HasNarrowingFilters).IsFalse();
                 await Assert.That(persisted.Count).IsEqualTo(1);
+
+                // Qualified host/owner/repo labels keep the repo leaf as PrimaryLabel and host/owner/ as OwnerPrefix.
+                directory.Rows.AddOrUpdate(AgentRow.FromLocal(
+                    Dto("q1", "/src/a") with { Status = "Running" },
+                    new RepoIdentity("repo:ghe.corp/acme/kcap-cli", "ghe.corp/acme/kcap-cli")));
+                var qualified = rail.Groups.Single(g => g.Key == "repo:ghe.corp/acme/kcap-cli");
+                await Assert.That(qualified.OwnerPrefix).IsEqualTo("ghe.corp/acme/");
+                await Assert.That(qualified.PrimaryLabel).IsEqualTo("kcap-cli");
+
+                rail.Grouping = RailGrouping.Date;
+                await Assert.That(rail.Groups.All(g => g.IsDateGroup && !g.HasOwnerPrefix)).IsTrue();
             }
+
+            using var lockedDir = new FakeAgentDirectory();
+            using var lockedRail = new SessionRailViewModel(lockedDir, _ => { }, _ => { }, TimeProvider.System, scopeLocked: true);
+            lockedRail.State = RailState.Ended;
+            await lockedRail.ResetFiltersCommand.Execute();
+            await Assert.That(lockedRail.Scope).IsEqualTo(RailScope.Mine);
+            await Assert.That(lockedRail.State).IsEqualTo(RailState.All);
         });
     }
 }

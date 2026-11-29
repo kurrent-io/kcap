@@ -24,11 +24,14 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
     /// The label before another group with the same name made the rail qualify it.
     internal string BaseLabel { get; private set; }
     public string Label { get => _label; private set => this.RaiseAndSetIfChanged(ref _label, value); }
-    /// Leading <c>owner/</c> prefix for repository headers so the repo name can carry the visual weight.
-    public string OwnerPrefix => Kind == RailGrouping.Repository && !IsFolder && !IsNoRepository && _label.IndexOf('/') is > 0 and var slash
+    /// Leading <c>owner/</c> (or <c>host/owner/</c>) prefix for repository headers so the repo name keeps visual priority.
+    public string OwnerPrefix => Kind == RailGrouping.Repository && !IsFolder && !IsNoRepository && _label.LastIndexOf('/') is > 0 and var slash
         ? _label[..(slash + 1)]
         : "";
+    public bool HasOwnerPrefix => OwnerPrefix.Length > 0;
     public string PrimaryLabel => OwnerPrefix is { Length: > 0 } prefix ? _label[prefix.Length..] : _label;
+    public bool IsDateGroup => Kind == RailGrouping.Date;
+    public bool IsStatusGroup => Kind == RailGrouping.Status;
     public bool ShowsHeader => Kind != RailGrouping.None;
     public bool IsNoRepository { get; }
     /// Grouped by its folder rather than by a repository's remote, so the header must not read as one.
@@ -157,6 +160,7 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         if (Label == label) return;
         Label = label;
         this.RaisePropertyChanged(nameof(OwnerPrefix));
+        this.RaisePropertyChanged(nameof(HasOwnerPrefix));
         this.RaisePropertyChanged(nameof(PrimaryLabel));
         this.RaisePropertyChanged(nameof(RootDisplay));
         this.RaisePropertyChanged(nameof(Tooltip));

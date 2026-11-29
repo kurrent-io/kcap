@@ -2784,8 +2784,9 @@ public partial class App : Application {
         window.DataContext = vm;
         if (simplifiedSidebarEnabled is not null && nextWorkSwitchMayChange is not null) {
             var railSwitchWatch = ExperimentalSwitch.Flips(simplifiedSidebarEnabled, () => vm.SimplifiedRail, nextWorkSwitchMayChange, TaskPoolScheduler.Default)
+                .Select(_ => simplifiedSidebarEnabled())
                 .ObserveOn(RxSchedulers.MainThreadScheduler)
-                .Subscribe(_ => vm.SimplifiedRail = simplifiedSidebarEnabled());
+                .Subscribe(enabled => vm.SimplifiedRail = enabled);
             window.Closed += (_, _) => railSwitchWatch.Dispose();
         }
         window.Closed += (_, _) => vm.Search?.Dispose();

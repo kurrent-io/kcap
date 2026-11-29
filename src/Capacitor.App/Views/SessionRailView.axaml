@@ -41,6 +41,7 @@
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="CornerRadius" Value="7" />
             <Setter Property="MinHeight" Value="32" />
+            <Setter Property="Padding" Value="{DynamicResource KcapSessionRowPadding}" />
             <Setter Property="Cursor" Value="Hand" />
             <!-- A negative BetweenShowDelay makes every row wait the full ShowDelay; Avalonia's
                  default opens the next row's tip instantly while the pointer sweeps the rail. -->
@@ -61,6 +62,8 @@
             <Setter Property="CornerRadius" Value="4" />
             <Setter Property="Padding" Value="4,0" />
             <Setter Property="MinHeight" Value="20" />
+            <Setter Property="VerticalAlignment" Value="Bottom" />
+            <Setter Property="Margin" Value="4,0,4,4" />
             <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Button.railPr /template/ ContentPresenter#PART_ContentPresenter">
@@ -83,9 +86,13 @@
         <!-- Two segments share one line only at the rail's default width or wider. -->
         <Style Selector="Button.railSegmentItem">
             <Setter Property="Padding" Value="9,3" />
+            <Setter Property="MinHeight" Value="24" />
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.railSegmentItem.active">
+            <Setter Property="AutomationProperties.HelpText" Value="Selected" />
         </Style>
         <Style Selector="Border.railScopeSegment:disabled">
             <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
@@ -114,7 +121,7 @@
         <Style Selector="Grid.railHarnessRow Button.railHarnessOnly">
             <Setter Property="Opacity" Value="0" />
             <Setter Property="Padding" Value="6,2" />
-            <Setter Property="MinHeight" Value="0" />
+            <Setter Property="MinHeight" Value="24" />
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
             <Setter Property="Foreground" Value="{StaticResource KcapInfoBrush}" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
@@ -265,11 +272,78 @@
             <Setter Property="CornerRadius" Value="10" />
         </Style>
         <Style Selector="Button#RailInboxButton, Button#RailHelpButton">
+            <Setter Property="Width" Value="{StaticResource KcapMinTargetSize}" />
+            <Setter Property="Height" Value="{StaticResource KcapMinTargetSize}" />
+            <Setter Property="MinWidth" Value="{StaticResource KcapMinTargetSize}" />
+            <Setter Property="MinHeight" Value="{StaticResource KcapMinTargetSize}" />
+            <Setter Property="Padding" Value="0" />
             <Setter Property="CornerRadius" Value="6" />
+        </Style>
+        <Style Selector="Button#RailHelpButton">
+            <Setter Property="VerticalAlignment" Value="Bottom" />
+            <Setter Property="Margin" Value="10,0,0,0" />
+        </Style>
+        <Style Selector="Panel#RailInboxHost">
+            <Setter Property="VerticalAlignment" Value="Bottom" />
+            <Setter Property="Margin" Value="10,0,0,0" />
+        </Style>
+        <Style Selector="Border#RailInboxBadge">
+            <Setter Property="Margin" Value="0,-6,-6,0" />
+            <Setter Property="MinWidth" Value="18" />
+            <Setter Property="Height" Value="18" />
+            <Setter Property="Padding" Value="5,0" />
+            <Setter Property="CornerRadius" Value="9" />
+        </Style>
+        <Style Selector="StackPanel#RailFooterPanel">
+            <Setter Property="Margin" Value="16,10,16,10" />
+        </Style>
+        <Style Selector="StackPanel.railGroupStack">
+            <Setter Property="Margin" Value="8,10,8,0" />
+        </Style>
+        <Style Selector="Border.sectionBody">
+            <Setter Property="Padding" Value="8,2,0,2" />
+        </Style>
+        <Style Selector="StackPanel#RailPaging">
+            <Setter Property="Margin" Value="8,8,8,6" />
+        </Style>
+        <Style Selector="Button#RailShowMoreButton">
+            <Setter Property="Padding" Value="10,5" />
+        </Style>
+        <Style Selector="TextBlock#RailLoadedText,
+                         TextBlock#RailCapNote,
+                         TextBlock#RailLiveNotShownText">
+            <Setter Property="Margin" Value="8,0" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button#RailInboxButton,
                          :is(TopLevel).modern Button#RailHelpButton">
             <Setter Property="CornerRadius" Value="8" />
+        </Style>
+
+        <!-- Style-driven Classic vs. Simplified branch visibility and single-avatar fetch gating. -->
+        <Style Selector="Grid.simplifiedGroupLabel,
+                         Grid.simplifiedRowBody,
+                         TextBlock.simplifiedPrLabel,
+                         Panel.simplifiedInlinePrSpacer">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="views|SessionRailView:not(.simplified) views|RemoteAvatar.classicAvatar" x:DataType="vm:RailSessionViewModel">
+            <Setter Property="Url" Value="{Binding OwnerAvatarUrl}" />
+        </Style>
+        <Style Selector="views|SessionRailView.simplified TextBlock.classicGroupLabel,
+                         views|SessionRailView.simplified StackPanel.classicRowBody,
+                         views|SessionRailView.simplified TextBlock.classicPrLabel">
+            <Setter Property="IsVisible" Value="False" />
+        </Style>
+        <Style Selector="views|SessionRailView.simplified Grid.simplifiedGroupLabel,
+                         views|SessionRailView.simplified Grid.simplifiedRowBody,
+                         views|SessionRailView.simplified TextBlock.simplifiedPrLabel">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="views|SessionRailView.simplified Panel.simplifiedInlinePrSpacer.inlineActive">
+            <Setter Property="IsVisible" Value="True" />
+        </Style>
+        <Style Selector="views|SessionRailView.simplified views|RemoteAvatar.simplifiedAvatar" x:DataType="vm:RailSessionViewModel">
+            <Setter Property="Url" Value="{Binding OwnerAvatarUrl}" />
         </Style>
 
         <!-- Simplified session rail (behind the simplified-sidebar experimental flag). -->
@@ -293,6 +367,20 @@
             <Setter Property="Height" Value="30" />
             <Setter Property="MinHeight" Value="30" />
             <Setter Property="Padding" Value="0" />
+            <Setter Property="ToolTip.Tip" Value="View and filter sessions · Default settings" />
+            <Setter Property="AutomationProperties.Name" Value="View and filter sessions" />
+            <Setter Property="AutomationProperties.HelpText" Value="Default list settings. Adjust scope, status, grouping, sorting, or harnesses." />
+        </Style>
+        <Style Selector="views|SessionRailView.simplified Button#SimplifiedFilterButton.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass views|SessionRailView.simplified Button#SimplifiedFilterButton.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
+        </Style>
+        <Style Selector="views|SessionRailView.simplified Button#SimplifiedFilterButton.custom">
+            <Setter Property="ToolTip.Tip" Value="View and filter sessions · Custom settings applied" />
+            <Setter Property="AutomationProperties.Name" Value="View and filter sessions (customised)" />
+            <Setter Property="AutomationProperties.HelpText" Value="Custom view or filter settings applied." />
         </Style>
         <Style Selector="views|SessionRailView.simplified Button#SimplifiedFilterButton views|AppIcon">
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
@@ -326,63 +414,91 @@
                          :is(TopLevel).modern Button#SimplifiedSortDirectionButton">
             <Setter Property="CornerRadius" Value="8" />
         </Style>
-        <Style Selector="Button.simplifiedMenuChoice">
+        <Style Selector="RadioButton.simplifiedMenuChoice">
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Padding" Value="8,4" />
             <Setter Property="MinHeight" Value="28" />
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
             <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Center" />
-            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="Template">
+                <ControlTemplate TargetType="RadioButton">
+                    <Border Name="ChoiceBorder"
+                            Background="{TemplateBinding Background}"
+                            BorderBrush="{TemplateBinding BorderBrush}"
+                            BorderThickness="{TemplateBinding BorderThickness}"
+                            CornerRadius="{TemplateBinding CornerRadius}"
+                            Padding="{TemplateBinding Padding}">
+                        <ContentPresenter Name="PART_ContentPresenter"
+                                          Content="{TemplateBinding Content}"
+                                          ContentTemplate="{TemplateBinding ContentTemplate}"
+                                          Foreground="{TemplateBinding Foreground}"
+                                          HorizontalAlignment="Center"
+                                          VerticalAlignment="Center" />
+                    </Border>
+                </ControlTemplate>
+            </Setter>
         </Style>
-        <Style Selector="Button.simplifiedMenuChoice /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
-            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
-        </Style>
-        <Style Selector="Button.simplifiedMenuChoice:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         Button.simplifiedMenuChoice:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="RadioButton.simplifiedMenuChoice:pointerover,
+                         RadioButton.simplifiedMenuChoice:pressed">
             <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
-        <Style Selector="Button.simplifiedMenuChoice.active">
-            <Setter Property="FontWeight" Value="SemiBold" />
-        </Style>
-        <Style Selector="Button.simplifiedMenuChoice.active /template/ ContentPresenter#PART_ContentPresenter,
-                         Button.simplifiedMenuChoice.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="RadioButton.simplifiedMenuChoice:checked,
+                         RadioButton.simplifiedMenuChoice:checked:pointerover,
+                         RadioButton.simplifiedMenuChoice:checked:pressed">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.simplifiedMenuChoice">
+        <Style Selector="RadioButton.simplifiedMenuChoice:focus-visible /template/ Border#ChoiceBorder">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
+            <Setter Property="BorderThickness" Value="2" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice">
             <Setter Property="CornerRadius" Value="8" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.simplifiedMenuChoice:not(.active) /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice:not(:checked)">
             <Setter Property="Background" Value="{DynamicResource KcapModernSegmentTrackBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modernGlass Button.simplifiedMenuChoice:not(.active):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modernGlass Button.simplifiedMenuChoice:not(.active):pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice:not(:checked):pointerover,
+                         :is(TopLevel).modern RadioButton.simplifiedMenuChoice:not(:checked):pressed">
+            <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass RadioButton.simplifiedMenuChoice:not(:checked):pointerover,
+                         :is(TopLevel).modernGlass RadioButton.simplifiedMenuChoice:not(:checked):pressed">
             <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource KcapModernChipBorderBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.simplifiedMenuChoice.active /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.simplifiedMenuChoice.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice:checked,
+                         :is(TopLevel).modern RadioButton.simplifiedMenuChoice:checked:pointerover,
+                         :is(TopLevel).modern RadioButton.simplifiedMenuChoice:checked:pressed">
             <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
             <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSelectionBorderBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
+        <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice:focus-visible /template/ Border#ChoiceBorder">
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFlyoutFocusRing}" />
+        </Style>
         <Style Selector="Button.simplifiedFilterPill">
-            <Setter Property="Padding" Value="7,2" />
+            <Setter Property="Padding" Value="8,2" />
             <Setter Property="MinHeight" Value="24" />
             <Setter Property="CornerRadius" Value="999" />
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
@@ -391,6 +507,7 @@
             <Setter Property="Margin" Value="2,8,2,0" />
         </Style>
         <Style Selector="views|SessionRailView.simplified Button.railRepoHeader">
+            <Setter Property="Margin" Value="0" />
             <Setter Property="Padding" Value="6,4" />
             <Setter Property="MinHeight" Value="24" />
         </Style>
@@ -404,11 +521,18 @@
             <Setter Property="MinHeight" Value="28" />
         </Style>
         <Style Selector="views|SessionRailView.simplified Button.railPr">
-            <Setter Property="Margin" Value="4,0,6,4" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+            <Setter Property="MaxWidth" Value="96" />
+            <Setter Property="Margin" Value="4,0,6,2" />
         </Style>
         <Style Selector="views|SessionRailView.simplified Button.railPr.singleLinePr">
             <Setter Property="VerticalAlignment" Value="Center" />
             <Setter Property="Margin" Value="4,0,0,0" />
+        </Style>
+        <Style Selector="views|SessionRailView.simplified Button.railAlertLink">
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style Selector="views|SessionRailView.simplified StackPanel#RailPaging">
             <Setter Property="Margin" Value="2,8,2,6" />
@@ -494,9 +618,16 @@
             <Setter Property="IsVisible" Value="True" />
         </Style>
         <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Button.simplifiedFilterPill">
-            <Setter Property="Background" Value="{DynamicResource KcapModernChipRestBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassRimBrush}" />
             <Setter Property="CornerRadius" Value="999" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass views|SessionRailView.simplified Button.simplifiedFilterPill /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernChipRestBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernChipBorderBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass views|SessionRailView.simplified Button.simplifiedFilterPill:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modernGlass views|SessionRailView.simplified Button.simplifiedFilterPill:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernChipHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernChipHoverBorderBrush}" />
         </Style>
     </UserControl.Styles>
 
@@ -690,10 +821,10 @@
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
                         <Button x:Name="SimplifiedNewSessionButton" Grid.Column="0" Classes="kcapChip simplifiedNewSession"
                                 Command="{Binding NewSessionCommand}"
-                                ToolTip.Tip="{x:Static views:ShortcutLabels.NewSession}"
+                                ToolTip.Tip="{x:Static views:ShortcutLabels.NewSessionTip}"
                                 AutomationProperties.Name="New session">
                             <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center" HorizontalAlignment="Center">
-                                <views:AppIcon Classes="newSessionPlus" Kind="Plus" Size="13" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
+                                <views:AppIcon Classes="newSessionPlus" Kind="Plus" Size="14" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
                                 <views:AppIcon Classes="newSessionCompose" Kind="SquarePen" Size="14" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
                                 <TextBlock Classes="newSessionWord" Text="New" FontSize="{StaticResource KcapFontSizeSmall}"
                                            FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
@@ -704,7 +835,7 @@
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                 Command="{Binding OpenSearchCommand}" AutomationProperties.Name="Search sessions">
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
-                                <views:AppIcon Kind="Search" Size="13" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                <views:AppIcon Kind="Search" Size="14" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
                                 <TextBlock Text="Search…" Grid.Column="1" FontSize="{StaticResource KcapFontSizeSmall}"
                                            Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                 <TextBlock Text="{x:Static views:ShortcutLabels.Search}" Grid.Column="2" FontSize="{StaticResource KcapFontSizeCaption}"
@@ -715,132 +846,134 @@
                         <Panel Grid.Column="2" IsVisible="{Binding Rail, Converter={x:Static ObjectConverters.IsNotNull}}">
                             <Button x:Name="SimplifiedFilterButton" Classes="kcapGhost kcapIcon"
                                     DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
-                                    Classes.custom="{Binding FiltersDiffer}"
-                                    ToolTip.Tip="View and filter sessions"
-                                    AutomationProperties.Name="View and filter sessions">
+                                    Classes.custom="{Binding FiltersDiffer}">
                                 <views:AppIcon Kind="SlidersHorizontal" Size="14" />
                                 <Button.Flyout>
-                                    <Flyout Placement="BottomEdgeAlignedLeft" VerticalOffset="6" FlyoutPresenterClasses="kcapPanel">
-                                        <StackPanel Spacing="10" Margin="12" Width="276">
-                                            <Grid ColumnDefinitions="*,Auto" MinHeight="24">
-                                                <TextBlock Text="View &amp; filters" FontSize="{StaticResource KcapFontSizeBody}"
-                                                           FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
-                                                <Button x:Name="SimplifiedResetFiltersButton" Grid.Column="1" Classes="kcapChip" Content="Reset"
-                                                        Command="{Binding ResetFiltersCommand}" IsVisible="{Binding FiltersDiffer}"
-                                                        AutomationProperties.Name="Reset view and filters" />
-                                            </Grid>
-
-                                            <StackPanel Spacing="8">
-                                                <Grid ColumnDefinitions="*,Auto" IsEnabled="{Binding CanChangeScope}"
-                                                      ToolTip.Tip="{Binding ScopeTip}" ToolTip.ShowOnDisabled="True">
-                                                    <TextBlock Text="Scope" FontSize="{StaticResource KcapFontSizeSmall}"
-                                                               Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
-                                                    <Border Grid.Column="1" Classes="kcapSegment" HorizontalAlignment="Right">
-                                                        <StackPanel Orientation="Horizontal" Spacing="2">
-                                                            <Button Content="Mine" Classes="kcapSegmentItem railSegmentItem"
-                                                                    Classes.active="{Binding IsMine}" Command="{Binding SetScopeCommand}"
-                                                                    CommandParameter="{x:Static client:RailScope.Mine}" AutomationProperties.Name="Mine" />
-                                                            <Button Content="Team" Classes="kcapSegmentItem railSegmentItem"
-                                                                    Classes.active="{Binding IsTeam}" Command="{Binding SetScopeCommand}"
-                                                                    CommandParameter="{x:Static client:RailScope.Team}" AutomationProperties.Name="Team" />
-                                                        </StackPanel>
-                                                    </Border>
-                                                </Grid>
-
-                                                <Grid ColumnDefinitions="*,Auto">
-                                                    <TextBlock Text="Status" FontSize="{StaticResource KcapFontSizeSmall}"
-                                                               Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
-                                                    <Border Grid.Column="1" Classes="kcapSegment" HorizontalAlignment="Right">
-                                                        <StackPanel Orientation="Horizontal" Spacing="2">
-                                                            <Button Content="All" Classes="kcapSegmentItem railSegmentItem"
-                                                                    Classes.active="{Binding IsAll}" Command="{Binding SetStateCommand}"
-                                                                    CommandParameter="{x:Static vm:RailState.All}" AutomationProperties.Name="All sessions" />
-                                                            <Button Content="Live" Classes="kcapSegmentItem railSegmentItem"
-                                                                    Classes.active="{Binding IsLive}" Command="{Binding SetStateCommand}"
-                                                                    CommandParameter="{x:Static vm:RailState.Live}" AutomationProperties.Name="Live sessions" />
-                                                            <Button Content="Ended" Classes="kcapSegmentItem railSegmentItem"
-                                                                    Classes.active="{Binding IsEnded}" Command="{Binding SetStateCommand}"
-                                                                    CommandParameter="{x:Static vm:RailState.Ended}" AutomationProperties.Name="Ended sessions" />
-                                                        </StackPanel>
-                                                    </Border>
-                                                </Grid>
-                                            </StackPanel>
-
-                                            <Border Height="1" Background="{StaticResource KcapBorderBrush}" />
-
-                                            <StackPanel Spacing="6">
-                                                <TextBlock Classes="simplifiedFlyoutSectionTitle" Text="Group by" />
-                                                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
-                                                    <Button Grid.Row="0" Grid.Column="0" Content="Repository" Classes="kcapGhost simplifiedMenuChoice"
-                                                            Classes.active="{Binding IsGroupedByRepository}" Command="{Binding SetGroupingCommand}"
-                                                            CommandParameter="{x:Static vm:RailGrouping.Repository}" AutomationProperties.Name="Group by repository" />
-                                                    <Button Grid.Row="0" Grid.Column="1" Content="Date" Classes="kcapGhost simplifiedMenuChoice"
-                                                            Classes.active="{Binding IsGroupedByDate}" Command="{Binding SetGroupingCommand}"
-                                                            CommandParameter="{x:Static vm:RailGrouping.Date}" AutomationProperties.Name="Group by date" />
-                                                    <Button Grid.Row="1" Grid.Column="0" Content="Status" Classes="kcapGhost simplifiedMenuChoice"
-                                                            Classes.active="{Binding IsGroupedByStatus}" Command="{Binding SetGroupingCommand}"
-                                                            CommandParameter="{x:Static vm:RailGrouping.Status}" AutomationProperties.Name="Group by status" />
-                                                    <Button Grid.Row="1" Grid.Column="1" Content="No grouping" Classes="kcapGhost simplifiedMenuChoice"
-                                                            Classes.active="{Binding IsGroupedByNone}" Command="{Binding SetGroupingCommand}"
-                                                            CommandParameter="{x:Static vm:RailGrouping.None}" AutomationProperties.Name="No grouping" />
-                                                </Grid>
-                                            </StackPanel>
-
-                                            <Border Height="1" Background="{StaticResource KcapBorderBrush}" />
-
-                                            <StackPanel Spacing="6">
+                                    <Flyout Placement="BottomEdgeAlignedRight" VerticalOffset="6" FlyoutPresenterClasses="kcapPanel"
+                                            Opened="OnSimplifiedFilterFlyoutOpened" Closed="OnSimplifiedFilterFlyoutClosed">
+                                        <ScrollViewer x:Name="SimplifiedFilterScroll" MaxHeight="440"
+                                                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                            <StackPanel Spacing="10" Margin="12" Width="276">
                                                 <Grid ColumnDefinitions="*,Auto" MinHeight="24">
-                                                    <TextBlock Classes="simplifiedFlyoutSectionTitle" Text="Sort by" />
-                                                    <Button x:Name="SimplifiedSortDirectionButton" Grid.Column="1" Classes="kcapGhost"
-                                                            Command="{Binding ToggleDirectionCommand}"
-                                                            ToolTip.Tip="Toggle sort direction"
-                                                            AutomationProperties.Name="{Binding DirectionLabel}">
-                                                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
-                                                            <Panel VerticalAlignment="Center">
-                                                                <views:AppIcon Kind="ArrowDown" Size="12" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding Descending}" />
-                                                                <views:AppIcon Kind="ArrowUp" Size="12" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding !Descending}" />
-                                                            </Panel>
-                                                            <TextBlock Text="{Binding DirectionLabel}" FontSize="{StaticResource KcapFontSizeCaption}"
-                                                                       Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
-                                                        </StackPanel>
-                                                    </Button>
+                                                    <TextBlock Text="View &amp; filters" FontSize="{StaticResource KcapFontSizeBody}"
+                                                               FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
+                                                    <Button x:Name="SimplifiedResetFiltersButton" Grid.Column="1" Classes="kcapChip" Content="Reset"
+                                                            Command="{Binding ResetFiltersCommand}" Click="OnSimplifiedFilterResetClick"
+                                                            IsVisible="{Binding FiltersDiffer}"
+                                                            AutomationProperties.Name="Reset view and filters" />
                                                 </Grid>
-                                                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
-                                                    <Button Grid.Row="0" Grid.Column="0" Content="Last updated" Classes="kcapGhost simplifiedMenuChoice"
-                                                            Classes.active="{Binding IsSortedByLastUpdated}" Command="{Binding SetSortCommand}"
-                                                            CommandParameter="{x:Static vm:RailSort.LastUpdated}" AutomationProperties.Name="Sort by last updated" />
-                                                    <Button Grid.Row="0" Grid.Column="1" Content="Created" Classes="kcapGhost simplifiedMenuChoice"
-                                                            Classes.active="{Binding IsSortedByCreated}" Command="{Binding SetSortCommand}"
-                                                            CommandParameter="{x:Static vm:RailSort.Created}" AutomationProperties.Name="Sort by created" />
-                                                    <Button Grid.Row="1" Grid.Column="0" Content="Needs you" Classes="kcapGhost simplifiedMenuChoice"
-                                                            Classes.active="{Binding IsSortedByNeedsYou}" Command="{Binding SetSortCommand}"
-                                                            CommandParameter="{x:Static vm:RailSort.NeedsYou}" AutomationProperties.Name="Sort by needs you" />
-                                                    <Button Grid.Row="1" Grid.Column="1" Content="Title" Classes="kcapGhost simplifiedMenuChoice"
-                                                            Classes.active="{Binding IsSortedByTitle}" Command="{Binding SetSortCommand}"
-                                                            CommandParameter="{x:Static vm:RailSort.Title}" AutomationProperties.Name="Sort by title" />
-                                                </Grid>
-                                            </StackPanel>
 
-                                            <Border Height="1" Background="{StaticResource KcapBorderBrush}" />
+                                                <StackPanel Spacing="8">
+                                                    <Grid ColumnDefinitions="*,Auto" IsEnabled="{Binding CanChangeScope}"
+                                                          ToolTip.Tip="{Binding ScopeTip}" ToolTip.ShowOnDisabled="True">
+                                                        <TextBlock Text="Scope" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                                   Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                                        <Border Grid.Column="1" Classes="kcapSegment railScopeSegment" HorizontalAlignment="Right"
+                                                                IsEnabled="{Binding CanChangeScope}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                                                <Button Content="Mine" Classes="kcapSegmentItem railSegmentItem"
+                                                                        Classes.active="{Binding IsMine}" Command="{Binding SetScopeCommand}"
+                                                                        CommandParameter="{x:Static client:RailScope.Mine}" AutomationProperties.Name="Mine" />
+                                                                <Button Content="Team" Classes="kcapSegmentItem railSegmentItem"
+                                                                        Classes.active="{Binding IsTeam}" Command="{Binding SetScopeCommand}"
+                                                                        CommandParameter="{x:Static client:RailScope.Team}" AutomationProperties.Name="Team" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </Grid>
 
-                                            <StackPanel Spacing="6">
-                                                <Grid ColumnDefinitions="*,Auto" MinHeight="24">
-                                                    <TextBlock Classes="simplifiedFlyoutSectionTitle" Text="Harnesses" />
-                                                    <CheckBox Grid.Column="1" IsChecked="{Binding AllHarnessesChecked, Mode=OneWay}"
-                                                              Command="{Binding ToggleAllHarnessesCommand}"
-                                                              Content="All" MinHeight="24" Padding="6,0,0,0" FontSize="{StaticResource KcapFontSizeSmall}"
-                                                              AutomationProperties.Name="All harnesses" />
-                                                </Grid>
-                                                <ScrollViewer MaxHeight="164" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                                                    <Grid ColumnDefinitions="*,Auto">
+                                                        <TextBlock Text="Status" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                                   Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                                        <Border Grid.Column="1" Classes="kcapSegment" HorizontalAlignment="Right">
+                                                            <StackPanel Orientation="Horizontal" Spacing="2">
+                                                                <Button Content="All" Classes="kcapSegmentItem railSegmentItem"
+                                                                        Classes.active="{Binding IsAll}" Command="{Binding SetStateCommand}"
+                                                                        CommandParameter="{x:Static vm:RailState.All}" AutomationProperties.Name="All sessions" />
+                                                                <Button Content="Live" Classes="kcapSegmentItem railSegmentItem"
+                                                                        Classes.active="{Binding IsLive}" Command="{Binding SetStateCommand}"
+                                                                        CommandParameter="{x:Static vm:RailState.Live}" AutomationProperties.Name="Live sessions" />
+                                                                <Button Content="Ended" Classes="kcapSegmentItem railSegmentItem"
+                                                                        Classes.active="{Binding IsEnded}" Command="{Binding SetStateCommand}"
+                                                                        CommandParameter="{x:Static vm:RailState.Ended}" AutomationProperties.Name="Ended sessions" />
+                                                            </StackPanel>
+                                                        </Border>
+                                                    </Grid>
+                                                </StackPanel>
+
+                                                <Border Height="1" Background="{StaticResource KcapBorderBrush}" />
+
+                                                <StackPanel Spacing="6">
+                                                    <TextBlock Classes="simplifiedFlyoutSectionTitle" Text="Group by" />
+                                                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+                                                        <RadioButton Grid.Row="0" Grid.Column="0" GroupName="SimplifiedGrouping" Content="Repository" Classes="simplifiedMenuChoice"
+                                                                     IsChecked="{Binding IsGroupedByRepository, Mode=OneWay}" Command="{Binding SetGroupingCommand}"
+                                                                     CommandParameter="{x:Static vm:RailGrouping.Repository}" AutomationProperties.Name="Group by repository" />
+                                                        <RadioButton Grid.Row="0" Grid.Column="1" GroupName="SimplifiedGrouping" Content="Date" Classes="simplifiedMenuChoice"
+                                                                     IsChecked="{Binding IsGroupedByDate, Mode=OneWay}" Command="{Binding SetGroupingCommand}"
+                                                                     CommandParameter="{x:Static vm:RailGrouping.Date}" AutomationProperties.Name="Group by date" />
+                                                        <RadioButton Grid.Row="1" Grid.Column="0" GroupName="SimplifiedGrouping" Content="Status" Classes="simplifiedMenuChoice"
+                                                                     IsChecked="{Binding IsGroupedByStatus, Mode=OneWay}" Command="{Binding SetGroupingCommand}"
+                                                                     CommandParameter="{x:Static vm:RailGrouping.Status}" AutomationProperties.Name="Group by status" />
+                                                        <RadioButton Grid.Row="1" Grid.Column="1" GroupName="SimplifiedGrouping" Content="No grouping" Classes="simplifiedMenuChoice"
+                                                                     IsChecked="{Binding IsGroupedByNone, Mode=OneWay}" Command="{Binding SetGroupingCommand}"
+                                                                     CommandParameter="{x:Static vm:RailGrouping.None}" AutomationProperties.Name="No grouping" />
+                                                    </Grid>
+                                                </StackPanel>
+
+                                                <Border Height="1" Background="{StaticResource KcapBorderBrush}" />
+
+                                                <StackPanel Spacing="6">
+                                                    <Grid ColumnDefinitions="*,Auto" MinHeight="24">
+                                                        <TextBlock Classes="simplifiedFlyoutSectionTitle" Text="Sort by" />
+                                                        <Button x:Name="SimplifiedSortDirectionButton" Grid.Column="1" Classes="kcapGhost"
+                                                                Command="{Binding ToggleDirectionCommand}"
+                                                                ToolTip.Tip="Toggle sort direction"
+                                                                AutomationProperties.Name="{Binding DirectionLabel, StringFormat='Sort direction: {0}'}">
+                                                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                                <Panel VerticalAlignment="Center">
+                                                                    <views:AppIcon Kind="ArrowDown" Size="12" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding Descending}" />
+                                                                    <views:AppIcon Kind="ArrowUp" Size="12" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding !Descending}" />
+                                                                </Panel>
+                                                                <TextBlock Text="{Binding DirectionLabel}" FontSize="{StaticResource KcapFontSizeCaption}"
+                                                                           Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                                            </StackPanel>
+                                                        </Button>
+                                                    </Grid>
+                                                    <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+                                                        <RadioButton Grid.Row="0" Grid.Column="0" GroupName="SimplifiedSort" Content="Last updated" Classes="simplifiedMenuChoice"
+                                                                     IsChecked="{Binding IsSortedByLastUpdated, Mode=OneWay}" Command="{Binding SetSortCommand}"
+                                                                     CommandParameter="{x:Static vm:RailSort.LastUpdated}" AutomationProperties.Name="Sort by last updated" />
+                                                        <RadioButton Grid.Row="0" Grid.Column="1" GroupName="SimplifiedSort" Content="Created" Classes="simplifiedMenuChoice"
+                                                                     IsChecked="{Binding IsSortedByCreated, Mode=OneWay}" Command="{Binding SetSortCommand}"
+                                                                     CommandParameter="{x:Static vm:RailSort.Created}" AutomationProperties.Name="Sort by created" />
+                                                        <RadioButton Grid.Row="1" Grid.Column="0" GroupName="SimplifiedSort" Content="Needs you" Classes="simplifiedMenuChoice"
+                                                                     IsChecked="{Binding IsSortedByNeedsYou, Mode=OneWay}" Command="{Binding SetSortCommand}"
+                                                                     CommandParameter="{x:Static vm:RailSort.NeedsYou}" AutomationProperties.Name="Sort by needs you" />
+                                                        <RadioButton Grid.Row="1" Grid.Column="1" GroupName="SimplifiedSort" Content="Title" Classes="simplifiedMenuChoice"
+                                                                     IsChecked="{Binding IsSortedByTitle, Mode=OneWay}" Command="{Binding SetSortCommand}"
+                                                                     CommandParameter="{x:Static vm:RailSort.Title}" AutomationProperties.Name="Sort by title" />
+                                                    </Grid>
+                                                </StackPanel>
+
+                                                <Border Height="1" Background="{StaticResource KcapBorderBrush}" />
+
+                                                <StackPanel Spacing="6">
+                                                    <Grid ColumnDefinitions="*,Auto" MinHeight="24">
+                                                        <TextBlock Classes="simplifiedFlyoutSectionTitle" Text="Harnesses" />
+                                                        <CheckBox Grid.Column="1" IsChecked="{Binding AllHarnessesChecked, Mode=OneWay}"
+                                                                  Command="{Binding ToggleAllHarnessesCommand}"
+                                                                  Content="All" MinHeight="24" Padding="6,0,0,0" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                                  AutomationProperties.Name="All harnesses" />
+                                                    </Grid>
                                                     <ItemsControl ItemsSource="{Binding Harnesses}">
                                                         <ItemsControl.ItemTemplate>
                                                             <DataTemplate x:DataType="vm:RailHarnessOption">
                                                                 <Grid Classes="railHarnessRow" ColumnDefinitions="*,Auto" Margin="2,0">
                                                                     <CheckBox IsChecked="{Binding IsChecked}" AutomationProperties.Name="{Binding Label}">
                                                                         <StackPanel Orientation="Horizontal" Spacing="8">
-                                                                            <Panel Width="15" Height="15" VerticalAlignment="Center">
+                                                                            <Panel Width="16" Height="16" VerticalAlignment="Center">
                                                                                 <ContentControl HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                                                                Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=13}" />
+                                                                                                Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=14}" />
                                                                             </Panel>
                                                                             <TextBlock Text="{Binding Label}" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center" />
                                                                         </StackPanel>
@@ -857,9 +990,9 @@
                                                             </DataTemplate>
                                                         </ItemsControl.ItemTemplate>
                                                     </ItemsControl>
-                                                </ScrollViewer>
+                                                </StackPanel>
                                             </StackPanel>
-                                        </StackPanel>
+                                        </ScrollViewer>
                                     </Flyout>
                                 </Button.Flyout>
                             </Button>
@@ -874,33 +1007,33 @@
                     <!-- Active filter pills: completely collapsed (0px) when viewing defaults; 1-click removable when narrowed. -->
                     <WrapPanel x:Name="SimplifiedActiveFilters" DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
                                Orientation="Horizontal" IsVisible="{Binding HasNarrowingFilters, FallbackValue=False}">
-                        <Button Classes="kcapGhost simplifiedFilterPill" Margin="0,0,4,2"
-                                IsVisible="{Binding IsTeam}" Command="{Binding ResetScopeCommand}"
+                        <Button Classes="kcapChip simplifiedFilterPill" Margin="0,0,4,2"
+                                IsVisible="{Binding IsTeam}" Command="{Binding ResetScopeCommand}" Click="OnSimplifiedFilterPillClick"
                                 ToolTip.Tip="Showing team sessions · click for Mine"
                                 AutomationProperties.Name="Team sessions filter active, switch to Mine">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                 <TextBlock Text="Team" FontSize="{StaticResource KcapFontSizeCaption}" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
-                                <views:AppIcon Kind="X" Size="10" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                <views:AppIcon Kind="X" Size="12" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button Classes="kcapGhost simplifiedFilterPill" Margin="0,0,4,2"
-                                IsVisible="{Binding !IsAll}" Command="{Binding ClearStateFilterCommand}"
+                        <Button Classes="kcapChip simplifiedFilterPill" Margin="0,0,4,2"
+                                IsVisible="{Binding !IsAll}" Command="{Binding ClearStateFilterCommand}" Click="OnSimplifiedFilterPillClick"
                                 ToolTip.Tip="Clear status filter"
                                 AutomationProperties.Name="{Binding StateFilterLabel, StringFormat='{}{0} sessions filter active, show all'}">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                 <TextBlock Text="{Binding StateFilterLabel}" FontSize="{StaticResource KcapFontSizeCaption}" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
-                                <views:AppIcon Kind="X" Size="10" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                <views:AppIcon Kind="X" Size="12" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
-                        <Button Classes="kcapGhost simplifiedFilterPill" Margin="0,0,4,2"
-                                IsVisible="{Binding IsHarnessNarrowed}" Command="{Binding ShowAllHarnessesCommand}"
+                        <Button Classes="kcapChip simplifiedFilterPill" Margin="0,0,4,2"
+                                IsVisible="{Binding IsHarnessNarrowed}" Command="{Binding ShowAllHarnessesCommand}" Click="OnSimplifiedFilterPillClick"
                                 ToolTip.Tip="{Binding HarnessTip}"
                                 AutomationProperties.Name="{Binding HarnessTip}">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
+                            <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
                                 <ContentControl Width="12" Height="12" IsVisible="{Binding HasHarnessMark}" VerticalAlignment="Center"
-                                                Content="{Binding HarnessMark, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=11}" />
+                                                Content="{Binding HarnessMark, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
                                 <TextBlock Text="{Binding HarnessLabel}" FontSize="{StaticResource KcapFontSizeCaption}" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
-                                <views:AppIcon Kind="X" Size="10" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                <views:AppIcon Kind="X" Size="12" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
                             </StackPanel>
                         </Button>
                     </WrapPanel>
@@ -910,7 +1043,7 @@
             <!-- The footer always states the connection: Connected while healthy, the alert otherwise.
                  Settings › About holds each component's status and version. -->
             <Border DockPanel.Dock="Bottom" Classes="railFooter">
-                <StackPanel x:Name="RailFooterPanel" Margin="16,10,16,10" Spacing="2">
+                <StackPanel x:Name="RailFooterPanel" Spacing="2">
                     <!-- A daemon launchd holds in the background band throttles every hosted agent; the
                          block offers the reload and keeps its last outcome readable until a success clears it. -->
                     <Border x:Name="RailPriorityBlock" Classes="backgroundPriority" Margin="0,0,0,8" Padding="10,8"
@@ -982,30 +1115,34 @@
                         <Button Classes="kcapGhost railAlertLink" HorizontalAlignment="Left" VerticalAlignment="Center"
                                 IsVisible="{Binding Alert, Converter={x:Static ObjectConverters.IsNotNull}}"
                                 Command="{Binding OpenRailAlertCommand}"
+                                ToolTip.Tip="{Binding Alert.Detail, FallbackValue={x:Null}}"
+                                AutomationProperties.HelpText="{Binding Alert.Detail, FallbackValue={x:Null}}"
                                 AutomationProperties.Name="{Binding Alert.Text, StringFormat='{}{0}: open the launcher', FallbackValue={x:Null}}">
-                            <StackPanel Orientation="Horizontal" Spacing="4">
+                            <Grid ColumnDefinitions="*,Auto" ColumnSpacing="4">
                                 <TextBlock Text="{Binding Alert.Text, FallbackValue={x:Null}}" Classes="footerValue"
-                                           Foreground="{Binding StatusBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                           ToolTip.Tip="{Binding Alert.Detail, FallbackValue={x:Null}}" />
-                                <views:AppIcon Kind="ChevronRight" Size="12" VerticalAlignment="Center" />
-                            </StackPanel>
+                                           AutomationProperties.LiveSetting="Assertive"
+                                           Foreground="{Binding StatusBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                <views:AppIcon Grid.Column="1" Kind="ChevronRight" Size="12" VerticalAlignment="Center" />
+                            </Grid>
                         </Button>
-                        <StackPanel Orientation="Horizontal" Spacing="7" VerticalAlignment="Center"
-                                    IsVisible="{Binding Alert, Converter={x:Static ObjectConverters.IsNull}}">
-                            <Ellipse Width="6" Height="6" Fill="{StaticResource KcapSuccessBrush}" VerticalAlignment="Center"
+                        <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center"
+                              IsVisible="{Binding Alert, Converter={x:Static ObjectConverters.IsNull}}">
+                            <Ellipse Width="6" Height="6" Margin="0,0,7,0" Fill="{StaticResource KcapSuccessBrush}" VerticalAlignment="Center"
                                      IsVisible="{Binding ShowsConnected}" />
-                            <TextBlock Text="{Binding FooterIdentity}" Classes="footerValue"
+                            <TextBlock Grid.Column="1" Text="{Binding FooterIdentity}" Classes="footerValue"
+                                       AutomationProperties.Name="{Binding SimplifiedFooterAccessibleName}"
                                        Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
                                        IsVisible="{Binding FooterIdentity, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
                                 <ToolTip.Tip>
                                     <StackPanel Spacing="2">
-                                        <TextBlock Text="{x:Static vm:MainWindowViewModel.ConnectedText}" Foreground="{StaticResource KcapSuccessBrush}" FontWeight="SemiBold" />
+                                        <TextBlock Text="{x:Static vm:MainWindowViewModel.ConnectedText}" Foreground="{StaticResource KcapSuccessBrush}" FontWeight="SemiBold"
+                                                   IsVisible="{Binding ShowsConnected}" />
                                         <TextBlock Text="{Binding FooterServerUrl}" />
                                     </StackPanel>
                                 </ToolTip.Tip>
                             </TextBlock>
-                            <TextBlock Text="{x:Static vm:MainWindowViewModel.ConnectedText}" Classes="footerValue"
-                                       Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center">
+                            <TextBlock Grid.Column="1" Text="{x:Static vm:MainWindowViewModel.ConnectedText}" Classes="footerValue"
+                                       Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center">
                                 <TextBlock.IsVisible>
                                     <MultiBinding Converter="{x:Static BoolConverters.And}">
                                         <Binding Path="ShowsConnected" />
@@ -1013,7 +1150,7 @@
                                     </MultiBinding>
                                 </TextBlock.IsVisible>
                             </TextBlock>
-                        </StackPanel>
+                        </Grid>
                     </Panel>
                     <StackPanel x:Name="RailUpdateContext" Grid.Column="0" VerticalAlignment="Center" Spacing="4"
                                 IsVisible="{Binding ShowsUpdateContext}">
@@ -1030,9 +1167,8 @@
                     </StackPanel>
                     <!-- The notification bell: the same server inbox as the web bell. Absent where the server does not
                          offer notifications to this user. -->
-                    <Panel x:Name="RailInboxHost" Grid.Column="1" VerticalAlignment="Bottom" Margin="10,0,0,0" IsVisible="{Binding Inbox.IsVisible, FallbackValue=False}">
+                    <Panel x:Name="RailInboxHost" Grid.Column="1" IsVisible="{Binding Inbox.IsVisible, FallbackValue=False}">
                         <Button x:Name="RailInboxButton" Classes="kcapChip" DataContext="{Binding Inbox}"
-                                Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0"
                                 ToolTip.Tip="Notifications" AutomationProperties.Name="{Binding AccessibleName, FallbackValue=Notifications}">
                             <views:AppIcon Kind="Bell" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                             <Button.Flyout>
@@ -1043,15 +1179,13 @@
                             </Button.Flyout>
                         </Button>
                         <Border x:Name="RailInboxBadge" Classes="railInboxBadge" IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                Margin="0,-6,-6,0" MinWidth="18" Height="18" Padding="5,0" CornerRadius="9"
                                 Background="{StaticResource KcapDangerBrush}" BorderBrush="{StaticResource KcapSurfaceBrush}" BorderThickness="2"
                                 IsVisible="{Binding Inbox.HasUnread, FallbackValue=False}">
                             <TextBlock Text="{Binding Inbox.BadgeText, FallbackValue=''}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="Bold"
                                        Foreground="{StaticResource KcapCanvasBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />
                         </Border>
                     </Panel>
-                    <Button x:Name="RailHelpButton" Grid.Column="2" Classes="kcapChip" VerticalAlignment="Bottom"
-                            Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0" Margin="10,0,0,0"
+                    <Button x:Name="RailHelpButton" Grid.Column="2" Classes="kcapChip"
                             ToolTip.Tip="Help and support" AutomationProperties.Name="Help and support">
                         <views:AppIcon Kind="CircleQuestionMark" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
                         <Button.Flyout>
@@ -1156,7 +1290,7 @@
                                   KeyboardNavigation.TabNavigation="Once">
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:RailGroupViewModel">
-                                <StackPanel Classes="railGroupStack" Margin="8,10,8,0">
+                                <StackPanel Classes="railGroupStack">
                                     <Button Classes="sectionHeader expandable railRepoHeader" Command="{Binding ToggleCommand}" IsVisible="{Binding ShowsHeader}"
                                             ToolTip.Tip="{Binding Tooltip}" AutomationProperties.Name="{Binding ToggleAccessibleName}">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
@@ -1167,14 +1301,20 @@
                                                 <!-- Legacy screaming uppercase eyebrow vs. simplified quiet natural-case repo header. -->
                                                 <TextBlock x:Name="RailRepoHeaderLabel" Grid.Column="1"
                                                            Text="{Binding Label, Converter={x:Static views:UppercaseConverter.Instance}}"
-                                                           Classes="eyebrow" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
-                                                           IsVisible="{Binding !$parent[views:SessionRailView].((vm:MainWindowViewModel)DataContext).SimplifiedRail, FallbackValue=True}"
+                                                           Classes="eyebrow classicGroupLabel" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                                                            VerticalAlignment="Center" />
-                                                <TextBlock Grid.Column="1" FontSize="{StaticResource KcapFontSizeSmall}"
-                                                           MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
-                                                           IsVisible="{Binding $parent[views:SessionRailView].((vm:MainWindowViewModel)DataContext).SimplifiedRail, FallbackValue=False}">
-                                                    <Run Text="{Binding OwnerPrefix}" Foreground="{StaticResource KcapFaintBrush}" /><Run Text="{Binding PrimaryLabel}" FontWeight="SemiBold" Foreground="{StaticResource KcapMutedBrush}" />
-                                                </TextBlock>
+                                                <Grid Grid.Column="1" Classes="simplifiedGroupLabel" ColumnDefinitions="Auto,Auto,*" VerticalAlignment="Center">
+                                                    <views:AppIcon Kind="Calendar" Size="12" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                   Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding IsDateGroup}" />
+                                                    <views:AppIcon Kind="Activity" Size="12" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                                   Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding IsStatusGroup}" />
+                                                    <TextBlock Grid.Column="1" Text="{Binding OwnerPrefix}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                               MaxWidth="96" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                               Foreground="{StaticResource KcapFaintBrush}" IsVisible="{Binding HasOwnerPrefix}" />
+                                                    <TextBlock Grid.Column="2" Text="{Binding PrimaryLabel}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                               FontWeight="SemiBold" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                                               Foreground="{StaticResource KcapMutedBrush}" />
+                                                </Grid>
                                             </Grid>
                                             <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                                                 <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
@@ -1196,19 +1336,18 @@
                                             </StackPanel>
                                         </Grid>
                                     </Button>
-                                    <Border Classes="sectionBody" IsVisible="{Binding IsExpanded}" Padding="8,2,0,2">
+                                    <Border Classes="sectionBody" IsVisible="{Binding IsExpanded}">
                                         <ItemsControl ItemsSource="{Binding Sessions}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="vm:RailSessionViewModel">
                                                     <Border Classes="railSession" Classes.selected="{Binding IsSelected}" Margin="0,2,0,0">
                                                         <Grid ColumnDefinitions="*,Auto,Auto">
                                                             <Button Grid.ColumnSpan="3" Command="{Binding OpenCommand}" HorizontalAlignment="Stretch"
-                                                                    HorizontalContentAlignment="Stretch" Padding="{DynamicResource KcapSessionRowPadding}"
+                                                                    HorizontalContentAlignment="Stretch"
                                                                     AutomationProperties.Name="{Binding RowAccessibleName}"
                                                                     Classes="railRow" Classes.selected="{Binding IsSelected}">
                                                                 <Panel>
-                                                                <StackPanel Spacing="3"
-                                                                            IsVisible="{Binding !$parent[views:SessionRailView].((vm:MainWindowViewModel)DataContext).SimplifiedRail, FallbackValue=True}">
+                                                                <StackPanel Classes="classicRowBody" Spacing="3">
                                                                     <TextBlock Text="{Binding Primary}" FontSize="{StaticResource KcapFontSizeLarge}" LineHeight="20"
                                                                                Classes="rowTitle" IsVisible="{Binding HasTitle}"
                                                                                Foreground="{StaticResource KcapTextBrush}" TextTrimming="CharacterEllipsis" />
@@ -1223,7 +1362,7 @@
                                                                                 <Panel>
                                                                                     <TextBlock Text="{Binding OwnerInitials}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="SemiBold" HorizontalAlignment="Center" VerticalAlignment="Center"
                                                                                                Foreground="{StaticResource KcapMutedBrush}" AutomationProperties.AccessibilityView="Raw" />
-                                                                                    <views:RemoteAvatar Url="{Binding OwnerAvatarUrl}" AutomationProperties.AccessibilityView="Raw" />
+                                                                                    <views:RemoteAvatar Classes="classicAvatar" AutomationProperties.AccessibilityView="Raw" />
                                                                                 </Panel>
                                                                             </Border>
                                                                             <Border Classes="vendorMark" Width="16" Height="16" Margin="0,0,6,0"
@@ -1273,10 +1412,9 @@
 
                                                                 <!-- Simplified 1-to-2-line row: leading harness/owner identity, crisp body title + short age,
                                                                      and a secondary line only when active/attention status, context, or a PR is present. -->
-                                                                <Grid ColumnDefinitions="Auto,*"
-                                                                      IsVisible="{Binding $parent[views:SessionRailView].((vm:MainWindowViewModel)DataContext).SimplifiedRail, FallbackValue=False}">
+                                                                <Grid Classes="simplifiedRowBody" ColumnDefinitions="Auto,*">
                                                                     <StackPanel Orientation="Horizontal" VerticalAlignment="Top" Margin="0,1.5,0,0">
-                                                                        <Border Width="15" Height="15" CornerRadius="7.5" Margin="0,0,5,0" VerticalAlignment="Center" ClipToBounds="True"
+                                                                        <Border Width="16" Height="16" CornerRadius="8" Margin="0,0,5,0" VerticalAlignment="Center" ClipToBounds="True"
                                                                                 Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="1"
                                                                                 IsVisible="{Binding ShowsOwner}" ToolTip.Tip="{Binding OwnerTooltip}"
                                                                                 AutomationProperties.Name="{Binding OwnerName}" AutomationProperties.AccessibilityView="Content">
@@ -1284,15 +1422,15 @@
                                                                                 <TextBlock Text="{Binding OwnerInitials}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="SemiBold"
                                                                                            HorizontalAlignment="Center" VerticalAlignment="Center"
                                                                                            Foreground="{StaticResource KcapMutedBrush}" AutomationProperties.AccessibilityView="Raw" />
-                                                                                <views:RemoteAvatar Url="{Binding OwnerAvatarUrl}" AutomationProperties.AccessibilityView="Raw" />
+                                                                                <views:RemoteAvatar Classes="simplifiedAvatar" AutomationProperties.AccessibilityView="Raw" />
                                                                             </Panel>
                                                                         </Border>
-                                                                        <Border Classes="vendorMark" Width="15" Height="15" Margin="0,0,7,0" VerticalAlignment="Center"
+                                                                        <Border Classes="vendorMark" Width="16" Height="16" Margin="0,0,6,0" VerticalAlignment="Center"
                                                                                 Background="Transparent" IsVisible="{Binding HasVendor}"
                                                                                 AutomationProperties.Name="{Binding Vendor, Converter={x:Static views:VendorLabelConverter.Instance}}"
                                                                                 AutomationProperties.AccessibilityView="Content">
                                                                             <ContentControl HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
-                                                                                            Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=13}" />
+                                                                                            Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=14}" />
                                                                         </Border>
                                                                     </StackPanel>
 
@@ -1310,15 +1448,16 @@
                                                                         </Grid>
 
                                                                         <Grid ColumnDefinitions="*,Auto" MinHeight="16" IsVisible="{Binding HasSimplifiedSubline}">
-                                                                            <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center" ClipToBounds="True">
+                                                                            <Grid ColumnDefinitions="Auto,*" VerticalAlignment="Center">
                                                                                 <views:AgentStatusMark DataContext="{Binding Status}" MaxWidth="145" ToolTip.Tip="{x:Null}"
+                                                                                                       Margin="0,0,6,0"
                                                                                                        IsVisible="{Binding $parent[Button].((vm:RailSessionViewModel)DataContext).ShowsActiveStatus}"
                                                                                                        VerticalAlignment="Center" />
-                                                                                <TextBlock Text="{Binding CompactSubtleMeta}" Classes="railMeta"
+                                                                                <TextBlock Grid.Column="1" Text="{Binding CompactSubtleMeta}" Classes="railMeta"
                                                                                            IsVisible="{Binding CompactSubtleMeta, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                                                            TextTrimming="CharacterEllipsis" Foreground="{StaticResource KcapMutedBrush}"
                                                                                            VerticalAlignment="Center" />
-                                                                            </StackPanel>
+                                                                            </Grid>
                                                                             <Border Grid.Column="1" Width="{Binding #SessionPullRequestLink.Bounds.Width}" Margin="6,0,0,0"
                                                                                     IsVisible="{Binding HasPullRequest}" />
                                                                         </Grid>
@@ -1331,29 +1470,24 @@
                                                                 Command="{Binding OpenPullRequestCommand}" Click="OnPullRequestClick"
                                                                 IsVisible="{Binding HasPullRequest}"
                                                                 AutomationProperties.Name="{Binding PullRequestAccessibleName}"
-                                                                HorizontalAlignment="Right" HorizontalContentAlignment="Left" VerticalAlignment="Bottom" Margin="4,0,4,4"
+                                                                HorizontalAlignment="Right" HorizontalContentAlignment="Left"
                                                                 FontSize="{StaticResource KcapFontSizeCaption}" Foreground="{StaticResource KcapMutedBrush}">
-                                                            <StackPanel Orientation="Horizontal" Spacing="5">
+                                                            <StackPanel Orientation="Horizontal" Spacing="5" VerticalAlignment="Center">
                                                                 <views:PullRequestStatusLabel DataContext="{Binding PullRequestStatus}"
                                                                                               ShowText="False"
                                                                                               IsVisible="{Binding $parent[Button].((vm:RailSessionViewModel)DataContext).HasPullRequestLifecycle}"
                                                                                               VerticalAlignment="Center" />
-                                                                <TextBlock Text="{Binding PullRequestLabel}" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center"
-                                                                           IsVisible="{Binding !$parent[views:SessionRailView].((vm:MainWindowViewModel)DataContext).SimplifiedRail, FallbackValue=True}" />
-                                                                <TextBlock Text="{Binding PullRequestShortLabel}" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center"
-                                                                           IsVisible="{Binding $parent[views:SessionRailView].((vm:MainWindowViewModel)DataContext).SimplifiedRail, FallbackValue=False}" />
+                                                                <TextBlock Classes="classicPrLabel" Text="{Binding PullRequestLabel}" TextTrimming="CharacterEllipsis"
+                                                                           Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                                                <TextBlock Classes="simplifiedPrLabel" Text="{Binding PullRequestShortLabel}" TextTrimming="CharacterEllipsis"
+                                                                           Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
                                                             </StackPanel>
                                                         </Button>
-                                                        <StackPanel Grid.Column="2" Orientation="Horizontal" IsHitTestVisible="False" Margin="0,0,6,0">
-                                                            <StackPanel.IsVisible>
-                                                                <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                                                    <Binding Path="$parent[views:SessionRailView].((vm:MainWindowViewModel)DataContext).SimplifiedRail" FallbackValue="False" />
-                                                                    <Binding Path="ShowsInlinePullRequest" />
-                                                                </MultiBinding>
-                                                            </StackPanel.IsVisible>
+                                                        <Panel Grid.Column="2" Classes="simplifiedInlinePrSpacer" Classes.inlineActive="{Binding ShowsInlinePullRequest}"
+                                                               IsHitTestVisible="False" Margin="0,0,6,0">
                                                             <Border Width="{Binding #SimplifiedRowAge.Bounds.Width}" Margin="6,0,0,0"
                                                                     IsVisible="{Binding CompactAge, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                                        </StackPanel>
+                                                        </Panel>
                                                         </Grid>
                                                     </Border>
                                                 </DataTemplate>
@@ -1367,15 +1501,15 @@
                     <!-- Paging counts can land before the rows they count; the loading state stands alone. -->
                     <Panel IsVisible="{Binding !LoadingSessions}">
                         <StackPanel x:Name="RailPaging" DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
-                                    Margin="8,8,8,6" Spacing="4" IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}">
+                                    Spacing="4" IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}">
                             <Button x:Name="RailShowMoreButton" Classes="kcapGhost" Content="Load more ended sessions" Command="{Binding ShowMoreCommand}"
-                                    IsVisible="{Binding ShowsShowMore}" HorizontalAlignment="Stretch" Padding="10,5" FontSize="{StaticResource KcapFontSizeSmall}" />
+                                    IsVisible="{Binding ShowsShowMore}" HorizontalAlignment="Stretch" FontSize="{StaticResource KcapFontSizeSmall}" />
                             <TextBlock x:Name="RailLoadedText" Text="{Binding LoadedText}" Classes="railMeta" Foreground="{StaticResource KcapFaintBrush}"
-                                       TextWrapping="Wrap" Margin="8,0" IsVisible="{Binding LoadedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                       TextWrapping="Wrap" IsVisible="{Binding LoadedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                             <TextBlock x:Name="RailCapNote" Text="{x:Static vm:SessionRailViewModel.CapNote}" Classes="railMeta"
-                                       Foreground="{StaticResource KcapFaintBrush}" Margin="8,0" TextWrapping="Wrap" IsVisible="{Binding AtCap}" />
+                                       Foreground="{StaticResource KcapFaintBrush}" TextWrapping="Wrap" IsVisible="{Binding AtCap}" />
                             <TextBlock x:Name="RailLiveNotShownText" Text="{Binding LiveNotShownText}" Classes="railMeta"
-                                       Foreground="{StaticResource KcapFaintBrush}" Margin="8,0" TextWrapping="Wrap"
+                                       Foreground="{StaticResource KcapFaintBrush}" TextWrapping="Wrap"
                                        IsVisible="{Binding LiveNotShownText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         </StackPanel>
                     </Panel>

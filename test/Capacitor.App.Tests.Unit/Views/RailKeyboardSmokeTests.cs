@@ -1,12 +1,15 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using DynamicData;
+using System.Reactive.Subjects;
 using Capacitor.App.ViewModels;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Core.PullRequests;
 using static Capacitor.Tests.Helpers.FakeDaemonClientService;
 
 namespace Capacitor.App.Tests.Unit.Views;
@@ -33,13 +36,23 @@ public class RailKeyboardSmokeTests {
         service.SnapshotsSubject.OnNext(Snap(connection: "connected"));
         service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
         using var directory = new FakeAgentDirectory();
-        using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System);
+        using var prs = new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(
+            new Dictionary<string, RailPullRequestSummary> {
+                ["s-done"] = new([new(PullRequestWire.Subject(FakePullRequestSource.Link(2958)), "Toast theme", "Merged")]),
+            });
+        using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System, pullRequests: prs);
         rail.State = RailState.All;
         var now = DateTime.UtcNow;
         AgentRow Row(string id, string title, string repo, int minutesAgo) => AgentRow.FromLocal(
             new AgentStatusDto(id, "agent", "claude", $"/src/{repo}", "Running", null, null, null, now.AddMinutes(-minutesAgo), null, null) { Title = title },
             new RepoIdentity($"repo:acme/{repo}", repo));
-        directory.Rows.AddOrUpdate([Row("a", "First", "alpha", 1), Row("b", "Second", "alpha", 2), Row("c", "Third", "beta", 30)]);
+        var doneWithPr = AgentRow.FromLocal(
+            new AgentStatusDto("d", "agent", "claude", "/src/alpha", "Completed", null, null, null, now.AddHours(-2), null, null) {
+                Title = "Toast notification banners theme with a very long session title",
+                SessionId = "s-done",
+            },
+            new RepoIdentity("repo:acme/alpha", "alpha"));
+        directory.Rows.AddOrUpdate([Row("a", "First", "alpha", 1), Row("b", "Second", "alpha", 2), doneWithPr, Row("c", "Third", "beta", 30)]);
         var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, rail: rail);
         var window = new MainWindow { DataContext = vm, Width = 1400, Height = 800 };
         try {
@@ -62,11 +75,12 @@ public class RailKeyboardSmokeTests {
         first.Focus(NavigationMethod.Tab);
         Pump(window);
         var seen = new List<string?> { Describe(Focused(window)) };
-        for (var i = 0; i < 4; i++) {
+        for (var i = 0; i < 5; i++) {
             Press(window, PhysicalKey.ArrowDown);
             seen.Add(Describe(Focused(window)));
         }
-        await Assert.That(string.Join(" > ", seen)).IsEqualTo("header:alpha > row:First > row:Second > header:beta > row:Third");
+        await Assert.That(string.Join(" > ", seen))
+            .IsEqualTo("header:alpha > row:First > row:Second > row:Toast notification banners theme with a very long session title > header:beta > row:Third");
 
         Press(window, PhysicalKey.ArrowUp);
         await Assert.That(Describe(Focused(window))).IsEqualTo("header:beta");
@@ -141,12 +155,38 @@ public class RailKeyboardSmokeTests {
             Press(window, PhysicalKey.ArrowDown);
             await Assert.That(Describe(Focused(window))).IsEqualTo("row:First");
 
-            // Row title and compact age never overlap horizontally, and Modern's compose icon renders visibly.
-            var firstRow = list.GetVisualDescendants().OfType<Button>().First(b => b.Classes.Contains("railRow"));
-            var titleBlock = firstRow.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SimplifiedRowTitle");
-            var ageBlock = firstRow.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SimplifiedRowAge");
-            await Assert.That(ageBlock.Bounds.Left).IsGreaterThanOrEqualTo(titleBlock.Bounds.Right);
+            // Completed 1-line row with a PR keeps Title -> inline #PR -> rightmost Age strictly ordered and vertically centred in window coordinates.
+            var prSession = list.GetVisualDescendants().OfType<Border>()
+                .First(b => b.Classes.Contains("railSession") && b.DataContext is RailSessionViewModel { Id: "d" });
+            var titleBlock = prSession.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SimplifiedRowTitle");
+            var prLink = prSession.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SessionPullRequestLink");
+            var ageBlock = prSession.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Name == "SimplifiedRowAge");
+            var rowOrigin = prSession.TranslatePoint(default, window)!.Value;
+            var titleRight = titleBlock.TranslatePoint(new Point(titleBlock.Bounds.Width, 0), window)!.Value.X;
+            var prLeft = prLink.TranslatePoint(default, window)!.Value.X;
+            var prRight = prLink.TranslatePoint(new Point(prLink.Bounds.Width, 0), window)!.Value.X;
+            var prMidY = prLink.TranslatePoint(new Point(0, prLink.Bounds.Height / 2), window)!.Value.Y;
+            var rowMidY = rowOrigin.Y + prSession.Bounds.Height / 2;
+            var ageLeft = ageBlock.TranslatePoint(default, window)!.Value.X;
+            await Assert.That(prLeft).IsGreaterThanOrEqualTo(titleRight - 1);
+            await Assert.That(ageLeft).IsGreaterThanOrEqualTo(prRight - 1);
+            await Assert.That(Math.Abs(prMidY - rowMidY)).IsLessThanOrEqualTo(2);
 
+            // Opening the flyout exposes RadioButton selection state and closes cleanly on live flag flip.
+            var filterBtn = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SimplifiedFilterButton");
+            var flyout = (Flyout)filterBtn.Flyout!;
+            flyout.ShowAt(filterBtn);
+            Pump(window);
+            await Assert.That(flyout.IsOpen).IsTrue();
+            var choices = ((Control)flyout.Content!).GetVisualDescendants().OfType<RadioButton>().ToList();
+            await Assert.That(choices.Any(r => r.Content as string == "Repository" && r.IsChecked == true)).IsTrue();
+            await Assert.That(choices.Any(r => r.Content as string == "Last updated" && r.IsChecked == true)).IsTrue();
+
+            vm.SimplifiedRail = false;
+            Pump(window);
+            await Assert.That(flyout.IsOpen).IsFalse();
+
+            vm.SimplifiedRail = true;
             window.Classes.Add("modern");
             Pump(window);
             var newBtn = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SimplifiedNewSessionButton");

@@ -88,6 +88,11 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// status has not arrived yet.
     public bool ShowsConnected => _showsConnected?.Value ?? false;
 
+    ObservableAsPropertyHelper<string>? _simplifiedFooterAccessibleName;
+    /// Screen-reader name for the simplified footer's healthy server line so connection health is never colour-only.
+    public string SimplifiedFooterAccessibleName => _simplifiedFooterAccessibleName?.Value
+        ?? (ShowsConnected && FooterIdentity.Length > 0 ? $"{ConnectedText}, {FooterIdentity}" : FooterIdentity);
+
     ObservableAsPropertyHelper<bool>? _showsUpdateContext;
     public bool ShowsUpdateContext => _showsUpdateContext?.Value ?? false;
     public string UpdateContextName => LocalStack is not null ? "kcap local" : TenantName.Length > 0 ? TenantName : "kcap";
@@ -613,6 +618,10 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
             _showsConnected = status.CombineLatest(daemonConnection, alert, ShowsConnectedFor)
                 .DistinctUntilChanged()
                 .ToProperty(this, x => x.ShowsConnected, false)
+                .DisposeWith(disposables);
+            _simplifiedFooterAccessibleName = this.WhenAnyValue(x => x.ShowsConnected, x => x.FooterIdentity,
+                    (connected, identity) => connected && identity.Length > 0 ? $"{ConnectedText}, {identity}" : identity)
+                .ToProperty(this, x => x.SimplifiedFooterAccessibleName, FooterIdentity)
                 .DisposeWith(disposables);
 
             var backgroundSource = (backgroundPriority ?? Observable.Return(false)).ObserveOn(RxSchedulers.MainThreadScheduler);

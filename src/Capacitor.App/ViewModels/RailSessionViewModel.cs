@@ -27,7 +27,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     public string? Primary { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public bool HasTitle { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public string DisplayTitle => Primary
-        ?? (IsStarting ? LaunchStages.Label(_row.Value.LaunchStage)
+        ?? (IsStarting ? LaunchStages.Label(_launchStage)
             : HasVendor ? HostedHarnessCatalog.LabelFor(Vendor)
             : "Session");
     public string SessionAccessibleName => Primary ?? (HasVendor ? Vendor : "Session");
@@ -116,6 +116,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     readonly CompositeDisposable _disposables = new();
     readonly BehaviorSubject<AgentRow> _row;
     readonly TimeProvider _time;
+    string? _launchStage;
     RailSort _sort = RailSort.LastUpdated;
     RunningWork _work;
 
@@ -257,6 +258,8 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         var oldPrimary = Primary;
         var oldVendor = Vendor;
         var oldMachine = MachineBadge;
+        var oldStarting = IsStarting;
+        var oldStage = _launchStage;
         CreatedAt = row.CreatedAt;
         LastActivityAt = row.LastActivityAt;
         CheckoutPath = (row.WorkLocation == WorkLocationText.Borrowed ? row.BorrowedFrom : row.WorktreePath) ?? row.RepoPath;
@@ -266,6 +269,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         HasVendor = !string.IsNullOrEmpty(row.Vendor);
         Model = string.IsNullOrEmpty(row.Model) ? null : row.Model;
         IsStarting = row.Origin == AgentOrigin.Pending;
+        _launchStage = row.LaunchStage;
         IsServer = row.Origin == AgentOrigin.Server;
         IsTerminalSession = row.IsTerminalSession;
         IsAttached = row.IsAttached;
@@ -282,7 +286,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         IsRemote = row.Origin == AgentOrigin.Remote;
         RefreshMeta(row);
 
-        if (oldPrimary != Primary || oldVendor != Vendor || IsStarting) {
+        if (oldPrimary != Primary || oldVendor != Vendor || oldStarting != IsStarting || oldStage != _launchStage) {
             this.RaisePropertyChanged(nameof(DisplayTitle));
             this.RaisePropertyChanged(nameof(SessionAccessibleName));
             this.RaisePropertyChanged(nameof(LinkedPullRequestTip));
@@ -323,18 +327,21 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         if (age < TimeSpan.FromDays(1)) return $"{(int)age.TotalHours}h";
         if (age < TimeSpan.FromDays(14)) return $"{(int)age.TotalDays}d";
         if (age < TimeSpan.FromDays(60)) return $"{(int)(age.TotalDays / 7)}w";
-        return RelativeTime.Ago(new DateTimeOffset(stamp), now, _time.LocalTimeZone);
+        if (age < TimeSpan.FromDays(365)) return $"{Math.Max(2, (int)(age.TotalDays / 30))}mo";
+        return $"{Math.Max(1, (int)(age.TotalDays / 365))}y";
     }
 
     string SubtleMetaFor(AgentRow row) {
         var repo = ShowsRepo ? RepoLabel : null;
         var machine = MachineBadge is { Length: > 0 } m ? $"on {m}" : null;
-        if (row.IsEndedSession) return Join(repo, machine);
+        var terminal = row.IsTerminalSession ? "terminal" : null;
+        var attached = row.IsAttached ? AttachedLabel : null;
+        if (row.IsEndedSession) return Join(repo, machine, terminal, attached);
         var kind = row.Kind is "agent" or "session" or AgentActionService.AttachedKind ? null : row.Kind;
         var borrowed = row.WorkLocation == WorkLocationText.Borrowed ? "borrowed" : null;
         var live = SessionStatusDots.LiveSubagents(row.LiveSubagents, _work);
         var subagents = live > 0 ? $"{live} subagent{(live == 1 ? "" : "s")}" : null;
-        return Join(repo, machine, kind, borrowed, subagents);
+        return Join(repo, machine, terminal, attached, kind, borrowed, subagents);
     }
 
     /// Every row shows the time the rail sorts by, in one format: when the session started under

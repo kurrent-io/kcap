@@ -171,12 +171,9 @@
         <Setter Property="BorderThickness" Value="0" />
     </Style>
 
-    <!-- Simplified session rail in Modern mode: soft live-count pill and quiet chevrons. -->
-    <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Panel.railHeaderChevron">
-        <Setter Property="Opacity" Value="0.52" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Button.railRepoHeader:pointerover Panel.railHeaderChevron">
-        <Setter Property="Opacity" Value="1" />
+    <!-- Simplified session rail in Modern mode: soft live-count pill and crisp hover chevron. -->
+    <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Button.railRepoHeader:pointerover views|AppIcon.chevron">
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Border.railLiveCountBadge">
         <Setter Property="Background" Value="{DynamicResource KcapModernSegmentTrackBrush}" />

@@ -274,7 +274,12 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     }
 
     /// True when scope, status, or harness filters actively narrow or widen which sessions appear.
-    public bool HasNarrowingFilters => IsTeam || _state != RailState.All || IsHarnessNarrowed;
+    public bool HasNarrowingFilters {
+        get {
+            var defaults = RailPreferences.Default;
+            return _scope != defaults.Scope || _state != defaults.State || IsHarnessNarrowed;
+        }
+    }
 
     /// Starts collapsed on every launch; never persisted.
     public bool FiltersOpen {
