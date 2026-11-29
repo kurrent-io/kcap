@@ -436,11 +436,21 @@ public sealed class RecorderHousekeeping(
 
     static readonly TimeSpan MaxCreatedPullRequestLookup = TimeSpan.FromSeconds(5);
 
+    // The create runs inside the tool call whose result carries the claim, so it comes first; the window covers a
+    // long foreground shell call, and the slack after it a local clock behind GitHub's.
+    static readonly TimeSpan CreateBeforeClaim = TimeSpan.FromMinutes(15);
+    static readonly TimeSpan ClockSlack        = TimeSpan.FromMinutes(1);
+
+    static bool CreatedJustBefore(DateTimeOffset? created, DateTimeOffset claimed) =>
+        created is { } at && at >= claimed - CreateBeforeClaim && at <= claimed + ClockSlack;
+
     /// <summary>
     /// Posts each created PR the server has not accepted yet, with its title and head from gh. A PR gh cannot
     /// describe waits for a later pass, since the server records a link without a branch as one on main; on the
-    /// <paramref name="lastChance"/> pass it is linked by number and URL alone. The lookup gets at most half
-    /// of what is left, so the post always has time, and a PR that fails moves behind the rest.
+    /// <paramref name="lastChance"/> pass it is linked by number and URL alone, unless its create is unconfirmed:
+    /// that one links only when gh dates it just before the claim, and is dropped when gh dates it otherwise.
+    /// The lookup gets at most half of what is left, so the post always has time, and a PR that fails moves
+    /// behind the rest.
     /// </summary>
     internal static async Task LinkCreatedPullRequestsAsync(
             WatchState                                             state,
@@ -479,8 +489,13 @@ public sealed class RecorderHousekeeping(
                 catch (OperationCanceledException) when (linked.IsCancellationRequested) { MoveToBack(created); return; }
                 catch { info = null; }
 
-                if (info is null && !lastChance) {
+                if (info is null && (!lastChance || created.UnconfirmedAt is not null)) {
                     MoveToBack(created);
+                    continue;
+                }
+
+                if (created.UnconfirmedAt is { } claimed && !CreatedJustBefore(info!.CreatedAt, claimed)) {
+                    state.PendingCreatedPullRequests.Remove(created);
                     continue;
                 }
 

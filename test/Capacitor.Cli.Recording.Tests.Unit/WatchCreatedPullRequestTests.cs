@@ -67,6 +67,43 @@ public class WatchCreatedPullRequestTests {
         await Assert.That(posted.Single().PrTitle).IsNull();
     }
 
+    static readonly DateTimeOffset ClaimedAt = new(2026, 11, 26, 12, 53, 4, TimeSpan.Zero);
+
+    static string UnconfirmedLine(int number) =>
+        $$"""{"type":"user","timestamp":"{{ClaimedAt:O}}","toolUseResult":{"stdout":"[{\"number\":{{number}},\"url\":\"https://github.com/kurrent-io/kcap-cli/pull/{{number}}\"}]","gitOperation":{"pr":{"number":{{number}},"url":"https://github.com/kurrent-io/kcap-cli/pull/{{number}}","action":"created"""
+      + "\"}}}}";
+
+    static Func<CreatedPullRequest, TimeSpan, Task<PrInfo?>> DescribesCreatedAt(DateTimeOffset created) =>
+        (pr, _) => Task.FromResult<PrInfo?>(new PrInfo(pr.Number, $"Title {pr.Number}", pr.Url, $"head-{pr.Number}", created));
+
+    // GitHub's creation time confirms a create the output did not show; a fixture grep names a PR made long before.
+    [Test]
+    [Arguments(-600, true)]
+    [Arguments(30, true)]
+    [Arguments(-86_400, false)]
+    [Arguments(300, false)]
+    public async Task An_unconfirmed_pr_links_only_when_github_created_it_just_before_the_claim(int createdSecondsFromClaim, bool links) {
+        var state = new WatchState();
+        Observe(state, UnconfirmedLine(3105));
+        var posted = 0;
+
+        await Link(state, DescribesCreatedAt(ClaimedAt.AddSeconds(createdSecondsFromClaim)), (_, _) => { posted++; return Task.FromResult(true); });
+
+        await Assert.That(posted).IsEqualTo(links ? 1 : 0);
+        await Assert.That(state.PendingCreatedPullRequests).IsEmpty();
+    }
+
+    [Test]
+    public async Task On_the_last_chance_an_unconfirmed_pr_gh_cannot_describe_is_not_linked() {
+        var state = new WatchState();
+        Observe(state, UnconfirmedLine(3105));
+        var posted = 0;
+
+        await Link(state, (_, _) => throw new InvalidOperationException("gh missing"), (_, _) => { posted++; return Task.FromResult(true); }, lastChance: true);
+
+        await Assert.That(posted).IsEqualTo(0);
+    }
+
     // A shutdown pass has three seconds and no later attempt: a hung gh must not take them all.
     [Test]
     public async Task A_hung_lookup_leaves_the_last_chance_time_to_post() {
