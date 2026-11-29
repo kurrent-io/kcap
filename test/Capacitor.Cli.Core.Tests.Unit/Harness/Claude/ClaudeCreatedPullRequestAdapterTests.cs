@@ -67,6 +67,28 @@ public class ClaudeCreatedPullRequestAdapterTests {
         await Assert.That(ClaudeCreatedPullRequestAdapter.FromLine(line)).IsNull();
     }
 
+    static readonly DateTimeOffset LineTime = new(2026, 11, 26, 12, 53, 4, 303, TimeSpan.Zero);
+
+    static string TimedResult(string stdout) =>
+        """{"type":"user","timestamp":"2026-11-26T12:53:04.303Z","toolUseResult":{"stdout":""" + $"\"{stdout}\""
+      + ""","stderr":"","gitOperation":{"pr":{"number":1917,"url":"https://github.com/kurrent-io/kcap-cli/pull/1917","action":"created"}}}}""";
+
+    // An empty output contradicts nothing, but it confirms nothing either.
+    [Test]
+    public async Task An_annotation_on_an_empty_output_is_unconfirmed_as_of_the_line() {
+        await Assert.That(ClaudeCreatedPullRequestAdapter.FromLine(TimedResult(""))).IsEqualTo(new CreatedPullRequest(
+            "kurrent-io", "kcap-cli", 1917, "https://github.com/kurrent-io/kcap-cli/pull/1917", LineTime));
+    }
+
+    // gh names the existing PR on a line of its own, and a pipe through tail makes the refusal succeed.
+    [Test]
+    public async Task A_create_gh_refused_because_the_pr_already_exists_is_unconfirmed_as_of_the_line() {
+        var line = TimedResult("""a pull request for branch \"feature\" into branch \"main\" already exists:\nhttps://github.com/kurrent-io/kcap-cli/pull/1917\n""");
+
+        await Assert.That(ClaudeCreatedPullRequestAdapter.FromLine(line)).IsEqualTo(new CreatedPullRequest(
+            "kurrent-io", "kcap-cli", 1917, "https://github.com/kurrent-io/kcap-cli/pull/1917", LineTime));
+    }
+
     [Test]
     public async Task An_annotated_url_gh_printed_among_other_lines_still_links() {
         const string line = """{"type":"user","toolUseResult":{"stdout":"Warning: 2 uncommitted changes\nhttps://github.com/kurrent-io/kcap-cli/pull/1917\n","stderr":"","gitOperation":{"pr":{"number":1917,"url":"https://github.com/kurrent-io/kcap-cli/pull/1917","action":"created"}}}}""";

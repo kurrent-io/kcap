@@ -37,7 +37,7 @@ public sealed class ClaudeCreatedPullRequestAdapter : ICreatedPullRequestAdapter
                 return null;
             }
 
-            if (OutputPrints(result, url)) return new CreatedPullRequest(owner, name, number, url);
+            if (OutputConfirms(result, url)) return new CreatedPullRequest(owner, name, number, url);
 
             return DateTimeOffset.TryParse(doc.RootElement.Str("timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var claimed)
                 ? new CreatedPullRequest(owner, name, number, url, claimed)
@@ -49,12 +49,13 @@ public sealed class ClaudeCreatedPullRequestAdapter : ICreatedPullRequestAdapter
 
     /// <summary>
     /// Claude Code annotates a create when the command merely mentions <c>gh pr create</c> and a PR URL appears
-    /// anywhere in the output, as in a grep over test fixtures. gh prints the URL on a line of its own, and an empty
-    /// output cannot contradict the annotation; any other output leaves the create unconfirmed.
+    /// anywhere in the output, as in a grep over test fixtures. gh prints the URL on a line of its own; any other
+    /// output leaves the create unconfirmed, an empty one included, and so does gh's refusal to open a PR that
+    /// already exists, which names that PR on a line of its own and succeeds when piped through <c>tail</c>.
     /// </summary>
-    static bool OutputPrints(JsonElement result, string url) {
+    static bool OutputConfirms(JsonElement result, string url) {
         var output = $"{result.Str("stdout")}\n{result.Str("stderr")}";
-        if (string.IsNullOrWhiteSpace(output)) return true;
+        if (output.Contains("already exists", StringComparison.OrdinalIgnoreCase)) return false;
 
         foreach (var line in output.AsSpan().EnumerateLines()) {
             if (line.Trim().Equals(url, StringComparison.Ordinal)) return true;
