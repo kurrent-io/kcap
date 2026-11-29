@@ -800,4 +800,43 @@ public class RailSessionViewModelTests {
                 .IsEqualTo($"Desktop app RAM growth, Stale: No activity for over an hour, {RailSessionViewModel.LaneStaleNote}");
         });
     }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Simplified_row_updates_untitled_launch_stage_inline_pr_compact_age_buckets_and_terminal_notes() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var pending = AgentRow.FromPending(
+                new PendingLaunchDto("p1", "claude", "/repo", null, Started, "session_created"), Repo);
+            using var pendingVm = new RailSessionViewModel(pending, new BehaviorSubject<string?>(null), NoPending, NotStale,
+                _ => { }, _ => { }, At(Started));
+            var stageTitleBefore = pendingVm.DisplayTitle;
+            var notified = new List<string?>();
+            pendingVm.PropertyChanged += (_, e) => notified.Add(e.PropertyName);
+            pendingVm.Update(AgentRow.FromPending(
+                new PendingLaunchDto("p1", "claude", "/repo", null, Started, "spawned"), Repo));
+            await Assert.That(pendingVm.DisplayTitle).IsNotEqualTo(stageTitleBefore);
+            await Assert.That(pendingVm.DisplayTitle).IsEqualTo(LaunchStages.Label("spawned"));
+            await Assert.That(notified).Contains(nameof(RailSessionViewModel.DisplayTitle));
+
+            using var summaries = new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(
+                new Dictionary<string, RailPullRequestSummary> {
+                    ["s1"] = new([new(PullRequestWire.Subject(FakePullRequestSource.Link(42)), "PR", "Open")]),
+                });
+            using var doneWithPr = new RailSessionViewModel(ServerRow(), new BehaviorSubject<string?>(null), NoPending, NotStale,
+                _ => { }, _ => { }, At(Ended.AddDays(95)), pullRequests: summaries);
+            await Assert.That(doneWithPr.HasSimplifiedSubline).IsFalse();
+            await Assert.That(doneWithPr.ShowsInlinePullRequest).IsTrue();
+            await Assert.That(doneWithPr.CompactAge).IsEqualTo("3mo");
+
+            doneWithPr.Update(ServerRow(status: "active"));
+            await Assert.That(doneWithPr.IsTerminalSession).IsTrue();
+            await Assert.That(doneWithPr.CompactSubtleMeta).Contains("terminal");
+            await Assert.That(doneWithPr.HasSimplifiedSubline).IsTrue();
+            await Assert.That(doneWithPr.ShowsInlinePullRequest).IsFalse();
+
+            using var yearOld = new RailSessionViewModel(ServerRow(), new BehaviorSubject<string?>(null), NoPending, NotStale,
+                _ => { }, _ => { }, At(Ended.AddDays(400)));
+            await Assert.That(yearOld.CompactAge).IsEqualTo("1y");
+        });
+    }
 }

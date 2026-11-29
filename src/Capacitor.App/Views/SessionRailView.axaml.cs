@@ -18,11 +18,49 @@ namespace Capacitor.App.Views;
 /// The session rail. DataContext is the window's own MainWindowViewModel, inherited — this view
 /// never builds or assigns one.
 public partial class SessionRailView : UserControl {
+    bool _wasSimplified;
+
     public SessionRailView() {
         InitializeComponent();
-        foreach (var anchor in new[] { RailInboxButton, RailHelpButton, RailGroupButton, RailSortButton, RailHarnessButton }) KeyboardDismissible(anchor);
+        foreach (var anchor in new[] { RailInboxButton, RailHelpButton, RailGroupButton, RailSortButton, RailHarnessButton, SimplifiedFilterButton })
+            KeyboardDismissible(anchor);
         RailKeyboard.Attach(RailGroups);
+        Classes.CollectionChanged += (_, _) => OnClassesChanged();
     }
+
+    void OnClassesChanged() {
+        var simplified = Classes.Contains("simplified");
+        if (simplified == _wasSimplified) return;
+        _wasSimplified = simplified;
+
+        var focused = TopLevel.GetTopLevel(this)?.FocusManager.GetFocusedElement() as Visual;
+        if (simplified) {
+            var hadHeaderFocus = Within(focused, LegacyRailHeader, RailGroupButton, RailSortButton, RailHarnessButton);
+            foreach (var btn in new[] { RailGroupButton, RailSortButton, RailHarnessButton })
+                btn.Flyout?.Hide();
+            if (hadHeaderFocus) {
+                var target = ReferenceEquals(focused, RailNewSessionButton) ? SimplifiedNewSessionButton
+                    : ReferenceEquals(focused, RailSearchButton) ? SimplifiedSearchButton
+                    : SimplifiedFilterButton;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => target.Focus(NavigationMethod.Tab));
+            }
+        } else {
+            var hadHeaderFocus = Within(focused, SimplifiedRailHeader, SimplifiedFilterButton);
+            SimplifiedFilterButton.Flyout?.Hide();
+            if (hadHeaderFocus) {
+                var target = ReferenceEquals(focused, SimplifiedNewSessionButton) ? RailNewSessionButton
+                    : ReferenceEquals(focused, SimplifiedSearchButton) ? RailSearchButton
+                    : RailFilterButton;
+                Avalonia.Threading.Dispatcher.UIThread.Post(() => target.Focus(NavigationMethod.Tab));
+            }
+        }
+    }
+
+    // An open menu's content sits in its own popup, outside the header's visual tree.
+    static bool Within(Visual? focused, Visual header, params Button[] menuAnchors) =>
+        focused?.GetSelfAndVisualAncestors() is { } ancestors
+        && (ancestors.Contains(header)
+            || menuAnchors.Any(a => a.Flyout is Flyout { IsOpen: true, Content: Visual menu } && ancestors.Contains(menu)));
 
     /// Calls <paramref name="painted"/> once, on the UI thread, with the time the first frame showing a
     /// session row was drawn: a row inside the scrolled viewport of a visible rail. Data alone does not
@@ -79,8 +117,8 @@ public partial class SessionRailView : UserControl {
         var byKeyboard = false;
         anchor.AddHandler(KeyDownEvent, (_, e) => byKeyboard = e.Key is Key.Enter or Key.Space, RoutingStrategies.Tunnel, handledEventsToo: true);
         anchor.AddHandler(PointerPressedEvent, (_, _) => byKeyboard = false, RoutingStrategies.Tunnel, handledEventsToo: true);
-        flyout.Opened += (_, _) => content.GetLogicalDescendants().OfType<Button>()
-            .FirstOrDefault(b => b is { IsEffectivelyVisible: true, IsEffectivelyEnabled: true })
+        flyout.Opened += (_, _) => content.GetLogicalDescendants().OfType<InputElement>()
+            .FirstOrDefault(c => c is Button or RadioButton or CheckBox && c is { Focusable: true, IsEffectivelyVisible: true, IsEffectivelyEnabled: true })
             ?.Focus(byKeyboard ? NavigationMethod.Tab : NavigationMethod.Unspecified);
         content.AddHandler(KeyDownEvent, (_, e) => {
             if (e.Key != Key.Escape || e.Handled) return;
@@ -88,6 +126,39 @@ public partial class SessionRailView : UserControl {
             flyout.Hide();
             anchor.Focus(NavigationMethod.Tab);
         }, RoutingStrategies.Bubble);
+    }
+
+    void OnSimplifiedFilterFlyoutOpened(object? sender, EventArgs e) {
+        SimplifiedFilterButton.Classes.Set("active", true);
+        if (TopLevel.GetTopLevel(this) is { } top)
+            SimplifiedFilterScroll.MaxHeight = Math.Max(180, top.Bounds.Height - 96);
+    }
+
+    void OnSimplifiedFilterFlyoutClosed(object? sender, EventArgs e) =>
+        SimplifiedFilterButton.Classes.Set("active", false);
+
+    // Reset hides itself once defaults are restored; keep keyboard focus inside the open flyout.
+    void OnSimplifiedFilterResetClick(object? sender, RoutedEventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+            if (SimplifiedResetFiltersButton.IsEffectivelyVisible) return;
+            SimplifiedFilterScroll.GetLogicalDescendants().OfType<InputElement>()
+                .FirstOrDefault(c => !ReferenceEquals(c, SimplifiedResetFiltersButton)
+                    && c is Button or RadioButton or CheckBox
+                    && c is { Focusable: true, IsEffectivelyVisible: true, IsEffectivelyEnabled: true })
+                ?.Focus(NavigationMethod.Tab);
+        });
+
+    // Clearing an active filter pill removes that pill; return focus to the filter trigger when needed.
+    void OnSimplifiedFilterPillClick(object? sender, RoutedEventArgs e) =>
+        Avalonia.Threading.Dispatcher.UIThread.Post(() => {
+            if (sender is InputElement { IsEffectivelyVisible: false })
+                SimplifiedFilterButton.Focus(NavigationMethod.Tab);
+        });
+
+    // An automation Select() checks a radio without running its Command; a pointer click runs both, and the setting is idempotent.
+    void OnSimplifiedChoiceChecked(object? sender, RoutedEventArgs e) {
+        if (sender is RadioButton { IsChecked: true, Command: { } command } choice && command.CanExecute(choice.CommandParameter))
+            command.Execute(choice.CommandParameter);
     }
 
     // Under Classic the rail's chrome row is the title bar on this side.

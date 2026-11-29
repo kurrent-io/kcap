@@ -1491,6 +1491,7 @@ public partial class App : Application {
         var webView = new WebViewAvailability();
         var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.InAppPages);
         var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.LauncherNextWork);
+        var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
         var drafts = new ComposerDrafts();
         var chatMarksOn = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.ChatMarks);
         _chatMarksFiles = new ChatMarksFiles(_config.Path("chat-marks"));
@@ -1624,6 +1625,7 @@ public partial class App : Application {
                 nextWork: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new NextWorkApi(sessionHttp, profiles),
                 openUrl: url => LinkPolicy.Open(opener, url), pickers: pickers, sessionCli: lifecycleCli,
                 nextWorkEnabled: () => launcherNextWork.IsOn,
+                simplifiedSidebarEnabled: () => simplifiedSidebar.IsOn,
                 inbox: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new InboxApi(sessionHttp, profiles),
                 inboxSignInCompleted: serverClients.SignInCompleted,
                 nextWorkSwitchMayChange: _experimentalSaved.Merge(
@@ -2622,6 +2624,7 @@ public partial class App : Application {
             ComposerPickers? pickers = null,
             IKcapCli? sessionCli = null,
             Func<bool>? nextWorkEnabled = null,
+            Func<bool>? simplifiedSidebarEnabled = null,
             IInboxApi? inbox = null,
             IObservable<Unit>? inboxSignInCompleted = null,
             IObservable<SessionModelCatalog>? sessionModels = null,
@@ -2776,10 +2779,21 @@ public partial class App : Application {
             LocalStack = localStack,
             Web = web,
             Inbox = inboxBell,
+            SimplifiedRail = simplifiedSidebarEnabled?.Invoke() == true,
         };
         var window = adopt?.Window ?? new MainWindow();
         railOwner = window;
         window.DataContext = vm;
+        if (simplifiedSidebarEnabled is not null && nextWorkSwitchMayChange is not null) {
+            // Every read is applied, in order: filtering against the applied value drops a read made while an
+            // earlier one is still queued for the UI thread, and the rail then disagrees with the saved setting.
+            var railSwitchWatch = nextWorkSwitchMayChange
+                .ObserveOn(TaskPoolScheduler.Default)
+                .Select(_ => simplifiedSidebarEnabled())
+                .ObserveOn(RxSchedulers.MainThreadScheduler)
+                .Subscribe(on => vm.SimplifiedRail = on);
+            window.Closed += (_, _) => railSwitchWatch.Dispose();
+        }
         window.Closed += (_, _) => vm.Search?.Dispose();
         window.Closed += (_, _) => {
             inboxSettings?.Close();

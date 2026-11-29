@@ -26,11 +26,17 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     /// Null when the row has no title, in which case the chips line stands alone as the row.
     public string? Primary { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public bool HasTitle { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+    public string DisplayTitle => Primary
+        ?? (IsStarting ? LaunchStages.Label(_launchStage)
+            : HasVendor ? HostedHarnessCatalog.LabelFor(Vendor)
+            : "Session");
     public string SessionAccessibleName => Primary ?? (HasVendor ? Vendor : "Session");
     public string Vendor { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
     public bool HasVendor { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public string? Model { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public string Meta { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
+    public string CompactAge { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
+    public string CompactSubtleMeta { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
     public string Tooltip => MachineBadge is { Length: > 0 } machine
         ? $"{Status.Tip}\n\nMachine · remote daemon\n{machine}" : Status.Tip;
     /// The daemon name badge for a remote row; null for a local one.
@@ -52,9 +58,9 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     public string? OwnerName { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public string OwnerTooltip { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
     public string RepoLabel { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
-    readonly ObservableAsPropertyHelper<bool> _showsRepo;
+    readonly ObservableAsPropertyHelper<bool>? _showsRepo;
     /// The repository name moves onto the row when the groups no longer say it.
-    public bool ShowsRepo => _showsRepo.Value;
+    public bool ShowsRepo => _showsRepo?.Value ?? false;
     /// A launch the daemon has not published yet: Meta carries its stage instead of an age.
     public bool IsStarting { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public AgentRow Row => _row.Value;
@@ -64,6 +70,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     RailPullRequestSummary? _pullRequest;
     public RailPullRequestSummary? PullRequest => _pullRequest;
     public string PullRequestLabel => PullRequest?.Label ?? "";
+    public string PullRequestShortLabel => PullRequest?.ShortLabel ?? "";
     public PullRequestStatus? PullRequestStatus => PullRequest?.Status;
     public bool HasPullRequestLifecycle => PullRequest?.HasLifecycle == true;
     public bool HasMultiplePullRequests => PullRequest?.Count > 1;
@@ -109,6 +116,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     readonly CompositeDisposable _disposables = new();
     readonly BehaviorSubject<AgentRow> _row;
     readonly TimeProvider _time;
+    string? _launchStage;
     RailSort _sort = RailSort.LastUpdated;
     RunningWork _work;
 
@@ -144,11 +152,14 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             .Subscribe(summary => {
                 this.RaiseAndSetIfChanged(ref _pullRequest, summary, nameof(PullRequest));
                 this.RaisePropertyChanged(nameof(PullRequestLabel));
+                this.RaisePropertyChanged(nameof(PullRequestShortLabel));
                 this.RaisePropertyChanged(nameof(PullRequestStatus));
                 this.RaisePropertyChanged(nameof(HasPullRequestLifecycle));
                 this.RaisePropertyChanged(nameof(HasMultiplePullRequests));
                 this.RaisePropertyChanged(nameof(LinkedPullRequestTip));
                 this.RaisePropertyChanged(nameof(HasPullRequest));
+                this.RaisePropertyChanged(nameof(HasSimplifiedSubline));
+                this.RaisePropertyChanged(nameof(ShowsInlinePullRequest));
                 this.RaisePropertyChanged(nameof(PullRequestAccessibleName));
             }).DisposeWith(_disposables);
         // Pending launches open a local workspace; publication must keep that row selected.
@@ -173,6 +184,13 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             .Select(state => SessionStatusDots.ForRow(state.Row, state.Pending, state.Asked, state.Work, state.Model))
             .ToProperty(this, x => x.Status, initialValue: SessionStatusDots.ForRow(row, pending: false))
             .DisposeWith(_disposables);
+        this.WhenAnyValue(x => x.Status)
+            .Subscribe(_ => {
+                this.RaisePropertyChanged(nameof(ShowsActiveStatus));
+                this.RaisePropertyChanged(nameof(HasSimplifiedSubline));
+                this.RaisePropertyChanged(nameof(ShowsInlinePullRequest));
+            })
+            .DisposeWith(_disposables);
 
         _isLaneStale = _row.CombineLatest(remoteStale, (current, laneStale) =>
                 current.Origin is AgentOrigin.Remote or AgentOrigin.Server && laneStale)
@@ -189,6 +207,9 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         _showsRepo = (grouping ?? Observable.Return(RailGrouping.Repository)).CombineLatest(_row, (mode, current) =>
                 mode != RailGrouping.Repository && current.RepoGroupLabel is { Length: > 0 } label && label != RepoIdentity.NoRepository.Label)
             .ToProperty(this, x => x.ShowsRepo, initialValue: false)
+            .DisposeWith(_disposables);
+        this.WhenAnyValue(x => x.ShowsRepo)
+            .Subscribe(_ => RefreshMeta())
             .DisposeWith(_disposables);
 
         OpenCommand = ReactiveCommand.Create(() => {
@@ -240,6 +261,8 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         var oldPrimary = Primary;
         var oldVendor = Vendor;
         var oldMachine = MachineBadge;
+        var oldStarting = IsStarting;
+        var oldStage = _launchStage;
         CreatedAt = row.CreatedAt;
         LastActivityAt = row.LastActivityAt;
         CheckoutPath = (row.WorkLocation == WorkLocationText.Borrowed ? row.BorrowedFrom : row.WorktreePath) ?? row.RepoPath;
@@ -249,6 +272,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         HasVendor = !string.IsNullOrEmpty(row.Vendor);
         Model = string.IsNullOrEmpty(row.Model) ? null : row.Model;
         IsStarting = row.Origin == AgentOrigin.Pending;
+        _launchStage = row.LaunchStage;
         IsServer = row.Origin == AgentOrigin.Server;
         IsTerminalSession = row.IsTerminalSession;
         IsAttached = row.IsAttached;
@@ -261,11 +285,12 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         OwnerName = string.IsNullOrWhiteSpace(row.OwnerName) ? null : row.OwnerName;
         OwnerTooltip = row.OwnerName is { Length: > 0 } owner ? $"{owner}\nOwner" : "";
         RepoLabel = row.RepoGroupLabel;
-        RefreshMeta(row);
         MachineBadge = row.MachineBadge;
         IsRemote = row.Origin == AgentOrigin.Remote;
+        RefreshMeta(row);
 
-        if (oldPrimary != Primary || oldVendor != Vendor) {
+        if (oldPrimary != Primary || oldVendor != Vendor || oldStarting != IsStarting || oldStage != _launchStage) {
+            this.RaisePropertyChanged(nameof(DisplayTitle));
             this.RaisePropertyChanged(nameof(SessionAccessibleName));
             this.RaisePropertyChanged(nameof(LinkedPullRequestTip));
             this.RaisePropertyChanged(nameof(PullRequestAccessibleName));
@@ -277,9 +302,50 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         }
     }
 
+    public bool ShowsActiveStatus => Status is { HasLabel: true, IsDone: false };
+
+    public bool HasSimplifiedSubline => ShowsActiveStatus || !string.IsNullOrEmpty(CompactSubtleMeta);
+
+    public bool ShowsInlinePullRequest => HasPullRequest && !HasSimplifiedSubline;
+
     void RefreshMeta() => RefreshMeta(_row.Value);
 
-    void RefreshMeta(AgentRow row) => Meta = IsStarting ? LaunchStages.Label(row.LaunchStage) : MetaFor(row);
+    void RefreshMeta(AgentRow row) {
+        Meta = IsStarting ? LaunchStages.Label(row.LaunchStage) : MetaFor(row);
+        CompactAge = IsStarting || row.Origin == AgentOrigin.Remote ? "" : CompactAgeFor(row);
+        CompactSubtleMeta = SubtleMetaFor(row);
+        this.RaisePropertyChanged(nameof(HasSimplifiedSubline));
+        this.RaisePropertyChanged(nameof(ShowsInlinePullRequest));
+    }
+
+    string CompactAgeFor(AgentRow row) {
+        var created = AsUtc(row.CreatedAt);
+        var stamp = row is { IsEndedSession: true, EndedAt: { } endedRaw }
+            ? (_sort == RailSort.Created ? created : AsUtc(row.LastActivityAt ?? endedRaw))
+            : (_sort == RailSort.Created ? created : AsUtc(row.LastActivityAt ?? row.CreatedAt));
+        var now = _time.GetUtcNow();
+        var age = now - new DateTimeOffset(stamp);
+        if (age < TimeSpan.FromMinutes(1)) return "now";
+        if (age < TimeSpan.FromHours(1)) return $"{(int)age.TotalMinutes}m";
+        if (age < TimeSpan.FromDays(1)) return $"{(int)age.TotalHours}h";
+        if (age < TimeSpan.FromDays(14)) return $"{(int)age.TotalDays}d";
+        if (age < TimeSpan.FromDays(60)) return $"{(int)(age.TotalDays / 7)}w";
+        if (age < TimeSpan.FromDays(365)) return $"{Math.Max(2, (int)(age.TotalDays / 30))}mo";
+        return $"{Math.Max(1, (int)(age.TotalDays / 365))}y";
+    }
+
+    string SubtleMetaFor(AgentRow row) {
+        var repo = ShowsRepo ? RepoLabel : null;
+        var machine = MachineBadge is { Length: > 0 } m ? $"on {m}" : null;
+        var terminal = row.IsTerminalSession ? "terminal" : null;
+        var attached = row.IsAttached ? AttachedLabel : null;
+        if (row.IsEndedSession) return Join(repo, machine, terminal, attached);
+        var kind = row.Kind is "agent" or "session" or AgentActionService.AttachedKind ? null : row.Kind;
+        var borrowed = row.WorkLocation == WorkLocationText.Borrowed ? "borrowed" : null;
+        var live = SessionStatusDots.LiveSubagents(row.LiveSubagents, _work);
+        var subagents = live > 0 ? $"{live} subagent{(live == 1 ? "" : "s")}" : null;
+        return Join(repo, machine, terminal, attached, kind, borrowed, subagents);
+    }
 
     /// Every row shows the time the rail sorts by, in one format: when the session started under
     /// Created, when it was last active otherwise. An ended row adds how long it ran; a live one its
@@ -319,7 +385,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     void RefreshAge() {
         var row = _row.Value;
         if (row.Origin is not (AgentOrigin.Local or AgentOrigin.Server)) return;
-        Meta = MetaFor(row);
+        RefreshMeta(row);
     }
 
     internal static string? Initials(string? name) {
