@@ -343,6 +343,39 @@ public class ControlVariantTests {
                 } finally {
                     scrollWindow.Close();
                 }
+
+                var selectedLabel = new TextBlock { Classes = { "kcapLabel" }, Text = "Only me" };
+                var selectedHint = new TextBlock { Classes = { "kcapHint" }, Text = "Nobody else can read them." };
+                var otherLabel = new TextBlock { Classes = { "kcapLabel" }, Text = "Everyone" };
+                var otherHint = new TextBlock { Classes = { "kcapHint" }, Text = "Readable account-wide." };
+                var choices = new ListBox {
+                    Classes = { "settingsChoices" },
+                    ItemsSource = new Control[] {
+                        new StackPanel { Children = { selectedLabel, selectedHint } },
+                        new StackPanel { Children = { otherLabel, otherHint } },
+                    },
+                    SelectedIndex = 0,
+                };
+                var settingsTabs = new TabControl {
+                    Classes = { "settingsSidebar" },
+                    ItemsSource = new[] { new TabItem { Header = "Capture", Content = choices } },
+                    SelectedIndex = 0,
+                };
+                var choiceWindow = new Window { Width = 480, Height = 260, Content = settingsTabs };
+                choiceWindow.Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://kcap-desktop/")) {
+                    Source = new Uri("avares://kcap-desktop/Views/SettingsStyles.axaml"),
+                });
+                choiceWindow.Show();
+                try {
+                    choiceWindow.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                    await Assert.That(selectedLabel.FontWeight).IsEqualTo(FontWeight.SemiBold);
+                    await Assert.That(selectedHint.FontWeight).IsEqualTo(FontWeight.Normal);
+                    await Assert.That(otherLabel.FontWeight).IsEqualTo(FontWeight.Medium);
+                    await Assert.That(otherHint.FontWeight).IsEqualTo(FontWeight.Normal);
+                } finally {
+                    choiceWindow.Close();
+                }
             } finally {
                 Capacitor.App.Services.ReducedMotion.OverrideForTesting(null);
                 Capacitor.App.Services.ReducedMotion.SetUserPreference(false);

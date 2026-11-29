@@ -48,7 +48,7 @@
         <Style Selector=":is(TopLevel).modern Button.searchHit">
             <Setter Property="CornerRadius" Value="8" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.searchHit.highlighted">
+        <Style Selector=":is(TopLevel).modern Button.searchHit.highlighted TextBlock#SearchHitTitle">
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.searchHit.highlighted /template/ ContentPresenter#PART_ContentPresenter">

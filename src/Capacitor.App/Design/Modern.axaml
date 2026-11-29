@@ -331,9 +331,6 @@
     <Style Selector=":is(TopLevel).modern ListBox.appearancePicker Border.appearanceBetaBadge TextBlock">
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
-    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:selected">
-        <Setter Property="FontWeight" Value="SemiBold" />
-    </Style>
     <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:selected /template/ Ellipse#Ring">
         <Setter Property="Stroke" Value="{StaticResource KcapTextBrush}" />
     </Style>

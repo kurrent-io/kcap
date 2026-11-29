@@ -335,6 +335,9 @@
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         <Setter Property="FontWeight" Value="Medium" />
     </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:selected TextBlock.kcapLabel">
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
     <Style Selector="TabControl.settingsSidebar TextBlock.kcapHint">
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
         <Setter Property="LineHeight" Value="19" />
@@ -471,6 +474,22 @@
     </Style>
     <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption /template/ Ellipse#Dot">
         <Setter Property="Fill" Value="{StaticResource KcapInfoBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked /template/ Ellipse#Ring">
+        <Setter Property="Stroke" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption /template/ Ellipse#Dot">
+        <Setter Property="Fill" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked TextBlock.kcapLabel,
+                     :is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked StackPanel > TextBlock:nth-child(1)">
+        <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="ListBox.appearancePicker">
         <Setter Property="Background" Value="Transparent" />
