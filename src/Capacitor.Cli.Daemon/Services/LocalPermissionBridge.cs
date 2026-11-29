@@ -25,7 +25,7 @@ internal readonly record struct AttributedAgent(
     // The launch could not build its policy, so a missing snapshot is not a missing policy.
     bool PolicyUnavailable = false,
     bool BridgedSinceStart = false,
-    // No person watches the run, so a request the policy leaves for one is denied rather than raised.
+    // No person watches the run: its policy only restricts, and a request nothing else can decide is denied, not raised.
     bool Unattended = false
 );
 
@@ -689,14 +689,15 @@ internal sealed partial class LocalPermissionBridge(
                     decision = new PermissionDecision("allow", null, null);
                 } else if (vendor == "codex" && !toolName.StartsWith("mcp__", StringComparison.Ordinal)
                         && reviewerGrant.Agent is { ApprovalsReviewer: CodexApprovalsReviewers.AutoReview } reviewer) {
-                    // A sandbox escalation: the launch's policy answers first, and Codex's own reviewer
-                    // decides what it leaves open, as for an attended launch on auto-review.
-                    if (await UnattendedPolicyBehaviorAsync(reviewer, sessionId, node, toolName, toolInput, ct) is { } behavior) {
-                        RecordRefusal(vendor, reviewer, PermissionWire.Canonical(sessionId), node, toolName, toolInput, behavior);
+                    // A sandbox escalation. Its refusals go to the grant's own ledger: the token proves
+                    // the reviewer, not that the session the request names is the reviewer's.
+                    var reviewerSession = PermissionWire.Canonical(sessionId) ?? sessionId;
+                    if (await UnattendedBehaviorAsync(reviewer, reviewerGrant.Refusals, vendor, reviewerSession, node, toolName, toolInput, ct) is { } behavior) {
+                        RecordRefusal(reviewerGrant.Refusals, vendor, reviewer, reviewerSession, node, toolName, toolInput, behavior);
                         decision = new PermissionDecision(behavior, null, null);
                     } else {
                         // An empty answer is "no decision" to the hook. Codex's refusals never pass through here.
-                        if (PermissionWire.Canonical(sessionId) is { } refused) _refusals.MarkIncomplete(refused);
+                        reviewerGrant.Refusals.MarkIncomplete(reviewerSession);
                         LogReviewerYieldedToCodexAutoReview(logger, sessionId, toolName);
                         await WriteResponseAsync(context, "{}", time);
                         return;
@@ -714,6 +715,19 @@ internal sealed partial class LocalPermissionBridge(
                     node["agent_id"]?.GetValue<string>(), canonicalSessionId, node["cwd"]?.GetValue<string>()));
                 // Every prompt of a run this daemon launched fresh passes through here, so its refusals are all known.
                 if (attributed is { BridgedSinceStart: true }) _refusals.MarkBridgedSinceStart(canonicalSessionId!);
+
+                if (attributed is { Unattended: true } unattended) {
+                    if (await UnattendedBehaviorAsync(unattended, _refusals, vendor, canonicalSessionId!, node, toolName, toolInput, ct) is { } refused) {
+                        RecordRefusal(vendor, attributed, canonicalSessionId, node, toolName, toolInput, refused);
+                        await WriteResponseAsync(context, BuildHookResponseJson(new PermissionDecision(refused, null, null), vendor, suggestions, toolName), time);
+                    } else {
+                        _refusals.MarkIncomplete(canonicalSessionId!);
+                        LogYieldedToCodexAutoReview(logger, unattended.AgentId, toolName);
+                        await WriteResponseAsync(context, "{}", time);
+                    }
+                    return;
+                }
+
                 var pending = attributed is { } a
                     ? BuildPending(Guid.NewGuid().ToString("N"), a.AgentId, canonicalSessionId!, vendor, toolName, toolInput, suggestions,
                         time.GetUtcNow().ToString("O"), ToolUseIdOf(node))
@@ -771,13 +785,6 @@ internal sealed partial class LocalPermissionBridge(
                     _refusals.MarkIncomplete(canonicalSessionId!);
                     LogYieldedToCodexAutoReview(logger, autoReviewed.AgentId, toolName);
                     await WriteResponseAsync(context, "{}", time);
-                    return;
-                }
-
-                if (attributed is { Unattended: true } unattended) {
-                    LogUnattendedRequestDenied(logger, toolName, unattended.AgentId);
-                    RecordRefusal(vendor, attributed, canonicalSessionId, node, toolName, toolInput, PermissionSettlements.Deny);
-                    await WriteResponseAsync(context, BuildHookResponseJson(PermissionSettlements.DenyDecision, vendor, suggestions, toolName), time);
                     return;
                 }
 
@@ -972,24 +979,28 @@ internal sealed partial class LocalPermissionBridge(
     /// refusal, so the judge learns of it only from here. Any deny counts: one no human gave can only make
     /// the judge stricter.</summary>
     void RecordRefusal(string vendor, AttributedAgent? attributed, string? sessionId, JsonNode node,
+            string? toolName, JsonElement? toolInput, string behavior) =>
+        RecordRefusal(_refusals, vendor, attributed, sessionId, node, toolName, toolInput, behavior);
+
+    void RecordRefusal(PermissionRefusalLedger refusals, string vendor, AttributedAgent? attributed, string? sessionId, JsonNode node,
             string? toolName, JsonElement? toolInput, string behavior) {
         if (vendor is not ("claude" or "codex") || behavior != PermissionSettlements.Deny || sessionId is null)
             return;
 
         // A deny the ledger cannot describe still happened in the session, whichever agent it was attributed to.
         if (attributed is not { PolicySnapshot.JudgeEnabled: true } governed) {
-            _refusals.MarkIncomplete(sessionId);
+            refusals.MarkIncomplete(sessionId);
             return;
         }
 
         try {
             var call = new ClaudeHostedPermissionCall(sessionId, governed.AgentId,
                 toolName, toolInput, node["cwd"]?.GetValue<string>(), ToolUseIdOf(node), TranscriptPathOf(node));
-            if (vendor == "codex") CodexPtyPolicySeam.RecordRefusal(_refusals, call);
-            else ClaudeHostedPolicySeam.RecordRefusal(_refusals, call);
+            if (vendor == "codex") CodexPtyPolicySeam.RecordRefusal(refusals, call);
+            else ClaudeHostedPolicySeam.RecordRefusal(refusals, call);
         } catch (Exception ex) {
             logger.LogDebug(ex, "Recording a hosted refusal for session {SessionId} failed", sessionId);
-            _refusals.MarkIncomplete(sessionId);
+            refusals.MarkIncomplete(sessionId);
         }
     }
 
@@ -1070,37 +1081,36 @@ internal sealed partial class LocalPermissionBridge(
     }
 
     /// <summary>
-    /// The launch's policy at an unattended Codex reviewer's sandbox escalation: the behavior to answer with, or null
-    /// for a call it leaves to Codex's own reviewer. A call the policy would keep for a person is denied, since no
-    /// person is there to answer it.
+    /// An unattended agent's permission request: denied, or null when Codex's own reviewer is to decide it. The
+    /// policy only restricts here: it was read from the checkout under review, so its allow must not widen what the
+    /// agent may do, and an incomplete policy, or a call it would ask a person about, is denied.
     /// </summary>
-    async Task<string?> UnattendedPolicyBehaviorAsync(AttributedAgent reviewer, string sessionId, JsonNode node,
-            string toolName, JsonElement? toolInput, CancellationToken ct) {
-        var keepForPerson = reviewer.PolicyUnavailable;
+    async Task<string?> UnattendedBehaviorAsync(AttributedAgent agent, PermissionRefusalLedger refusals, string vendor,
+            string sessionId, JsonNode node, string? toolName, JsonElement? toolInput, CancellationToken ct) {
+        var leaveToCodex = vendor == "codex"
+                        && agent is { ApprovalsReviewer: CodexApprovalsReviewers.AutoReview, PolicyUnavailable: false };
 
-        if (reviewer.PolicySnapshot is { IsEmpty: false } snapshot) {
-            keepForPerson |= snapshot.Degraded;
+        if (leaveToCodex && agent.PolicySnapshot is { IsEmpty: false } snapshot) {
+            leaveToCodex = !snapshot.Degraded;
             try {
-                var call = new ClaudeHostedPermissionCall(PermissionWire.Canonical(sessionId) ?? sessionId, reviewer.AgentId,
-                    toolName, toolInput, node["cwd"]?.GetValue<string>(), ToolUseIdOf(node), TranscriptPathOf(node));
+                var call = new ClaudeHostedPermissionCall(sessionId, agent.AgentId, toolName, toolInput,
+                    node["cwd"]?.GetValue<string>(), ToolUseIdOf(node), TranscriptPathOf(node));
 
-                if (await CodexPtyPolicySeam.EvaluateAsync(call, snapshot, time, policyJudge, JudgeBudget, logger, _refusals, ct) is { } decided) {
-                    _ = server.AppendAgentRunEventAsync(reviewer.AgentId, decided.Event);
-                    if (decided.Outcome == PolicyOutcome.Allow) return PermissionSettlements.Allow;
-                    if (decided.Outcome == PolicyOutcome.Deny) return PermissionSettlements.Deny;
-
-                    keepForPerson |= decided.Outcome == PolicyOutcome.Ask
-                                  || decided.Event.FailureClass is { } failure && failure != PolicyJudgeResult.Uncertain;
+                if (await CodexPtyPolicySeam.EvaluateAsync(call, snapshot, time, policyJudge, JudgeBudget, logger, refusals, ct) is { } decided) {
+                    leaveToCodex &= decided.Outcome is PolicyOutcome.Allow or PolicyOutcome.None
+                                 && (decided.Event.FailureClass is null || decided.Event.FailureClass == PolicyJudgeResult.Uncertain);
+                    _ = server.AppendAgentRunEventAsync(agent.AgentId,
+                        decided.Event with { EffectiveOutcome = leaveToCodex ? "pass_through" : "deny" });
                 }
             } catch (Exception ex) {
-                LogUnattendedPolicyEvaluationFailed(logger, ex, reviewer.AgentId);
-                keepForPerson = true;
+                LogUnattendedPolicyEvaluationFailed(logger, ex, agent.AgentId);
+                leaveToCodex = false;
             }
         }
 
-        if (!keepForPerson) return null;
+        if (leaveToCodex) return null;
 
-        LogUnattendedRequestDenied(logger, toolName, reviewer.AgentId);
+        LogUnattendedRequestDenied(logger, toolName, agent.AgentId);
         return PermissionSettlements.Deny;
     }
 
@@ -1321,7 +1331,9 @@ internal sealed partial class LocalPermissionBridge(
         BorrowedReviewContextGeneration? ReviewContext,
         AgentActivityClock? ActivityClock = null,
         AttributedAgent? Agent = null,
-        Func<string, string, CancellationToken, Task<(int Status, string Body)>>? SubmitForwarder = null);
+        Func<string, string, CancellationToken, Task<(int Status, string Body)>>? SubmitForwarder = null) {
+        public PermissionRefusalLedger Refusals { get; } = new();
+    }
 
     static string BuildHookResponseJson(PermissionDecision decision, string vendor, JsonElement? suggestions, string? toolName) =>
         vendor switch {
@@ -1391,7 +1403,7 @@ internal sealed partial class LocalPermissionBridge(
     [LoggerMessage(Level = LogLevel.Information, Message = "Left {ToolName} to Codex auto-review for unattended participant session {SessionId}")]
     static partial void LogReviewerYieldedToCodexAutoReview(ILogger logger, string sessionId, string toolName);
 
-    [LoggerMessage(Level = LogLevel.Information, Message = "Denied {ToolName} for unattended agent {AgentId}: its policy leaves it for a person")]
+    [LoggerMessage(Level = LogLevel.Information, Message = "Denied {ToolName} for unattended agent {AgentId}: nothing but a person could allow it")]
     static partial void LogUnattendedRequestDenied(ILogger logger, string? toolName, string agentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Policy evaluation failed for unattended agent {AgentId}; the permission request is denied")]

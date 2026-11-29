@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -53,6 +54,10 @@ public class ClaudeLauncherPermissionModeTests {
     /// (the orchestrator refuses it earlier) must not add a second flag.
     [Test]
     public async Task Review_flow_keeps_its_own_auto_mode_regardless_of_a_mode() {
+        var settings = TestHarnesses.Under(Home).Of<ClaudeHarness>().Paths.UserSettings;
+        Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
+        File.WriteAllText(settings, """{ "enabledPlugins": { "kcap@kcap": true } }""");
+
         var args = NewLauncher().BuildArgs(NewCtx(isReviewFlow: true, "manual")).Args;
 
         await Assert.That(ModeArg(args)).IsEqualTo("auto");

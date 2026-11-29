@@ -313,39 +313,52 @@ public class LocalPermissionBridgePolicyTests {
         await Assert.That(await Harness.BehaviorOf(await response)).IsEqualTo("allow");
     }
 
-    // === Unattended reviewers: kcap policy first, then Codex's reviewer, and nobody to ask ===
+    // === Unattended reviewers: the policy only restricts, Codex's reviewer decides the rest, nobody is asked ===
 
-    /// A reviewer token's escalation answers to the launch's policy before Codex's reviewer sees it, and
-    /// a call the policy would ask a person about is denied.
+    /// A reviewer's policy comes from the checkout under review, so its deny and ask refuse the escalation
+    /// and the audit records the deny it got, not a park nothing will settle.
     [Test, NotInParallel(nameof(LocalPermissionBridgePolicyTests))]
     [Arguments("git push --force", "deny")]
-    [Arguments("git status", "allow")]
-    [Arguments("gh pr merge", "deny")]
-    public async Task A_codex_reviewer_escalation_is_answered_by_its_policy(string command, string behavior) {
+    [Arguments("gh pr merge", "ask")]
+    public async Task A_codex_reviewer_escalation_its_policy_refuses_is_denied(string command, string requested) {
         await using var h = new Harness(null);
         await h.StartAsync();
         var reviewer = h.RegisterAutoReviewer(Governed);
 
         var response = await h.PostToAsync(reviewer, command);
 
-        await Assert.That(await Harness.BehaviorOf(response)).IsEqualTo(behavior);
-        await Assert.That(h.Server.PolicyEvents().Single().Seam).IsEqualTo(PolicySeams.HostedCodexPermission);
+        await Assert.That(await Harness.BehaviorOf(response)).IsEqualTo("deny");
+        var evt = h.Server.PolicyEvents().Single();
+        await Assert.That(evt.Seam).IsEqualTo(PolicySeams.HostedCodexPermission);
+        await Assert.That(evt.RequestedOutcome).IsEqualTo(requested);
+        await Assert.That(evt.EffectiveOutcome).IsEqualTo("deny");
         await Assert.That(h.Server.BeginCount).IsEqualTo(0);
     }
 
+    /// The reviewed revision could add the allow rule itself, so an allow, like a call no rule decides, still
+    /// goes to Codex's reviewer.
     [Test, NotInParallel(nameof(LocalPermissionBridgePolicyTests))]
-    public async Task A_codex_reviewer_escalation_no_rule_decides_is_left_to_codex() {
+    [Arguments("git status", "allow")]
+    [Arguments("cargo build", null)]
+    public async Task A_codex_reviewer_escalation_its_policy_does_not_refuse_is_left_to_codex(string command, string? requested) {
         await using var h = new Harness(null);
         await h.StartAsync();
         var reviewer = h.RegisterAutoReviewer(Governed);
 
-        var response = await h.PostToAsync(reviewer, "cargo build");
+        var response = await h.PostToAsync(reviewer, command);
 
         await Assert.That(await response.Content.ReadAsStringAsync()).IsEqualTo("{}");
+        var events = h.Server.PolicyEvents();
+        if (requested is null) {
+            await Assert.That(events).IsEmpty();
+        } else {
+            await Assert.That(events.Single().RequestedOutcome).IsEqualTo(requested);
+            await Assert.That(events.Single().EffectiveOutcome).IsEqualTo("pass_through");
+        }
     }
 
-    /// A policy that did not build, or dropped a document, may have refused the call, so Codex's reviewer
-    /// never gets it.
+    /// A policy that did not build, or dropped a document, may have refused the call, so Codex's reviewer never
+    /// gets it, even when a surviving rule allows it.
     [Test, NotInParallel(nameof(LocalPermissionBridgePolicyTests))]
     [Arguments(true)]
     [Arguments(false)]
@@ -356,25 +369,25 @@ public class LocalPermissionBridgePolicyTests {
             ? h.RegisterAutoReviewer(null, policyUnavailable: true)
             : h.RegisterAutoReviewer(Governed with { Degraded = true, Degradations = ["/wt/.kcap/broken.yaml: unreadable"] });
 
-        var response = await h.PostToAsync(reviewer, "cargo build");
+        var response = await h.PostToAsync(reviewer, "git status");
 
         await Assert.That(await Harness.BehaviorOf(response)).IsEqualTo("deny");
         await Assert.That(h.Server.BeginCount).IsEqualTo(0);
     }
 
-    /// An unattended reviewer on the shared token still takes its policy's allow and deny, but what the
-    /// policy leaves for a person is denied without a card.
+    /// An unattended Claude reviewer prompts only where nothing has allowed the call, and nobody is there to
+    /// answer, so the shared token denies it at once, whatever its policy says.
     [Test, NotInParallel(nameof(LocalPermissionBridgePolicyTests))]
-    [Arguments("git status", "allow")]
-    [Arguments("gh pr merge", "deny")]
-    [Arguments("cargo build", "deny")]
-    public async Task An_unattended_agent_request_left_for_a_person_is_denied_without_a_card(string command, string behavior) {
+    [Arguments("git status")]
+    [Arguments("gh pr merge")]
+    [Arguments("cargo build")]
+    public async Task An_unattended_claude_request_is_denied_without_a_card(string command) {
         await using var h = new Harness(Governed, unattended: true);
         await h.StartAsync();
 
         var response = await h.PostAsync(command);
 
-        await Assert.That(await Harness.BehaviorOf(response)).IsEqualTo(behavior);
+        await Assert.That(await Harness.BehaviorOf(response)).IsEqualTo("deny");
         await Assert.That(h.Broker.PendingSnapshot().Count).IsEqualTo(0);
         await Assert.That(h.Server.BeginCount).IsEqualTo(0);
     }

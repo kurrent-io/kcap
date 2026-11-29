@@ -210,6 +210,26 @@ public class LocalPermissionBridgeJudgeTests {
         await Assert.That(complete).IsEquivalentTo([true, false], CollectionOrdering.Matching);
     }
 
+    /// A reviewer token proves its reviewer, not the session a request names, so a reviewer's call left to Codex
+    /// never costs another session's refusals their completeness.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeJudgeTests))]
+    public async Task A_reviewer_call_naming_another_session_leaves_its_refusals_complete() {
+        await using var h = new Harness(approvalsReviewer: "auto_review");
+        h.Answer("uncertain");
+        await h.StartAsync();
+        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-review"],
+            agent: new AttributedAgent("reviewer-1", ApprovalsReviewer: "auto_review", Unattended: true));
+
+        using var yielded = await h.Client.PostAsync($"{reviewerUrl}/codex/permission-request",
+            JsonContent.Create(new { session_id = Session, tool_name = "Bash", tool_input = new { command = "make release" }, cwd = "/wt" }));
+        await Assert.That(await yielded.Content.ReadAsStringAsync()).IsEqualTo("{}");
+
+        await h.PostAsync("make deploy", "toolu_2", vendor: "codex");
+
+        var consulted = JsonElement.Parse(h.Judge.LogEntries.Single().RequestMessage.Body!);
+        await Assert.That(consulted.GetProperty("refusals").GetProperty("complete").GetBoolean()).IsTrue();
+    }
+
     /// A judge that failed has not judged: the call reaches a person rather than Codex's reviewer. An
     /// uncertain judge did judge, so that call is left to Codex.
     [Test, NotInParallel(nameof(LocalPermissionBridgeJudgeTests))]

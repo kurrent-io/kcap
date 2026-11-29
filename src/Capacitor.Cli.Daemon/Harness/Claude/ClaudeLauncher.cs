@@ -153,8 +153,11 @@ internal sealed partial class ClaudeLauncher(
                 // reshapes tool use more broadly and can block/reshape the injected flow-result
                 // MCP tool too.
                 if (ctx.Work != WorkLocation.BorrowedCwd) {
+                    // Auto mode can still prompt, and only kcap's permission hook answers a prompt
+                    // nobody watches. Without it, a prompt would wait in the terminal until the
+                    // round times out, so Claude is told to deny instead of asking.
                     args.Add("--permission-mode");
-                    args.Add(ClaudePermissionModes.Auto);
+                    args.Add(HooksWired(ctx) ? ClaudePermissionModes.Auto : ClaudePermissionModes.DontAsk);
                 }
 
                 args.Add("--strict-mcp-config");

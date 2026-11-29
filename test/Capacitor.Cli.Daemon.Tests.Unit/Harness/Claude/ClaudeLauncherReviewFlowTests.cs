@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Commands;
+using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Services;
@@ -12,8 +13,18 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Claude;
 public class ClaudeLauncherReviewFlowTests {
     [TempHome] public required TempHome Home { get; init; }
 
-    ClaudeLauncher NewLauncher(string? serverUrl = null, string capacitorPath = "kcap") =>
-        new(new DaemonConfig { ClaudePath = "claude", ServerUrl = serverUrl ?? "", CapacitorPath = capacitorPath }, TestHarnesses.Under(Home), NullLogger<ClaudeLauncher>.Instance);
+    /// With <paramref name="hooksWired"/>, the kcap plugin is enabled and not yet installed, as on a machine that has
+    /// never started Claude: its hooks count as wired.
+    ClaudeLauncher NewLauncher(string? serverUrl = null, string capacitorPath = "kcap", bool hooksWired = true) {
+        if (hooksWired) {
+            var settings = TestHarnesses.Under(Home).Of<ClaudeHarness>().Paths.UserSettings;
+            Directory.CreateDirectory(Path.GetDirectoryName(settings)!);
+            File.WriteAllText(settings, """{ "enabledPlugins": { "kcap@kcap": true } }""");
+        }
+
+        return new(new DaemonConfig { ClaudePath = "claude", ServerUrl = serverUrl ?? "", CapacitorPath = capacitorPath },
+            TestHarnesses.Under(Home), NullLogger<ClaudeLauncher>.Instance);
+    }
 
     static LauncherContext NewCtx(bool isReviewFlow, string? prompt = "review this", string model = "sonnet") =>
         new(
@@ -58,6 +69,16 @@ public class ClaudeLauncherReviewFlowTests {
         await Assert.That(args).Contains("--permission-mode");
         var i = Array.IndexOf(args, "--permission-mode");
         await Assert.That(args[i + 1]).IsEqualTo("auto");
+    }
+
+    /// <summary>Only kcap's permission hook answers an unattended prompt, so without it the reviewer must
+    /// not be put in a mode that can prompt.</summary>
+    [Test]
+    public async Task Review_flow_launch_without_kcap_hooks_runs_in_dont_ask_mode() {
+        var args = NewLauncher(hooksWired: false).BuildArgs(NewCtx(isReviewFlow: true)).Args;
+
+        await Assert.That(args[Array.IndexOf(args, "--permission-mode") + 1]).IsEqualTo("dontAsk");
+        await Assert.That(args).Contains("--allowedTools");
     }
 
     /// <summary>Auto mode still prompts once its classifier gives up, so a sprayed Enter could answer
