@@ -31,7 +31,7 @@ public class RailKeyboardSmokeTests {
         _ => control?.Name,
     };
 
-    static async Task WithRailAsync(Func<Window, ItemsControl, Task> body) {
+    static async Task WithRailAsync(Func<Window, ItemsControl, Task> body, bool includeInbox = false) {
         var service = new FakeDaemonClientService();
         service.SnapshotsSubject.OnNext(Snap(connection: "connected"));
         service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
@@ -53,7 +53,14 @@ public class RailKeyboardSmokeTests {
             },
             new RepoIdentity("repo:acme/alpha", "alpha"));
         directory.Rows.AddOrUpdate([Row("a", "First", "alpha", 1), Row("b", "Second", "alpha", 2), doneWithPr, Row("c", "Third", "beta", 30)]);
-        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, rail: rail);
+        using var inboxStatus = new BehaviorSubject<Capacitor.Client.ServerLaneStatus>(new(Capacitor.Client.ServerLaneState.Connected));
+        using var inboxRefresh = new Subject<System.Reactive.Unit>();
+        using var bell = includeInbox
+            ? new Capacitor.App.ViewModels.Inbox.InboxBellViewModel(
+                new ViewModels.Inbox.FakeInboxApi { Count = new(Capacitor.App.Services.Inbox.InboxReadKind.Ready, new() { Count = 3 }) },
+                inboxStatus, inboxRefresh, _ => { }, () => { })
+            : null;
+        var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, rail: rail) { Inbox = bell };
         var window = new MainWindow { DataContext = vm, Width = 1400, Height = 800 };
         try {
             window.Show();
@@ -124,6 +131,20 @@ public class RailKeyboardSmokeTests {
     [Test]
     public Task Simplified_rail_flag_switches_chrome_live_and_preserves_keyboard_and_filter_pills() =>
         AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, list) => {
+            static async Task AssertFooterIconCentredInButtonAsync(Window win, string buttonName, Size expectedButtonSize) {
+                var btn = win.GetVisualDescendants().OfType<Button>().Single(b => b.Name == buttonName);
+                var presenter = btn.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>()
+                    .Single(p => p.Name == "PART_ContentPresenter");
+                var icon = btn.GetVisualDescendants().OfType<AppIcon>().Single();
+                await Assert.That(presenter.Bounds.Size).IsEqualTo(expectedButtonSize);
+                var presenterCenter = presenter.TranslatePoint(new Point(presenter.Bounds.Width / 2, presenter.Bounds.Height / 2), win)!.Value;
+                var iconCenter = icon.TranslatePoint(new Point(icon.Bounds.Width / 2, icon.Bounds.Height / 2), win)!.Value;
+                await Assert.That(Math.Abs(presenterCenter.X - iconCenter.X)).IsLessThanOrEqualTo(0.5)
+                    .Because($"{buttonName} icon center {iconCenter} must align with hover presenter center {presenterCenter}");
+                await Assert.That(Math.Abs(presenterCenter.Y - iconCenter.Y)).IsLessThanOrEqualTo(0.5)
+                    .Because($"{buttonName} icon center {iconCenter} must align with hover presenter center {presenterCenter}");
+            }
+
             var vm = (MainWindowViewModel)window.DataContext!;
             var legacyHeader = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "LegacyRailHeader");
             var simplifiedHeader = window.GetVisualDescendants().OfType<StackPanel>().Single(p => p.Name == "SimplifiedRailHeader");
@@ -131,6 +152,8 @@ public class RailKeyboardSmokeTests {
 
             await Assert.That(legacyHeader.IsEffectivelyVisible).IsTrue();
             await Assert.That(simplifiedHeader.IsEffectivelyVisible).IsFalse();
+            await AssertFooterIconCentredInButtonAsync(window, "RailInboxButton", new Size(24, 24));
+            await AssertFooterIconCentredInButtonAsync(window, "RailHelpButton", new Size(24, 24));
 
             vm.SimplifiedRail = true;
             Pump(window);
@@ -138,6 +161,8 @@ public class RailKeyboardSmokeTests {
             await Assert.That(legacyHeader.IsEffectivelyVisible).IsFalse();
             await Assert.That(simplifiedHeader.IsEffectivelyVisible).IsTrue();
             await Assert.That(activeFilters.IsEffectivelyVisible).IsFalse();
+            await AssertFooterIconCentredInButtonAsync(window, "RailInboxButton", new Size(28, 28));
+            await AssertFooterIconCentredInButtonAsync(window, "RailHelpButton", new Size(28, 28));
 
             // Narrowing state shows a dismissible active-filter pill; resetting returns to 0px.
             vm.Rail!.State = RailState.Live;
@@ -189,10 +214,12 @@ public class RailKeyboardSmokeTests {
             vm.SimplifiedRail = true;
             window.Classes.Add("modern");
             Pump(window);
+            await AssertFooterIconCentredInButtonAsync(window, "RailInboxButton", new Size(28, 28));
+            await AssertFooterIconCentredInButtonAsync(window, "RailHelpButton", new Size(28, 28));
             var newBtn = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SimplifiedNewSessionButton");
             var searchBtn = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SimplifiedSearchButton");
             var composeIcon = newBtn.GetVisualDescendants().OfType<AppIcon>().Single(i => i.Classes.Contains("newSessionCompose"));
             await Assert.That(composeIcon.IsEffectivelyVisible).IsTrue();
             await Assert.That(newBtn.Bounds.Right).IsLessThanOrEqualTo(searchBtn.Bounds.Left);
-        }));
+        }, includeInbox: true));
 }
