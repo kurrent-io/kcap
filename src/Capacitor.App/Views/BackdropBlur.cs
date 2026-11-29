@@ -147,21 +147,26 @@ public sealed class BackdropBlur : Control {
 
             if (!gpu) {
                 var fastTint = skTint.WithAlpha(Math.Max(skTint.Alpha, (byte)236));
-                using var fastPaint = new SKPaint { Color = fastTint, IsAntialias = true };
+                using var fastPaint = new SKPaint();
+                fastPaint.Color = fastTint;
+                fastPaint.IsAntialias = true;
                 canvas.DrawRoundRect(clipRRect, fastPaint);
                 return;
             }
 
             var outer = canvas.Save();
-            canvas.ClipRoundRect(clipRRect, SKClipOperation.Intersect, antialias: true);
+            canvas.ClipRoundRect(clipRRect, antialias: true);
 
             var rec = new SKCanvasSaveLayerRec {
                 Bounds = skRect,
                 Backdrop = CardFilter,
             };
             var layer = canvas.SaveLayer(rec);
-            using (var fillPaint = new SKPaint { Color = skTint, IsAntialias = true })
+            using (var fillPaint = new SKPaint()) {
+                fillPaint.Color = skTint;
+                fillPaint.IsAntialias = true;
                 canvas.DrawRect(skRect, fillPaint);
+            }
 
             if (!Dark) {
                 using var sheenShader = SKShader.CreateLinearGradient(
@@ -170,7 +175,9 @@ public sealed class BackdropBlur : Control {
                     [new SKColor(255, 255, 255, 0x50), SKColors.Transparent],
                     null,
                     SKShaderTileMode.Clamp);
-                using var sheenPaint = new SKPaint { Shader = sheenShader, IsAntialias = true };
+                using var sheenPaint = new SKPaint();
+                sheenPaint.Shader = sheenShader;
+                sheenPaint.IsAntialias = true;
                 canvas.DrawRect(skRect, sheenPaint);
             }
 
@@ -192,7 +199,9 @@ public sealed class BackdropBlur : Control {
                     colors[i] = new SKColor(skTint.Red, skTint.Green, skTint.Blue, a);
                 }
                 using var fastShader = SKShader.CreateLinearGradient(start, end, colors, stops, SKShaderTileMode.Clamp);
-                using var fastPaint = new SKPaint { Shader = fastShader, IsAntialias = true };
+                using var fastPaint = new SKPaint();
+                fastPaint.Shader = fastShader;
+                fastPaint.IsAntialias = true;
                 canvas.DrawRect(skRect, fastPaint);
                 return;
             }
@@ -205,12 +214,18 @@ public sealed class BackdropBlur : Control {
                 Backdrop = EdgeFilter,
             };
             var layer = canvas.SaveLayer(rec);
-            using (var tintPaint = new SKPaint { Color = skTint, IsAntialias = true })
+            using (var tintPaint = new SKPaint()) {
+                tintPaint.Color = skTint;
+                tintPaint.IsAntialias = true;
                 canvas.DrawRect(skRect, tintPaint);
+            }
 
             using (var maskShader = SKShader.CreateLinearGradient(start, end, mask, stops, SKShaderTileMode.Clamp))
-            using (var maskPaint = new SKPaint { Shader = maskShader, BlendMode = SKBlendMode.DstIn })
+            using (var maskPaint = new SKPaint()) {
+                maskPaint.Shader = maskShader;
+                maskPaint.BlendMode = SKBlendMode.DstIn;
                 canvas.DrawRect(skRect, maskPaint);
+            }
 
             canvas.RestoreToCount(layer);
             canvas.RestoreToCount(outer);

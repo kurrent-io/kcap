@@ -31,6 +31,12 @@ public static class WindowChrome {
         window.BeginMoveDrag(e);
     }
 
+    /// A pane header stands in for the title bar under Classic only; Modern's islands float below their own drag strip.
+    public static void BeginHeaderDrag(Visual host, PointerPressedEventArgs e) {
+        if (TopLevel.GetTopLevel(host) is { } top && top.Classes.Contains(DesktopModernChrome.ModernClass)) return;
+        BeginDrag(host, e);
+    }
+
     /// Whether the press before this one, anywhere in the window, was a left press.
     static bool FollowsLeftPress(Window window, bool left) {
         if (LeftPresses.TryGetValue(window, out var presses)) return presses.Previous;

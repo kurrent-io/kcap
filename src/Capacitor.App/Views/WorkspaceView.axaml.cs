@@ -13,10 +13,8 @@ namespace Capacitor.App.Views;
 public partial class WorkspaceView : UserControl {
     IDisposable? _tabFocus;
 
-    // The workspace header doubles as the draggable chrome on its side of the split — see
-    // WindowChrome.
     void OnHeaderPointerPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e) =>
-        WindowChrome.BeginDrag(this, e);
+        WindowChrome.BeginHeaderDrag(this, e);
 
     public WorkspaceView() {
         InitializeComponent();

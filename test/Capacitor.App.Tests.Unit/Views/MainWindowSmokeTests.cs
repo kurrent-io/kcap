@@ -2538,14 +2538,44 @@ public class MainWindowSmokeTests {
         await Assert.That(host.Vm.History.CanGoBack).IsFalse();
     });
 
+    /// Modern's whole gap above the islands drags the window, while the window controls in it stay clickable.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Modern_drags_the_window_from_the_gap_above_the_islands() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var appearance = new AppearanceScope();
+        FakeDaemonClientService? service = null;
+        using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
+        service = host.Service;
+        const string id = "0123456789abcdef0123456789abcdef";
+        host.Vm.OpenSession(id);
+        service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id));
+        host.Settle();
+
+        var strip = host.Window.FindControl<Border>("ModernDragStrip")!;
+        var back = host.Window.FindControl<Button>("BackButton")!;
+        var header = host.Window.GetVisualDescendants().OfType<WorkspaceView>().Single().FindControl<Border>("SessionHeader")!;
+        var gap = new Point(host.Window.Bounds.Width * 0.6, 12);
+        var backCentre = back.TranslatePoint(new Point(back.Bounds.Width / 2, back.Bounds.Height / 2), host.Window)!.Value;
+
+        await Assert.That(host.Window.InputHitTest(gap)).IsNotSameReferenceAs(strip);
+
+        appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern);
+        AppearanceScope.Pump(host.Window);
+        host.Settle();
+
+        await Assert.That(host.Window.InputHitTest(gap)).IsSameReferenceAs(strip);
+        await Assert.That((host.Window.InputHitTest(backCentre) as Visual)?.FindAncestorOfType<Button>(includeSelf: true)).IsSameReferenceAs(back);
+        await Assert.That(header.TranslatePoint(default, host.Window)!.Value.Y).IsGreaterThanOrEqualTo(strip.Bounds.Height - 0.5);
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Modern_workspace_floats_sidebars_and_scrolls_transcript_under_header_and_composer_without_obscuring_ends() => AvaloniaSession.RunOnUiAsync(async () => {
         using var tmp = new TempDir();
-        var transcript = tmp.CreateFile("session.jsonl", [
-            """{"type":"user","message":{"role":"user","content":"first question"}}""",
-            """{"type":"assistant","message":{"content":[{"type":"text","text":"last answer"}]}}""",
-        ]);
+        var transcript = tmp.CreateFile("session.jsonl", Enumerable.Range(0, 30).SelectMany(i => new[] {
+            $$$"""{"type":"user","message":{"role":"user","content":"question {{{i}}}"}}""",
+            $$$"""{"type":"assistant","message":{"content":[{"type":"text","text":"answer {{{i}}}"}]}}""",
+        }).ToArray());
         using var appearance = new AppearanceScope();
         FakeDaemonClientService? service = null;
         using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
@@ -2601,15 +2631,21 @@ public class MainWindowSmokeTests {
         await Assert.That(modernItemsBottom).IsGreaterThanOrEqualTo(modernComposerBottom - 0.5);
 
         var scroll = items.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "ChatScroll");
-        scroll.Offset = new Vector(0, 0);
-        host.Settle();
+        // A reader's own scroll, so the transcript stops following its tail.
+        var inside = scroll.TranslatePoint(new Point(scroll.Bounds.Width / 2, scroll.Bounds.Height / 2), host.Window)!.Value;
+        for (var i = 0; i < 200 && scroll.Offset.Y > 0; i++) {
+            host.Window.MouseWheel(inside, new Vector(0, 10));
+            host.Settle();
+        }
+        await Assert.That(scroll.Offset.Y).IsEqualTo(0);
         var firstRow = items.ContainerFromIndex(0)!;
         var firstRowTop = firstRow.TranslatePoint(default, host.Window)!.Value.Y;
         await Assert.That(firstRowTop).IsGreaterThanOrEqualTo(modernHeaderBottom - 0.5);
 
         scroll.ScrollToEnd();
         host.Settle();
-        var lastRow = items.ContainerFromIndex(1)!;
+        await Assert.That(scroll.Offset.Y).IsGreaterThan(0);
+        var lastRow = items.ContainerFromIndex(items.ItemCount - 1)!;
         var lastRowBottom = lastRow.TranslatePoint(new Point(0, lastRow.Bounds.Height), host.Window)!.Value.Y;
         await Assert.That(lastRowBottom).IsLessThanOrEqualTo(modernComposerTop + 0.5);
 

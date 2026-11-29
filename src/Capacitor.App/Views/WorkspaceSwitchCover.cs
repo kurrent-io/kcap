@@ -48,8 +48,8 @@ public sealed class WorkspaceSwitchCover {
         // 96 DPI + synchronous root ScaleTransform avoids Avalonia ImmediateRenderer's double-DPI
         // magnification on offscreen layers (rounded ClipToBounds islands and scroll OpacityMasks).
         var still = new RenderTargetBitmap(PixelSize.FromSize(size, scale));
-        using (var context = still.CreateDrawingContext())
-        using (context.PushTransform(Matrix.CreateScale(scale, scale))) {
+        using (var context = still.CreateDrawingContext()) {
+            using var scaled = context.PushTransform(Matrix.CreateScale(scale, scale));
             var bounds = new RelativeRect(size, RelativeUnit.Absolute);
             var brush = new Avalonia.Media.VisualBrush(_pane) {
                 Stretch = Avalonia.Media.Stretch.None,

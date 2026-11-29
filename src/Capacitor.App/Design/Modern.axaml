@@ -147,6 +147,13 @@
     <Style Selector=":is(TopLevel).modern Grid#SessionsSurface">
         <Setter Property="Margin" Value="5,0,5,0" />
     </Style>
+    <Style Selector="Border.modernDragStrip">
+        <Setter Property="Height" Value="34" />
+        <Setter Property="IsHitTestVisible" Value="False" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.modernDragStrip">
+        <Setter Property="IsHitTestVisible" Value="True" />
+    </Style>
     <Style Selector=":is(TopLevel).modern Grid.railTopChrome">
         <Setter Property="Height" Value="10" />
     </Style>
@@ -309,6 +316,9 @@
         <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSelectionBorderBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TabItem.settingsNav:selected:focus-visible">
+        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabItem.kcapSettingsTab /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="CornerRadius" Value="8" />
@@ -779,7 +789,6 @@
         <Setter Property="RenderTransform" Value="none" />
     </Style>
     <Style Selector=":is(TopLevel).reduceMotion Button /template/ ContentPresenter#PART_ContentPresenter,
-                     :is(TopLevel).reduceMotion ToggleSwitch /template/ Canvas#PART_SwitchKnob,
                      :is(TopLevel).reduceMotion ScrollBar[AllowAutoHide=True],
                      :is(TopLevel).reduceMotion ScrollBar /template/ Rectangle#TrackRect,
                      :is(TopLevel).reduceMotion ScrollBar /template/ Thumb /template/ Border#ThumbPill,
@@ -787,5 +796,8 @@
                      :is(TopLevel).reduceMotion TabControl.settingsSidebar /template/ TextBlock#PART_CompactTitle,
                      :is(TopLevel).reduceMotion TabControl.settingsSidebar TextBlock.kcapTitle">
         <Setter Property="Transitions" Value="{x:Null}" />
+    </Style>
+    <Style Selector=":is(TopLevel).reduceMotion ToggleSwitch">
+        <Setter Property="KnobTransitions" Value="{x:Null}" />
     </Style>
 </Styles>
