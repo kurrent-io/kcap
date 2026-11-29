@@ -5,6 +5,8 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Capacitor.App.Services;
+using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.Http;
 using Capacitor.App.Views;
@@ -44,11 +46,12 @@ public class WorkContextViewModelTests {
         public List<string> Sent { get; } = [];
         public WorkContextViewModel Vm { get; }
 
-        public Harness(bool isRemote = false, WorkContextLayout? layout = null) {
+        public Harness(bool isRemote = false, WorkContextLayout? layout = null, IObservable<SessionModelCatalog>? models = null) {
             Runs = new SessionRuns(Time);
             Vm = new WorkContextViewModel(Presence, Source, Time, Opener, Runs, () => SignInRequests++, SignIn, OpenedWorkItems.Add, Plans, PlanActivity,
                 isRemote: isRemote, serverLane: Lane,
-                canSendToAgent: () => CanSend, sendToAgent: text => { Sent.Add(text); return Task.FromResult(SendResult); }, layout: layout);
+                canSendToAgent: () => CanSend, sendToAgent: text => { Sent.Add(text); return Task.FromResult(SendResult); },
+                models: models, layout: layout);
         }
 
         public Task PlanSettledAsync() => Vm.Plan.PendingReadForTesting ?? Task.CompletedTask;
@@ -203,6 +206,23 @@ public class WorkContextViewModelTests {
             await Assert.That(h.Vm.SessionIdText).IsEqualTo("resolving…");
             await Assert.That(h.Vm.Phase).IsEqualTo(WorkContextPhase.WaitingForSession);
             await Assert.That(h.Source.Requested).IsEmpty();
+            await h.Vm.TeardownAsync();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_harness_line_labels_the_model_once_the_local_catalog_arrives() {
+        await RunOnUiAsync(async () => {
+            using var feeds = new SessionModelFeeds();
+            var h = new Harness(models: feeds.Catalog);
+            await h.PushAsync(Dto(sessionId: null) with { Vendor = "cursor", Model = "composer-2.5[fast=true]" });
+            var vendor = HostedHarnessCatalog.LabelFor(HostedHarnessCatalog.Build(null), "cursor");
+            await Assert.That(h.Vm.Harness).IsEqualTo($"{vendor} · composer-2.5[fast=true]");
+
+            feeds.LocalLists("cursor", ("composer-2.5", "Composer 2.5"));
+
+            await Assert.That(h.Vm.Harness).IsEqualTo($"{vendor} · Composer 2.5 (fast=true)");
             await h.Vm.TeardownAsync();
         });
     }

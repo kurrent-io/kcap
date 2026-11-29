@@ -414,6 +414,40 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// A daemon restart that did not resume the agent leaves a row with no process and no transcript
+    /// path, so nothing will ever arrive: the empty chat says why and how to recover instead of
+    /// waiting, offers no terminal to look at, leaves the composer hint from repeating it, and goes
+    /// back to waiting once the agent resumes.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_empty_chat_of_an_agent_not_resumed_after_a_restart_says_so_instead_of_waiting() {
+        await RunOnUiAsync(async () => {
+            var h = new Harness(TranscriptChat.For("claude"));
+            try {
+                h.Chat.ShowTerminal = () => { };
+                var raised = new List<string?>();
+                h.Chat.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Interrupted", Interruption = "worktree_missing" });
+
+                await Assert.That(raised).Contains(nameof(ChatTabViewModel.EmptyState));
+                var notice = h.Chat.EmptyState!;
+                await Assert.That(notice.Title).IsEqualTo("This session wasn’t resumed");
+                await Assert.That(notice.Detail).Contains("Its worktree no longer exists");
+                await Assert.That(notice.Detail).Contains("kcap agent resume");
+                await Assert.That(notice.IsBusy).IsFalse();
+                await Assert.That(notice.HasAction).IsFalse();
+                await Assert.That(h.Chat.ShowsTerminalOffer).IsFalse();
+                await Assert.That(raised).Contains(nameof(ChatTabViewModel.ComposerHint));
+                await Assert.That(h.Chat.ComposerHint).IsEmpty();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                await Assert.That(h.Chat.PhaseNote).IsEqualTo("Waiting for chat…");
+                await Assert.That(h.Chat.EmptyState!.IsBusy).IsTrue();
+                await Assert.That(h.Chat.ShowsTerminalOffer).IsTrue();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
     /// Pins the hook card's precedence: while a card asks the question, the screen's copy of the
     /// same dialog is not offered, and the composer stays shut because that dialog is still on
     /// the terminal. The dialog comes back only once it outlasts the card by the grace.

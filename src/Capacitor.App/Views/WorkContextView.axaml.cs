@@ -131,6 +131,10 @@ public partial class WorkContextView : UserControl {
     void ClearCopyFlash() {
         if (_copyTarget is not null && _copyRestore is not null)
             _copyTarget.PointerExited -= _copyRestore;
+        // The receipt opens over the next row, and a tip the pointer moves onto stays open and takes
+        // the press meant for that row, so it closes as the pointer leaves.
+        if (_copyTarget is not null)
+            ToolTip.SetIsOpen(_copyTarget, false);
         if (_copyTarget is not null && _copyRestoreText is not null)
             ToolTip.SetTip(_copyTarget, _copyRestoreText);
         _copyTarget = null;

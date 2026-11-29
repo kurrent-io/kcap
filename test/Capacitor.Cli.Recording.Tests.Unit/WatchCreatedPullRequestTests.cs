@@ -9,7 +9,7 @@ public class WatchCreatedPullRequestTests {
     static readonly TimeSpan Budget = TimeSpan.FromSeconds(10);
 
     static string CreatedLine(int number) =>
-        $$"""{"type":"user","toolUseResult":{"stdout":"","gitOperation":{"pr":{"number":{{number}},"url":"https://github.com/kurrent-io/kcap-cli/pull/{{number}}","action":"created"""
+        $$"""{"type":"user","toolUseResult":{"stdout":"https://github.com/kurrent-io/kcap-cli/pull/{{number}}\n","gitOperation":{"pr":{"number":{{number}},"url":"https://github.com/kurrent-io/kcap-cli/pull/{{number}}","action":"created"""
       + "\"}}}}";
 
     static void Observe(WatchState state, string line) =>
@@ -18,6 +18,10 @@ public class WatchCreatedPullRequestTests {
     static CreatedPullRequest Created(int number) => new("kurrent-io", "kcap-cli", number, $"https://github.com/kurrent-io/kcap-cli/pull/{number}");
 
     static Task Link(WatchState state, Func<CreatedPullRequest, TimeSpan, Task<PrInfo?>> describe, Func<RepositoryPayload, CancellationToken, Task<bool>> post,
+        bool lastChance = false, TimeSpan? budget = null) =>
+        Link(state, describe, (pr, _, token) => post(pr, token), lastChance, budget);
+
+    static Task Link(WatchState state, Func<CreatedPullRequest, TimeSpan, Task<PrInfo?>> describe, Func<RepositoryPayload, bool, CancellationToken, Task<bool>> post,
         bool lastChance = false, TimeSpan? budget = null) =>
         RecorderHousekeeping.LinkCreatedPullRequestsAsync(state, describe, post, budget ?? Budget, TimeProvider.System, CancellationToken.None, lastChance, () => { });
 
@@ -65,6 +69,74 @@ public class WatchCreatedPullRequestTests {
 
         await Assert.That(posted.Single().PrUrl).IsEqualTo("https://github.com/kurrent-io/kcap-cli/pull/1917");
         await Assert.That(posted.Single().PrTitle).IsNull();
+    }
+
+    static readonly DateTimeOffset ClaimedAt = new(2026, 11, 26, 12, 53, 4, TimeSpan.Zero);
+
+    static string UnconfirmedLine(int number) =>
+        $$"""{"type":"user","timestamp":"{{ClaimedAt:O}}","toolUseResult":{"stdout":"[{\"number\":{{number}},\"url\":\"https://github.com/kurrent-io/kcap-cli/pull/{{number}}\"}]","gitOperation":{"pr":{"number":{{number}},"url":"https://github.com/kurrent-io/kcap-cli/pull/{{number}}","action":"created"""
+      + "\"}}}}";
+
+    static Func<CreatedPullRequest, TimeSpan, Task<PrInfo?>> DescribesCreatedAt(DateTimeOffset created) =>
+        (pr, _) => Task.FromResult<PrInfo?>(new PrInfo(pr.Number, $"Title {pr.Number}", pr.Url, $"head-{pr.Number}", created));
+
+    // GitHub's creation time confirms a create the output did not show; a fixture grep names a PR made long before.
+    [Test]
+    [Arguments(-600, true)]
+    [Arguments(30, true)]
+    [Arguments(-86_400, false)]
+    [Arguments(300, false)]
+    public async Task An_unconfirmed_pr_links_only_when_github_created_it_just_before_the_claim(int createdSecondsFromClaim, bool links) {
+        var state = new WatchState();
+        Observe(state, UnconfirmedLine(3105));
+        var posted = 0;
+
+        await Link(state, DescribesCreatedAt(ClaimedAt.AddSeconds(createdSecondsFromClaim)), (_, _) => { posted++; return Task.FromResult(true); });
+
+        await Assert.That(posted).IsEqualTo(links ? 1 : 0);
+        await Assert.That(state.PendingCreatedPullRequests).IsEmpty();
+    }
+
+    [Test]
+    public async Task On_the_last_chance_an_unconfirmed_pr_gh_cannot_describe_is_not_linked() {
+        var state = new WatchState();
+        Observe(state, UnconfirmedLine(3105));
+        var posted = 0;
+
+        await Link(state, (_, _) => throw new InvalidOperationException("gh missing"), (_, _) => { posted++; return Task.FromResult(true); }, lastChance: true);
+
+        await Assert.That(posted).IsEqualTo(0);
+    }
+
+    // A create is confirmed by its output, or by GitHub dating it just before the claim.
+    [Test]
+    public async Task A_confirmed_create_is_posted_as_created_in_the_session() {
+        var state = new WatchState();
+        Observe(state, CreatedLine(1917));
+        Observe(state, UnconfirmedLine(3105));
+        var posted = new List<string>();
+
+        await Link(state, DescribesCreatedAt(ClaimedAt.AddMinutes(-1)), (pr, createdInSession, _) => {
+            posted.Add($"#{pr.PrNumber} {createdInSession}");
+            return Task.FromResult(true);
+        });
+
+        await Assert.That(posted).IsEquivalentTo(["#1917 True", "#3105 True"]);
+    }
+
+    // gh adds only the title and head; the create's output already confirmed it.
+    [Test]
+    public async Task A_pr_linked_by_its_url_on_the_last_chance_is_posted_as_created_in_the_session() {
+        var state = new WatchState();
+        Observe(state, CreatedLine(1917));
+        bool? createdInSession = null;
+
+        await Link(state, (_, _) => throw new InvalidOperationException("gh missing"), (_, created, _) => {
+            createdInSession = created;
+            return Task.FromResult(true);
+        }, lastChance: true);
+
+        await Assert.That(createdInSession).IsTrue();
     }
 
     // A shutdown pass has three seconds and no later attempt: a hung gh must not take them all.

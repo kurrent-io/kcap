@@ -18,7 +18,7 @@ namespace Capacitor.Cli.Core.RepoEvidence;
 public static partial class PrCreateCommand {
     const int MaxDepth = 4;
 
-    static readonly HashSet<string> Prefixes = new(StringComparer.Ordinal) { "env", "command", "exec", "time", "nohup", "sudo", "{" };
+    static readonly HashSet<string> Prefixes = new(StringComparer.Ordinal) { "env", "command", "exec", "time", "nohup", "sudo", "rtk", "{" };
     static readonly HashSet<string> Shells   = new(StringComparer.Ordinal) { "sh", "bash", "zsh", "dash", "ksh" };
 
     static readonly HashSet<string> ValueFlags = new(StringComparer.Ordinal) {

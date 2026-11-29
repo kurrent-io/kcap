@@ -123,6 +123,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             IObservable<Unit>? ageTicks = null,
             Action<string>? openServer = null, IObservable<RailGrouping>? grouping = null,
             IRailSessionActions? sessionActions = null,
+            IObservable<SessionModelCatalog>? models = null,
             IObservable<RailSort>? sort = null) {
         _time = time;
         _row = new BehaviorSubject<AgentRow>(row).DisposeWith(_disposables);
@@ -164,10 +165,12 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
                 _work = next;
                 RefreshMeta();
             }).DisposeWith(_disposables);
-        _status = _row.CombineLatest(agentsWithPending, answering, work,
-                (current, pending, asked, running) => (Row: current, Pending: pending.Contains(current.Id), Asked: asked.Contains(current.Id), Work: running.GetValueOrDefault(current.Key)))
+        var catalog = models?.ObserveOn(RxSchedulers.MainThreadScheduler) ?? Observable.Return(SessionModelCatalog.Empty);
+        _status = _row.CombineLatest(agentsWithPending, answering, work, catalog,
+                (current, pending, asked, running, labels) => (Row: current, Pending: pending.Contains(current.Id), Asked: asked.Contains(current.Id),
+                    Work: running.GetValueOrDefault(current.Key), Model: labels.LabelFor(current)))
             .DistinctUntilChanged()
-            .Select(state => SessionStatusDots.ForRow(state.Row, state.Pending, state.Asked, state.Work))
+            .Select(state => SessionStatusDots.ForRow(state.Row, state.Pending, state.Asked, state.Work, state.Model))
             .ToProperty(this, x => x.Status, initialValue: SessionStatusDots.ForRow(row, pending: false))
             .DisposeWith(_disposables);
 

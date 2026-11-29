@@ -66,12 +66,14 @@ public class RemoteSessionViewModelTests {
                 SessionRunActivity? commands = null, SubagentEventsReader? readSubagent = null, AccountReadings? readings = null,
                 Func<AgentRow, HandoffComposerViewModel>? handoff = null, HandoffOutcomeReader? handoffOutcomes = null,
                 IPageContentSource? pageContent = null, IUrlOpener? opener = null, bool? webView = null, bool inAppPages = true,
+                IObservable<SessionModelCatalog>? models = null,
                 IHeldMessagesApi? heldMessages = null) {
             Directory.Rows.AddOrUpdate(row);
             return new RemoteSessionViewModel(row, Directory, Access, Permissions, Actions, Lane, FakeSessionEvents.Paged(_ => Task.FromResult(Detail)), opener ?? new RecordingOpener(), Time, WorkSource, () => new FakeTerminalSurface(), planArtifacts, commands, pullRequests: pullRequests, plans: plans, readSubagent: readSubagent, readings: readings,
                 remoteAgents: Remote, notifier: Notifier, serverSessions: Sessions, handoff: handoff, handoffOutcomes: handoffOutcomes,
                 pageContent: pageContent, pageLinks: webView is null ? null : new PageLinkRouter(() => "https://a.kcap.ai"),
-                webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages, heldMessages: heldMessages);
+                webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages, heldMessages: heldMessages,
+                models: models);
         }
 
         /// One chat poll: the pane reads its feed on the timer this harness owns.
@@ -191,6 +193,27 @@ public class RemoteSessionViewModelTests {
 
             h.Lane.StatusSubject.OnNext(new(ServerLaneState.SignedOut, Epoch: 3));
             await WaitUntilAsync(() => vm.Chat.UserTitle == "User", what: "unknown account label");
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// <summary>The chat, the rail and the work context name the same model: the session's account list
+    /// stands in for its vendor's entry in the daemon's catalog on all three.</summary>
+    [Test]
+    public async Task The_work_context_labels_a_remote_model_from_its_account_list_like_the_chat() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            using var feeds = new SessionModelFeeds();
+            feeds.Registry.OnNext([SessionModelFeeds.Daemon("work-mac", "u1", "cursor", ("composer-2.5", "Composer 2.5")) with {
+                VendorModelsByAccount = new() { ["acc1"] = [new VendorModelOptionDto { Value = "composer-2.5", Label = "Composer 2.5 · team" }] },
+            }]);
+            var row = Harness.Row(vendor: "cursor") with { Model = "composer-2.5[fast=true]", AccountId = "acc1" };
+            var vm = h.Build(row, models: feeds.Catalog);
+
+            await WaitUntilAsync(() => vm.WorkContext.Harness.EndsWith("Composer 2.5 · team (fast=true)", StringComparison.Ordinal),
+                what: "work-context model label");
+            await Assert.That(vm.Chat.ModelLabel).IsEqualTo("Composer 2.5 · team (fast=true)");
+            await Assert.That((await feeds.Catalog.FirstAsync()).LabelFor(row)).IsEqualTo("Composer 2.5 · team (fast=true)");
             await vm.TeardownAsync();
         });
     }
