@@ -1098,7 +1098,7 @@ internal sealed partial class LocalPermissionBridge(
         var started = time.GetTimestamp();
         while (granted()) {
             if (AttributeHandler?.Invoke(new PermissionAttribution(null, sessionId, null)) is { } owner)
-                return owner.AgentId == agent.AgentId;
+                return owner.AgentId == agent.AgentId && granted();
             if (time.GetElapsedTime(started) >= ReviewerSessionWait) return false;
             await Task.Delay(ReviewerSessionPoll, time, ct);
         }

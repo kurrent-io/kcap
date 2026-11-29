@@ -4,6 +4,7 @@ using System.Net.Sockets;
 using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
@@ -41,6 +42,18 @@ public class LocalPermissionBridgeTests {
     const string ReviewerSession = "0f8fad5bd9cb469fa16570867728950e";
 
     static AttributedAgent AutoReviewer() => new("reviewer-1", ApprovalsReviewer: "auto_review", Unattended: true);
+
+    const string DenyRules = """
+        version: 1
+        rules:
+          - match: { kind: shell, command: "rm -rf *" }
+            outcome: deny
+        """;
+
+    // A policy whose evaluation writes a decision event, so a test can tell it was never consulted.
+    static PolicySnapshot DenyingPolicy => new("snap-deny", [
+        new PolicyScopeDocument(PolicyScope.Repo, "/wt/.kcap/approvals.yaml", DenyRules,
+            PolicyDocumentBinder.Bind(DenyRules, PolicyScope.Repo))], false, []);
 
     // ---------------------------------------------------------------------------------
     // Shutdown must be idempotent AND non-throwing.
@@ -1102,28 +1115,33 @@ public class LocalPermissionBridgeTests {
     }
 
     /// <summary>A reviewer stopped while its escalation waits for discovery has had its grant revoked, so its policy
-    /// must not decide the request even when the session then turns up.</summary>
+    /// must not decide the request, whether the lookup that saw the revocation found the session or the next one
+    /// would have.</summary>
     [Test, NotInParallel(nameof(LocalPermissionBridgeTests))]
-    public async Task Codex_reviewer_escalation_whose_grant_is_revoked_while_waiting_is_denied() {
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Codex_reviewer_escalation_whose_grant_is_revoked_while_waiting_is_denied(bool revokingLookupFindsIt) {
         var (bridge, server) = CreateBridge((_, _, _, _, _) => Task.FromResult(new PermissionDecision("allow", null, null)));
         try {
             await bridge.StartAsync(CancellationToken.None);
-            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"], agent: AutoReviewer());
+            var reviewerUrl = bridge.RegisterReviewerToken(["kcap-review"],
+                agent: AutoReviewer() with { PolicySnapshot = DenyingPolicy });
             var asked       = 0;
             bridge.AttributeHandler = _ => {
                 if (Interlocked.Increment(ref asked) == 1) {
                     bridge.RevokeReviewerToken(reviewerUrl);
-                    return null;
+                    return revokingLookupFindsIt ? AutoReviewer() : null;
                 }
                 return AutoReviewer();
             };
 
             using var client = CreateClient();
             using var r = await client.PostAsync($"{reviewerUrl}/codex/permission-request",
-                JsonContent.Create(new { session_id = ReviewerSession, tool_name = "Bash" }));
+                JsonContent.Create(new { session_id = ReviewerSession, tool_name = "Bash", tool_input = new { command = "rm -rf /" } }));
 
             await Assert.That(await Behavior(r)).IsEqualTo("deny");
             await Assert.That(Volatile.Read(ref asked)).IsEqualTo(1);
+            await Assert.That(server.RunEvents).IsEmpty().Because("a revoked grant's policy writes no decision");
         } finally { await bridge.DisposeAsync(); }
     }
 
@@ -1674,6 +1692,17 @@ sealed class FakeServerConnection(Func<string, string?, JsonElement?, JsonElemen
     public override Task<RespondOutcome> RespondToPermissionAsync(string sessionId, string serverRequestId, PermissionDecision decision) {
         Responds.Add((sessionId, serverRequestId, decision));
         return Task.FromResult(RespondScript());
+    }
+
+    readonly List<object> _runEvents = [];
+
+    public object[] RunEvents {
+        get { lock (_runEvents) return [.. _runEvents]; }
+    }
+
+    public override Task AppendAgentRunEventAsync(string agentId, object evt) {
+        lock (_runEvents) _runEvents.Add(evt);
+        return Task.CompletedTask;
     }
 
     public sealed record Call(string SessionId, string? ToolName, JsonElement? ToolInput, JsonElement? Suggestions);
