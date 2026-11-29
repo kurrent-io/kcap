@@ -142,13 +142,15 @@ public class CodexLauncherTests {
     void WriteCodexConfig(string toml) => Home.CreateFile([".codex", "config.toml"], toml);
 
     [Test]
-    public async Task BuildArgs_uses_never_approval_for_hosted_codex() {
+    public async Task Review_flow_reviewer_runs_on_codex_auto_review() {
         var args = NewLauncher().BuildArgs(NewCtx(isReviewFlow: true)).Args;
-        await Assert.That(args).Contains("--sandbox");
-        await Assert.That(args).Contains("workspace-write");
-        await Assert.That(args).Contains("--ask-for-approval");
-        await Assert.That(args).Contains("never");
-        await Assert.That(args).DoesNotContain("on-request");
+
+        await Assert.That(args[Array.IndexOf(args, "--sandbox") + 1]).IsEqualTo("workspace-write");
+        await Assert.That(args[Array.IndexOf(args, "--ask-for-approval") + 1]).IsEqualTo("on-request");
+        var cIdx = Array.IndexOf(args, "approvals_reviewer=\"auto_review\"");
+        await Assert.That(cIdx).IsGreaterThan(0);
+        await Assert.That(args[cIdx - 1]).IsEqualTo("-c");
+        await Assert.That(args).DoesNotContain("never");
     }
 
     [Test]
@@ -160,6 +162,7 @@ public class CodexLauncherTests {
         await Assert.That(args).Contains("on-request");
         await Assert.That(args).DoesNotContain("never");
         await Assert.That(string.Join(' ', args)).DoesNotContain("mcp_servers={}");
+        await Assert.That(args.Any(a => a.StartsWith("approvals_reviewer=", StringComparison.Ordinal))).IsFalse();
     }
 
     [Test]
@@ -695,6 +698,17 @@ public class CodexLauncherTests {
     }
 
     [Test]
+    public async Task BuildArgs_review_runs_on_codex_auto_review() {
+        var args = NewLauncher().BuildArgs(NewReviewCtx("p", "/opt/kcap", "https://srv")).Args;
+
+        await Assert.That(args[Array.IndexOf(args, "--sandbox") + 1]).IsEqualTo("workspace-write");
+        await Assert.That(args[Array.IndexOf(args, "--ask-for-approval") + 1]).IsEqualTo("on-request");
+        var cIdx = Array.IndexOf(args, "approvals_reviewer=\"auto_review\"");
+        await Assert.That(cIdx).IsGreaterThan(0);
+        await Assert.That(args[cIdx - 1]).IsEqualTo("-c");
+    }
+
+    [Test]
     public async Task BuildArgs_review_passes_prompt_after_double_dash_and_no_system_prompt() {
         var result = NewLauncher().BuildArgs(NewReviewCtx("REVIEW PROMPT BODY", "/opt/kcap", "https://srv"));
 
@@ -825,7 +839,8 @@ public class CodexLauncherTests {
         string[] expected = [
             "--cd", "/tmp/wt",
             "--sandbox", "workspace-write",
-            "--ask-for-approval", "never",
+            "--ask-for-approval", "on-request",
+            "-c", "approvals_reviewer=\"auto_review\"",
             "--dangerously-bypass-hook-trust",
             "-c", "mcp_servers.kcap-flow-result.enabled=true",
             "-c", "mcp_servers.kcap-flow-result.command=\"/opt/kcap\"",
@@ -864,6 +879,8 @@ public class CodexLauncherTests {
 
         await Assert.That(args).Contains("--ask-for-approval");
         await Assert.That(args).Contains("never");
+        // Auto-review could approve a write into the user's checkout.
+        await Assert.That(args.Any(a => a.StartsWith("approvals_reviewer=", StringComparison.Ordinal))).IsFalse();
 
         var cdIdx = Array.IndexOf(args, "--cd");
         await Assert.That(cdIdx).IsGreaterThan(-1);
@@ -872,7 +889,6 @@ public class CodexLauncherTests {
 
     [Test]
     public async Task BuildArgs_owned_worktree_keeps_workspace_write_sandbox() {
-        // Regression: the owned path's sandbox value must stay exactly as it is today.
         var ctx  = NewCtx(isReviewFlow: true) with { Work = WorkLocation.OwnedWorktree };
         var args = NewLauncher().BuildArgs(ctx).Args;
 
@@ -1028,8 +1044,10 @@ public class CodexLauncherTests {
         // ...while any prompting policy leaves the submit strategy alone.
         await Assert.That(launcher.DisablesApprovalPrompts(InteractiveCtx(new("workspace-write", "on-request")))).IsFalse();
         await Assert.That(launcher.DisablesApprovalPrompts(InteractiveCtx(new("read-only", "untrusted")))).IsFalse();
-        // Unchanged for every posture-less launch.
+        // Posture-less launches follow their derived policy: only a borrowed reviewer runs under never.
         await Assert.That(launcher.DisablesApprovalPrompts(InteractiveCtx(null))).IsFalse();
-        await Assert.That(launcher.DisablesApprovalPrompts(NewCtx(isReviewFlow: true))).IsTrue();
+        await Assert.That(launcher.DisablesApprovalPrompts(NewCtx(isReviewFlow: true))).IsFalse();
+        await Assert.That(launcher.DisablesApprovalPrompts(NewCtx(isReviewFlow: true) with { Work = WorkLocation.BorrowedCwd })).IsTrue();
+        await Assert.That(launcher.DisablesApprovalPrompts(NewReviewCtx("p", "/opt/kcap", "https://srv"))).IsFalse();
     }
 }

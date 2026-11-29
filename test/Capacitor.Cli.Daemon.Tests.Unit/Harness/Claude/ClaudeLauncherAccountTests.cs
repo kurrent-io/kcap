@@ -59,7 +59,7 @@ public class ClaudeLauncherAccountTests {
     static JsonObject McpServers(string worktree) =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(worktree, ".mcp.json")))!["mcpServers"]!.AsObject();
 
-    /// A review-flow launch, so the bypass-permissions consent is written as well.
+    /// A review-flow launch: its auto mode needs no consent, so neither layout's user settings is written.
     [Test]
     public async Task Prepare_writes_trust_and_mcp_config_under_the_account_directory() {
         var source     = Home.CreateDir("repo");
@@ -77,7 +77,7 @@ public class ClaudeLauncherAccountTests {
         await Assert.That(McpServers(worktree).ContainsKey("account-server")).IsTrue();
         await Assert.That(McpServers(worktree).ContainsKey("env-server")).IsFalse();
         await Assert.That(new DirectoryInfo(account.ProjectDir(worktree)).LinkTarget).IsNotNull();
-        await Assert.That(File.Exists(account.UserSettings)).IsTrue();
+        await Assert.That(File.Exists(account.UserSettings)).IsFalse();
 
         await Assert.That(File.ReadAllText(EnvironmentLayout.UserConfigJson)).IsEqualTo(environmentConfig);
         await Assert.That(Path.Exists(EnvironmentLayout.ProjectDir(worktree))).IsFalse();

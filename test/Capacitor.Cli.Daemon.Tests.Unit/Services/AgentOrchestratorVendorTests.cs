@@ -606,7 +606,7 @@ public class AgentOrchestratorVendorTests {
     // daemon-owned worktree; every other launch shape reports nulls, which is what lets a consumer
     // render it without any launch-kind discriminator.
 
-    static async Task<(CaptureServerConnection Server, SpyHostedAgentRuntimeFactory Codex)> LaunchForEchoAsync(
+    static async Task<(CaptureServerConnection Server, SpyHostedAgentRuntimeFactory Codex, string? ApprovalsReviewer)> LaunchForEchoAsync(
             string repoPath,
             string agentId,
             CodexLaunchPosture? posture,
@@ -631,6 +631,7 @@ public class AgentOrchestratorVendorTests {
             server, ptyFactory, new Dictionary<string, IHostedAgentLauncher>(),
             extraRuntimeFactories: [codexSpy, claudeSpy], logger: logger);
         var startsReviewerBridge = kind == LaunchKind.ReviewFlow && vendor == "codex";
+        string? approvalsReviewer = null;
         if (startsReviewerBridge)
             await orch.PermissionBridgeForTest.StartAsync(CancellationToken.None);
         try {
@@ -648,19 +649,20 @@ public class AgentOrchestratorVendorTests {
                 BorrowCwd: borrowed ? repoPath : null,
                 CodexPosture: posture,
                 ExpectedRuntimeTransport: expectedTransport));
+            approvalsReviewer = orch.GetAgentForTest(agentId)?.ApprovalsReviewer;
         } finally {
             if (startsReviewerBridge)
                 await orch.PermissionBridgeForTest.DisposeAsync();
         }
 
-        return (server, codexSpy);
+        return (server, codexSpy, approvalsReviewer);
     }
 
     [Test]
     public async Task Interactive_codex_launch_echoes_the_selected_posture_on_registration() {
         using var repoPath = GitRepo.CreateWithCommit();
 
-        var (server, _) = await LaunchForEchoAsync(repoPath, "agent-echo-selected", new("read-only", "never"));
+        var (server, _, _) = await LaunchForEchoAsync(repoPath, "agent-echo-selected", new("read-only", "never"));
 
         await Assert.That(server.AgentRegisteredPostures).Contains(("agent-echo-selected", "read-only", "never"));
 
@@ -675,7 +677,7 @@ public class AgentOrchestratorVendorTests {
     public async Task Interactive_codex_launch_threads_the_posture_into_the_runtime_start_context() {
         using var repoPath = GitRepo.CreateWithCommit();
 
-        var (_, codexSpy) = await LaunchForEchoAsync(repoPath, "agent-thread", new("danger-full-access", "untrusted"));
+        var (_, codexSpy, _) = await LaunchForEchoAsync(repoPath, "agent-thread", new("danger-full-access", "untrusted"));
 
         await Assert.That(codexSpy.LastContext).IsNotNull();
         await Assert.That(codexSpy.LastContext!.CodexPosture).IsNotNull();
@@ -692,7 +694,7 @@ public class AgentOrchestratorVendorTests {
     public async Task Codex_launch_threads_the_expected_runtime_transport_into_the_start_context(string? expected) {
         using var repoPath = GitRepo.CreateWithCommit();
 
-        var (_, codexSpy) = await LaunchForEchoAsync(repoPath, "agent-transport", posture: null, expectedTransport: expected);
+        var (_, codexSpy, _) = await LaunchForEchoAsync(repoPath, "agent-transport", posture: null, expectedTransport: expected);
 
         await Assert.That(codexSpy.LastContext).IsNotNull();
         await Assert.That(codexSpy.LastContext!.ExpectedRuntimeTransport).IsEqualTo(expected);
@@ -702,7 +704,7 @@ public class AgentOrchestratorVendorTests {
     public async Task Interactive_codex_launch_without_a_posture_threads_null() {
         using var repoPath = GitRepo.CreateWithCommit();
 
-        var (_, codexSpy) = await LaunchForEchoAsync(repoPath, "agent-thread-null", posture: null);
+        var (_, codexSpy, _) = await LaunchForEchoAsync(repoPath, "agent-thread-null", posture: null);
 
         await Assert.That(codexSpy.LastContext).IsNotNull();
         await Assert.That(codexSpy.LastContext!.CodexPosture).IsNull();
@@ -766,7 +768,7 @@ public class AgentOrchestratorVendorTests {
     public async Task Interactive_codex_launch_without_a_posture_echoes_the_derived_pair() {
         using var repoPath = GitRepo.CreateWithCommit();
 
-        var (server, _) = await LaunchForEchoAsync(repoPath, "agent-echo-derived", posture: null);
+        var (server, _, _) = await LaunchForEchoAsync(repoPath, "agent-echo-derived", posture: null);
 
         await Assert.That(server.AgentRegisteredPostures)
             .Contains(("agent-echo-derived", "workspace-write", "on-request"));
@@ -775,15 +777,40 @@ public class AgentOrchestratorVendorTests {
 
     [Test, NotInParallel("LocalPermissionBridgeTests")]
     public async Task Review_flow_launch_echoes_no_posture() {
-        // A reviewer's `never` is the containment invariant, not a selection — reporting it would
-        // make every reviewer look like a user-chosen bridge-defeating launch.
+        // A reviewer's posture is fixed by the daemon, not a selection — reporting it would make
+        // every reviewer look like a user-chosen launch.
         using var repoPath = GitRepo.CreateWithCommit();
 
-        var (server, _) = await LaunchForEchoAsync(
+        var (server, _, _) = await LaunchForEchoAsync(
             repoPath, "agent-echo-flow", posture: null, kind: LaunchKind.ReviewFlow);
 
         await Assert.That(server.AgentRegisteredPostures).Contains(("agent-echo-flow", null, null));
 
+    }
+
+    /// <summary>The permission bridge reads the agent's reviewer to leave its requests to Codex; the
+    /// launch reports no posture, so nothing else records it.</summary>
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task Codex_reviewer_in_an_owned_worktree_is_recorded_on_auto_review() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var (_, _, reviewer) = await LaunchForEchoAsync(
+            repoPath, "agent-reviewer-auto", posture: null, kind: LaunchKind.ReviewFlow);
+
+        await Assert.That(reviewer).IsEqualTo("auto_review");
+    }
+
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task Borrowed_codex_reviewer_and_claude_reviewer_record_no_codex_reviewer() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var (_, _, borrowed) = await LaunchForEchoAsync(
+            repoPath, "agent-reviewer-borrowed", posture: null, kind: LaunchKind.ReviewFlow, borrowed: true);
+        var (_, _, claude) = await LaunchForEchoAsync(
+            repoPath, "agent-reviewer-claude", posture: null, kind: LaunchKind.ReviewFlow, vendor: "claude");
+
+        await Assert.That(borrowed).IsNull();
+        await Assert.That(claude).IsNull();
     }
 
     [Test]
@@ -792,7 +819,7 @@ public class AgentOrchestratorVendorTests {
         // Default command is accepted — and must still echo nothing rather than a derived pair.
         using var repoPath = GitRepo.CreateWithCommit();
 
-        var (server, _) = await LaunchForEchoAsync(
+        var (server, _, _) = await LaunchForEchoAsync(
             repoPath, "agent-echo-borrowed", posture: null, borrowed: true);
 
         await Assert.That(server.AgentRegisteredPostures).Contains(("agent-echo-borrowed", null, null));
@@ -803,7 +830,7 @@ public class AgentOrchestratorVendorTests {
     public async Task Non_codex_launch_echoes_no_posture() {
         using var repoPath = GitRepo.CreateWithCommit();
 
-        var (server, _) = await LaunchForEchoAsync(
+        var (server, _, _) = await LaunchForEchoAsync(
             repoPath, "agent-echo-claude", posture: null, vendor: "claude");
 
         await Assert.That(server.AgentRegisteredPostures).Contains(("agent-echo-claude", null, null));

@@ -3264,11 +3264,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                     : null;
                 var reviewerUrl = _permissionBridge.RegisterReviewerToken(
                     reviewerServers, reviewGeneration, activityClock,
+                    codexReviewer ? CodexPosturePolicy.Reviewer(work, isReview, isReviewFlow, null) : null,
                     // Only a reviewer that cannot reach its own token store gets a submit forwarder.
                     // Every other reviewer authenticates for itself and must NOT be handed a
                     // daemon-credentialed relay it has no need for. Withholding it also keeps the
                     // endpoint 404 rather than merely unused.
-                    brokeredResultDelivery ? ForwardFlowSubmissionAsync : null);
+                    submitForwarder: brokeredResultDelivery ? ForwardFlowSubmissionAsync : null);
                 reviewerToken = reviewerUrl; // the URL doubles as the revoke handle
                 if (codexReviewer) {
                     daemonBridgeUrl = reviewerUrl;
@@ -3475,7 +3476,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 ScratchWorkspace    = cmd.ScratchWorkspace,
                 SandboxPolicy       = appliedPosture?.Sandbox,
                 ApprovalPolicy      = appliedPosture?.Approval,
-                ApprovalsReviewer   = appliedPosture is null ? null : cmd.CodexPosture?.ApprovalsReviewer,
+                // A review launch reports no posture but still runs on Codex auto-review, which the
+                // permission bridge must know to leave its requests to Codex.
+                ApprovalsReviewer   = string.Equals(cmd.Vendor, "codex", StringComparison.OrdinalIgnoreCase)
+                    ? CodexPosturePolicy.Reviewer(work, isReview, isReviewFlow, appliedPosture is null ? null : cmd.CodexPosture)
+                    : null,
                 // Echoed on AgentRegistered for the dashboard chip; carried verbatim from the command
                 // so a reconnect re-registration reports the same value. Only ever set for an
                 // interactive ACP launch (the policy above rejects any other shape).
@@ -3999,7 +4004,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         agent.CloudSink = cloud;
         var outputActivity = new TerminalOutputActivity();
 
-        // An UNATTENDED reviewer (bypassPermissions, no human present) can wedge forever on a
+        // An UNATTENDED reviewer (no human present) can wedge forever on a
         // one-time consent/trust dialog — the original silent failure. Watch its PTY stream for the
         // known banners and fail the launch fast with an actionable reason instead of dying at the
         // server's session-id timeout. Only for unattended review-flow agents: an interactive agent's

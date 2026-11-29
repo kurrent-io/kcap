@@ -325,6 +325,9 @@ internal sealed partial class LocalPermissionBridge(
             // The launch's activity clock, so a tool-call hit on this token advances it. Optional and
             // trailing so pre-existing call sites keep compiling; production always supplies one.
             AgentActivityClock? activityClock = null,
+            // A Codex reviewer on auto-review: a request that is not one of its kcap tools goes to
+            // Codex's own reviewer instead of being denied.
+            string? approvalsReviewer = null,
             // Relays a borrowed reviewer's submission under the DAEMON's credential; null for every
             // other reviewer, which authenticates for itself. On the GRANT so it is revoked with the
             // token — a submit path outliving its reviewer could report into an already-reaped flow.
@@ -339,7 +342,7 @@ internal sealed partial class LocalPermissionBridge(
 
             _listener.Prefixes.Add($"http://127.0.0.1:{_port}/{token}/");
             _reviewerTokens[token] = new ReviewerGrant(
-                [.. allowlistServers], reviewContext, activityClock, submitForwarder);
+                [.. allowlistServers], reviewContext, activityClock, approvalsReviewer, submitForwarder);
 
             // Prefixes are never removed on revoke, so this count only rises — surface a warning at
             // each high-water step so a leak is diagnosable (the count grows by one per launch).
@@ -682,6 +685,13 @@ internal sealed partial class LocalPermissionBridge(
                     // non-config-locked-vendor bare) call outright rather than defer to a prompt
                     // no human can answer.
                     decision = new PermissionDecision("allow", null, null);
+                } else if (vendor == "codex" && !toolName.StartsWith("mcp__", StringComparison.Ordinal)
+                        && reviewerGrant.ApprovalsReviewer == CodexApprovalsReviewers.AutoReview) {
+                    // A sandbox escalation: Codex's own reviewer decides it, as it would for an
+                    // attended launch on auto-review. An empty answer is "no decision" to the hook.
+                    LogReviewerYieldedToCodexAutoReview(logger, sessionId, toolName);
+                    await WriteResponseAsync(context, "{}", time);
+                    return;
                 } else {
                     LogReviewerToolDenied(logger, sessionId, toolName);
                     decision = new PermissionDecision("deny", null, null);
@@ -1011,19 +1021,20 @@ internal sealed partial class LocalPermissionBridge(
     /// <summary>
     /// Whether a tool call arriving on a reviewer token is within the reviewer's bound (read-only)
     /// kcap allowlist. A BARE tool name (no server qualifier) is allowed ONLY for a config-locked
-    /// vendor (<c>codex</c>): its MCP config confines callable tools to the bound servers, so the
-    /// token — not the name — is the authorization. Any other vendor's bare name (e.g. Claude's
-    /// built-in <c>Bash</c>) is NOT proven to be a kcap tool → denied. A SERVER-QUALIFIED name
+    /// vendor (<c>codex</c>), whose MCP config confines callable tools to the bound servers, and only
+    /// when it is one of those servers' unattended-safe tools: a Codex sandbox escalation also arrives
+    /// under a bare name. Any other vendor's bare name (e.g. Claude's built-in <c>Bash</c>) is NOT
+    /// proven to be a kcap tool → denied. A SERVER-QUALIFIED name
     /// (Claude's <c>mcp__&lt;server&gt;__&lt;tool&gt;</c>) is allowed only when <c>&lt;server&gt;</c>
-    /// is in the bound allowlist. Matching is hyphen/underscore- and case-insensitive.
+    /// is in the bound allowlist. Server matching is hyphen/underscore- and case-insensitive.
     /// </summary>
     static bool IsReviewerToolAllowed(string vendor, string toolName, string[] boundAllowlist) {
         const string prefix = "mcp__";
 
-        // Bare name: only a config-locked vendor's bare names are provably kcap tools. Codex
-        // clears+whitelists mcp_servers; any other vendor's bare name is denied.
         if (!toolName.StartsWith(prefix, StringComparison.Ordinal))
-            return string.Equals(vendor, "codex", StringComparison.Ordinal);
+            return string.Equals(vendor, "codex", StringComparison.Ordinal)
+                && boundAllowlist.Any(server => KcapMcpRegistry.ReviewFlowUnattendedSafeTools.TryGetValue(server, out var tools)
+                                             && tools.Contains(toolName));
 
         var afterPrefix = toolName[prefix.Length..];
         var sep         = afterPrefix.IndexOf("__", StringComparison.Ordinal);
@@ -1256,6 +1267,7 @@ internal sealed partial class LocalPermissionBridge(
         string[] AllowlistServers,
         BorrowedReviewContextGeneration? ReviewContext,
         AgentActivityClock? ActivityClock = null,
+        string? ApprovalsReviewer = null,
         Func<string, string, CancellationToken, Task<(int Status, string Body)>>? SubmitForwarder = null);
 
     static string BuildHookResponseJson(PermissionDecision decision, string vendor, JsonElement? suggestions, string? toolName) =>
@@ -1322,6 +1334,9 @@ internal sealed partial class LocalPermissionBridge(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Denied out-of-allowlist tool {ToolName} for unattended participant session {SessionId}")]
     static partial void LogReviewerToolDenied(ILogger logger, string sessionId, string toolName);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Left {ToolName} to Codex auto-review for unattended participant session {SessionId}")]
+    static partial void LogReviewerYieldedToCodexAutoReview(ILogger logger, string sessionId, string toolName);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Policy evaluation failed for agent {AgentId}; the permission request takes the human lane")]
     static partial void LogPolicyEvaluationFailed(ILogger logger, Exception exception, string agentId);

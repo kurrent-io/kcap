@@ -52,12 +52,46 @@ public class ClaudeLauncherReviewFlowTests {
     }
 
     [Test]
-    public async Task Review_flow_launch_bypasses_permissions() {
+    public async Task Review_flow_launch_runs_in_auto_mode() {
         var args = NewLauncher().BuildArgs(NewCtx(isReviewFlow: true)).Args;
 
         await Assert.That(args).Contains("--permission-mode");
         var i = Array.IndexOf(args, "--permission-mode");
-        await Assert.That(args[i + 1]).IsEqualTo("bypassPermissions");
+        await Assert.That(args[i + 1]).IsEqualTo("auto");
+    }
+
+    /// <summary>Auto mode still prompts once its classifier gives up, so a sprayed Enter could answer
+    /// a permission prompt.</summary>
+    [Test]
+    public async Task Review_flow_launch_keeps_approval_prompts() {
+        var ctx = NewCtx(isReviewFlow: true) with { Work = WorkLocation.OwnedWorktree };
+
+        await Assert.That(((IHostedAgentLauncher)NewLauncher()).DisablesApprovalPrompts(ctx)).IsFalse();
+    }
+
+    [Test]
+    public async Task Review_flow_launch_allows_the_result_channel_tools_outright() {
+        var args = NewLauncher().BuildArgs(NewCtx(isReviewFlow: true)).Args;
+
+        var i = Array.IndexOf(args, "--allowedTools");
+        await Assert.That(i).IsGreaterThanOrEqualTo(0);
+        await Assert.That(args[i + 1])
+            .IsEqualTo("mcp__kcap-flow-result__send_flow_message,mcp__kcap-flow-result__submit_review_result");
+    }
+
+    [Test]
+    public async Task Review_flow_launch_allows_the_read_tools_of_allowlisted_servers_only() {
+        var ctx  = NewCtx(isReviewFlow: true) with { McpAllowlist = ["kcap-sessions", "kcap-flows", "not-a-server"] };
+        var args = NewLauncher().BuildArgs(ctx).Args;
+
+        var allowed = args[Array.IndexOf(args, "--allowedTools") + 1].Split(',');
+
+        await Assert.That(allowed).Contains("mcp__kcap-flow-result__submit_review_result");
+        await Assert.That(allowed).Contains("mcp__kcap-sessions__search_sessions");
+        await Assert.That(allowed.Where(t => t.StartsWith("mcp__kcap-sessions__", StringComparison.Ordinal)).Count())
+            .IsEqualTo(KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-sessions"].Count);
+        await Assert.That(allowed.Any(t => t.Contains("kcap-flows", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(allowed.Any(t => t.Contains("not-a-server", StringComparison.Ordinal))).IsFalse();
     }
 
     [Test]
@@ -109,13 +143,14 @@ public class ClaudeLauncherReviewFlowTests {
     }
 
     [Test]
-    public async Task Non_review_flow_launch_is_unchanged_no_bypass_or_strict_mcp() {
+    public async Task Interactive_launch_without_a_mode_passes_no_mode_or_strict_mcp() {
         var args = NewLauncher().BuildArgs(NewCtx(isReviewFlow: false)).Args;
 
         await Assert.That(args).DoesNotContain("--permission-mode");
         await Assert.That(args).DoesNotContain("--strict-mcp-config");
         await Assert.That(args).DoesNotContain("--mcp-config");
         await Assert.That(args).DoesNotContain("--disallowedTools");
+        await Assert.That(args).DoesNotContain("--allowedTools");
     }
 
     [Test]
@@ -157,6 +192,18 @@ public class ClaudeLauncherReviewFlowTests {
 
         await Assert.That(args).DoesNotContain("--model");
         await Assert.That(args).DoesNotContain(model);
+    }
+
+    [Test]
+    public async Task Review_detail_launch_runs_in_auto_mode_with_the_review_tools_allowed() {
+        var args = NewLauncher().BuildArgs(NewReviewCtx("claude-sonnet-4-5")).Args;
+
+        await Assert.That(args[Array.IndexOf(args, "--permission-mode") + 1]).IsEqualTo("auto");
+
+        var allowed = args[Array.IndexOf(args, "--allowedTools") + 1].Split(',');
+        await Assert.That(allowed).Contains("mcp__kcap-review__get_pr_summary");
+        await Assert.That(allowed.All(t => t.StartsWith("mcp__kcap-review__", StringComparison.Ordinal))).IsTrue();
+        await Assert.That(allowed.Length).IsEqualTo(KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-review"].Count);
     }
 
     [Test]
@@ -226,7 +273,7 @@ public class ClaudeLauncherReviewFlowTests {
     }
 
     [Test]
-    public async Task ReviewFlow_without_allowlist_args_byte_identical_to_today() {
+    public async Task ReviewFlow_without_allowlist_args_are_exact() {
         var args = NewLauncher(serverUrl: "https://t.example", capacitorPath: "/opt/kcap")
             .BuildArgs(NewCtx(isReviewFlow: true)).Args;
 
@@ -234,9 +281,10 @@ public class ClaudeLauncherReviewFlowTests {
             """{"mcpServers":{"kcap-flow-result":{"command":"/opt/kcap","args":["mcp","flow-result"],"env":{"KCAP_URL":"https://t.example","KCAP_FLOW_AGENT_ID":"a-1"}}}}""";
 
         string[] expected = [
-            "--permission-mode", "bypassPermissions",
+            "--permission-mode", "auto",
             "--strict-mcp-config",
             "--mcp-config", expectedMcpConfig,
+            "--allowedTools", "mcp__kcap-flow-result__send_flow_message,mcp__kcap-flow-result__submit_review_result",
             "--disallowedTools", "Agent",
             "--model", "sonnet",
             "--", "review this"
@@ -275,15 +323,14 @@ public class ClaudeLauncherReviewFlowTests {
     // === Read-only argv for a borrowed reviewer ===
 
     [Test]
-    public async Task Review_flow_borrowed_cwd_denies_write_and_exec_tools_instead_of_bypass() {
-        // A borrowed reviewer runs in the user's REAL checkout — bypassPermissions would
-        // auto-approve writes there. Use an explicit deny-list instead of --permission-mode
+    public async Task Review_flow_borrowed_cwd_denies_write_and_exec_tools_instead_of_a_mode() {
+        // A borrowed reviewer runs in the user's REAL checkout — auto mode would let its
+        // classifier approve writes there. Use an explicit deny-list instead of --permission-mode
         // plan (which reshapes tool use, incl. the injected flow-result MCP tool).
         var ctx  = NewCtx(isReviewFlow: true) with { Work = WorkLocation.BorrowedCwd };
         var args = NewLauncher().BuildArgs(ctx).Args;
 
         await Assert.That(args).DoesNotContain("--permission-mode");
-        await Assert.That(args).DoesNotContain("bypassPermissions");
         await Assert.That(args).DoesNotContain("plan");
 
         await Assert.That(args).Contains("--disallowedTools");
@@ -308,8 +355,7 @@ public class ClaudeLauncherReviewFlowTests {
     }
 
     [Test]
-    public async Task Review_flow_owned_worktree_args_byte_identical_to_today() {
-        // Regression: the owned path's argv must stay exactly as it is today.
+    public async Task Review_flow_owned_worktree_args_are_exact() {
         var ctx  = NewCtx(isReviewFlow: true) with { Work = WorkLocation.OwnedWorktree };
         var args = NewLauncher(serverUrl: "https://t.example", capacitorPath: "/opt/kcap").BuildArgs(ctx).Args;
 
@@ -317,9 +363,10 @@ public class ClaudeLauncherReviewFlowTests {
             """{"mcpServers":{"kcap-flow-result":{"command":"/opt/kcap","args":["mcp","flow-result"],"env":{"KCAP_URL":"https://t.example","KCAP_FLOW_AGENT_ID":"a-1"}}}}""";
 
         string[] expected = [
-            "--permission-mode", "bypassPermissions",
+            "--permission-mode", "auto",
             "--strict-mcp-config",
             "--mcp-config", expectedMcpConfig,
+            "--allowedTools", "mcp__kcap-flow-result__send_flow_message,mcp__kcap-flow-result__submit_review_result",
             "--disallowedTools", "Agent",
             "--model", "sonnet",
             "--", "review this"

@@ -3,6 +3,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
+using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
@@ -25,13 +26,6 @@ internal sealed partial class ClaudeLauncher(
     public bool   SupportsUnattended => true;
     public bool   SupportsPrReview   => true;
 
-    // True only for an OWNED review-flow worktree, where BuildArgs forces bypassPermissions. A
-    // borrowed review-flow keeps the default mode (and is rejected upstream anyway). An interactive
-    // launch stays false even under a caller-selected bypassPermissions: bypass silences permission
-    // prompts, not question cards or the one-time bypass consent dialog, so a sprayed Enter could
-    // still answer something.
-    public bool DisablesApprovalPrompts(LauncherContext ctx) =>
-        ctx is { IsReviewFlow: true, Work: WorkLocation.OwnedWorktree };
     /// <summary>Claude owns its own reviewer-model policy (aliases + dated concrete ids → family-level
     /// equivalence key). Stateless singleton.</summary>
     public IReviewerModelResolver? ReviewerModelResolver => ClaudeReviewerModelResolver.Instance;
@@ -87,16 +81,6 @@ internal sealed partial class ClaudeLauncher(
             LogTrustWorktreeFailed(ex, ctx.AgentId);
         }
 
-        // A review-flow reviewer runs under bypassPermissions (see BuildArgs), and until that mode is
-        // accepted Claude blocks on a consent dialog nobody answers. The PTY dialog detector is the backstop.
-        if (ctx.IsReviewFlow) {
-            try {
-                AcceptBypassPermissionsMode(paths.UserSettings);
-            } catch (Exception ex) {
-                LogBypassAcceptFailed(ex, ctx.AgentId);
-            }
-        }
-
         try {
             if (ctx.Tools is { Length: > 0 }) {
                 MergeToolPermissions(ctx.Worktree.Path, ctx.Tools);
@@ -136,6 +120,10 @@ internal sealed partial class ClaudeLauncher(
             args.Add(launch.McpConfigPath!);
             args.Add("--system-prompt");
             args.Add(launch.SystemPrompt);
+            args.Add("--permission-mode");
+            args.Add(ClaudePermissionModes.Auto);
+            args.Add("--allowedTools");
+            args.Add(ReviewerAllowedTools([ReviewLaunchBuilder.McpServerName]));
 
             // Mirrors CodexLauncher.AddModelArg's sentinel check: "default" means "let the
             // vendor resolve its own configured default model" and must never be forwarded
@@ -145,10 +133,9 @@ internal sealed partial class ClaudeLauncher(
                 args.Add(ctx.Model);
             }
         } else {
-            // Review-flow reviewers (LaunchKind.ReviewFlow) run unattended: no permission
-            // prompts (writes stay confined to the daemon-owned, throwaway worktree) and NO
-            // MCP servers, so the reviewer can't recursively start a nested review flow.
-            // Interactive (Default) agents keep prompts + their configured MCP servers.
+            // Review-flow reviewers (LaunchKind.ReviewFlow) run unattended in auto mode, with only
+            // the servers the daemon whitelists, so the reviewer can't recursively start a nested
+            // review flow. Interactive (Default) agents keep their mode + configured MCP servers.
             if (ctx.ResumeSessionId is { Length: > 0 } resumeId) {
                 // Transcript discovery records the id dashless. Claude reads anything but a dashed
                 // UUID as a picker search term, and the pasted prompt then lands in that search box.
@@ -160,15 +147,14 @@ internal sealed partial class ClaudeLauncher(
             }
 
             if (ctx.IsReviewFlow) {
-                // A borrowed reviewer runs in the user's REAL checkout (not a daemon-owned,
-                // throwaway worktree) — bypassPermissions would auto-approve writes there.
-                // Skip it for BorrowedCwd; the --disallowedTools deny-list below removes the
-                // write/execute surface instead. Deliberately NOT --permission-mode plan —
-                // that reshapes tool use more broadly and can block/reshape the injected
-                // flow-result MCP tool too.
+                // A borrowed reviewer runs in the user's REAL checkout, where auto mode would let
+                // the classifier approve writes; the --disallowedTools deny-list below removes the
+                // write/execute surface instead. Deliberately NOT --permission-mode plan — that
+                // reshapes tool use more broadly and can block/reshape the injected flow-result
+                // MCP tool too.
                 if (ctx.Work != WorkLocation.BorrowedCwd) {
                     args.Add("--permission-mode");
-                    args.Add("bypassPermissions");
+                    args.Add(ClaudePermissionModes.Auto);
                 }
 
                 args.Add("--strict-mcp-config");
@@ -177,6 +163,10 @@ internal sealed partial class ClaudeLauncher(
                 // submission server; the empty map remains the fallback when the daemon has
                 // no server URL / kcap path configured.
                 args.Add(BuildReviewFlowMcpConfig(ctx));
+                // The result channel is the round's only output: a classifier refusal of it hangs
+                // the round to the flow timeout, so it and the whitelisted read tools are allowed outright.
+                args.Add("--allowedTools");
+                args.Add(ReviewerAllowedTools([KcapMcpRegistry.ReservedResultChannelId, .. AllowlistServers(ctx)]));
                 // Disallow the built-in Agent (subagent) tool. Subagents do NOT inherit
                 // --mcp-config (see ClaudeCliRunner), so a spawned subagent would re-read the
                 // ambient user/project MCP config — which on a flows-enabled machine includes
@@ -218,6 +208,24 @@ internal sealed partial class ClaudeLauncher(
 
         return new LaunchArgs(args.ToArray(), mcpConfigPath);
     }
+
+    /// <summary>Exact allow rules for the unattended-safe tools of the kcap servers a reviewer is
+    /// launched with, taken from <see cref="KcapMcpRegistry"/> so a second list cannot drift.</summary>
+    internal static string ReviewerAllowedTools(IEnumerable<string> servers) =>
+        string.Join(",", servers.Distinct(StringComparer.Ordinal).SelectMany(server => UnattendedSafeTools(server)
+            .Order(StringComparer.Ordinal)
+            .Select(tool => $"mcp__{server}__{tool}")));
+
+    static IEnumerable<string> UnattendedSafeTools(string server) =>
+        KcapMcpRegistry.IsReservedResultChannel(server)
+            ? KcapMcpRegistry.ReservedResultChannelUnattendedSafeTools
+            : KcapMcpRegistry.ReviewFlowUnattendedSafeTools.TryGetValue(server, out var tools) ? tools : [];
+
+    /// <summary>The allowlisted servers <see cref="BuildReviewFlowMcpConfig"/> can materialize.</summary>
+    static IEnumerable<string> AllowlistServers(LauncherContext ctx) =>
+        (ctx.McpAllowlist ?? []).Select(KcapMcpRegistry.Resolve)
+                                .Where(d => d is { StartsFlows: false })
+                                .Select(d => d!.Id);
 
     /// <summary>Strict whitelist for review-flow reviewers — exactly the
     /// kcap-flow-result submission server, or the empty map when the daemon has no server
@@ -512,54 +520,6 @@ internal sealed partial class ClaudeLauncher(
     }
 
     /// <summary>
-    /// The user-settings boolean Claude 2.1.x reads to skip its Bypass-Permissions consent dialog.
-    /// Verified against the shipped 2.1.x binary: it reads this key from userSettings (and localSettings/
-    /// flagSettings/policySettings) and writes it to userSettings when the user accepts the dialog
-    /// interactively. The legacy <c>bypassPermissionsModeAccepted</c> flag in <c>~/.claude.json</c> was
-    /// migrated to this key and is no longer honored directly, so we write THIS one.
-    /// </summary>
-    internal const string BypassPermissionsAcceptedKey = "skipDangerousModePermissionPrompt";
-
-    /// <summary>
-    /// Sets <see cref="BypassPermissionsAcceptedKey"/> = true in the settings file at
-    /// <paramref name="settingsPath"/>, merging into any existing settings and preserving every other
-    /// key. Idempotent. Deliberately does NOT overwrite a settings file it cannot parse — the file is
-    /// user-owned and may carry keys/comments the daemon must not destroy. Serialized under the same
-    /// lock as the other shared-config writes.
-    /// </summary>
-    internal static void AcceptBypassPermissionsMode(string settingsPath) {
-        lock (TrustWriteLock) {
-            JsonObject settings;
-
-            if (File.Exists(settingsPath)) {
-                JsonNode? parsed;
-                try {
-                    parsed = JsonNode.Parse(File.ReadAllText(settingsPath));
-                } catch {
-                    // Unparseable, user-owned settings — never clobber it.
-                    return;
-                }
-
-                if (parsed is not JsonObject obj) return; // a non-object root is not ours to rewrite
-                settings = obj;
-            } else {
-                settings = [];
-            }
-
-            var already = settings[BypassPermissionsAcceptedKey] is JsonValue v
-             && v.TryGetValue<bool>(out var b)
-             && b;
-
-            if (already) return;
-
-            // Bool literal assignment stays AOT-safe (matches the hasTrustDialogAccepted write above);
-            // JsonValue.Create<string> is the shape that trips IL3050, not this.
-            settings[BypassPermissionsAcceptedKey] = true;
-            WriteJsonAtomic(settingsPath, settings);
-        }
-    }
-
-    /// <summary>
     /// Loads a JSON object from disk, tolerating missing files and non-object roots
     /// by returning a fresh <see cref="JsonObject"/>. Ensures pre-trust logic never
     /// throws on an unexpected config shape and reintroduces the launch hang.
@@ -723,9 +683,6 @@ internal sealed partial class ClaudeLauncher(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to pre-trust worktree for agent {AgentId} (continuing)")]
     partial void LogTrustWorktreeFailed(Exception ex, string agentId);
-
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to pre-accept bypass-permissions mode for agent {AgentId} (continuing; the reviewer may wedge on the consent dialog)")]
-    partial void LogBypassAcceptFailed(Exception ex, string agentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to merge tool permissions for agent {AgentId} (continuing)")]
     partial void LogToolPermissionsFailed(Exception ex, string agentId);

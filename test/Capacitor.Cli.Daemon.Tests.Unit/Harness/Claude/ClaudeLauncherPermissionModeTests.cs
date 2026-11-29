@@ -49,13 +49,13 @@ public class ClaudeLauncherPermissionModeTests {
         await Assert.That(args).DoesNotContain("--permission-mode");
     }
 
-    /// The reviewer's bypass is a containment guarantee: a mode that somehow reaches the launcher
-    /// on a review flow (the orchestrator refuses it earlier) must not add a second flag.
+    /// The reviewer's mode is the daemon's: a mode that somehow reaches the launcher on a review flow
+    /// (the orchestrator refuses it earlier) must not add a second flag.
     [Test]
-    public async Task Review_flow_keeps_its_own_bypass_regardless_of_a_mode() {
+    public async Task Review_flow_keeps_its_own_auto_mode_regardless_of_a_mode() {
         var args = NewLauncher().BuildArgs(NewCtx(isReviewFlow: true, "manual")).Args;
 
-        await Assert.That(ModeArg(args)).IsEqualTo("bypassPermissions");
+        await Assert.That(ModeArg(args)).IsEqualTo("auto");
         await Assert.That(args.Count(a => a == "--permission-mode")).IsEqualTo(1);
     }
 
@@ -63,6 +63,6 @@ public class ClaudeLauncherPermissionModeTests {
     /// bypass consent dialog can still be open, so the composer keeps the single-Enter submit.
     [Test]
     public async Task Bypass_selected_interactively_keeps_the_interactive_submit_strategy() {
-        await Assert.That(NewLauncher().DisablesApprovalPrompts(NewCtx(isReviewFlow: false, "bypassPermissions"))).IsFalse();
+        await Assert.That(((IHostedAgentLauncher)NewLauncher()).DisablesApprovalPrompts(NewCtx(isReviewFlow: false, "bypassPermissions"))).IsFalse();
     }
 }

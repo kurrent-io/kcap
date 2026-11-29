@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Codex;
 
@@ -182,10 +183,31 @@ public class CodexPosturePolicyTests {
         await Assert.That(CodexPosturePolicy.Resolve(WorkLocation.OwnedWorktree, false, null))
             .IsEqualTo(("workspace-write", "on-request"));
         await Assert.That(CodexPosturePolicy.Resolve(WorkLocation.OwnedWorktree, true, null))
-            .IsEqualTo(("workspace-write", "never"));
+            .IsEqualTo(("workspace-write", "on-request"));
         await Assert.That(CodexPosturePolicy.Resolve(WorkLocation.BorrowedCwd, true, null))
             .IsEqualTo(("read-only", "never"));
         await Assert.That(CodexPosturePolicy.Resolve(WorkLocation.BorrowedCwd, false, null))
             .IsEqualTo(("read-only", "on-request"));
+    }
+
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task Review_launches_in_an_owned_worktree_run_on_auto_review(bool isReview, bool isReviewFlow) {
+        await Assert.That(CodexPosturePolicy.Reviewer(WorkLocation.OwnedWorktree, isReview, isReviewFlow, null))
+            .IsEqualTo(CodexApprovalsReviewers.AutoReview);
+    }
+
+    /// Approvals are off there, and auto-review could approve a write into the user's checkout.
+    [Test]
+    public async Task A_borrowed_reviewer_gets_no_reviewer() {
+        await Assert.That(CodexPosturePolicy.Reviewer(WorkLocation.BorrowedCwd, false, true, null)).IsNull();
+    }
+
+    [Test]
+    public async Task An_interactive_launch_gets_only_the_reviewer_it_selected() {
+        await Assert.That(CodexPosturePolicy.Reviewer(WorkLocation.OwnedWorktree, false, false, null)).IsNull();
+        await Assert.That(CodexPosturePolicy.Reviewer(WorkLocation.OwnedWorktree, false, false, new("workspace-write", "on-request", "user")))
+            .IsEqualTo("user");
     }
 }
