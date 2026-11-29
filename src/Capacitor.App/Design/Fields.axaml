@@ -1,9 +1,16 @@
 <Styles xmlns="https://github.com/avaloniaui"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:views="clr-namespace:Capacitor.App.Views">
+    <!-- Selected text keeps its own ink on a kcap tint, not Fluent's accent blue with white text. -->
     <Style Selector="TextBox">
         <Setter Property="ContextFlyout" Value="{x:Static views:TextContextMenu.ForTextBox}" />
         <Setter Property="PlaceholderForeground" Value="{StaticResource KcapPlaceholderBrush}" />
+        <Setter Property="SelectionBrush" Value="{StaticResource KcapTextSelectionBrush}" />
+        <Setter Property="SelectionForegroundBrush" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="SelectableTextBlock">
+        <Setter Property="SelectionBrush" Value="{StaticResource KcapTextSelectionBrush}" />
+        <Setter Property="SelectionForegroundBrush" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="SelectableTextBlock[IsEnabled=True]">
         <Setter Property="ContextFlyout" Value="{x:Static views:TextContextMenu.ForSelectableTextBlock}" />

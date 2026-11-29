@@ -3,6 +3,7 @@ using System.Reactive.Subjects;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Automation.Peers;
+using Avalonia.Automation.Provider;
 using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
@@ -823,22 +824,23 @@ public class WorkspaceViewSmokeTests {
     static Point CenterOf(Control control, Window window) =>
         control.TranslatePoint(new Point(control.Bounds.Width / 2, control.Bounds.Height / 2), window)!.Value;
 
-    /// The pencil opens the field with the whole title selected; Enter saves through the daemon,
-    /// and the read-only title comes back with the new name.
+    /// Tab reaches the title, Enter opens the field with the whole title selected, Enter saves through the
+    /// daemon, and focus lands back on the title showing the new name. There is no separate rename button.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task The_pencil_opens_the_editor_and_Enter_saves() {
+    public async Task The_keyboard_renames_from_the_title_and_returns_to_it() {
         await RunOnUiAsync(async () => {
             var (window, vm, ops) = await ShowRenamableAsync();
             ops.Rename = _ => Task.FromResult(new SessionRenameAckDto(true, null, "New name"));
 
-            var pencil = Find<Button>(window, "RenameButton")!;
-            await Assert.That(pencil.IsEffectivelyVisible).IsTrue();
+            var title = Find<TextBlock>(window, "TitleText")!;
+            await Assert.That(Find<Button>(window, "RenameButton")).IsNull();
             await Assert.That(Visible(window, "TitleInput")).IsFalse();
-            await Assert.That(Find<TextBlock>(window, "TitleText")!.Text).IsEqualTo("Old name");
+            await Assert.That(title.Text).IsEqualTo("Old name");
+            await Assert.That(AutomationProperties.GetHelpText(title)).IsEqualTo(SessionTitleEditor.RenameHelp);
 
-            window.MouseDown(CenterOf(pencil, window), MouseButton.Left);
-            window.MouseUp(CenterOf(pencil, window), MouseButton.Left);
+            await Assert.That(title.Focus(NavigationMethod.Tab)).IsTrue();
+            window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             Dispatcher.UIThread.RunJobs();
@@ -847,7 +849,7 @@ public class WorkspaceViewSmokeTests {
             await Assert.That(input.IsEffectivelyVisible).IsTrue();
             await Assert.That(input.IsFocused).IsTrue();
             await Assert.That(input.SelectedText).IsEqualTo("Old name");
-            await Assert.That(pencil.IsEffectivelyVisible).IsFalse();
+            await Assert.That(title.IsEffectivelyVisible).IsFalse();
             await Assert.That(Visible(window, "SaveRenameButton")).IsTrue();
             await Assert.That(Visible(window, "CancelRenameButton")).IsTrue();
 
@@ -855,10 +857,11 @@ public class WorkspaceViewSmokeTests {
             window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             await WaitUntilAsync(() => { Dispatcher.UIThread.RunJobs(); return !vm.TitleEditor.IsEditing; }, what: "saved");
             window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
 
             await Assert.That(ops.RenamePayloads.Select(r => r.Title)).IsEquivalentTo(new[] { "New name" });
-            await Assert.That(Find<TextBlock>(window, "TitleText")!.Text).IsEqualTo("New name");
-            await Assert.That(pencil.IsEffectivelyVisible).IsTrue();
+            await Assert.That(title.Text).IsEqualTo("New name");
+            await Assert.That(title.IsFocused).IsTrue();
 
             window.Close();
             Dispatcher.UIThread.RunJobs();
@@ -866,7 +869,35 @@ public class WorkspaceViewSmokeTests {
         });
     }
 
-    /// A click on the title itself opens the field with the whole title selected, as the pencil does.
+    /// Escape from a keyboard rename puts focus back on the title, where Tab found it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Escape_returns_focus_to_the_title() {
+        await RunOnUiAsync(async () => {
+            var (window, vm, _) = await ShowRenamableAsync();
+            var title = Find<TextBlock>(window, "TitleText")!;
+            title.Focus(NavigationMethod.Tab);
+            window.KeyPressQwerty(PhysicalKey.F2, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(Find<TextBox>(window, "TitleInput")!.IsFocused).IsTrue();
+
+            window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            await Assert.That(vm.TitleEditor.IsEditing).IsFalse();
+            await Assert.That(title.IsFocused).IsTrue();
+
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// A click on the title itself opens the field with the whole title selected.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Clicking_the_title_opens_the_editor() {
@@ -884,6 +915,30 @@ public class WorkspaceViewSmokeTests {
             await Assert.That(input.IsEffectivelyVisible).IsTrue();
             await Assert.That(input.IsFocused).IsTrue();
             await Assert.That(input.SelectedText).IsEqualTo("Old name");
+
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// A screen reader's Invoke on the title opens the field focused, as a click does.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Invoking_the_title_from_assistive_technology_opens_the_editor() {
+        await RunOnUiAsync(async () => {
+            var (window, vm, _) = await ShowRenamableAsync();
+            var title = Find<TextBlock>(window, "TitleText")!;
+            var invoke = ControlAutomationPeer.CreatePeerForElement(title).GetProvider<IInvokeProvider>();
+            await Assert.That(invoke).IsNotNull();
+
+            invoke!.Invoke();
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            Dispatcher.UIThread.RunJobs();
+
+            await Assert.That(vm.TitleEditor.IsEditing).IsTrue();
+            await Assert.That(Find<TextBox>(window, "TitleInput")!.IsFocused).IsTrue();
 
             window.Close();
             Dispatcher.UIThread.RunJobs();

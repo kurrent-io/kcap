@@ -216,6 +216,39 @@ public class ControlVariantTests {
             }
         });
 
+    /// Selected text, in a field or in selectable prose, stays readable on its highlight and the highlight
+    /// stands out from the field it sits in, in each theme.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task Each_theme_keeps_selected_text_readable_and_its_highlight_visible(bool light) => AvaloniaSession.RunOnUiAsync(async () => {
+        var app = Application.Current!;
+        var palette = new DesktopPalette(app);
+        var field = new TextBox { Classes = { "kcapField" }, Text = "Rename me" };
+        var prose = new SelectableTextBlock { Text = "Copy me" };
+        var window = new Window { Width = 320, Height = 160, Content = new StackPanel { Margin = new Thickness(20), Children = { field, prose } } };
+        try {
+            await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            var surface = ((ISolidColorBrush)app.FindResource("KcapSurfaceBrush")!).Color;
+            window.Background = new SolidColorBrush(surface);
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var fill = Over(Solid(field.GetVisualDescendants().OfType<Border>().First(b => b.Name == "PART_BorderElement").Background), surface);
+            var presenter = field.GetVisualDescendants().OfType<TextPresenter>().Single();
+
+            foreach (var (highlight, ink, under) in new[] {
+                (Over(Solid(presenter.SelectionBrush), fill), Solid(presenter.SelectionForegroundBrush), fill),
+                (Over(Solid(prose.SelectionBrush), surface), Solid(prose.SelectionForegroundBrush), surface),
+            }) {
+                await Assert.That(Contrast(Over(ink, highlight), highlight)).IsGreaterThanOrEqualTo(4.5);
+                await Assert.That(Contrast(highlight, under)).IsGreaterThanOrEqualTo(1.3);
+            }
+        } finally {
+            window.Close();
+            palette.TryApply(DesktopTheme.Light);
+        }
+    });
+
     [Test]
     public Task A_field_shows_where_it_begins_and_a_readable_placeholder() => AvaloniaSession.RunOnUiAsync(async () => {
         var surface = ((ISolidColorBrush)Application.Current!.FindResource("KcapSurfaceBrush")!).Color;

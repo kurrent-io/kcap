@@ -983,29 +983,30 @@ public class RemoteSessionViewSmokeTests {
         });
     }
 
-    /// The owner's header offers the pencil; it swaps the title for the field and the ✓ / ✗ pair,
-    /// and a save lands the server's title back in the header.
+    /// The owner's title opens the field and the ✓ / ✗ pair from the keyboard, and a save lands the
+    /// server's title back in the header.
     [Test]
-    public async Task The_pencil_toggles_the_editor_and_a_save_shows_the_new_title() {
+    public async Task The_owners_title_opens_the_editor_and_a_save_shows_the_new_title() {
         await AvaloniaSession.DispatchAsync(async () => {
             using var host = new Host();
             host.Remote.Rename = (_, _, title) => Task.FromResult(new SessionRenameResult(true, title, null));
             var editor = host.View.FindControl<SessionTitleEditor>("RemoteTitle")!;
-            var pencil = editor.FindControl<Button>("RenameButton")!;
+            var title = editor.FindControl<TextBlock>("TitleText")!;
             var input = editor.FindControl<TextBox>("TitleInput")!;
-            await Assert.That(pencil.IsEffectivelyVisible).IsTrue();
+            await Assert.That(title.IsEffectivelyVisible).IsTrue();
+            await Assert.That(title.Focusable).IsTrue();
             await Assert.That(input.IsEffectivelyVisible).IsFalse();
 
-            pencil.Command!.Execute(null);
+            title.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
             await host.SettleUntilAsync(() => input.IsEffectivelyVisible, "the field");
-            await Assert.That(pencil.IsEffectivelyVisible).IsFalse();
+            await Assert.That(title.IsEffectivelyVisible).IsFalse();
             await Assert.That(editor.FindControl<Button>("SaveRenameButton")!.IsEffectivelyVisible).IsTrue();
             await Assert.That(editor.FindControl<Button>("CancelRenameButton")!.IsEffectivelyVisible).IsTrue();
 
             input.Text = "New name";
             editor.FindControl<Button>("SaveRenameButton")!.Command!.Execute(null);
-            await host.SettleUntilAsync(() => pencil.IsEffectivelyVisible, "the pencil back");
-            await Assert.That(editor.FindControl<TextBlock>("TitleText")!.Text).IsEqualTo("New name");
+            await host.SettleUntilAsync(() => title.IsEffectivelyVisible, "the title back");
+            await Assert.That(title.Text).IsEqualTo("New name");
 
             await host.Vm.TeardownAsync();
             return true;

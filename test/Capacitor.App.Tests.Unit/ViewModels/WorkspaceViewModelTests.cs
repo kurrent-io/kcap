@@ -1274,7 +1274,7 @@ public class WorkspaceViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task An_eligible_local_session_shows_the_pencil_and_renames_through_the_daemon() {
+    public async Task An_eligible_local_session_offers_rename_and_renames_through_the_daemon() {
         await RunOnUiAsync(async () => {
             var h = new RenameHarness();
             h.Ops.Rename = _ => Task.FromResult(new SessionRenameAckDto(true, null, "New name"));
@@ -1282,7 +1282,7 @@ public class WorkspaceViewModelTests {
             await (vm.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
 
             await Assert.That(vm.TitleEditor.Title).IsEqualTo("Old name");
-            await Assert.That(vm.TitleEditor.ShowsPencil).IsTrue();
+            await Assert.That(vm.TitleEditor.CanBeginRename).IsTrue();
 
             await vm.TitleEditor.BeginEditCommand.Execute();
             vm.TitleEditor.Draft = "New name";
@@ -1326,7 +1326,7 @@ public class WorkspaceViewModelTests {
     [Arguments("no session id")]
     [Arguments("completed agent")]
     [Arguments("failed agent")]
-    public async Task The_pencil_is_hidden_for_an_ineligible_local_session(string breaks) {
+    public async Task Rename_is_not_offered_for_an_ineligible_local_session(string breaks) {
         await RunOnUiAsync(async () => {
             var h = new RenameHarness();
             switch (breaks) {
@@ -1344,7 +1344,7 @@ public class WorkspaceViewModelTests {
             var vm = h.Build();
             await (vm.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
 
-            await Assert.That(vm.TitleEditor.ShowsPencil).IsFalse();
+            await Assert.That(vm.TitleEditor.CanBeginRename).IsFalse();
             await Assert.That(((System.Windows.Input.ICommand)vm.TitleEditor.BeginEditCommand).CanExecute(null)).IsFalse();
             await vm.TeardownAsync();
         });
@@ -1363,7 +1363,7 @@ public class WorkspaceViewModelTests {
             h.Daemon.SnapshotsSubject.OnNext(snap with { Daemon = snap.Daemon with { UserSubject = "u2" } });
 
             await Assert.That(vm.TitleEditor.IsEditing).IsFalse();
-            await Assert.That(vm.TitleEditor.ShowsPencil).IsFalse();
+            await Assert.That(vm.TitleEditor.CanBeginRename).IsFalse();
             await vm.TeardownAsync();
         });
     }
