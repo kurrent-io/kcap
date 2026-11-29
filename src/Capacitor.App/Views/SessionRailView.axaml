@@ -84,6 +84,8 @@
         <Style Selector="Button.railSegmentItem">
             <Setter Property="Padding" Value="9,3" />
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style Selector="Border.railScopeSegment:disabled">
             <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
@@ -115,6 +117,8 @@
             <Setter Property="MinHeight" Value="0" />
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
             <Setter Property="Foreground" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style Selector="Grid.railHarnessRow:pointerover Button.railHarnessOnly, Grid.railHarnessRow:focus-within Button.railHarnessOnly">
             <Setter Property="Opacity" Value="1" />
@@ -281,6 +285,8 @@
             <Setter Property="MinHeight" Value="30" />
             <Setter Property="Padding" Value="9,4" />
             <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style Selector="views|SessionRailView.simplified Button#SimplifiedFilterButton">
             <Setter Property="Width" Value="30" />
@@ -300,11 +306,46 @@
         <Style Selector="Ellipse.simplifiedFilterDot">
             <Setter Property="Fill" Value="{StaticResource KcapInfoBrush}" />
         </Style>
+        <Style Selector="TextBlock.simplifiedFlyoutSectionTitle">
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+            <Setter Property="LetterSpacing" Value="0.2" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button#SimplifiedResetFiltersButton,
+                         Button#SimplifiedSortDirectionButton">
+            <Setter Property="Padding" Value="8,3" />
+            <Setter Property="MinHeight" Value="24" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button#SimplifiedResetFiltersButton,
+                         :is(TopLevel).modern Button#SimplifiedSortDirectionButton">
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
         <Style Selector="Button.simplifiedMenuChoice">
             <Setter Property="Padding" Value="8,4" />
-            <Setter Property="MinHeight" Value="26" />
+            <Setter Property="MinHeight" Value="28" />
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
             <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.simplifiedMenuChoice /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector="Button.simplifiedMenuChoice:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.simplifiedMenuChoice:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector="Button.simplifiedMenuChoice.active">
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -312,10 +353,22 @@
         <Style Selector="Button.simplifiedMenuChoice.active /template/ ContentPresenter#PART_ContentPresenter,
                          Button.simplifiedMenuChoice.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.simplifiedMenuChoice">
-            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.simplifiedMenuChoice:not(.active) /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSegmentTrackBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass Button.simplifiedMenuChoice:not(.active):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modernGlass Button.simplifiedMenuChoice:not(.active):pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernChipBorderBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.simplifiedMenuChoice.active /template/ ContentPresenter#PART_ContentPresenter,
                          :is(TopLevel).modern Button.simplifiedMenuChoice.active:pointerover /template/ ContentPresenter#PART_ContentPresenter">
@@ -331,6 +384,8 @@
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="HorizontalContentAlignment" Value="Center" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style Selector="views|SessionRailView.simplified StackPanel.railGroupStack">
             <Setter Property="Margin" Value="2,8,2,0" />
@@ -666,108 +721,114 @@
                                 <views:AppIcon Kind="SlidersHorizontal" Size="14" />
                                 <Button.Flyout>
                                     <Flyout Placement="BottomEdgeAlignedLeft" VerticalOffset="6" FlyoutPresenterClasses="kcapPanel">
-                                        <StackPanel Spacing="10" Margin="10" Width="268">
-                                            <Grid ColumnDefinitions="*,Auto">
-                                                <TextBlock Text="View &amp; filters" FontSize="{StaticResource KcapFontSizeSmall}"
+                                        <StackPanel Spacing="10" Margin="12" Width="276">
+                                            <Grid ColumnDefinitions="*,Auto" MinHeight="24">
+                                                <TextBlock Text="View &amp; filters" FontSize="{StaticResource KcapFontSizeBody}"
                                                            FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
-                                                <Button x:Name="SimplifiedResetFiltersButton" Grid.Column="1" Classes="kcapGhost" Content="Reset"
+                                                <Button x:Name="SimplifiedResetFiltersButton" Grid.Column="1" Classes="kcapChip" Content="Reset"
                                                         Command="{Binding ResetFiltersCommand}" IsVisible="{Binding FiltersDiffer}"
-                                                        Padding="8,2" MinHeight="24" FontSize="{StaticResource KcapFontSizeCaption}"
                                                         AutomationProperties.Name="Reset view and filters" />
                                             </Grid>
 
-                                            <Grid ColumnDefinitions="54,*" IsEnabled="{Binding CanChangeScope}"
-                                                  ToolTip.Tip="{Binding ScopeTip}" ToolTip.ShowOnDisabled="True">
-                                                <TextBlock Text="Scope" FontSize="{StaticResource KcapFontSizeSmall}"
-                                                           Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
-                                                <Border Grid.Column="1" Classes="kcapSegment" HorizontalAlignment="Right">
-                                                    <StackPanel Orientation="Horizontal" Spacing="2">
-                                                        <Button Content="Mine" Classes="kcapSegmentItem railSegmentItem"
-                                                                Classes.active="{Binding IsMine}" Command="{Binding SetScopeCommand}"
-                                                                CommandParameter="{x:Static client:RailScope.Mine}" AutomationProperties.Name="Mine" />
-                                                        <Button Content="Team" Classes="kcapSegmentItem railSegmentItem"
-                                                                Classes.active="{Binding IsTeam}" Command="{Binding SetScopeCommand}"
-                                                                CommandParameter="{x:Static client:RailScope.Team}" AutomationProperties.Name="Team" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </Grid>
+                                            <StackPanel Spacing="8">
+                                                <Grid ColumnDefinitions="*,Auto" IsEnabled="{Binding CanChangeScope}"
+                                                      ToolTip.Tip="{Binding ScopeTip}" ToolTip.ShowOnDisabled="True">
+                                                    <TextBlock Text="Scope" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                               Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                                    <Border Grid.Column="1" Classes="kcapSegment" HorizontalAlignment="Right">
+                                                        <StackPanel Orientation="Horizontal" Spacing="2">
+                                                            <Button Content="Mine" Classes="kcapSegmentItem railSegmentItem"
+                                                                    Classes.active="{Binding IsMine}" Command="{Binding SetScopeCommand}"
+                                                                    CommandParameter="{x:Static client:RailScope.Mine}" AutomationProperties.Name="Mine" />
+                                                            <Button Content="Team" Classes="kcapSegmentItem railSegmentItem"
+                                                                    Classes.active="{Binding IsTeam}" Command="{Binding SetScopeCommand}"
+                                                                    CommandParameter="{x:Static client:RailScope.Team}" AutomationProperties.Name="Team" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
 
-                                            <Grid ColumnDefinitions="54,*">
-                                                <TextBlock Text="Status" FontSize="{StaticResource KcapFontSizeSmall}"
-                                                           Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
-                                                <Border Grid.Column="1" Classes="kcapSegment" HorizontalAlignment="Right">
-                                                    <StackPanel Orientation="Horizontal" Spacing="2">
-                                                        <Button Content="All" Classes="kcapSegmentItem railSegmentItem"
-                                                                Classes.active="{Binding IsAll}" Command="{Binding SetStateCommand}"
-                                                                CommandParameter="{x:Static vm:RailState.All}" AutomationProperties.Name="All sessions" />
-                                                        <Button Content="Live" Classes="kcapSegmentItem railSegmentItem"
-                                                                Classes.active="{Binding IsLive}" Command="{Binding SetStateCommand}"
-                                                                CommandParameter="{x:Static vm:RailState.Live}" AutomationProperties.Name="Live sessions" />
-                                                        <Button Content="Ended" Classes="kcapSegmentItem railSegmentItem"
-                                                                Classes.active="{Binding IsEnded}" Command="{Binding SetStateCommand}"
-                                                                CommandParameter="{x:Static vm:RailState.Ended}" AutomationProperties.Name="Ended sessions" />
-                                                    </StackPanel>
-                                                </Border>
-                                            </Grid>
+                                                <Grid ColumnDefinitions="*,Auto">
+                                                    <TextBlock Text="Status" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                               Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                                    <Border Grid.Column="1" Classes="kcapSegment" HorizontalAlignment="Right">
+                                                        <StackPanel Orientation="Horizontal" Spacing="2">
+                                                            <Button Content="All" Classes="kcapSegmentItem railSegmentItem"
+                                                                    Classes.active="{Binding IsAll}" Command="{Binding SetStateCommand}"
+                                                                    CommandParameter="{x:Static vm:RailState.All}" AutomationProperties.Name="All sessions" />
+                                                            <Button Content="Live" Classes="kcapSegmentItem railSegmentItem"
+                                                                    Classes.active="{Binding IsLive}" Command="{Binding SetStateCommand}"
+                                                                    CommandParameter="{x:Static vm:RailState.Live}" AutomationProperties.Name="Live sessions" />
+                                                            <Button Content="Ended" Classes="kcapSegmentItem railSegmentItem"
+                                                                    Classes.active="{Binding IsEnded}" Command="{Binding SetStateCommand}"
+                                                                    CommandParameter="{x:Static vm:RailState.Ended}" AutomationProperties.Name="Ended sessions" />
+                                                        </StackPanel>
+                                                    </Border>
+                                                </Grid>
+                                            </StackPanel>
 
                                             <Border Height="1" Background="{StaticResource KcapBorderBrush}" />
 
-                                            <Grid ColumnDefinitions="54,*">
-                                                <TextBlock Text="Group" FontSize="{StaticResource KcapFontSizeSmall}"
-                                                           Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Top" Margin="0,5,0,0" />
-                                                <WrapPanel Grid.Column="1" Orientation="Horizontal">
-                                                    <Button Content="Repo" Classes="kcapGhost simplifiedMenuChoice" Margin="0,0,4,4"
+                                            <StackPanel Spacing="6">
+                                                <TextBlock Classes="simplifiedFlyoutSectionTitle" Text="Group by" />
+                                                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+                                                    <Button Grid.Row="0" Grid.Column="0" Content="Repository" Classes="kcapGhost simplifiedMenuChoice"
                                                             Classes.active="{Binding IsGroupedByRepository}" Command="{Binding SetGroupingCommand}"
                                                             CommandParameter="{x:Static vm:RailGrouping.Repository}" AutomationProperties.Name="Group by repository" />
-                                                    <Button Content="Date" Classes="kcapGhost simplifiedMenuChoice" Margin="0,0,4,4"
+                                                    <Button Grid.Row="0" Grid.Column="1" Content="Date" Classes="kcapGhost simplifiedMenuChoice"
                                                             Classes.active="{Binding IsGroupedByDate}" Command="{Binding SetGroupingCommand}"
                                                             CommandParameter="{x:Static vm:RailGrouping.Date}" AutomationProperties.Name="Group by date" />
-                                                    <Button Content="Status" Classes="kcapGhost simplifiedMenuChoice" Margin="0,0,4,4"
+                                                    <Button Grid.Row="1" Grid.Column="0" Content="Status" Classes="kcapGhost simplifiedMenuChoice"
                                                             Classes.active="{Binding IsGroupedByStatus}" Command="{Binding SetGroupingCommand}"
                                                             CommandParameter="{x:Static vm:RailGrouping.Status}" AutomationProperties.Name="Group by status" />
-                                                    <Button Content="None" Classes="kcapGhost simplifiedMenuChoice" Margin="0,0,0,4"
+                                                    <Button Grid.Row="1" Grid.Column="1" Content="No grouping" Classes="kcapGhost simplifiedMenuChoice"
                                                             Classes.active="{Binding IsGroupedByNone}" Command="{Binding SetGroupingCommand}"
                                                             CommandParameter="{x:Static vm:RailGrouping.None}" AutomationProperties.Name="No grouping" />
-                                                </WrapPanel>
-                                            </Grid>
-
-                                            <Grid ColumnDefinitions="54,*,Auto" ColumnSpacing="4">
-                                                <TextBlock Text="Sort" FontSize="{StaticResource KcapFontSizeSmall}"
-                                                           Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Top" Margin="0,5,0,0" />
-                                                <WrapPanel Grid.Column="1" Orientation="Horizontal">
-                                                    <Button Content="Updated" Classes="kcapGhost simplifiedMenuChoice" Margin="0,0,4,4"
-                                                            Classes.active="{Binding IsSortedByLastUpdated}" Command="{Binding SetSortCommand}"
-                                                            CommandParameter="{x:Static vm:RailSort.LastUpdated}" AutomationProperties.Name="Sort by last updated" />
-                                                    <Button Content="Created" Classes="kcapGhost simplifiedMenuChoice" Margin="0,0,4,4"
-                                                            Classes.active="{Binding IsSortedByCreated}" Command="{Binding SetSortCommand}"
-                                                            CommandParameter="{x:Static vm:RailSort.Created}" AutomationProperties.Name="Sort by created" />
-                                                    <Button Content="Needs you" Classes="kcapGhost simplifiedMenuChoice" Margin="0,0,4,4"
-                                                            Classes.active="{Binding IsSortedByNeedsYou}" Command="{Binding SetSortCommand}"
-                                                            CommandParameter="{x:Static vm:RailSort.NeedsYou}" AutomationProperties.Name="Sort by needs you" />
-                                                    <Button Content="Title" Classes="kcapGhost simplifiedMenuChoice" Margin="0,0,0,4"
-                                                            Classes.active="{Binding IsSortedByTitle}" Command="{Binding SetSortCommand}"
-                                                            CommandParameter="{x:Static vm:RailSort.Title}" AutomationProperties.Name="Sort by title" />
-                                                </WrapPanel>
-                                                <Button x:Name="SimplifiedSortDirectionButton" Grid.Column="2" Classes="kcapGhost kcapIcon"
-                                                        Width="28" Height="28" MinHeight="28" Padding="0" VerticalAlignment="Top"
-                                                        Command="{Binding ToggleDirectionCommand}"
-                                                        ToolTip.Tip="{Binding DirectionLabel}" AutomationProperties.Name="{Binding DirectionLabel}">
-                                                    <Panel>
-                                                        <views:AppIcon Kind="ArrowDown" Size="13" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding Descending}" />
-                                                        <views:AppIcon Kind="ArrowUp" Size="13" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding !Descending}" />
-                                                    </Panel>
-                                                </Button>
-                                            </Grid>
+                                                </Grid>
+                                            </StackPanel>
 
                                             <Border Height="1" Background="{StaticResource KcapBorderBrush}" />
 
-                                            <StackPanel Spacing="4">
-                                                <Grid ColumnDefinitions="*,Auto">
-                                                    <TextBlock Text="Harnesses" FontSize="{StaticResource KcapFontSizeSmall}"
-                                                               Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                            <StackPanel Spacing="6">
+                                                <Grid ColumnDefinitions="*,Auto" MinHeight="24">
+                                                    <TextBlock Classes="simplifiedFlyoutSectionTitle" Text="Sort by" />
+                                                    <Button x:Name="SimplifiedSortDirectionButton" Grid.Column="1" Classes="kcapGhost"
+                                                            Command="{Binding ToggleDirectionCommand}"
+                                                            ToolTip.Tip="Toggle sort direction"
+                                                            AutomationProperties.Name="{Binding DirectionLabel}">
+                                                        <StackPanel Orientation="Horizontal" Spacing="4" VerticalAlignment="Center">
+                                                            <Panel VerticalAlignment="Center">
+                                                                <views:AppIcon Kind="ArrowDown" Size="12" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding Descending}" />
+                                                                <views:AppIcon Kind="ArrowUp" Size="12" Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding !Descending}" />
+                                                            </Panel>
+                                                            <TextBlock Text="{Binding DirectionLabel}" FontSize="{StaticResource KcapFontSizeCaption}"
+                                                                       Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                                        </StackPanel>
+                                                    </Button>
+                                                </Grid>
+                                                <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
+                                                    <Button Grid.Row="0" Grid.Column="0" Content="Last updated" Classes="kcapGhost simplifiedMenuChoice"
+                                                            Classes.active="{Binding IsSortedByLastUpdated}" Command="{Binding SetSortCommand}"
+                                                            CommandParameter="{x:Static vm:RailSort.LastUpdated}" AutomationProperties.Name="Sort by last updated" />
+                                                    <Button Grid.Row="0" Grid.Column="1" Content="Created" Classes="kcapGhost simplifiedMenuChoice"
+                                                            Classes.active="{Binding IsSortedByCreated}" Command="{Binding SetSortCommand}"
+                                                            CommandParameter="{x:Static vm:RailSort.Created}" AutomationProperties.Name="Sort by created" />
+                                                    <Button Grid.Row="1" Grid.Column="0" Content="Needs you" Classes="kcapGhost simplifiedMenuChoice"
+                                                            Classes.active="{Binding IsSortedByNeedsYou}" Command="{Binding SetSortCommand}"
+                                                            CommandParameter="{x:Static vm:RailSort.NeedsYou}" AutomationProperties.Name="Sort by needs you" />
+                                                    <Button Grid.Row="1" Grid.Column="1" Content="Title" Classes="kcapGhost simplifiedMenuChoice"
+                                                            Classes.active="{Binding IsSortedByTitle}" Command="{Binding SetSortCommand}"
+                                                            CommandParameter="{x:Static vm:RailSort.Title}" AutomationProperties.Name="Sort by title" />
+                                                </Grid>
+                                            </StackPanel>
+
+                                            <Border Height="1" Background="{StaticResource KcapBorderBrush}" />
+
+                                            <StackPanel Spacing="6">
+                                                <Grid ColumnDefinitions="*,Auto" MinHeight="24">
+                                                    <TextBlock Classes="simplifiedFlyoutSectionTitle" Text="Harnesses" />
                                                     <CheckBox Grid.Column="1" IsChecked="{Binding AllHarnessesChecked, Mode=OneWay}"
                                                               Command="{Binding ToggleAllHarnessesCommand}"
-                                                              Content="All" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                              Content="All" MinHeight="24" Padding="6,0,0,0" FontSize="{StaticResource KcapFontSizeSmall}"
                                                               AutomationProperties.Name="All harnesses" />
                                                 </Grid>
                                                 <ScrollViewer MaxHeight="164" HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
