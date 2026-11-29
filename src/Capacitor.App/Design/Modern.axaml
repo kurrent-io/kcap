@@ -147,6 +147,12 @@
     <Style Selector=":is(TopLevel).modern Grid#SessionsSurface">
         <Setter Property="Margin" Value="5,0,5,0" />
     </Style>
+    <Style Selector="Border.switchCover">
+        <Setter Property="Background" Value="{StaticResource KcapCanvasBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.switchCover">
+        <Setter Property="Background" Value="Transparent" />
+    </Style>
     <Style Selector="Border.modernDragStrip">
         <Setter Property="Height" Value="34" />
         <Setter Property="IsHitTestVisible" Value="False" />
