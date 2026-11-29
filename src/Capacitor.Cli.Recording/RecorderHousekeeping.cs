@@ -380,13 +380,13 @@ public sealed class RecorderHousekeeping(
     /// because the caller's heartbeat is otherwise untouched for the whole pass.
     /// </summary>
     internal static async Task LinkSecondaryPullRequestsAsync(
-            WatchState                                          state,
-            Func<string, TimeSpan, Task<RepositoryPayload?>>    detect,
-            Func<RepositoryPayload, CancellationToken, Task<bool>> post,
-            TimeSpan                                            budget,
-            TimeProvider                                        time,
-            CancellationToken                                   ct,
-            Action                                              beat
+            WatchState                                                   state,
+            Func<string, TimeSpan, Task<RepositoryPayload?>>             detect,
+            Func<RepositoryPayload, bool, CancellationToken, Task<bool>> post,
+            TimeSpan                                                     budget,
+            TimeProvider                                                 time,
+            CancellationToken                                            ct,
+            Action                                                       beat
         ) {
         if (state.SecondaryRoots is null || budget <= TimeSpan.Zero) return;
 
@@ -422,8 +422,9 @@ public sealed class RecorderHousekeeping(
             var key = (owner, name, number);
             if (state.LinkedPullRequests.Contains(key)) continue;
 
+            // A checkout says nothing about who opened its PR.
             bool accepted;
-            try { accepted = await post(repo with { Owner = owner, RepoName = name }, linked.Token); } catch (OperationCanceledException) { return; }
+            try { accepted = await post(repo with { Owner = owner, RepoName = name }, false, linked.Token); } catch (OperationCanceledException) { return; }
             if (accepted) state.LinkedPullRequests.Add(key);
         }
     }
@@ -431,7 +432,7 @@ public sealed class RecorderHousekeeping(
     Task LinkSecondaryPullRequestsAsync(WatchState state, string sessionId, TimeSpan budget, CancellationToken ct, Action beat) =>
         LinkSecondaryPullRequestsAsync(state,
             (root, remaining) => RepositoryDetection.DetectRepositoryAsync(router, config, root, time, remaining),
-            (pr, token) => PostLinkedPullRequestAsync(sessionId, pr, "from a secondary checkout", token),
+            (pr, createdInSession, token) => PostLinkedPullRequestAsync(sessionId, pr, createdInSession, token),
             budget, time, ct, beat);
 
     static readonly TimeSpan MaxCreatedPullRequestLookup = TimeSpan.FromSeconds(5);
@@ -453,14 +454,14 @@ public sealed class RecorderHousekeeping(
     /// behind the rest.
     /// </summary>
     internal static async Task LinkCreatedPullRequestsAsync(
-            WatchState                                             state,
-            Func<CreatedPullRequest, TimeSpan, Task<PrInfo?>>      describe,
-            Func<RepositoryPayload, CancellationToken, Task<bool>> post,
-            TimeSpan                                               budget,
-            TimeProvider                                           time,
-            CancellationToken                                      ct,
-            bool                                                   lastChance,
-            Action                                                 beat
+            WatchState                                                   state,
+            Func<CreatedPullRequest, TimeSpan, Task<PrInfo?>>            describe,
+            Func<RepositoryPayload, bool, CancellationToken, Task<bool>> post,
+            TimeSpan                                                     budget,
+            TimeProvider                                                 time,
+            CancellationToken                                            ct,
+            bool                                                         lastChance,
+            Action                                                       beat
         ) {
         if (state.PendingCreatedPullRequests.Count == 0 || budget <= TimeSpan.Zero) return;
 
@@ -510,8 +511,9 @@ public sealed class RecorderHousekeeping(
                     PrHeadRef = info?.HeadRef,
                 };
 
+                // A create gets this far only once its output or gh's date confirmed it.
                 bool accepted;
-                try { accepted = await post(payload, linked.Token); } catch (OperationCanceledException) { MoveToBack(created); return; }
+                try { accepted = await post(payload, true, linked.Token); } catch (OperationCanceledException) { MoveToBack(created); return; }
 
                 if (!accepted) {
                     MoveToBack(created);
@@ -528,7 +530,7 @@ public sealed class RecorderHousekeeping(
     Task LinkCreatedPullRequestsAsync(WatchState state, string sessionId, TimeSpan budget, CancellationToken ct, bool lastChance, Action beat) =>
         LinkCreatedPullRequestsAsync(state,
             (pr, lookup) => GitHubPrDetector.DescribeAsync(pr.Url, pr.Number, home.Path, lookup, RepositoryDetection.DefaultRunner(time)),
-            (pr, token) => PostLinkedPullRequestAsync(sessionId, pr, "created in the session", token),
+            (pr, createdInSession, token) => PostLinkedPullRequestAsync(sessionId, pr, createdInSession, token),
             budget, time, ct, lastChance, beat);
 
     // Half of WatcherHeartbeat.Threshold: the heartbeat is touched before each probe, so one
@@ -706,7 +708,7 @@ public sealed class RecorderHousekeeping(
         }
     }
 
-    internal async Task<bool> PostLinkedPullRequestAsync(string sessionId, RepositoryPayload pr, string source, CancellationToken ct) {
+    internal async Task<bool> PostLinkedPullRequestAsync(string sessionId, RepositoryPayload pr, bool createdInSession, CancellationToken ct) {
         try {
             using var client  = await http.ForBackgroundAsync(ct);
             var       payload = new JsonObject {
@@ -718,12 +720,14 @@ public sealed class RecorderHousekeeping(
                 ["pr_head_ref"] = pr.PrHeadRef,
                 ["branch"]      = pr.Branch,
             };
+            if (createdInSession) payload["created_in_session"] = true;
+
             using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
             // The server dedupes by (owner, repo, number), so retrying a throttled or 5xx status is safe.
             using var resp    = await CarriedAsync(() => client.PostWithRetryAsync(
                 $"{Url}/api/sessions/{Uri.EscapeDataString(sessionId)}/pull-requests", content, time, ct: ct, retryStatuses: true));
 
-            if (resp.IsSuccessStatusCode) _log($"Linked {pr.Owner}/{pr.RepoName}#{pr.PrNumber} {source}");
+            if (resp.IsSuccessStatusCode) _log($"Linked {pr.Owner}/{pr.RepoName}#{pr.PrNumber} {(createdInSession ? "created in the session" : "from a secondary checkout")}");
             else _log($"Linking {pr.Owner}/{pr.RepoName}#{pr.PrNumber} failed: HTTP {(int)resp.StatusCode}");
 
             return resp.IsSuccessStatusCode;

@@ -1,3 +1,5 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
@@ -67,7 +69,7 @@ public class RecorderHousekeepingTests {
         using var server       = Answering($"/api/sessions/{Session}/pull-requests", 200);
         var       housekeeping = MuseHousekeeping(CreateParentLog(), server.Url!, vendor: "claude", carry: _ => throw new InvalidOperationException("silenced"));
 
-        await Assert.That(await housekeeping.PostLinkedPullRequestAsync(Session, Pr, "created in the session", CancellationToken.None)).IsFalse();
+        await Assert.That(await housekeeping.PostLinkedPullRequestAsync(Session, Pr, createdInSession: true, CancellationToken.None)).IsFalse();
         await Assert.That(server.LogEntries).IsEmpty();
     }
 
@@ -81,8 +83,34 @@ public class RecorderHousekeepingTests {
             sentInside = server.LogEntries.Count;
         });
 
-        await Assert.That(await housekeeping.PostLinkedPullRequestAsync(Session, Pr, "created in the session", CancellationToken.None)).IsTrue();
+        await Assert.That(await housekeeping.PostLinkedPullRequestAsync(Session, Pr, createdInSession: true, CancellationToken.None)).IsTrue();
         await Assert.That(sentInside).IsEqualTo(1);
+    }
+
+    static readonly string[] LinkFields = ["owner", "repo_name", "pr_number", "pr_title", "pr_url", "pr_head_ref", "branch"];
+
+    async Task<JsonObject> PostedLink(bool createdInSession) {
+        using var server       = Answering($"/api/sessions/{Session}/pull-requests", 200);
+        var       housekeeping = MuseHousekeeping(CreateParentLog(), server.Url!, vendor: "claude");
+
+        await housekeeping.PostLinkedPullRequestAsync(Session, Pr, createdInSession, CancellationToken.None);
+
+        return JsonNode.Parse(server.LogEntries.Single().RequestMessage.Body!)!.AsObject();
+    }
+
+    [Test]
+    public async Task A_pull_request_the_session_created_is_linked_as_created_in_the_session() {
+        var body = await PostedLink(createdInSession: true);
+
+        await Assert.That(body.Select(p => p.Key)).IsEquivalentTo([.. LinkFields, "created_in_session"]);
+        await Assert.That(body["created_in_session"]!.GetValueKind()).IsEqualTo(JsonValueKind.True);
+    }
+
+    [Test]
+    public async Task A_pull_request_the_session_did_not_create_is_linked_without_saying_so() {
+        var body = await PostedLink(createdInSession: false);
+
+        await Assert.That(body.Select(p => p.Key)).IsEquivalentTo(LinkFields);
     }
 
     /// <summary>A title post that failed may have reached the server first, so the count hears of it as one that threw.</summary>
