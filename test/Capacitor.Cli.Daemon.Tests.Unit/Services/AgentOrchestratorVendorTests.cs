@@ -631,7 +631,7 @@ public class AgentOrchestratorVendorTests {
             server, ptyFactory, new Dictionary<string, IHostedAgentLauncher>(),
             extraRuntimeFactories: [codexSpy, claudeSpy], logger: logger);
         var startsReviewerBridge = kind == LaunchKind.ReviewFlow && vendor == "codex";
-        string? approvalsReviewer = null;
+        string? approvalsReviewer;
         if (startsReviewerBridge)
             await orch.PermissionBridgeForTest.StartAsync(CancellationToken.None);
         try {
@@ -804,11 +804,14 @@ public class AgentOrchestratorVendorTests {
     public async Task Borrowed_codex_reviewer_and_claude_reviewer_record_no_codex_reviewer() {
         using var repoPath = GitRepo.CreateWithCommit();
 
-        var (_, _, borrowed) = await LaunchForEchoAsync(
+        var (borrowedServer, _, borrowed) = await LaunchForEchoAsync(
             repoPath, "agent-reviewer-borrowed", posture: null, kind: LaunchKind.ReviewFlow, borrowed: true);
-        var (_, _, claude) = await LaunchForEchoAsync(
+        var (claudeServer, _, claude) = await LaunchForEchoAsync(
             repoPath, "agent-reviewer-claude", posture: null, kind: LaunchKind.ReviewFlow, vendor: "claude");
 
+        // A rejected launch leaves no agent, which would read as no reviewer too.
+        await Assert.That(borrowedServer.AgentRegisteredPostures).Contains(("agent-reviewer-borrowed", null, null));
+        await Assert.That(claudeServer.AgentRegisteredPostures).Contains(("agent-reviewer-claude", null, null));
         await Assert.That(borrowed).IsNull();
         await Assert.That(claude).IsNull();
     }

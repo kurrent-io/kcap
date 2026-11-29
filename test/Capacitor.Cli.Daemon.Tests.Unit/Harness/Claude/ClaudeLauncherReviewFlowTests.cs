@@ -88,7 +88,7 @@ public class ClaudeLauncherReviewFlowTests {
 
         await Assert.That(allowed).Contains("mcp__kcap-flow-result__submit_review_result");
         await Assert.That(allowed).Contains("mcp__kcap-sessions__search_sessions");
-        await Assert.That(allowed.Where(t => t.StartsWith("mcp__kcap-sessions__", StringComparison.Ordinal)).Count())
+        await Assert.That(allowed.Count(t => t.StartsWith("mcp__kcap-sessions__", StringComparison.Ordinal)))
             .IsEqualTo(KcapMcpRegistry.ReviewFlowUnattendedSafeTools["kcap-sessions"].Count);
         await Assert.That(allowed.Any(t => t.Contains("kcap-flows", StringComparison.Ordinal))).IsFalse();
         await Assert.That(allowed.Any(t => t.Contains("not-a-server", StringComparison.Ordinal))).IsFalse();
