@@ -89,12 +89,26 @@ public static class HostedHarnessCatalog {
     public static IReadOnlyList<ModelChoice> ModelChoicesFor(string vendor) =>
         ModelChoices.TryGetValue(vendor, out var models) ? models : [];
 
-    /// Chip wording for a model selection: the curated label when known, the raw slug otherwise,
-    /// "Default" for the "" sentinel (same word the effort/agent pickers use for "harness chooses").
-    public static string ModelLabelFor(string vendor, string model) =>
-        string.IsNullOrWhiteSpace(model)
-            ? EffortDefaultLabel
-            : ModelChoicesFor(vendor).FirstOrDefault(m => string.Equals(m.Slug, model, StringComparison.OrdinalIgnoreCase))?.Label ?? model;
+    /// Chip wording for a model: its label in <paramref name="listed"/> (the vendor's list in the catalog
+    /// of the machine that runs it), else in the curated list, else the raw id; "Default" for the ""
+    /// sentinel (same word the effort/agent pickers use for "harness chooses"). A parameterized id such
+    /// as <c>composer-2.5[fast=true]</c> that no list names exactly takes its base entry's label with the
+    /// parameters after it, since Cursor lists base ids and reports the parameterized one it resolved.
+    public static string ModelLabelFor(string vendor, string model, IReadOnlyList<ModelChoice>? listed = null) {
+        if (string.IsNullOrWhiteSpace(model)) return EffortDefaultLabel;
+        if (Find(model) is { } label) return label;
+        var open = model.IndexOf('[');
+        if (open > 0 && model.EndsWith(']') && Find(model[..open]) is { } baseLabel) {
+            var parameters = model[(open + 1)..^1].Replace(",", ", ", StringComparison.Ordinal);
+            return parameters.Length == 0 ? baseLabel : $"{baseLabel} ({parameters})";
+        }
+        return model;
+
+        string? Find(string id) => Listed(listed, id) ?? Listed(ModelChoicesFor(vendor), id);
+
+        static string? Listed(IReadOnlyList<ModelChoice>? models, string id) =>
+            models?.FirstOrDefault(m => string.Equals(m.Slug, id, StringComparison.OrdinalIgnoreCase))?.Label;
+    }
 
     /// The effort ladder the daemon passes through verbatim (codex maps max→xhigh itself); the
     /// picker's Default entry (null on the wire) hands the choice back to the harness. Lives here
