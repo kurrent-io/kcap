@@ -644,6 +644,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     public string ModelLabel { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "default";
 
+    SessionModelCatalog _models = SessionModelCatalog.Empty;
+    ChatSessionInfo? _labelledSession;
+
+    void RefreshModelLabel() {
+        if (_labelledSession is { } info) ModelLabel = _models.LabelFor(info.Host, info.Vendor, info.Model, info.AccountId);
+    }
+
     /// The label and the bars come from one snapshot row, so they are swapped as one value.
     sealed record AccountStripState(string? Label, AccountUsageView? Usage);
 
@@ -912,13 +919,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<DateTimeOffset>? usageClock = null, IObservable<Unit>? signInCompleted = null,
             IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, Action<string>? openLink = null,
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
+            IObservable<SessionModelCatalog>? models = null,
             ChatMarks? chatMarks = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
-               findMemory: findMemory, chatMarks: chatMarks) { }
+               findMemory: findMemory, models: models, chatMarks: chatMarks) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -931,6 +939,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<Unit>? signInCompleted = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null,
             Action<string>? openLink = null, IObservable<AgentViewerAccess>? viewerAccess = null,
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
+            IObservable<SessionModelCatalog>? models = null,
             ChatMarks? chatMarks = null) {
         Topics = new(_items, chatMarks);
         Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
@@ -1032,6 +1041,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         session
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Subscribe(OnSession)
+            .DisposeWith(_disposables);
+        models?.ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(catalog => {
+                _models = catalog;
+                RefreshModelLabel();
+            })
             .DisposeWith(_disposables);
 
         if (accountReadings is not null)
@@ -1379,7 +1394,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _root = info.Root;
         _rootSubject.OnNext(info.Root);
         VendorLabel = HostedHarnessCatalog.LabelFor(_options, info.Vendor);
-        ModelLabel = HostedHarnessCatalog.ModelLabelFor(info.Vendor, info.Model ?? "");
+        _labelledSession = info;
+        RefreshModelLabel();
         ApplyAccount(info);
         _status = info.Status;
         _interruption = info.Interruption;

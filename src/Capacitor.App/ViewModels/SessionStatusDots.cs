@@ -41,14 +41,17 @@ public static class SessionStatusDots {
 
     public static string Label(AgentRow row) => ForRow(row, pending: false).Label;
 
-    public static AgentStatusPresentation ForRow(AgentRow row, bool pending, bool answerExpected = false, RunningWork work = default) =>
+    /// <paramref name="modelLabel"/> is the row's model as its machine's catalog labels it
+    /// (<see cref="SessionModelCatalog.LabelFor(AgentRow)"/>); without one the curated list labels it.
+    public static AgentStatusPresentation ForRow(
+            AgentRow row, bool pending, bool answerExpected = false, RunningWork work = default, string? modelLabel = null) =>
         Present(
             row.Status, row.AwaitingInput, WaitsOnUser(row), LiveSubagents(row.LiveSubagents, work), pending,
             UsageLimitSummary(row.UsageLimit),
             row.Origin == AgentOrigin.Pending ? LaunchStages.Label(row.LaunchStage) : null,
             elapsed: null,
             requester: row.RequesterDisplay, borrowedFrom: row.BorrowedFrom, answerExpected: answerExpected,
-            model: row.Model is { Length: > 0 } known ? HostedHarnessCatalog.ModelLabelFor(row.Vendor, known) : null,
+            model: modelLabel ?? SessionModelCatalog.Empty.LabelFor(row),
             harness: string.IsNullOrEmpty(row.Vendor) ? null : HostedHarnessCatalog.LabelFor(row.Vendor),
             ended: row.IsEndedSession,
             liveCommands: work.Commands,

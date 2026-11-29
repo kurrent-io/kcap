@@ -43,6 +43,9 @@ public sealed record ChatSessionInfo(
     /// after completing its journal, while its status reads ended before the agent has exited.
     public bool WriterDone { get; init; }
 
+    /// The machine whose model catalog labels <see cref="Model"/>.
+    public ModelHost Host { get; init; } = ModelHost.Unknown;
+
     /// The daemon dropped the agent before this pane ever saw it.
     public static readonly ChatSessionInfo Gone = new("Completed", "Completed", "", null, null, null, true, "", null);
 
@@ -56,7 +59,7 @@ public sealed record ChatSessionInfo(
         dto.LiveSubagents, dto.UsageLimit, dto.TerminalDialog, dto.Interruption, dto.WorkingSince,
         dto.AccountDirectory, dto.AccountId, dto.AccountLabel, dto.TurnAttested, dto.LaunchPromptUnconfirmed) {
         WaitsOnUser = SessionStatusDots.WaitsOnUser(dto), TakesAttachments = dto.Kind == "agent",
-        IsAttached = dto.Kind == AgentActionService.AttachedKind,
+        IsAttached = dto.Kind == AgentActionService.AttachedKind, Host = ModelHost.Local,
     };
 
     /// `readOnlyNotice` names why the chat cannot be messaged; "" when it can.
@@ -66,6 +69,6 @@ public sealed record ChatSessionInfo(
         TerminalDialog: row.TerminalDialog,
         AccountDirectory: row.AccountDirectory, AccountId: row.AccountId, AccountLabel: row.AccountLabel) {
         WaitsOnUser = SessionStatusDots.WaitsOnUser(row), TakesAttachments = row.Kind == "agent",
-        IsAttached = row.IsAttached,
+        IsAttached = row.IsAttached, Host = ModelHost.Of(row),
     };
 }
