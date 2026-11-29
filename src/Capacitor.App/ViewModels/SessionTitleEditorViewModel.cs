@@ -49,7 +49,7 @@ public sealed class SessionTitleEditorViewModel : ReactiveObject, IDisposable {
         }
     }
 
-    public bool ShowsPencil => CanRename && !IsEditing;
+    public bool CanBeginRename => CanRename && !IsEditing;
     public bool IsInputEnabled => IsEditing && !IsSaving;
 
     public ReactiveCommand<Unit, Unit> BeginEditCommand { get; }
@@ -76,7 +76,7 @@ public sealed class SessionTitleEditorViewModel : ReactiveObject, IDisposable {
     }
 
     void Refresh() {
-        this.RaisePropertyChanged(nameof(ShowsPencil));
+        this.RaisePropertyChanged(nameof(CanBeginRename));
         this.RaisePropertyChanged(nameof(IsInputEnabled));
         _canBegin.OnNext(CanRename && !IsEditing);
         _canFinish.OnNext(IsEditing && !IsSaving);
