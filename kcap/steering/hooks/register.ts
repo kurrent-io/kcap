@@ -83,6 +83,9 @@ export const register: Register = on => {
     live?.retire()
     live = undefined
 
+    // A headless run (`claude -p`) takes no message after its first, so it has nothing to steer.
+    if (!e.isInteractive) return started
+
     const pid = (await $.process.run(['sh', '-c', 'echo $PPID'], { timeoutMs: 2000 })).stdout.trim()
     if (!/^\d+$/.test(pid)) return started
 
