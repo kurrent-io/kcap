@@ -1256,7 +1256,7 @@ public class SessionRailViewModelTests {
                 await Assert.That(qualified.PrimaryLabel).IsEqualTo("kcap-cli");
 
                 rail.Grouping = RailGrouping.Date;
-                await Assert.That(rail.Groups.All(g => g.IsDateGroup && !g.HasOwnerPrefix)).IsTrue();
+                await Assert.That(rail.Groups.All(g => g is { IsDateGroup: true, HasOwnerPrefix: false })).IsTrue();
             }
 
             using var lockedDir = new FakeAgentDirectory();

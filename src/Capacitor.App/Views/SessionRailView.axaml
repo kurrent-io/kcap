@@ -848,7 +848,7 @@
                 <!-- Simplified top bar + consolidated view/filter popover (when simplified-sidebar is on). -->
                 <StackPanel x:Name="SimplifiedRailHeader" Margin="10,0,10,6" Spacing="6" IsVisible="{Binding SimplifiedRail}">
                     <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
-                        <Button x:Name="SimplifiedNewSessionButton" Grid.Column="0" Classes="kcapChip simplifiedNewSession"
+                        <Button x:Name="SimplifiedNewSessionButton" Grid.Column="0" Classes="kcapChip"
                                 Command="{Binding NewSessionCommand}"
                                 ToolTip.Tip="{x:Static views:ShortcutLabels.NewSessionTip}"
                                 AutomationProperties.Name="New session">
@@ -860,7 +860,7 @@
                             </StackPanel>
                         </Button>
 
-                        <Button x:Name="SimplifiedSearchButton" Grid.Column="1" Classes="kcapField kcapLauncher simplifiedSearch"
+                        <Button x:Name="SimplifiedSearchButton" Grid.Column="1" Classes="kcapField kcapLauncher"
                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
                                 Command="{Binding OpenSearchCommand}" AutomationProperties.Name="Search sessions">
                             <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="7">
@@ -934,16 +934,16 @@
                                                 <StackPanel Spacing="6">
                                                     <TextBlock Classes="simplifiedFlyoutSectionTitle" Text="Group by" />
                                                     <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
-                                                        <RadioButton Grid.Row="0" Grid.Column="0" GroupName="SimplifiedGrouping" Content="Repository" Classes="simplifiedMenuChoice"
+                                                        <RadioButton Grid.Row="0" Grid.Column="0" GroupName="SimplifiedGrouping" Content="Repository" Classes="simplifiedMenuChoice" IsCheckedChanged="OnSimplifiedChoiceChecked"
                                                                      IsChecked="{Binding IsGroupedByRepository, Mode=OneWay}" Command="{Binding SetGroupingCommand}"
                                                                      CommandParameter="{x:Static vm:RailGrouping.Repository}" AutomationProperties.Name="Group by repository" />
-                                                        <RadioButton Grid.Row="0" Grid.Column="1" GroupName="SimplifiedGrouping" Content="Date" Classes="simplifiedMenuChoice"
+                                                        <RadioButton Grid.Row="0" Grid.Column="1" GroupName="SimplifiedGrouping" Content="Date" Classes="simplifiedMenuChoice" IsCheckedChanged="OnSimplifiedChoiceChecked"
                                                                      IsChecked="{Binding IsGroupedByDate, Mode=OneWay}" Command="{Binding SetGroupingCommand}"
                                                                      CommandParameter="{x:Static vm:RailGrouping.Date}" AutomationProperties.Name="Group by date" />
-                                                        <RadioButton Grid.Row="1" Grid.Column="0" GroupName="SimplifiedGrouping" Content="Status" Classes="simplifiedMenuChoice"
+                                                        <RadioButton Grid.Row="1" Grid.Column="0" GroupName="SimplifiedGrouping" Content="Status" Classes="simplifiedMenuChoice" IsCheckedChanged="OnSimplifiedChoiceChecked"
                                                                      IsChecked="{Binding IsGroupedByStatus, Mode=OneWay}" Command="{Binding SetGroupingCommand}"
                                                                      CommandParameter="{x:Static vm:RailGrouping.Status}" AutomationProperties.Name="Group by status" />
-                                                        <RadioButton Grid.Row="1" Grid.Column="1" GroupName="SimplifiedGrouping" Content="No grouping" Classes="simplifiedMenuChoice"
+                                                        <RadioButton Grid.Row="1" Grid.Column="1" GroupName="SimplifiedGrouping" Content="No grouping" Classes="simplifiedMenuChoice" IsCheckedChanged="OnSimplifiedChoiceChecked"
                                                                      IsChecked="{Binding IsGroupedByNone, Mode=OneWay}" Command="{Binding SetGroupingCommand}"
                                                                      CommandParameter="{x:Static vm:RailGrouping.None}" AutomationProperties.Name="No grouping" />
                                                     </Grid>
@@ -969,16 +969,16 @@
                                                         </Button>
                                                     </Grid>
                                                     <Grid ColumnDefinitions="*,*" RowDefinitions="Auto,Auto" ColumnSpacing="6" RowSpacing="6">
-                                                        <RadioButton Grid.Row="0" Grid.Column="0" GroupName="SimplifiedSort" Content="Last updated" Classes="simplifiedMenuChoice"
+                                                        <RadioButton Grid.Row="0" Grid.Column="0" GroupName="SimplifiedSort" Content="Last updated" Classes="simplifiedMenuChoice" IsCheckedChanged="OnSimplifiedChoiceChecked"
                                                                      IsChecked="{Binding IsSortedByLastUpdated, Mode=OneWay}" Command="{Binding SetSortCommand}"
                                                                      CommandParameter="{x:Static vm:RailSort.LastUpdated}" AutomationProperties.Name="Sort by last updated" />
-                                                        <RadioButton Grid.Row="0" Grid.Column="1" GroupName="SimplifiedSort" Content="Created" Classes="simplifiedMenuChoice"
+                                                        <RadioButton Grid.Row="0" Grid.Column="1" GroupName="SimplifiedSort" Content="Created" Classes="simplifiedMenuChoice" IsCheckedChanged="OnSimplifiedChoiceChecked"
                                                                      IsChecked="{Binding IsSortedByCreated, Mode=OneWay}" Command="{Binding SetSortCommand}"
                                                                      CommandParameter="{x:Static vm:RailSort.Created}" AutomationProperties.Name="Sort by created" />
-                                                        <RadioButton Grid.Row="1" Grid.Column="0" GroupName="SimplifiedSort" Content="Needs you" Classes="simplifiedMenuChoice"
+                                                        <RadioButton Grid.Row="1" Grid.Column="0" GroupName="SimplifiedSort" Content="Needs you" Classes="simplifiedMenuChoice" IsCheckedChanged="OnSimplifiedChoiceChecked"
                                                                      IsChecked="{Binding IsSortedByNeedsYou, Mode=OneWay}" Command="{Binding SetSortCommand}"
                                                                      CommandParameter="{x:Static vm:RailSort.NeedsYou}" AutomationProperties.Name="Sort by needs you" />
-                                                        <RadioButton Grid.Row="1" Grid.Column="1" GroupName="SimplifiedSort" Content="Title" Classes="simplifiedMenuChoice"
+                                                        <RadioButton Grid.Row="1" Grid.Column="1" GroupName="SimplifiedSort" Content="Title" Classes="simplifiedMenuChoice" IsCheckedChanged="OnSimplifiedChoiceChecked"
                                                                      IsChecked="{Binding IsSortedByTitle, Mode=OneWay}" Command="{Binding SetSortCommand}"
                                                                      CommandParameter="{x:Static vm:RailSort.Title}" AutomationProperties.Name="Sort by title" />
                                                     </Grid>
@@ -1336,7 +1336,7 @@
                                                 <Grid Grid.Column="1" Classes="simplifiedGroupLabel" ColumnDefinitions="Auto,Auto,*" VerticalAlignment="Center">
                                                     <views:AppIcon Kind="Calendar" Size="12" Margin="0,0,6,0" VerticalAlignment="Center"
                                                                    Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding IsDateGroup}" />
-                                                    <views:AppIcon Kind="Activity" Size="12" Margin="0,0,6,0" VerticalAlignment="Center"
+                                                    <views:AppIcon Grid.Column="0" Kind="Activity" Size="12" Margin="0,0,6,0" VerticalAlignment="Center"
                                                                    Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding IsStatusGroup}" />
                                                     <TextBlock Grid.Column="1" Text="{Binding OwnerPrefix}" FontSize="{StaticResource KcapFontSizeSmall}"
                                                                MaxWidth="96" MaxLines="1" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
@@ -1357,7 +1357,7 @@
                                                         <TextBlock Text="{Binding CountText}" Classes="sectionMeta" />
                                                     </Border>
                                                 </StackPanel>
-                                                <Panel Width="12" Height="12" Classes="railHeaderChevron">
+                                                <Panel Width="12" Height="12">
                                                     <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron"
                                                                    IsVisible="{Binding IsExpanded}" />
                                                     <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron"

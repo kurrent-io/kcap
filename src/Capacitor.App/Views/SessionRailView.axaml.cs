@@ -33,7 +33,7 @@ public partial class SessionRailView : UserControl {
         if (simplified == _wasSimplified) return;
         _wasSimplified = simplified;
 
-        var focused = TopLevel.GetTopLevel(this)?.FocusManager?.GetFocusedElement() as Visual;
+        var focused = TopLevel.GetTopLevel(this)?.FocusManager.GetFocusedElement() as Visual;
         if (simplified) {
             var hadHeaderFocus = focused is not null && focused.GetSelfAndVisualAncestors().Contains(LegacyRailHeader);
             foreach (var btn in new[] { RailGroupButton, RailSortButton, RailHarnessButton })
@@ -148,6 +148,12 @@ public partial class SessionRailView : UserControl {
             if (sender is InputElement { IsEffectivelyVisible: false })
                 SimplifiedFilterButton.Focus(NavigationMethod.Tab);
         });
+
+    // An automation Select() checks a radio without running its Command; a pointer click runs both, and the setting is idempotent.
+    void OnSimplifiedChoiceChecked(object? sender, RoutedEventArgs e) {
+        if (sender is RadioButton { IsChecked: true, Command: { } command } choice && command.CanExecute(choice.CommandParameter))
+            command.Execute(choice.CommandParameter);
+    }
 
     // Under Classic the rail's chrome row is the title bar on this side.
     void OnChromePointerPressed(object? sender, PointerPressedEventArgs e) => WindowChrome.BeginHeaderDrag(this, e);

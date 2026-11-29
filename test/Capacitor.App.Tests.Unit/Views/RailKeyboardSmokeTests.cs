@@ -53,7 +53,7 @@ public class RailKeyboardSmokeTests {
             },
             new RepoIdentity("repo:acme/alpha", "alpha"));
         directory.Rows.AddOrUpdate([Row("a", "First", "alpha", 1), Row("b", "Second", "alpha", 2), doneWithPr, Row("c", "Third", "beta", 30)]);
-        using var inboxStatus = new BehaviorSubject<Capacitor.Client.ServerLaneStatus>(new(Capacitor.Client.ServerLaneState.Connected));
+        using var inboxStatus = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
         using var inboxRefresh = new Subject<System.Reactive.Unit>();
         using var bell = includeInbox
             ? new Capacitor.App.ViewModels.Inbox.InboxBellViewModel(
@@ -222,4 +222,28 @@ public class RailKeyboardSmokeTests {
             await Assert.That(composeIcon.IsEffectivelyVisible).IsTrue();
             await Assert.That(newBtn.Bounds.Right).IsLessThanOrEqualTo(searchBtn.Bounds.Left);
         }, includeInbox: true));
+
+    /// A screen reader selects a choice through its automation peer, which checks the radio without clicking it.
+    [Test]
+    public Task Selecting_a_view_choice_through_automation_applies_it() =>
+        AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, _) => {
+            var vm = (MainWindowViewModel)window.DataContext!;
+            vm.SimplifiedRail = true;
+            Pump(window);
+            var filterBtn = window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SimplifiedFilterButton");
+            var flyout = (Flyout)filterBtn.Flyout!;
+            flyout.ShowAt(filterBtn);
+            Pump(window);
+            var choices = ((Control)flyout.Content!).GetVisualDescendants().OfType<RadioButton>().ToList();
+
+            Select(choices.Single(r => r.Content as string == "Date"));
+            Select(choices.Single(r => r.Content as string == "Title"));
+            Pump(window);
+
+            await Assert.That(vm.Rail!.Grouping).IsEqualTo(RailGrouping.Date);
+            await Assert.That(vm.Rail.Sort).IsEqualTo(RailSort.Title);
+
+            static void Select(RadioButton choice) =>
+                ((Avalonia.Automation.Provider.ISelectionItemProvider)Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(choice)).Select();
+        }));
 }
