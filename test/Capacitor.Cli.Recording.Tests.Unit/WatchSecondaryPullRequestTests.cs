@@ -47,7 +47,25 @@ public class WatchSecondaryPullRequestTests {
 
     static Task Link(WatchState state, Func<string, TimeSpan, Task<RepositoryPayload?>> detect, Func<RepositoryPayload, CancellationToken, Task<bool>> post,
         TimeSpan? budget = null, TimeProvider? time = null, Action? beat = null, CancellationToken ct = default) =>
+        Link(state, detect, (pr, _, token) => post(pr, token), budget, time, beat, ct);
+
+    static Task Link(WatchState state, Func<string, TimeSpan, Task<RepositoryPayload?>> detect, Func<RepositoryPayload, bool, CancellationToken, Task<bool>> post,
+        TimeSpan? budget = null, TimeProvider? time = null, Action? beat = null, CancellationToken ct = default) =>
         RecorderHousekeeping.LinkSecondaryPullRequestsAsync(state, detect, post, budget ?? Budget, time ?? TimeProvider.System, ct, beat ?? (() => { }));
+
+    // A PR checked out somewhere the agent edited may be anyone's.
+    [Test]
+    public async Task A_pr_from_a_secondary_checkout_is_not_posted_as_created_in_the_session() {
+        var state = StateWithSecondaryRoot();
+        bool? createdInSession = null;
+
+        await Link(state, Detects(CliPr()), (_, created, _) => {
+            createdInSession = created;
+            return Task.FromResult(true);
+        });
+
+        await Assert.That(createdInSession).IsFalse();
+    }
 
     // The passes run on a clock only the probe advances: on the real one a loaded host can spend a
     // short budget before the first probe starts, and the pass then ends having probed nothing.

@@ -19,6 +19,10 @@ public class WatchCreatedPullRequestTests {
 
     static Task Link(WatchState state, Func<CreatedPullRequest, TimeSpan, Task<PrInfo?>> describe, Func<RepositoryPayload, CancellationToken, Task<bool>> post,
         bool lastChance = false, TimeSpan? budget = null) =>
+        Link(state, describe, (pr, _, token) => post(pr, token), lastChance, budget);
+
+    static Task Link(WatchState state, Func<CreatedPullRequest, TimeSpan, Task<PrInfo?>> describe, Func<RepositoryPayload, bool, CancellationToken, Task<bool>> post,
+        bool lastChance = false, TimeSpan? budget = null) =>
         RecorderHousekeeping.LinkCreatedPullRequestsAsync(state, describe, post, budget ?? Budget, TimeProvider.System, CancellationToken.None, lastChance, () => { });
 
     static Task<PrInfo?> Hangs(CreatedPullRequest _, TimeSpan __) => new TaskCompletionSource<PrInfo?>().Task;
@@ -102,6 +106,37 @@ public class WatchCreatedPullRequestTests {
         await Link(state, (_, _) => throw new InvalidOperationException("gh missing"), (_, _) => { posted++; return Task.FromResult(true); }, lastChance: true);
 
         await Assert.That(posted).IsEqualTo(0);
+    }
+
+    // A create is confirmed by its output, or by GitHub dating it just before the claim.
+    [Test]
+    public async Task A_confirmed_create_is_posted_as_created_in_the_session() {
+        var state = new WatchState();
+        Observe(state, CreatedLine(1917));
+        Observe(state, UnconfirmedLine(3105));
+        var posted = new List<string>();
+
+        await Link(state, DescribesCreatedAt(ClaimedAt.AddMinutes(-1)), (pr, createdInSession, _) => {
+            posted.Add($"#{pr.PrNumber} {createdInSession}");
+            return Task.FromResult(true);
+        });
+
+        await Assert.That(posted).IsEquivalentTo(["#1917 True", "#3105 True"]);
+    }
+
+    // gh adds only the title and head; the create's output already confirmed it.
+    [Test]
+    public async Task A_pr_linked_by_its_url_on_the_last_chance_is_posted_as_created_in_the_session() {
+        var state = new WatchState();
+        Observe(state, CreatedLine(1917));
+        bool? createdInSession = null;
+
+        await Link(state, (_, _) => throw new InvalidOperationException("gh missing"), (_, created, _) => {
+            createdInSession = created;
+            return Task.FromResult(true);
+        }, lastChance: true);
+
+        await Assert.That(createdInSession).IsTrue();
     }
 
     // A shutdown pass has three seconds and no later attempt: a hung gh must not take them all.
