@@ -80,13 +80,21 @@ public class ClaudeCreatedPullRequestAdapterTests {
             "kurrent-io", "kcap-cli", 1917, "https://github.com/kurrent-io/kcap-cli/pull/1917", LineTime));
     }
 
-    // gh names the existing PR on a line of its own, and a pipe through tail makes the refusal succeed.
+    // gh names the existing PR on a line of its own, and a pipe through tail makes the refusal succeed. The date check
+    // cannot stand in: another session's PR, opened minutes earlier, would pass it.
     [Test]
-    public async Task A_create_gh_refused_because_the_pr_already_exists_is_unconfirmed_as_of_the_line() {
+    public async Task A_create_gh_refused_because_the_pr_already_exists_links_nothing() {
         var line = TimedResult("""a pull request for branch \"feature\" into branch \"main\" already exists:\nhttps://github.com/kurrent-io/kcap-cli/pull/1917\n""");
 
+        await Assert.That(ClaudeCreatedPullRequestAdapter.FromLine(line)).IsNull();
+    }
+
+    [Test]
+    public async Task Another_command_saying_already_exists_leaves_a_printed_create_confirmed() {
+        var line = TimedResult("""error: remote origin already exists.\nhttps://github.com/kurrent-io/kcap-cli/pull/1917\n""");
+
         await Assert.That(ClaudeCreatedPullRequestAdapter.FromLine(line)).IsEqualTo(new CreatedPullRequest(
-            "kurrent-io", "kcap-cli", 1917, "https://github.com/kurrent-io/kcap-cli/pull/1917", LineTime));
+            "kurrent-io", "kcap-cli", 1917, "https://github.com/kurrent-io/kcap-cli/pull/1917"));
     }
 
     [Test]
