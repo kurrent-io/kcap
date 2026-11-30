@@ -8,7 +8,7 @@
         <Color x:Key="KcapBorderStrongBrush">#C1BACB</Color>
         <Color x:Key="KcapTextBrush">#171320</Color>
         <Color x:Key="KcapMutedBrush">#625C70</Color>
-        <Color x:Key="KcapFaintBrush">#706878</Color>
+        <Color x:Key="KcapFaintBrush">#696172</Color>
         <Color x:Key="KcapPlaceholderBrush">#655F73</Color>
         <Color x:Key="KcapChoiceBorderBrush">#81798D</Color>
         <Color x:Key="KcapFieldBorderBrush">#81798D</Color>

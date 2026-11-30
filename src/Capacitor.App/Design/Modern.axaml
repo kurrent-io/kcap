@@ -21,14 +21,18 @@
                     <SolidColorBrush x:Key="KcapModernGlassRimBrush" Color="#D6CFE0" />
                     <SolidColorBrush x:Key="KcapModernInputRimBrush" Color="#898196" />
                     <SolidColorBrush x:Key="KcapModernFocusBorderBrush" Color="#484154" />
-                    <SolidColorBrush x:Key="KcapModernGlassHoverRimBrush" Color="#9E96AC" />
                     <LinearGradientBrush x:Key="KcapModernWarningGlassBrush" StartPoint="0%,0%" EndPoint="0%,100%">
                         <GradientStop Offset="0" Color="#CCFBF2DC" />
                         <GradientStop Offset="1" Color="#B8FBF2DC" />
                     </LinearGradientBrush>
-                    <SolidColorBrush x:Key="KcapModernDeskBrush" Color="#F0EEF4" />
-                    <!-- The rail and context pane recede a tint below the white reading surface, mirroring dark's hierarchy. -->
-                    <SolidColorBrush x:Key="KcapModernRailCutoutBrush" Color="#F8F7FA" />
+                    <SolidColorBrush x:Key="KcapModernDeskBrush" Color="#EAE8EF" />
+                    <SolidColorBrush x:Key="KcapModernRailCutoutBrush" Color="#F4F3F7" />
+                    <SolidColorBrush x:Key="KcapModernSideFieldBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="KcapModernSideChipBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="KcapModernSideHoverBrush" Color="#E6E2EC" />
+                    <SolidColorBrush x:Key="KcapModernSidePressedBrush" Color="#E3DFEA" />
+                    <SolidColorBrush x:Key="KcapModernSideSelectionBrush" Color="#E4E0EB" />
+                    <SolidColorBrush x:Key="KcapModernSideRimBrush" Color="#7E758A" />
                     <SolidColorBrush x:Key="KcapModernWorkspaceBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="KcapModernBackdropScrimBrush" Color="#E6FAF9FB" />
                     <SolidColorBrush x:Key="KcapModernSelectionBrush" Color="#E6E3EC" />
@@ -70,15 +74,19 @@
                     <SolidColorBrush x:Key="KcapModernGlassRimBrush" Color="#383A40" />
                     <SolidColorBrush x:Key="KcapModernInputRimBrush" Color="#6A6D75" />
                     <SolidColorBrush x:Key="KcapModernFocusBorderBrush" Color="#9A9DA6" />
-                    <SolidColorBrush x:Key="KcapModernGlassHoverRimBrush" Color="#686B75" />
                     <LinearGradientBrush x:Key="KcapModernWarningGlassBrush" StartPoint="0%,0%" EndPoint="0%,100%">
                         <GradientStop Offset="0" Color="#E6342C20" />
                         <GradientStop Offset="1" Color="#D92E271C" />
                     </LinearGradientBrush>
                     <SolidColorBrush x:Key="KcapModernDeskBrush" Color="#111214" />
                     <SolidColorBrush x:Key="KcapModernRailCutoutBrush" Color="#26272A" />
-                    <!-- The reading surface sits darker than the rail and context pane, so transcript text gets the most contrast. -->
                     <SolidColorBrush x:Key="KcapModernWorkspaceBrush" Color="#1A1B1D" />
+                    <SolidColorBrush x:Key="KcapModernSideFieldBrush" Color="#191A1D" />
+                    <SolidColorBrush x:Key="KcapModernSideChipBrush" Color="#2B2D31" />
+                    <SolidColorBrush x:Key="KcapModernSideHoverBrush" Color="#353841" />
+                    <SolidColorBrush x:Key="KcapModernSidePressedBrush" Color="#40424A" />
+                    <SolidColorBrush x:Key="KcapModernSideSelectionBrush" Color="#3A3C43" />
+                    <SolidColorBrush x:Key="KcapModernSideRimBrush" Color="#90939E" />
                     <SolidColorBrush x:Key="KcapModernBackdropScrimBrush" Color="#EB17181B" />
                     <SolidColorBrush x:Key="KcapModernSelectionBrush" Color="#3A3C43" />
                     <SolidColorBrush x:Key="KcapModernSelectionBorderBrush" Color="#555862" />
@@ -207,12 +215,11 @@
         <Setter Property="BorderThickness" Value="0" />
     </Style>
 
-    <!-- Simplified session rail in Modern mode: soft live-count pill and crisp hover chevron. -->
     <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Button.railRepoHeader:pointerover views|AppIcon.chevron">
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Border.railLiveCountBadge">
-        <Setter Property="Background" Value="{DynamicResource KcapModernSegmentTrackBrush}" />
+        <Setter Property="Background" Value="{DynamicResource KcapModernSideFieldBrush}" />
         <Setter Property="CornerRadius" Value="999" />
         <Setter Property="Padding" Value="6,1" />
     </Style>
@@ -582,9 +589,14 @@
         <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardShadow}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass views|WorkContextView Button.toggle:pointerover Border.card">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassHoverRimBrush}" />
+    <Style Selector=":is(TopLevel).modern views|WorkContextView Button.toggle:not(:disabled):pointerover Border.card">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSideHoverBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass views|WorkContextView Button.toggle:not(:disabled):pointerover Border.card">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardHoverShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|WorkContextView Button.toggle:not(:disabled):pressed Border.card">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSidePressedBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern views|WorkContextView Button.toggle:focus-visible Border.card">
         <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
@@ -756,6 +768,68 @@
     <Style Selector=":is(TopLevel).modernGlass TextBox.kcapField:focus /template/ Border#PART_BorderElement,
                      :is(TopLevel).modernGlass ComboBox.kcapField:focus /template/ Border#Background">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldFocusShadow}" />
+    </Style>
+
+    <!-- Side-pane controls share state fills across the pane, cards and flyouts. -->
+    <Style Selector=":is(TopLevel).modern views|SessionRailView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|WorkContextView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSideChipBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|SessionRailView Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|WorkContextView Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSideRimBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSideFieldBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|SessionRailView Button.sectionHeader.expandable:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|SessionRailView Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|WorkContextView Button.sectionHeader.expandable:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|WorkContextView Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|WorkContextView Button.kcapChip:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern FlyoutPresenter.sidePaneFlyout Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|WorkContextView Button.prStatusRow:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSideHoverBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|SessionRailView Button.sectionHeader.expandable:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|SessionRailView Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|WorkContextView Button.sectionHeader.expandable:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|WorkContextView Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|WorkContextView Button.kcapChip:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern FlyoutPresenter.sidePaneFlyout Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(TopLevel).modern views|WorkContextView Button.prStatusRow:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSidePressedBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|WorkContextView ComboBox.prSelectorTip:not(:disabled):not(:pointerover):not(:pressed) /template/ Border#Background">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSideFieldBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|WorkContextView ComboBox.prSelectorTip:not(:disabled):pointerover /template/ Border#Background">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSideHoverBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|WorkContextView ComboBox.prSelectorTip:not(:disabled):pressed /template/ Border#Background">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSidePressedBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern views|WorkContextView ComboBox.prSelectorTip:not(:disabled):not(:focus) /template/ Border#Background">
+        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSideRimBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ComboBox.prSelectorTip ComboBoxItem:selected /template/ ContentPresenter,
+                     :is(TopLevel).modern ComboBox.prSelectorTip ComboBoxItem:selected:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSideSelectionBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ComboBox.prSelectorTip ComboBoxItem:not(:selected):pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSideHoverBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ComboBox.prSelectorTip ComboBoxItem:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSidePressedBrush}" />
     </Style>
 
     <!-- Fluid motion: active only when Modern is selected AND ReducedMotion is off. -->
