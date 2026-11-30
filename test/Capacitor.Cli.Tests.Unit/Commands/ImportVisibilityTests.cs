@@ -122,6 +122,7 @@ public class ImportVisibilityTests : IDisposable {
         OnSubagentFinished    = (_, _, _, _) => { },
         OnSessionProgress     = (_, _, _) => { },
         OnSessionErrored      = (_, _, _) => { },
+        OnSessionActive       = (_, _) => { },
         OnSessionWarning      = (_, _, _) => { },
         OnSessionEnded        = (_, _, _, _) => { },
         OnTitleTaskReady      = _ => { },
