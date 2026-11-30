@@ -132,7 +132,7 @@
             <Setter Property="CornerRadius" Value="12" />
         </Style>
         <Style Selector="Button.toggle:focus-visible Border.card">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         </Style>
         <Style Selector="Button.toggle:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.toggle:pressed /template/ ContentPresenter#PART_ContentPresenter">
@@ -145,10 +145,10 @@
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
         <Style Selector="Button.toggle.runRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.toggle.runRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
             <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
         </Style>
         <!-- Header refresh: a square hit target, not a 13px orphan path. -->

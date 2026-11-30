@@ -64,7 +64,7 @@
     </Style>
     <Style Selector="FlyoutPresenter.kcapPanel">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="12" />
         <Setter Property="Padding" Value="0" />
@@ -75,7 +75,7 @@
     </Style>
     <Style Selector="MenuFlyoutPresenter.kcapPanel">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="12" />
         <Setter Property="Padding" Value="0,4" />
@@ -89,7 +89,7 @@
     </Style>
     <Style Selector="ToolTip">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="6" />
         <Setter Property="Padding" Value="8" />

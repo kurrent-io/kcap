@@ -53,7 +53,7 @@
             <Setter Property="ContextFlyout" Value="{x:Static views:SessionRowMenu.Flyout}" />
         </Style>
         <Style Selector="Border.railSession.selected">
-            <Setter Property="Background" Value="{StaticResource KcapSideSelectionBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         </Style>
         <Style Selector="Button.railPr">
             <Setter Property="Background" Value="Transparent" />
@@ -76,7 +76,7 @@
              heavier title to read as selected beside a hovered sibling. No left accent: a
              leading border insets that row's content past its siblings. -->
         <Style Selector="Button.selected">
-            <Setter Property="Background" Value="{StaticResource KcapSideSelectionBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         </Style>
         <Style Selector="Button.selected TextBlock.rowTitle">
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -97,13 +97,13 @@
             <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
         </Style>
         <Style Selector="Border.railSegment Border.kcapSegmentThumb">
-            <Setter Property="Background" Value="{StaticResource KcapSideSelectionBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
         </Style>
         <Style Selector="Border.railSegment:not(.pillReady) Button.railSegmentItem.active /template/ ContentPresenter#PART_ContentPresenter,
                          Border.railSegment:not(.pillReady) Button.railSegmentItem.active:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Border.railSegment:not(.pillReady) Button.railSegmentItem.active:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSideSelectionBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         </Style>
         <Style Selector="Button.railSegmentItem:not(.active):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
@@ -131,7 +131,7 @@
         </Style>
         <Style Selector="Button.railHarness.narrowed /template/ ContentPresenter#PART_ContentPresenter,
                          Button.railHarness.narrowed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSideSelectionBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <!-- "Only" replaces the count while the pointer or focus is on its row. -->
@@ -242,12 +242,12 @@
         </Style>
         <Style Selector="Button.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSideSelectionBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector="Border.railSession.selected">
-            <Setter Property="Background" Value="{StaticResource KcapSideSelectionBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapSideSelectionRimBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.selected">
@@ -262,7 +262,7 @@
         </Style>
         <Style Selector="Button.railHarness.narrowed /template/ ContentPresenter#PART_ContentPresenter,
                          Button.railHarness.narrowed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSideSelectionBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
@@ -420,7 +420,7 @@
         </Style>
         <Style Selector="views|SessionRailView.simplified Button#SimplifiedFilterButton.active /template/ ContentPresenter#PART_ContentPresenter,
                          Button#RailFilterButton.active /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSideSelectionBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         </Style>
         <Style Selector="views|SessionRailView.simplified Button#SimplifiedFilterButton.custom">
             <Setter Property="ToolTip.Tip" Value="View and filter sessions · Custom settings applied" />
@@ -497,7 +497,7 @@
         <Style Selector="RadioButton.simplifiedMenuChoice:checked,
                          RadioButton.simplifiedMenuChoice:checked:pointerover,
                          RadioButton.simplifiedMenuChoice:checked:pressed">
-            <Setter Property="Background" Value="{StaticResource KcapSideSelectionBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -525,12 +525,12 @@
         <Style Selector="RadioButton.simplifiedMenuChoice:checked,
                          RadioButton.simplifiedMenuChoice:checked:pointerover,
                          RadioButton.simplifiedMenuChoice:checked:pressed">
-            <Setter Property="Background" Value="{StaticResource KcapSideSelectionBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice:focus-visible /template/ Border#ChoiceBorder">
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFlyoutFocusRing}" />
         </Style>
@@ -642,7 +642,7 @@
         </Style>
         <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Button#RailInboxButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
                          :is(TopLevel).modern views|SessionRailView.simplified Button#RailHelpButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         </Style>
         <Style Selector="Border.simplifiedFilterDotRing">
             <Setter Property="Background" Value="{StaticResource KcapSidePaneBrush}" />
@@ -650,7 +650,7 @@
         <Style Selector="Border.railInboxBadge#RailInboxBadge">
             <Setter Property="BorderBrush" Value="{StaticResource KcapSidePaneBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Ellipse.simplifiedFilterDot">
+        <Style Selector="Ellipse.simplifiedFilterDot">
             <Setter Property="Fill" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Button#SimplifiedSearchButton,
