@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Reactive;
+using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
@@ -45,6 +46,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     readonly ChatInput _input;
     readonly IAttachmentUploader _uploader;
+    readonly PromptImageFiles _promptImages;
     readonly Func<string, IChatTranscriptFeed>? _openFeed;
     readonly string? _unavailableNote;
     readonly string? _missingNote;
@@ -490,6 +492,25 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         if (!CanSendText) return false;
         var outcome = await SendComposerAsync(text, includeTray: false, bypassRecall: true, ownsDraft: false);
         return outcome is ChatSendOutcome.Accepted or ChatSendOutcome.Unconfirmed;
+    }
+
+    // Projection can run on the UI thread, so the row shows at once and its preview follows from the disk.
+    IEnumerable<UserAttachment> PromptAttachments(IReadOnlyList<PromptImage>? images) {
+        foreach (var image in images ?? []) {
+            var attachment = new UserAttachment(image.FileName, null);
+            _ = FetchPreviewAsync(attachment, image);
+            yield return attachment;
+        }
+    }
+
+    async Task FetchPreviewAsync(UserAttachment attachment, PromptImage image) {
+        try {
+            if (await _promptImages.FetchAsync(image, _lifetimeToken).ConfigureAwait(false) is { } path)
+                RxSchedulers.MainThreadScheduler.Schedule(() => attachment.PreviewPath = path);
+        } catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested) {
+        } catch (Exception ex) {
+            LogOnce($"prompt image: {ex.Message}");
+        }
     }
 
     // The opener launches whatever it is handed, so only a resolved image path reaches it: a
@@ -947,13 +968,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, Action<string>? openLink = null,
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null,
-            ChatMarks? chatMarks = null)
+            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
-               findMemory: findMemory, models: models, chatMarks: chatMarks) { }
+               findMemory: findMemory, models: models, chatMarks: chatMarks, promptImages: promptImages) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -967,8 +988,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             Action<string>? openLink = null, IObservable<AgentViewerAccess>? viewerAccess = null,
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null,
-            ChatMarks? chatMarks = null) {
+            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null) {
         Topics = new(_items, chatMarks);
+        _promptImages = promptImages ?? PromptImageFiles.Local;
         Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
         ShowsMarks = chatMarks is not null;
         _tracksAccountReadings = accountReadings is not null;
@@ -2181,7 +2203,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
                         var (typed, files) = AttachmentTrailer.Split(e.Text ?? "");
-                        cursor.Fresh.Add(new UserTurnItem(typed, [.. files.Select(file => UserAttachment.From(file, _origin == AgentOrigin.Local ? _root : null))],
+                        cursor.Fresh.Add(new UserTurnItem(typed,
+                            [.. files.Select(file => UserAttachment.From(file, _origin == AgentOrigin.Local ? _root : null)), .. PromptAttachments(e.Images)],
                             SenderOf(e, offset), TimeOf(e), undelivered: e.ToolKind == ChatDisplayKind.Undelivered) { Key = new(offset, message++) });
                         break;
                     // A whitespace-only message, often written beside a tool call, would be a row with nothing in
