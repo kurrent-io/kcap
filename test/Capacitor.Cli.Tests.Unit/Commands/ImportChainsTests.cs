@@ -219,6 +219,55 @@ public class ImportChainsTests : IDisposable {
                 .AtPriority(priority).RespondWith(Response.Create().WithStatusCode(200).WithBody($$"""{"last_line_number":{{line}}}"""));
     }
 
+    /// <summary>
+    /// A subagent the server refuses as unparsable on every import would hold its parent unfinished forever. The
+    /// imports before the limit fail and leave the session open; the one that reaches it skips the subagent with a
+    /// warning and finishes the parent.
+    /// </summary>
+    [Test]
+    public async Task Partial_import_finishes_the_parent_once_a_subagent_was_refused_in_enough_imports() {
+        const string agentId = "bbbbbbbbbbbbbbbb";
+        var session = MakeNew("refused-child", 5) with {
+            Status = ImportCommand.ClassificationStatus.Partial,
+            ResumeFromLine = 2,
+        };
+        var lines = await File.ReadAllLinesAsync(session.FilePath);
+        lines[3] = $$$"""{"type":"progress","data":{"type":"agent_progress","agentId":"{{{agentId}}}"}}""";
+        await File.WriteAllLinesAsync(session.FilePath, lines);
+        await File.WriteAllLinesAsync(_tmp.CreateDir(session.SessionId, "subagents").PathTo($"agent-{agentId}.jsonl"), [
+            """{"type":"user","timestamp":"2026-03-15T10:00:00Z","message":{"role":"user","content":"child"}}""",
+        ]);
+
+        StubAllHookEndpoints(transcriptPriority: 2);
+        _server.Given(Request.Create().WithPath(TranscriptPost.RawPath).UsingPost()
+                .WithBody(new JsonPartialMatcher($$"""{"agent_id":"{{agentId}}"}""")))
+            .AtPriority(1).RespondWith(Response.Create().WithStatusCode(500).WithBody("""{"processed":0,"failed":1}"""));
+
+        var warnings = new ConcurrentBag<string>();
+        var events = new ImportCommand.ChainWorkerEvents {
+            OnSessionStarted      = (_, _) => { },
+            OnSubagentStarted     = (_, _, _) => { },
+            OnSubagentFinished    = (_, _, _, _) => { },
+            OnSessionProgress     = (_, _, _) => { },
+            OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
+            OnSessionWarning      = (_, _, message) => warnings.Add(message),
+            OnSessionEnded        = (_, _, _, _) => { },
+            OnTitleTaskReady      = _ => { },
+            OnBackgroundWorkReady = _ => { },
+        };
+
+        using var client = new HttpClient();
+        var outcomes = new List<ImportCommand.ImportChainsResult>();
+        for (var run = 0; run < SubagentRefusalLedger.Limit; run++)
+            outcomes.Add(await Import().ImportChainsAsync(client, _server.Url!, [[session]], events, CancellationToken.None));
+
+        await Assert.That(outcomes.Select(o => o.Errored)).IsEquivalentTo([.. Enumerable.Repeat(1, SubagentRefusalLedger.Limit - 1), 0]);
+        await Assert.That(outcomes[^1].Resumed).IsEqualTo(1);
+        await Assert.That(_server.LogEntries.Count(e => e.RequestMessage.Path == "/hooks/session-end/claude")).IsEqualTo(1);
+        await Assert.That(warnings.Single()).Contains(agentId);
+    }
+
     [Test]
     public async Task Partial_import_waits_to_finalize_until_its_only_unsent_line_is_complete() {
         StubAllHookEndpoints();
