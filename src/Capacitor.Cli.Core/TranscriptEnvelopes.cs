@@ -20,7 +20,10 @@ public static class TranscriptEnvelopes {
             case UserMessageReceived m:
                 return [new AcpEventEnvelope(Kind: AcpEventKind.UserMessage, Text: m.Content, TimestampIso: ts,
                     ToolKind: IsUndelivered(m) ? ChatDisplayKind.Undelivered : null,
-                    SourceEventId: evt.EventId == Guid.Empty ? null : evt.EventId)];
+                    SourceEventId: evt.EventId == Guid.Empty ? null : evt.EventId,
+                    Images: evt.Attachments is { Count: > 0 } attached
+                        ? [.. attached.Select(a => new PromptImage(a.Id, a.FileName, a.ContentType, Data: a.Data))]
+                        : null)];
             case AssistantTextGenerated m:
                 return [new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: m.Content, TimestampIso: ts)];
             case AssistantThinkingGenerated m: {

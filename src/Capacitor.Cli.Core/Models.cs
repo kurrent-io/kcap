@@ -1632,8 +1632,16 @@ public readonly record struct AcpEventEnvelope(
         // user_message read from a stored transcript: the id the server keeps the event under. Local to the
         // desktop chat, never serialized.
         [property: JsonIgnore]
-        Guid? SourceEventId = null
+        Guid? SourceEventId = null,
+
+        // user_message — the images it carried. Local to the desktop chat, never serialized.
+        [property: JsonIgnore]
+        IReadOnlyList<PromptImage>? Images = null
     );
+
+/// An image a prompt carried: its bytes when read from a local transcript, or the server stream that
+/// holds them when read from the server.
+public sealed record PromptImage(Guid Id, string FileName, string ContentType, byte[]? Data = null, string? BlobStream = null);
 
 /// <summary>
 /// Ack returned from the server's <c>AcpSessionEvents</c> hub method.

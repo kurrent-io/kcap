@@ -333,7 +333,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             Func<bool>? inAppPages = null, Func<Task>? retryConnection = null, LocalServerRecoveryViewModel? localServer = null,
             IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null,
-            IObservable<SessionModelCatalog>? models = null, ChatMarks? chatMarks = null) {
+            IObservable<SessionModelCatalog>? models = null, ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null) {
         _drafts = drafts;
         _localMachine = localMachine;
         _handoffFactory = handoff;
@@ -430,7 +430,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 .Select(sid => sid is null
                     ? Observable.Empty<IReadOnlyList<QueuedInputItem>>()
                     : lane.PendingInputChanged.Where(u => u.SessionId == sid).Select(u => u.Items))),
-            planActivity: planActivity, openCard: OpenCard, drafts: drafts, models: models, chatMarks: chatMarks, senders: senders,
+            planActivity: planActivity, openCard: OpenCard, drafts: drafts, models: models, chatMarks: chatMarks, senders: senders, promptImages: promptImages,
             accountReadings: row.MachineBadge is { } daemon ? readings?.Remote(daemon) : null, usageClock: readings?.Clock,
             signInCompleted: signInCompleted,
             handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(_sessionIds.DistinctUntilChanged()

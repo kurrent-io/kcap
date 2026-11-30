@@ -51,6 +51,24 @@ public static class ServerSessionHttp {
         return new(page, notFound, unauthorized, failure);
     };
 
+    /// Null for any failure: a prompt image that cannot be read stays a file name.
+    public static PromptImageDownload BlobReader(ICapacitorHttpClient? http, ProfileContext? profiles) => async (stream, ct) => {
+        var serverUrl = profiles?.Resolution.ServerUrl;
+        if (http is null || profiles is null || string.IsNullOrEmpty(serverUrl)) return null;
+        try {
+            var (client, status, _, _) = await http.ForWaitAsync(ct).ConfigureAwait(false);
+            using (client) {
+                if (status is not (AuthStatus.Ok or AuthStatus.NoAuthRequired)) return null;
+                using var response = await client.GetAsync($"{serverUrl.TrimEnd('/')}/api/blob/{Uri.EscapeDataString(stream)}", ct).ConfigureAwait(false);
+                return response.IsSuccessStatusCode ? await response.Content.ReadAsByteArrayAsync(ct).ConfigureAwait(false) : null;
+            }
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            throw;
+        } catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException) {
+            return null;
+        }
+    };
+
     static async Task<StreamEventsFetch> ReadPageAsync(ICapacitorHttpClient? http, ProfileContext? profiles, string route, CancellationToken ct) {
         var (page, notFound, unauthorized, failure) = await GetAsync(http, profiles, route, RemoteModelsJsonContext.Default.StreamEventsPage, ct).ConfigureAwait(false);
         return new(page, notFound, unauthorized, failure);

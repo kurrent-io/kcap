@@ -1348,6 +1348,7 @@ public partial class App : Application {
             return rows.Count == 0 ? null : rows.All(r => r.IsEndedSession);
         }
         var uploader = new ServerAttachmentUploader(sessionHttp, profiles);
+        var promptImages = new PromptImageFiles(PromptImageFiles.DefaultDirectory, ServerSessionHttp.BlobReader(sessionHttp, profiles));
         var heldMessages = new HeldMessagesApi(sessionHttp, profiles);
         var permissions = new PermissionService(
             service, ops, ct => PermissionSubscription.RunAsync(_daemonStore, service.DaemonName, ct),
@@ -1536,7 +1537,7 @@ public partial class App : Application {
                     serverSessions: sessions, workContextLayout: workContextLayout, localMachine: localMachine, handoffOutcomes: handoffOutcomes,
                     heldMessages: heldMessages, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
-                    uploader: uploader, models: sessionModels, chatMarks: ChatMarksIfOn())
+                    uploader: uploader, models: sessionModels, chatMarks: ChatMarksIfOn(), promptImages: promptImages)
                 : null;
         // One for the app's life: a failed hand-off's draft outlives the composer that sent it.
         var handoffDrafts = new HandoffDrafts(serverLane.LaunchFailures, directory, _time);
@@ -1574,7 +1575,7 @@ public partial class App : Application {
                     workContextLayout: workContextLayout, handoff: BuildHandoff, localMachine: localMachine,
                     handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
-                    models: sessionModels, chatMarks: ChatMarksIfOn())
+                    models: sessionModels, chatMarks: ChatMarksIfOn(), promptImages: promptImages)
                 : null;
 
         // Windows hides the main window to the notification area on close, where nothing else says kcap is still there.
