@@ -252,6 +252,9 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     string? _storedBranch;
     /// The summary's repository name, for a remote row whose listing carries no cwd.
     string? _storedRepository;
+    /// The summary's model, for a row that carries none: the server's session listing has no model, so an
+    /// ended session would otherwise read as Default whatever it ran on.
+    string? _storedModel;
 
     void ResolveRepository(string? repoPath) =>
         Repository = repoPath is null && _isRemote && _storedRepository is { } stored ? stored : RepoLabel.Leaf(repoPath);
@@ -535,7 +538,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     }
 
     void RefreshHarness(AgentStatusDto dto) =>
-        Harness = $"{HostedHarnessCatalog.LabelFor(DefaultHarnessOptions, dto.Vendor)} · {_models.LabelFor(_modelHost, dto.Vendor, dto.Model, dto.AccountId)}";
+        Harness = $"{HostedHarnessCatalog.LabelFor(DefaultHarnessOptions, dto.Vendor)} · {_models.LabelFor(_modelHost, dto.Vendor, FirstNonBlank(dto.Model, _storedModel), dto.AccountId)}";
 
     void SwitchSession(string id) {
         HasSession = true;

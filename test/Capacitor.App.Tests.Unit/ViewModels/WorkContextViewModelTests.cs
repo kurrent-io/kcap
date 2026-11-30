@@ -372,6 +372,33 @@ public class WorkContextViewModelTests {
         },
     };
 
+    /// <summary>An ended session reopens from the server's listing, which carries no model, so without the
+    /// summary's the line would read Default for a session that ran on a picked model.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_row_without_a_model_names_the_one_the_session_summary_recorded() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Enqueue(ReadyWith(null, summary: new SessionSummaryDto { SessionId = SessionA, Model = "mistral-medium-3.5" }));
+
+        await h.PushAsync(Dto() with { Vendor = "mistral-vibe", Model = null });
+
+        var vendor = HostedHarnessCatalog.LabelFor(HostedHarnessCatalog.Build(null), "mistral-vibe");
+        await Assert.That(h.Vm.Harness).IsEqualTo($"{vendor} · mistral-medium-3.5");
+        await h.Vm.TeardownAsync();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task The_agents_own_model_outranks_the_summarys() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Enqueue(ReadyWith(null, summary: new SessionSummaryDto { SessionId = SessionA, Model = "claude-sonnet-5" }));
+
+        await h.PushAsync(Dto());
+
+        await Assert.That(h.Vm.Harness).IsEqualTo("Claude Code · Claude Opus 5");
+        await h.Vm.TeardownAsync();
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_summary_with_a_current_reading_fills_the_context_row() => RunOnUiAsync(async () => {
