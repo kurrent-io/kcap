@@ -341,6 +341,39 @@ public class WorkspaceViewSmokeTests {
         });
     }
 
+    /// A session no daemon restart resumed has no process, so its terminal has nothing to show: the
+    /// notice takes the pane instead of sitting above a blank screen, and no banner repeats it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_session_not_resumed_shows_its_notice_in_place_of_the_terminal() {
+        await RunOnUiAsync(async () => {
+            var (view, vm, daemon, attach) = Build();
+            var window = new Window { Content = view, Width = 900, Height = 600 };
+            try {
+                window.Show();
+                await vm.ShowTerminalCommand.Execute();
+                daemon.Agents.AddOrUpdate(Agent(AgentId, hasTerminal: true));
+                await (vm.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
+                attach.Created[^1].Result.SetResult(new AttachOutcome.Failed("The daemon couldn’t open the terminal."));
+                await vm.Terminal.CurrentRunForTesting!;
+                daemon.Agents.AddOrUpdate(Agent(AgentId, hasTerminal: true) with { Status = "Interrupted" });
+                Dispatcher.UIThread.RunJobs();
+
+                await Assert.That(vm.Terminal.State.Phase).IsEqualTo(TerminalSessionPhase.Interrupted);
+                var notice = Find<SessionConnectionNotice>(window, "TerminalNotice")!;
+                await Assert.That(notice.IsEffectivelyVisible).IsTrue();
+                await Assert.That(notice.FindControl<TextBlock>("SessionNoticeTitle")!.Text).IsEqualTo("This session wasn’t resumed");
+                await Assert.That(vm.HasBannerNotice).IsFalse();
+                var terminal = Find<Control>(window, "TerminalHost")!;
+                await Assert.That(terminal.IsEnabled).IsFalse();
+                await Assert.That(terminal.IsHitTestVisible).IsFalse();
+            } finally {
+                window.Close();
+                await vm.TeardownAsync();
+            }
+        });
+    }
+
     /// Pins that a normal read-write attach shows NO banner — one would overlay the terminal
     /// content. Read-only keeps its banner because it is the only explanation for dead
     /// keystrokes.

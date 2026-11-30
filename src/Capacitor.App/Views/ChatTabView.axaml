@@ -824,8 +824,10 @@
 
         <!-- Everything about the next turn — runs, queue, in-flight note, composer — shares one band,
              so the transcript's last card never reads as part of the input area. -->
-        <views:BackdropBlur x:Name="ComposerEdgeBlur" Grid.Row="3" ZIndex="3" Kind="BottomEdge" Margin="0,-28,0,0" TintOpacity="0.74" />
-        <Border x:Name="ComposerBand" Classes="composerBand" Grid.Row="3" ZIndex="4" Padding="22,15,22,16">
+        <views:BackdropBlur x:Name="ComposerEdgeBlur" Grid.Row="3" ZIndex="3" Kind="BottomEdge" Margin="0,-28,0,0" TintOpacity="0.74"
+                IsVisible="{Binding ShowsComposerBand}" />
+        <Border x:Name="ComposerBand" Classes="composerBand" Grid.Row="3" ZIndex="4" Padding="22,15,22,16"
+                IsVisible="{Binding ShowsComposerBand}">
             <Grid x:Name="ComposerColumn" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                   AutomationProperties.Name="Message composer" AutomationProperties.ControlTypeOverride="Group"
                   AutomationProperties.LandmarkType="Form">
