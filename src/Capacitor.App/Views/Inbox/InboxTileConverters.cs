@@ -19,6 +19,13 @@ public static class InboxTileConverters {
     public static readonly IValueConverter Brush = new FuncValueConverter<InboxTile, IBrush?>(t =>
         Application.Current?.FindResource(t == InboxTile.Warning ? "KcapWarningBrush" : "KcapInfoBrush") as IBrush);
 
+    public static readonly IValueConverter SubjectIcon = new FuncValueConverter<string?, LucideIconKind>(kind => kind switch {
+        "page"         => LucideIconKind.FileText,
+        "work_item"    => LucideIconKind.SquareCheck,
+        "hosted_agent" => LucideIconKind.Bot,
+        _              => LucideIconKind.MessageSquare,
+    });
+
     public static readonly IValueConverter LinkIcon = new FuncValueConverter<bool, LucideIconKind>(external =>
         external ? LucideIconKind.ExternalLink : LucideIconKind.ArrowRight);
 

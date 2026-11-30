@@ -294,7 +294,7 @@ public sealed class InboxBellViewModel : ReactiveObject, IDisposable {
     // A re-read replaces every card; the one it replaces hands over what the person has typed and the last answer's sentence.
     InboxItemViewModel Card(NotificationItemDto dto, DateTimeOffset now, InboxItemViewModel? previous) {
         var card = new InboxItemViewModel(dto, now, _api.Resolve, MarkReadAsync, DismissAsync, AnswerAsync, Open);
-        card.Carry(_notes.GetValueOrDefault(dto.LogicalId), previous?.ReplyText, _answering.Contains(dto.LogicalId));
+        card.Carry(_notes.GetValueOrDefault(dto.LogicalId), previous?.ReplyText, _answering.Contains(dto.LogicalId), previous?.IsExpanded ?? false);
         return card;
     }
 

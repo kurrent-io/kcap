@@ -18,6 +18,7 @@ public sealed class InboxItemViewModel : ReactiveObject {
     public InboxTile                      Tile          { get; }
     public IReadOnlyList<InboxRun>        Headline      { get; }
     public string?                        Quote         { get; }
+    public InboxSubject?                  Subject       { get; }
     public IReadOnlyList<InboxLine>       Lines         { get; }
     public IReadOnlyList<string>          Chips         { get; }
     public string?                        StatusLine    { get; }
@@ -29,6 +30,29 @@ public sealed class InboxItemViewModel : ReactiveObject {
     public bool                           LinkExternal  { get; }
 
     public bool HasQuote      => !string.IsNullOrWhiteSpace(Quote);
+    public bool HasSubject    => Subject is not null;
+
+    /// <summary>Whether a typed line runs past what three lines hold, so the card offers "More…".</summary>
+    public bool Folds { get; }
+
+    public bool IsExpanded {
+        get;
+        private set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(MoreLabel));
+            this.RaisePropertyChanged(nameof(TypedMaxLines));
+        }
+    }
+
+    public string MoreLabel => IsExpanded ? "Less" : "More…";
+
+    /// <summary>Three while folded; zero, which is no limit, once opened or when the card offers no "More…", so text that wraps
+    /// past three lines is never clipped with no way to open it.</summary>
+    public int TypedMaxLines => Folds && !IsExpanded ? FoldLines : 0;
+
+    const int FoldLines  = 3;
+    const int FoldChars  = 180;
+    const int FoldBreaks = 2;
     public bool HasChips      => Chips.Count > 0;
     public bool HasStatusLine => !string.IsNullOrWhiteSpace(StatusLine);
     public bool HasButtons    => Buttons.Count > 0;
@@ -55,6 +79,8 @@ public sealed class InboxItemViewModel : ReactiveObject {
     public ReactiveCommand<Unit, Unit> DismissCommand   { get; }
     public ReactiveCommand<Unit, Unit> SendReplyCommand { get; }
     public ReactiveCommand<Unit, Unit> OpenLinkCommand  { get; }
+    public ReactiveCommand<Unit, Unit> OpenSubjectCommand { get; }
+    public ReactiveCommand<Unit, Unit> ToggleMoreCommand  { get; }
     /// <summary>Opens a link carried by one of the card's runs.</summary>
     public ReactiveCommand<string, Unit> OpenUrlCommand { get; }
 
@@ -69,7 +95,12 @@ public sealed class InboxItemViewModel : ReactiveObject {
         Tile         = dto.Type switch { "file_collision" => InboxTile.Warning, "cli_update_available" => InboxTile.Update, _ => InboxTile.Info };
         Headline     = dto.Headline is { Count: > 0 } headline ? Runs(headline, resolve) : [new InboxRun(dto.Title, InboxRunStyle.Plain, null)];
         Quote        = dto.Quote;
+        Subject      = dto.Subject is { } subject ? new InboxSubject(subject.Kind, subject.Title, subject.Summary, subject.Url is { } at ? resolve(at) : null) : null;
         Lines        = (dto.Lines ?? []).Select(l => Line(l, resolve)).ToList();
+        Folds        = Lines.Where(l => l.IsTyped).Any(l => {
+            var text = string.Concat(l.Runs.Select(r => r.Text));
+            return text.Length > FoldChars || text.Count(c => c == '\n') > FoldBreaks;
+        });
         Chips        = dto.Chips;
         StatusLine   = dto.StatusLine;
         ReplyLabel   = dto.ReplyLabel;
@@ -87,14 +118,17 @@ public sealed class InboxItemViewModel : ReactiveObject {
             this.WhenAnyValue(x => x.IsAnswering, x => x.ReplyText, (busy, text) => !busy && !string.IsNullOrWhiteSpace(text)));
         OpenLinkCommand  = ReactiveCommand.Create(() => { if (LinkUrl is { } link) open(link); });
         OpenUrlCommand   = ReactiveCommand.Create<string>(open);
+        OpenSubjectCommand = ReactiveCommand.Create(() => { if (Subject?.Url is { } link) open(link); });
+        ToggleMoreCommand  = ReactiveCommand.Create(() => { IsExpanded = !IsExpanded; });
     }
 
-    /// <summary>Takes over the answer sentence, the unsent reply and an answer still in flight from the card this one
-    /// replaces.</summary>
-    public void Carry(string? note, string? replyText, bool answering) {
+    /// <summary>Takes over the answer sentence, the unsent reply, an answer still in flight and an opened brief from the card this
+    /// one replaces.</summary>
+    public void Carry(string? note, string? replyText, bool answering, bool expanded) {
         Note ??= note;
         ReplyText ??= replyText;
         if (answering) IsAnswering = true;
+        if (expanded) IsExpanded = true;
     }
 
     /// <summary>Ends the answer this card took over from the card it replaced.</summary>
@@ -122,7 +156,7 @@ public sealed class InboxItemViewModel : ReactiveObject {
                     && line.All(r => r.Url is null && (r.Style == "code" || (r.Style == "plain" && string.IsNullOrWhiteSpace(r.Text))));
         return evidence
             ? new InboxLine([], line.Where(r => r.Style == "code").Select(r => r.Text).ToList())
-            : new InboxLine(Runs(line, resolve), []);
+            : new InboxLine(Runs(line, resolve), [], line.Any(r => r.Verbatim));
     }
 
     static InboxRunStyle StyleOf(string style) => style switch {

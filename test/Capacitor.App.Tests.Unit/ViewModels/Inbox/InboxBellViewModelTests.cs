@@ -181,22 +181,27 @@ public class InboxBellViewModelTests {
     });
 
     [Test]
-    public async Task A_re_read_keeps_the_answer_sentence_and_an_unsent_reply_on_the_replacement_card() => await AvaloniaSession.RunOnUiAsync(async () => {
+    public async Task A_re_read_keeps_the_answer_sentence_an_unsent_reply_and_an_opened_brief_on_the_replacement_card() => await AvaloniaSession.RunOnUiAsync(async () => {
         using var rig = new Rig().Start();
         var prompt = Item("n1", type: "agent_prompt") with {
             Buttons = [new() { Answer = "allow", Label = "Allow", Style = "primary" }], ReplyLabel = "Reply",
         };
-        rig.Api.Page = PageOf(1, prompt, Item("n2"));
+        var pass = Item("n2") with { Lines = [[new() { Text = new string('a', 300), Verbatim = true }]] };
+        rig.Api.Page = PageOf(1, prompt, pass);
         rig.Api.Answer = new(InboxReadKind.Ready, new() { Accepted = true, Message = "Approved" });
         rig.Connect();
         rig.Bell.IsOpen = true;
 
         rig.Bell.Items[0].Buttons.Single().Command.Execute(null);
         rig.Bell.Items[1].ReplyText = "half typed";
+        rig.Bell.Items[1].ToggleMoreCommand.Execute().Subscribe();
+        var replaced = rig.Bell.Items[1];
         rig.Changed.OnNext(RxUnit.Default);
 
+        await Assert.That(rig.Bell.Items[1]).IsNotSameReferenceAs(replaced);
         await Assert.That(rig.Bell.Items[0].Note).IsEqualTo("Approved");
         await Assert.That(rig.Bell.Items[1].ReplyText).IsEqualTo("half typed");
+        await Assert.That(rig.Bell.Items[1].IsExpanded).IsTrue();
     });
 
     [Test]

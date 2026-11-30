@@ -8,4 +8,6 @@ public sealed record NotificationRunDto {
     [JsonPropertyName("style")]    public string  Style    { get; init; } = "plain";
     [JsonPropertyName("url")]      public string? Url      { get; init; }
     [JsonPropertyName("external")] public bool    External { get; init; }
+    /// <summary>Text a person typed: shown as written, and a line holding one folds to its first three lines.</summary>
+    [JsonPropertyName("verbatim")] public bool    Verbatim { get; init; }
 }
