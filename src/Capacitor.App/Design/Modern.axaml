@@ -33,6 +33,7 @@
                     <SolidColorBrush x:Key="KcapModernSidePressedBrush" Color="#E3DFEA" />
                     <SolidColorBrush x:Key="KcapModernSideSelectionBrush" Color="#E4E0EB" />
                     <SolidColorBrush x:Key="KcapModernSideRimBrush" Color="#7E758A" />
+                    <SolidColorBrush x:Key="KcapModernSideSelectionRimBrush" Color="#8C8498" />
                     <SolidColorBrush x:Key="KcapModernSideBadgeBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="KcapModernWorkspaceBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="KcapModernBackdropScrimBrush" Color="#E6FAF9FB" />
@@ -80,17 +81,18 @@
                         <GradientStop Offset="1" Color="#D92E271C" />
                     </LinearGradientBrush>
                     <SolidColorBrush x:Key="KcapModernDeskBrush" Color="#111214" />
-                    <SolidColorBrush x:Key="KcapModernRailCutoutBrush" Color="#26272A" />
+                    <SolidColorBrush x:Key="KcapModernRailCutoutBrush" Color="#232427" />
                     <SolidColorBrush x:Key="KcapModernWorkspaceBrush" Color="#1A1B1D" />
-                    <SolidColorBrush x:Key="KcapModernSideFieldBrush" Color="#191A1D" />
-                    <SolidColorBrush x:Key="KcapModernSideChipBrush" Color="#2B2D31" />
-                    <SolidColorBrush x:Key="KcapModernSideHoverBrush" Color="#353841" />
-                    <SolidColorBrush x:Key="KcapModernSidePressedBrush" Color="#40424A" />
-                    <SolidColorBrush x:Key="KcapModernSideSelectionBrush" Color="#3A3C43" />
+                    <SolidColorBrush x:Key="KcapModernSideFieldBrush" Color="#16171A" />
+                    <SolidColorBrush x:Key="KcapModernSideChipBrush" Color="#282A2E" />
+                    <SolidColorBrush x:Key="KcapModernSideHoverBrush" Color="#32353E" />
+                    <SolidColorBrush x:Key="KcapModernSidePressedBrush" Color="#3D3F47" />
+                    <SolidColorBrush x:Key="KcapModernSideSelectionBrush" Color="#373940" />
                     <SolidColorBrush x:Key="KcapModernSideRimBrush" Color="#90939E" />
-                    <SolidColorBrush x:Key="KcapModernSideBadgeBrush" Color="#38393B" />
+                    <SolidColorBrush x:Key="KcapModernSideSelectionRimBrush" Color="#76787F" />
+                    <SolidColorBrush x:Key="KcapModernSideBadgeBrush" Color="#353638" />
                     <SolidColorBrush x:Key="KcapModernBackdropScrimBrush" Color="#EB17181B" />
-                    <SolidColorBrush x:Key="KcapModernSelectionBrush" Color="#3A3C43" />
+                    <SolidColorBrush x:Key="KcapModernSelectionBrush" Color="#373940" />
                     <SolidColorBrush x:Key="KcapModernSelectionBorderBrush" Color="#555862" />
                     <SolidColorBrush x:Key="KcapModernSegmentTrackBrush" Color="#1B1C1F" />
                     <SolidColorBrush x:Key="KcapModernSegmentThumbBrush" Color="#33353C" />

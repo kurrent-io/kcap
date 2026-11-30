@@ -247,7 +247,7 @@
         </Style>
         <Style Selector=":is(TopLevel).modern Border.railSession.selected">
             <Setter Property="Background" Value="{DynamicResource KcapModernSideSelectionBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSideRimBrush}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSideSelectionRimBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.selected">
