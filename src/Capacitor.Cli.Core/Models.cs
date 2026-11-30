@@ -1993,7 +1993,10 @@ public readonly record struct LiveAgentInfo(
         string?        LaunchStage  = null,
         string?        AccountDirectory = null,
         string?        AccountId        = null,
-        string?        AccountLabel     = null
+        string?        AccountLabel     = null,
+        // Completed turns this incarnation; null from a vendor that does not report it and from an older daemon.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        ulong?         TurnEnds         = null
     );
 
 /// <summary>An agent whose death could NOT be confirmed (record-write
