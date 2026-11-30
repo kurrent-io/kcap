@@ -122,4 +122,35 @@ public class InboxBellViewTests {
             window.Close();
         }
     });
+
+    /// The bell sits at the rail's right end, on the window's left side: the panel opens rightward over the window's
+    /// content, not leftward past the window's edge onto whatever is beside it.
+    [Test]
+    public Task The_panel_opens_into_the_window() => AvaloniaSession.RunWithNativePopupRootsAsync(async () => {
+        var api = new FakeInboxApi { Page = new(InboxReadKind.Ready, new() { UnreadCount = 1, Items = [new() { LogicalId = "n1", Version = 1,
+            IsUnread = true, Type = "pass_received", Title = "Pavel passed you work", UpdatedAt = DateTimeOffset.UtcNow }] }) };
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
+        using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => { });
+        var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System) { Inbox = bell };
+        // Room on the screen to the window's left, so nothing but the placement keeps the panel off it.
+        var window = new MainWindow { DataContext = vm, Width = 1200, Height = 900, WindowStartupLocation = WindowStartupLocation.Manual,
+            Position = new PixelPoint(700, 0) };
+        try {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var button = window.FindDescendantOfType<SessionRailView>()!.FindControl<Button>("RailInboxButton")!;
+            var flyout = (Flyout)button.Flyout!;
+            flyout.ShowAt(button);
+            Dispatcher.UIThread.RunJobs();
+
+            var popup = TopLevel.GetTopLevel((InboxPanelView)flyout.Content!)!;
+            var left = popup.PointToScreen(default).X - window.PointToScreen(default).X;
+            var bellLeft = button.PointToScreen(default).X - window.PointToScreen(default).X;
+            await Assert.That(left).IsGreaterThanOrEqualTo(0);
+            await Assert.That(left).IsGreaterThanOrEqualTo(bellLeft);
+            await Assert.That(left + popup.Bounds.Width).IsLessThanOrEqualTo(window.Bounds.Width);
+        } finally {
+            window.Close();
+        }
+    });
 }

@@ -1206,7 +1206,9 @@
                                 ToolTip.Tip="Notifications" AutomationProperties.Name="{Binding AccessibleName, FallbackValue=Notifications}">
                             <views:AppIcon Kind="Bell" Size="16" Foreground="{StaticResource KcapMutedBrush}" />
                             <Button.Flyout>
-                                <Flyout Placement="TopEdgeAlignedRight" VerticalOffset="6" FlyoutPresenterClasses="kcapPanel"
+                                <!-- Left-aligned to the bell at the rail's right end, so the panel opens over the window's
+                                     content rather than past the window's left edge. -->
+                                <Flyout Placement="TopEdgeAlignedLeft" VerticalOffset="6" FlyoutPresenterClasses="kcapPanel"
                                         Opened="OnInboxFlyoutOpened" Closed="OnInboxFlyoutClosed">
                                     <inboxViews:InboxPanelView x:Name="RailInboxPanel" />
                                 </Flyout>
