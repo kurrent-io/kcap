@@ -29,7 +29,7 @@ public class InboxBellViewTests {
                     UpdatedAt = DateTimeOffset.UtcNow, LinkUrl = "/passes/p1", LinkLabel = "Open pass" }],
             }),
         };
-        var status = new BehaviorSubject<Capacitor.Client.ServerLaneStatus>(new(Capacitor.Client.ServerLaneState.Connected));
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
         var settingsOpened = 0;
         using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => settingsOpened++);
         var service = new FakeDaemonClientService();
@@ -73,7 +73,7 @@ public class InboxBellViewTests {
     [Test]
     public Task Without_notifications_the_footer_keeps_only_help() => AvaloniaSession.RunOnUiAsync(async () => {
         var api = new FakeInboxApi { Surfaces = new(InboxReadKind.Ready, new UserSurfacesResponseDto { Notifications = false }) };
-        var status = new BehaviorSubject<Capacitor.Client.ServerLaneStatus>(new(Capacitor.Client.ServerLaneState.Connected));
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
         using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => { });
         var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System) { Inbox = bell };
         var window = new MainWindow { DataContext = vm };
@@ -96,7 +96,7 @@ public class InboxBellViewTests {
         var items = Enumerable.Range(0, 40).Select(i => new NotificationItemDto { LogicalId = $"n{i}", Version = 1, IsUnread = true,
             Type = "pass_received", Title = $"Pavel passed you work {i}", UpdatedAt = DateTimeOffset.UtcNow }).ToList();
         var api = new FakeInboxApi { Page = new(InboxReadKind.Ready, new() { UnreadCount = items.Count, Items = items }) };
-        var status = new BehaviorSubject<Capacitor.Client.ServerLaneStatus>(new(Capacitor.Client.ServerLaneState.Connected));
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
         using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => { });
         var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System) { Inbox = bell };
         var window = new MainWindow { DataContext = vm, Height = openedAt };
