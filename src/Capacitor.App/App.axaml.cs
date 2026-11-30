@@ -2076,6 +2076,8 @@ public partial class App : Application {
         window.ShowPage(page);
         _ = vm.Harnesses!.RescanAsync();
         _ = vm.Capture.RefreshVisibilityOptionsAsync();
+        // Unowned, the platform would centre it on the primary monitor even when the main window is on another.
+        window.PlaceOver(_coordinator?.Window ?? desktop.MainWindow);
         window.Show();
         window.Activate();
         return true;

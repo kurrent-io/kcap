@@ -7,7 +7,7 @@
         x:DataType="vm:SettingsViewModel"
         Title="kcap — Settings"
         Icon="avares://kcap-desktop/Assets/kcap-icon.png"
-        Width="860" Height="640" MinWidth="760" MinHeight="520" CanResize="True" WindowStartupLocation="CenterOwner"
+        Width="860" Height="640" CanResize="False" CanMaximize="False" WindowStartupLocation="CenterOwner"
         Classes="settingsShellWindow"
         ExtendClientAreaToDecorationsHint="True">
     <Panel>
