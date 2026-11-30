@@ -1301,6 +1301,10 @@ public class SessionRailViewModelTests {
             await Assert.That(rail.Groups.Select(g => g.IsSectionStart)).IsEquivalentTo(
                 [false, false, false, true, false, true],
                 CollectionOrdering.Matching);
+            // Only the Folders tier is titled; No repository already names itself in its header.
+            await Assert.That(rail.Groups.Select(g => g.SectionTitle)).IsEquivalentTo(
+                ["", "", "", "Folders", "", ""],
+                CollectionOrdering.Matching);
 
             // Ascending flips within each section while keeping Repositories -> Folders -> No repository.
             rail.Descending = false;

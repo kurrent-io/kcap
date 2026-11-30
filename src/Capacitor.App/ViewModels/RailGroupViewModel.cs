@@ -39,8 +39,15 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
     /// Marks the first group of a new repository-rail tier (e.g. first Folder after Repositories, or No repository).
     public bool IsSectionStart {
         get;
-        internal set => this.RaiseAndSetIfChanged(ref field, value);
+        internal set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(SectionTitle));
+            this.RaisePropertyChanged(nameof(HasSectionTitle));
+        }
     }
+    /// Names the tier this group opens. "No repository" is left untitled because its own header already names it.
+    public string SectionTitle => IsSectionStart && IsFolder ? "Folders" : "";
+    public bool HasSectionTitle => SectionTitle.Length > 0;
     internal DateTime LatestActivityAt { get; private set; }
     internal DateTime LatestCreatedAt { get; private set; }
     internal int BestAttentionRank { get; private set; } = 2;
