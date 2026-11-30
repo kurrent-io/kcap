@@ -47,9 +47,10 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         TerminalNotices.For(Terminal.State, Terminal.ReattachCommand, Terminal.DetachCommand, Terminal.RetryResolveCommand);
 
     // Keep the terminal laid out behind the centered notice so the attach can use its measured size.
+    // A session no restart resumed has no process, so its blank screen gives way to the notice too.
     public bool HasTerminalPaneNotice => IsTerminalActive && Terminal.State.Phase is
         TerminalSessionPhase.Resolving or TerminalSessionPhase.Connecting or TerminalSessionPhase.Resuming
-        or TerminalSessionPhase.NotFound or TerminalSessionPhase.Failed;
+        or TerminalSessionPhase.NotFound or TerminalSessionPhase.Failed or TerminalSessionPhase.Interrupted;
     public SessionConnectionPresentation? TerminalPaneNotice => HasTerminalPaneNotice ? ConnectionNotice ?? TerminalNotice : null;
     public bool ShowsTerminalSurface => IsTerminalActive && !HasTerminalPaneNotice;
 

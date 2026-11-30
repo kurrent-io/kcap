@@ -210,6 +210,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         this.RaisePropertyChanged(nameof(HasQueuedMessages));
         this.RaisePropertyChanged(nameof(HasDeliveryNotices));
         this.RaisePropertyChanged(nameof(QueueSummary));
+        this.RaisePropertyChanged(nameof(ShowsComposerBand));
     }
 
     /// Moves rows rather than rebuilding the view, so a bound row keeps its container.
@@ -364,6 +365,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         this.RaisePropertyChanged(nameof(EmptyState));
         this.RaisePropertyChanged(nameof(ShowsEmptyState));
         this.RaisePropertyChanged(nameof(ComposerHint));
+        this.RaisePropertyChanged(nameof(ShowsComposerBand));
     }
 
     /// The chips staged for the next prompt. A send clears the ones it carried, never the tray.
@@ -508,6 +510,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// A notice over the chat already says why nothing can be sent, so the composer does not repeat it.
     public string ComposerHint =>
         (HasWorkspaceNotice || ShowsNotResumedNotice) && _input.Availability != SendAvailability.Ready ? "" : _composerHint.Value;
+
+    /// A session no restart resumed has no process to message, so while its notice stands in for an
+    /// empty chat the band under it leaves rather than reserving the space, unless it still holds
+    /// messages the user can act on.
+    public bool ShowsComposerBand =>
+        HasQueuedMessages || HasDeliveryNotices || Held is { HasItems: true }
+        || !(ShowsNotResumedNotice && _input.Availability != SendAvailability.Ready);
 
     UsageLimitNoticeDto? _usageLimit;
     TerminalDialogDto? _terminalDialog;
@@ -966,7 +975,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _drafts = drafts;
         _findMemory = findMemory;
         Held = heldMessages;
-        if (heldMessages is not null) _disposables.Add(heldMessages);
+        if (heldMessages is not null) {
+            _disposables.Add(heldMessages);
+            heldMessages.WhenAnyValue(h => h.HasItems)
+                .Subscribe(_ => this.RaisePropertyChanged(nameof(ShowsComposerBand)))
+                .DisposeWith(_disposables);
+        }
         _origin = origin;
         _agentId = agentId;
         _composerText = drafts?.Get(origin, agentId) ?? "";
@@ -1150,7 +1164,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             .DisposeWith(_disposables);
 
         _input.WhenAnyValue(i => i.Availability)
-            .Subscribe(_ => SyncPendingCardItems())
+            .Subscribe(_ => {
+                SyncPendingCardItems();
+                this.RaisePropertyChanged(nameof(ShowsComposerBand));
+            })
             .DisposeWith(_disposables);
 
         // The view reaches the gate through the sink, so its two members are the ones the binding

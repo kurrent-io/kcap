@@ -7,6 +7,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Remote.Models;
 using Microsoft.Extensions.Time.Testing;
+using ReactiveUI.Reactive;
 using TUnit.Assertions.Enums;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 using static Capacitor.App.Tests.Unit.WorkspaceFixtures;
@@ -416,8 +417,8 @@ public partial class ChatTabViewModelTests {
 
     /// A daemon restart that did not resume the agent leaves a row with no process and no transcript
     /// path, so nothing will ever arrive: the empty chat says why and how to recover instead of
-    /// waiting, offers no terminal to look at, leaves the composer hint from repeating it, and goes
-    /// back to waiting once the agent resumes.
+    /// waiting, offers no terminal to look at, drops the composer band rather than keep its space, and
+    /// goes back to waiting once the agent resumes.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task An_empty_chat_of_an_agent_not_resumed_after_a_restart_says_so_instead_of_waiting() {
@@ -439,11 +440,40 @@ public partial class ChatTabViewModelTests {
                 await Assert.That(h.Chat.ShowsTerminalOffer).IsFalse();
                 await Assert.That(raised).Contains(nameof(ChatTabViewModel.ComposerHint));
                 await Assert.That(h.Chat.ComposerHint).IsEmpty();
+                await Assert.That(raised).Contains(nameof(ChatTabViewModel.ShowsComposerBand));
+                await Assert.That(h.Chat.ShowsComposerBand).IsFalse();
 
                 await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                await Assert.That(h.Chat.ShowsComposerBand).IsTrue();
                 await Assert.That(h.Chat.PhaseNote).IsEqualTo("Waiting for chat…");
                 await Assert.That(h.Chat.EmptyState!.IsBusy).IsTrue();
                 await Assert.That(h.Chat.ShowsTerminalOffer).IsTrue();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// A send the transcript never echoed still waits in the band with its Discard, so an interruption
+    /// that empties the chat does not take the band with it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_message_still_waiting_keeps_the_composer_band_of_a_session_not_resumed() {
+        await RunOnUiAsync(async () => {
+            var input = new EndableInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                h.Chat.ComposerText = "hello";
+                await h.Chat.SendCommand.Execute().ToTask();
+                await Assert.That(h.Chat.HasQueuedMessages).IsTrue();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Interrupted" });
+                input.End();
+                await Assert.That(h.Chat.EmptyState!.Title).IsEqualTo("This session wasn’t resumed");
+                await Assert.That(h.Chat.ShowsComposerBand).IsTrue();
+
+                await h.Chat.DiscardQueuedCommand.Execute(h.Chat.QueuedMessages[0]).ToTask();
+                await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+                await Assert.That(h.Chat.ShowsComposerBand).IsFalse();
             } finally { await h.TeardownAsync(); }
         });
     }
@@ -615,6 +645,16 @@ public partial class ChatTabViewModelTests {
             await Assert.That(h.Chat.TerminalMenuClose).IsNull();
         } finally { await h.TeardownAsync(); }
     });
+
+    /// Accepts sends until the session ends, as a terminal input does once its agent is interrupted.
+    sealed class EndableInput : AcceptingChatInput {
+        SendAvailability _availability = SendAvailability.Ready;
+        public override SendAvailability Availability => _availability;
+        public void End() {
+            _availability = SendAvailability.Ended;
+            this.RaisePropertyChanged(nameof(Availability));
+        }
+    }
 
     sealed class KeyRecordingInput : AcceptingChatInput {
         public List<byte> Keys { get; } = [];
