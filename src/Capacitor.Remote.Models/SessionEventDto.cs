@@ -15,5 +15,7 @@ public sealed record SessionEventDto {
     /// What a vendor stamped on the event beside its payload, one member per vendor; absent when none did,
     /// and from a server older than the vendor's member.
     [JsonPropertyName("vendors")]      public JsonElement? Vendors { get; init; }
+    /// The event was ingested from history injected into the agent's native session; a chat leaves it out.
+    [JsonPropertyName("is_injected_history")] public bool IsInjectedHistory { get; init; }
     [JsonIgnore] public JsonElement? Body => Payload is { ValueKind: JsonValueKind.Object } p ? p : Data;
 }

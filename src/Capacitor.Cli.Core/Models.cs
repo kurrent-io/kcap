@@ -1670,7 +1670,12 @@ public readonly record struct AcpEventEnvelope(
 
         // user_message — the images it carried. Local to the desktop chat, never serialized.
         [property: JsonIgnore]
-        IReadOnlyList<PromptImage>? Images = null
+        IReadOnlyList<PromptImage>? Images = null,
+
+        // The id of the context grant whose injected history this event was ingested from. Sent only when set.
+        [property: JsonPropertyName("injected_history")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? InjectedHistory = null
     );
 
 /// An image a prompt carried: its bytes when read from a local transcript, or the server stream that
