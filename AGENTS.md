@@ -330,6 +330,15 @@ Description: **before writing it, open [.github/PULL_REQUEST_TEMPLATE.md](.githu
   open something, such as a URL, a file or a linked image. Actions of equal rank that sit together in
   one row, such as a message's Copy and marks, share one variant, so their size, padding and hover
   match; actions of different ranks keep the variant their rank gives them.
+- Contrast and accessibility: when designing, adding or changing UI, use APCA as the main check
+  for text contrast, accounting for font size, weight and polarity (light on dark or dark on
+  light). Do not hold all text to one APCA threshold: the Lc a piece of text needs depends on its
+  size, weight and use. Also meet WCAG 2.2 AA, including non-text contrast for icons, controls,
+  focus and other interactive states. Check light and dark themes, secondary text, placeholders
+  and syntax highlighting included. Keep the visual hierarchy working in each theme rather than
+  inverting colors mechanically or giving every surface the same elevation. Judge by computed
+  contrast values, not by eye, and never by WCAG ratios alone: APCA covers perceptual
+  readability, WCAG covers minimum compliance, and both must pass.
 - Status tokens: `KcapSuccess*` (green) and `KcapWarning*` (orange/yellow) only on badges, pills, and
   glyphs that mean outcome or attention. Never on keys, titles, vendor/model chips, or "you are here".
 - In-flight vs. selection: `KcapActivity*` is active execution (running session indicator, `InProgress`
