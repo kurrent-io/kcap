@@ -23,9 +23,12 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     public const int PageSize = 20;
     public const int LivePageSize = 100;
     public const int OffsetCap = 500;
-    /// Each Load more re-reads every ended page it shows, so they go out together rather than one round
-    /// trip each — but no more at once than the server admits per user for listing reads
-    /// (ReadAdmissionOptions.Listing.MaxConcurrentPerUser); past that it refuses with 429.
+    /// Each Load more re-reads every ended session it shows, in requests as large as the server allows
+    /// (its listing MaxLimit), so a deep listing spends a fifth of the requests pages of 20 would.
+    internal const int EndedChunkSize = 100;
+    /// The chunks go out together rather than one round trip each — but no more at once than the
+    /// server admits per user for listing reads (ReadAdmissionOptions.Listing.MaxConcurrentPerUser);
+    /// past that it refuses with 429.
     const int EndedPagesInFlight = 2;
     /// A refusal is the server saying busy, not no: the requests it answered wait for the retry after
     /// its Retry-After, this many times in a row, before they are answered with the failure.
@@ -638,32 +641,36 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         var ended = new List<RepoSessionDto>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var total = 0;
-        var count = Math.Min(pages, OffsetCap / PageSize + 1);
-        var inFlight = new Queue<Task<ServerSessionsFetch>>();
+        // The pages shown are the prefix to read; the chunks that read it are the server's business.
+        var wanted = Math.Min(pages, OffsetCap / PageSize + 1) * PageSize;
+        var inFlight = new Queue<(int Limit, Task<ServerSessionsFetch> Read)>();
         using var abandon = new CancellationTokenSource();
         var next = 0;
         void Launch() {
-            for (; inFlight.Count < EndedPagesInFlight && next < count; next++)
-                inFlight.Enqueue(_fetch(new ServerSessionsQuery("ended", owner, PageSize, next * PageSize), abandon.Token));
+            for (; inFlight.Count < EndedPagesInFlight && next < wanted; next += EndedChunkSize) {
+                var limit = Math.Min(EndedChunkSize, wanted - next);
+                inFlight.Enqueue((limit, _fetch(new ServerSessionsQuery("ended", owner, limit, next), abandon.Token)));
+            }
         }
-        // Pages past a short or failed one are dropped unread, exactly as a one-by-one read would never ask.
+        // Chunks past a short or failed one are dropped unread, exactly as a one-by-one read would never ask.
         void Abandon() {
             abandon.Cancel();
             foreach (var pending in inFlight) {
-                _ = pending.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                _ = pending.Read.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
                     TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             }
         }
         try {
             Launch();
             while (inFlight.Count > 0) {
-                var result = await inFlight.Dequeue().ConfigureAwait(false);
+                var (asked, read) = inFlight.Dequeue();
+                var result = await read.ConfigureAwait(false);
                 if (result.Unauthorized) return (null, true, null);
                 if (result.Rows is null)
                     return (new Snapshot(all.Rows, owner is null ? null : scoped.Rows, [.. ended], total, liveNotShown, EndedPartial: true), false, result.RetryAfter);
                 total = result.Total;
                 foreach (var row in result.Rows) if (seen.Add(row.SessionId)) ended.Add(row);
-                if (result.Rows.Length < PageSize) break;
+                if (result.Rows.Length < asked) break;
                 Launch();
             }
         } finally {
