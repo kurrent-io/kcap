@@ -23,6 +23,7 @@ using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Setup;
 using NSubstitute;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.App.Tests.Unit.Views;
 
@@ -759,6 +760,34 @@ public class SettingsWindowSmokeTests {
         } finally { window.Close(); }
     });
 
+    /// The sidebar groups pages by what they apply to: the profile card heads the current profile's
+    /// pages, then the pages shared by every profile on this computer, then the desktop app's own.
+    [Test]
+    public Task Sidebar_groups_pages_by_profile_all_profiles_and_app() => AvaloniaSession.RunOnUiAsync(async () => {
+        ConfigMutator.Mutate(Config.Root, c => c with { Profiles = new() {
+            ["work"] = new Profile { ServerUrl = "https://work.example", Daemon = new DaemonSettings { Name = "daemon-a", MaxAgents = 5 } }
+        } });
+        using var notifications = new NotificationSettingsService(Config.PathTo("notifications.json"));
+        using var vm = MakeViewModel(notifications);
+        var window = new SettingsWindow { DataContext = vm };
+        try {
+            window.Show();
+            Settle(window);
+            var tabs = window.FindControl<TabControl>("SettingsTabs")!;
+            var order = tabs.Items.OfType<TabItem>()
+                .Where(item => item.Name != "ProfilesTab")
+                .Select(item => item is SettingsSectionHeader header ? $"[{header.Header}]" : AutomationProperties.GetName(item) ?? "")
+                .ToList();
+
+            await Assert.That(order).IsEquivalentTo([
+                "Privacy", "Daemon", "Experimental", "Search", "Background intelligence",
+                "[All profiles]", "Harnesses", "Accounts", "Usage data",
+                "[App]", "Appearance", "Notifications", "About kcap"
+            ], CollectionOrdering.Matching);
+            await Assert.That(tabs.SelectedItem).IsSameReferenceAs(window.FindControl<TabItem>("PrivacyTab"));
+        } finally { window.Close(); }
+    });
+
     /// The sidebar's group labels read as headings with their own text, not as unnamed tabs a
     /// screen reader calls unavailable, and they offer nothing to select.
     [Test]
@@ -776,7 +805,7 @@ public class SettingsWindowSmokeTests {
                 .Select(ControlAutomationPeer.CreatePeerForElement)
                 .ToList();
 
-            await Assert.That(peers.Select(peer => peer.GetName())).IsEquivalentTo(["This profile", "This computer"]);
+            await Assert.That(peers.Select(peer => peer.GetName())).IsEquivalentTo(["All profiles", "App"]);
             foreach (var peer in peers) {
                 await Assert.That(peer.GetAutomationControlType()).IsEqualTo(AutomationControlType.Text);
                 await Assert.That(peer.GetHeadingLevel()).IsEqualTo(2);
@@ -784,6 +813,9 @@ public class SettingsWindowSmokeTests {
                 await Assert.That(peer.IsKeyboardFocusable()).IsFalse();
                 await Assert.That(peer.GetProvider<ISelectionItemProvider>()).IsNull();
             }
+            var profileHeading = ControlAutomationPeer.CreatePeerForElement(window.FindControl<TextBlock>("ProfileGroupHeading")!);
+            await Assert.That(profileHeading.GetName()).IsEqualTo("Profile");
+            await Assert.That(profileHeading.GetHeadingLevel()).IsEqualTo(2);
         } finally { window.Close(); }
     });
 
