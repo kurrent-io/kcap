@@ -410,7 +410,7 @@
                                                 <Binding Path="Uploading" />
                                             </MultiBinding>
                                         </ToolTip.Tip>
-                                        <views:AppIcon Kind="ArrowUp" Size="16" Foreground="{StaticResource KcapOnPrimaryBrush}" />
+                                        <views:AppIcon Kind="ArrowUp" Size="16" />
                                     </Button>
                                 </Grid>
                             </StackPanel>

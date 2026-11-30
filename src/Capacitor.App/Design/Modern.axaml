@@ -367,11 +367,14 @@
         <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern ToggleSwitch.kcapSwitch:checked /template/ Border#SwitchTrack">
-        <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern ToggleSwitch.kcapSwitch:checked /template/ Border#SwitchThumb">
-        <Setter Property="Background" Value="{StaticResource KcapTextBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ToggleSwitch.kcapSwitch:checked:focus-visible /template/ Border#SwitchTrack">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapSurfaceBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass TabItem.settingsNav:not(:selected):pointerover">
         <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
