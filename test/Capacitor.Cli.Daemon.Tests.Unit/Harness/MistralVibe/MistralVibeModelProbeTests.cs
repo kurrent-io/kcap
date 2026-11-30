@@ -146,6 +146,7 @@ public class MistralVibeModelProbeTests {
         var first = await probe.ProbeAsync(cli, CancellationToken.None);
         await probe.Background.WaitAsync(HangGuard);
         var second = await probe.ProbeAsync(cli, CancellationToken.None);
+        await probe.Background.WaitAsync(HangGuard);
 
         await Assert.That(first).IsNull();
         await Assert.That(refreshed).IsEqualTo(1);
@@ -163,6 +164,7 @@ public class MistralVibeModelProbeTests {
 
         var restarted = Probe(spawner);
         var models    = await restarted.ProbeAsync(cli, CancellationToken.None);
+        await restarted.Background.WaitAsync(HangGuard);
 
         await Assert.That(models).IsNotNull();
         await Assert.That(spawner.Count).IsEqualTo(1);
@@ -209,6 +211,24 @@ public class MistralVibeModelProbeTests {
 
         await Assert.That(withinBackoff).IsEqualTo(1);
         await Assert.That(spawner.Count).IsEqualTo(2);
+    }
+
+    /// <summary>With the files unchanged nothing else would ask again, so a signed-out Vibe that is
+    /// signed in later would never be listed.</summary>
+    [Test]
+    public async Task A_failed_probe_asks_for_a_refresh_once_its_backoff_passes() {
+        var time = new FakeTimeProvider(DateTimeOffset.UnixEpoch);
+        var refreshed = 0;
+        await using var spawner = new Spawner { Arrange = a => a.FailNextInitialize(-32000, "Authentication required") };
+        using var probe = Probe(spawner, time, () => Interlocked.Increment(ref refreshed));
+
+        await probe.ProbeAsync(Cli(), CancellationToken.None);
+        await probe.Background.WaitAsync(HangGuard);
+        var beforeBackoff = refreshed;
+        time.Advance(MistralVibeModelProbe.FailureBackoff);
+
+        await Assert.That(beforeBackoff).IsEqualTo(0);
+        await Assert.That(refreshed).IsEqualTo(1);
     }
 
     /// <summary>A Vibe session start rewrites its experiment cache, and an experiment can add a model, so

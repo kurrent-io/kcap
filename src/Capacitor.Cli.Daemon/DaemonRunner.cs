@@ -1712,7 +1712,10 @@ public static partial class DaemonRunner {
             : VendorModelCatalogs.ProbeByAccountAsync(accountFactory, perAccount, ct, ceiling);
         await Task.WhenAll(vendorProbe, accountProbe);
 
-        config.VendorModels          = await vendorProbe;
+        // A vendor that probes in the background can publish its list while a slower vendor holds startup
+        // here, and that list is newer than the one startup read.
+        config.VendorModels          = VendorModelCatalogs.Merge(await vendorProbe,
+            config.VendorModels ?? new Dictionary<string, VendorModelOption[]>(StringComparer.Ordinal));
         config.VendorModelsByAccount = await accountProbe;
     }
 

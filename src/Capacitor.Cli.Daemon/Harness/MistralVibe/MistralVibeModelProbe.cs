@@ -30,7 +30,7 @@ internal sealed partial class MistralVibeModelProbe(
         TimeProvider     time,
         ILogger          logger,
         Func<string, string, (Stream Input, Stream Output, IAcpProcess Process)> start,
-        Action?          requestRefresh) : IVendorModelProbe {
+        Action?          requestRefresh) : IVendorModelProbe, IDisposable {
     /// <summary>vibe-acp 3.0.1 answered <c>session/new</c> 14 s after spawn when warm and 24 s cold.</summary>
     internal static readonly TimeSpan Deadline = TimeSpan.FromSeconds(60);
 
@@ -51,6 +51,7 @@ internal sealed partial class MistralVibeModelProbe(
     bool            _rerun;
     string?         _failedKey;
     DateTimeOffset  _failedAt;
+    ITimer?         _retry;
 
     string KeyPath          => Path.Combine(directory, $"{Vendor}.inputs");
     string WorkingDirectory => Path.Combine(directory, "cwd");
@@ -115,7 +116,7 @@ internal sealed partial class MistralVibeModelProbe(
                 .ConfigureAwait(false);
 
             if (models is null) {
-                lock (_gate) (_failedKey, _failedAt) = (key, time.GetUtcNow());
+                Fail(key);
                 return;
             }
 
@@ -125,6 +126,7 @@ internal sealed partial class MistralVibeModelProbe(
             if (changed) LogModels(logger, models.Count);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             LogNotKept(logger, ex);
+            Fail(key);
         } finally {
             bool rerun;
             lock (_gate) {
@@ -134,6 +136,20 @@ internal sealed partial class MistralVibeModelProbe(
             }
             if (changed || rerun) requestRefresh?.Invoke();
         }
+    }
+
+    /// <summary>Holds the failed inputs back for the backoff, then asks for a refresh: while the files stay
+    /// as they are, nothing else would ask again.</summary>
+    void Fail(string key) {
+        lock (_gate) {
+            (_failedKey, _failedAt) = (key, time.GetUtcNow());
+            _retry?.Dispose();
+            _retry = time.CreateTimer(_ => requestRefresh?.Invoke(), null, FailureBackoff, Timeout.InfiniteTimeSpan);
+        }
+    }
+
+    public void Dispose() {
+        lock (_gate) _retry?.Dispose();
     }
 
     const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
