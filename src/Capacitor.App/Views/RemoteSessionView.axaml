@@ -54,7 +54,7 @@
                         </Button>
                     </Panel>
                     <Button x:Name="OpenInWebButton" Command="{Binding OpenInWebCommand}"
-                            Classes="kcapGhost kcapIcon" ToolTip.Tip="Open in web" AutomationProperties.Name="Open in web">
+                            Classes="kcapGhost kcapIcon opens" ToolTip.Tip="Open in web" AutomationProperties.Name="Open in web">
                         <views:AppIcon Kind="ExternalLink" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
                     </Button>
                     <Button x:Name="StopButton" Content="{Binding StopLabel}" Command="{Binding StopCommand}" Classes="kcapDanger"

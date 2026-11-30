@@ -55,6 +55,7 @@ public sealed class InboxRunsText : TextBlock {
             Content = text, Command = OpenCommand, CommandParameter = url, VerticalAlignment = VerticalAlignment.Bottom,
         };
         button.Classes.Add("kcapLink");
+        button.Classes.Add("opens");
         ToolTip.SetTip(button, url);
         return new InlineUIContainer(button) { BaselineAlignment = BaselineAlignment.TextBottom };
     }

@@ -25,7 +25,7 @@
                         Classes="kcapPrimary" VerticalAlignment="Center" Content="Fix it"
                         ToolTip.Tip="Ask the agent to fix what keeps this pull request from merging"
                         AutomationProperties.Name="Ask the agent to fix this pull request" />
-                <Button Grid.Column="3" Command="{Binding OpenGitHubCommand}" Classes="kcapGhost kcapQuiet prFlushRight" IsEnabled="{Binding CanOpenSource}"
+                <Button Grid.Column="3" Command="{Binding OpenGitHubCommand}" Classes="kcapGhost kcapQuiet opens prFlushRight" IsEnabled="{Binding CanOpenSource}"
                         AutomationProperties.Name="Open pull request in browser" VerticalAlignment="Center">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock Text="{Binding ProviderLabel}" VerticalAlignment="Center" />
@@ -139,7 +139,7 @@
                                         <TextBlock Text="Review re-requested" Classes="prNote" IsVisible="{Binding ReRequested}" />
                                     </StackPanel>
                                     <views:PullRequestStatusLabel Grid.Column="2" DataContext="{Binding Status}" VerticalAlignment="Center" />
-                                    <Button Grid.Column="3" Classes="kcapGhost kcapIcon" IsVisible="{Binding HasLink}" VerticalAlignment="Center"
+                                    <Button Grid.Column="3" Classes="kcapGhost kcapIcon opens" IsVisible="{Binding HasLink}" VerticalAlignment="Center"
                                             Command="{Binding $parent[views:PullRequestReader].((vm:PullRequestContextViewModel)DataContext).OpenRowCommand}"
                                             CommandParameter="{Binding}" AutomationProperties.Name="Open review in browser" ToolTip.Tip="Open review in browser">
                                         <views:AppIcon Kind="ExternalLink" Size="14" Classes="prExternal" />
@@ -161,7 +161,7 @@
                                         <TextBlock Text="{Binding ItemNote}" IsVisible="{Binding HasItemNote}" Classes="prNote" />
                                     </StackPanel>
                                     <views:PullRequestStatusLabel Grid.Column="1" DataContext="{Binding Status}" VerticalAlignment="Center" />
-                                    <Button Grid.Column="2" Classes="kcapGhost kcapIcon" IsVisible="{Binding HasLink}" VerticalAlignment="Center"
+                                    <Button Grid.Column="2" Classes="kcapGhost kcapIcon opens" IsVisible="{Binding HasLink}" VerticalAlignment="Center"
                                             Command="{Binding $parent[views:PullRequestReader].((vm:PullRequestContextViewModel)DataContext).OpenRowCommand}"
                                             CommandParameter="{Binding}" AutomationProperties.Name="Open check in browser" ToolTip.Tip="Open check in browser">
                                         <views:AppIcon Kind="ExternalLink" Size="14" Classes="prExternal" />
@@ -181,7 +181,7 @@
                                             <TextBlock Text="{Binding Title}" FontWeight="SemiBold" FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapTextBrush}" TextWrapping="Wrap" />
                                             <TextBlock Text="{Binding Detail}" Classes="prNote" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                         </StackPanel>
-                                        <Button Grid.Column="1" Classes="kcapGhost kcapIcon" IsVisible="{Binding HasLink}" VerticalAlignment="Top"
+                                        <Button Grid.Column="1" Classes="kcapGhost kcapIcon opens" IsVisible="{Binding HasLink}" VerticalAlignment="Top"
                                                 Command="{Binding $parent[views:PullRequestReader].((vm:PullRequestContextViewModel)DataContext).OpenRowCommand}"
                                                 CommandParameter="{Binding}" AutomationProperties.Name="Open comment in browser" ToolTip.Tip="Open in browser">
                                             <views:AppIcon Kind="ExternalLink" Size="14" Classes="prExternal" />

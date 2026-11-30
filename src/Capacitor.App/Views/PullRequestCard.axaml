@@ -39,7 +39,7 @@
                                views:TrimmedTextTooltip.ShowOnlyWhenTrimmed="True" ToolTip.Tip="{Binding RepositoryLabel}" />
                 </StackPanel>
                 <Button x:Name="OpenGitHubButton" Grid.Column="1" Command="{Binding OpenGitHubCommand}" IsEnabled="{Binding CanOpenSource}"
-                        IsVisible="{Binding ShowsOpenSource}" Classes="kcapGhost kcapQuiet prLinkTip" VerticalAlignment="Center"
+                        IsVisible="{Binding ShowsOpenSource}" Classes="kcapGhost kcapQuiet opens prLinkTip" VerticalAlignment="Center"
                         AutomationProperties.Name="Open pull request in browser">
                     <StackPanel Orientation="Horizontal" Spacing="6">
                         <TextBlock Text="{Binding ProviderLabel}" VerticalAlignment="Center" />

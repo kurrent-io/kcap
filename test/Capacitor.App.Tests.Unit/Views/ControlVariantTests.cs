@@ -417,6 +417,26 @@ public class ControlVariantTests {
         });
 
     [Test]
+    [MethodDataSource(nameof(ButtonVariants))]
+    [Arguments("kcapField")]
+    [Arguments("kcapLink")]
+    public Task A_button_keeps_the_arrow(string variant) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new Rig(variant);
+        rig.Hover();
+        await Assert.That(rig.Button.Cursor?.ToString() ?? "Arrow").IsEqualTo("Arrow");
+    });
+
+    [Test]
+    [MethodDataSource(nameof(ButtonVariants))]
+    [Arguments("kcapLink")]
+    public Task A_button_that_opens_something_shows_the_hand(string variant) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new Rig(variant);
+        rig.Button.Classes.Add("opens");
+        rig.Hover();
+        await Assert.That(rig.Button.Cursor?.ToString()).IsEqualTo("Hand");
+    });
+
+    [Test]
     public Task A_field_shows_where_it_begins_and_a_readable_placeholder() => AvaloniaSession.RunOnUiAsync(async () => {
         var surface = ((ISolidColorBrush)Application.Current!.FindResource("KcapSurfaceBrush")!).Color;
         var field = new TextBox { Classes = { "kcapField" }, PlaceholderText = "Search" };
