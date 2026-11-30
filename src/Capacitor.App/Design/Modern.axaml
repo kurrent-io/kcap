@@ -33,6 +33,7 @@
                     <SolidColorBrush x:Key="KcapModernSidePressedBrush" Color="#E3DFEA" />
                     <SolidColorBrush x:Key="KcapModernSideSelectionBrush" Color="#E4E0EB" />
                     <SolidColorBrush x:Key="KcapModernSideRimBrush" Color="#7E758A" />
+                    <SolidColorBrush x:Key="KcapModernSideBadgeBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="KcapModernWorkspaceBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="KcapModernBackdropScrimBrush" Color="#E6FAF9FB" />
                     <SolidColorBrush x:Key="KcapModernSelectionBrush" Color="#E6E3EC" />
@@ -87,6 +88,7 @@
                     <SolidColorBrush x:Key="KcapModernSidePressedBrush" Color="#40424A" />
                     <SolidColorBrush x:Key="KcapModernSideSelectionBrush" Color="#3A3C43" />
                     <SolidColorBrush x:Key="KcapModernSideRimBrush" Color="#90939E" />
+                    <SolidColorBrush x:Key="KcapModernSideBadgeBrush" Color="#38393B" />
                     <SolidColorBrush x:Key="KcapModernBackdropScrimBrush" Color="#EB17181B" />
                     <SolidColorBrush x:Key="KcapModernSelectionBrush" Color="#3A3C43" />
                     <SolidColorBrush x:Key="KcapModernSelectionBorderBrush" Color="#555862" />
@@ -770,6 +772,14 @@
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldFocusShadow}" />
     </Style>
 
+    <!-- Grey status badges would melt into the tinted side panes; coloured ones already carry their own fill. -->
+    <Style Selector=":is(TopLevel).modern views|SessionRailView Border.kcapBadge.inflight:not(.success):not(.neutral),
+                     :is(TopLevel).modern views|SessionRailView Border.kcapBadge.neutral,
+                     :is(TopLevel).modern views|WorkContextView Border.kcapBadge.inflight:not(.success):not(.neutral),
+                     :is(TopLevel).modern views|WorkContextView Border.kcapBadge.neutral">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSideBadgeBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+    </Style>
     <!-- Side-pane controls share state fills across the pane, cards and flyouts. -->
     <Style Selector=":is(TopLevel).modern views|SessionRailView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
                      :is(TopLevel).modern views|WorkContextView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
