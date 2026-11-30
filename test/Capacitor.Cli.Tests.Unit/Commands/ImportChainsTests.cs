@@ -102,6 +102,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, c, _, _) => completedLines.Add($"Loading {c.SessionId}..."),
             OnTitleTaskReady      = _ => { },
@@ -156,6 +157,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => { },
@@ -232,15 +234,27 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => { },
             OnBackgroundWorkReady = _ => { },
         };
 
+        var active = new ConcurrentBag<string>();
+        var errored = new ConcurrentBag<string>();
+        events = events with {
+            OnSessionActive  = (_, sid) => active.Add(sid),
+            OnSessionErrored = (_, sid, _) => errored.Add(sid),
+        };
+
         using var client = new HttpClient();
         var deferred = await Import().ImportChainsAsync(client, _server.Url!, [[session]], events, CancellationToken.None);
         await Assert.That(deferred.Resumed).IsEqualTo(0);
+        await Assert.That(deferred.Active).IsEqualTo(1);
+        await Assert.That(deferred.Errored).IsEqualTo(0);
+        await Assert.That(active).IsEquivalentTo(["incomplete"]);
+        await Assert.That(errored).IsEmpty();
         await Assert.That(_server.LogEntries.Any(e => e.RequestMessage.Method == "POST")).IsFalse();
 
         await File.AppendAllTextAsync(session.FilePath, "\n");
@@ -266,6 +280,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, message) => errors.Add(message),
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => { },
@@ -311,6 +326,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, message) => errors.Add(message),
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => { },
@@ -352,6 +368,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => { },
@@ -365,6 +382,38 @@ public class ImportChainsTests : IDisposable {
             .Select(e => JsonNode.Parse(e.RequestMessage.Body!)!).ToArray();
         await Assert.That(batches.Select(b => b["lines"]!.AsArray().Count)).IsEquivalentTo([100, 1], CollectionOrdering.Matching);
         await Assert.That(batches[1]["events"]!.AsArray().Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Partial_import_of_a_transcript_shorter_than_the_server_holds_fails() {
+        StubAllHookEndpoints();
+        var session = MakeNew("shrunk", 3) with {
+            Status = ImportCommand.ClassificationStatus.Partial,
+            ResumeFromLine = 5,
+        };
+        var active  = new ConcurrentBag<string>();
+        var errored = new ConcurrentBag<string>();
+        var events = new ImportCommand.ChainWorkerEvents {
+            OnSessionStarted      = (_, _) => { },
+            OnSubagentStarted     = (_, _, _) => { },
+            OnSubagentFinished    = (_, _, _, _) => { },
+            OnSessionProgress     = (_, _, _) => { },
+            OnSessionErrored      = (_, sid, _) => errored.Add(sid),
+            OnSessionActive       = (_, sid) => active.Add(sid),
+            OnSessionWarning      = (_, _, _) => { },
+            OnSessionEnded        = (_, _, _, _) => { },
+            OnTitleTaskReady      = _ => { },
+            OnBackgroundWorkReady = _ => { },
+        };
+
+        using var client = new HttpClient();
+        var result = await Import().ImportChainsAsync(client, _server.Url!, [[session]], events, CancellationToken.None);
+
+        await Assert.That(result.Errored).IsEqualTo(1);
+        await Assert.That(result.Active).IsEqualTo(0);
+        await Assert.That(errored).IsEquivalentTo(["shrunk"]);
+        await Assert.That(active).IsEmpty();
+        await Assert.That(_server.LogEntries.Any(e => e.RequestMessage.Path.StartsWith("/hooks/session-end"))).IsFalse();
     }
 
     [Test]
@@ -391,6 +440,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, lines, total) => { progressLines.Add(lines); progressTotals.Add(total); },
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => { },
@@ -428,6 +478,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, total) => progressTotals.Add(total),
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => { },
@@ -459,6 +510,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, c, _, _) => order.Enqueue($"Loading {c.SessionId}..."),
             OnTitleTaskReady      = _ => { },
@@ -490,6 +542,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => { },
@@ -529,6 +582,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => { },
@@ -611,6 +665,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => { },
@@ -648,6 +703,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => Interlocked.Increment(ref titleTasks),
@@ -794,6 +850,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, _) => { },
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => Interlocked.Increment(ref ended),
             OnTitleTaskReady      = _ => Interlocked.Increment(ref titleTasks),
@@ -827,6 +884,7 @@ public class ImportChainsTests : IDisposable {
             OnSubagentFinished    = (_, _, _, _) => { },
             OnSessionProgress     = (_, _, _) => { },
             OnSessionErrored      = (_, _, _) => Interlocked.Increment(ref errored),
+            OnSessionActive       = (_, _) => { },
             OnSessionWarning      = (_, _, _) => { },
             OnSessionEnded        = (_, _, _, _) => { },
             OnTitleTaskReady      = _ => { },
