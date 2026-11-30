@@ -45,7 +45,8 @@ public class SettingsWindowSmokeTests {
             var daemon = window.FindControl<TabItem>("DaemonTab")!;
             var profiles = window.FindControl<TabItem>("ProfilesTab")!;
             var alerts = window.FindControl<TabItem>("NotificationsTab")!;
-            await Assert.That(window.CanResize).IsTrue();
+            await Assert.That(window.CanResize).IsFalse();
+            await Assert.That(window.CanMaximize).IsFalse();
             await Assert.That(profiles.IsEffectivelyVisible).IsFalse();
             var card = window.FindControl<Button>("ProfileCard")!;
             await Assert.That(card.IsEffectivelyEnabled).IsFalse();
@@ -72,8 +73,9 @@ public class SettingsWindowSmokeTests {
             Settle(window);
             await Assert.That(tabs.SelectedItem).IsEqualTo(daemon);
 
-            window.Width = window.MinWidth;
-            window.Height = window.MinHeight;
+            // A small screen bounds the fixed size, so the content still has to fit a smaller window.
+            window.Width = 760;
+            window.Height = 520;
             Settle(window);
             Click(window, alerts);
             var toggle = window.FindControl<ToggleSwitch>("IdleNotificationsToggle")!;
