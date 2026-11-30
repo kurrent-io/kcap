@@ -782,26 +782,27 @@ public class MainWindowSmokeTests {
             var view = window.FindDescendantOfType<SessionRailView>()!;
             var more = view.FindControl<Button>("RailShowMoreButton")!;
             var count = view.FindControl<TextBlock>("RailLoadedText")!;
+            var row = view.FindControl<Grid>("RailPagingRow")!;
             var cap = view.FindControl<TextBlock>("RailCapNote")!;
             await Assert.That(more.IsVisible).IsTrue();
-            await Assert.That(more.Content).IsEqualTo("Load more ended sessions");
-            await Assert.That(count.Text).IsEqualTo("20 of 84 ended sessions loaded");
+            await Assert.That(more.Content).IsEqualTo("Load 20 more");
+            await Assert.That(count.Text).IsEqualTo("20 of 84 ended sessions");
 
             rail.State = RailState.Live;
             Dispatcher.UIThread.RunJobs();
             await Assert.That(more.IsVisible).IsFalse();
-            await Assert.That(count.IsVisible).IsFalse();
+            await Assert.That(row.IsVisible).IsFalse();
             await Assert.That(cap.IsVisible).IsFalse();
 
             rail.State = RailState.Ended;
             Dispatcher.UIThread.RunJobs();
             await Assert.That(more.IsVisible).IsTrue();
-            await Assert.That(count.IsVisible).IsTrue();
+            await Assert.That(row.IsVisible).IsTrue();
 
             sessions.PagingSubject.OnNext(new ServerSessionsPaging(4, 4, 1, false, false));
             Dispatcher.UIThread.RunJobs();
             await Assert.That(more.IsVisible).IsFalse();
-            await Assert.That(count.IsVisible).IsFalse();
+            await Assert.That(row.IsVisible).IsFalse();
             await Assert.That(cap.IsVisible).IsFalse();
         } finally {
             window.Close();

@@ -2,6 +2,8 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using System.Reactive.Threading.Tasks;
+using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Remote.Models;
@@ -1036,12 +1038,22 @@ public class SessionRailViewModelTests {
             var (directory, sessions, _, _, rail) = BuildWithControls();
             using (directory) using (sessions) using (rail) {
                 sessions.PagingSubject.OnNext(new ServerSessionsPaging(12, 212, 1, true, false));
-                await Assert.That(rail.LoadedText).IsEqualTo("12 of 212 ended sessions loaded");
+                await Assert.That(rail.LoadedText).IsEqualTo("12 of 212 ended sessions");
                 await Assert.That(rail.ShowsShowMore).IsTrue();
+                await Assert.That(rail.ShowMoreLabel).IsEqualTo("Load 20 more");
                 await Assert.That(rail.AtCap).IsFalse();
 
-                await rail.ShowMoreCommand.Execute();
+                var gate = new TaskCompletionSource();
+                sessions.ShowMoreGate = gate.Task;
+                var loading = rail.ShowMoreCommand.Execute().ToTask();
+                await Assert.That(rail.ShowMoreLabel).IsEqualTo("Loading…");
+                await Assert.That(await rail.ShowMoreCommand.CanExecute.FirstAsync()).IsFalse();
+                gate.SetResult();
+                await loading;
                 await Assert.That(sessions.ShowMoreCalls).IsEqualTo(1);
+
+                sessions.PagingSubject.OnNext(new ServerSessionsPaging(204, 212, 11, true, false));
+                await Assert.That(rail.ShowMoreLabel).IsEqualTo("Load 8 more");
 
                 sessions.PagingSubject.OnNext(new ServerSessionsPaging(500, 1000, 25, false, true));
                 await Assert.That(rail.ShowsShowMore).IsFalse();
@@ -1129,7 +1141,7 @@ public class SessionRailViewModelTests {
                 await Assert.That(await rail.ShowMoreCommand.CanExecute.FirstAsync()).IsFalse();
 
                 rail.State = RailState.Ended;
-                await Assert.That(rail.LoadedText).IsEqualTo("20 of 84 ended sessions loaded");
+                await Assert.That(rail.LoadedText).IsEqualTo("20 of 84 ended sessions");
                 await Assert.That(rail.ShowsShowMore).IsTrue();
                 await Assert.That(await rail.ShowMoreCommand.CanExecute.FirstAsync()).IsTrue();
 
@@ -1139,7 +1151,7 @@ public class SessionRailViewModelTests {
                 await Assert.That(rail.AtCap).IsFalse();
 
                 rail.State = RailState.All;
-                await Assert.That(rail.LoadedText).IsEqualTo("500 of 1000 ended sessions loaded");
+                await Assert.That(rail.LoadedText).IsEqualTo("500 of 1000 ended sessions");
                 await Assert.That(rail.AtCap).IsTrue();
             }
         });
@@ -1301,9 +1313,15 @@ public class SessionRailViewModelTests {
             await Assert.That(rail.Groups.Select(g => g.IsSectionStart)).IsEquivalentTo(
                 [false, false, false, true, false, true],
                 CollectionOrdering.Matching);
-            // Only the Folders tier is titled; No repository already names itself in its header.
+            // Folders gets a titled rule above its first group; No repository's header is its rule.
             await Assert.That(rail.Groups.Select(g => g.SectionTitle)).IsEquivalentTo(
                 ["", "", "", "Folders", "", ""],
+                CollectionOrdering.Matching);
+            await Assert.That(rail.Groups.Select(g => g.ShowsSectionDivider)).IsEquivalentTo(
+                [false, false, false, true, false, false],
+                CollectionOrdering.Matching);
+            await Assert.That(rail.Groups.Select(g => g.TitlesSection)).IsEquivalentTo(
+                [false, false, false, false, false, true],
                 CollectionOrdering.Matching);
 
             // Ascending flips within each section while keeping Repositories -> Folders -> No repository.
@@ -1346,5 +1364,35 @@ public class SessionRailViewModelTests {
             rail.Descending = false;
             await Assert.That(Labels(rail)).IsEquivalentTo(descDays.Reverse(), CollectionOrdering.Matching);
         });
+    }
+
+    [Test]
+    [Arguments(20, 20, 0, "Loaded 20 more ended sessions", "")]
+    [Arguments(1, 1, 0, "Loaded 1 more ended session", "")]
+    [Arguments(20, 20, 1, "Loaded 20 more ended sessions", "8 in collapsed group T")]
+    [Arguments(20, 20, 2, "Loaded 20 more ended sessions", "11 in collapsed groups T, kcap")]
+    [Arguments(20, 20, 4, "Loaded 20 more ended sessions", "15 in collapsed groups T, kcap and 2 more")]
+    [Arguments(20, 17, 0, "Loaded 20 more ended sessions", "3 hidden by filters")]
+    [Arguments(20, 0, 2, "Loaded 20 more ended sessions", "11 in collapsed groups T, kcap · 20 hidden by filters")]
+    [Arguments(0, 0, 0, "No more ended sessions to load", "")]
+    public async Task Load_more_confirms_how_many_sessions_arrived_and_where_they_are_out_of_sight(
+            int arrived, int shown, int folded, string title, string subtitle) {
+        (string, int)[] groups = [("T", 8), ("kcap", 3), ("server", 2), ("docs", 2)];
+        var notice = SessionRailViewModel.LoadMoreNotice(arrived, shown, groups[..folded], failed: false);
+        await Assert.That(notice).IsEqualTo(new AppNotice(subtitle, AppNoticeKind.Success, title));
+    }
+
+    [Test]
+    public async Task Load_more_warns_when_the_page_could_not_be_read() {
+        var notice = SessionRailViewModel.LoadMoreNotice(0, 0, [], failed: true);
+        await Assert.That(notice).IsEqualTo(new AppNotice("Try again in a moment.", AppNoticeKind.Warning, "Couldn't load more ended sessions"));
+    }
+
+    [Test]
+    public async Task Load_more_names_what_arrived_when_only_part_of_the_read_failed() {
+        var notice = SessionRailViewModel.LoadMoreNotice(2, 2, [("T", 2)], failed: true);
+        await Assert.That(notice).IsEqualTo(new AppNotice(
+            "Loaded 2 more ended sessions · 2 in collapsed group T · Try again in a moment.", AppNoticeKind.Warning,
+            "Couldn't load all the ended sessions"));
     }
 }

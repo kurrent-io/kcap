@@ -28,6 +28,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     readonly CompositeDisposable _disposables = new();
     readonly IAgentDirectory _directory;
     readonly IServerSessionsService? _sessions;
+    readonly IAppNotifier? _notifier;
+    // Written by the service under its lock before a read's waiters resume, so the Load more that
+    // read answers sees that read's outcome without a hop through the UI thread.
+    volatile bool _current = true;
     readonly Action<RailPreferences>? _persist;
     readonly TimeProvider _time;
     // Keep the user's folds when the directory empties/re-forms a group during refresh.
@@ -313,6 +317,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     public string LoadedText => _loadedText.Value;
     readonly ObservableAsPropertyHelper<bool> _showsShowMore;
     public bool ShowsShowMore => _showsShowMore.Value;
+    readonly ObservableAsPropertyHelper<string> _showMoreLabel;
+    /// Names the next page while idle and says it is working while a page loads.
+    public string ShowMoreLabel => _showMoreLabel.Value;
     readonly ObservableAsPropertyHelper<bool> _atCap;
     public bool AtCap => _atCap.Value;
     readonly ObservableAsPropertyHelper<string?> _liveNotShownText;
@@ -344,9 +351,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             IObserver<Func<AgentRow, bool>>? shownRows = null,
             IRailSessionActions? sessionActions = null,
             IObservable<SessionModelCatalog>? models = null,
-            Func<string, Task<RailPreferences>>? bindUserPreferences = null) {
+            Func<string, Task<RailPreferences>>? bindUserPreferences = null,
+            IAppNotifier? notifier = null) {
         _directory = directory;
         _sessions = sessions;
+        _notifier = notifier;
         _persist = persistPreferences;
         _time = time;
         var initial = preferences ?? RailPreferences.Default;
@@ -424,13 +433,14 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
 
         var paging = (sessions?.Paging ?? Observable.Return(new ServerSessionsPaging(0, 0, 1, false, false)))
             .ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
+        sessions?.Current.Subscribe(current => _current = current).DisposeWith(_disposables);
         var endedPaging = paging.CombineLatest(_stateFilter.Select(_ => State).DistinctUntilChanged(),
                 (p, state) => (Page: p, Visible: state != RailState.Live))
             .Replay(1).RefCount();
         var endedListPartial = endedPaging.Select(p => p.Visible && p.Page.Loaded < p.Page.Total)
             .DistinctUntilChanged().Replay(1).RefCount();
         _loadedText = endedPaging.Select(p => p.Visible && p.Page.Loaded < p.Page.Total
-                ? $"{p.Page.Loaded} of {p.Page.Total} ended sessions loaded" : "")
+                ? $"{p.Page.Loaded} of {p.Page.Total} ended sessions" : "")
             .ToProperty(this, x => x.LoadedText, initialValue: "").DisposeWith(_disposables);
         _showsShowMore = endedPaging.Select(p => p.Visible && p.Page.CanShowMore)
             .ToProperty(this, x => x.ShowsShowMore, initialValue: false).DisposeWith(_disposables);
@@ -442,6 +452,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .ToProperty(this, x => x.LiveNotShownText, initialValue: null).DisposeWith(_disposables);
         ShowMoreCommand = ReactiveCommand.CreateFromObservable(
             ShowMore, endedPaging.Select(p => p.Visible && p.Page.CanShowMore)).DisposeWith(_disposables);
+        _showMoreLabel = paging.CombineLatest(ShowMoreCommand.IsExecuting, (p, loading) => loading
+                ? "Loading…"
+                : $"Load {Math.Clamp(p.Total - p.Loaded, 1, ServerSessionsService.PageSize)} more")
+            .ToProperty(this, x => x.ShowMoreLabel, initialValue: "Load more").DisposeWith(_disposables);
 
         // The lane names the viewer after the rail has opened in the last user's shape; a read that
         // fails keeps the shape already showing.
@@ -500,17 +514,46 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .DisposeWith(_disposables);
     }
 
+    /// Loading a page leaves every fold as the user set it: the toast says how many sessions arrived
+    /// and which folded groups hold them, so nothing lands out of sight unannounced.
     IObservable<Unit> ShowMore() {
         var loaded = _directory.Rows.Keys.ToHashSet(StringComparer.Ordinal);
         return Observable.FromAsync(() => _sessions?.ShowMoreAsync() ?? Task.CompletedTask)
-            // The directory queues its rows before the read completes; reveal them on the UI thread
-            // after those changes reach the groups. Background refreshes keep the user's folds.
+            // The directory queues its rows before the read completes; count them on the UI thread
+            // after those changes reach the groups.
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Do(_ => {
                 if (_disposables.IsDisposed) return;
-                foreach (var group in Groups.Where(g => g.Sessions.Any(s => s is { IsServer: true, IsEnded: true } && !loaded.Contains(s.Key))))
-                    group.Expand();
+                var arrived = _directory.Rows.Items.Count(row => row is { Origin: AgentOrigin.Server, IsEndedSession: true } && !loaded.Contains(row.Key));
+                var shown = Groups.Select(group => (Group: group, Count: group.Sessions.Count(s => s is { IsServer: true, IsEnded: true } && !loaded.Contains(s.Key))))
+                    .Where(g => g.Count > 0).ToList();
+                if (LoadMoreNotice(arrived, shown.Sum(g => g.Count),
+                        [.. shown.Where(g => g.Group.ShowsHeader && !g.Group.IsExpanded).Select(g => (g.Group.Label, g.Count))],
+                        failed: !_current) is { } notice)
+                    _notifier?.Notify(notice);
             });
+    }
+
+    /// What one Load more did, in the words of the rail: how many sessions arrived, how many of
+    /// those sit in folded groups (named, up to two) or behind the filters, or that the read failed —
+    /// naming what did arrive when only part of it failed.
+    internal static AppNotice? LoadMoreNotice(int arrived, int shown, IReadOnlyList<(string Label, int Count)> folded, bool failed) {
+        if (arrived == 0)
+            return failed
+                ? new("Try again in a moment.", AppNoticeKind.Warning, "Couldn't load more ended sessions")
+                : new("", AppNoticeKind.Success, "No more ended sessions to load");
+        var loaded = $"{arrived} more ended session{(arrived == 1 ? "" : "s")}";
+        var details = new List<string>();
+        if (folded.Count > 0) {
+            var inFolded = folded.Sum(g => g.Count);
+            var names = string.Join(", ", folded.Take(2).Select(g => g.Label));
+            var rest = folded.Count > 2 ? $" and {folded.Count - 2} more" : "";
+            details.Add($"{inFolded} in collapsed {(folded.Count == 1 ? "group" : "groups")} {names}{rest}");
+        }
+        if (arrived - shown is > 0 and var hidden) details.Add($"{hidden} hidden by filters");
+        if (failed) return new(string.Join(" · ", [$"Loaded {loaded}", .. details, "Try again in a moment."]), AppNoticeKind.Warning,
+            "Couldn't load all the ended sessions");
+        return new(string.Join(" · ", details), AppNoticeKind.Success, $"Loaded {loaded}");
     }
 
     void ResetFilters() {
