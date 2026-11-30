@@ -204,6 +204,8 @@ jobs:
 
       - name: Assert and smoke the packed bundle
         if: runner.os == 'macOS'
+        env:
+          DO_NOT_TRACK: "1"
         run: |
           set -euo pipefail
           mkdir -p extracted

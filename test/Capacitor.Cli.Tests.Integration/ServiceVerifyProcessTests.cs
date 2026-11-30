@@ -126,8 +126,9 @@ public class ServiceVerifyProcessTests {
             }
         };
 
-        // The one kcap spawn that goes through a shell rather than KcapProcess, so it clears server
-        // selection itself — the grandchild resolves both at its own root.
+        // The one kcap spawn that goes through a shell rather than KcapProcess, so it applies that
+        // helper's pins itself: telemetry off, server selection cleared.
+        psi.Environment["KCAP_TELEMETRY"] = "0";
         psi.Environment.Remove(ProfileOverrides.UrlVar);
         psi.Environment.Remove(ProfileOverrides.ProfileVar);
 
