@@ -145,6 +145,11 @@
         <Style Selector="Border.chatSystemCard > StackPanel > views|ChatKindHeader">
             <Setter Property="MinHeight" Value="28" />
         </Style>
+        <!-- Every system card (tool group, note, shell output) puts its body the same distance under its
+             header, so the cards read as one family. Set here, not on each template, so they can't drift. -->
+        <Style Selector="Border.chatSystemCard > StackPanel">
+            <Setter Property="Spacing" Value="3" />
+        </Style>
         <!-- Fluent shrinks a pressed button, which on a row this wide pulls its edge several pixels
              inward, so a click near the edge (a topic's chevron) is released outside it and never fires. -->
         <Style Selector="Button.toolSummary:pressed">
@@ -528,7 +533,7 @@
                         <Border Classes="shellOutput chatSystemCard" Margin="0,8,0,0"
                                 MaxWidth="{Binding $parent[views:ChatTabView].LaneWidth}"
                                 IsVisible="{Binding HasOutput}">
-                            <StackPanel Spacing="6">
+                            <StackPanel>
                                 <views:ChatKindHeader Label="Output" IconKind="{x:Static views:ToolCategoryIcons.CommandIcon}" />
                                 <SelectableTextBlock Classes="toolLine prose" Text="{Binding Output}" />
                             </StackPanel>
@@ -538,7 +543,7 @@
                 <DataTemplate x:DataType="vm:SystemNoteItem">
                     <views:ChatCardRow>
                         <Border Classes="systemNote chatSystemCard" Margin="{DynamicResource KcapTranscriptGap}">
-                            <StackPanel Spacing="6">
+                            <StackPanel>
                                 <views:ChatKindHeader Label="{Binding HeaderLabel}" IconKind="{Binding IconKind}"
                                                       IsVisible="{Binding !IsCollapsible}" />
                                 <Button Classes="toolSummary" IsVisible="{Binding IsCollapsible}"
@@ -710,7 +715,7 @@
                                 Classes.folded="{Binding !IsExpanded}"
                                 IsVisible="{Binding !SuppressedForPendingQuestion}"
                                 ClipToBounds="True">
-                            <StackPanel Spacing="3">
+                            <StackPanel>
                                 <views:ChatKindHeader IsVisible="{Binding ShowsKindChip}"
                                                       Label="{Binding KindChip}" IconKind="{Binding HeaderIconKind}" />
                                 <Button Classes="toolSummary" IsVisible="{Binding ShowsSummaryHeader}"
