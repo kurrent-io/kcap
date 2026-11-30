@@ -104,6 +104,8 @@
         <Setter Property="IsEnabled" Value="False" />
         <Setter Property="Focusable" Value="False" />
         <Setter Property="IsTabStop" Value="False" />
+        <!-- Fluent's TabItem minimum (48) would leave dead space under the label. -->
+        <Setter Property="MinHeight" Value="0" />
         <Setter Property="Template">
             <ControlTemplate>
                 <ContentPresenter Content="{TemplateBinding Header}" Padding="10,18,10,6"
