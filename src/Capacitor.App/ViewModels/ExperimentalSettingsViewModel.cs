@@ -19,6 +19,7 @@ public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable 
     AttachStatus _attach = new(AttachState.Connecting, null, null);
     DaemonStatusDto? _snapshot;
     string? _saveProblem;
+    string? _loggedReadProblem;
     readonly HashSet<string> _saving = new(StringComparer.Ordinal);
     readonly Lock _fingerprintLock = new();
     ExperimentalSettingsFingerprint? _fingerprint;
@@ -105,8 +106,16 @@ public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable 
             if (_saving.Contains(row.Id)) continue;
             row.Load(read.Readable && read.IsOn(row.Feature), read.Readable && read.IsSet(row.Id), read.Readable);
         }
-        Problem = read.Problem ?? _saveProblem;
+        // The parser's or file system's own words go to the log, once per distinct problem: an unreadable
+        // file is read again with every snapshot. The page says what it means and how to get out of it.
+        if (read.Problem is { } detail && detail != _loggedReadProblem)
+            Console.Error.WriteLine($"kcap: experimental settings unreadable: {detail} ({_store.Path})");
+        _loggedReadProblem = read.Problem;
+        Problem = read.Problem is null ? _saveProblem : UnreadableProblem(_store.Path);
     }
+
+    internal static string UnreadableProblem(string path) =>
+        $"kcap could not read its experimental settings, so these switches cannot be changed. Fix or delete {path}, then try again.";
 
     // Reads off the UI thread; constructed and saved on it, so each continuation applies back on it. A read that
     // finishes before it is awaited would otherwise apply inside the constructor and unlock the switches early.
