@@ -1,0 +1,18 @@
+namespace Capacitor.Remote.Models;
+
+/// Refusal codes a group chat write answers with.
+public static class GroupChatRefusalCodes {
+    public const string InvalidRequest = "invalid_request";
+    public const string AgentNotEligible = "agent_not_eligible";
+    public const string AlreadyGrouped = "already_grouped";
+    public const string HostNotResumable = "host_not_resumable";
+    public const string HostNotOwned = "host_not_owned";
+    public const string SharedWorkspaceUnsupported = "shared_workspace_unsupported";
+    public const string VendorNotAdvertised = "vendor_not_advertised";
+    public const string DaemonOffline = "daemon_offline";
+    public const string GroupClosed = "group_closed";
+    public const string ParticipantUnknown = "participant_unknown";
+    public const string AlreadyMain = "already_main";
+    public const string MessageIdConflict = "message_id_conflict";
+    public const string TurnNotCancellable = "turn_not_cancellable";
+}

@@ -24,4 +24,7 @@ public sealed record DaemonInfo {
     [JsonPropertyName("vendor_models")]             public Dictionary<string, VendorModelOptionDto[]>? VendorModels { get; init; }
     [JsonPropertyName("supports_account_launches")] public bool SupportsAccountLaunches { get; init; }
     [JsonPropertyName("vendor_models_by_account")]  public Dictionary<string, VendorModelOptionDto[]>? VendorModelsByAccount { get; init; }
+    /// Null from a daemon that predates capabilities.
+    [JsonPropertyName("capabilities")]              public string[]? Capabilities { get; init; }
+    [JsonPropertyName("hosted_vendor_capabilities")] public Dictionary<string, string[]>? HostedVendorCapabilities { get; init; }
 }

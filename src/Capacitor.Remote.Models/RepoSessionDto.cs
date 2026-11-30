@@ -33,4 +33,6 @@ public sealed record RepoSessionDto {
     [JsonPropertyName("kcap_session_id")]   public string? KcapSessionId { get; init; }
     /// The kcap id of the session this one continues; absent when there is none, or the viewer may not see it.
     [JsonPropertyName("continues_kcap_session_id")] public string? ContinuesKcapSessionId { get; init; }
+    /// The group chat this session belongs to; omitted by the server when it has none.
+    [JsonPropertyName("group_chat")]        public GroupChatMembershipDto? GroupChat { get; init; }
 }
