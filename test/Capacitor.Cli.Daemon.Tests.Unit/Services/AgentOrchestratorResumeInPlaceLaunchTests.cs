@@ -31,7 +31,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         public bool   ResumesIdle        { get; init; }
         public bool   Reopens            { get; init; }
         public int?   ExitWith           { get; init; }
-        public bool   ExitsLater         { get; init; }
+        public bool   ExitsOnceAsked     { get; init; }
         public TimeSpan StartDelay       { get; init; }
         public bool     Unkillable       { get; init; }
 
@@ -56,12 +56,11 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
             }
 
             PtyRuntime = new FakeHostedAgentRuntime(Vendor, emitsTerminalOutput: true) {
-                ExitCode = ExitWith ?? 0, IgnoresTerminate = Unkillable,
+                ExitCode = ExitWith ?? 0, IgnoresTerminate = Unkillable, ExitsOnceAsked = ExitsOnceAsked,
                 // A pid no real process can have, so cleanup's own liveness check never reaches one.
                 Pid = Unkillable ? int.MaxValue : 0, StartIdentity = Unkillable ? "test-identity" : null,
             };
             if (ExitWith is not null) PtyRuntime.ExitGate.SetResult();
-            if (ExitsLater) _ = Task.Delay(100, CancellationToken.None).ContinueWith(_ => PtyRuntime.ExitGate.TrySetResult(), TaskScheduler.Default);
 
             return new HostedRuntimeStart(PtyRuntime, McpConfigPath: null, Transcript: null);
         }
@@ -197,11 +196,11 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await Assert.That(File.Exists(Path.Combine(f.Checkout, "work.txt"))).IsTrue();
     }
 
-    /// <summary>The runtime exits a moment after it starts; the window is far longer than any stall a loaded runner puts
-    /// between the two, so the exit always lands inside it.</summary>
+    /// <summary>The runtime exits once the readiness wait first looks at it, so the exit lands inside the window however
+    /// long a loaded runner takes to get there. A runtime that exits before the launch returns is the case above.</summary>
     [Test]
     public async Task A_runtime_that_exits_inside_the_readiness_window_is_reported_and_leaves_nothing() {
-        await using var f = new Fixture(Tmp, new LoadableFactory("claude") { ExitsLater = true }, readiness: TimeSpan.FromMinutes(2));
+        await using var f = new Fixture(Tmp, new LoadableFactory("claude") { ExitsOnceAsked = true }, readiness: TimeSpan.FromMinutes(2));
 
         await f.Orch.HandleLaunchAgentForTest(f.Launch());
 

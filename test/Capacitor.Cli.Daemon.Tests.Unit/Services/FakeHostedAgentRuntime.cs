@@ -15,7 +15,19 @@ sealed class FakeHostedAgentRuntime(string vendor, bool emitsTerminalOutput) : I
     public string Vendor              => vendor;
     public int    Pid                 { get; init; }
     public string? StartIdentity      { get; init; }
-    public bool   HasExited           => ExitGate.Task.IsCompleted;
+    public bool   HasExited {
+        get {
+            var exited = ExitGate.Task.IsCompleted;
+            if (!exited && ExitsOnceAsked) ExitGate.TrySetResult();
+
+            return exited;
+        }
+    }
+
+    /// <summary>The process exits right after the first time anyone asks whether it has: it is still running for that
+    /// question and gone by the next. Ties the exit to whoever watches first instead of to a delay a loaded runner can
+    /// outlast.</summary>
+    public bool   ExitsOnceAsked      { get; init; }
     public int?   ExitCode            { get; init; } = 0;
     public bool   EmitsTerminalOutput => emitsTerminalOutput;
 
