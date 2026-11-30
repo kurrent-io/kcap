@@ -16,8 +16,8 @@ namespace Capacitor.Cli.Daemon.Harness.MistralVibe;
 
 /// <summary>
 /// Asks <c>vibe-acp</c> which models a session is offered, through <c>initialize</c> and <c>session/new</c>.
-/// Vibe has no list command, and its list merges built-in defaults, the account's catalog, the user and
-/// project config and an admin filter, so only Vibe can answer. The session starts in an empty daemon-owned
+/// Vibe has no list command, and its list merges built-in defaults, the account's catalog, experiment flags,
+/// the user and project config and an admin filter, so only Vibe can answer. The session starts in an empty daemon-owned
 /// directory, which Vibe has never trusted, so no project config applies.
 ///
 /// <para>A probe takes too long to hold daemon startup, so the answer is stored with the stats of its
@@ -58,7 +58,10 @@ internal sealed partial class MistralVibeModelProbe(
     /// <summary>The run started by the last <see cref="ProbeAsync"/> that found its inputs changed.</summary>
     internal Task Background { get; private set; } = Task.CompletedTask;
 
-    public IReadOnlyList<string> FingerprintPaths => [paths.ConfigToml, paths.ModelCatalogCacheJson];
+    /// <summary>Every file Vibe reads its list from that it can rewrite without the user: a session start
+    /// refreshes the experiment cache, and an experiment can add a model.</summary>
+    public IReadOnlyList<string> FingerprintPaths =>
+        [paths.ConfigToml, paths.ModelCatalogCacheJson, paths.ExperimentCacheJson, paths.ManagedConfigCacheJson];
 
     public Task<IReadOnlyList<VendorModelOption>?> ProbeAsync(string cliPath, CancellationToken ct) {
         ct.ThrowIfCancellationRequested();

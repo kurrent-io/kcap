@@ -24,6 +24,12 @@ public sealed class MistralVibePaths {
     /// <summary>Vibe's cached copy of the account's model catalog, which it adds to its model list.</summary>
     public string ModelCatalogCacheJson => Path.Combine(Home, "model_catalog_cache.json");
 
+    /// <summary>Vibe's cached experiment flags, which can add models to its list.</summary>
+    public string ExperimentCacheJson => Path.Combine(Home, "experiment_eval_cache.json");
+
+    /// <summary>Vibe's cached organization config, whose <c>allowed_models</c> can narrow its list.</summary>
+    public string ManagedConfigCacheJson => Path.Combine(Home, "managed_config_cache.json");
+
     /// <summary>Where Vibe writes session transcripts: <c>~/.vibe/logs/session</c>. Holds legacy
     /// <c>session_&lt;ts&gt;/</c> directories and the current <c>unified/&lt;id&gt;/</c> store.</summary>
     public string SessionLogsDir => Path.Combine(Home, "logs", "session");

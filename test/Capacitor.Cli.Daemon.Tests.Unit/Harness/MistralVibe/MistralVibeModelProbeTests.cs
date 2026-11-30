@@ -211,11 +211,30 @@ public class MistralVibeModelProbeTests {
         await Assert.That(spawner.Count).IsEqualTo(2);
     }
 
+    /// <summary>A Vibe session start rewrites its experiment cache, and an experiment can add a model, so
+    /// that file changes the list as surely as the user's config does.</summary>
     [Test]
-    public async Task The_catalog_is_watched_through_vibes_config_and_its_catalog_cache() {
+    public async Task The_catalog_is_watched_through_every_file_vibe_builds_its_list_from() {
         await using var spawner = new Spawner();
         var paths = Paths();
 
-        await Assert.That(Probe(spawner).FingerprintPaths.SequenceEqual([paths.ConfigToml, paths.ModelCatalogCacheJson])).IsTrue();
+        await Assert.That(Probe(spawner).FingerprintPaths.SequenceEqual([
+            paths.ConfigToml, paths.ModelCatalogCacheJson, paths.ExperimentCacheJson, paths.ManagedConfigCacheJson,
+        ])).IsTrue();
+    }
+
+    [Test]
+    public async Task A_rewritten_experiment_cache_probes_again() {
+        await using var spawner = new Spawner();
+        var probe = Probe(spawner);
+        var cli   = Cli();
+        await probe.ProbeAsync(cli, CancellationToken.None);
+        await probe.Background.WaitAsync(HangGuard);
+
+        Tmp.CreateFile("home/.vibe/experiment_eval_cache.json", "{}");
+        await probe.ProbeAsync(cli, CancellationToken.None);
+        await probe.Background.WaitAsync(HangGuard);
+
+        await Assert.That(spawner.Count).IsEqualTo(2);
     }
 }
