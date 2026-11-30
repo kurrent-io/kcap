@@ -14,5 +14,6 @@ public sealed record DaemonCapabilitiesUpdate(
     Dictionary<string, VendorModelOption[]>?   VendorModels,
     Dictionary<string, VendorModelOption[]>?   VendorModelsByAccount,
     string[]?                                  HeadlessVendors,
-    string[]?                                  Capabilities
+    string[]?                                  Capabilities,
+    Dictionary<string, string[]>?              HostedVendorCapabilities = null
 );

@@ -1,0 +1,40 @@
+using System.Text.Json;
+using System.Text.RegularExpressions;
+using Capacitor.Cli.Core.ContextLog;
+
+namespace Capacitor.Cli.Core.Tests.Unit.ContextLog;
+
+public partial class ContextServerToolSchemaTests {
+    [GeneratedRegex("^[0-9a-f]{32}$")]
+    private static partial Regex Hex32();
+
+    [Test]
+    public async Task The_read_log_schema_declares_exactly_from_to_and_filter() {
+        using var doc = JsonDocument.Parse(ContextServerToolSchemas.ReadLogInput);
+        var names = doc.RootElement.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToArray();
+        await Assert.That(names).IsEquivalentTo(new[] { "from", "to", "filter" });
+        await Assert.That(doc.RootElement.GetProperty("additionalProperties").GetBoolean()).IsFalse();
+    }
+
+    [Test]
+    public async Task The_filter_kinds_enum_is_the_log_item_kinds() {
+        using var doc = JsonDocument.Parse(ContextServerToolSchemas.ReadLogInput);
+        var kinds = doc.RootElement.GetProperty("properties").GetProperty("filter").GetProperty("properties")
+            .GetProperty("kinds").GetProperty("items").GetProperty("enum").EnumerateArray().Select(e => e.GetString()!).ToArray();
+        await Assert.That(kinds).IsEquivalentTo(new[] { "user_message", "agent_message", "tool_interaction", "compaction_summary", "note" });
+    }
+
+    [Test]
+    public async Task The_server_id_is_the_prefix_plus_the_nonce() {
+        await Assert.That(ContextServerWire.ServerIdFor("abc")).IsEqualTo("kcap-context-abc");
+    }
+
+    [Test]
+    public async Task Nonces_are_fresh_lowercase_hex() {
+        var first  = ContextServerWire.NewNonce();
+        var second = ContextServerWire.NewNonce();
+        await Assert.That(first).IsNotEqualTo(second);
+        await Assert.That(Hex32().IsMatch(first)).IsTrue();
+        await Assert.That(Hex32().IsMatch(second)).IsTrue();
+    }
+}
