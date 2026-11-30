@@ -70,6 +70,30 @@ public class WorkspaceViewSmokeTests {
         return (window, vm, daemon, attach);
     }
 
+    /// Nothing scrolls under the header on the Terminal tab, so Modern glass drops its blur there.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_header_blur_is_shown_over_chat_and_hidden_over_the_terminal() {
+        await RunOnUiAsync(async () => {
+            using var chrome = new DesktopModernChrome(Application.Current!, () => false);
+            chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
+            var (window, vm, _, _) = await ShowPtyAsync();
+            try {
+                var blur = Find<Panel>(window, "HeaderOverlay")!.GetVisualChildren().OfType<BackdropBlur>().Single();
+                await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsTrue();
+                await Assert.That(blur.IsEffectivelyVisible).IsTrue();
+
+                await vm.ShowTerminalCommand.Execute();
+                Dispatcher.UIThread.RunJobs();
+                await Assert.That(blur.IsEffectivelyVisible).IsFalse();
+
+                await vm.ShowChatCommand.Execute();
+                Dispatcher.UIThread.RunJobs();
+                await Assert.That(blur.IsEffectivelyVisible).IsTrue();
+            } finally { window.Close(); await vm.TeardownAsync(); }
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Daemon_restart_replaces_empty_chat_hints_and_recovers_without_hiding_details() {

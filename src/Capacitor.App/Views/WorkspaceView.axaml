@@ -13,7 +13,7 @@
     <Grid RowDefinitions="Auto,Auto,*">
         <!-- Header: title over checkout · Chat/Terminal switch · actions.
              Harness/transport live in the work-context pane; leaving is the rail's job. -->
-        <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5">
+        <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5" Classes.terminalActive="{Binding IsTerminalActive}">
             <views:BackdropBlur Kind="TopEdge" Margin="0,0,0,-28" TintOpacity="0.64" />
             <Border x:Name="SessionHeader" Classes="workspaceHeader"
                     Padding="20,16,16,16" PointerPressed="OnHeaderPointerPressed">

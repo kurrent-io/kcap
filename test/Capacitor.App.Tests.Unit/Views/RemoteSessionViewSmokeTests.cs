@@ -50,6 +50,31 @@ public class RemoteSessionViewSmokeTests {
         });
     }
 
+    /// Nothing scrolls under the header on the Terminal tab, so Modern glass drops its blur there.
+    [Test]
+    public async Task The_header_blur_is_shown_over_chat_and_hidden_over_the_terminal() {
+        await AvaloniaSession.DispatchAsync(async () => {
+            using var chrome = new DesktopModernChrome(Application.Current!, () => false);
+            chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
+            using var host = new Host();
+            try {
+                await host.SettleUntilAsync(() => host.Vm.Access == RemoteSessionAccess.Ready, "ready");
+                var blur = host.View.FindControl<Panel>("HeaderOverlay")!.GetVisualChildren().OfType<BackdropBlur>().Single();
+                await Assert.That(host.Window.Classes.Contains(DesktopModernChrome.GlassClass)).IsTrue();
+                await Assert.That(blur.IsEffectivelyVisible).IsTrue();
+
+                await host.Vm.ShowTerminalCommand.Execute();
+                host.Settle();
+                await Assert.That(blur.IsEffectivelyVisible).IsFalse();
+
+                await host.Vm.ShowChatCommand.Execute();
+                host.Settle();
+                await Assert.That(blur.IsEffectivelyVisible).IsTrue();
+            } finally { await host.Vm.TeardownAsync(); }
+            return true;
+        });
+    }
+
     [Test]
     public async Task Connecting_keeps_details_visible_without_competing_chat_waiting_messages() {
         await AvaloniaSession.DispatchAsync(async () => {

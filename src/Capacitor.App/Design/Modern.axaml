@@ -119,6 +119,10 @@
                      :is(TopLevel).modernGlass views|BackdropBlur">
         <Setter Property="IsVisible" Value="True" />
     </Style>
+    <!-- Nothing scrolls under the header on the Terminal tab, so its blur would only smear the terminal's top rows. -->
+    <Style Selector=":is(TopLevel).modernGlass Panel.terminalActive > views|BackdropBlur">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
 
     <!-- Recessed window desk and cutout rings matching the underlying surface. -->
     <Style Selector=":is(TopLevel).modern:is(Window).mainShellWindow,
