@@ -168,7 +168,8 @@ public class ImportChainsTests : IDisposable {
 
         await Assert.That(failed.Errored).IsEqualTo(1);
         await Assert.That(_server.LogEntries.Any(e => e.RequestMessage.Path.StartsWith("/hooks/session-end"))).IsFalse();
-        await Assert.That(_server.LogEntries.Any(e => e.RequestMessage.Path.EndsWith("/last-line"))).IsFalse();
+        // The parent's watermark is not recorded; the child's own probe is how the resume finds where it resumes.
+        await Assert.That(_server.LogEntries.Any(e => e.RequestMessage.Path.EndsWith("/last-line") && e.RequestMessage.Query?.ContainsKey("agentId") != true)).IsFalse();
         var parent = _server.LogEntries.Where(e => e.RequestMessage.Path == path)
             .Select(e => JsonNode.Parse(e.RequestMessage.Body!)!).Single(b => b["agent_id"] is null);
         var watermark = canonical
@@ -181,6 +182,9 @@ public class ImportChainsTests : IDisposable {
         _server.ResetLogEntries();
         StubTranscriptRoutes();
         StubWatermark(watermark, priority: 2);
+        // The refused child's lines never landed, so the server holds none for it.
+        _server.Given(Request.Create().WithPath($"/api/sessions/{session.SessionId}/last-line").WithParam("agentId", agentId).UsingGet())
+            .AtPriority(0).RespondWith(Response.Create().WithStatusCode(204));
         var retry = (await TranscriptFileClassification.ClassifyAsync(
             new GitProviderRouter(), Config.Root, Home, client, TimeProvider.System, _server.Url!,
             [(session.SessionId, session.FilePath, session.EncodedCwd)], minLines: 1, CancellationToken.None)).Single();
@@ -263,6 +267,33 @@ public class ImportChainsTests : IDisposable {
         await Assert.That(outcomes[^1].Resumed).IsEqualTo(1);
         await Assert.That(_server.LogEntries.Count(e => e.RequestMessage.Path == "/hooks/session-end/claude")).IsEqualTo(1);
         await Assert.That(warnings.Single()).Contains(agentId);
+    }
+
+    /// <summary>
+    /// The child-only pass covers exactly the Claude and Codex sessions the server already holds: one whose subagent a
+    /// first import failed to deliver gets it, and a session the chains import is left to them.
+    /// </summary>
+    [Test]
+    public async Task The_pass_over_loaded_sessions_delivers_a_subagent_a_first_import_lost() {
+        const string agentId = "bbbbbbbbbbbbbbbb";
+        StubAllHookEndpoints();
+        var loaded = MakeNew("loaded", 3) with { Status = ImportCommand.ClassificationStatus.AlreadyLoaded };
+        var fresh  = MakeNew("fresh", 3);
+        foreach (var session in new[] { loaded, fresh }) {
+            var child = _tmp.CreateDir(session.SessionId, "subagents").PathTo($"agent-{agentId}.jsonl");
+            await File.WriteAllTextAsync(child, """{"type":"user","timestamp":"2026-03-15T10:00:00Z","message":{"content":"child"}}""" + "\n");
+            File.SetLastWriteTimeUtc(child, DateTime.UtcNow.AddHours(-1));
+        }
+        var delivered = new ConcurrentBag<(string, int)>();
+
+        using var client = new HttpClient();
+        await Import().ImportAlreadyLoadedSubagentsAsync(
+            client, _server.Url!, [loaded, fresh], new Progress<ImportProgress>(), (sid, n) => delivered.Add((sid, n)), CancellationToken.None);
+
+        await Assert.That(delivered).IsEquivalentTo([("loaded", 1)]);
+        var started = _server.LogEntries.Where(e => e.RequestMessage.Path == "/hooks/subagent-start")
+            .Select(e => JsonNode.Parse(e.RequestMessage.Body!)!["session_id"]!.GetValue<string>());
+        await Assert.That(started).IsEquivalentTo(["loaded"]);
     }
 
     [Test]
