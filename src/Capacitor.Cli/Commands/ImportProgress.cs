@@ -46,3 +46,10 @@ public sealed record BatchDropped(string SessionId, string? AgentId, int FirstLi
     : ImportWarning(SessionId, AgentId) {
     public override string Message => $"{Scope}lines {FirstLineNumber + 1}-{LastLineNumber + 1} dropped: {Reason}";
 }
+
+/// <summary>A subagent a resume gave up on so its parent can finish: its transcript is missing, or the server keeps
+/// refusing its lines. What already landed stays.</summary>
+public sealed record SubagentSkipped(string SessionId, string AgentId, string Reason)
+    : ImportWarning(SessionId, AgentId) {
+    public override string Message => $"{Scope}skipped: {Reason}";
+}
