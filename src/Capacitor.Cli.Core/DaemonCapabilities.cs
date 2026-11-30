@@ -15,4 +15,7 @@ public static class DaemonCapabilities {
 
     /// <summary>The daemon injects <c>kcap-context</c> per <c>LaunchAgentCommand.ContextTools</c> and forwards <c>ReadContextLog</c>.</summary>
     public const string ContextServer = "context-mcp/1";
+
+    /// <summary>The daemon handles <c>LaunchAgentCommand.SharedWorkspace</c>, <c>AdoptSharedWorkspace</c> and <c>ReleaseSharedWorkspace</c>.</summary>
+    public const string SharedWorkspace = "shared-workspace/1";
 }
