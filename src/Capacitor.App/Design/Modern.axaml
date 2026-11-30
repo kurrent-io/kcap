@@ -540,8 +540,8 @@
     </Style>
 
     <!-- Controls, inputs & border-following focus rings: 10-DIP standalone controls, uniform 8-DIP icon buttons everywhere. -->
-    <Style Selector="ComboBox.kcapField ComboBoxItem:pointerover /template/ ContentPresenter,
-                     ComboBox.kcapField ComboBoxItem:selected:pointerover /template/ ContentPresenter">
+    <!-- A selected item keeps its selection fill under the pointer, so the selection never disappears. -->
+    <Style Selector="ComboBox.kcapField ComboBoxItem:not(:selected):pointerover /template/ ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Button.kcapPrimary,
