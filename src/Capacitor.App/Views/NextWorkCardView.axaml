@@ -22,7 +22,7 @@
                             <views:AppIcon Kind="LoaderCircle" Size="14" Foreground="{StaticResource KcapMutedBrush}"
                                            views:BusyIndicator.IsBusy="{Binding Busy}" />
                         </Border>
-                        <Ellipse Classes="nwbBadge" Classes.wait="{Binding Glyph.BadgeWait}" Classes.ok="{Binding Glyph.BadgeOk}"
+                        <Ellipse Classes="kcapCornerDot" Classes.wait="{Binding Glyph.BadgeWait}" Classes.ok="{Binding Glyph.BadgeOk}"
                                  Classes.stop="{Binding Glyph.BadgeStop}">
                             <!-- Local IsVisible beats a style setter, so hide here while Busy — not via .busy styles. -->
                             <Ellipse.IsVisible>
