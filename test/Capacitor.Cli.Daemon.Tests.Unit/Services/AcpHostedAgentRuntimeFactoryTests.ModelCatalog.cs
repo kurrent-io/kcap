@@ -28,7 +28,7 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
 
     AcpHostedAgentRuntimeFactory CatalogFactory(
             ReportedModelCatalog reported, FakeAcpAgent? fake = null, ICliModelList? modelList = null,
-            DaemonConfig? config = null, AcpVendorDescriptor? descriptor = null) =>
+            DaemonConfig? config = null, AcpVendorDescriptor? descriptor = null, IVendorModelProbe? modelProbe = null) =>
         new(
             descriptor: descriptor ?? AcpVendorDescriptors.Copilot,
             config: config ?? BareConfig(),
@@ -39,7 +39,18 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
                 ? _ => throw new InvalidOperationException("no launch in this test")
                 : _ => (fake.ClientWriteStream, fake.ClientReadStream, new FakeAcpProcess()),
             reportedModels: reported,
-            modelList: modelList);
+            modelList: modelList,
+            modelProbe: modelProbe);
+
+    sealed class StubModelProbe(IReadOnlyList<VendorModelOption>? answer) : IVendorModelProbe {
+        public List<string> Asked { get; } = [];
+        public IReadOnlyList<string> FingerprintPaths => ["/home/u/.vibe/config.toml"];
+
+        public Task<IReadOnlyList<VendorModelOption>?> ProbeAsync(string cliPath, CancellationToken ct) {
+            Asked.Add(cliPath);
+            return Task.FromResult(answer);
+        }
+    }
 
     static async Task LaunchAsync(AcpHostedAgentRuntimeFactory factory, FakeAcpAgent fake, RuntimeStartContext ctx) {
         fake.SetSessionNewResult(FakeAcpAgent.BuildSessionNewResult(
@@ -153,5 +164,50 @@ public partial class AcpHostedAgentRuntimeFactoryTests {
 
         await Assert.That(await factory.ProbeModelsAsync(CancellationToken.None)).IsNull();
         await Assert.That(factory.CatalogFingerprintPaths).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_vendor_with_a_model_probe_is_listed_by_it_and_watched_through_its_files() {
+        using var tmp = new TempDir();
+        var cli    = tmp.CreateExecutable(OperatingSystem.IsWindows() ? "vibe-acp.cmd" : "vibe-acp", "#!/bin/sh\n");
+        var config = new DaemonConfig { Name = "bare", Store = NewPaths(), MistralVibePath = cli, Binaries = BinaryProbe.FromEnvironment() };
+        var probe  = new StubModelProbe([new("mistral-medium-3.5", "Mistral Medium 3.5")]);
+
+        var factory = CatalogFactory(new ReportedModelCatalog(tmp.PathTo("reported")), config: config,
+            descriptor: AcpVendorDescriptors.MistralVibe, modelProbe: probe);
+        var models = await factory.ProbeModelsAsync(CancellationToken.None);
+
+        await Assert.That(models!.Select(m => m.Value).SequenceEqual(["mistral-medium-3.5"])).IsTrue();
+        await Assert.That(probe.Asked.SequenceEqual([config.Binaries.Resolve(cli)!])).IsTrue();
+        await Assert.That(factory.CatalogFingerprintPaths.SequenceEqual(["/home/u/.vibe/config.toml"])).IsTrue();
+    }
+
+    [Test]
+    public async Task A_model_probe_is_not_asked_when_the_cli_does_not_resolve() {
+        using var tmp = new TempDir();
+        var config = new DaemonConfig { Name = "bare", Store = NewPaths(), MistralVibePath = tmp.PathTo("missing", "vibe-acp"),
+                                       Binaries = BinaryProbe.FromEnvironment() };
+        var probe  = new StubModelProbe([new("mistral-medium-3.5", "Mistral Medium 3.5")]);
+
+        var models = await CatalogFactory(new ReportedModelCatalog(tmp.PathTo("reported")), config: config,
+            descriptor: AcpVendorDescriptors.MistralVibe, modelProbe: probe).ProbeModelsAsync(CancellationToken.None);
+
+        await Assert.That(models).IsNull();
+        await Assert.That(probe.Asked).IsEmpty();
+    }
+
+    /// <summary>A Vibe session's list depends on its repository's own config, so a launch's report would
+    /// replace the machine-wide list with one repository's.</summary>
+    [Test]
+    public async Task A_vendor_with_a_model_probe_keeps_no_launch_report() {
+        using var tmp = new TempDir();
+        var reported  = new ReportedModelCatalog(tmp.PathTo("reported"));
+        var fake      = new FakeAcpAgent();
+        var factory   = CatalogFactory(reported, fake, descriptor: AcpVendorDescriptors.MistralVibe,
+            modelProbe: new StubModelProbe(null));
+
+        await LaunchAsync(factory, fake, MakeContext("agent-1") with { Vendor = "mistral-vibe" });
+
+        await Assert.That(reported.Read("mistral-vibe")).IsNull();
     }
 }

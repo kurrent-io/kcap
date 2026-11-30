@@ -540,6 +540,9 @@ public static partial class DaemonRunner {
                         ? new ReportedModelCatalog(ReportedModelCatalog.DirectoryFor(daemonConfig.Store.StateDirectory(daemonConfig.Name)))
                         : null,
                     modelList: CliModelListFor(descriptor.Harness, harnesses),
+                    modelProbe: ModelProbeFor(descriptor.Harness, harnesses, daemonConfig, time,
+                        sp.GetRequiredService<ILoggerFactory>(),
+                        () => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(descriptor.Vendor, "a Mistral Vibe model probe")),
                     // Resolved per call: the orchestrator is built from the runtime factories.
                     requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe"),
                     policyJudge: sp.GetRequiredService<PolicyJudgeGateway>()
@@ -1673,6 +1676,22 @@ public static partial class DaemonRunner {
         _                  => null,
     };
 
+    /// <summary>The probe for a vendor that has no list command and whose sessions cannot report a list for
+    /// every repository.</summary>
+    internal static IVendorModelProbe? ModelProbeFor(
+            HarnessId harness, HarnessRegistry harnesses, DaemonConfig config, TimeProvider time,
+            ILoggerFactory loggerFactory, Action requestRefresh) {
+        if (harness is not HarnessId.MistralVibe) return null;
+
+        var logger = loggerFactory.CreateLogger<Harness.MistralVibe.MistralVibeModelProbe>();
+        return new Harness.MistralVibe.MistralVibeModelProbe(
+            harnesses.Of<Core.Harness.MistralVibe.MistralVibeHarness>().Paths,
+            CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), harness.VendorId),
+            time, logger,
+            Harness.MistralVibe.MistralVibeModelProbe.RealProcess(config.Binaries, logger, time),
+            requestRefresh);
+    }
+
     /// <summary>Whether a session's model list holds for every repository. Mistral Vibe builds its list from the
     /// project's own <c>.vibe/config.toml</c> when the project has one.</summary>
     internal static bool ReportsMachineWideModels(HarnessId harness) => harness is not HarnessId.MistralVibe;
@@ -1693,7 +1712,10 @@ public static partial class DaemonRunner {
             : VendorModelCatalogs.ProbeByAccountAsync(accountFactory, perAccount, ct, ceiling);
         await Task.WhenAll(vendorProbe, accountProbe);
 
-        config.VendorModels          = await vendorProbe;
+        // A vendor that probes in the background can publish its list while a slower vendor holds startup
+        // here, and that list is newer than the one startup read.
+        config.VendorModels          = VendorModelCatalogs.Merge(await vendorProbe,
+            config.VendorModels ?? new Dictionary<string, VendorModelOption[]>(StringComparer.Ordinal));
         config.VendorModelsByAccount = await accountProbe;
     }
 
