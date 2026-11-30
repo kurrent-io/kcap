@@ -21,6 +21,9 @@ public sealed class MistralVibePaths {
     /// tables kcap registers into. Also the marker that <c>vibe --setup</c> has run.</summary>
     public string ConfigToml => Path.Combine(Home, "config.toml");
 
+    /// <summary>Vibe's cached copy of the account's model catalog, which it adds to its model list.</summary>
+    public string ModelCatalogCacheJson => Path.Combine(Home, "model_catalog_cache.json");
+
     /// <summary>Where Vibe writes session transcripts: <c>~/.vibe/logs/session</c>. Holds legacy
     /// <c>session_&lt;ts&gt;/</c> directories and the current <c>unified/&lt;id&gt;/</c> store.</summary>
     public string SessionLogsDir => Path.Combine(Home, "logs", "session");
