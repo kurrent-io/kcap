@@ -219,6 +219,15 @@ public class ExperimentalCommandTests {
     }
 
     [Test]
+    public async Task Enabling_a_desktop_app_feature_applies_it_to_every_profile() {
+        var (exit, output, _) = await Run(_ => NotRunning, "enable", "chat-marks");
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains($"Enabled chat-marks ({ExperimentalCommand.AllProfilesText})");
+        await Assert.That(new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path)).Load("work").IsEnabled("chat-marks")).IsTrue();
+    }
+
+    [Test]
     [Arguments(true, false, "on by default")]
     [Arguments(true, true, "on")]
     [Arguments(false, true, "off")]

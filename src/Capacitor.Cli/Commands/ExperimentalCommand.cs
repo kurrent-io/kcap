@@ -90,7 +90,8 @@ public sealed class ExperimentalCommand {
         if (!await store.SetAsync(profile, feature.Id, enable, CancellationToken.None))
             return await RefuseCorruptAsync(store, store.Load(profile));
 
-        await Console.Out.WriteLineAsync($"{(enable ? "Enabled" : "Disabled")} {feature.Id} (profile: {profile})");
+        var scope = ExperimentalSettingsStore.IsAppWide(feature.Id) ? AllProfilesText : $"profile: {profile}";
+        await Console.Out.WriteLineAsync($"{(enable ? "Enabled" : "Disabled")} {feature.Id} ({scope})");
         await Console.Out.WriteLineAsync(feature.DesktopAppOnly ? AppliesInDesktopAppText : await ConfirmAsync(enable, daemonName, feature.Id));
 
         return 0;
@@ -138,7 +139,8 @@ public sealed class ExperimentalCommand {
         _             => "off",
     };
 
-    internal const string DesktopAppOnlyText = "desktop app only";
+    internal const string DesktopAppOnlyText = "desktop app only, all profiles";
+    internal const string AllProfilesText = "all profiles";
     internal const string AppliesInDesktopAppText = "Applies in the desktop app; the daemon does not use it";
 
     static string StateText((ExperimentalFeatureStateKind Kind, string? Reason) state) => state.Kind switch {

@@ -596,6 +596,62 @@
                 </ScrollViewer>
             </TabItem>
 
+            <TabItem x:Name="AppExperimentalTab" Classes="settingsNav" AutomationProperties.Name="Experimental app features"
+                     IsVisible="{Binding AppExperimental, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <views:AppIcon Kind="FlaskConical" Size="16" />
+                        <TextBlock Text="Experimental" VerticalAlignment="Center" />
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <views:SettingsPage Classes="settingsPage">
+                        <StackPanel Classes="settingsHeader">
+                            <TextBlock Classes="kcapTitle" Text="Experimental" />
+                            <TextBlock Classes="kcapSubtitle" TextWrapping="Wrap"
+                                       Text="Try desktop app features that are still in development. Changes apply to the app for every profile." />
+                        </StackPanel>
+
+                        <Border Classes="settingsNotice"
+                                IsVisible="{Binding AppExperimental.Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}">
+                            <TextBlock x:Name="AppExperimentalProblem" Classes="kcapHint" TextWrapping="Wrap"
+                                       Foreground="{StaticResource KcapTextBrush}"
+                                       Text="{Binding AppExperimental.Problem, FallbackValue={x:Null}}" />
+                        </Border>
+
+                        <Border Classes="settingsCard">
+                            <ItemsControl ItemsSource="{Binding AppExperimental.Features, FallbackValue={x:Null}}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ExperimentalFeatureRowViewModel">
+                                        <Border Classes="settingsListRow">
+                                            <Grid Classes="settingsRow" ColumnDefinitions="*,Auto">
+                                                <StackPanel Classes="settingsRowText">
+                                                    <TextBlock Classes="kcapLabel" Text="{Binding DisplayName}" />
+                                                    <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="{Binding Description}" />
+                                                    <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="{Binding StatusText}"
+                                                               Classes.attention="{Binding StatusIsWarning}"
+                                                               IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                                        <TextBlock.Styles>
+                                                            <Style Selector="TextBlock.attention">
+                                                                <Setter Property="Foreground" Value="{StaticResource KcapWarningBrush}" />
+                                                            </Style>
+                                                        </TextBlock.Styles>
+                                                    </TextBlock>
+                                                </StackPanel>
+                                                <ToggleSwitch Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
+                                                              AutomationProperties.Name="{Binding DisplayName}"
+                                                              IsEnabled="{Binding CanChange}"
+                                                              IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
+                    </views:SettingsPage>
+                </ScrollViewer>
+            </TabItem>
+
             <TabItem x:Name="AboutTab" Classes="settingsNav" AutomationProperties.Name="About kcap"
                      IsVisible="{Binding About, Converter={x:Static ObjectConverters.IsNotNull}}">
                 <TabItem.Header>
