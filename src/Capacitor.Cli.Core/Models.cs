@@ -1202,6 +1202,10 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(ContextLog.ContextLogReadResponse))]
 [JsonSerializable(typeof(ContextLog.SeedAgentHistoryCommand))]
 [JsonSerializable(typeof(ContextLog.SeedAgentHistoryResponse))]
+[JsonSerializable(typeof(SharedWorkspaces.SharedWorkspaceLaunch))]
+[JsonSerializable(typeof(SharedWorkspaces.AdoptSharedWorkspaceCommand))]
+[JsonSerializable(typeof(SharedWorkspaces.ReleaseSharedWorkspaceCommand))]
+[JsonSerializable(typeof(SharedWorkspaces.SharedWorkspaceResponse))]
 [JsonSerializable(typeof(DaemonCapabilitiesUpdateResponse))]
 [JsonSerializable(typeof(UnattendedVendorCapability))]
 [JsonSerializable(typeof(IReadOnlyList<UnattendedVendorCapability>))]
@@ -1839,7 +1843,10 @@ public readonly record struct LaunchAgentCommand(
         ContextLog.ContextSeedReference? ContextSeed = null,
         // ContextServerWire tool names to expose on kcap-context; null means no server. Sent only to a daemon advertising DaemonCapabilities.ContextServer.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        string[]?         ContextTools = null
+        string[]?         ContextTools = null,
+        // The group's shared worktree: writable and never removed by this agent's exit. Sent only to a daemon advertising DaemonCapabilities.SharedWorkspace, omitted when null.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        SharedWorkspaces.SharedWorkspaceLaunch? SharedWorkspace = null
     );
 
 /// <summary>Caller-selected Codex launch posture. Valid ONLY for interactive, daemon-owned-worktree
