@@ -3515,6 +3515,7 @@ class ImportCommand(
         var errored   = 0;
         var active    = 0;
         var ledger    = TranscriptImportLedger.ForRecording(config);
+        var refusals  = SubagentRefusalLedger.Load(config);
         var canonical = new IngestCapability(httpClient, baseUrl, time);
 
         var queue = Channel.CreateUnbounded<List<SessionClassification>>(
@@ -3545,7 +3546,7 @@ class ImportCommand(
                                 var linesSent = 0;
 
                                 try {
-                                    (r, linesSent) = await ImportSingleSessionAsync(httpClient, baseUrl, session, slot, events, ledger, canonical, ct, sessionCwds, defaultVisibility, stopAtLoss);
+                                    (r, linesSent) = await ImportSingleSessionAsync(httpClient, baseUrl, session, slot, events, ledger, refusals, canonical, ct, sessionCwds, defaultVisibility, stopAtLoss);
                                 } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                                     throw;
                                 } catch (Exception ex) {
@@ -3576,6 +3577,7 @@ class ImportCommand(
             await ledger.ConfirmAsync(httpClient, time, ct);
         } finally {
             ledger.Save();
+            refusals.Save();
         }
 
         return new(loaded, resumed, errored, active);
@@ -3604,6 +3606,7 @@ class ImportCommand(
             int                    slot,
             ChainWorkerEvents      events,
             TranscriptImportLedger ledger,
+            SubagentRefusalLedger  refusals,
             IngestCapability       canonical,
             CancellationToken      ct,
             IReadOnlyDictionary<string, string>? sessionCwds       = null,
@@ -3656,7 +3659,8 @@ class ImportCommand(
                     canonical: canonical,
                     stopAtLoss: stopAtLoss,
                     startLine: session.ResumeFromLine,
-                    strict: true
+                    strict: true,
+                    giveUpOnRefusal: agentId => refusals.Refused(baseUrl, session.SessionId, agentId)
                 );
                 var (_, _, linesSent, completeLines) = resumed;
                 // Fewer lines than the server holds: the transcript was cut, which a later import cannot repair.
@@ -3705,6 +3709,7 @@ class ImportCommand(
                     return (SessionImportOutcome.Errored, linesSent);
                 }
 
+                refusals.Forget(baseUrl, session.SessionId);
                 if (!transcriptDropped) await ledger.RecordAsync(httpClient, baseUrl, session.SessionId, completeLines, ct);
 
                 return (SessionImportOutcome.Resumed, linesSent);
