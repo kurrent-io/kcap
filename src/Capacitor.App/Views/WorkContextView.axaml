@@ -38,7 +38,6 @@
             <Setter Property="VerticalAlignment" Value="Top" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="ItemsControl.inTopic">
             <Setter Property="Margin" Value="12,0,0,0" />
@@ -57,7 +56,6 @@
             <Setter Property="Padding" Value="0" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
-            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="TextBlock.cardEyebrow">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
@@ -71,7 +69,6 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Padding" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="VerticalAlignment" Value="Center" />
@@ -187,9 +184,6 @@
         <Style Selector="Button.toggle:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Opacity" Value="1" />
-        </Style>
-        <Style Selector="Button.toggle.openable">
-            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <!-- A settled task steps back through the class, so a local Foreground must not be set on it. -->
         <Style Selector="TextBlock.planTask">
@@ -400,7 +394,7 @@
                     </Button.Flyout>
                 </Button>
                 <Button Grid.Column="1" Classes="kcapGhost topicLink" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                        Padding="6,4" Cursor="Hand"
+                        Padding="6,4"
                         Command="{Binding $parent[views:WorkContextView].((vm:WorkContextViewModel)DataContext).Bookmarks.RevealCommand, FallbackValue={x:Null}}"
                         CommandParameter="{Binding}"
                         AutomationProperties.Name="{Binding Text, StringFormat='Go to bookmark {0}'}">
@@ -428,7 +422,7 @@
                     <Ellipse x:Name="StaleDot" Width="6" Height="6" Fill="{StaticResource KcapWarningBrush}"
                              IsVisible="{Binding IsStale}" ToolTip.Tip="Last refresh failed; showing the previous result"
                              VerticalAlignment="Center" Margin="0,0,2,0" />
-                    <Button x:Name="OpenWorkItemButton" Classes="iconButton workItemTip" Command="{Binding OpenWorkItemCommand}"
+                    <Button x:Name="OpenWorkItemButton" Classes="iconButton opens workItemTip" Command="{Binding OpenWorkItemCommand}"
                             VerticalAlignment="Center" ToolTip.Tip="Open in web" ToolTip.ShowOnDisabled="True"
                             AutomationProperties.Name="Open work item in web">
                         <views:AppIcon Kind="ExternalLink" Size="14" Classes="prExternal" />
@@ -721,7 +715,7 @@
                 </Button>
                 <Border Classes="sectionBody">
                     <Panel>
-                        <Button x:Name="IssueTitleButton" Classes="copyValue singleIssueTip"
+                        <Button x:Name="IssueTitleButton" Classes="copyValue opens singleIssueTip"
                                 Command="{Binding SeparateIssue.OpenCommand}"
                                 IsVisible="{Binding !HasMultipleIssues}"
                                 ToolTip.Tip="{Binding SeparateIssue.Url}"
@@ -744,7 +738,7 @@
                             </ItemsControl.ItemsPanel>
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="vm:WorkContextLinkViewModel">
-                                    <Button Classes="copyValue workLinkTip"
+                                    <Button Classes="copyValue opens workLinkTip"
                                             Command="{Binding OpenCommand}"
                                             ToolTip.Tip="{Binding Url}" AutomationProperties.Name="{Binding AccessibleName}"
                                             HorizontalAlignment="Stretch">
@@ -788,7 +782,7 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:PageRow">
-                                <Button Classes="copyValue"
+                                <Button Classes="copyValue opens"
                                         Command="{Binding $parent[views:WorkContextView].((vm:WorkContextViewModel)DataContext).Artefacts.OpenPageCommand}"
                                         CommandParameter="{Binding}" ToolTip.Tip="{Binding Url}" AutomationProperties.Name="{Binding Title}"
                                         HorizontalAlignment="Stretch">
@@ -1152,7 +1146,7 @@
                                                 </Flyout>
                                             </Grid.ContextFlyout>
                                             <Button Classes="kcapGhost topicLink" HorizontalAlignment="Stretch" HorizontalContentAlignment="Stretch"
-                                                    Padding="6,4" Cursor="Hand"
+                                                    Padding="6,4"
                                                     Command="{Binding $parent[views:WorkContextView].((vm:WorkContextViewModel)DataContext).Topics.RevealCommand, FallbackValue={x:Null}}"
                                                     CommandParameter="{Binding Topic}"
                                                     AutomationProperties.Name="{Binding Topic.Label, StringFormat='Go to topic {0}', FallbackValue={x:Null}}">

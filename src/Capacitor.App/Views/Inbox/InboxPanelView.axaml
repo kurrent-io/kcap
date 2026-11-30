@@ -200,7 +200,7 @@
                                         <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,4,0,0">
                                             <TextBlock Text="{Binding When}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapFaintBrush}" VerticalAlignment="Center" />
                                             <TextBlock Text="·" IsVisible="{Binding HasLink}" Foreground="{StaticResource KcapFaintBrush}" VerticalAlignment="Center" />
-                                            <Button Classes="kcapLink" IsVisible="{Binding HasLink}" Command="{Binding OpenLinkCommand}"
+                                            <Button Classes="kcapLink opens" IsVisible="{Binding HasLink}" Command="{Binding OpenLinkCommand}"
                                                     ToolTip.Tip="{Binding LinkUrl}">
                                                 <StackPanel Orientation="Horizontal" Spacing="4">
                                                     <TextBlock Text="{Binding LinkText}" FontSize="{StaticResource KcapFontSizeSmall}" />

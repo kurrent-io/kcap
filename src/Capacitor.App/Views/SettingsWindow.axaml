@@ -723,14 +723,14 @@
                         <StackPanel Classes="settingsGroup">
                             <TextBlock Classes="settingsGroupTitle" Text="Help" />
                             <StackPanel Orientation="Horizontal" Spacing="8">
-                                <Button Classes="kcapChip settingsCompact" Command="{Binding About.OpenDocsCommand, FallbackValue={x:Null}}"
+                                <Button Classes="kcapChip settingsCompact opens" Command="{Binding About.OpenDocsCommand, FallbackValue={x:Null}}"
                                         AutomationProperties.Name="Documentation">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <TextBlock Text="Documentation" VerticalAlignment="Center" />
                                         <views:AppIcon Kind="ExternalLink" Size="14" />
                                     </StackPanel>
                                 </Button>
-                                <Button Classes="kcapChip settingsCompact" Command="{Binding About.OpenReleaseNotesCommand, FallbackValue={x:Null}}"
+                                <Button Classes="kcapChip settingsCompact opens" Command="{Binding About.OpenReleaseNotesCommand, FallbackValue={x:Null}}"
                                         AutomationProperties.Name="Release notes">
                                     <StackPanel Orientation="Horizontal" Spacing="6">
                                         <TextBlock Text="Release notes" VerticalAlignment="Center" />

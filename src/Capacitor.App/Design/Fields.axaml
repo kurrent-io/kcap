@@ -61,7 +61,6 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="7" />
         <Setter Property="Padding" Value="11,7" />
-        <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.kcapField /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />

@@ -390,7 +390,7 @@
                                             <Button x:Name="AttachButton" Classes="kcapGhost kcapIcon"
                                                     IsEnabled="{Binding CanAttach}" ToolTip.Tip="{Binding AttachHint}"
                                                     ToolTip.ShowOnDisabled="True" AutomationProperties.Name="Attach files"
-                                                    Width="28" Height="28" MinWidth="28" MinHeight="28" Padding="0" FontSize="{StaticResource KcapFontSizeLarge}" Cursor="Hand"
+                                                    Width="28" Height="28" MinWidth="28" MinHeight="28" Padding="0" FontSize="{StaticResource KcapFontSizeLarge}"
                                                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                                                 <views:AppIcon Kind="Paperclip" Size="16" />
                                             </Button>

@@ -42,7 +42,6 @@
             <Setter Property="CornerRadius" Value="7" />
             <Setter Property="MinHeight" Value="32" />
             <Setter Property="Padding" Value="{DynamicResource KcapSessionRowPadding}" />
-            <Setter Property="Cursor" Value="Hand" />
             <!-- A negative BetweenShowDelay makes every row wait the full ShowDelay; Avalonia's
                  default opens the next row's tip instantly while the pointer sweeps the rail. -->
             <Setter Property="ToolTip.ShowDelay" Value="1500" />
@@ -64,7 +63,6 @@
             <Setter Property="MinHeight" Value="20" />
             <Setter Property="VerticalAlignment" Value="Bottom" />
             <Setter Property="Margin" Value="4,0,4,4" />
-            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Button.railPr /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
@@ -163,7 +161,6 @@
         <Style Selector="Button.railAlertLink">
             <Setter Property="Padding" Value="0" />
             <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Button.railAlertLink:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.railAlertLink:pressed /template/ ContentPresenter#PART_ContentPresenter">
@@ -1222,7 +1219,7 @@
                                 <Flyout Placement="TopEdgeAlignedRight" VerticalOffset="6"
                                         FlyoutPresenterClasses="kcapPanel">
                                     <StackPanel Spacing="2" Margin="6" MinWidth="188">
-                                        <Button x:Name="RailOpenDashboardButton" Classes="kcapGhost"
+                                        <Button x:Name="RailOpenDashboardButton" Classes="kcapGhost opens"
                                                 Command="{Binding Web.OpenCommand}" Click="OnHelpFlyoutItemClick"
                                                 IsVisible="{Binding Web.IsVisible, FallbackValue=False}"
                                                 ToolTip.Tip="{Binding Web.Tooltip}" AutomationProperties.Name="{Binding Web.Label}"
@@ -1235,7 +1232,7 @@
                                         <Border Height="1" Margin="8,4" Background="{StaticResource KcapBorderBrush}"
                                                 IsVisible="{Binding Web.IsVisible, FallbackValue=False}" />
                                         <!-- Items that open a browser carry the external-link icon. -->
-                                        <Button x:Name="RailHelpDocsButton" Classes="kcapGhost"
+                                        <Button x:Name="RailHelpDocsButton" Classes="kcapGhost opens"
                                                 Command="{Binding OpenDocsCommand}" Click="OnHelpFlyoutItemClick"
                                                 AutomationProperties.Name="Documentation"
                                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"

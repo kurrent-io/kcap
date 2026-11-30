@@ -59,7 +59,6 @@
                     <Setter Property="Padding" Value="12,9" />
                     <Setter Property="HorizontalAlignment" Value="Stretch" />
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="Cursor" Value="Hand" />
                     <Setter Property="FocusAdorner" Value="{x:Null}" />
                 </Style>
                 <Style Selector="Button.option:pointerover /template/ ContentPresenter#PART_ContentPresenter">
@@ -95,7 +94,6 @@
                     <Setter Property="Padding" Value="10,3" />
                     <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
                     <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
-                    <Setter Property="Cursor" Value="Hand" />
                     <Setter Property="FocusAdorner" Value="{x:Null}" />
                 </Style>
                 <Style Selector="Button.step.answered">
@@ -121,7 +119,6 @@
                     <Setter Property="Padding" Value="12,8" />
                     <Setter Property="HorizontalAlignment" Value="Stretch" />
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="Cursor" Value="Hand" />
                     <Setter Property="FocusAdorner" Value="{x:Null}" />
                 </Style>
                 <Style Selector="Button.reviewRow:pointerover /template/ ContentPresenter#PART_ContentPresenter,

@@ -71,7 +71,7 @@
                                             <!-- Daemon recovery sits in LauncherPaneView's connection banner (same
                                                  place as sign-in), not here in the chrome. -->
 
-                                            <Button Grid.Column="1" x:Name="OpenWebButton" Classes="kcapChip" VerticalAlignment="Top"
+                                            <Button Grid.Column="1" x:Name="OpenWebButton" Classes="kcapChip opens" VerticalAlignment="Top"
                                                     HorizontalAlignment="Right" Command="{Binding Web.OpenCommand}"
                                                     IsVisible="{Binding Web.IsVisible, FallbackValue=False}"
                                                     ToolTip.Tip="{Binding Web.Tooltip}"

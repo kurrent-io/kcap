@@ -66,7 +66,6 @@
         <Setter Property="Padding" Value="0,6" />
         <Setter Property="Margin" Value="0,0,8,0" />
         <Setter Property="CornerRadius" Value="8" />
-        <Setter Property="Cursor" Value="Hand" />
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
     </Style>

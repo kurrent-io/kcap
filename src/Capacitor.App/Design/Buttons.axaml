@@ -28,8 +28,12 @@
     <Style Selector="Button.kcapLink">
         <Setter Property="Padding" Value="0" />
         <Setter Property="MinHeight" Value="0" />
-        <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Foreground" Value="{StaticResource KcapInfoBrush}" />
+    </Style>
+    <!-- The hand marks a control that opens something outside the app, such as a URL or a file, in any
+         variant. Everything else, a link-styled "Show more" or a row that opens a pane, keeps the arrow. -->
+    <Style Selector="Button.opens">
+        <Setter Property="Cursor" Value="Hand" />
     </Style>
     <Style Selector="Button.kcapLink /template/ ContentPresenter#PART_ContentPresenter,
                      Button.kcapLink:pointerover /template/ ContentPresenter#PART_ContentPresenter,
