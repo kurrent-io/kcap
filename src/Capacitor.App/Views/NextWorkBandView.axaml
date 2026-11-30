@@ -77,19 +77,6 @@
         <Style Selector="views|AppIcon.nwbTint"><Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" /></Style>
         <Style Selector="views|AppIcon.nwbTint.finish"><Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" /></Style>
         <Style Selector="views|AppIcon.nwbTint.waiting"><Setter Property="Foreground" Value="{StaticResource KcapWarningBrush}" /></Style>
-        <!-- Corner of the kind glyph: outcome / attention (wait, ok, stop). Canvas stroke keeps it off the icon. -->
-        <Style Selector="Ellipse.nwbBadge">
-            <Setter Property="Width" Value="9" />
-            <Setter Property="Height" Value="9" />
-            <Setter Property="Stroke" Value="{StaticResource KcapCanvasBrush}" />
-            <Setter Property="StrokeThickness" Value="2" />
-            <Setter Property="HorizontalAlignment" Value="Right" />
-            <Setter Property="VerticalAlignment" Value="Top" />
-            <Setter Property="Margin" Value="0,-3,-3,0" />
-        </Style>
-        <Style Selector="Ellipse.nwbBadge.wait"><Setter Property="Fill" Value="{StaticResource KcapWarningBrush}" /></Style>
-        <Style Selector="Ellipse.nwbBadge.ok"><Setter Property="Fill" Value="{StaticResource KcapSuccessBrush}" /></Style>
-        <Style Selector="Ellipse.nwbBadge.stop"><Setter Property="Fill" Value="{StaticResource KcapDangerBrush}" /></Style>
         <!-- Beside the title only: unread since last visit. Info blue, not text colour, so it is not a status badge. -->
         <Style Selector="Ellipse.nwbNew">
             <Setter Property="Width" Value="8" />

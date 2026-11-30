@@ -50,7 +50,7 @@
 
     <DockPanel>
         <!-- Header actions stay icon-only so the row fits the panel at its natural width. -->
-        <Border DockPanel.Dock="Top" BorderThickness="0,0,0,1" BorderBrush="{StaticResource KcapBorderBrush}" Padding="14,10,10,10">
+        <Border DockPanel.Dock="Top" BorderThickness="0,0,0,1" BorderBrush="{StaticResource KcapBorderBrush}" Padding="12,10">
             <DockPanel>
                 <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="2">
                     <Button x:Name="InboxMarkAllReadButton" Classes="kcapGhost kcapIcon" Command="{Binding MarkAllReadCommand}"
@@ -77,7 +77,7 @@
 
         <!-- Delete all cannot be undone from here, so it asks first. -->
         <Border x:Name="InboxDeleteAllConfirm" DockPanel.Dock="Top" IsVisible="{Binding IsConfirmingDeleteAll}"
-                Background="{StaticResource KcapDangerDimBrush}" Padding="14,10">
+                Background="{StaticResource KcapDangerDimBrush}" Padding="12,10">
             <StackPanel Spacing="8">
                 <TextBlock Text="Delete all notifications? This removes every one, unread ones included, and can't be undone."
                            TextWrapping="Wrap" FontSize="{StaticResource KcapFontSizeSmall}" />
@@ -105,7 +105,7 @@
                 <ItemsControl ItemsSource="{Binding Items}">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="inbox:InboxItemViewModel">
-                            <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource KcapBorderBrush}" Padding="14,12,10,12">
+                            <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource KcapBorderBrush}" Padding="12">
                                 <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="10">
                                     <Panel>
                                         <Border Classes="inboxTile" Classes.warning="{Binding Tile, Converter={x:Static local:InboxTileConverters.IsWarning}}">
@@ -113,8 +113,7 @@
                                                            Foreground="{Binding Tile, Converter={x:Static local:InboxTileConverters.Brush}}"
                                                            HorizontalAlignment="Center" VerticalAlignment="Center" />
                                         </Border>
-                                        <Ellipse Width="7" Height="7" Fill="{StaticResource KcapInfoBrush}" IsVisible="{Binding IsUnread}"
-                                                 HorizontalAlignment="Left" VerticalAlignment="Top" Margin="-10,12,0,0" />
+                                        <Ellipse Classes="kcapCornerDot" IsVisible="{Binding IsUnread}" />
                                     </Panel>
                                     <StackPanel Grid.Column="1" Spacing="4" Opacity="{Binding IsUnread, Converter={x:Static local:InboxTileConverters.ReadOpacity}}">
                                         <local:InboxRunsText Runs="{Binding Headline}" OpenCommand="{Binding OpenUrlCommand}" FontWeight="Medium" />
