@@ -127,7 +127,7 @@ public sealed partial class ClaudeChatRules : IChatDisplayRules {
 
         // A meta record gets no row of its own: only a command or a trigger in one still shows.
         var meta = SchemaExtensions.Flag(slug, ClaudeCodeExtension.IsMeta);
-        if (!meta && envelope.Images is not null && string.IsNullOrWhiteSpace(raw)
+        if (!meta && envelope.Images is not null && string.IsNullOrWhiteSpace(SystemInstructionParser.Parse(raw).CleanText)
             && SchemaExtensions.Text(slug, ClaudeCodeExtension.OriginKind) is null or "human") return envelope with { Text = "" };
         if (!meta && cls is { Kind: UserMessageKind.Continuation, Label: UserMessageClassifier.Compacted })
             return raw.Trim() is { Length: > 0 } summary

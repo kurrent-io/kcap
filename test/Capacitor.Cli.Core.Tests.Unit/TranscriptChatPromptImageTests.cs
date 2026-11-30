@@ -41,6 +41,17 @@ public class TranscriptChatPromptImageTests {
         await Assert.That(result.SubmittedInputs).IsEmpty();
     }
 
+    /// A reminder Claude Code adds is not the person's text, so it does not make their image someone else's.
+    [Test]
+    public async Task An_image_whose_only_text_is_a_reminder_is_still_the_persons_row() {
+        var result = ProjectLocal(UserLine($$$"""{"type":"text","text":"<system-reminder>\nhook context\n</system-reminder>"},{{{ImageBlock}}}"""));
+
+        var row = result.Envelopes.Single();
+        await Assert.That(row.Kind).IsEqualTo(AcpEventKind.UserMessage);
+        await Assert.That(row.Text).IsEqualTo("");
+        await Assert.That(row.Images!.Count).IsEqualTo(1);
+    }
+
     [Test]
     public async Task Images_the_harness_injected_show_no_row() =>
         await Assert.That(ProjectLocal(UserLine(ImageBlock, meta: true)).Envelopes).IsEmpty();
