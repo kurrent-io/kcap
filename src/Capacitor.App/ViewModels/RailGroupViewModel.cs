@@ -43,11 +43,17 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
             this.RaiseAndSetIfChanged(ref field, value);
             this.RaisePropertyChanged(nameof(SectionTitle));
             this.RaisePropertyChanged(nameof(HasSectionTitle));
+            this.RaisePropertyChanged(nameof(TitlesSection));
+            this.RaisePropertyChanged(nameof(ShowsSectionDivider));
         }
     }
-    /// Names the tier this group opens. "No repository" is left untitled because its own header already names it.
+    /// Names the Folders tier on the rule above its first group.
     public string SectionTitle => IsSectionStart && IsFolder ? "Folders" : "";
     public bool HasSectionTitle => SectionTitle.Length > 0;
+    /// The No repository tier holds one group, so its header is the tier's titled rule: one break
+    /// that reads like the Folders one and still folds.
+    public bool TitlesSection => IsSectionStart && IsNoRepository;
+    public bool ShowsSectionDivider => IsSectionStart && !TitlesSection;
     internal DateTime LatestActivityAt { get; private set; }
     internal DateTime LatestCreatedAt { get; private set; }
     internal int BestAttentionRank { get; private set; } = 2;

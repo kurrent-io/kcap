@@ -3,17 +3,24 @@ using Capacitor.App.Services;
 
 namespace Capacitor.App.Tests.Unit;
 
-/// Recording IAppNotifier — every Notify call is appended to Notified and also pushed through
-/// Messages. Services notify from pool threads, so Notified is a locked snapshot.
+/// Recording IAppNotifier — every warning is appended to Notified, every confirmation to
+/// Succeeded, and both are pushed through Messages. Services notify from pool threads, so the
+/// lists are locked snapshots.
 sealed class RecordingNotifier : IAppNotifier {
     readonly Lock _lock = new();
-    readonly Subject<string> _messages = new();
+    readonly Subject<AppNotice> _messages = new();
     readonly List<string> _notified = [];
-    public IObservable<string> Messages => _messages;
+    readonly List<string> _succeeded = [];
+    public IObservable<AppNotice> Messages => _messages;
     public IReadOnlyList<string> Notified { get { lock (_lock) return [.. _notified]; } }
+    public IReadOnlyList<string> Succeeded { get { lock (_lock) return [.. _succeeded]; } }
     public void Notify(string message) {
         lock (_lock) _notified.Add(message);
-        _messages.OnNext(message);
+        _messages.OnNext(new(message));
+    }
+    public void NotifySuccess(string message) {
+        lock (_lock) _succeeded.Add(message);
+        _messages.OnNext(new(message, AppNoticeKind.Success));
     }
 }
 

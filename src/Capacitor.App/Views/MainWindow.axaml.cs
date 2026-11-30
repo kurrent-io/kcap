@@ -528,8 +528,11 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
     // A toast fired before Loaded, or while the window is hidden (Hide() suspends rendering
     // entirely), is invisible to the user — stderr (AppNotifier's own mirroring) is the only
     // channel that survives either case.
-    void ShowToast(string message) =>
-        _notifications?.Show(new Notification(null, message, NotificationType.Warning, ToastDuration(message)));
+    void ShowToast(AppNotice notice) =>
+        _notifications?.Show(new Notification(null, notice.Message, ToastType(notice.Kind), ToastDuration(notice.Message)));
+
+    internal static NotificationType ToastType(AppNoticeKind kind) =>
+        kind == AppNoticeKind.Success ? NotificationType.Success : NotificationType.Warning;
 
     // About fifteen characters a second to read it, never under four seconds or past twenty.
     internal static TimeSpan ToastDuration(string message) => TimeSpan.FromSeconds(Math.Clamp(message.Length / 15.0, 4, 20));

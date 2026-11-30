@@ -307,6 +307,10 @@
             <Setter Property="Background" Value="{StaticResource KcapBorderStrongBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
+        <!-- Same air above as the Folders break; the rows below sit under it as under any header. -->
+        <Style Selector="Button.sectionHeader.railRepoHeader.sectionTitled">
+            <Setter Property="Margin" Value="-8,4,-8,0" />
+        </Style>
         <Style Selector="TextBlock.railSectionTitle">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
             <Setter Property="FontWeight" Value="SemiBold" />
@@ -317,13 +321,16 @@
             <Setter Property="Padding" Value="8,2,0,2" />
         </Style>
         <Style Selector="StackPanel#RailPaging">
-            <Setter Property="Margin" Value="8,8,8,6" />
+            <Setter Property="Margin" Value="8,12,8,6" />
         </Style>
         <Style Selector="Button.kcapGhost#RailShowMoreButton">
-            <Setter Property="Padding" Value="10,5" />
+            <Setter Property="Padding" Value="8,4" />
+            <Setter Property="Margin" Value="8,0,0,0" />
         </Style>
-        <Style Selector="TextBlock.railMeta#RailLoadedText,
-                         TextBlock.railMeta#RailCapNote,
+        <Style Selector="TextBlock.railMeta#RailLoadedText">
+            <Setter Property="Margin" Value="8,0,0,0" />
+        </Style>
+        <Style Selector="TextBlock.railMeta#RailCapNote,
                          TextBlock.railMeta#RailLiveNotShownText">
             <Setter Property="Margin" Value="8,0" />
         </Style>
@@ -527,6 +534,9 @@
             <Setter Property="Padding" Value="6,4" />
             <Setter Property="MinHeight" Value="24" />
         </Style>
+        <Style Selector="views|SessionRailView.simplified Button.railRepoHeader.sectionTitled">
+            <Setter Property="Margin" Value="0,4,0,0" />
+        </Style>
         <Style Selector="views|SessionRailView.simplified Border.sectionBody">
             <Setter Property="BorderThickness" Value="0" />
             <Setter Property="Margin" Value="0" />
@@ -551,10 +561,9 @@
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
         <Style Selector="views|SessionRailView.simplified StackPanel#RailPaging">
-            <Setter Property="Margin" Value="2,8,2,6" />
+            <Setter Property="Margin" Value="2,12,2,6" />
         </Style>
         <Style Selector="views|SessionRailView.simplified Button#RailShowMoreButton">
-            <Setter Property="HorizontalContentAlignment" Value="Left" />
             <Setter Property="Padding" Value="6,4" />
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         </Style>
@@ -1327,14 +1336,20 @@
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:RailGroupViewModel">
                                 <StackPanel Classes="railGroupStack">
-                                    <Grid Classes="railSectionDivider" IsVisible="{Binding IsSectionStart}" ColumnDefinitions="Auto,*">
+                                    <Grid Classes="railSectionDivider" IsVisible="{Binding ShowsSectionDivider}" ColumnDefinitions="Auto,*">
                                         <TextBlock Classes="railSectionTitle" Text="{Binding SectionTitle}" IsVisible="{Binding HasSectionTitle}" Margin="0,0,8,0" />
                                         <Border Grid.Column="1" Classes="railSectionRule" />
                                     </Grid>
-                                    <Button Classes="sectionHeader expandable railRepoHeader" Command="{Binding ToggleCommand}" IsVisible="{Binding ShowsHeader}"
+                                    <Button Classes="sectionHeader expandable railRepoHeader" Classes.sectionTitled="{Binding TitlesSection}"
+                                            Command="{Binding ToggleCommand}" IsVisible="{Binding ShowsHeader}"
                                             ToolTip.Tip="{Binding Tooltip}" AutomationProperties.Name="{Binding ToggleAccessibleName}">
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                            <Grid ColumnDefinitions="Auto,*">
+                                            <!-- The No repository tier's header is its titled rule, like the Folders break. -->
+                                            <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding TitlesSection}">
+                                                <TextBlock Classes="railSectionTitle" Text="{Binding Label}" Margin="0,0,8,0" />
+                                                <Border Grid.Column="1" Classes="railSectionRule" />
+                                            </Grid>
+                                            <Grid ColumnDefinitions="Auto,*" IsVisible="{Binding !TitlesSection}">
                                                 <!-- A group named by its folder must not read as a repository. -->
                                                 <views:AppIcon Kind="Folder" Size="12" Margin="0,0,6,0" VerticalAlignment="Center"
                                                                Foreground="{StaticResource KcapMutedBrush}" IsVisible="{Binding IsFolder}" />
@@ -1542,10 +1557,17 @@
                     <Panel IsVisible="{Binding !LoadingSessions}">
                         <StackPanel x:Name="RailPaging" DataContext="{Binding Rail}" x:DataType="vm:SessionRailViewModel"
                                     Spacing="4" IsVisible="{Binding Converter={x:Static ObjectConverters.IsNotNull}}">
-                            <Button x:Name="RailShowMoreButton" Classes="kcapGhost" Content="Load more ended sessions" Command="{Binding ShowMoreCommand}"
-                                    IsVisible="{Binding ShowsShowMore}" HorizontalAlignment="Stretch" FontSize="{StaticResource KcapFontSizeSmall}" />
-                            <TextBlock x:Name="RailLoadedText" Text="{Binding LoadedText}" Classes="railMeta" Foreground="{StaticResource KcapFaintBrush}"
-                                       TextWrapping="Wrap" IsVisible="{Binding LoadedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                            <!-- One line: what is loaded on the left, the next page on the right. Loading leaves the
+                                 folds alone; a toast says how many arrived and where. -->
+                            <Grid x:Name="RailPagingRow" ColumnDefinitions="*,Auto"
+                                  IsVisible="{Binding LoadedText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                <TextBlock x:Name="RailLoadedText" Text="{Binding LoadedText}" Classes="railMeta" Foreground="{StaticResource KcapFaintBrush}"
+                                           TextTrimming="CharacterEllipsis" />
+                                <Button x:Name="RailShowMoreButton" Grid.Column="1" Classes="kcapGhost" Content="{Binding ShowMoreLabel}"
+                                        Command="{Binding ShowMoreCommand}" IsVisible="{Binding ShowsShowMore}"
+                                        AutomationProperties.Name="Load more ended sessions"
+                                        FontSize="{StaticResource KcapFontSizeSmall}" />
+                            </Grid>
                             <TextBlock x:Name="RailCapNote" Text="{x:Static vm:SessionRailViewModel.CapNote}" Classes="railMeta"
                                        Foreground="{StaticResource KcapFaintBrush}" TextWrapping="Wrap" IsVisible="{Binding AtCap}" />
                             <TextBlock x:Name="RailLiveNotShownText" Text="{Binding LiveNotShownText}" Classes="railMeta"

@@ -12,7 +12,7 @@ public class ServerSessionsServiceTests {
     [Arguments(true)]
     [Arguments(false)]
     [NotInParallel("AvaloniaSession")]
-    public Task Show_more_expands_only_groups_receiving_new_ended_sessions(bool receivesNewSessions) => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task Show_more_keeps_every_fold_and_names_the_collapsed_group_the_sessions_went_to(bool receivesNewSessions) => AvaloniaSession.RunOnUiAsync(async () => {
         var (lane, listing, time, service) = Build();
         using var serviceLifetime = service;
         var other = Row("other", "active") with { Repo = new() { Hash = "other", Owner = "kurrent-io", Name = "other" } };
@@ -27,8 +27,9 @@ public class ServerSessionsServiceTests {
         using var directory = new AgentDirectory(new FakeDaemonClientService(), remote, lane,
             new RepoIdentityResolver(_ => null), path => path, null, null, time, sessions: service);
         var persisted = new List<RailPreferences>();
+        var notifier = new RecordingNotifier();
         using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time,
-            sessions: service, persistPreferences: persisted.Add);
+            sessions: service, persistPreferences: persisted.Add, notifier: notifier);
         Connect(lane);
         await Eventually(() => rail.Groups.Count == 2 && rail.Groups.Sum(g => g.Sessions.Count) == 21 && rail.ShowsShowMore, "first page in rail");
         var group = rail.Groups.Single(g => g.Label == "kurrent-io/kcap");
@@ -39,22 +40,40 @@ public class ServerSessionsServiceTests {
         await rail.ShowMoreCommand.Execute();
 
         await Assert.That(group.Sessions.Count).IsEqualTo(receivesNewSessions ? 24 : 20);
-        await Assert.That(group.IsExpanded).IsEqualTo(receivesNewSessions);
-        await Assert.That(unrelated.IsExpanded).IsFalse();
-        await Assert.That(persisted[^1].Collapsed.Contains(group.Key)).IsEqualTo(!receivesNewSessions);
-        await Assert.That(persisted[^1].Collapsed.Contains(unrelated.Key)).IsTrue();
-        if (receivesNewSessions) {
-            await Assert.That(rail.ShowsShowMore).IsFalse();
-            await Assert.That(rail.LoadedText).IsEqualTo("");
-            await group.ToggleCommand.Execute();
-        }
-
-        // Background refreshes must still respect a group the user folds again.
-        listing.Answer("ended", "me", 0, 25, [rows[0] with { SessionId = "newer" }, .. rows[..19]]);
-        await service.ReconcileAsync();
-        await Eventually(() => group.Sessions.Any(s => s.Id == "newer"), "background refresh in rail");
         await Assert.That(group.IsExpanded).IsFalse();
         await Assert.That(unrelated.IsExpanded).IsFalse();
+        await Assert.That(persisted[^1].Collapsed.Contains(group.Key)).IsTrue();
+        await Assert.That(persisted[^1].Collapsed.Contains(unrelated.Key)).IsTrue();
+        await Assert.That(notifier.Notified).IsEmpty();
+        await Assert.That(notifier.Succeeded).IsEquivalentTo([receivesNewSessions
+            ? "Loaded 4 more ended sessions · 4 in collapsed group kurrent-io/kcap"
+            : "No more ended sessions to load."]);
+        await Assert.That(rail.LoadedText).IsEqualTo(receivesNewSessions ? "" : "20 of 24 ended sessions");
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Show_more_warns_when_the_next_page_cannot_be_read() => AvaloniaSession.RunOnUiAsync(async () => {
+        var (lane, listing, time, service) = Build();
+        using var serviceLifetime = service;
+        listing.Answer("active", "me", 0, 0);
+        listing.Answer("active", null, 0, 0);
+        var rows = Rows("s", 1, 24);
+        listing.Answer("ended", "me", 0, 24, rows[..20]);
+        listing.Fail("ended", "me", 20);
+        using var remote = new FakeRemoteAgents();
+        using var directory = new AgentDirectory(new FakeDaemonClientService(), remote, lane,
+            new RepoIdentityResolver(_ => null), path => path, null, null, time, sessions: service);
+        var notifier = new RecordingNotifier();
+        using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time, sessions: service, notifier: notifier);
+        Connect(lane);
+        await Eventually(() => rail.Groups.Sum(g => g.Sessions.Count) == 20 && rail.ShowsShowMore, "first page in rail");
+
+        await rail.ShowMoreCommand.Execute();
+
+        await Assert.That(notifier.Succeeded).IsEmpty();
+        await Assert.That(notifier.Notified).IsEquivalentTo(["Couldn't load more ended sessions. Try again in a moment."]);
+        await Assert.That(rail.ShowsShowMore).IsTrue();
     });
 
     /// Answers each (state, owner, offset) from a script and records every query; a gate holds a

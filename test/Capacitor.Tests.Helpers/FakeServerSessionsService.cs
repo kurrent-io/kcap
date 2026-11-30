@@ -101,7 +101,9 @@ public sealed class FakeServerSessionsService : IServerSessionsService, IDisposa
     public RailScope Scope { get => _scope.Value; set { if (_scope.Value != value) _scope.OnNext(value); } }
     public IObservable<RailScope> ScopeChanges => _scope;
 
-    public Task ShowMoreAsync() { ShowMoreCalls++; return Task.CompletedTask; }
+    /// Holds every Load more open until it completes; null answers at once.
+    public Task? ShowMoreGate { get; set; }
+    public Task ShowMoreAsync() { ShowMoreCalls++; return ShowMoreGate ?? Task.CompletedTask; }
     public Task ReconcileAsync() { ReconcileCalls++; return Task.CompletedTask; }
 
     public void Dispose() {
