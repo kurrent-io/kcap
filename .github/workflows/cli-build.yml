@@ -193,6 +193,8 @@ jobs:
 
       - name: Smoke the binaries
         if: startsWith(matrix.rid, 'osx-')
+        env:
+          DO_NOT_TRACK: "1"
         run: |
           set -euo pipefail
           publish/cli/kcap --version --no-update-check
