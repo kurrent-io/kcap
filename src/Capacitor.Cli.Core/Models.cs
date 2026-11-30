@@ -1197,6 +1197,14 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(EvalRetrospectiveFailed))]
 [JsonSerializable(typeof(DaemonConnect))]
 [JsonSerializable(typeof(DaemonCapabilitiesUpdate))]
+[JsonSerializable(typeof(ContextLog.ContextSeedReference))]
+[JsonSerializable(typeof(ContextLog.ContextSeedReadRequest))]
+[JsonSerializable(typeof(ContextLog.ContextSeedPage))]
+[JsonSerializable(typeof(ContextLog.ContextLogFilter))]
+[JsonSerializable(typeof(ContextLog.ContextLogReadRequest))]
+[JsonSerializable(typeof(ContextLog.ContextLogReadResponse))]
+[JsonSerializable(typeof(ContextLog.SeedAgentHistoryCommand))]
+[JsonSerializable(typeof(ContextLog.SeedAgentHistoryResponse))]
 [JsonSerializable(typeof(DaemonCapabilitiesUpdateResponse))]
 [JsonSerializable(typeof(UnattendedVendorCapability))]
 [JsonSerializable(typeof(IReadOnlyList<UnattendedVendorCapability>))]
@@ -1860,7 +1868,13 @@ public readonly record struct LaunchAgentCommand(
         Resume.ResumeInPlaceLaunch? ResumeInPlace = null,
         // The kcap session id: minted for a launch that starts a session, the session's own for a resume. Null from an
         // older server, where the daemon mints one for a fresh session itself.
-        string?           KcapSessionId = null
+        string?           KcapSessionId = null,
+        // The history grant the agent starts from. Sent only to a daemon advertising DaemonCapabilities.ContextSeed, omitted when null.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        ContextLog.ContextSeedReference? ContextSeed = null,
+        // ContextServerWire tool names to expose on kcap-context; null means no server. Sent only to a daemon advertising DaemonCapabilities.ContextServer.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string[]?         ContextTools = null
     );
 
 /// <summary>Caller-selected Codex launch posture. Valid ONLY for interactive, daemon-owned-worktree
@@ -2439,7 +2453,9 @@ public readonly record struct DaemonConnect(
         // of one already taken. An older server ignores it and sends each input once.
         bool                                        SupportsInputAcks = false,
         // Capability tokens (DaemonCapabilities). Null from a daemon that advertises none.
-        string[]?                                   Capabilities = null
+        string[]?                                   Capabilities = null,
+        // Vendor token to ContextLog.HostedVendorCapabilities tokens. Null when the daemon advertises none.
+        Dictionary<string, string[]>?               HostedVendorCapabilities = null
     );
 
 public sealed record UnattendedVendorCapability(
