@@ -1367,23 +1367,32 @@ public class SessionRailViewModelTests {
     }
 
     [Test]
-    [Arguments(20, 20, 0, "Loaded 20 more ended sessions")]
-    [Arguments(1, 1, 0, "Loaded 1 more ended session")]
-    [Arguments(20, 20, 1, "Loaded 20 more ended sessions · 8 in collapsed group T")]
-    [Arguments(20, 20, 2, "Loaded 20 more ended sessions · 11 in collapsed groups T, kcap")]
-    [Arguments(20, 20, 4, "Loaded 20 more ended sessions · 15 in collapsed groups T, kcap and 2 more")]
-    [Arguments(20, 17, 0, "Loaded 20 more ended sessions · 3 hidden by filters")]
-    [Arguments(20, 0, 0, "Loaded 20 more ended sessions · 20 hidden by filters")]
-    [Arguments(0, 0, 0, "No more ended sessions to load.")]
-    public async Task Load_more_confirms_how_many_sessions_arrived_and_where_they_are_out_of_sight(int arrived, int shown, int folded, string expected) {
+    [Arguments(20, 20, 0, "Loaded 20 more ended sessions", "")]
+    [Arguments(1, 1, 0, "Loaded 1 more ended session", "")]
+    [Arguments(20, 20, 1, "Loaded 20 more ended sessions", "8 in collapsed group T")]
+    [Arguments(20, 20, 2, "Loaded 20 more ended sessions", "11 in collapsed groups T, kcap")]
+    [Arguments(20, 20, 4, "Loaded 20 more ended sessions", "15 in collapsed groups T, kcap and 2 more")]
+    [Arguments(20, 17, 0, "Loaded 20 more ended sessions", "3 hidden by filters")]
+    [Arguments(20, 0, 2, "Loaded 20 more ended sessions", "11 in collapsed groups T, kcap · 20 hidden by filters")]
+    [Arguments(0, 0, 0, "No more ended sessions to load", "")]
+    public async Task Load_more_confirms_how_many_sessions_arrived_and_where_they_are_out_of_sight(
+            int arrived, int shown, int folded, string title, string subtitle) {
         (string, int)[] groups = [("T", 8), ("kcap", 3), ("server", 2), ("docs", 2)];
         var notice = SessionRailViewModel.LoadMoreNotice(arrived, shown, groups[..folded], failed: false);
-        await Assert.That(notice).IsEqualTo(new AppNotice(expected, AppNoticeKind.Success));
+        await Assert.That(notice).IsEqualTo(new AppNotice(subtitle, AppNoticeKind.Success, title));
     }
 
     [Test]
     public async Task Load_more_warns_when_the_page_could_not_be_read() {
         var notice = SessionRailViewModel.LoadMoreNotice(0, 0, [], failed: true);
-        await Assert.That(notice).IsEqualTo(new AppNotice("Couldn't load more ended sessions. Try again in a moment.", AppNoticeKind.Warning));
+        await Assert.That(notice).IsEqualTo(new AppNotice("Try again in a moment.", AppNoticeKind.Warning, "Couldn't load more ended sessions"));
+    }
+
+    [Test]
+    public async Task Load_more_names_what_arrived_when_only_part_of_the_read_failed() {
+        var notice = SessionRailViewModel.LoadMoreNotice(2, 2, [("T", 2)], failed: true);
+        await Assert.That(notice).IsEqualTo(new AppNotice(
+            "Loaded 2 more ended sessions · 2 in collapsed group T · Try again in a moment.", AppNoticeKind.Warning,
+            "Couldn't load all the ended sessions"));
     }
 }

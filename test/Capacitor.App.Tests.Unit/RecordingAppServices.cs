@@ -3,7 +3,7 @@ using Capacitor.App.Services;
 
 namespace Capacitor.App.Tests.Unit;
 
-/// Recording IAppNotifier — every warning is appended to Notified, every confirmation to
+/// Recording IAppNotifier — every warning's text is appended to Notified, every confirmation's to
 /// Succeeded, and both are pushed through Messages. Services notify from pool threads, so the
 /// lists are locked snapshots.
 sealed class RecordingNotifier : IAppNotifier {
@@ -14,13 +14,10 @@ sealed class RecordingNotifier : IAppNotifier {
     public IObservable<AppNotice> Messages => _messages;
     public IReadOnlyList<string> Notified { get { lock (_lock) return [.. _notified]; } }
     public IReadOnlyList<string> Succeeded { get { lock (_lock) return [.. _succeeded]; } }
-    public void Notify(string message) {
-        lock (_lock) _notified.Add(message);
-        _messages.OnNext(new(message));
-    }
-    public void NotifySuccess(string message) {
-        lock (_lock) _succeeded.Add(message);
-        _messages.OnNext(new(message, AppNoticeKind.Success));
+    public void Notify(string message) => Notify(new AppNotice(message));
+    public void Notify(AppNotice notice) {
+        lock (_lock) (notice.Kind == AppNoticeKind.Success ? _succeeded : _notified).Add(notice.Text);
+        _messages.OnNext(notice);
     }
 }
 

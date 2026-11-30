@@ -5,14 +5,19 @@ namespace Capacitor.App.Services;
 
 public enum AppNoticeKind { Warning, Success }
 
-public sealed record AppNotice(string Message, AppNoticeKind Kind = AppNoticeKind.Warning);
+/// A toast: an optional bold title over the message, which then reads as its muted subtitle. An
+/// empty message leaves the title alone.
+public sealed record AppNotice(string Message, AppNoticeKind Kind = AppNoticeKind.Warning, string? Title = null) {
+    /// The one line stderr and tests see: the title, then the message when there is one.
+    public string Text => Title is { Length: > 0 } title ? Message.Length > 0 ? $"{title}: {Message}" : title : Message;
+}
 
 public interface IAppNotifier {
     IObservable<AppNotice> Messages { get; }
     /// A warning: something the user asked for did not happen.
     void Notify(string message);
-    /// A confirmation of something the user asked for, where the screen alone would not show it.
-    void NotifySuccess(string message);
+    /// A notice of any kind; a success confirms something the screen alone would not show.
+    void Notify(AppNotice notice);
 }
 
 /// Replay-0: a message emitted before a subscriber attaches is lost to the UI — the accepted
@@ -29,14 +34,12 @@ public sealed class AppNotifier : IAppNotifier {
 
     public IObservable<AppNotice> Messages => _messages.AsObservable();
 
-    public void Notify(string message) {
-        lock (_lock) {
-            Console.Error.WriteLine($"kcap: {message}");
-            _messages.OnNext(new(message));
-        }
-    }
+    public void Notify(string message) => Notify(new AppNotice(message));
 
-    public void NotifySuccess(string message) {
-        lock (_lock) _messages.OnNext(new(message, AppNoticeKind.Success));
+    public void Notify(AppNotice notice) {
+        lock (_lock) {
+            if (notice.Kind == AppNoticeKind.Warning) Console.Error.WriteLine($"kcap: {notice.Text}");
+            _messages.OnNext(notice);
+        }
     }
 }

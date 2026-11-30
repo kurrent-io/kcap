@@ -36,9 +36,10 @@ public class AppNotifierTests {
         using var subscription = notifier.Messages.Subscribe(received.Add);
 
         using var capture = ConsoleOutput.StartErrorCapture();
-        notifier.NotifySuccess("Loaded 20 more ended sessions");
+        var loaded = new AppNotice("4 in collapsed group kcap", AppNoticeKind.Success, "Loaded 20 more ended sessions");
+        notifier.Notify(loaded);
 
-        await Assert.That(received).IsEquivalentTo([new AppNotice("Loaded 20 more ended sessions", AppNoticeKind.Success)]);
+        await Assert.That(received).IsEquivalentTo([loaded]);
         await Assert.That(capture.GetCapturedError()).IsEmpty();
     }
 }

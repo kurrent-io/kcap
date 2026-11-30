@@ -529,19 +529,20 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                     .Where(g => g.Count > 0).ToList();
                 if (LoadMoreNotice(arrived, shown.Sum(g => g.Count),
                         [.. shown.Where(g => g.Group.ShowsHeader && !g.Group.IsExpanded).Select(g => (g.Group.Label, g.Count))],
-                        failed: !_current) is { } notice) {
-                    if (notice.Kind == AppNoticeKind.Success) _notifier?.NotifySuccess(notice.Message);
-                    else _notifier?.Notify(notice.Message);
-                }
+                        failed: !_current) is { } notice)
+                    _notifier?.Notify(notice);
             });
     }
 
     /// What one Load more did, in the words of the rail: how many sessions arrived, how many of
-    /// those sit in folded groups (named, up to two) or behind the filters, or that the read failed.
+    /// those sit in folded groups (named, up to two) or behind the filters, or that the read failed —
+    /// naming what did arrive when only part of it failed.
     internal static AppNotice? LoadMoreNotice(int arrived, int shown, IReadOnlyList<(string Label, int Count)> folded, bool failed) {
-        if (failed) return new("Couldn't load more ended sessions. Try again in a moment.");
-        if (arrived == 0) return new("No more ended sessions to load.", AppNoticeKind.Success);
-        var message = $"Loaded {arrived} more ended session{(arrived == 1 ? "" : "s")}";
+        if (arrived == 0)
+            return failed
+                ? new("Try again in a moment.", AppNoticeKind.Warning, "Couldn't load more ended sessions")
+                : new("", AppNoticeKind.Success, "No more ended sessions to load");
+        var loaded = $"{arrived} more ended session{(arrived == 1 ? "" : "s")}";
         var details = new List<string>();
         if (folded.Count > 0) {
             var inFolded = folded.Sum(g => g.Count);
@@ -550,7 +551,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             details.Add($"{inFolded} in collapsed {(folded.Count == 1 ? "group" : "groups")} {names}{rest}");
         }
         if (arrived - shown is > 0 and var hidden) details.Add($"{hidden} hidden by filters");
-        return new(details.Count == 0 ? message : $"{message} · {string.Join(" · ", details)}", AppNoticeKind.Success);
+        if (failed) return new(string.Join(" · ", [$"Loaded {loaded}", .. details, "Try again in a moment."]), AppNoticeKind.Warning,
+            "Couldn't load all the ended sessions");
+        return new(string.Join(" · ", details), AppNoticeKind.Success, $"Loaded {loaded}");
     }
 
     void ResetFilters() {

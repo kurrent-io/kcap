@@ -48,5 +48,5 @@ public partial class ConsentPromptWindow : ReactiveWindow<ConsentPromptViewModel
     }
 
     void ShowToast(AppNotice notice) =>
-        _notifications?.Show(new Notification(null, notice.Message, MainWindow.ToastType(notice.Kind), TimeSpan.FromSeconds(4)));
+        _notifications?.Show(new Notification(notice.Title, notice.Message, MainWindow.ToastType(notice.Kind), TimeSpan.FromSeconds(4)));
 }

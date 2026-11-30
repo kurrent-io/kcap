@@ -46,8 +46,8 @@ public class ServerSessionsServiceTests {
         await Assert.That(persisted[^1].Collapsed.Contains(unrelated.Key)).IsTrue();
         await Assert.That(notifier.Notified).IsEmpty();
         await Assert.That(notifier.Succeeded).IsEquivalentTo([receivesNewSessions
-            ? "Loaded 4 more ended sessions · 4 in collapsed group kurrent-io/kcap"
-            : "No more ended sessions to load."]);
+            ? "Loaded 4 more ended sessions: 4 in collapsed group kurrent-io/kcap"
+            : "No more ended sessions to load"]);
         await Assert.That(rail.LoadedText).IsEqualTo(receivesNewSessions ? "" : "20 of 24 ended sessions");
     });
 
@@ -72,7 +72,7 @@ public class ServerSessionsServiceTests {
         await rail.ShowMoreCommand.Execute();
 
         await Assert.That(notifier.Succeeded).IsEmpty();
-        await Assert.That(notifier.Notified).IsEquivalentTo(["Couldn't load more ended sessions. Try again in a moment."]);
+        await Assert.That(notifier.Notified).IsEquivalentTo(["Couldn't load more ended sessions: Try again in a moment."]);
         await Assert.That(rail.ShowsShowMore).IsTrue();
     });
 
@@ -263,6 +263,53 @@ public class ServerSessionsServiceTests {
         await Eventually(() => service.Ended.Count == 20, "the held reconcile");
         await Task.Delay(100);
         await Assert.That(listing.Count("active", "me", 0)).IsEqualTo(2);
+    }
+
+    /// The server refusing a Load more says busy, not no: the call waits out the hold and answers
+    /// with the page the retry reads, rather than returning on the refusal.
+    [Test]
+    public async Task Show_more_waits_out_a_refusal_and_returns_with_the_page() {
+        var (lane, listing, time, service) = Build();
+        using var _ = service;
+        ScriptDefault(listing, pagesScripted: 1);
+        listing.Gate = async _ => await Task.Yield();
+        Connect(lane);
+        await Eventually(() => service.Ended.Count == 20, "first page");
+        listing.Refuse("ended", "me", 20, TimeSpan.FromSeconds(1));
+        var mark = time.Armed;
+
+        var more = service.ShowMoreAsync();
+        await Eventually(() => time.ArmedSince(mark, TimeSpan.FromSeconds(1)), "the hold after the refusal");
+        await Assert.That(more.IsCompleted).IsFalse();
+
+        listing.Answer("ended", "me", 20, 212, Rows("s", 21, 20));
+        time.Advance(TimeSpan.FromSeconds(1));
+        await more;
+        await Assert.That(service.Ended.Count).IsEqualTo(40);
+        await Assert.That(await service.Current.FirstAsync()).IsTrue();
+    }
+
+    /// A server that keeps refusing is answered after a few holds, so Load more can say it failed.
+    [Test]
+    public async Task Show_more_gives_up_after_refusals_in_a_row() {
+        var (lane, listing, time, service) = Build();
+        using var _ = service;
+        ScriptDefault(listing, pagesScripted: 1);
+        listing.Gate = async _ => await Task.Yield();
+        Connect(lane);
+        await Eventually(() => service.Ended.Count == 20, "first page");
+        listing.Refuse("ended", "me", 20, TimeSpan.FromSeconds(1));
+
+        var mark = time.Armed;
+        var more = service.ShowMoreAsync();
+        for (var refusal = 1; refusal <= ServerSessionsService.RefusalsWaitedOut; refusal++) {
+            await Eventually(() => time.ArmedSince(mark, TimeSpan.FromSeconds(1)), $"the hold after refusal {refusal}");
+            await Assert.That(more.IsCompleted).IsFalse();
+            mark = time.Armed;
+            time.Advance(TimeSpan.FromSeconds(1));
+        }
+        await more;
+        await Assert.That(await service.Current.FirstAsync()).IsFalse();
     }
 
     /// A refused reconcile goes again after its hold, so a zero Retry-After still waits a second
@@ -1132,10 +1179,11 @@ public class ServerSessionsServiceTests {
         }
     }
 
-    /// A Load more re-reads every page it shows, so they go out together, four at a time, rather than one round
-    /// trip after another; a session on two pages still keeps its copy from the earlier page.
+    /// A Load more re-reads every page it shows, so they go out together rather than one round trip
+    /// after another — two at a time, the most listing reads the server admits per user at once; a
+    /// session on two pages still keeps its copy from the earlier page.
     [Test]
-    public async Task Ended_pages_are_read_four_at_a_time_and_merged_in_page_order() {
+    public async Task Ended_pages_are_read_two_at_a_time_and_merged_in_page_order() {
         var (lane, listing, _, service) = Build();
         using var _ = service;
         await ShowFivePages(lane, listing, service);
@@ -1148,13 +1196,16 @@ public class ServerSessionsServiceTests {
         listing.Gate = q => q.State == "ended" ? gates[q.Offset].Task : Task.CompletedTask;
 
         var reconcile = service.ReconcileAsync();
-        await Eventually(() => EndedCalls() - before == 4, "four pages in flight");
+        await Eventually(() => EndedCalls() - before == 2, "two pages in flight");
         await Task.Delay(50);
-        await Assert.That(EndedCalls() - before).IsEqualTo(4);
+        await Assert.That(EndedCalls() - before).IsEqualTo(2);
 
-        foreach (var offset in new[] { 60, 40, 20, 0 }) gates[offset].SetResult();
-        await Eventually(() => EndedCalls() - before == 5, "the fifth page once the first is merged");
-        gates[80].SetResult();
+        gates[20].SetResult();
+        await Task.Delay(50);
+        await Assert.That(EndedCalls() - before).IsEqualTo(2);
+        gates[0].SetResult();
+        await Eventually(() => EndedCalls() - before == 4, "the next two once the first two are merged");
+        foreach (var offset in new[] { 40, 60, 80 }) gates[offset].SetResult();
         await reconcile;
 
         await Assert.That(service.Ended.Lookup("dup").Value.Title).IsEqualTo("first page");

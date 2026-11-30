@@ -529,7 +529,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
     // entirely), is invisible to the user — stderr (AppNotifier's own mirroring) is the only
     // channel that survives either case.
     void ShowToast(AppNotice notice) =>
-        _notifications?.Show(new Notification(null, notice.Message, ToastType(notice.Kind), ToastDuration(notice.Message)));
+        _notifications?.Show(new Notification(notice.Title, notice.Message, ToastType(notice.Kind), ToastDuration(notice.Text)));
 
     internal static NotificationType ToastType(AppNoticeKind kind) =>
         kind == AppNoticeKind.Success ? NotificationType.Success : NotificationType.Warning;

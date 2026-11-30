@@ -23,8 +23,13 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     public const int PageSize = 20;
     public const int LivePageSize = 100;
     public const int OffsetCap = 500;
-    /// Each Load more re-reads every ended page it shows, so they go out together rather than one round trip each.
-    const int EndedPagesInFlight = 4;
+    /// Each Load more re-reads every ended page it shows, so they go out together rather than one round
+    /// trip each — but no more at once than the server admits per user for listing reads
+    /// (ReadAdmissionOptions.Listing.MaxConcurrentPerUser); past that it refuses with 429.
+    const int EndedPagesInFlight = 2;
+    /// A refusal is the server saying busy, not no: the requests it answered wait for the retry after
+    /// its Retry-After, this many times in a row, before they are answered with the failure.
+    internal const int RefusalsWaitedOut = 3;
     static readonly TimeSpan DefaultPushDebounce = TimeSpan.FromMilliseconds(250);
     /// The server pushes every live session of the tenant to every client, and a live re-read is
     /// up to six listing pages, so a busy org gets one re-read per window from each open app.
@@ -68,6 +73,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     int _pages = 1;
     bool _busy;
     bool _rerun;
+    int _refusalsInARow;
     bool _fullRequested;
     bool _ownersBusy;
     /// The owners endpoint answered once this connection; an account with no entry of its own is resolved too.
@@ -554,7 +560,13 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
                     if (full) {
                         _fullRequested = true;
                         _rerun = true;
+                        if (++_refusalsInARow <= RefusalsWaitedOut && !_disposed) {
+                            _waiting.InsertRange(0, _serving);
+                            _serving = [];
+                        }
                     }
+                } else if (full) {
+                    _refusalsInARow = 0;
                 }
                 rerun = _rerun && !_disposed;
                 if (rerun) _rerun = false;
@@ -730,6 +742,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         _answered.OnNext(false);
         _overlay.Clear();
         _heldUntil = DateTimeOffset.MinValue;
+        _refusalsInARow = 0;
         _holdWake.Cancel();
         _holdWake.Dispose();
         _holdWake = new();
