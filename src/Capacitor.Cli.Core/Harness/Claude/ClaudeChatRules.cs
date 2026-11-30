@@ -106,7 +106,7 @@ public sealed partial class ClaudeChatRules : IChatDisplayRules {
         }
     }
 
-    static IReadOnlyList<PromptImage>? StoredImages(Struct? slug) {
+    static List<PromptImage>? StoredImages(Struct? slug) {
         if (slug is null || !slug.Fields.TryGetValue(StoredAttachments, out var list) || list.KindCase != Value.KindOneofCase.ListValue) return null;
         var images = new List<PromptImage>();
         foreach (var item in list.ListValue.Values) {

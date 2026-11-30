@@ -45,22 +45,21 @@ public class TranscriptChatPromptImageTests {
     public async Task Images_the_harness_injected_show_no_row() =>
         await Assert.That(ProjectLocal(UserLine(ImageBlock, meta: true)).Envelopes).IsEmpty();
 
-    static Value Stored(string stream, string contentType = "image/png") {
-        var entry = new Struct();
-        entry.Fields["stream_name"] = Value.ForString(stream);
-        entry.Fields["file_name"] = Value.ForString("attachment-1.png");
-        entry.Fields["content_type"] = Value.ForString(contentType);
-        entry.Fields["size"] = Value.ForNumber(7);
-        return Value.ForStruct(entry);
-    }
+    static Value Stored(string stream, string contentType = "image/png") =>
+        Value.ForStruct(new Struct {
+            Fields = {
+                ["stream_name"]  = Value.ForString(stream),
+                ["file_name"]    = Value.ForString("attachment-1.png"),
+                ["content_type"] = Value.ForString(contentType),
+                ["size"]         = Value.ForNumber(7),
+            },
+        });
 
     [Test]
     public async Task A_server_read_prompt_names_the_streams_holding_its_images() {
         var id = Guid.NewGuid();
-        var slug = new Struct();
-        slug.Fields["attachments"] = Value.ForList(Stored($"Attachment-{id}"), Stored("not-an-attachment-stream"));
-        var message = new UserMessageReceived { Content = "[Image #1] match this" };
-        message.Extensions[ClaudeCodeExtension.Slug] = slug;
+        var slug = new Struct { Fields = { ["attachments"] = Value.ForList(Stored($"Attachment-{id}"), Stored("not-an-attachment-stream")) } };
+        var message = new UserMessageReceived { Content = "[Image #1] match this", Extensions = { [ClaudeCodeExtension.Slug] = slug } };
 
         var result = TranscriptChat.Project(
             new CanonicalEvent(CanonicalEventTypes.UserMessageReceived, message, Guid.NewGuid(), DateTimeOffset.UtcNow), ClaudeChatRules.Instance);

@@ -65,7 +65,7 @@ public partial class ChatTabViewModelTests {
                 + Stored(fetched) + "," + Stored(missing) + "]}}}";
             using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
             var time = new FakeTimeProvider();
-            var server = new FakeSessionEvents([RemoteFixtures.Event(0, CanonicalEventTypes.UserMessageReceived, payload)]);
+            var server = new FakeSessionEvents(RemoteFixtures.Event(0, CanonicalEventTypes.UserMessageReceived, payload));
             var chat = new ChatTabViewModel("a1", AgentOrigin.Remote, Observable.Return(Ended("s1")), Observable.Return<string[]?>(null),
                 new AcceptingChatInput(), new NoAttachmentUploader(),
                 key => new RemoteTranscriptFeed(key, "claude", access, server.Reader, new FakeServerLane(), time, _ => { }, prefetch: 0),
@@ -75,9 +75,12 @@ public partial class ChatTabViewModelTests {
                 var turn = (UserTurnItem)chat.Items.Single();
                 await Assert.That(turn.Attachments.Select(a => a.PreviewPath)).IsEquivalentTo(new string?[] { null, null });
 
+                string[] Requested() { lock (requested) return [.. requested]; }
+                await WaitUntilAsync(() => Requested().Length == 2, what: "both images requested");
+                await Assert.That(Requested()).IsEquivalentTo(new[] { $"Attachment-{fetched}", $"Attachment-{missing}" });
+
                 gate.SetResult();
                 await WaitUntilAsync(() => turn.Attachments[0].PreviewPath is not null, what: "the fetched image");
-                await Assert.That(requested).IsEquivalentTo(new[] { $"Attachment-{fetched}", $"Attachment-{missing}" });
                 await Assert.That(File.ReadAllBytes(turn.Attachments[0].PreviewPath!)).IsEquivalentTo(PastedPng);
                 await Assert.That(turn.Attachments[1].PreviewPath).IsNull();
                 await Assert.That(turn.Attachments[1].FileName).IsEqualTo($"attachment-{missing.ToString()[..8]}.png");
