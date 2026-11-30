@@ -46,8 +46,9 @@ public sealed class InboxItemViewModel : ReactiveObject {
 
     public string MoreLabel => IsExpanded ? "Less" : "More…";
 
-    /// <summary>Three while folded; zero, which is no limit, once opened.</summary>
-    public int TypedMaxLines => IsExpanded ? 0 : FoldLines;
+    /// <summary>Three while folded; zero, which is no limit, once opened or when the card offers no "More…", so text that wraps
+    /// past three lines is never clipped with no way to open it.</summary>
+    public int TypedMaxLines => Folds && !IsExpanded ? FoldLines : 0;
 
     const int FoldLines  = 3;
     const int FoldChars  = 180;
@@ -121,12 +122,13 @@ public sealed class InboxItemViewModel : ReactiveObject {
         ToggleMoreCommand  = ReactiveCommand.Create(() => { IsExpanded = !IsExpanded; });
     }
 
-    /// <summary>Takes over the answer sentence, the unsent reply and an answer still in flight from the card this one
-    /// replaces.</summary>
-    public void Carry(string? note, string? replyText, bool answering) {
+    /// <summary>Takes over the answer sentence, the unsent reply, an answer still in flight and an opened brief from the card this
+    /// one replaces.</summary>
+    public void Carry(string? note, string? replyText, bool answering, bool expanded) {
         Note ??= note;
         ReplyText ??= replyText;
         if (answering) IsAnswering = true;
+        if (expanded) IsExpanded = true;
     }
 
     /// <summary>Ends the answer this card took over from the card it replaced.</summary>

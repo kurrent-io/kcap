@@ -36,13 +36,15 @@ public class InboxItemViewModelTests {
         yield return () => ("long text nobody typed", [new() { Text = new string('a', 400) }], false);
     }
 
-    /// <summary>The card offers "More…" only when what a person typed runs past three lines; text the server wrote never folds.</summary>
+    /// <summary>The card offers "More…", and limits typed text to three lines, only when what a person typed runs past three lines;
+    /// text the server wrote never folds.</summary>
     [Test]
     [MethodDataSource(nameof(FoldCases))]
     public async Task Typed_text_folds_to_three_lines(string name, NotificationRunDto[] line, bool folds) => await AvaloniaSession.RunOnUiAsync(async () => {
         var card = Card(new() { Lines = [line] });
 
         await Assert.That(card.Folds).IsEqualTo(folds).Because(name);
+        await Assert.That(card.TypedMaxLines).IsEqualTo(folds ? 3 : 0).Because($"{name}: limited only where More… can open it");
         await Assert.That(card.Lines[0].IsTyped).IsEqualTo(line.Any(r => r.Verbatim)).Because(name);
     });
 
