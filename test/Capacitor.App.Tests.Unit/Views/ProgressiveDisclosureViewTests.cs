@@ -3,7 +3,9 @@ using Avalonia.Controls.Documents;
 using Avalonia;
 using Avalonia.Headless;
 using Avalonia.Threading;
+using Capacitor.App.GitHubHtml;
 using Capacitor.App.ProgressiveDisclosure;
+using Capacitor.App.Views;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 using static Capacitor.App.Tests.Unit.Views.MarkdownViewHarness;
 
@@ -149,4 +151,18 @@ public class ProgressiveDisclosureViewTests {
 
     static Point At(TextBlock block, int index, Window window) =>
         block.TranslatePoint(block.TextLayout.HitTestTextPosition(index).Center + new Point(block.Padding.Left, block.Padding.Top), window)!.Value;
+
+    const string GradedList = "- Retry ⌞with jitter⌟\n- Lock order\n- ⌞⌞Logging⌟⌟ last";
+
+    [Test]
+    public async Task A_faded_list_item_finds_its_list_by_the_text_shown() =>
+        await Assert.That(MarkdownLists.ItemsAround(GradedList, "Retry with jitter", pipeline: ChatPipeline.Instance))
+            .IsEquivalentTo(["Retry with jitter", "Lock order", "Logging last"]);
+
+    [Test]
+    public async Task A_list_item_with_a_hidden_span_finds_its_list_by_the_text_shown() {
+        ProgressiveDisclosureBasis.Set(new(ProgressiveDisclosureDisplay.Hidden, ProgressiveDisclosureDisplay.Hidden));
+        await Assert.That(MarkdownLists.ItemsAround(GradedList, "Retry", pipeline: ChatPipeline.Instance))
+            .IsEquivalentTo(["Retry", "Lock order", "last"]);
+    }
 }
