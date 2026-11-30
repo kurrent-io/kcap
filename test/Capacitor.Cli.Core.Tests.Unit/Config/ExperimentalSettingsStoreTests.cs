@@ -113,6 +113,11 @@ public class ExperimentalSettingsStoreTests {
 
         await Assert.That(Store.Load("work").IsEnabled("chat-marks")).IsTrue();
         await Assert.That(Store.Load("home").IsEnabled("chat-marks")).IsFalse();
+        await Assert.That(Store.Load("work").AppWide).IsFalse();
+
+        await Store.AdoptAppWideAsync("work", CancellationToken.None);
+
+        await Assert.That(Store.Load("home").AppWide).IsTrue();
     }
 
     [Test]

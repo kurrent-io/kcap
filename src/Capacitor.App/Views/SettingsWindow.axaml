@@ -627,16 +627,8 @@
                                             <Grid Classes="settingsRow" ColumnDefinitions="*,Auto">
                                                 <StackPanel Classes="settingsRowText">
                                                     <TextBlock Classes="kcapLabel" Text="{Binding DisplayName}" />
+                                                    <!-- The daemon reports nothing for a desktop-only feature, so its switch is its whole state. -->
                                                     <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="{Binding Description}" />
-                                                    <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="{Binding StatusText}"
-                                                               Classes.attention="{Binding StatusIsWarning}"
-                                                               IsVisible="{Binding StatusText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
-                                                        <TextBlock.Styles>
-                                                            <Style Selector="TextBlock.attention">
-                                                                <Setter Property="Foreground" Value="{StaticResource KcapWarningBrush}" />
-                                                            </Style>
-                                                        </TextBlock.Styles>
-                                                    </TextBlock>
                                                 </StackPanel>
                                                 <ToggleSwitch Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
                                                               AutomationProperties.Name="{Binding DisplayName}"

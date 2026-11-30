@@ -65,7 +65,7 @@ public sealed class ExperimentalCommand {
         await Console.Out.WriteLineAsync($"Profile: {profile}");
         foreach (var feature in _features) {
             var on = saved.IsOn(feature);
-            var state = feature.DesktopAppOnly ? DesktopAppOnlyText : StateText(Classify(saved.IsEnabled(feature.Id), on, probe, feature.Id));
+            var state = feature.DesktopAppOnly ? (saved.AppWide ? DesktopAppOnlyText : DesktopAppOnlyThisProfileText) : StateText(Classify(saved.IsEnabled(feature.Id), on, probe, feature.Id));
             await Console.Out.WriteLineAsync($"{feature.Id}  {SwitchText(on, saved.IsSet(feature.Id))}  {state}");
             await Console.Out.WriteLineAsync($"  {feature.Description}");
         }
@@ -141,6 +141,8 @@ public sealed class ExperimentalCommand {
 
     internal const string DesktopAppOnlyText = "desktop app only, all profiles";
     internal const string AllProfilesText = "all profiles";
+    // Saved before desktop-only features were app-wide; the desktop app's next start or any save shares it.
+    internal const string DesktopAppOnlyThisProfileText = "desktop app only, saved for this profile";
     internal const string AppliesInDesktopAppText = "Applies in the desktop app; the daemon does not use it";
 
     static string StateText((ExperimentalFeatureStateKind Kind, string? Reason) state) => state.Kind switch {

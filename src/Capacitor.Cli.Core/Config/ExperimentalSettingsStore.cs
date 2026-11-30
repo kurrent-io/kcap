@@ -38,7 +38,7 @@ public sealed class ExperimentalSettingsStore(ConfigRoot root) {
         Copy(document[profile] as JsonObject, id => app is null || !IsAppWide(id));
         Copy(app, IsAppWide);
 
-        return new(true, features, null);
+        return new(true, features, null) { AppWide = app is not null };
 
         void Copy(JsonObject? section, Func<string, bool> belongs) {
             if (section is null) return;
