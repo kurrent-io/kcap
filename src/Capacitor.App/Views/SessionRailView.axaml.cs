@@ -171,9 +171,27 @@ public partial class SessionRailView : UserControl {
 
     InboxBellViewModel? _openInbox;
 
+    TopLevel? _window;
+
     // The panel caps at 70% of the window, as the web panel does of the viewport; past that its list scrolls.
+    // The cap follows every resize: one taken when the panel opens holds a shrunk window's panel past its edges.
+    protected override void OnAttachedToVisualTree(VisualTreeAttachmentEventArgs e) {
+        base.OnAttachedToVisualTree(e);
+        _window = TopLevel.GetTopLevel(this);
+        if (_window is null) return;
+        _window.SizeChanged += OnWindowSizeChanged;
+        RailInboxPanel.MaxHeight = _window.Bounds.Height * 0.7;
+    }
+
+    protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
+        if (_window is not null) _window.SizeChanged -= OnWindowSizeChanged;
+        _window = null;
+        base.OnDetachedFromVisualTree(e);
+    }
+
+    void OnWindowSizeChanged(object? sender, SizeChangedEventArgs e) => RailInboxPanel.MaxHeight = e.NewSize.Height * 0.7;
+
     void OnInboxFlyoutOpened(object? sender, EventArgs e) {
-        if (TopLevel.GetTopLevel(this) is { } top) RailInboxPanel.MaxHeight = top.Bounds.Height * 0.7;
         if (RailInboxButton.DataContext is not InboxBellViewModel bell) return;
         _openInbox = bell;
         bell.PropertyChanged += OnInboxPropertyChanged;
