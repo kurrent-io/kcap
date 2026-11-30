@@ -52,8 +52,10 @@ internal sealed class DesktopPalette(Application application) {
             => Between((Color)palette["KcapMutedBrush"]!, (Color)palette["KcapTextBrush"]!),
         "ProgressiveDisclosureFootnoteFadeBrush"
             => Between((Color)palette["KcapFaintBrush"]!, (Color)palette["KcapTextBrush"]!),
-        "KcapBorderBrush" or "KcapBorderStrongBrush" => Between(color, (Color)palette["KcapFieldBorderBrush"]!),
-        "KcapChoiceBorderBrush" or "KcapFieldBorderBrush" or "KcapTopicRailBrush" => (Color)palette["KcapTextBrush"]!,
+        "KcapBorderBrush" or "KcapBorderStrongBrush" or "KcapPaneRimBrush"
+            => Between(color, (Color)palette["KcapFieldBorderBrush"]!),
+        "KcapChoiceBorderBrush" or "KcapFieldBorderBrush" or "KcapTopicRailBrush"
+            or "KcapSideRimBrush" or "KcapSideSelectionRimBrush" => (Color)palette["KcapTextBrush"]!,
         "ProgressiveDisclosureDetailCodeFadeBrush" or "ProgressiveDisclosureFootnoteCodeFadeBrush"
             => (Color)palette["KcapSurfaceRaisedBrush"]!,
         _ => color,

@@ -345,9 +345,14 @@ Description: **before writing it, open [.github/PULL_REQUEST_TEMPLATE.md](.githu
 - Status tokens: `KcapSuccess*` (green) and `KcapWarning*` (orange/yellow) only on badges, pills, and
   glyphs that mean outcome or attention. Never on keys, titles, vendor/model chips, or "you are here".
 - In-flight vs. selection: `KcapActivity*` is active execution (running session indicator, `InProgress`
-  plan task dot and count, busy indicators); `KcapPr*` is PR lifecycle; `KcapInfo*` / `KcapSelectionBrush` is selection and open state (selected
-  rail session, selected list row). Everything else uses `KcapTextBrush`, `KcapMutedBrush`,
-  `KcapFaintBrush`, and surface brushes.
+  plan task dot and count, busy indicators); `KcapPr*` is PR lifecycle; `KcapInfo*` / `KcapSelectionBrush` is selection and open state in
+  the reading pane (selected list row); on the side panes (rail, work context, settings sidebar)
+  selection is the grey `KcapSideSelectionBrush` with `KcapSideSelectionRimBrush`. Everything else uses
+  `KcapTextBrush`, `KcapMutedBrush`, `KcapFaintBrush`, and surface brushes.
+- Shell surfaces: paint panes with the role tokens, never `KcapCanvasBrush`/`KcapSurfaceBrush`:
+  `KcapReadingPaneBrush` (centre), `KcapSidePaneBrush` (rail, work context) and what sits on it
+  (`KcapSideHover/Pressed/Selection/Field/Chip/Badge/Card/RimBrush`), `KcapDeskBrush` and `KcapPaneRimBrush`
+  (Modern's desk and island outlines). Classic and Modern share them.
 - Controls: `kcapPanel` flyouts, `kcapGhost` rows and icon buttons, `kcapChip` compact buttons,
   `kcapField` inputs. Fluent `MenuItem` chrome, default `Button` / `ToggleButton` presenters, and
   Fluent accent on a menu or toolbar are out — Fluent paints `PART_ContentPresenter` unless the

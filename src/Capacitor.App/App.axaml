@@ -154,14 +154,18 @@
             <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
         </Style>
         <StyleInclude Source="avares://kcap-desktop/Views/SettingsStyles.axaml" />
-        <Style Selector="Window.mainShellWindow, Window.settingsShellWindow, views|WorkspaceView, views|RemoteSessionView">
+        <Style Selector="Window.settingsShellWindow">
             <Setter Property="Background" Value="{StaticResource KcapCanvasBrush}" />
+        </Style>
+        <!-- The shell's panes take their role colours, shared with Modern (Design/Themes.axaml). -->
+        <Style Selector="Window.mainShellWindow, views|WorkspaceView, views|RemoteSessionView">
+            <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
         </Style>
         <Style Selector="Grid#LauncherPane">
             <Setter Property="Margin" Value="24,20,24,24" />
         </Style>
         <Style Selector="Border.railChrome">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSidePaneBrush}" />
             <Setter Property="BorderThickness" Value="0,0,1,0" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         </Style>
@@ -183,10 +187,10 @@
             <Setter Property="Background" Value="Transparent" />
         </Style>
         <Style Selector="Border.workContextChrome">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSidePaneBrush}" />
         </Style>
         <Style Selector="views|WorkContextView Border.card">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSideCardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="10" />
@@ -239,7 +243,7 @@
             <Setter Property="CornerRadius" Value="12" />
         </Style>
         <Style Selector="Border#SearchBackground">
-            <Setter Property="Background" Value="{StaticResource KcapCanvasBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
         </Style>
         <Style Selector="Border.searchModalCard">
             <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />

@@ -5,6 +5,21 @@
     <SolidColorBrush x:Key="KcapCanvasBrush" />
     <SolidColorBrush x:Key="KcapSurfaceBrush" />
     <SolidColorBrush x:Key="KcapSurfaceRaisedBrush" />
+    <!-- Shell roles, one source for Classic and Modern: the reading pane, the side panes (rail, work
+         context, settings sidebar) and what sits on them, and the desk Modern floats them on. -->
+    <SolidColorBrush x:Key="KcapReadingPaneBrush" />
+    <SolidColorBrush x:Key="KcapSidePaneBrush" />
+    <SolidColorBrush x:Key="KcapDeskBrush" />
+    <SolidColorBrush x:Key="KcapPaneRimBrush" />
+    <SolidColorBrush x:Key="KcapSideCardBrush" />
+    <SolidColorBrush x:Key="KcapSideFieldBrush" />
+    <SolidColorBrush x:Key="KcapSideChipBrush" />
+    <SolidColorBrush x:Key="KcapSideBadgeBrush" />
+    <SolidColorBrush x:Key="KcapSideHoverBrush" />
+    <SolidColorBrush x:Key="KcapSidePressedBrush" />
+    <SolidColorBrush x:Key="KcapSideSelectionBrush" />
+    <SolidColorBrush x:Key="KcapSideSelectionRimBrush" />
+    <SolidColorBrush x:Key="KcapSideRimBrush" />
     <SolidColorBrush x:Key="KcapBorderBrush" />
     <SolidColorBrush x:Key="KcapChoiceBorderBrush" />
     <SolidColorBrush x:Key="KcapBorderStrongBrush" />
