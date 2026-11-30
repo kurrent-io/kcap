@@ -492,10 +492,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         return outcome is ChatSendOutcome.Accepted or ChatSendOutcome.Unconfirmed;
     }
 
+    // Projection can run on the UI thread, so the row shows at once and its preview follows from the disk.
     IEnumerable<UserAttachment> PromptAttachments(IReadOnlyList<PromptImage>? images) {
         foreach (var image in images ?? []) {
-            var attachment = new UserAttachment(image.FileName, _promptImages.Existing(image));
-            if (attachment.PreviewPath is null && image.BlobStream is not null) _ = FetchPreviewAsync(attachment, image);
+            var attachment = new UserAttachment(image.FileName, null);
+            _ = FetchPreviewAsync(attachment, image);
             yield return attachment;
         }
     }
@@ -980,7 +981,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<SessionModelCatalog>? models = null,
             ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null) {
         Topics = new(_items, chatMarks);
-        _promptImages = promptImages ?? new PromptImageFiles(PromptImageFiles.DefaultDirectory);
+        _promptImages = promptImages ?? PromptImageFiles.Local;
         Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
         ShowsMarks = chatMarks is not null;
         _tracksAccountReadings = accountReadings is not null;

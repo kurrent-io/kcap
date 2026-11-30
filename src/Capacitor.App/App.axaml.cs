@@ -1348,7 +1348,7 @@ public partial class App : Application {
             return rows.Count == 0 ? null : rows.All(r => r.IsEndedSession);
         }
         var uploader = new ServerAttachmentUploader(sessionHttp, profiles);
-        var promptImages = new PromptImageFiles(PromptImageFiles.DefaultDirectory, ServerSessionHttp.BlobReader(sessionHttp, profiles));
+        var promptImages = new PromptImageFiles(ServerSessionHttp.BlobReader(sessionHttp, profiles));
         var heldMessages = new HeldMessagesApi(sessionHttp, profiles);
         var permissions = new PermissionService(
             service, ops, ct => PermissionSubscription.RunAsync(_daemonStore, service.DaemonName, ct),

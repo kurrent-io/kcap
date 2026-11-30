@@ -27,12 +27,14 @@ public partial class ChatTabViewModelTests {
                 "a1", AgentOrigin.Local, session, Observable.Return<string[]?>(null),
                 new AcceptingChatInput(), new NoAttachmentUploader(),
                 _ => new LocalTranscriptFeed(path, TranscriptChat.For("claude")!, "a1", time, _ => { }),
-                opener, time, new FakePermissionService(), new SessionRuns(time), promptImages: new PromptImageFiles(Tmp.PathTo("images")));
+                opener, time, new FakePermissionService(), new SessionRuns(time), promptImages: new PromptImageFiles(directory: Tmp.PathTo("images")));
             try {
                 await (chat.PendingReadForTesting ?? throw new InvalidOperationException("The session did not start its transcript read."));
                 var turn = (UserTurnItem)chat.Items.Single();
                 await Assert.That(turn.Text).IsEqualTo("[Image #1] like this");
-                var preview = turn.Attachments.Single().PreviewPath;
+                var attachment = turn.Attachments.Single();
+                await WaitUntilAsync(() => attachment.PreviewPath is not null, what: "the written image");
+                var preview = attachment.PreviewPath;
                 await Assert.That(File.ReadAllBytes(preview!)).IsEquivalentTo(PastedPng);
 
                 chat.OpenAttachmentCommand.Execute(turn.Attachments[0]).Subscribe();
@@ -53,11 +55,11 @@ public partial class ChatTabViewModelTests {
             var missing = Guid.NewGuid();
             var requested = new List<string>();
             var gate = new TaskCompletionSource();
-            var images = new PromptImageFiles(Tmp.PathTo("images"), async (stream, _) => {
-                requested.Add(stream);
+            var images = new PromptImageFiles(async (stream, _) => {
+                lock (requested) requested.Add(stream);
                 await gate.Task;
                 return stream == $"Attachment-{fetched}" ? PastedPng : null;
-            });
+            }, Tmp.PathTo("images"));
             static string Stored(Guid id) => $$"""{"stream_name":"Attachment-{{id}}","file_name":"attachment-{{id.ToString()[..8]}}.png","content_type":"image/png","size":7}""";
             var payload = """{"content":"[Image #1] [Image #2] like this","extensions":{"claude_code":{"attachments":["""
                 + Stored(fetched) + "," + Stored(missing) + "]}}}";

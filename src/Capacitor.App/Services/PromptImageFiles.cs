@@ -7,37 +7,46 @@ public delegate Task<byte[]?> PromptImageDownload(string blobStream, Cancellatio
 
 /// Keeps the images prompts carried as files, so the chat previews and opens them like any other image.
 /// A file is named by the image's id, so each image is written once however often its turn is read.
-public sealed class PromptImageFiles(string directory, PromptImageDownload? download = null) {
-    public static string DefaultDirectory => Path.Combine(Path.GetTempPath(), $"kcap-prompt-images-{Environment.UserName}");
+/// Without a directory, files go to a temp directory created fresh for this instance: one that already exists
+/// may be another local user's, readable by them whatever mode is asked for.
+public sealed class PromptImageFiles(PromptImageDownload? download = null, string? directory = null) {
+    /// For chats with no server to fetch from: one directory for the process, not one per chat.
+    public static PromptImageFiles Local { get; } = new();
 
-    /// The image's file when it is already written or its bytes are at hand; null when it must be fetched first,
-    /// or is not a type the chat previews.
-    public string? Existing(PromptImage image) {
-        if (PathOf(image) is not { } path) return null;
+    readonly Lazy<string?> _root = new(() => CreateRoot(directory));
+
+    /// The image's file, written from its own bytes or fetched first; null when it cannot be had, or is not a
+    /// type the chat previews. Runs off the caller's thread, since it touches the disk.
+    public Task<string?> FetchAsync(PromptImage image, CancellationToken ct) => Task.Run(async () => {
+        if (Extension(image.ContentType) is not { } extension || _root.Value is not { } root) return null;
+        var path = Path.Combine(root, image.Id.ToString("N") + extension);
         if (File.Exists(path)) return path;
-        return image.Data is { } data ? Write(path, data) : null;
-    }
-
-    public async Task<string?> FetchAsync(PromptImage image, CancellationToken ct) {
-        if (Existing(image) is { } existing) return existing;
-        if (download is null || image.BlobStream is not { } stream || PathOf(image) is not { } path) return null;
-        return await download(stream, ct).ConfigureAwait(false) is { } data ? Write(path, data) : null;
-    }
+        var data = image.Data;
+        if (data is null && download is not null && image.BlobStream is { } stream) data = await download(stream, ct).ConfigureAwait(false);
+        return data is null ? null : Write(path, data);
+    }, ct);
 
     // The file is handed to the system opener, so its extension comes from this list and never from the
     // name the transcript gave it.
-    string? PathOf(PromptImage image) => image.ContentType.ToLowerInvariant() switch {
-        "image/png"               => Path.Combine(directory, image.Id.ToString("N") + ".png"),
-        "image/jpeg" or "image/jpg" => Path.Combine(directory, image.Id.ToString("N") + ".jpg"),
-        "image/gif"               => Path.Combine(directory, image.Id.ToString("N") + ".gif"),
-        "image/webp"              => Path.Combine(directory, image.Id.ToString("N") + ".webp"),
-        _                         => null,
+    static string? Extension(string contentType) => contentType.ToLowerInvariant() switch {
+        "image/png"                 => ".png",
+        "image/jpeg" or "image/jpg" => ".jpg",
+        "image/gif"                 => ".gif",
+        "image/webp"                => ".webp",
+        _                           => null,
     };
 
-    string? Write(string path, byte[] data) {
+    static string? CreateRoot(string? directory) {
         try {
-            if (OperatingSystem.IsWindows()) Directory.CreateDirectory(directory);
-            else Directory.CreateDirectory(directory, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+            return directory is null ? Directory.CreateTempSubdirectory("kcap-prompt-images-").FullName : Directory.CreateDirectory(directory).FullName;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            Console.Error.WriteLine($"kcap: prompt images have no directory: {ex.GetType().Name}");
+            return null;
+        }
+    }
+
+    static string? Write(string path, byte[] data) {
+        try {
             var partial = $"{path}.{Guid.NewGuid():N}.partial";
             File.WriteAllBytes(partial, data);
             File.Move(partial, path, overwrite: true);
