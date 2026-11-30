@@ -14,7 +14,7 @@ public interface IInboxApi {
     Task<bool>                                     DismissAllAsync(CancellationToken ct);
     Task<InboxRead<NotificationAnswerResponseDto>> AnswerAsync(string logicalId, string answer, string? text, CancellationToken ct);
     Task<InboxRead<NotificationPrefsDto>>          PrefsAsync(CancellationToken ct);
-    Task<bool>                                     PutPrefAsync(string type, bool enabled, bool slackEnabled, CancellationToken ct);
+    Task<bool>                                     PutPrefAsync(string type, bool enabled, bool? appEnabled, bool slackEnabled, CancellationToken ct);
     Task<InboxRead<PassControlsDto>>               PassControlsAsync(CancellationToken ct);
     Task<InboxRead<PassControlsDto>>               SetAgentOptOutAsync(bool optedOut, CancellationToken ct);
     Task<InboxRead<PassControlsDto>>               UnmuteAsync(string senderId, CancellationToken ct);
