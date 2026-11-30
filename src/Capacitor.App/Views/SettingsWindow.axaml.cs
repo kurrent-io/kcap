@@ -93,8 +93,10 @@ public partial class SettingsWindow : Window {
     void RefreshSize() {
         if (PlatformImpl is null) return;
         var screen = (IsVisible ? Screens?.ScreenFromWindow(this) : null) ?? _placedOn ?? Screens?.Primary;
+        var before = new Size(Width, Height);
         ApplySize(screen);
-        if (!IsVisible || screen is null) return;
+        // Only a size change moves the window: correcting every move would fight a drag across monitors.
+        if (!IsVisible || screen is null || new Size(Width, Height) == before) return;
         var inside = SettingsPlacement.Inside(Position, new Size(Width, Height),
             new ScreenArea(screen.Bounds, screen.WorkingArea, screen.Scaling));
         if (inside != Position) Position = inside;
