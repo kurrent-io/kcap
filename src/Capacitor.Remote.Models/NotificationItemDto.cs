@@ -13,6 +13,7 @@ public sealed record NotificationItemDto {
     [JsonPropertyName("headline")]      public IReadOnlyList<NotificationRunDto>?         Headline     { get; init; }
     [JsonPropertyName("lines")]         public IReadOnlyList<IReadOnlyList<NotificationRunDto>>? Lines { get; init; }
     [JsonPropertyName("quote")]         public string?                                    Quote        { get; init; }
+    [JsonPropertyName("subject")]       public NotificationSubjectDto?                    Subject      { get; init; }
     [JsonPropertyName("chips")]         public IReadOnlyList<string>                      Chips        { get; init; } = [];
     [JsonPropertyName("status_line")]   public string?                                    StatusLine   { get; init; }
     [JsonPropertyName("link_url")]      public string?                                    LinkUrl      { get; init; }

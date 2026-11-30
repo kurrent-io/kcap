@@ -23,6 +23,22 @@
             <Setter Property="Padding" Value="6,2" />
             <Setter Property="HorizontalAlignment" Value="Left" />
         </Style>
+        <Style Selector="Button.inboxSubject">
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="Padding" Value="8,5" />
+            <Setter Property="HorizontalAlignment" Value="Stretch" />
+            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+        </Style>
+        <Style Selector="Button.inboxSubject:pointerover /template/ ContentPresenter">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+        </Style>
+        <Style Selector="Button.inboxSubject:disabled /template/ ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+        </Style>
         <Style Selector="Border.inboxChip">
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
@@ -105,13 +121,32 @@
                                         <Border IsVisible="{Binding HasQuote}" BorderThickness="2,0,0,0" BorderBrush="{StaticResource KcapBorderStrongBrush}" Padding="8,0,0,0">
                                             <TextBlock Text="{Binding Quote}" TextWrapping="Wrap" FontStyle="Italic" Foreground="{StaticResource KcapMutedBrush}" />
                                         </Border>
+                                        <Button Classes="inboxSubject" IsVisible="{Binding HasSubject}" Command="{Binding OpenSubjectCommand}"
+                                                IsEnabled="{Binding Subject.HasUrl, FallbackValue=False}" ToolTip.Tip="{Binding Subject.Url}"
+                                                AutomationProperties.Name="{Binding Subject.Title}">
+                                            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                                                <views:AppIcon Kind="{Binding Subject.Kind, Converter={x:Static local:InboxTileConverters.SubjectIcon}}" Size="14"
+                                                               Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Top" Margin="0,1,0,0" />
+                                                <StackPanel Grid.Column="1" Spacing="1">
+                                                    <TextBlock Text="{Binding Subject.Title}" FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold"
+                                                               TextTrimming="CharacterEllipsis" Foreground="{StaticResource KcapInfoBrush}" />
+                                                    <TextBlock IsVisible="{Binding Subject.HasSummary, FallbackValue=False}" Text="{Binding Subject.Summary}"
+                                                               FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
+                                                               TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                                </StackPanel>
+                                            </Grid>
+                                        </Button>
                                         <ItemsControl ItemsSource="{Binding Lines}">
                                             <ItemsControl.ItemTemplate>
                                                 <DataTemplate x:DataType="inbox:InboxLine">
                                                     <Panel>
-                                                        <local:InboxRunsText IsVisible="{Binding !IsEvidence}" Runs="{Binding Runs}"
+                                                        <local:InboxRunsText IsVisible="{Binding IsProse}" Runs="{Binding Runs}"
                                                                              OpenCommand="{Binding $parent[ItemsControl].((inbox:InboxItemViewModel)DataContext).OpenUrlCommand}"
                                                                              Foreground="{StaticResource KcapMutedBrush}" />
+                                                        <local:InboxRunsText IsVisible="{Binding IsTyped}" Runs="{Binding Runs}"
+                                                                             OpenCommand="{Binding $parent[ItemsControl].((inbox:InboxItemViewModel)DataContext).OpenUrlCommand}"
+                                                                             MaxLines="{Binding $parent[ItemsControl].((inbox:InboxItemViewModel)DataContext).TypedMaxLines}"
+                                                                             TextTrimming="CharacterEllipsis" />
                                                         <ItemsControl IsVisible="{Binding IsEvidence}" ItemsSource="{Binding Pills}">
                                                             <ItemsControl.ItemTemplate>
                                                                 <DataTemplate x:DataType="x:String">
@@ -126,6 +161,9 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
+                                        <Button Classes="kcapLink" IsVisible="{Binding Folds}" Command="{Binding ToggleMoreCommand}"
+                                                HorizontalAlignment="Left" Content="{Binding MoreLabel}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                AutomationProperties.Name="{Binding MoreLabel}" />
                                         <ItemsControl IsVisible="{Binding HasChips}" ItemsSource="{Binding Chips}">
                                             <ItemsControl.ItemsPanel>
                                                 <ItemsPanelTemplate><WrapPanel /></ItemsPanelTemplate>
