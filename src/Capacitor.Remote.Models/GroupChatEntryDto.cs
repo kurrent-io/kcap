@@ -1,0 +1,16 @@
+using System.Text.Json.Serialization;
+
+namespace Capacitor.Remote.Models;
+
+public sealed record GroupChatEntryDto {
+    /// The log cursor of the group event, a decimal string.
+    [JsonPropertyName("cursor")]            public required string Cursor { get; init; }
+    [JsonPropertyName("kind")]              public required string Kind { get; init; }
+    [JsonPropertyName("at")]                public required DateTimeOffset At { get; init; }
+    [JsonPropertyName("author")]            public GroupChatEntryAuthorDto? Author { get; init; }
+    [JsonPropertyName("message_id")]        public Guid? MessageId { get; init; }
+    [JsonPropertyName("text")]              public string? Text { get; init; }
+    [JsonPropertyName("participant_id")]    public string? ParticipantId { get; init; }
+    [JsonPropertyName("turn_id")]           public Guid? TurnId { get; init; }
+    [JsonPropertyName("source_session_id")] public string? SourceSessionId { get; init; }
+}

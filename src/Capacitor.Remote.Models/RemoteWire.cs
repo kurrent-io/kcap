@@ -19,6 +19,8 @@ public static class HubMethods {
     public const string RegisterSessionAccessWatch = "RegisterSessionAccessWatch";
     public const string GetDaemonAccounts      = "GetDaemonAccounts";
     public const string GetLaunchFeatures      = "GetLaunchFeatures";
+    public const string SubscribeToGroupChat   = "SubscribeToGroupChat";
+    public const string UnsubscribeFromGroupChat = "UnsubscribeFromGroupChat";
 }
 
 /// Server → UI-client pushes. Org-wide ones arrive with no join call; the rest follow the join or
@@ -51,6 +53,7 @@ public static class HubBroadcasts {
     public const string DaemonAccountsChanged  = "DaemonAccountsChanged";
     public const string HeldMessagesChanged    = "HeldMessagesChanged";
     public const string NotificationsChanged   = "NotificationsChanged";
+    public const string GroupChatChanged       = "GroupChatChanged";
 }
 
 public static class ApiRoutes {
@@ -109,6 +112,20 @@ public static class ApiRoutes {
     public const string PassControls             = "api/passes/controls";
     public const string PassAgentOptOut          = "api/passes/agent-opt-out";
     public static string PassMute(string senderId) => $"api/passes/mutes/{Uri.EscapeDataString(senderId)}";
+    public const string GroupChats = "api/group-chats";
+    public static string GroupChat(string groupId) => $"{GroupChats}/{Uri.EscapeDataString(groupId)}";
+    public static string GroupChatParticipants(string groupId) => $"{GroupChat(groupId)}/participants";
+    public static string GroupChatParticipant(string groupId, string participantId) =>
+        $"{GroupChatParticipants(groupId)}/{Uri.EscapeDataString(participantId)}";
+    public static string GroupChatMain(string groupId) => $"{GroupChat(groupId)}/main";
+    public static string GroupChatMessages(string groupId) => $"{GroupChat(groupId)}/messages";
+    public static string GroupChatTurnCancel(string groupId, Guid turnId) => $"{GroupChat(groupId)}/turns/{turnId}/cancel";
+    public static string GroupChatClose(string groupId) => $"{GroupChat(groupId)}/close";
+    /// The server caps limit at 200.
+    public static string GroupChatEntries(string groupId, string? after, int limit) =>
+        $"{GroupChat(groupId)}/entries?"
+        + (after is null ? "" : $"after={Uri.EscapeDataString(after)}&")
+        + $"limit={limit}";
 }
 
 /// Named keys understood by the daemon; wheel reports use TerminalScrollKey.

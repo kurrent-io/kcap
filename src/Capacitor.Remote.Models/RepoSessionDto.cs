@@ -32,4 +32,6 @@ public sealed record RepoSessionDto {
     /// server does not send it.
     [JsonPropertyName("parked")]            public bool Parked { get; init; }
     [JsonPropertyName("repo")]              public RepoSessionRepositoryDto? Repo { get; init; }
+    /// The group chat this session belongs to; omitted by the server when it has none.
+    [JsonPropertyName("group_chat")]        public GroupChatMembershipDto? GroupChat { get; init; }
 }
