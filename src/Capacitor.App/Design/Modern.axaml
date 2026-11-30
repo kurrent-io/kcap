@@ -26,8 +26,10 @@
                         <GradientStop Offset="0" Color="#CCFBF2DC" />
                         <GradientStop Offset="1" Color="#B8FBF2DC" />
                     </LinearGradientBrush>
-                    <SolidColorBrush x:Key="KcapModernDeskBrush" Color="#F3F1F6" />
-                    <SolidColorBrush x:Key="KcapModernRailCutoutBrush" Color="#FFFFFF" />
+                    <SolidColorBrush x:Key="KcapModernDeskBrush" Color="#F0EEF4" />
+                    <!-- The rail and context pane recede a tint below the white reading surface, mirroring dark's hierarchy. -->
+                    <SolidColorBrush x:Key="KcapModernRailCutoutBrush" Color="#F8F7FA" />
+                    <SolidColorBrush x:Key="KcapModernWorkspaceBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="KcapModernBackdropScrimBrush" Color="#E6FAF9FB" />
                     <SolidColorBrush x:Key="KcapModernSelectionBrush" Color="#E6E3EC" />
                     <SolidColorBrush x:Key="KcapModernSelectionBorderBrush" Color="#CBC5D6" />
@@ -73,11 +75,13 @@
                         <GradientStop Offset="0" Color="#E6342C20" />
                         <GradientStop Offset="1" Color="#D92E271C" />
                     </LinearGradientBrush>
-                    <SolidColorBrush x:Key="KcapModernDeskBrush" Color="#161719" />
-                    <SolidColorBrush x:Key="KcapModernRailCutoutBrush" Color="#202123" />
+                    <SolidColorBrush x:Key="KcapModernDeskBrush" Color="#111214" />
+                    <SolidColorBrush x:Key="KcapModernRailCutoutBrush" Color="#26272A" />
+                    <!-- The reading surface sits darker than the rail and context pane, so transcript text gets the most contrast. -->
+                    <SolidColorBrush x:Key="KcapModernWorkspaceBrush" Color="#1A1B1D" />
                     <SolidColorBrush x:Key="KcapModernBackdropScrimBrush" Color="#EB17181B" />
-                    <SolidColorBrush x:Key="KcapModernSelectionBrush" Color="#34363C" />
-                    <SolidColorBrush x:Key="KcapModernSelectionBorderBrush" Color="#4B4E57" />
+                    <SolidColorBrush x:Key="KcapModernSelectionBrush" Color="#3A3C43" />
+                    <SolidColorBrush x:Key="KcapModernSelectionBorderBrush" Color="#555862" />
                     <SolidColorBrush x:Key="KcapModernSegmentTrackBrush" Color="#1B1C1F" />
                     <SolidColorBrush x:Key="KcapModernSegmentThumbBrush" Color="#33353C" />
                     <SolidColorBrush x:Key="KcapModernSegmentThumbBorderBrush" Color="#4C4F59" />
@@ -133,6 +137,14 @@
                      :is(TopLevel).modernGlass:is(Window).settingsShellWindow">
         <Setter Property="Background" Value="{DynamicResource KcapModernDeskBrush}" />
     </Style>
+    <!-- Cutout rings take the colour behind them: the canvas by default, the desk under glass. Styles, not
+         local values, so the glass override can win. -->
+    <Style Selector="Ellipse.railAttentionCutout">
+        <Setter Property="Stroke" Value="{StaticResource KcapCanvasBrush}" />
+    </Style>
+    <Style Selector="Border.railAttentionCutout">
+        <Setter Property="Background" Value="{StaticResource KcapCanvasBrush}" />
+    </Style>
     <Style Selector=":is(TopLevel).modernGlass Ellipse.railAttentionCutout">
         <Setter Property="Stroke" Value="{DynamicResource KcapModernDeskBrush}" />
     </Style>
@@ -140,12 +152,19 @@
                      :is(TopLevel).modernGlass Border#SwitchCover">
         <Setter Property="Background" Value="{DynamicResource KcapModernDeskBrush}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass Border.railInboxBadge">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernRailCutoutBrush}" />
+    <!-- Centre-pane views paint the canvas in Classic; Modern clears it below so the workspace island shows through.
+         Set here rather than on the views, since a local value would outrank the Modern style. -->
+    <Style Selector="views|SubagentPaneView, views|PullRequestReader, views|ArtefactsView,
+                     views|DocumentReader, views|PageViewer">
+        <Setter Property="Background" Value="{StaticResource KcapCanvasBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern views|WorkspaceView,
                      :is(TopLevel).modern views|RemoteSessionView,
-                     :is(TopLevel).modern views|SubagentPaneView">
+                     :is(TopLevel).modern views|SubagentPaneView,
+                     :is(TopLevel).modern views|PullRequestReader,
+                     :is(TopLevel).modern views|ArtefactsView,
+                     :is(TopLevel).modern views|DocumentReader,
+                     :is(TopLevel).modern views|PageViewer">
         <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector=":is(TopLevel).modern Grid#SessionsSurface">
@@ -208,7 +227,7 @@
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.workspaceIslandShadow,
                      :is(TopLevel).modernGlass Border.launcherIslandShadow">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+        <Setter Property="Background" Value="{DynamicResource KcapModernWorkspaceBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KcapModernIslandRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>
@@ -245,6 +264,7 @@
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass TabControl.settingsSidebar /template/ Border#PART_ContentIslandShadow">
+        <Setter Property="Background" Value="{DynamicResource KcapModernWorkspaceBrush}" />
         <Setter Property="BorderBrush" Value="{DynamicResource KcapModernIslandRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>

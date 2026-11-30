@@ -287,6 +287,7 @@
             <Setter Property="Margin" Value="10,0,0,0" />
         </Style>
         <Style Selector="Border.railInboxBadge#RailInboxBadge">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSurfaceBrush}" />
             <Setter Property="Margin" Value="0,-6,-6,0" />
             <Setter Property="MinWidth" Value="18" />
             <Setter Property="Height" Value="18" />
@@ -619,6 +620,9 @@
         </Style>
         <Style Selector=":is(TopLevel).modernGlass Border.simplifiedFilterDotRing">
             <Setter Property="Background" Value="{DynamicResource KcapModernRailCutoutBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modernGlass Border.railInboxBadge#RailInboxBadge">
+            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernRailCutoutBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Ellipse.simplifiedFilterDot">
             <Setter Property="Fill" Value="{StaticResource KcapTextBrush}" />
@@ -1215,7 +1219,7 @@
                             </Button.Flyout>
                         </Button>
                         <Border x:Name="RailInboxBadge" Classes="railInboxBadge" IsHitTestVisible="False" HorizontalAlignment="Right" VerticalAlignment="Top"
-                                Background="{StaticResource KcapDangerBrush}" BorderBrush="{StaticResource KcapSurfaceBrush}" BorderThickness="2"
+                                Background="{StaticResource KcapDangerBrush}" BorderThickness="2"
                                 IsVisible="{Binding Inbox.HasUnread, FallbackValue=False}">
                             <TextBlock Text="{Binding Inbox.BadgeText, FallbackValue=''}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="Bold"
                                        Foreground="{StaticResource KcapCanvasBrush}" HorizontalAlignment="Center" VerticalAlignment="Center" />

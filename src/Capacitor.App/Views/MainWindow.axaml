@@ -157,11 +157,9 @@
                         <Panel x:Name="RailAttentionMark" IsVisible="False" IsHitTestVisible="False"
                                HorizontalAlignment="Left" VerticalAlignment="Top">
                             <Ellipse Classes="railAttentionCutout" Width="10" Height="10" Margin="1,1,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
-                                     Fill="{Binding RailAttentionBrush}"
-                                     Stroke="{StaticResource KcapCanvasBrush}" StrokeThickness="2"
+                                     Fill="{Binding RailAttentionBrush}" StrokeThickness="2"
                                      IsVisible="{Binding !RailAttention.HasSessionCount}" />
                             <Border Classes="railAttentionCutout" CornerRadius="7" Padding="1.5" Margin="3,0,0,0" HorizontalAlignment="Left" VerticalAlignment="Top"
-                                    Background="{StaticResource KcapCanvasBrush}"
                                     IsVisible="{Binding RailAttention.HasSessionCount}">
                                 <Border MinWidth="11" Height="11" CornerRadius="5.5" Padding="2.5,0"
                                         Background="{Binding RailAttentionBrush}">
