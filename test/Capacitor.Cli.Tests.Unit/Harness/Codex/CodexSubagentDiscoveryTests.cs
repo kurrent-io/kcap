@@ -247,6 +247,71 @@ public class CodexSubagentDiscoveryTests {
             .Contains(Dashless(grandDashed));
     }
 
+    /// <summary>One scan of the tree answers every root: each gets its own transitive descendants, a grandchild under
+    /// its root, and a root with none is absent.</summary>
+    [Test]
+    public async Task IndexDescendants_gives_each_root_its_own_transitive_descendants() {
+        using var tmp = new TempDir();
+        var day    = DayDir(tmp.Path);
+        var parent = WriteParent(day);
+        var other  = WriteParent(day, OtherDashed);
+        const string loneDashed  = "019fec47-0000-7000-8000-000000000001";
+        const string grandDashed = "019fec46-51e6-7a03-9f0b-cc6f701a9134";
+        var lone = WriteParent(day, loneDashed);
+        WriteChild(day);
+        WriteChild(day, dashedId: grandDashed, parentDashedId: ChildDashed, agentPath: "/root/spec_quality/deep_dive", stamp: "2026-08-10T17-25-00");
+        const string otherChild = "019fec48-0000-7000-8000-000000000002";
+        WriteChild(day, dashedId: otherChild, parentDashedId: OtherDashed, stamp: "2026-08-10T17-26-00");
+
+        var index = CodexSubagentDiscovery.IndexDescendants([
+            (parent, Dashless(ParentDashed)), (other, Dashless(OtherDashed)), (lone, Dashless(loneDashed)),
+        ]);
+
+        await Assert.That(index[Dashless(ParentDashed)].Select(s => s.ChildDashlessId))
+            .IsEquivalentTo([Dashless(ChildDashed), Dashless(grandDashed)]);
+        await Assert.That(index[Dashless(OtherDashed)].Select(s => s.ChildDashlessId)).IsEquivalentTo([Dashless(otherChild)]);
+        await Assert.That(index.ContainsKey(Dashless(loneDashed))).IsFalse();
+    }
+
+    /// <summary>The child-only pass over a loaded Codex session resumes each descendant past what the server holds for
+    /// it: a grandchild the server lacks goes from line 0, and a child it holds in full sends no lines.</summary>
+    [Test]
+    public async Task The_child_pass_delivers_only_the_codex_descendants_the_server_lacks() {
+        using var tmp    = new TempDir();
+        using var server = WireMockServer.Start();
+        server.Given(Request.Create().UsingPost()).RespondWith(Response.Create().WithStatusCode(200));
+
+        var day    = DayDir(tmp.Path);
+        var parent = WriteParent(day);
+        const string grandDashed = "019fec46-51e6-7a03-9f0b-cc6f701a9134";
+        var child = WriteChild(day);
+        var grand = WriteChild(day, dashedId: grandDashed, parentDashedId: ChildDashed, agentPath: "/root/spec_quality/deep_dive", stamp: "2026-08-10T17-25-00");
+        foreach (var rollout in new[] { child, grand }) File.SetLastWriteTimeUtc(rollout, DateTime.UtcNow.AddHours(-1));
+
+        var sid = Dashless(ParentDashed);
+        server.Given(Request.Create().WithPath($"/api/sessions/{sid}/last-line").WithParam("agentId", Dashless(ChildDashed)).UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"last_line_number":0}"""));
+        server.Given(Request.Create().WithPath($"/api/sessions/{sid}/last-line").WithParam("agentId", Dashless(grandDashed)).UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(204));
+
+        using var client = new HttpClient();
+        var index = CodexSubagentDiscovery.IndexDescendants([(parent, sid)]);
+        var delivered = await SessionImporter.ImportChildrenAsync(
+            client, server.Url!, parent, sid, new SessionMetadata { Cwd = "/w" }, encodedCwd: null, TimeProvider.System, HarnessId.Codex,
+            canonical: null, new SubagentWatermarks(client, server.Url!, TimeProvider.System, TranscriptImportLedger.Load(Config.Root)),
+            giveUpOnRefusal: null, index[sid], progress: null, CancellationToken.None);
+
+        var started = server.LogEntries.Where(e => e.RequestMessage.Path == "/hooks/subagent-start")
+            .Select(e => (string)JsonNode.Parse(e.RequestMessage.Body!)!["agent_id"]!).ToList();
+        var transcripts = server.LogEntries.Where(e => e.RequestMessage.Path == "/hooks/transcript")
+            .Select(e => JsonNode.Parse(e.RequestMessage.Body!)!).ToList();
+
+        await Assert.That(delivered).IsEqualTo(1);
+        await Assert.That(started).Contains(Dashless(grandDashed));
+        await Assert.That(transcripts.Select(t => (string)t["agent_id"]!)).IsEquivalentTo([Dashless(grandDashed)]);
+        await Assert.That(transcripts.Single()["line_numbers"]!.AsArray().Select(n => (int)n!)).IsEquivalentTo([0]);
+    }
+
     // ── Spawning calls ────────────────────────────────────────────────────
 
     static string Item(string payload) => $$"""{"timestamp":"2026-08-10T15:21:00.000Z","type":"response_item","payload":{{payload}}}""";
