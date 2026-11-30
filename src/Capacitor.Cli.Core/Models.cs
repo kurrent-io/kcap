@@ -1640,7 +1640,12 @@ public readonly record struct AcpEventEnvelope(
         // user_message read from a stored transcript: the id the server keeps the event under. Local to the
         // desktop chat, never serialized.
         [property: JsonIgnore]
-        Guid? SourceEventId = null
+        Guid? SourceEventId = null,
+
+        // The id of the context grant whose injected history this event was ingested from. Sent only when set.
+        [property: JsonPropertyName("injected_history")]
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? InjectedHistory = null
     );
 
 /// <summary>

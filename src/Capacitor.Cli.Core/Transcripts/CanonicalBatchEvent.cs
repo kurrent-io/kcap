@@ -58,4 +58,9 @@ public sealed record CanonicalBatchEvent {
     [JsonPropertyName("stamp")]
     [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
     public JsonElement? Stamp { get; init; }
+
+    /// The id of the context grant whose injected history this event was ingested from.
+    [JsonPropertyName("injected_history")]
+    [JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+    public string? InjectedHistory { get; init; }
 }
