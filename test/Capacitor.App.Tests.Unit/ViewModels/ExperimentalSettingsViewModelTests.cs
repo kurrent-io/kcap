@@ -207,7 +207,7 @@ public class ExperimentalSettingsViewModelTests {
         service.SnapshotsSubject.OnNext(Reporting(resolved: true, active: true));
 
         await Until(() => !row.CanChange, "the corrupt store");
-        await Assert.That(vm.Problem).Contains("not valid JSON");
+        await Assert.That(vm.Problem).IsEqualTo(ExperimentalSettingsViewModel.UnreadableProblem(store.Path));
 
         File.Delete(store.Path);
         service.SnapshotsSubject.OnNext(Reporting(resolved: false, active: false));
@@ -256,7 +256,7 @@ public class ExperimentalSettingsViewModelTests {
         await vm.Loaded;
         var row = vm.Features.Single();
         await Assert.That(row.CanChange).IsFalse();
-        await Assert.That(vm.Problem).Contains("not valid JSON");
+        await Assert.That(vm.Problem).IsEqualTo(ExperimentalSettingsViewModel.UnreadableProblem(store.Path));
 
         await File.WriteAllTextAsync(path, valid);
         File.SetLastWriteTimeUtc(path, written);
@@ -316,12 +316,33 @@ public class ExperimentalSettingsViewModelTests {
 
         await Assert.That(row.CanChange).IsFalse();
         await Assert.That(row.IsEnabled).IsFalse();
-        await Assert.That(vm.Problem).Contains("not valid JSON");
+        await Assert.That(vm.Problem).IsEqualTo(ExperimentalSettingsViewModel.UnreadableProblem(store.Path));
 
         row.IsEnabled = true;
 
         await Assert.That(row.IsEnabled).IsFalse();
         await Assert.That(await File.ReadAllTextAsync(store.Path)).IsEqualTo("{ not json");
+    });
+
+    /// The page explains an unreadable store in its own words; the parser's go to the log, once while
+    /// the same problem keeps being read with each snapshot.
+    [Test]
+    [NotInParallel]
+    public Task An_unreadable_store_logs_its_detail_once_and_keeps_it_off_the_page() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var stderr = ConsoleOutput.StartErrorCapture();
+        var store = new ExperimentalSettingsStore(Config.Root);
+        await File.WriteAllTextAsync(store.Path, "{ not json");
+        using var vm = new ExperimentalSettingsViewModel(store, "work", Connected(), OffByDefault);
+        await vm.Loaded;
+
+        // An unreadable revision is never remembered, so each later ask reads it again.
+        vm.Apply(vm.ReadIfChanged()!.Value);
+        vm.Apply(vm.ReadIfChanged()!.Value);
+
+        await Assert.That(vm.Problem).DoesNotContain("JSON");
+        var logged = stderr.GetCapturedError();
+        await Assert.That(logged).Contains("not valid JSON");
+        await Assert.That(logged.Split("not valid JSON").Length - 1).IsEqualTo(1);
     });
 
     [Test]
@@ -336,7 +357,7 @@ public class ExperimentalSettingsViewModelTests {
 
         await WorkspaceFixtures.WaitUntilAsync(() => vm.Problem is not null, what: "the refused save's reload");
         await Assert.That(row.IsEnabled).IsFalse();
-        await Assert.That(vm.Problem).Contains("not a JSON object");
+        await Assert.That(vm.Problem).IsEqualTo(ExperimentalSettingsViewModel.UnreadableProblem(store.Path));
     });
 
     /// The daemon reports nothing for an app-only feature: reading its silence as an old daemon, or a
