@@ -4,6 +4,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Continuation;
 using Capacitor.Cli.Core.Harness.Claude;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Core.SharedWorkspaces;
@@ -526,7 +527,8 @@ internal partial class AgentOrchestrator {
             ApprovalsReviewer:      agent.ApprovalsReviewer,
             AccountLabel:           agent.Account?.Label,
             HandoffSource:          agent.HandoffSource,
-            ContextTools:           cmd?.ContextTools ?? prior?.Launch.ContextTools);
+            ContextTools:           cmd?.ContextTools ?? prior?.Launch.ContextTools,
+            Posture:                agent.Posture.Current);
 
         return NewRunningEntry(agent.Id, agent.Vendor, agent.ResumeTransport, agent.SessionId, agent.VendorSession, launch, prior) with {
             HasTerminal = agent.Runtime.EmitsTerminalOutput, TranscriptFormat = TranscriptFormatOf(agent),
@@ -536,6 +538,20 @@ internal partial class AgentOrchestrator {
             StartedAt = StartedAtOf(agent),
             Participant = IsInteractive(agent) ? null : ParticipantOf(agent, cmd, prior?.Participant),
         };
+    }
+
+    /// <summary>A launch that names no posture runs at write.</summary>
+    static string PostureOf(LaunchAgentCommand cmd) => cmd.Posture ?? AgentPostures.Write;
+
+    /// <summary>A live posture change, kept where a restart or a continuation resumes from.</summary>
+    void RecordPosture(AgentInstance agent) {
+        if (ResumeLedger is null) return;
+
+        lock (_ledgerLock) {
+            if (agent.IsCleanupStarted || TryReadLedger(agent.Id) is not { } entry || entry.Launch.Posture == agent.Posture.Current) return;
+
+            TryWriteLedger(agent.Id, () => entry with { Launch = entry.Launch with { Posture = agent.Posture.Current }, UpdatedAt = _time.GetUtcNow() });
+        }
     }
 
     /// <summary>The launch command is only at hand on the first write; a rewrite keeps what that one recorded.</summary>
@@ -604,7 +620,8 @@ internal partial class AgentOrchestrator {
             ApprovalsReviewer:      cmd.CodexPosture?.ApprovalsReviewer,
             AccountLabel:           account?.Label,
             HandoffSource:          cmd.Handoff?.Source,
-            ContextTools:           cmd.ContextTools);
+            ContextTools:           cmd.ContextTools,
+            Posture:                PostureOf(cmd));
 
         return NewRunningEntry(cmd.AgentId, cmd.Vendor, PreStartTransport, null, pinnedSessionId ?? cmd.ResumeSessionId, launch, prior: null)
             with { KcapSessionId = kcapSessionId };
@@ -2004,7 +2021,8 @@ internal partial class AgentOrchestrator {
             TitleDerived:        launch.TitleDerived ?? true,
             AccountId:           launch.AccountId,
             ScratchWorkspace:    launch.ScratchWorkspace == true,
-            ContextTools:        launch.ContextTools);
+            ContextTools:        launch.ContextTools,
+            Posture:             launch.Posture);
     }
 
     /// <summary>The session a launch reopens as the daemon's resume of its own agent: the vendor process restarts

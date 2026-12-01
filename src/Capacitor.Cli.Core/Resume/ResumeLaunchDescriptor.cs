@@ -42,5 +42,7 @@ public sealed record ResumeLaunchDescriptor(
     // The ended session a hand-off successor takes over; null in an entry written without it, which has none to finish.
     HandoffSourceContext? HandoffSource = null,
     // The reserved context server's tools; null in an entry written without it, which had no server.
-    string[]? ContextTools = null
+    string[]? ContextTools = null,
+    // A GroupChats.AgentPostures token; null in an entry written without it, which ran at write.
+    string? Posture = null
 );
