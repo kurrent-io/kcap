@@ -217,7 +217,7 @@ public class GroupTranscriptFeedTests {
 
     [Test]
     public async Task A_guests_introduction_never_reaches_the_chat() {
-        var detail = Detail() with { Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedThrough = 2 }] };
+        var detail = Detail() with { Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedSessionId = "c", IntroducedThrough = 2 }] };
         using var rig = new Rig(detail, MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"));
 
         var first = rig.Ready(codex: [

@@ -31,4 +31,8 @@ public class GroupChatCopyTests {
     [Test]
     public async Task A_late_answer_names_its_agent() =>
         await Assert.That(GroupChatCopy.LateAnswer("Claude")).IsEqualTo("Claude answered a message sent before the switch");
+
+    [Test]
+    public async Task A_failed_join_names_its_agent() =>
+        await Assert.That(GroupChatCopy.JoinFailed("Codex")).IsEqualTo("Codex couldn't join");
 }

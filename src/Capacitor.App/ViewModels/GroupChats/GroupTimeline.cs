@@ -127,11 +127,11 @@ public static class GroupTimeline {
     static string? SessionOf(GroupChatDetailDto detail, GroupChatParticipantDto participant) =>
         participant.IsHost ? detail.HostSessionId : participant.SessionId;
 
-    /// A guest's introduction is hidden: its session's lines through the event the server names.
+    /// A guest's introduction and its acknowledgement are hidden: the named session's lines through the named event.
     static Dictionary<string, long> Introductions(GroupChatDetailDto detail) {
         var introduced = new Dictionary<string, long>(StringComparer.Ordinal);
         foreach (var participant in detail.Participants)
-            if (participant is { IsHost: false, SessionId: { } session, IntroducedThrough: { } through }) introduced[session] = through;
+            if (participant is { IntroducedSessionId: { } session, IntroducedThrough: { } through }) introduced[session] = through;
         return introduced;
     }
 

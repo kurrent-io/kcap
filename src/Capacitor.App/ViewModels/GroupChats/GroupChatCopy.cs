@@ -27,5 +27,7 @@ public static class GroupChatCopy {
 
     public static string Joined(string agentLabel) => $"{agentLabel} joined";
 
+    public static string JoinFailed(string agentLabel) => $"{agentLabel} couldn't join";
+
     public static string LateAnswer(string agentLabel) => $"{agentLabel} answered a message sent before the switch";
 }
