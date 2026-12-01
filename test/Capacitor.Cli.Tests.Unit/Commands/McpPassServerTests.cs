@@ -349,7 +349,7 @@ public class McpPassServerTests {
     /// who sent it; the guidance the tool adds around them never carries any of it.</summary>
     [Test]
     public async Task CatchUp_ColleagueTextFencedAndLabelled_WithItsSender() {
-        var result = await CatchUpAsync(new([], [
+        var result = await CatchUpAsync(new([], null, [
             new("p1", "look", "session", "s-1", SentAt, "user_jonny", "Jonny",
                 new(ServerLabel, $"Brief. {Injection}", $"Note. {Injection}", [$"Prompt. {Injection}"]))
         ]));
@@ -373,12 +373,26 @@ public class McpPassServerTests {
     public async Task CatchUp_GatedServer_NoticeShowsOnlyVocabulary() {
         const string Notice = "A colleague passed you a Page. Tell your user to open their kcap inbox.";
 
-        var result = await CatchUpAsync(new([Notice], []));
+        var result = await CatchUpAsync(new([Notice], null, []));
 
         await Assert.That(result.Select(p => p.Key).ToArray()).IsEquivalentTo(new[] { "notices", "passes", "next" });
         await Assert.That(result["notices"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray()).IsEquivalentTo(new[] { Notice });
         await Assert.That(result["passes"]!.AsArray().Count).IsEqualTo(0);
         await Assert.That(result["next"]!.GetValue<string>()).Contains($"Share with my agent on it in kcap: {Url}/passes");
+    }
+
+    /// <summary>The cursor the agent passes reaches the server, and a page with older passes behind it hands the agent the
+    /// cursor and says how to use it.</summary>
+    [Test]
+    public async Task CatchUp_MorePages_RelaysTheCursorBothWays() {
+        var api = new FakePassesApi { CatchUpResult = new PassCatchUpResult.Answered(new([], "older", [])) };
+
+        var result = JsonNode.Parse(Text(await Server(api).HandleToolCallAsync(9, Call("catch_me_up", new JsonObject { ["cursor"] = "newer" }))))!
+            .AsObject();
+
+        await Assert.That(api.CatchUpAsked.ToArray()).IsEquivalentTo(new string?[] { "newer" });
+        await Assert.That(result["next_cursor"]!.GetValue<string>()).IsEqualTo("older");
+        await Assert.That(result["next"]!.GetValue<string>()).Contains("cursor set to next_cursor");
     }
 
     public static IEnumerable<Func<(PassWhatElseResult Result, string Says, bool IsError)>> WhatElseOutcomes() {
@@ -433,14 +447,16 @@ public class McpPassServerTests {
         using var stub = WireMockServer.Start();
         stub.Given(WireMock.RequestBuilders.Request.Create().WithPath("/api/passes/catch-up").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(HttpStatusCode.OK).WithHeader("Content-Type", "application/json").WithBody($$$"""
-                {"notices":["A colleague sent you a message."],"released":[{"pass_id":"p1","kind":"look","item_kind":"page","item_id":"pg-1",
+                {"notices":["A colleague sent you a message."],"next_cursor":"c 2","released":[{"pass_id":"p1","kind":"look","item_kind":"page","item_id":"pg-1",
                  "sent_at":"2026-10-30T09:00:00+00:00","sender_id":"user_jonny","sender_name":"Jonny","colleague_text":{"label":"{{{ServerLabel}}}","brief":"Check the chart","note":null,"suggested_prompts":["Open pg-1"]}}]}
                 """));
 
-        var result = await Api(stub.Urls[0]).CatchUpAsync();
+        var result = await Api(stub.Urls[0]).CatchUpAsync("c 1");
 
         await Assert.That(stub.LogEntries.Single().RequestMessage.Path).IsEqualTo("/api/passes/catch-up");
+        await Assert.That(stub.LogEntries.Single().RequestMessage.Query!["cursor"].Single()).IsEqualTo("c 1");
         var catchUp = ((PassCatchUpResult.Answered)result).CatchUp;
+        await Assert.That(catchUp.NextCursor).IsEqualTo("c 2");
         await Assert.That(catchUp.Notices!.Single()).IsEqualTo("A colleague sent you a message.");
         var pass = catchUp.Released!.Single();
         await Assert.That(pass.ItemId).IsEqualTo("pg-1");
