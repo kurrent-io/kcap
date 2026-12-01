@@ -53,7 +53,7 @@ public class HostedVendorCapabilityMatrixTests {
     const string Attest   = HostedVendorCapabilities.TurnAttest;
 
     public static IEnumerable<Func<(string Vendor, string[] Claims)>> Rows() => [
-        () => ("claude", [Reserved]),
+        () => ("claude", [Reserved, HostedVendorCapabilities.AskReadOnly]),
         () => ("codex", [Reserved, HostedVendorCapabilities.AskReadOnly]),
         () => ("kiro", [Reserved, Attest]),
         () => ("grok", [Reserved, Attest]),
@@ -87,7 +87,7 @@ public class HostedVendorCapabilityMatrixTests {
         var matrix = HostedVendorCapabilityMatrix.Build(Factories(), NoVersions, contextServerReady: false)!;
 
         await Assert.That(matrix.Values.SelectMany(c => c)).DoesNotContain(Reserved);
-        await Assert.That(matrix.ContainsKey("claude")).IsFalse();
+        await Assert.That(matrix["claude"]).IsEquivalentTo([HostedVendorCapabilities.AskReadOnly]);
     }
 
     [Test]
