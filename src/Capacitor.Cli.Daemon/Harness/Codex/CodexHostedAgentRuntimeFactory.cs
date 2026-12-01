@@ -288,7 +288,6 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         if (emitEnvelopeTranscript) env[HostedAgent.HostedAppServerVar] = "1";
         if (CodexPosturePolicy.Reviewer(ctx.CodexPosture) is CodexApprovalsReviewers.AutoReview)
             env[HostedAgent.CodexAutoReviewVar] = "1";
-        foreach (var (key, value) in ctx.ContextServer?.Environment ?? []) env[key] = value;
         return env;
     }
 

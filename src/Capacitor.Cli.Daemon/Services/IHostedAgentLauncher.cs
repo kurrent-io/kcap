@@ -185,7 +185,4 @@ internal sealed record LauncherContext(
 /// <param name="SessionId">The vendor session a local launch runs under, when its args pin or name one.</param>
 /// <param name="PermissionMode">The permission mode a local launch's args select, recorded so a recovery
 /// relaunch passes it again. Last because callers pass <paramref name="SessionId"/> positionally.</param>
-/// <param name="Env">Variables the launcher needs on the vendor's own process, merged over the daemon's.</param>
-internal readonly record struct LaunchArgs(
-    string[] Args, string? McpConfigPath, string? SessionId = null, string? PermissionMode = null,
-    IReadOnlyList<KeyValuePair<string, string>>? Env = null);
+internal readonly record struct LaunchArgs(string[] Args, string? McpConfigPath, string? SessionId = null, string? PermissionMode = null);

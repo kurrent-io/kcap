@@ -162,20 +162,21 @@ public partial class ContextServerInjectionTests {
         await Assert.That(ArgAfter(args, "--allowedTools")).IsEqualTo($"mcp__{Launch.ServerId}__read_log");
     }
 
+    /// <summary>Codex's shell inherits Codex's own environment, so the path reaches the server through the server's own
+    /// env table and never through Codex's.</summary>
     [Test]
-    public async Task Codex_passes_the_file_path_through_env_vars() {
-        var envVars = $"mcp_servers.{Launch.ServerId}.env_vars=[\"KCAP_CONTEXT_BRIDGE_FILE\",\"KCAP_CONTEXT_TOOLS\"]";
+    public async Task Codex_hands_the_file_path_to_the_server_alone() {
+        var serverEnv = $"mcp_servers.{Launch.ServerId}.env={{KCAP_CONTEXT_BRIDGE_FILE=\"{Launch.BridgeFile}\",KCAP_CONTEXT_TOOLS=\"read_log\"}}";
 
         var (ptyArgs, ptyEnv) = await BuildPtyLaunch("codex", Context("codex", Launch));
-        await Assert.That(ptyArgs).Contains(envVars);
+        await Assert.That(ptyArgs).Contains(serverEnv);
         await Assert.That(ptyArgs).Contains($"mcp_servers.{Launch.ServerId}.args=[\"mcp\",\"context\"]");
-        await Assert.That(ptyEnv[ContextServerWire.BridgeFileEnvVar]).IsEqualTo(Launch.BridgeFile);
-        await Assert.That(ptyEnv[ContextServerWire.ToolsEnvVar]).IsEqualTo(ContextServerWire.ReadLog);
+        await Assert.That(ptyEnv.ContainsKey(ContextServerWire.BridgeFileEnvVar)).IsFalse();
 
         var (appArgs, appEnv) = BuildCodexAppServerLaunch(Context("codex", Launch));
-        await Assert.That(appArgs).Contains(envVars);
+        await Assert.That(appArgs).Contains(serverEnv);
         await Assert.That(appArgs).Contains($"mcp_servers.{Launch.ServerId}.default_tools_approval_mode=\"approve\"");
-        await Assert.That(appEnv[ContextServerWire.BridgeFileEnvVar]).IsEqualTo(Launch.BridgeFile);
+        await Assert.That(appEnv.ContainsKey(ContextServerWire.BridgeFileEnvVar)).IsFalse();
     }
 
     /// <summary>PATH may hold an older kcap without <c>mcp context</c>, so every channel names the daemon's own binary.</summary>

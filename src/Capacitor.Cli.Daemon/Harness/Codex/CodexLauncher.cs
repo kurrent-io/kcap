@@ -246,7 +246,7 @@ internal sealed partial class CodexLauncher(
             args.Add(ctx.Prompt);
         }
 
-        return new([.. args], McpConfigPath: null, Env: ctx.ContextServer?.Environment);
+        return new([.. args], McpConfigPath: null);
     }
 
     /// <summary>The shared MCP-isolation pass used by both transports: disable every inherited
@@ -429,8 +429,8 @@ internal sealed partial class CodexLauncher(
         }
     }
 
-    /// <summary>The reserved context server. Codex forwards only the named variables from its own environment, which
-    /// the factory sets to the bridge file's path, so neither argv nor config carries the path or the URL.</summary>
+    /// <summary>The reserved context server. Its environment goes in the server's own env table, never in Codex's:
+    /// Codex's shell tool inherits Codex's environment. The path is no secret; the URL stays in the file.</summary>
     void AddContextServer(List<string> args, LauncherContext ctx, bool appServer) {
         if (ctx.ContextServer is not { } server) return;
 
@@ -442,7 +442,7 @@ internal sealed partial class CodexLauncher(
         args.Add("-c");
         args.Add($"mcp_servers.{id}.args=[{string.Join(",", ContextServerLaunch.Args.Select(TomlString))}]");
         args.Add("-c");
-        args.Add($"mcp_servers.{id}.env_vars=[{string.Join(",", server.Environment.Select(e => TomlString(e.Key)))}]");
+        args.Add($"mcp_servers.{id}.env={{{string.Join(",", server.Environment.Select(e => $"{e.Key}={TomlString(e.Value)}"))}}}");
         AddAppServerApprovalMode(args, id, appServer);
     }
 

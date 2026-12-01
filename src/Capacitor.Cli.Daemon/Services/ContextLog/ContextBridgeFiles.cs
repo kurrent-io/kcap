@@ -3,8 +3,9 @@ using System.Security.Cryptography;
 namespace Capacitor.Cli.Daemon.Services.ContextLog;
 
 /// <summary>The writing half of the one-shot file that hands a context bridge URL to <c>kcap mcp context</c>,
-/// which reads it once and deletes it. Every agent runs as the same OS user, so the URL is never put in argv,
-/// an environment value or a config file: only this file's path is.</summary>
+/// which reads it once and deletes it. The URL is never put in argv, an environment value or a config file; only this
+/// file's path is. The owner-only directory keeps out other OS users, not sibling agents: they run as the same user
+/// and can read a file whose server has not yet consumed it.</summary>
 internal static class ContextBridgeFiles {
     const string DirectoryName = "context-bridge";
 

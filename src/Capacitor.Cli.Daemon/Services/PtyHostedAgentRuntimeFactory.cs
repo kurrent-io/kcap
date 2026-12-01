@@ -156,8 +156,6 @@ internal sealed partial class PtyHostedAgentRuntimeFactory(
             env["KCAP_REVIEW_PR"] = reviewEnv.PrNumber.ToString();
         }
 
-        foreach (var (key, value) in launchArgs.Env ?? []) env[key] = value;
-
         var removeEnv = ctx.Account is { } account
             ? VendorHomeEnv.Apply(env, ctx.Vendor, account, home)
             : FrozenSet<string>.Empty;
