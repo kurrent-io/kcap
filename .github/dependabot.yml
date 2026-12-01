@@ -48,7 +48,7 @@ updates:
         patterns: ["*"]
         update-types: [minor, patch]
 
-  # Monthly: rollForward latestFeature means every 10.0.1xx SDK already satisfies the pin, so raising
+  # Monthly: rollForward latestFeature means every later SDK of the pinned major already satisfies it, so raising
   # it only raises every developer machine's floor.
   - package-ecosystem: dotnet-sdk
     directory: /

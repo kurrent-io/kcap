@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.WorkItems;
 
