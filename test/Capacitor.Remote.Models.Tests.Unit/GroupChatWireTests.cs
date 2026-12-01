@@ -13,6 +13,15 @@ public class GroupChatWireTests {
     ];
 
     [Test]
+    public async Task A_participants_introduction_end_reads_when_present_and_null_when_absent() {
+        var literal = GroupChatWireLiterals.Detail.Replace("\"session_id\":null,", "\"session_id\":\"s-guest\",\"introduced_through\":7,", StringComparison.Ordinal);
+        var dto = JsonSerializer.Deserialize(literal, RemoteModelsJsonContext.Default.GroupChatDetailDto)!;
+
+        await Assert.That(dto.Participants[1].IntroducedThrough).IsEqualTo(7L);
+        await Assert.That(dto.Participants[0].IntroducedThrough).IsNull();
+    }
+
+    [Test]
     public async Task The_create_request_reads_every_member() {
         var dto = JsonSerializer.Deserialize(GroupChatWireLiterals.CreateRequest, RemoteModelsJsonContext.Default.CreateGroupChatRequestDto)!;
         await Assert.That(dto.RequestId).IsEqualTo(Request);
