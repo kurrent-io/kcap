@@ -7085,6 +7085,31 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     }
 
     /// <summary>The bridge is up and the kcap handed to agents is this daemon's own, so it has <c>mcp context</c>.</summary>
+    /// <summary>Links an exiting owner kept for agents that still named its tree, by resolved tree path.</summary>
+    readonly List<(string Tree, Action Unlink)> _keptTreeLinks = [];
+
+    /// <summary>Removes the links kept for <paramref name="path"/> once no agent but <paramref name="exiting"/> names it,
+    /// or hands them to the workspace that now holds it.</summary>
+    async Task ReleaseKeptTreeLinksAsync(string path, string exiting) {
+        var tree = CanonicalPath.Resolve(path);
+        List<Action> due;
+        lock (_keptTreeLinks) {
+            if (!_keptTreeLinks.Any(k => PathComparison.Equal(k.Tree, tree))) return;
+        }
+
+        if (NamesWorktree(path, except: exiting)) return;
+
+        lock (_keptTreeLinks) {
+            due = [.. _keptTreeLinks.Where(k => PathComparison.Equal(k.Tree, tree)).Select(k => k.Unlink)];
+            _keptTreeLinks.RemoveAll(k => PathComparison.Equal(k.Tree, tree));
+        }
+
+        foreach (var unlink in due) {
+            if (SharedWorkspaceHolds.IsHeld(path)) await SharedWorkspaces.DeferTreeCleanupAsync(path, unlink);
+            else unlink();
+        }
+    }
+
     AgentPostureEnforcement? PostureEnforcementOf(AgentInstance agent) =>
         _runtimeFactories.TryGetValue(agent.Vendor, out var factory) ? factory.PostureEnforcement : null;
 
@@ -7158,7 +7183,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // The launcher's teardown deletes the MCP config and the vendor's project link, which a
         // pending resume still needs. A tree a shared workspace holds keeps its link for the guests
         // running there until the workspace is finished with it; a tree another agent still names keeps
-        // it for that agent, whose own teardown removes it.
+        // it until the last agent naming the tree tears down, since a shared guest never unlinks a tree.
         if (!keepsResumeState && _launchers.TryGetValue(agent.Vendor, out var launcher)) {
             try {
                 if (agent.Work == WorkLocation.OwnedWorktree && SharedWorkspaceHolds.IsHeld(agent.Worktree.Path)) {
@@ -7166,10 +7191,17 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                     await SharedWorkspaces.DeferTreeCleanupAsync(agent.Worktree.Path, () => launcher.CleanupTreeLinks(agent));
                 } else if (agent.Work == WorkLocation.OwnedWorktree && NamesWorktree(agent.Worktree.Path, except: agentId)) {
                     launcher.CleanupKeepingTreeLinks(agent);
+                    lock (_keptTreeLinks) _keptTreeLinks.Add((CanonicalPath.Resolve(agent.Worktree.Path), () => launcher.CleanupTreeLinks(agent)));
                 } else {
                     launcher.Cleanup(agent);
                 }
             } catch (Exception ex) { LogCleanupStepFailed(ex, "launcher.Cleanup", agentId); }
+        }
+
+        if (!keepsResumeState) {
+            try { await ReleaseKeptTreeLinksAsync(agent.Worktree.Path, agentId); } catch (Exception ex) {
+                LogCleanupStepFailed(ex, "removing kept tree links", agentId);
+            }
         }
 
         // Only a daemon-created tree no shared workspace holds is removed; a borrowed or in-place cwd is the user's

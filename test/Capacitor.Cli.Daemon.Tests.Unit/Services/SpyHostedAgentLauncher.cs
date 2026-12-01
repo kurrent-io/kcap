@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Services;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -53,6 +54,7 @@ sealed class SpyHostedAgentLauncher(string vendor, string cliPath) : IHostedAgen
 
     public void Cleanup(AgentInstance agent) {
         CleanupCalls++;
+        Unlink(agent);
     }
 
     public int KeepingTreeLinkCleanups { get; private set; }
@@ -60,5 +62,22 @@ sealed class SpyHostedAgentLauncher(string vendor, string cliPath) : IHostedAgen
 
     public void CleanupKeepingTreeLinks(AgentInstance agent) => KeepingTreeLinkCleanups++;
 
-    public void CleanupTreeLinks(AgentInstance agent) => TreeLinkCleanups++;
+    public void CleanupTreeLinks(AgentInstance agent) {
+        TreeLinkCleanups++;
+        Unlink(agent);
+    }
+
+    readonly HashSet<string> _unlinked = new(StringComparer.Ordinal);
+
+    /// <summary>Whether the tree's project link is gone, under Claude's rule: only an agent in a tree the daemon created
+    /// removes the link, never one running in a directory it does not own.</summary>
+    public bool Unlinked(string tree) {
+        lock (_unlinked) return _unlinked.Contains(tree);
+    }
+
+    void Unlink(AgentInstance agent) {
+        if (agent.Work is WorkLocation.BorrowedCwd or WorkLocation.InPlace or WorkLocation.Shared) return;
+
+        lock (_unlinked) _unlinked.Add(agent.Worktree.Path);
+    }
 }
