@@ -155,6 +155,8 @@ public static class WireTokens {
     /// HubException message fragment refusing input while a question the sender may not answer waits on the
     /// agent. It also carries SessionNotVisible, so it arrives as a denial.
     public const string QuestionPending = "the agent is waiting on a question you can't answer";
+    /// HubException message for a group the caller may not read, a missing one, or a server without group chat.
+    public const string GroupChatNotFound = "Group chat not found.";
     /// held-message route error code for a decision the open question blocks.
     public const string HeldQuestionPending = "question_pending";
 

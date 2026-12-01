@@ -21,6 +21,7 @@ public sealed class NoServerLane : IServerLane {
     public IObservable<PendingInputUpdate> PendingInputChanged => Observable.Never<PendingInputUpdate>();
     public IObservable<string> HeldMessagesChanged => Observable.Never<string>();
     public IObservable<Unit> NotificationsChanged => Observable.Never<Unit>();
+    public IObservable<string> GroupChatChanged => Observable.Never<string>();
     public Task<IReadOnlyList<DaemonInfo>?> GetConnectedDaemonsAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<DaemonInfo>?>(null);
     public Task<IReadOnlyList<DaemonAccountsDto>?> GetDaemonAccountsAsync(CancellationToken ct) =>
@@ -32,6 +33,10 @@ public sealed class NoServerLane : IServerLane {
     public Task<HubCallOutcome> UnsubscribeFromChatAsync(string sessionId, CancellationToken ct) =>
         Task.FromResult(HubCallOutcome.NotConnected);
     public Task<HubCallOutcome> RegisterSessionAccessWatchAsync(string sessionId, CancellationToken ct) =>
+        Task.FromResult(HubCallOutcome.NotConnected);
+    public Task<(HubCallOutcome Outcome, GroupChatDetailDto? Detail)> SubscribeToGroupChatAsync(string groupId, CancellationToken ct) =>
+        Task.FromResult<(HubCallOutcome, GroupChatDetailDto?)>((HubCallOutcome.NotConnected, null));
+    public Task<HubCallOutcome> UnsubscribeFromGroupChatAsync(string groupId, CancellationToken ct) =>
         Task.FromResult(HubCallOutcome.NotConnected);
     public IObservable<TerminalOutputFrame> TerminalOutput => Observable.Never<TerminalOutputFrame>();
     public IObservable<TerminalSize> TerminalDimensions => Observable.Never<TerminalSize>();

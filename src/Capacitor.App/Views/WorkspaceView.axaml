@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
+             xmlns:groups="clr-namespace:Capacitor.App.ViewModels.GroupChats"
              xmlns:views="clr-namespace:Capacitor.App.Views"
              xmlns:terminal="clr-namespace:SvcSystems.UI.Terminal;assembly=SvcSystems.UI.Terminal"
              x:Class="Capacitor.App.Views.WorkspaceView"
@@ -101,6 +102,14 @@
                 <ContentControl.ContentTemplate>
                     <DataTemplate x:DataType="vm:SubagentPaneViewModel">
                         <views:SubagentPaneView IsVisible="{Binding $parent[views:WorkspaceView].((vm:WorkspaceViewModel)DataContext).ShowsSubagent}" />
+                    </DataTemplate>
+                </ContentControl.ContentTemplate>
+            </ContentControl>
+            <!-- Built only while a participant's session is open, for the same reason. -->
+            <ContentControl x:Name="LinkedSessionHost" Content="{Binding LinkedSession}" IsVisible="{Binding ShowsLinkedSession}">
+                <ContentControl.ContentTemplate>
+                    <DataTemplate x:DataType="groups:LinkedSessionPaneViewModel">
+                        <views:LinkedSessionPaneView IsVisible="{Binding $parent[views:WorkspaceView].((vm:WorkspaceViewModel)DataContext).ShowsLinkedSession}" />
                     </DataTemplate>
                 </ContentControl.ContentTemplate>
             </ContentControl>

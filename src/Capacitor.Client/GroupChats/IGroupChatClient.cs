@@ -1,0 +1,14 @@
+using Capacitor.Remote.Models;
+
+namespace Capacitor.Client.GroupChats;
+
+/// A group the viewer may not read answers <see cref="GroupChatCallKind.NotFound"/>, exactly like a missing one.
+public interface IGroupChatClient {
+    Task<GroupChatCall<GroupChatWriteResponseDto>> CreateAsync(CreateGroupChatRequestDto request, CancellationToken ct);
+    Task<GroupChatCall<GroupChatWriteResponseDto>> InviteAsync(string groupId, InviteGroupChatParticipantRequestDto request, CancellationToken ct);
+    Task<GroupChatCall<GroupChatWriteResponseDto>> MakeMainAsync(string groupId, string participantId, CancellationToken ct);
+    Task<GroupChatCall<GroupChatWriteResponseDto>> PostAsync(string groupId, PostGroupChatMessageRequestDto request, CancellationToken ct);
+    Task<GroupChatCall<GroupChatWriteResponseDto>> CancelTurnAsync(string groupId, Guid turnId, CancellationToken ct);
+    Task<GroupChatCall<GroupChatDetailDto>> GetAsync(string groupId, CancellationToken ct);
+    Task<GroupChatCall<GroupChatEntryPageDto>> EntriesAsync(string groupId, string? after, int limit, CancellationToken ct);
+}

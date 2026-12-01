@@ -7,6 +7,7 @@ using System.Reactive.Subjects;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
+using Capacitor.Remote.Models;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -29,6 +30,13 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     public string SessionAccessibleName => Primary ?? (HasVendor ? Vendor : "Session");
     public string Vendor { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
     public bool HasVendor { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+    /// A group chat host's participants' vendors other than its own, in order; empty on every other row.
+    public IReadOnlyList<string> ParticipantVendors { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = [];
+    public IReadOnlyList<string> ShownParticipantVendors => [.. ParticipantVendors.Take(MaxParticipantGlyphs)];
+    public string? ParticipantOverflow =>
+        ParticipantVendors.Count > MaxParticipantGlyphs ? $"+{ParticipantVendors.Count - MaxParticipantGlyphs}" : null;
+    public bool HasParticipants => ParticipantVendors.Count > 0;
+    const int MaxParticipantGlyphs = 3;
     public string? Model { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public string Meta { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
     public string Tooltip => MachineBadge is { Length: > 0 } machine
@@ -179,7 +187,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             .ToProperty(this, x => x.LaneNote, initialValue: null)
             .DisposeWith(_disposables);
 
-        _rowAccessibleName = this.WhenAnyValue(x => x.SessionAccessibleName, x => x.Status, x => x.IsLaneStale, RowName)
+        _rowAccessibleName = this.WhenAnyValue(x => x.SessionAccessibleName, x => x.Status, x => x.IsLaneStale, x => x.ParticipantVendors, RowName)
             .ToProperty(this, x => x.RowAccessibleName, initialValue: SessionAccessibleName)
             .DisposeWith(_disposables);
 
@@ -219,12 +227,19 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         TerminateCommand = ReactiveCommand.Create(() => actions?.Terminate(_row.Value, SessionAccessibleName), running).DisposeWith(_disposables);
     }
 
-    static string RowName(string name, AgentStatusPresentation status, bool laneStale) {
+    static string RowName(string name, AgentStatusPresentation status, bool laneStale, IReadOnlyList<string> participants) {
         var parts = new List<string> { name };
         if (status.Kind == AgentStatusKind.Stale) parts.Add($"{status.Label}: {status.AccessibleName}");
         if (laneStale) parts.Add(LaneStaleNote);
+        if (participants.Count > 0) parts.Add($"with {string.Join(", ", participants.Select(HostedHarnessCatalog.LabelFor))}");
         return string.Join(", ", parts);
     }
+
+    internal static IReadOnlyList<string> ParticipantVendorsOf(AgentRow row) =>
+        row.GroupChat is { Role: GroupChatRoles.Host } group
+            ? [.. group.ParticipantVendors.Where(v => !string.Equals(v, row.Vendor, StringComparison.OrdinalIgnoreCase))
+                .Distinct(StringComparer.OrdinalIgnoreCase)]
+            : [];
 
     AgentOrigin Origin() => IsServer ? AgentOrigin.Server : IsRemote ? AgentOrigin.Remote : AgentOrigin.Local;
 
@@ -244,6 +259,13 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         HasTitle = Primary is not null;
         Vendor = row.Vendor;
         HasVendor = !string.IsNullOrEmpty(row.Vendor);
+        var participants = ParticipantVendorsOf(row);
+        if (!participants.SequenceEqual(ParticipantVendors, StringComparer.OrdinalIgnoreCase)) {
+            ParticipantVendors = participants;
+            this.RaisePropertyChanged(nameof(ShownParticipantVendors));
+            this.RaisePropertyChanged(nameof(ParticipantOverflow));
+            this.RaisePropertyChanged(nameof(HasParticipants));
+        }
         Model = string.IsNullOrEmpty(row.Model) ? null : row.Model;
         IsStarting = row.Origin == AgentOrigin.Pending;
         IsServer = row.Origin == AgentOrigin.Server;

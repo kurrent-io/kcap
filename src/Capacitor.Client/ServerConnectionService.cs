@@ -56,6 +56,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
     readonly Subject<PendingInputUpdate> _pendingInput = new();
     readonly Subject<string> _heldMessagesChanged = new();
     readonly Subject<Unit> _notificationsChanged = new();
+    readonly Subject<string> _groupChatChanged = new();
     readonly Subject<TerminalOutputFrame> _terminalOutput = new();
     readonly Subject<TerminalSize> _terminalDimensions = new();
     // The subscription client of the live hub, replaced with it: it registers the StreamEvent
@@ -143,6 +144,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
     public IObservable<PendingInputUpdate> PendingInputChanged => _pendingInput.AsObservable();
     public IObservable<string> HeldMessagesChanged => _heldMessagesChanged.AsObservable();
     public IObservable<Unit> NotificationsChanged => _notificationsChanged.AsObservable();
+    public IObservable<string> GroupChatChanged => _groupChatChanged.AsObservable();
     public IObservable<TerminalOutputFrame> TerminalOutput => _terminalOutput.AsObservable();
     public IObservable<TerminalSize> TerminalDimensions => _terminalDimensions.AsObservable();
 
@@ -450,6 +452,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
         });
         hub.On<string>(HubBroadcasts.HeldMessagesChanged, id => Push(generation, _heldMessagesChanged, id));
         hub.On(HubBroadcasts.NotificationsChanged, () => Push(generation, _notificationsChanged, Unit.Default));
+        hub.On<GroupChatChangedArgsDto>(HubBroadcasts.GroupChatChanged, a => Push(generation, _groupChatChanged, a.GroupId));
         hub.On<string, string>(HubBroadcasts.TerminalOutput, (agentId, base64) => Push(generation, _terminalOutput, new(agentId, base64)));
         hub.On<string, int, int>(HubBroadcasts.TerminalDimensions, (agentId, cols, rows) => {
             Push(generation, _terminalDimensions, new TerminalSize(agentId, cols, rows));
@@ -559,6 +562,44 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
     public Task<HubCallOutcome> RequestStopAgentAsync(string agentId, CancellationToken ct) => InvokeAsync(HubMethods.RequestStopAgent, ct, agentId);
     public Task<HubCallOutcome> UnsubscribeFromChatAsync(string sessionId, CancellationToken ct) => InvokeAsync(HubMethods.UnsubscribeFromChat, ct, sessionId);
     public Task<HubCallOutcome> RegisterSessionAccessWatchAsync(string sessionId, CancellationToken ct) => InvokeAsync(HubMethods.RegisterSessionAccessWatch, ct, sessionId);
+
+    public async Task<(HubCallOutcome Outcome, GroupChatDetailDto? Detail)> SubscribeToGroupChatAsync(string groupId, CancellationToken ct) {
+        var hub = _hub;
+        if (hub is not { State: HubConnectionState.Connected }) return (HubCallOutcome.NotConnected, null);
+        try {
+            var detail = await hub.InvokeAsync<GroupChatDetailDto?>(
+                HubMethods.SubscribeToGroupChat, new GroupChatSubscribeRequestDto { GroupId = groupId }, ct).ConfigureAwait(false);
+            return (HubCallOutcome.Ok, detail);
+        } catch (OperationCanceledException) {
+            throw;
+        } catch (HubException ex) {
+            return (GroupChatRefusal(ex, HubMethods.SubscribeToGroupChat), null);
+        } catch (Exception ex) {
+            return (HubCallOutcome.Failed(ex.Message), null);
+        }
+    }
+
+    public async Task<HubCallOutcome> UnsubscribeFromGroupChatAsync(string groupId, CancellationToken ct) {
+        var hub = _hub;
+        if (hub is not { State: HubConnectionState.Connected }) return HubCallOutcome.NotConnected;
+        try {
+            await hub.InvokeAsync(
+                HubMethods.UnsubscribeFromGroupChat, new GroupChatUnsubscribeRequestDto { GroupId = groupId }, ct).ConfigureAwait(false);
+            return HubCallOutcome.Ok;
+        } catch (OperationCanceledException) {
+            throw;
+        } catch (HubException ex) {
+            return GroupChatRefusal(ex, HubMethods.UnsubscribeFromGroupChat);
+        } catch (Exception ex) {
+            return HubCallOutcome.Failed(ex.Message);
+        }
+    }
+
+    /// The server answers a missing, unreadable or unoffered group alike, so all three read as Denied.
+    internal static HubCallOutcome GroupChatRefusal(HubException ex, string method) =>
+        IsMissingMethod(ex, method) ? HubCallOutcome.Failed("missing")
+        : ex.Message.Contains(WireTokens.GroupChatNotFound, StringComparison.Ordinal) ? HubCallOutcome.Denied(ex.Message)
+        : HubCallOutcome.Failed(ex.Message);
 
     /// One tail per stream at a time. The subscription client keys its registrations by stream
     /// name and removes the key unconditionally when an enumeration ends, so a replacement that
@@ -806,6 +847,7 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
         _pendingInput.Dispose();
         _heldMessagesChanged.Dispose();
         _notificationsChanged.Dispose();
+        _groupChatChanged.Dispose();
         _terminalOutput.Dispose();
         _terminalDimensions.Dispose();
     }

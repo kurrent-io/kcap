@@ -35,6 +35,13 @@ public sealed class PendingCardsViewModel : ReactiveObject, IDisposable {
     public PendingCardsViewModel(
             string agentId, AgentOrigin origin, IObservable<string?> sessionId,
             IPermissionService permissions, IObservable<string?> root,
+            IObservable<bool>? localDaemonOnAppServer = null, IObservable<AgentViewerAccess>? access = null)
+        : this(Observable.Return(agentId), origin, sessionId, permissions, root, localDaemonOnAppServer, access) { }
+
+    /// <param name="agentIds">The local-lane agent whose cards show; a grouped chat follows its main agent. Must replay on subscribe.</param>
+    public PendingCardsViewModel(
+            IObservable<string> agentIds, AgentOrigin origin, IObservable<string?> sessionId,
+            IPermissionService permissions, IObservable<string?> root,
             IObservable<bool>? localDaemonOnAppServer = null, IObservable<AgentViewerAccess>? access = null) {
         // A remote workspace's session belongs to the app's own server by construction. A local
         // one's belongs to whatever server the local daemon reports, and a session id is unique
@@ -54,7 +61,7 @@ public sealed class PendingCardsViewModel : ReactiveObject, IDisposable {
         // flag is published from the directory's own recompute and the session id from the daemon
         // client's pump, and Filter emits the resulting add or remove on whichever thread delivered
         // the predicate — straight into the bound collection and into Requests' subscribers.
-        var admits = sessionId.CombineLatest(scoped, (sid, onAppServer) =>
+        var admits = sessionId.CombineLatest(scoped, agentIds.DistinctUntilChanged(), (sid, onAppServer, agentId) =>
             (Func<PendingPermissionRequest, bool>)(p => p.Lane switch {
                 PermissionLane.Local => origin == AgentOrigin.Local && p.AgentId == agentId,
                 _ => onAppServer && sid is { Length: > 0 } && p.SessionId == sid,

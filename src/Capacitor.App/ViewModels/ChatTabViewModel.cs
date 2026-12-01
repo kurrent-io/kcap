@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using Capacitor.App.ProgressiveDisclosure;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels.Composer;
+using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
@@ -109,11 +110,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             Feed = feed;
             Generation = generation;
             _changed = () => changed(this);
-            if (feed is RemoteTranscriptFeed remote) remote.Changed += _changed;
+            if (feed is IPagedTranscriptFeed paged) paged.Changed += _changed;
         }
 
         public void Dispose() {
-            if (Feed is RemoteTranscriptFeed remote) remote.Changed -= _changed;
+            if (Feed is IPagedTranscriptFeed paged) paged.Changed -= _changed;
             Feed.Dispose();
         }
     }
@@ -549,6 +550,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public Func<string, Action>? InputSending { get; init; }
     public ComposerPicker? Picker { get; init; }
     public HeapReclaimer? Reclaimer { get; init; }
+    /// The composer's "Continue with…" chip; null where the session cannot take another agent.
+    public ContinueWithViewModel? ContinueWith { get; init; }
+    /// The group's turn lines above the composer; null outside a workspace that can host a group.
+    public GroupTurnsViewModel? GroupTurns { get; init; }
     /// Raised once a turn has gone to the channel and was not refused.
     public event Action? TurnSubmitted;
     volatile string? _sessionId;
@@ -894,6 +899,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         return path => transcripts?.Open(path, projection, agentId, time, log) ?? new LocalTranscriptFeed(path, projection, agentId, time, log);
     }
 
+    /// Own feeds, or the group's chat over linked sessions that groupSessions opens while the session hosts a group.
+    static Func<string, IChatTranscriptFeed>? GroupFeeds(GroupChatSeam? groupChat, Func<string, IPagedTranscriptFeed>? groupSessions,
+            Func<string, IChatTranscriptFeed>? own, TimeProvider time) =>
+        groupChat is null || groupSessions is null ? own
+        : groupChat.Feeds(own, groupSessions, HostedHarnessCatalog.LabelFor, time, reason => Console.Error.WriteLine($"kcap: group chat: {reason}"));
+
     /// Test-only seam: the read in flight, or the last one started. A switch that loses the
     /// in-flight CAS starts no read of its own, so this still points at the previous file's read —
     /// await that, advance one tick, then await again to see the new path's first rows.
@@ -912,13 +923,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<DateTimeOffset>? usageClock = null, IObservable<Unit>? signInCompleted = null,
             IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, Action<string>? openLink = null,
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
-            ChatMarks? chatMarks = null)
-        : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
-               input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts), opener, time, permissions,
+            ChatMarks? chatMarks = null, IObservable<string>? cardAgentIds = null, GroupChatSeam? groupChat = null,
+            Func<string, IPagedTranscriptFeed>? groupSessions = null)
+        : this(agentId, AgentOrigin.Local, groupChat?.Session(LocalSession(agentId, daemon)) ?? LocalSession(agentId, daemon),
+               daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
+               input, uploader, GroupFeeds(groupChat, groupSessions, projection is null ? null : LocalFeed(agentId, projection, time, transcripts), time),
+               opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
-               findMemory: findMemory, chatMarks: chatMarks) { }
+               findMemory: findMemory, chatMarks: chatMarks, cardAgentIds: cardAgentIds) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -931,7 +945,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<Unit>? signInCompleted = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null,
             Action<string>? openLink = null, IObservable<AgentViewerAccess>? viewerAccess = null,
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
-            ChatMarks? chatMarks = null) {
+            ChatMarks? chatMarks = null, IObservable<string>? cardAgentIds = null) {
         Topics = new(_items, chatMarks);
         Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
         ShowsMarks = chatMarks is not null;
@@ -979,7 +993,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 .Subscribe(_ => lookup.Restart(SenderLabels(Topics.Everything()))).DisposeWith(_disposables);
         }
         Cards = new PendingCardsViewModel(
-            agentId, origin, sessionId ?? Observable.Return<string?>(null), permissions, _rootSubject,
+            cardAgentIds ?? Observable.Return(agentId), origin, sessionId ?? Observable.Return<string?>(null), permissions, _rootSubject,
             localDaemonOnAppServer, viewerAccess);
         _hasPendingCards = Cards.WhenAnyValue(c => c.HasPendingCards)
             .ToProperty(this, x => x.HasPendingCards, initialValue: Cards.HasPendingCards)
@@ -1421,13 +1435,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     }
 
     /// The tick drives the elapsed-time note, the pickup check, the runs' clocks and a polled feed's
-    /// reads; only the reads can still change once the session has ended. A remote session's feed
+    /// reads; only the reads can still change once the session has ended. A paged feed
     /// signals its own reads. A feed whose writer is never reported done, such as a subagent's,
     /// keeps its cadence.
     void UpdateTicking() {
         if (_timer is not { } timer) return;
         var wanted = !_ended
-            || _lease is { Feed: not RemoteTranscriptFeed }
+            || _lease is { Feed: not IPagedTranscriptFeed }
                 && (!_writerDone || Volatile.Read(ref _settledEpoch) != _settleEpoch);
         if (wanted == _ticking) return;
         _ticking = wanted;
@@ -1570,8 +1584,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     void SwitchFeed(string key, Func<string, IChatTranscriptFeed> open) {
         // A released tab's runs belong to the monitor that took its feed; this tab reads nothing more.
         if (_feedReleased) return;
-        Topics.Reset(key);
-        Bookmarks.Reset(key);
+        Topics.Reset(GroupFeedKey.MarksKeyOf(key));
+        Bookmarks.Reset(GroupFeedKey.MarksKeyOf(key));
         HasProgressiveDisclosureMarks = false;
         _items.Clear();
         // A recall on screen gives way to the draft it replaced, or that draft would be stranded.
@@ -1597,7 +1611,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _settleEpoch++;
         var previous = _lease;
         _lease = new FeedLease(open(key), Interlocked.Increment(ref _generation), SignalFeedRead);
-        _runs.KeepsHistory = _lease.Feed is RemoteTranscriptFeed;
+        _runs.KeepsHistory = _lease.Feed is IPagedTranscriptFeed { KeepsHistory: true };
         HasSeed = false;
         previous?.Dispose();
         Reclaimer?.Released(_feedLines);
@@ -1970,7 +1984,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _runs.Tick();
         if (_lease is not { } lease) return;
         // A settled poll reads nothing new, and a failure there would stand with no tick left to retry it.
-        if ((lease.Feed is RemoteTranscriptFeed || !_ticking) && Volatile.Read(ref lease.Pending) == 0) return;
+        if ((lease.Feed is IPagedTranscriptFeed || !_ticking) && Volatile.Read(ref lease.Pending) == 0) return;
         if (Interlocked.CompareExchange(ref _readInFlight, 1, 0) != 0) return;
         Interlocked.Exchange(ref lease.Pending, 0);
         _pendingRead = ReadAndApplyAsync(lease, _settleEpoch);
@@ -1982,7 +1996,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         var canSkipEmpty = Phase == ChatTabPhase.Reading && _failureNote is null
             && Tracked.All(queued => queued.IsForeign || queued.HasBaseline);
         try {
-            var read = lease.Feed is RemoteTranscriptFeed
+            var read = lease.Feed is IPagedTranscriptFeed
                 ? lease.Feed.ReadAppended()
                 : await Task.Run(lease.Feed.ReadAppended).ConfigureAwait(false);
             if (read.Status != FeedStatus.Failed) Volatile.Write(ref _settledEpoch, settleEpoch);
@@ -1994,7 +2008,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         } finally {
             Volatile.Write(ref _readInFlight, 0);
             if (_lease is { } current && (Volatile.Read(ref current.Pending) != 0
-                || current.Feed is RemoteTranscriptFeed { HasPendingChanges: true }))
+                || current.Feed is IPagedTranscriptFeed { HasPendingChanges: true }))
                 SignalFeedRead(current);
         }
     }
@@ -2061,8 +2075,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 // Skip everything the new source replays: it may be history, not receipts. The feed
                 // names where that history ends — anything past it arrived after and can acknowledge.
                 RebaseQueuedMessages(read.SnapshotOffset ?? CurrentOffset ?? 0);
-                Topics.Reset(_feedKey);
-                Bookmarks.Reset(_feedKey);
+                Topics.Reset(_feedKey is { } marks ? GroupFeedKey.MarksKeyOf(marks) : null);
+                Bookmarks.Reset(_feedKey is { } bookmarks ? GroupFeedKey.MarksKeyOf(bookmarks) : null);
                 _items.Clear();
                 _history.ClearForReplay();
                 _pendingTools.Clear();
@@ -2156,6 +2170,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                         cursor.OpenShell = null;
                         cursor.Fresh.Add(new ShellCommandItem("") { Output = e.Text ?? "" });
                         break;
+                    case AcpEventKind.SystemNote when e.ToolKind == ChatDisplayKind.MainSwitch:
+                        cursor.OpenGroup = null;
+                        cursor.OpenShell = null;
+                        cursor.Fresh.Add(new MainSwitchItem(e.Text ?? "", e.ToolName ?? ""));
+                        break;
                     case AcpEventKind.SystemNote:
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
@@ -2221,12 +2240,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     }
 
     /// Asks the feed for the lines before the oldest one shown; false when it has none or cannot page.
-    public bool RequestOlder() => _lease?.Feed is RemoteTranscriptFeed remote && remote.RequestOlder();
+    public bool RequestOlder() => _lease?.Feed is IPagedTranscriptFeed paged && paged.RequestOlder();
 
     // A page already on its way counts as asked for: its rows come back through the bookmarks' outline.
     bool LoadOlderForBookmark() {
-        if (_lease?.Feed is not RemoteTranscriptFeed { HasOlder: true } remote) return false;
-        remote.RequestOlder();
+        if (_lease?.Feed is not IPagedTranscriptFeed { HasOlder: true } paged) return false;
+        paged.RequestOlder();
         return true;
     }
 
@@ -2250,8 +2269,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         // Kept until the feed changes or resets: the feed can reach the stream's start while a page this
         // read has not applied yet still holds the calls these results settle.
         foreach (var (id, result) in older.Orphans) _orphanResults.TryAdd(id, result);
-        var hasOlder = _lease?.Feed is RemoteTranscriptFeed { HasOlder: true };
-        var prefetch = _lease?.Feed is RemoteTranscriptFeed { PrefetchesOlder: true };
+        var hasOlder = _lease?.Feed is IPagedTranscriptFeed { HasOlder: true };
+        var prefetch = _lease?.Feed is IPagedTranscriptFeed { PrefetchesOlder: true };
         _settledTools.UnionWith(older.Settled);
         _questionAsks.InsertRange(0, older.Questions);
         _planActivity?.Apply(older.Restored.Append(new ChatProjectionResult(matched, [], [])));
@@ -2293,7 +2312,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             _questionAsks.Clear();
             _questionAsks.AddRange(cursor.Questions);
             // Not gated on HasOlder: the last page can be fetched, ending it, before the pane applies that page.
-            if (_lease?.Feed is RemoteTranscriptFeed)
+            if (_lease?.Feed is IPagedTranscriptFeed)
                 foreach (var (id, result) in cursor.Orphans) _orphanResults[id] = result;
             _planActivity?.Apply(read.Lines.Select(line => line.Projection));
             _runs.ApplyAll(cursor.Restored);
@@ -2331,7 +2350,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// A seed whose events show no rows leaves nothing to scroll, so older pages are read until one does;
     /// a live session's are read regardless, for the runs they start, and any session's while the feed prefetches.
     void RequestOlderUnasked() {
-        if (ShowsNoTranscriptRows() || !_ended || _lease?.Feed is RemoteTranscriptFeed { PrefetchesOlder: true }) RequestOlder();
+        if (ShowsNoTranscriptRows() || !_ended || _lease?.Feed is IPagedTranscriptFeed { PrefetchesOlder: true }) RequestOlder();
     }
 
     /// Pending cards always sit last and are not part of the transcript.

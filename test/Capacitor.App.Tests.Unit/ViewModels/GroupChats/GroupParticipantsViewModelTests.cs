@@ -1,0 +1,189 @@
+using System.Reactive.Linq;
+using System.Reactive.Threading.Tasks;
+using Capacitor.App.Services;
+using Capacitor.App.ViewModels.GroupChats;
+using Capacitor.Client.GroupChats;
+using Capacitor.Remote.Models;
+using DynamicData;
+using NSubstitute;
+using TUnit.Assertions.Enums;
+using static Capacitor.App.Tests.Unit.ViewModels.GroupChats.GroupChatRig;
+
+namespace Capacitor.App.Tests.Unit.ViewModels.GroupChats;
+
+/// The work-context pane lists a group's agents, makes one main, and opens an agent's own session read-only.
+public class GroupParticipantsViewModelTests {
+    static Task Run(Func<Task> body) => AvaloniaSession.WithImmediateRxScheduler(body);
+
+    static GroupParticipantsViewModel Participants(GroupChatRig rig) => new(rig.Session, rig.Client, HostedHarnessCatalog.LabelFor);
+
+    static GroupChatParticipantDto Guest(string id, string vendor, string state, string model = "", bool isMain = false, string? sessionId = null,
+            params string[] earlier) => new() {
+        ParticipantId = id, Vendor = vendor, Model = model, IsMain = isMain, State = state, AgentId = $"agent-{id}",
+        SessionId = sessionId, EarlierSessionIds = earlier,
+    };
+
+    static GroupChatDetailDto With(string groupState = GroupChatStates.Open, GroupChatTurnDto[]? turns = null, params GroupChatParticipantDto[] guests) =>
+        DetailWith("host", groupState, turns ?? []) with { Participants = [DetailWith("host").Participants[0], .. guests] };
+
+    static async Task<GroupParticipantsViewModel> ReadyAsync(GroupChatRig rig) {
+        var vm = Participants(rig);
+        await rig.ReadyAsync();
+        await Until(() => vm.IsGroup);
+        return vm;
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task The_section_is_absent_outside_a_group() => Run(async () => {
+        using var rig = new GroupChatRig(listedGroup: null);
+        using var vm = Participants(rig);
+        rig.Connect();
+
+        await Assert.That(vm.IsGroup).IsFalse();
+        await Assert.That(vm.Rows).IsEmpty();
+        await Assert.That(rig.Lane.GroupChatSubscribes).IsEmpty();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Rows_show_who_is_main_and_who_can_become_it() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Detail = With(guests: [
+            Guest("codex", "codex", GroupChatStates.Live, model: "gpt-5", sessionId: "s-codex"),
+            Guest("gemini", "gemini", GroupChatStates.Left),
+        ]);
+        using var vm = await ReadyAsync(rig);
+
+        await Assert.That(vm.Rows.Select(r => r.Label)).IsEquivalentTo(["Claude Code · opus", "Codex · gpt-5", "Gemini"], CollectionOrdering.Matching);
+        await Assert.That(vm.Rows.Select(r => r.IsMain)).IsEquivalentTo([true, false, false], CollectionOrdering.Matching);
+        await Assert.That(vm.Rows.Select(r => r.CanMakeMain)).IsEquivalentTo([false, true, false], CollectionOrdering.Matching);
+        await Assert.That(vm.Rows[1].MakeMainName).IsEqualTo("Make Codex the main agent");
+
+        rig.Detail = rig.Detail with { State = GroupChatStates.Closed };
+        rig.Nudge();
+        await Until(() => !vm.Rows[1].CanMakeMain);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(GroupChatStates.Invited, false, "Invited")]
+    [Arguments(GroupChatStates.Launching, false, "Starting")]
+    [Arguments(GroupChatStates.Live, false, "")]
+    [Arguments(GroupChatStates.Stopped, false, "Stopped")]
+    [Arguments(GroupChatStates.Left, false, "Left")]
+    [Arguments(GroupChatStates.Failed, false, "Codex couldn't join")]
+    [Arguments(GroupChatStates.Live, true, "Joining")]
+    public Task A_participants_state_reads_as(string state, bool introducing, string expected) => Run(async () => {
+        using var rig = new GroupChatRig();
+        var turns = introducing ? new[] { Turn(GroupChatStates.Running, kind: GroupChatTurnKinds.Introduce) } : [];
+        rig.Detail = With(turns: turns, guests: Guest("codex", "codex", state));
+        using var vm = await ReadyAsync(rig);
+
+        await Assert.That(vm.Rows[1].StateText).IsEqualTo(expected);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Make_main_calls_the_route() => Run(async () => {
+        using var rig = new GroupChatRig();
+        using var vm = await ReadyAsync(rig);
+
+        await vm.Rows[1].MakeMainCommand.Execute();
+
+        await rig.Client.Received(1).MakeMainAsync("g1", "codex", Arg.Any<CancellationToken>());
+        await Assert.That(vm.Rows[1].Refusal).IsNull();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_refused_switch_reads_in_its_row() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(
+            Task.FromResult(new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.DaemonOffline)));
+        using var vm = await ReadyAsync(rig);
+
+        await vm.Rows[1].MakeMainCommand.Execute();
+
+        await Assert.That(vm.Rows[1].Refusal).IsEqualTo(GroupChatCopy.Refusal(GroupChatRefusalCodes.DaemonOffline, "Codex", "mac-mini"));
+        await Assert.That(vm.Rows[0].Refusal).IsNull();
+    });
+
+    /// A re-read that lands while Make main is in flight keeps the row: its button stays disabled and the refusal lands on it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_reread_during_make_main_keeps_the_row_and_its_refusal() => Run(async () => {
+        using var rig = new GroupChatRig();
+        var made = new TaskCompletionSource<GroupChatCall<GroupChatWriteResponseDto>>();
+        rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(made.Task);
+        using var vm = await ReadyAsync(rig);
+        var row = vm.Rows[1];
+
+        var call = row.MakeMainCommand.Execute().ToTask();
+        var reads = rig.Client.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.GetAsync));
+        rig.Nudge();
+        await Until(() => rig.Client.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.GetAsync)) > reads);
+        await Task.Delay(20);
+        await Assert.That(vm.Rows[1]).IsSameReferenceAs(row);
+        await Assert.That(await vm.Rows[1].MakeMainCommand.CanExecute.FirstAsync()).IsFalse();
+
+        made.SetResult(new(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.DaemonOffline));
+        await call;
+        rig.Nudge();
+        await Task.Delay(20);
+
+        await Assert.That(vm.Rows[1]).IsSameReferenceAs(row);
+        await Assert.That(vm.Rows[1].Refusal).IsEqualTo(GroupChatCopy.Refusal(GroupChatRefusalCodes.DaemonOffline, "Codex", "mac-mini"));
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Earlier_sessions_are_listed_after_the_current_one() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Detail = With(guests: Guest("codex", "codex", GroupChatStates.Live, sessionId: "s-codex", earlier: ["s-codex-1", "s-codex-2"]));
+        using var vm = await ReadyAsync(rig);
+        var opened = new List<(string, string)>();
+        vm.LinkedSessionOpened += (id, title) => opened.Add((id, title));
+
+        var sessions = vm.Rows[1].Sessions;
+        await Assert.That(sessions.Select(s => s.SessionId)).IsEquivalentTo(["s-codex", "s-codex-1", "s-codex-2"], CollectionOrdering.Matching);
+        await Assert.That(sessions.Select(s => s.Label))
+            .IsEquivalentTo(["Current session", "Earlier session 1", "Earlier session 2"], CollectionOrdering.Matching);
+        await Assert.That(sessions.Select(s => s.ActionText))
+            .IsEquivalentTo(["Open session", "Earlier session 1", "Earlier session 2"], CollectionOrdering.Matching);
+
+        await vm.Rows[1].OpenSessionCommand.Execute("s-codex-2");
+        await Assert.That(opened).IsEquivalentTo([("s-codex-2", "Codex · Earlier session 2")]);
+        await Assert.That(vm.VendorOf("s-codex-2")).IsEqualTo("codex");
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_linked_session_opens_read_only() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new GroupChatRig();
+        using var host = new RemoteHost();
+        var workspace = host.New("a1", "s-host");
+        try {
+            workspace.WorkContext.Participants = await ReadyAsync(rig);
+
+            await workspace.WorkContext.Participants.Rows[1].OpenSessionCommand.Execute("s-codex");
+
+            var pane = workspace.LinkedSession!;
+            await Assert.That(pane.Title).IsEqualTo("Codex · gpt-5");
+            await Assert.That(pane.Chat.ShowsComposer).IsFalse();
+            await Assert.That(pane.Chat.ReadOnlyNotice).IsEqualTo(LinkedSessionPaneViewModel.Notice);
+            await Assert.That(pane.Chat.ContinueWith).IsNull();
+
+            await pane.BackCommand.Execute();
+            await Assert.That(workspace.LinkedSession).IsNull();
+
+            await workspace.WorkContext.Participants.Rows[1].OpenSessionCommand.Execute("s-codex");
+            var row = host.Directory.Rows.Lookup("remote:a1").Value;
+            host.Directory.Rows.AddOrUpdate(row with { SessionId = "s-next" });
+            await GroupChatRig.Until(() => workspace.LinkedSession is null);
+        } finally {
+            workspace.WorkContext.Participants?.Dispose();
+            await workspace.TeardownAsync();
+        }
+    });
+}

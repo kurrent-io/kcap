@@ -562,6 +562,7 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
             if (removed.Contains(row.Key)) { next.RemoveAt(i); continue; }
             if (!Matchable(row) || listedIdOf.GetValueOrDefault(row.Key) is not { } sid || !listed.TryGetValue(sid, out var metadata)) continue;
             next[i] = StateFor(sid).ProjectDaemon(row, metadata, Ownership(metadata, sid));
+            if (metadata.GroupChat is { } group) next[i] = next[i] with { GroupChat = group };
         }
         next.AddRange(serverRows);
 

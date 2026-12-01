@@ -13,7 +13,7 @@ namespace Capacitor.App.ViewModels;
 /// only until one lands, so a reconnect resumes rather than replays. Changes wake the pane to drain rows.
 /// Facts that span the whole session hold only for what is loaded: an older page that would reclassify a
 /// loaded line as a scheduled prompt re-reads everything loaded as a fresh seed.
-internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
+internal sealed class RemoteTranscriptFeed : IPagedTranscriptFeed {
     /// Gaps between tails that ended while access still stood; each further one is the next entry.
     internal static readonly TimeSpan[] Retry = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)];
     /// Events in the seed and in each older page.
@@ -31,6 +31,8 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     readonly int? _window;
     readonly int _prefetch;
     readonly IChatDisplayRules? _rules;
+    /// A group's sub-feed: history injected into the agent's native session is the group's to show, not this session's.
+    readonly bool _skipInjectedHistory;
     /// A seed fills its own and it replaces this one only when the seed is taken, so a seed abandoned
     /// half way leaves nothing behind. Tails add to it in stream order, locked on the instance: a
     /// superseded tail can still be projecting the event the next one starts from. Its Declined set is
@@ -93,14 +95,14 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     volatile bool _waitingToRetry;
     bool _disposed;
 
-    internal event Action? Changed;
-    internal bool HasPendingChanges { get { lock (_lock) return _pending.Count > 0 || _older.Count > 0 || _pendingStatus == FeedStatus.Reset || _verdict is not null && !_verdictRead; } }
+    public event Action? Changed;
+    public bool HasPendingChanges { get { lock (_lock) return _pending.Count > 0 || _older.Count > 0 || _pendingStatus == FeedStatus.Reset || _verdict is not null && !_verdictRead; } }
 
     /// Whether events before the oldest loaded one remain on the server.
-    internal bool HasOlder { get { lock (_lock) return _earliest > 0 && !_olderRefused; } }
+    public bool HasOlder { get { lock (_lock) return _earliest > 0 && !_olderRefused; } }
 
     /// Whether the next older page is loaded without the reader asking for it.
-    internal bool PrefetchesOlder { get { lock (_lock) return _earliest > 0 && !_olderRefused && _position - _oldest + 1 < _prefetch; } }
+    public bool PrefetchesOlder { get { lock (_lock) return _earliest > 0 && !_olderRefused && _position - _oldest + 1 < _prefetch; } }
 
     internal Task? PendingRunForTesting { get; private set; }
     internal Task? PendingOlderForTesting { get; private set; }
@@ -109,8 +111,9 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     public RemoteTranscriptFeed(
             string sessionId, string vendor, IObservable<SessionAccessState> access, SessionEventsReader readEvents,
             IServerLane lane, TimeProvider time, Action<string> log, int? window = Window, RemoteTranscriptCache? cache = null,
-            int prefetch = Prefetch) {
+            int prefetch = Prefetch, bool skipInjectedHistory = false) {
         _sessionId = sessionId;
+        _skipInjectedHistory = skipInjectedHistory;
         _window = window;
         _prefetch = prefetch;
         _cache = cache;
@@ -405,6 +408,7 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
         foreach (var evt in page.Events ?? []) {
             if (evt.EventNumber >= below || evt.EventNumber <= above) continue;
             first ??= evt.EventNumber;
+            if (_skipInjectedHistory && evt.IsInjectedHistory) continue;
             if (evt.Body is { } body && Project(evt.EventType, body.GetRawText(), evt.Vendors, null, evt.EventNumber, evt.Timestamp, scheduled) is { } line)
                 lines.Add(line);
         }
@@ -415,7 +419,7 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
 
     /// Starts reading the page before the oldest loaded event, unless one is already on its way or none
     /// remains. Its lines arrive as the next read's Older.
-    internal bool RequestOlder() {
+    public bool RequestOlder() {
         lock (_lock) {
             if (_disposed || _olderRun is not null || _olderRefused || _earliest is not (> 0 and var earliest)) return false;
             var token = _lifetime.Token;
@@ -593,7 +597,7 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
                 }
                 ProjectedLine? line;
                 try {
-                    line = Project(envelope.EventType, envelope.JsonPayload, null, envelope.JsonMetadata, offset, envelope.Timestamp, scheduled);
+                    line = _skipInjectedHistory && IsInjected(envelope.JsonMetadata) ? null : Project(envelope.EventType, envelope.JsonPayload, null, envelope.JsonMetadata, offset, envelope.Timestamp, scheduled);
                 } catch {
                     lock (_lock) _projecting--;
                     throw;
@@ -630,6 +634,19 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
         ChatProjectionResult projected;
         lock (scheduled) projected = TranscriptChat.Project(new CanonicalEvent(eventType, payload, Guid.Empty, at), _rules, scheduled);
         return projected.Envelopes.Count == 0 && projected.SubmittedInputs.Count == 0 && projected.LiteralInputs.Count == 0 && projected.Runs.Count == 0 ? null : new(projected, offset);
+    }
+
+    /// The server's mark on a stored event: its grant id, 32 lowercase hex; anything else reads as unmarked.
+    static bool IsInjected(string? metadata) {
+        if (string.IsNullOrEmpty(metadata)) return false;
+        try {
+            using var doc = JsonDocument.Parse(metadata);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("$injectedHistory", out var grant) && grant.ValueKind == JsonValueKind.String
+                && grant.GetString() is { Length: 32 } id && id.All(static c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+        } catch (JsonException) {
+            return false;
+        }
     }
 
     /// A verdict belongs to the attempt that reached it: one landing after its run was stopped

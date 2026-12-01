@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
+             xmlns:gc="clr-namespace:Capacitor.App.ViewModels.GroupChats"
              xmlns:views="clr-namespace:Capacitor.App.Views"
              xmlns:mv="using:MarkView.Avalonia"
              x:Class="Capacitor.App.Views.ChatTabView"
@@ -527,6 +528,18 @@
                         </Border>
                     </StackPanel>
                 </DataTemplate>
+                <DataTemplate x:DataType="vm:MainSwitchItem">
+                    <Grid ColumnDefinitions="*,Auto,*" Margin="{DynamicResource KcapTranscriptGap}"
+                          AutomationProperties.Name="{Binding Text}">
+                        <Border Grid.Column="0" Height="1" VerticalAlignment="Center" Background="{StaticResource KcapBorderBrush}" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="8,0" VerticalAlignment="Center">
+                            <ContentControl VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                                            Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
+                            <TextBlock Text="{Binding Text}" VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
+                        </StackPanel>
+                        <Border Grid.Column="2" Height="1" VerticalAlignment="Center" Background="{StaticResource KcapBorderBrush}" />
+                    </Grid>
+                </DataTemplate>
                 <DataTemplate x:DataType="vm:SystemNoteItem">
                     <views:ChatCardRow>
                         <Border Classes="systemNote chatSystemCard" Margin="{DynamicResource KcapTranscriptGap}">
@@ -816,7 +829,7 @@
         <Border x:Name="ComposerBand" Grid.Row="3" Padding="22,15,22,16"
                 Background="{StaticResource KcapSurfaceBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
                 BorderThickness="0,1,0,0">
-            <Grid x:Name="ComposerColumn" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
+            <Grid x:Name="ComposerColumn" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                   AutomationProperties.Name="Message composer" AutomationProperties.ControlTypeOverride="Group"
                   AutomationProperties.LandmarkType="Form">
                 <!-- The subagents and commands that outlive the turn, folded to a count until opened. 5px
@@ -942,7 +955,28 @@
                     </ItemsControl>
                 </ScrollViewer>
 
-                <Border x:Name="QueuedMessagesBanner" Grid.Row="2" Margin="0,0,0,8" Padding="13,10"
+                <!-- The group's turns, above the queue: both are messages on their way to an agent. -->
+                <Border x:Name="GroupTurnsStrip" Grid.Row="2" Margin="0,0,0,8" Padding="13,10"
+                        Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
+                        BorderThickness="1" CornerRadius="8" IsVisible="{Binding GroupTurns.HasRows, FallbackValue=False}">
+                    <ItemsControl x:Name="GroupTurnsList" ItemsSource="{Binding GroupTurns.Rows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="gc:GroupTurnRow">
+                                <Grid Margin="0,2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource KcapActivityBrush}"
+                                             IsVisible="{Binding IsRunning}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap"
+                                               VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
+                                    <Button Grid.Column="2" Classes="kcapGhost" Content="{Binding ActionLabel}" Command="{Binding ActCommand}"
+                                            IsVisible="{Binding HasAction}" Height="24" Padding="10,0" VerticalContentAlignment="Center"
+                                            FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+
+                <Border x:Name="QueuedMessagesBanner" Grid.Row="3" Margin="0,0,0,8" Padding="13,10"
                         Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
                         BorderThickness="1" CornerRadius="8" IsVisible="{Binding HasQueuedMessages}">
                     <StackPanel Spacing="6">
@@ -993,7 +1027,7 @@
                 </Border>
 
                 <!-- Messages held for the owner's approval: the owner decides each, a sender may withdraw their own. -->
-                <Border x:Name="HeldMessagesBanner" Grid.Row="3" Margin="0,0,0,8" Padding="13,10"
+                <Border x:Name="HeldMessagesBanner" Grid.Row="4" Margin="0,0,0,8" Padding="13,10"
                         Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
                         BorderThickness="1" CornerRadius="8" IsVisible="{Binding Held.HasItems, FallbackValue=False}">
                     <StackPanel Spacing="6">
@@ -1046,7 +1080,7 @@
                 <!-- Inset to the cards' text edge; a horizontal StackPanel here would never wrap it. The
                      band does not scroll, so the line cap keeps a server-sent reason from pushing the
                      composer off-screen. -->
-                <StackPanel x:Name="ChatActivityBand" Grid.Row="4" Margin="14,0,14,8" Spacing="2"
+                <StackPanel x:Name="ChatActivityBand" Grid.Row="5" Margin="14,0,14,8" Spacing="2"
                             IsVisible="{Binding ShowsActivityNote}">
                     <TextBlock x:Name="ChatActivityNote"
                                Text="{Binding ActivityNote}" views:TrimmedTextTooltip.ShowOnlyWhenTrimmed="True" ToolTip.Tip="{Binding ActivityNote}"
@@ -1063,13 +1097,13 @@
                     </StackPanel>
                 </StackPanel>
 
-                <Border x:Name="ReadOnlyBanner" Grid.Row="5" IsVisible="{Binding ShowsReadOnlyBanner}"
+                <Border x:Name="ReadOnlyBanner" Grid.Row="6" IsVisible="{Binding ShowsReadOnlyBanner}"
                         Background="{StaticResource KcapWarningDimBrush}" BorderBrush="{StaticResource KcapWarningBrush}"
                         BorderThickness="1" CornerRadius="8" Padding="12,7">
                     <TextBlock Text="{Binding ReadOnlyNotice, StringFormat='Read-only: {0}'}"
                                Foreground="{StaticResource KcapWarningBrush}" TextWrapping="Wrap" />
                 </Border>
-                <TextBlock x:Name="EndedComposerHint" AutomationProperties.AutomationId="EndedComposerHint" Grid.Row="5" Margin="14,0"
+                <TextBlock x:Name="EndedComposerHint" AutomationProperties.AutomationId="EndedComposerHint" Grid.Row="6" Margin="14,0"
                            Text="{Binding ComposerHint}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapFaintBrush}"
                            TextWrapping="Wrap">
                     <TextBlock.IsVisible>
@@ -1080,10 +1114,10 @@
                         </MultiBinding>
                     </TextBlock.IsVisible>
                 </TextBlock>
-                <Panel Grid.Row="5" IsVisible="{Binding Handoff, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <Panel Grid.Row="6" IsVisible="{Binding Handoff, Converter={x:Static ObjectConverters.IsNotNull}}">
                     <views:HandoffComposerView x:Name="HandoffComposer" DataContext="{Binding Handoff}" />
                 </Panel>
-                <Border x:Name="ComposerCard" Classes="attachTarget" Grid.Row="5" IsVisible="{Binding ShowsComposer}"
+                <Border x:Name="ComposerCard" Classes="attachTarget" Grid.Row="6" IsVisible="{Binding ShowsComposer}"
                         Background="{StaticResource KcapSurfaceRaisedBrush}"
                         BorderThickness="1" CornerRadius="10" Padding="{DynamicResource KcapComposerPadding}">
                     <StackPanel Spacing="6">
@@ -1142,7 +1176,7 @@
                         <TextBox x:Name="ComposerInput" Classes="kcapEmbedded" Text="{Binding ComposerText}" AcceptsReturn="True" TextWrapping="Wrap"
                                  AutomationProperties.Name="Message the agent" MinHeight="44" MaxHeight="160" Padding="0" PlaceholderText="Write a message" IsVisible="{Binding ShowsComposerInput}"
                                  IsEnabled="{Binding !HasTerminalMenu}" />
-                        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
                             <!-- The hint exists only while the gate is shut, which is exactly when a tooltip
                                  is suppressed by default. -->
                             <Button x:Name="AttachButton" Classes="kcapGhost kcapIcon" IsVisible="{Binding ShowsComposer}"
@@ -1152,14 +1186,28 @@
                                     Margin="0,0,10,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                                 <views:AppIcon Kind="Paperclip" Size="16" />
                             </Button>
-                            <TextBlock Grid.Column="1" Text="{Binding ComposerHint}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapFaintBrush}"
+                            <Button x:Name="ContinueWithChip" Grid.Column="1" Classes="kcapChip" Margin="0,0,10,0"
+                                    IsVisible="{Binding ContinueWith.IsOffered, FallbackValue=False}"
+                                    AutomationProperties.Name="Continue with another agent"
+                                    Height="24" Padding="10,0" VerticalContentAlignment="Center" CornerRadius="7" Cursor="Hand">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <views:AppIcon Kind="ArrowLeftRight" Size="14" VerticalAlignment="Center" />
+                                    <TextBlock Text="Continue with…" FontSize="{StaticResource KcapFontSizeBody}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <Flyout Placement="TopEdgeAlignedLeft" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel">
+                                        <views:ContinueWithFlyout DataContext="{Binding ContinueWith}" />
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                            <TextBlock Grid.Column="2" Text="{Binding ComposerHint}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapFaintBrush}"
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <Button x:Name="InterruptButton" Grid.Column="2" Classes="kcapChip" Content="{Binding InterruptLabel}"
+                            <Button x:Name="InterruptButton" Grid.Column="3" Classes="kcapChip" Content="{Binding InterruptLabel}"
                                     Command="{Binding InterruptCommand}" IsVisible="{Binding ShowsInterrupt}"
                                     ToolTip.Tip="{Binding InterruptTip}" ToolTip.ShowOnDisabled="True" Margin="12,0,0,0"
                                     BorderThickness="1" Height="24" Padding="10,0" VerticalContentAlignment="Center"
                                     FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" CornerRadius="7" Cursor="Hand" />
-                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="1" Margin="8,0,0,0" IsVisible="{Binding ShowsComposer}">
+                            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="1" Margin="8,0,0,0" IsVisible="{Binding ShowsComposer}">
                                 <Button x:Name="SendButton" Classes="kcapPrimary" Classes.alone="{Binding !ShowsMarks}" Content="{Binding SendLabel}" Command="{Binding SendCommand}"
                                         Height="24" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
                                 <Button x:Name="SendModeButton" Classes="kcapPrimary" IsVisible="{Binding ShowsMarks}" Classes.sendIdle="{Binding !#SendButton.IsEffectivelyEnabled}" Width="{StaticResource KcapMinTargetSize}" Height="24" Padding="0" CornerRadius="0,7,7,0"
@@ -1188,7 +1236,7 @@
                     </StackPanel>
                 </Border>
 
-                <Border x:Name="AccountStrip" Grid.Row="6" Margin="0,6,0,0" IsVisible="{Binding ShowsAccountStrip}">
+                <Border x:Name="AccountStrip" Grid.Row="7" Margin="0,6,0,0" IsVisible="{Binding ShowsAccountStrip}">
                     <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
                         <ContentControl VerticalAlignment="Center"
                                         Content="{Binding AccountVendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />

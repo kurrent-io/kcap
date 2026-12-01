@@ -37,6 +37,8 @@ public interface IServerLane {
     IObservable<string> HeldMessagesChanged { get; }
     /// The signed-in user's notification inbox changed.
     IObservable<System.Reactive.Unit> NotificationsChanged { get; }
+    /// A group the viewer subscribed to changed; ids only, re-read under the viewer's own access.
+    IObservable<string> GroupChatChanged { get; }
     /// Null when the lane has no live connection right now.
     Task<IReadOnlyList<Capacitor.Remote.Models.DaemonInfo>?> GetConnectedDaemonsAsync(CancellationToken ct);
     /// Null when the lane has no live connection right now, or the call failed.
@@ -45,6 +47,9 @@ public interface IServerLane {
     Task<HubCallOutcome> SubscribeToChatAsync(string sessionId, CancellationToken ct);
     Task<HubCallOutcome> UnsubscribeFromChatAsync(string sessionId, CancellationToken ct);
     Task<HubCallOutcome> RegisterSessionAccessWatchAsync(string sessionId, CancellationToken ct);
+    /// Denied for a group the viewer may not read; NotConnected or Failed otherwise. Detail is the join's snapshot.
+    Task<(HubCallOutcome Outcome, Capacitor.Remote.Models.GroupChatDetailDto? Detail)> SubscribeToGroupChatAsync(string groupId, CancellationToken ct);
+    Task<HubCallOutcome> UnsubscribeFromGroupChatAsync(string groupId, CancellationToken ct);
     IObservable<TerminalOutputFrame> TerminalOutput { get; }
     IObservable<TerminalSize> TerminalDimensions { get; }
     /// A live tail from the position after `fromPosition` (null: the start). Completes when the

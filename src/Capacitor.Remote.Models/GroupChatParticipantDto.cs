@@ -2,6 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Capacitor.Remote.Models;
 
+/// <see cref="State"/> is a participant state, or <see cref="GroupChatStates.Failed"/> when its join failed.
 public sealed record GroupChatParticipantDto {
     [JsonPropertyName("participant_id")]      public required string ParticipantId { get; init; }
     [JsonPropertyName("vendor")]              public required string Vendor { get; init; }
@@ -12,4 +13,8 @@ public sealed record GroupChatParticipantDto {
     [JsonPropertyName("agent_id")]            public string? AgentId { get; init; }
     [JsonPropertyName("session_id")]          public string? SessionId { get; init; }
     [JsonPropertyName("earlier_session_ids")] public string[] EarlierSessionIds { get; init; } = [];
+    /// The session holding the guest's hidden introduction; null when none was answered or that session was deleted.
+    [JsonPropertyName("introduced_session_id")] public string? IntroducedSessionId { get; init; }
+    /// The event number of <see cref="IntroducedSessionId"/> through which the introduction and its acknowledgement run.
+    [JsonPropertyName("introduced_through")]    public long? IntroducedThrough { get; init; }
 }

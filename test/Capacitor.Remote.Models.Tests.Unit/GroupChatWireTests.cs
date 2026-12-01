@@ -13,6 +13,18 @@ public class GroupChatWireTests {
     ];
 
     [Test]
+    public async Task A_participants_introduction_reads_when_present_and_null_when_absent() {
+        var literal = GroupChatWireLiterals.Detail.Replace("\"session_id\":null,",
+            "\"session_id\":\"s-guest\",\"introduced_session_id\":\"s-guest\",\"introduced_through\":7,", StringComparison.Ordinal);
+        var dto = JsonSerializer.Deserialize(literal, RemoteModelsJsonContext.Default.GroupChatDetailDto)!;
+
+        await Assert.That(dto.Participants[1].IntroducedSessionId).IsEqualTo("s-guest");
+        await Assert.That(dto.Participants[1].IntroducedThrough).IsEqualTo(7L);
+        await Assert.That(dto.Participants[0].IntroducedSessionId).IsNull();
+        await Assert.That(dto.Participants[0].IntroducedThrough).IsNull();
+    }
+
+    [Test]
     public async Task The_create_request_reads_every_member() {
         var dto = JsonSerializer.Deserialize(GroupChatWireLiterals.CreateRequest, RemoteModelsJsonContext.Default.CreateGroupChatRequestDto)!;
         await Assert.That(dto.RequestId).IsEqualTo(Request);
@@ -249,6 +261,9 @@ public class GroupChatWireTests {
     [Arguments(typeof(GroupChatEntryKinds), nameof(GroupChatEntryKinds.MainChanged), "main_changed")]
     [Arguments(typeof(GroupChatEntryKinds), nameof(GroupChatEntryKinds.ParticipantJoined), "participant_joined")]
     [Arguments(typeof(GroupChatEntryKinds), nameof(GroupChatEntryKinds.ParticipantLeft), "participant_left")]
+    [Arguments(typeof(GroupChatTurnKinds), nameof(GroupChatTurnKinds.Main), "main")]
+    [Arguments(typeof(GroupChatTurnKinds), nameof(GroupChatTurnKinds.Handoff), "handoff")]
+    [Arguments(typeof(GroupChatTurnKinds), nameof(GroupChatTurnKinds.Introduce), "introduce")]
     [Arguments(typeof(GroupChatRoles), nameof(GroupChatRoles.Host), "host")]
     [Arguments(typeof(GroupChatRoles), nameof(GroupChatRoles.Participant), "participant")]
     [Arguments(typeof(GroupChatRefusalCodes), nameof(GroupChatRefusalCodes.InvalidRequest), "invalid_request")]
@@ -270,10 +285,12 @@ public class GroupChatWireTests {
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.SessionMoved), "session_moved")]
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.GroupClosed), "group_closed")]
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.MessageTooLargeForTransport), "message_too_large_for_transport")]
+    [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.SliceUnavailable), "slice_unavailable")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.Inactivity), "inactivity")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.Ceiling), "ceiling")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.ForeignTurn), "foreign_turn")]
     [Arguments(typeof(GroupChatLaunchFeatures), nameof(GroupChatLaunchFeatures.GroupChat), "group-chat/1")]
+    [Arguments(typeof(WireTokens), nameof(WireTokens.GroupChatNotFound), "Group chat not found.")]
     public async Task A_token_pins_its_server_literal(Type owner, string name, string literal) {
         var field = owner.GetField(name)!;
         await Assert.That((string)field.GetRawConstantValue()!).IsEqualTo(literal);

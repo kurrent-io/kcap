@@ -1,0 +1,275 @@
+using System.Reactive.Disposables;
+using System.Reactive.Linq;
+using System.Reactive.Subjects;
+using Capacitor.Client.GroupChats;
+using Capacitor.Remote.Models;
+using ReactiveUI.Reactive;
+
+namespace Capacitor.App.ViewModels.GroupChats;
+
+/// One workspace's view of the group its session hosts. Group id comes from the row's listed membership
+/// (role host) or from this app's own create, whichever is first; null means no group and makes every wrapper inert.
+/// The group is followed while the server offers group chat: subscribed on every lane connection (a reconnect keeps
+/// its epoch, so each Connected edge counts), re-read after each burst of nudges, and dropped when a read says the
+/// viewer may not see it.
+public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDisposable {
+    public const int EntryPageSize = 200;
+    public static readonly TimeSpan NudgeWait = TimeSpan.FromMilliseconds(250);
+
+    readonly IGroupChatClient _client;
+    readonly IServerLane _lane;
+    readonly Action<string> _log;
+    readonly Lock _lock = new();
+    readonly BehaviorSubject<string?> _groupIds = new(null);
+    readonly BehaviorSubject<GroupChatState?> _state = new(null);
+    readonly BehaviorSubject<string?> _sendsTo = new(null);
+    readonly SemaphoreSlim _reads = new(1, 1);
+    readonly CancellationTokenSource _lifetime = new();
+    readonly CompositeDisposable _subscriptions = new();
+    readonly ITimer _nudge;
+    /// The group being followed: set while the server offers group chat and a group is known.
+    string? _followed;
+    string? _subscribed;
+    GroupChatDetailDto? _detail;
+    List<GroupChatEntryDto> _entries = [];
+    readonly HashSet<string> _cursors = new(StringComparer.Ordinal);
+    string? _after;
+    bool _disposed;
+
+    public GroupChatSession(IObservable<AgentRow> row, IGroupChatClient client, IServerLane lane, GroupChatAvailability availability,
+            TimeProvider time, Action<string> log) {
+        _client = client;
+        _lane = lane;
+        _log = log;
+        Row = row;
+        _nudge = time.CreateTimer(_ => OnNudgeElapsed(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        GroupIds = _groupIds.DistinctUntilChanged().Replay(1).RefCount();
+        State = _state.DistinctUntilChanged().ObserveOn(RxSchedulers.MainThreadScheduler);
+        SendsTo = _sendsTo.DistinctUntilChanged().ObserveOn(RxSchedulers.MainThreadScheduler);
+
+        _subscriptions.Add(row
+            .Select(r => r.GroupChat is { Role: GroupChatRoles.Host } membership ? membership.GroupId : null)
+            .Where(id => id is not null)
+            .Subscribe(id => Adopt(id!), ex => _log($"group chat row: {ex.Message}")));
+        _subscriptions.Add(availability.Available.ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(available => IsAvailable = available, ex => _log($"group chat availability: {ex.Message}")));
+
+        var connects = lane.Status
+            .DistinctUntilChanged(s => (s.State, s.Epoch))
+            .Where(s => s.State == ServerLaneState.Connected);
+        var offered = _groupIds
+            .CombineLatest(availability.Available.StartWith(false).DistinctUntilChanged(), (id, available) => available ? id : null)
+            .DistinctUntilChanged()
+            .Replay(1).RefCount();
+        _subscriptions.Add(offered.Subscribe(Route, ex => _log($"group chat route: {ex.Message}")));
+        var follows = Observable.Switch(offered
+            .Select(id => id is null ? Observable.Return<string?>(null) : connects.Select(_ => (string?)id)));
+        _subscriptions.Add(Observable.Switch(follows.Select(id => Observable.FromAsync(ct => FollowAsync(id, ct))))
+            .Subscribe(_ => { }, ex => _log($"group chat follow: {ex.Message}")));
+        _subscriptions.Add(lane.GroupChatChanged.Subscribe(OnNudge, ex => _log($"group chat nudge: {ex.Message}")));
+    }
+
+    public IObservable<string?> GroupIds { get; }
+
+    /// The host's own row, as the workspace passed it in.
+    public IObservable<AgentRow> Row { get; }
+
+    /// Replays the latest state on subscribe and delivers on the UI thread.
+    public IObservable<GroupChatState?> State { get; }
+
+    /// The server offers group chat.
+    public bool IsAvailable {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
+    /// The group a send goes to, delivered on the UI thread: set once a group is known and offered, before its first
+    /// read lands; cleared only when a read says the viewer may not see it or the server stops offering group chat.
+    public IObservable<string?> SendsTo { get; }
+
+    /// The group id the session follows, or null; read off any thread.
+    public string? GroupId => _groupIds.Value;
+
+    /// After this app's own create; idempotent, and a group already known stays.
+    public void Adopt(string groupId) {
+        lock (_lock) {
+            if (_disposed || _groupIds.Value is not null) return;
+            _groupIds.OnNext(groupId);
+        }
+    }
+
+    /// Pages entries after the last cursor until next_cursor is null.
+    public async Task RefreshEntriesAsync(CancellationToken ct) {
+        string? groupId;
+        lock (_lock) groupId = _followed;
+        if (groupId is null) return;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, _lifetime.Token);
+        try {
+            await _reads.WaitAsync(linked.Token).ConfigureAwait(false);
+        } catch (OperationCanceledException) {
+            return;
+        }
+        try {
+            if (await ReadEntriesAsync(groupId, linked.Token).ConfigureAwait(false)) Publish(groupId);
+        } catch (OperationCanceledException) when (linked.IsCancellationRequested) {
+        } finally {
+            _reads.Release();
+        }
+    }
+
+    async Task FollowAsync(string? groupId, CancellationToken ct) {
+        string? previous;
+        lock (_lock) {
+            previous = _subscribed is { } subscribed && subscribed != groupId ? subscribed : null;
+            if (previous is not null) _subscribed = null;
+            _followed = groupId;
+        }
+        if (previous is not null) Unsubscribe(previous);
+        if (groupId is null) {
+            Clear(null);
+            return;
+        }
+        Route(groupId);
+        try {
+            var (outcome, _) = await _lane.SubscribeToGroupChatAsync(groupId, ct).ConfigureAwait(false);
+            if (outcome.Result == HubCallResult.Denied) {
+                _log($"group chat {groupId}: not readable");
+                Clear(groupId);
+                return;
+            }
+            if (outcome.Result == HubCallResult.Ok) lock (_lock) _subscribed = groupId;
+            else _log($"group chat {groupId}: subscribe {outcome.Result}: {outcome.Reason}");
+            await RefreshAsync(groupId, ct).ConfigureAwait(false);
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+        }
+    }
+
+    async Task RefreshAsync(string groupId, CancellationToken ct) {
+        await _reads.WaitAsync(ct).ConfigureAwait(false);
+        try {
+            var read = await _client.GetAsync(groupId, ct).ConfigureAwait(false);
+            switch (read.Kind) {
+                case GroupChatCallKind.Ok when read.Value is { } detail:
+                    lock (_lock) {
+                        if (_followed != groupId) return;
+                        _detail = detail;
+                    }
+                    break;
+                case GroupChatCallKind.NotFound or GroupChatCallKind.Forbidden:
+                    Clear(groupId);
+                    return;
+                default:
+                    _log($"group chat {groupId}: detail read {read.Kind}");
+                    break;
+            }
+            await ReadEntriesAsync(groupId, ct).ConfigureAwait(false);
+            Publish(groupId);
+        } finally {
+            _reads.Release();
+        }
+    }
+
+    /// False when the group is no longer readable; called under the read gate.
+    async Task<bool> ReadEntriesAsync(string groupId, CancellationToken ct) {
+        while (true) {
+            string? after;
+            lock (_lock) {
+                if (_followed != groupId) return false;
+                after = _after;
+            }
+            var page = await _client.EntriesAsync(groupId, after, EntryPageSize, ct).ConfigureAwait(false);
+            if (page is not { Kind: GroupChatCallKind.Ok, Value: { } value }) {
+                if (page.Kind is GroupChatCallKind.NotFound or GroupChatCallKind.Forbidden) {
+                    Clear(groupId);
+                    return false;
+                }
+                _log($"group chat {groupId}: entries read {page.Kind}");
+                return true;
+            }
+            lock (_lock) {
+                if (_followed != groupId) return false;
+                foreach (var entry in value.Entries)
+                    if (_cursors.Add(entry.Cursor)) _entries.Add(entry);
+                if (value.NextCursor is { } next) _after = next;
+                else if (value.Entries.Length > 0) _after = value.Entries[^1].Cursor;
+            }
+            if (value.NextCursor is null || value.Entries.Length == 0) return true;
+        }
+    }
+
+    void Publish(string groupId) {
+        lock (_lock) {
+            if (_disposed || _followed != groupId || _detail is not { } detail) return;
+            _state.OnNext(new GroupChatState(detail, [.. _entries]));
+        }
+    }
+
+    /// Forgets what was read, so a later read starts over; null clears whatever group was followed. A group the
+    /// viewer may not read takes no sends either.
+    void Clear(string? groupId) {
+        lock (_lock) {
+            if (_disposed || (groupId is not null && _followed != groupId)) return;
+            _detail = null;
+            _entries = [];
+            _cursors.Clear();
+            _after = null;
+            _state.OnNext(null);
+            _sendsTo.OnNext(null);
+        }
+    }
+
+    void Route(string? groupId) {
+        lock (_lock) {
+            if (!_disposed) _sendsTo.OnNext(groupId);
+        }
+    }
+
+    void OnNudge(string groupId) {
+        lock (_lock) {
+            if (_disposed || _followed != groupId) return;
+        }
+        _nudge.Change(NudgeWait, Timeout.InfiniteTimeSpan);
+    }
+
+    void OnNudgeElapsed() {
+        string? groupId;
+        lock (_lock) groupId = _disposed ? null : _followed;
+        if (groupId is null) return;
+        _ = NudgedAsync(groupId);
+    }
+
+    async Task NudgedAsync(string groupId) {
+        try {
+            await RefreshAsync(groupId, _lifetime.Token).ConfigureAwait(false);
+        } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
+        } catch (Exception ex) {
+            _log($"group chat {groupId}: refresh failed: {ex.Message}");
+        }
+    }
+
+    void Unsubscribe(string groupId) => _ = UnsubscribeAsync(groupId);
+
+    async Task UnsubscribeAsync(string groupId) {
+        try {
+            var outcome = await _lane.UnsubscribeFromGroupChatAsync(groupId, CancellationToken.None).ConfigureAwait(false);
+            if (outcome.Result != HubCallResult.Ok) _log($"group chat {groupId}: unsubscribe {outcome.Result}");
+        } catch (Exception ex) {
+            _log($"group chat {groupId}: unsubscribe failed: {ex.Message}");
+        }
+    }
+
+    public void Dispose() {
+        string? subscribed;
+        lock (_lock) {
+            if (_disposed) return;
+            _disposed = true;
+            subscribed = _subscribed;
+            _subscribed = null;
+            _followed = null;
+        }
+        _lifetime.Cancel();
+        _subscriptions.Dispose();
+        _nudge.Dispose();
+        if (subscribed is not null) Unsubscribe(subscribed);
+    }
+}
