@@ -1,5 +1,9 @@
+using System.Globalization;
+using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Services;
@@ -7,6 +11,9 @@ using Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Microsoft.Extensions.Logging.Abstractions;
 using TUnit.Core.Enums;
+using WireMock.RequestBuilders;
+using WireMock.ResponseBuilders;
+using WireMock.Server;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
@@ -22,9 +29,18 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
     readonly SpyHostedAgentRuntimeFactory _failing = new("kiro") { StartThrow = new InvalidOperationException("the agent died at start") };
     readonly SpyHostedAgentLauncher       _launcher = new("cursor", "spy-cursor");
 
+    readonly SpyHostedAgentRuntimeFactory _codex   = new("codex");
+    // Started by a test that serves attachments, before Orch is first read.
+    readonly StrongBox<WireMockServer?>   _attachmentsApi = new();
+    UserHome?                             _home;
+
     AgentOrchestrator Orch => field ??= AgentOrchestratorHarness.BuildOrchestrator(
         _server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher> { ["cursor"] = _launcher },
-        allowedRepoPath: _repo.Path, extraRuntimeFactories: [_factory, _failing]);
+        allowedRepoPath: _repo.Path, extraRuntimeFactories: [_factory, _failing, _codex],
+        configure: c => _home = c.Home,
+        httpClientFactory: _attachmentsApi.Value is { } api ? new UrlHttpClientFactory(api.Url!) : null);
+
+    string CodexSessions => new CodexPaths(_home!, null).Sessions;
 
     SharedWorkspaceHolds Holds => Orch.SharedWorkspaceHolds;
 
@@ -35,6 +51,7 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
 
     public async ValueTask DisposeAsync() {
         await Orch.DisposeAsync();
+        _attachmentsApi.Value?.Dispose();
         _repo.Dispose();
     }
 
@@ -229,5 +246,124 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         var holds = new SharedWorkspaceHolds(Tmp.CreateDir("state"), TimeProvider.System);
 
         await Assert.That(DaemonRunner.WorktreeSweepKeepSet(ledgerReadable, [], holds, holdsReadable)).IsNull();
+    }
+
+    /// <summary>A rollout Codex wrote for <paramref name="cwd"/>, stamped <paramref name="age"/> ago in local time as
+    /// Codex names it. Answers the session id the locator reports for it.</summary>
+    string StageRollout(string cwd, TimeSpan age = default) {
+        var id      = Guid.NewGuid();
+        var stamped = TimeProvider.System.GetLocalNow() - age;
+        var meta    = new JsonObject { ["type"] = "session_meta", ["payload"] = new JsonObject { ["id"] = id.ToString("D"), ["cwd"] = cwd } };
+        new TempDirHandle(CodexSessions).CreateFile(
+            [Stamp("yyyy"), Stamp("MM"), Stamp("dd"), $"rollout-{Stamp("yyyy-MM-dd")}T{Stamp("HH-mm-ss")}-{id:D}.jsonl"],
+            meta.ToJsonString() + "\n");
+
+        return id.ToString("N");
+
+        string Stamp(string format) => stamped.ToString(format, CultureInfo.InvariantCulture);
+    }
+
+    static async Task<string?> LinkedSession(AgentInstance agent) {
+        for (var deadline = DateTime.UtcNow.AddSeconds(15); agent.VendorSession is null && DateTime.UtcNow < deadline;)
+            await Task.Delay(50);
+
+        return agent.VendorSession;
+    }
+
+    [Test]
+    public async Task An_app_server_codex_is_found_by_its_thread_id() {
+        _codex.AcpRuntime = ctx => new FakeAcpRuntime { Vendor = "codex", AcpSessionId = "t1", Cwd = ctx.Worktree.Path };
+        await AdoptedHost();
+
+        var guest = await Launch(Cmd("guest", "codex") with { SharedWorkspace = new("g1", HeldPath) });
+
+        await Assert.That(guest.VendorSession).IsEqualTo("t1");
+        await Assert.That(Orch.DiscoveryStartsForTest).IsEqualTo(0);
+    }
+
+    /// <summary>The host's rollout is the one closest to the guest's spawn, so only the neighbour rule passes it over.</summary>
+    [Test]
+    public async Task A_pty_codex_rules_out_its_neighbours_sessions() {
+        var host = await AdoptedHost();
+        var other = StageRollout(HeldPath, TimeSpan.FromSeconds(3));
+        host.VendorSession = StageRollout(HeldPath, TimeSpan.FromSeconds(1));
+
+        var guest = await Launch(Cmd("guest", "codex") with { SharedWorkspace = new("g1", HeldPath) });
+
+        await Assert.That(await LinkedSession(guest)).IsEqualTo(other);
+    }
+
+    [Test]
+    public async Task Pty_codex_launches_into_one_tree_wait_for_the_previous_ones_session() {
+        await AdoptedHost();
+        var first = await Launch(Cmd("first", "codex") with { SharedWorkspace = new("g1", HeldPath) });
+
+        var second = Orch.HandleLaunchAgentForTest(Cmd("second", "codex") with { SharedWorkspace = new("g1", HeldPath) });
+        await Task.Delay(500);
+        var startsWhileUnlinked = _codex.StartCalls;
+        var firstSession = StageRollout(HeldPath);
+        await second.WaitAsync(TimeSpan.FromSeconds(15));
+
+        await Assert.That(startsWhileUnlinked).IsEqualTo(1);
+        await Assert.That(first.VendorSession).IsEqualTo(firstSession);
+        await Assert.That(_codex.StartCalls).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task A_pty_codex_waits_only_so_long_for_a_previous_launch_that_never_links() {
+        await AdoptedHost();
+        Orch.SharedTreeLaunchWait = TimeSpan.FromMilliseconds(200);
+        await Launch(Cmd("first", "codex") with { SharedWorkspace = new("g1", HeldPath) });
+
+        await Launch(Cmd("second", "codex") with { SharedWorkspace = new("g1", HeldPath) });
+
+        await Assert.That(_codex.StartCalls).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task Guest_attachments_land_outside_the_tree() {
+        const string id = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa";
+        var api = _attachmentsApi.Value = WireMockServer.Start();
+        api.Given(Request.Create().WithPath($"/api/attachments/{id}").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody(new byte[] { 1, 2, 3 })
+                .WithHeader("Content-Disposition", "attachment; filename=\"f.png\""));
+        await AdoptedHost();
+
+        var guest = await Launch(Cmd("guest") with { SharedWorkspace = new("g1", HeldPath), AttachmentIds = [id] });
+
+        var attached = AttachmentPathOf(guest, _factory.LastContext!.Prompt!);
+        await Assert.That(File.Exists(attached)).IsTrue();
+        await Assert.That(CanonicalPath.IsWithin(attached, HeldPath)).IsFalse();
+        await Assert.That(_factory.LastContext.AttachmentsDirectory).IsEqualTo(Orch.AttachmentStore.DirectoryFor(guest.Id));
+    }
+
+    static string AttachmentPathOf(AgentInstance agent, string prompt) {
+        const string opening = "[Attached files: ";
+        var listed = prompt[(prompt.LastIndexOf(opening, StringComparison.Ordinal) + opening.Length)..].TrimEnd(']');
+
+        return Path.IsPathRooted(listed) ? listed : Path.Combine(agent.Worktree.Path, listed);
+    }
+
+    /// <summary>An entry no read can open may be one a resume needs, so the boot sweep keeps every tree.</summary>
+    [Test]
+    [ExcludeOn(OS.Windows)] // the read is failed through the file's mode
+    [UnsupportedOSPlatform("windows")]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_unreadable_ledger_entry_skips_the_boot_sweep(bool participant) {
+        var ledger     = participant ? Orch.ParticipantLedger! : Orch.ResumeLedger!;
+        var unreadable = ledger.EntryPath("someone-else");
+        Directory.CreateDirectory(Path.GetDirectoryName(unreadable)!);
+        File.WriteAllText(unreadable, "{}");
+        File.SetUnixFileMode(unreadable, UnixFileMode.None);
+
+        bool readable;
+        try {
+            readable = Orch.LoadResumeLedger();
+        } finally {
+            File.SetUnixFileMode(unreadable, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        await Assert.That(DaemonRunner.WorktreeSweepKeepSet(readable, Orch.LedgerWorktreePaths(), Holds, holdsReadable: true)).IsNull();
     }
 }

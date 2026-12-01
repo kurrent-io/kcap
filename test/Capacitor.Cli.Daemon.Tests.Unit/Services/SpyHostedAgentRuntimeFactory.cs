@@ -57,6 +57,9 @@ sealed class SpyHostedAgentRuntimeFactory(string vendor) : IHostedAgentRuntimeFa
     /// <summary>When set, the start holds here like a vendor handshake, until released or cancelled.</summary>
     public TaskCompletionSource? StartGate { get; init; }
 
+    /// <summary>When set, the start answers this envelope-sourced runtime as its own transcript.</summary>
+    public Func<RuntimeStartContext, FakeAcpRuntime>? AcpRuntime { get; set; }
+
     public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
         OnStart?.Invoke();
         StartCalls++;
@@ -64,6 +67,7 @@ sealed class SpyHostedAgentRuntimeFactory(string vendor) : IHostedAgentRuntimeFa
         LastContext = ctx;
         if (StartThrow is not null) throw StartThrow;
         if (StartGate is not null) await StartGate.Task.WaitAsync(ct);
+        if (AcpRuntime?.Invoke(ctx) is { } acp) return new HostedRuntimeStart(acp, McpConfigPath: null, Transcript: acp);
 
         var runtime = new FakeHostedAgentRuntime(Vendor, EmitsTerminalOutput);
         LastRuntime = runtime;

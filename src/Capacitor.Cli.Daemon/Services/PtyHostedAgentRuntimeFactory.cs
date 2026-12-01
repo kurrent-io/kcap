@@ -84,7 +84,8 @@ internal sealed partial class PtyHostedAgentRuntimeFactory(
             CodexPosture   = ctx.CodexPosture,
             PermissionMode = ctx.PermissionMode,
             PinnedSessionId = ctx.PinnedSessionId,
-            ResumeSessionId = ctx.ResumeSessionId
+            ResumeSessionId = ctx.ResumeSessionId,
+            AttachmentsDirectory = ctx.AttachmentsDirectory
         };
 
         var owned = launcherCtx.Work == Core.LocalIpc.WorkLocation.OwnedWorktree;

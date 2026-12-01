@@ -243,5 +243,7 @@ internal sealed record RuntimeStartContext(
         // Which of the agent's user messages the server has stored, answered by its forwarder once bound.
         Func<IAcpPersistenceProbe?>? PersistenceProbe = null,
         // Null for a vendor without accounts.
-        ResolvedAccount?    Account = null
+        ResolvedAccount?    Account = null,
+        // Where this launch's attachments were fetched, when that is the daemon store rather than the tree.
+        string?             AttachmentsDirectory = null
     );

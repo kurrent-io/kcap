@@ -624,6 +624,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// subscribes to — is the one every agent mutation reaches (see DaemonStatusWiringTests).</summary>
     internal DaemonStatusNotifier StatusNotifierForTest => _statusNotifier;
 
+    /// <summary>How long a launch into a shared tree waits for the previous one's session to be found. It waits on the
+    /// server's one launch lane, so past this it launches anyway and risks the locator telling the two apart late.</summary>
+    internal TimeSpan SharedTreeLaunchWait { get; set; } = TimeSpan.FromSeconds(30);
+
     int _discoveryStarts;
     internal int DiscoveryStartsForTest => Volatile.Read(ref _discoveryStarts);
 
@@ -662,6 +666,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     readonly string _pidRecordRoot;
 
     readonly AttachmentStore _attachmentStore;
+    readonly SharedTreeLaunchGate _sharedTreeLaunches = new();
     readonly AttachmentFetcher _attachmentFetcher;
 
     // The durable coverage boot-chain verdict,
@@ -3048,6 +3053,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // Keep() is a no-op, so the success path and the post-publish cleanup path both stay correct.
         AttachmentStoreLease? storeLease = null;
 
+        // This launch's turn in its shared tree, held until its session is found; the finally lets go of a turn no
+        // discovery took over.
+        IDisposable? sharedTreeTurn = null;
+
         // Set the instant PublishAgent makes _agents[agentId] THIS launch's own instance. Without
         // it, the catch below can't tell "_agents already holds agentId" apart from "a different,
         // already-live incarnation holds it" — a pre-publish failure on the latter would route
@@ -3273,7 +3282,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // Fails the launch rather than starting an agent whose prompt talks about files it has
             // not got. The refusal is keyed to the RESOLVED work location: a borrowed request that
             // materialised into an independent snapshot owns that snapshot and can be written to.
-            var placement = runtimeFactory.AttachmentPlacementFor(cmd.Kind);
+            // A shared tree is the whole group's, so nothing fetched for one guest goes into it.
+            var placement = work == WorkLocation.Shared ? AttachmentPlacement.DaemonStore : runtimeFactory.AttachmentPlacementFor(cmd.Kind);
+            string? attachmentsDirectory = null;
 
             if (attachmentIds is { Length: > 0 }) {
                 if (AttachmentIds.Validate(attachmentIds) is { } invalid)
@@ -3289,7 +3300,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
                 // Taken BEFORE the fetch: every exit between here and registration disposes it, and
                 // only a published agent keeps the directory.
-                if (placement == AttachmentPlacement.DaemonStore) storeLease = _attachmentStore.Lease(agentId);
+                if (placement == AttachmentPlacement.DaemonStore) {
+                    storeLease           = _attachmentStore.Lease(agentId);
+                    attachmentsDirectory = root;
+                }
 
                 // A local stop ends the fetch as it ends the handshake.
                 using var fetchCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token, cancel);
@@ -3443,10 +3457,20 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 RequestedTransport: resume?.Entry.Transport,
                 ExpectedRuntimeTransport: cmd.ExpectedRuntimeTransport,
                 PersistenceProbe: () => _agents.TryGetValue(agentId, out var bound) ? bound.AcpForwarder?.Forwarder : null,
-                Account: account
+                Account: account,
+                AttachmentsDirectory: attachmentsDirectory
             );
 
             HostedRuntimeStart start;
+
+            // Two Codex terminals starting at once in one tree write rollouts its cwd locator cannot tell apart.
+            if (work == WorkLocation.Shared && cmd.ResumeSessionId is null && resume is null
+             && string.Equals(cmd.Vendor, "codex", StringComparison.OrdinalIgnoreCase)
+             && (runtimeFactory as CodexHostedAgentRuntimeFactory)?.WantsAppServer(runtimeCtx) != true) {
+                using var turnCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token, cancel);
+                sharedTreeTurn = await _sharedTreeLaunches.EnterAsync(worktree.Path, SharedTreeLaunchWait, _time, turnCts.Token);
+                if (sharedTreeTurn is null) LogSharedTreeLaunchWaitElapsed(agentId, worktree.Path, SharedTreeLaunchWait.TotalSeconds);
+            }
 
             // Captured BEFORE the spawn so the transcript-based session-id fallback
             // (DetectSessionIdAsync) can filter the shared project/rollout dir to files
@@ -3749,7 +3773,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // daemon liveness, so a missing id never blocks a launch.
             // Only a runtime that writes its own transcript has anything to discover: an
             // envelope-sourced one already carries its session id and the journal it is written to.
-            if (start.Transcript is null) _ = DetectSessionIdAsync(agent, cmd.Vendor, spawnedAtUtc);
+            if (start.Transcript is null) {
+                var discovery = DetectSessionIdAsync(agent, cmd.Vendor, spawnedAtUtc);
+                if (sharedTreeTurn is { } turn) {
+                    sharedTreeTurn = null;
+                    _ = discovery.ContinueWith(_ => turn.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                }
+            }
 
             // Report the resolved model so the server can display / validate the real model the agent
             // is running. Best-effort: never let a report failure break the launch. Sent once, so it
@@ -3847,6 +3877,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
         } finally {
             capacity?.Dispose();
+            sharedTreeTurn?.Dispose();
 
             if (recording is not null && !published) _recorder!.ReleaseClaim(recording);
 
@@ -6636,13 +6667,44 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         return task;
     }
 
-    /// An agent that already holds its session is found by that id: a resumed rollout predates the spawn.
+    /// An agent that already holds its session is found by that id: a resumed rollout predates the spawn. In a shared
+    /// tree every holder's rollout carries the same cwd, so the other holders' sessions are passed over.
     Func<ISet<string>, (string SessionId, string Path)?> CodexRolloutLocator(AgentInstance agent, DateTime spawnedAtUtc) {
         var sessions = CodexPathsFor(agent.Account).Sessions;
 
-        return (agent.VendorSession ?? agent.SessionId) is { } known
-            ? _ => CodexSessionRolloutLocator.TryLocateSession(sessions, known)
-            : ruledOut => CodexSessionRolloutLocator.TryLocateWinner(sessions, agent.Worktree.Path, spawnedAtUtc, ruledOut);
+        if ((agent.VendorSession ?? agent.SessionId) is { } known)
+            return _ => CodexSessionRolloutLocator.TryLocateSession(sessions, known);
+
+        if (agent.Work != WorkLocation.Shared)
+            return ruledOut => CodexSessionRolloutLocator.TryLocateWinner(sessions, agent.Worktree.Path, spawnedAtUtc, ruledOut);
+
+        return ruledOut => {
+            var neighbours = NeighbourSessions(agent);
+            while (CodexSessionRolloutLocator.TryLocateWinner(sessions, agent.Worktree.Path, spawnedAtUtc, ruledOut) is { } found) {
+                if (!neighbours.Contains(found.SessionId)) return found;
+                ruledOut.Add(found.Path);
+            }
+
+            return null;
+        };
+    }
+
+    /// <summary>The canonical session ids of every other agent holding this agent's shared tree, live or ledgered.</summary>
+    HashSet<string> NeighbourSessions(AgentInstance agent) {
+        var sessions = new HashSet<string>(StringComparer.Ordinal);
+        if (SharedWorkspaceHolds.FindByPath(agent.Worktree.Path) is not { } hold) return sessions;
+
+        foreach (var holder in hold.Agents) {
+            if (holder == agent.Id) continue;
+
+            string?[] ids = _agents.TryGetValue(holder, out var live) ? SessionIdsOf(live)
+                : TryReadLedger(holder) is { } entry ? [entry.SessionId, entry.VendorSession]
+                : [];
+            foreach (var id in ids)
+                if (SessionIds.Canonical(id) is { } canonical) sessions.Add(canonical);
+        }
+
+        return sessions;
     }
 
     /// Null for an in-place agent with no session id: every Claude session in a borrowed folder
@@ -7712,6 +7774,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Agent {AgentId} has exited (code {ExitCode}) though its output had not ended; ending its run")]
     partial void LogExitFoundByLivenessCheck(string agentId, int? exitCode);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Agent {AgentId} launches into shared tree {Path} after waiting {Seconds}s for the previous launch's session; its session may be found late")]
+    partial void LogSharedTreeLaunchWaitElapsed(string agentId, string path, double seconds);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Agent {AgentId} found transcript of session {Found}, not its own session {Own}; not linking it")]
     partial void LogForeignTranscriptSkipped(string agentId, string found, string own);

@@ -198,6 +198,12 @@ internal sealed partial class ClaudeLauncher(
                 args.Add(permissionMode);
             }
 
+            // A shared tree's guest gets its attachments in the daemon store, outside the tree.
+            if (ctx is { Work: WorkLocation.Shared, AttachmentsDirectory: { } attachments }) {
+                args.Add("--add-dir");
+                args.Add(attachments);
+            }
+
             if (!string.IsNullOrEmpty(ctx.Effort)) {
                 args.Add("--effort");
                 args.Add(ctx.Effort);

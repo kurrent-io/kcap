@@ -171,6 +171,9 @@ internal sealed record LauncherContext(
 
     /// <summary>The vendor session a restart resume reopens instead of starting a new one.</summary>
     public string? ResumeSessionId { get; init; }
+
+    /// <summary>Where this launch's attachments were fetched, when that is the daemon store rather than the tree.</summary>
+    public string? AttachmentsDirectory { get; init; }
 }
 
 /// <param name="SessionId">The vendor session a local launch runs under, when its args pin or name one.</param>
