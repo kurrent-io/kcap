@@ -179,7 +179,9 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
             ctx.Journal?.Open(ctx.Worktree.Path, model);
 
-            var policy = new EnginePermissionPolicy(!ctx.IsReviewFlow, allowRules.ToHashSet(StringComparer.Ordinal));
+            var policy = ctx.IsReviewFlow
+                ? EnginePermissionPolicy.ForReviewer(allowRules, home, injected.Select(s => s.Name))
+                : new EnginePermissionPolicy(true, new HashSet<string>(StringComparer.Ordinal));
 
             runtime = new AntigravityEngineRuntime(
                 proc, client, cascadeId, modelId, model, ctx.Worktree.Path, policy,

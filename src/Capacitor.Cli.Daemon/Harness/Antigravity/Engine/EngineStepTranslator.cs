@@ -9,7 +9,7 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 /// emits. A step is emitted once, when it first reaches a terminal status, under the type it ends with: a command
 /// that is still running reads as a generic step and only becomes <c>RUN_COMMAND</c> when it finishes.
 /// </summary>
-internal sealed class EngineStepTranslator(string? model) {
+internal sealed class EngineStepTranslator(string? model, string? cwd = null) {
     const string Prefix = "CORTEX_STEP_";
 
     readonly HashSet<uint>                   _emitted   = [];
@@ -63,7 +63,7 @@ internal sealed class EngineStepTranslator(string? model) {
         _pending[index] = new PendingPermission(index, Str(resource, "action") ?? "", Str(resource, "target") ?? "");
     }
 
-    static void Emit(JsonElement step, bool errored, List<AcpEventEnvelope> envelopes) {
+    void Emit(JsonElement step, bool errored, List<AcpEventEnvelope> envelopes) {
         var type = Str(step, "type")?.Replace(Prefix + "TYPE_", "");
         switch (type) {
             case "PLANNER_RESPONSE":
@@ -102,12 +102,13 @@ internal sealed class EngineStepTranslator(string? model) {
         }
     }
 
-    static void ToolResult(JsonElement step, string type, bool errored, List<AcpEventEnvelope> envelopes) {
+    void ToolResult(JsonElement step, string type, bool errored, List<AcpEventEnvelope> envelopes) {
         if (Obj(step, "metadata", "toolCall") is not { } call || Str(call, "id") is not { } id) return;
 
-        var text = WithoutTimestampHeader(ResultText(step, type)
-                                       ?? (Obj(step, "error") is { } error ? Str(error, "userErrorMessage") : null)
-                                       ?? "");
+        var text = NonEmpty(ResultText(step, type))
+                ?? ErrorText(step)
+                ?? (!errored && type == "CODE_ACTION" ? CodeActionSummary(Obj(step, "codeAction")) : null);
+        text = WithoutTimestampHeader(text ?? "");
 
         var failed = errored || (type == "RUN_COMMAND" && Obj(step, "runCommand") is { } run
                               && run.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt64() != 0);
@@ -122,6 +123,43 @@ internal sealed class EngineStepTranslator(string? model) {
             "VIEW_FILE"   => Str(Obj(step, "viewFile"), "content"),
             _             => FirstText(Obj(step, ToCamel(type))),
         };
+
+    static string? ErrorText(JsonElement step) =>
+        Obj(step, "error") is { } error
+            ? NonEmpty(Str(error, "userErrorMessage")) ?? NonEmpty(Str(error, "shortError")) ?? NonEmpty(Str(error, "fullError"))
+            : null;
+
+    /// <summary>A file write carries no text, only the file and its diff counts.</summary>
+    string CodeActionSummary(JsonElement? action) {
+        var edit    = Obj(action, "actionResult", "edit");
+        var created = edit is { } e && e.TryGetProperty("createFile", out var c) && c.ValueKind == JsonValueKind.True
+                   || Obj(action, "actionSpec", "createFile") is not null;
+        var uri     = Str(edit, "absoluteUri") ?? Str(Obj(action, "actionSpec", "createFile", "path"), "absoluteUri");
+
+        if (DisplayPath(uri) is not { } file) return "Applied a code change";
+
+        var stats     = Obj(action, "diffStats");
+        var additions = stats is { } a ? Count(a, "additions") : 0;
+        var deletions = stats is { } d ? Count(d, "deletions") : 0;
+
+        return created ? $"Created {file} (+{additions})" : $"Edited {file} (+{additions} \u2212{deletions})";
+    }
+
+    /// <summary>Relative to the agent's directory when inside it, else the bare file name: never a host path outside it.</summary>
+    string? DisplayPath(string? uri) {
+        if (uri is null || !Uri.TryCreate(uri, UriKind.Absolute, out var parsed) || !parsed.IsFile) return null;
+
+        var path = parsed.LocalPath;
+
+        if (cwd is { Length: > 0 }) {
+            var relative = Path.GetRelativePath(cwd, path);
+            if (!relative.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(relative)) return relative;
+        }
+
+        return Path.GetFileName(path) is { Length: > 0 } name ? name : null;
+    }
+
+    static string? NonEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;
 
     static string ToCamel(string type) {
         var words = type.ToLowerInvariant().Split('_');

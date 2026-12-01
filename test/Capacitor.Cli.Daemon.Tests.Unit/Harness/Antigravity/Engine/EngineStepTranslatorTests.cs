@@ -152,4 +152,49 @@ public class EngineStepTranslatorTests {
         await Assert.That(running).IsEqualTo("CASCADE_RUN_STATUS_RUNNING");
         await Assert.That(translator.RunStatus).IsEqualTo("CASCADE_RUN_STATUS_IDLE");
     }
+
+    /// <summary>The shape a denied reviewer command ends in: no output, and the reason only in shortError/fullError.</summary>
+    [Test]
+    public async Task Denied_command_result_carries_the_engine_error_text() {
+        var translator = new EngineStepTranslator(null);
+
+        var envelopes = translator.Apply(StepFrame("CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_TYPE_RUN_COMMAND",
+            "'metadata':{'toolCall':{'id':'c4','name':'run_command','argumentsJson':'{}'}},"
+          + "'error':{'shortError':'permission check failed for unsandboxed \\'touch m.txt\\': user denied permission to run command',"
+          + "'fullError':'full reason'},"
+          + "'runCommand':{'commandLine':'touch m.txt','proposedCommandLine':'touch m.txt','blocking':true,'combinedOutput':{}}"));
+
+        await Assert.That(envelopes.Count).IsEqualTo(1);
+        await Assert.That(envelopes[0].ToolIsError).IsTrue();
+        await Assert.That(envelopes[0].ToolResult).StartsWith("permission check failed for unsandboxed");
+    }
+
+    [Test]
+    public async Task Error_result_falls_back_to_the_full_error() {
+        var translator = new EngineStepTranslator(null);
+
+        var envelopes = translator.Apply(StepFrame("CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_TYPE_VIEW_FILE",
+            "'metadata':{'toolCall':{'id':'c5','name':'read_file'}},'error':{'fullError':'denied read'}"));
+
+        await Assert.That(envelopes[0].ToolResult).IsEqualTo("denied read");
+    }
+
+    [Test]
+    [Arguments("'actionSpec':{'createFile':{'path':{'absoluteUri':'file:///work/src/hello.txt'}}},"
+             + "'actionResult':{'edit':{'absoluteUri':'file:///work/src/hello.txt','createFile':true}},'diffStats':{'additions':1}",
+               "Created src/hello.txt (+1)")]
+    [Arguments("'actionResult':{'edit':{'absoluteUri':'file:///work/a.cs'}},'diffStats':{'additions':3,'deletions':2}",
+               "Edited a.cs (+3 −2)")]
+    [Arguments("'actionResult':{'edit':{'absoluteUri':'file:///elsewhere/b.cs'}},'diffStats':{'additions':1}",
+               "Edited b.cs (+1 −0)")]
+    [Arguments("'actionSpec':{}", "Applied a code change")]
+    public async Task Code_action_result_summarises_the_change(string payload, string expected) {
+        var translator = new EngineStepTranslator(null, cwd: "/work");
+
+        var envelopes = translator.Apply(StepFrame("CORTEX_STEP_STATUS_DONE", "CORTEX_STEP_TYPE_CODE_ACTION",
+            "'metadata':{'toolCall':{'id':'c6','name':'write_file'}},'codeAction':{" + payload + "}"));
+
+        await Assert.That(envelopes[0].ToolResult).IsEqualTo(expected);
+        await Assert.That(envelopes[0].ToolIsError).IsFalse();
+    }
 }

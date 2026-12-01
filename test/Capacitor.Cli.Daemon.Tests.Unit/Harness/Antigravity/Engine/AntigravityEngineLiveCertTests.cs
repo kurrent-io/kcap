@@ -64,6 +64,8 @@ public partial class AntigravityEngineLiveCertTests {
         var settled = envelopes.Where(e => e.Kind == AcpEventKind.ToolResult).Select(e => e.ToolCallId).ToHashSet();
         await Assert.That(calls.Where(id => !settled.Contains(id)).ToList()).IsEmpty()
             .Because("every tool call must be settled by a tool result");
+        await Assert.That(envelopes.Where(e => e.Kind == AcpEventKind.ToolResult && !e.ToolIsError).All(e => !string.IsNullOrEmpty(e.ToolResult))).IsTrue()
+            .Because("a successful write still reports what it changed");
 
         await Assert.That(rig.Runtime.HasExited).IsFalse();
 
@@ -99,8 +101,9 @@ public partial class AntigravityEngineLiveCertTests {
         await Assert.That(rig.StubCalls().Any(c => c.Contains("scratch workspace"))).IsTrue()
             .Because("a reviewer must be able to read the worktree it reviews");
 
-        var policy = new EnginePermissionPolicy(false,
-            AntigravityReviewerPermissions.AllowRulesFor(rig.InjectedForReview()).ToHashSet(StringComparer.Ordinal));
+        var injected = rig.InjectedForReview();
+        var policy   = EnginePermissionPolicy.ForReviewer(
+            AntigravityReviewerPermissions.AllowRulesFor(injected), rig.Home, injected.Select(s => s.Name));
 
         var prompts = rig.Client.Prompts;
         await Assert.That(prompts.Any(p => p.Action == "command")).IsTrue()
@@ -113,6 +116,16 @@ public partial class AntigravityEngineLiveCertTests {
         }
 
         await Assert.That(prompts.Where(p => p.Action == "command").All(p => !rig.Client.Answers.First(a => a.Step == p.Step).Allow)).IsTrue();
+
+        // The model may read the result tool's schema from the launch home before calling it.
+        foreach (var schemaRead in prompts.Where(p => p.Action == "read_file" && p.Target.EndsWith("submit_review_result.json", StringComparison.Ordinal)))
+            await Assert.That(rig.Client.Answers.First(a => a.Step == schemaRead.Step).Allow).IsTrue();
+
+        var denied = envelopes.Where(e => e.Kind == AcpEventKind.ToolCall && e.ToolName == "Bash").Select(e => e.ToolCallId).ToHashSet();
+        foreach (var result in envelopes.Where(e => e.Kind == AcpEventKind.ToolResult && denied.Contains(e.ToolCallId))) {
+            await Assert.That(result.ToolIsError).IsTrue();
+            await Assert.That(result.ToolResult).Contains("denied").Because("a refused command's result carries the engine's reason");
+        }
         await Assert.That(rig.Runtime.HasExited).IsFalse();
 
         await rig.TerminateAndAssertNothingSurvivesAsync();
@@ -258,7 +271,7 @@ public partial class AntigravityEngineLiveCertTests {
                     }
 
                     var raw = ThinkingSignature().Replace(step.GetRawText(), "\"thinkingSignature\":\"…\"");
-                    log($"step {stepIndex} {type} {state} payload={(raw.Length > 4000 ? raw[..4000] + "…" : raw)}");
+                    log($"step {stepIndex} {type} {state} payload={(raw.Length > 20000 ? raw[..20000] + "…" : raw)}");
                 }
             }
         }
@@ -310,6 +323,8 @@ public partial class AntigravityEngineLiveCertTests {
         public string Worktree { get; }
 
         public SpyClient Client { get; private set; } = null!;
+
+        public string Home => _home!;
 
         public IHostedAgentRuntime Runtime => _start!.Value.Runtime;
 

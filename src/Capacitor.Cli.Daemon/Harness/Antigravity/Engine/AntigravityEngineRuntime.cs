@@ -93,7 +93,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         _time          = time;
         _onDisposed    = onDisposed;
         _journal       = journal;
-        _translator    = new EngineStepTranslator(model);
+        _translator    = new EngineStepTranslator(model, cwd);
         _subscribeBody = SubscribeBody(cascadeId);
 
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
