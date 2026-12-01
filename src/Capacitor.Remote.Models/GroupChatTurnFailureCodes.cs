@@ -7,4 +7,5 @@ public static class GroupChatTurnFailureCodes {
     public const string AgentStopped = "agent_stopped";
     public const string SessionMoved = "session_moved";
     public const string GroupClosed = "group_closed";
+    public const string MessageTooLargeForTransport = "message_too_large_for_transport";
 }
