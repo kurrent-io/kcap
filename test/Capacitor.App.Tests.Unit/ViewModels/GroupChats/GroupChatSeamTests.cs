@@ -294,6 +294,42 @@ public class GroupChatSeamTests {
         await Assert.That(rig.Lane.GroupChatUnsubscribes).IsEquivalentTo(["g1"]);
     });
 
+    /// The hub keeps one subscription per connection and group, so only the last workspace following the group lets it go.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Only_the_last_workspace_following_a_group_unsubscribes() => Run(async () => {
+        using var rig = new GroupChatRig();
+        using var other = new GroupChatSession(rig.Row, rig.Client, rig.Lane, new GroupChatAvailability(rig.Launch, rig.Lane), rig.Time, rig.Logged.Add);
+        await rig.ReadyAsync();
+        await Until(() => rig.Lane.GroupChatSubscribes.Count == 2);
+
+        rig.Session.Dispose();
+        await Task.Delay(20);
+        await Assert.That(rig.Lane.GroupChatUnsubscribes).IsEmpty();
+
+        other.Dispose();
+        await Until(() => rig.Lane.GroupChatUnsubscribes.Count == 1);
+    });
+
+    /// A reopened workspace's subscribe waits for the closed one's unsubscribe, which could otherwise land after it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_reopened_workspace_subscribes_after_the_closed_ones_unsubscribe() => Run(async () => {
+        using var rig = new GroupChatRig();
+        var unsubscribed = new TaskCompletionSource<HubCallOutcome>();
+        rig.Lane.UnsubscribeGroupChatHandler = _ => unsubscribed.Task;
+        await rig.ReadyAsync();
+        rig.Session.Dispose();
+        await Until(() => rig.Lane.GroupChatUnsubscribes.Count == 1);
+
+        using var reopened = new GroupChatSession(rig.Row, rig.Client, rig.Lane, new GroupChatAvailability(rig.Launch, rig.Lane), rig.Time, rig.Logged.Add);
+        await Task.Delay(50);
+        await Assert.That(rig.Lane.GroupChatSubscribes.Count).IsEqualTo(1);
+
+        unsubscribed.SetResult(HubCallOutcome.Ok);
+        await Until(() => rig.Lane.GroupChatSubscribes.Count == 2);
+    });
+
     [Test]
     public async Task Marks_file_under_the_hosts_own_key() {
         await Assert.That(GroupFeedKey.MarksKeyOf("s-host#group:g1")).IsEqualTo("s-host");

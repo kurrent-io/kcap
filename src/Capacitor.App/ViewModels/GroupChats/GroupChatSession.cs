@@ -28,11 +28,14 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
     readonly CancellationTokenSource _lifetime = new();
     readonly CompositeDisposable _subscriptions = new();
     readonly ITimer _nudge;
+    readonly GroupChatHubHolds _holds;
     /// The group being followed: set while the server offers group chat and a group is known.
     string? _followed;
     /// A group a read found closed: it gives way to any other group the row lists or a create adopts.
     string? _closed;
-    string? _subscribed;
+    /// The group this session holds a hub subscription for, and the subscribe call last made for it.
+    string? _held;
+    Task _subscribing = Task.CompletedTask;
     GroupChatDetailDto? _detail;
     List<GroupChatEntryDto> _entries = [];
     readonly HashSet<string> _cursors = new(StringComparer.Ordinal);
@@ -44,6 +47,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         _client = client;
         _lane = lane;
         _log = log;
+        _holds = GroupChatHubHolds.For(lane);
         Row = row;
         _nudge = time.CreateTimer(_ => OnNudgeElapsed(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         GroupIds = _groupIds.DistinctUntilChanged().Replay(1).RefCount();
@@ -126,14 +130,19 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
     }
 
     async Task FollowAsync(string? groupId, CancellationToken ct) {
-        string? previous;
+        string? released;
         lock (_lock) {
-            previous = _subscribed is { } subscribed && subscribed != groupId ? subscribed : null;
-            if (previous is not null) _subscribed = null;
+            if (_disposed) return;
+            released = _held is { } held && held != groupId ? held : null;
+            if (released is not null) _held = null;
             if (_followed is not null && groupId is not null && _followed != groupId) Forget();
             _followed = groupId;
+            if (groupId is not null && _held is null) {
+                _held = groupId;
+                _holds.Hold(groupId);
+            }
         }
-        if (previous is not null) Unsubscribe(previous);
+        if (released is not null) Release(released);
         if (groupId is null) {
             Clear(null);
             Route(_groupIds.Value);
@@ -141,14 +150,21 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         }
         Route(groupId);
         try {
-            var (outcome, _) = await _lane.SubscribeToGroupChatAsync(groupId, ct).ConfigureAwait(false);
+            await _holds.Released(groupId).WaitAsync(ct).ConfigureAwait(false);
+            Task<(HubCallOutcome Outcome, GroupChatDetailDto? Detail)> subscribing;
+            // Started under the lock, so an unsubscribe released after it always waits for it.
+            lock (_lock) {
+                if (_disposed) return;
+                subscribing = _lane.SubscribeToGroupChatAsync(groupId, ct);
+                _subscribing = subscribing;
+            }
+            var (outcome, _) = await subscribing.ConfigureAwait(false);
             if (outcome.Result == HubCallResult.Denied) {
                 _log($"group chat {groupId}: not readable");
                 Clear(groupId);
                 return;
             }
-            if (outcome.Result == HubCallResult.Ok) lock (_lock) _subscribed = groupId;
-            else _log($"group chat {groupId}: subscribe {outcome.Result}: {outcome.Reason}");
+            if (outcome.Result != HubCallResult.Ok) _log($"group chat {groupId}: subscribe {outcome.Result}: {outcome.Reason}");
             await RefreshAsync(groupId, ct).ConfigureAwait(false);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
         }
@@ -265,9 +281,19 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         }
     }
 
-    void Unsubscribe(string groupId) => _ = UnsubscribeAsync(groupId);
+    /// The last holder unsubscribes, after this session's own subscribe so the two never cross.
+    void Release(string groupId) {
+        if (!_holds.Release(groupId)) return;
+        Task after;
+        lock (_lock) after = _subscribing;
+        _holds.Releasing(groupId, UnsubscribeAsync(groupId, after));
+    }
 
-    async Task UnsubscribeAsync(string groupId) {
+    async Task UnsubscribeAsync(string groupId, Task after) {
+        try {
+            await after.ConfigureAwait(false);
+        } catch (Exception) {
+        }
         try {
             var outcome = await _lane.UnsubscribeFromGroupChatAsync(groupId, CancellationToken.None).ConfigureAwait(false);
             if (outcome.Result != HubCallResult.Ok) _log($"group chat {groupId}: unsubscribe {outcome.Result}");
@@ -277,17 +303,17 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
     }
 
     public void Dispose() {
-        string? subscribed;
+        string? held;
         lock (_lock) {
             if (_disposed) return;
             _disposed = true;
-            subscribed = _subscribed;
-            _subscribed = null;
+            held = _held;
+            _held = null;
             _followed = null;
         }
         _lifetime.Cancel();
         _subscriptions.Dispose();
         _nudge.Dispose();
-        if (subscribed is not null) Unsubscribe(subscribed);
+        if (held is not null) Release(held);
     }
 }
