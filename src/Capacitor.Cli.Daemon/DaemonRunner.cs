@@ -2146,7 +2146,7 @@ public static partial class DaemonRunner {
         }
     }
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The shared workspace holds in {Path} could not be read, so no shared worktree is swept. Delete the file to reset the holds")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The shared workspace holds in {Path} could not be read, so no worktree is swept at boot and a tree another agent runs in or would resume in is kept. Delete the file to reset the holds")]
     static partial void LogSharedWorkspacesUnknown(ILogger logger, string path);
 
     /// <summary>The worktrees the boot sweep keeps: the ledger's and every held shared one. Null skips the sweep, since

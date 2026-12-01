@@ -1213,14 +1213,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             ? (entry.Launch.WorktreePath, entry.Launch.Work)
             : null;
 
-    public bool NamesWorktree(string path) {
+    public bool NamesWorktree(string path) => NamesWorktree(path, except: null);
+
+    bool NamesWorktree(string path, string? except) {
         var resolved = CanonicalPath.Resolve(path);
         bool Names(string candidate) => PathComparison.Equal(CanonicalPath.Resolve(candidate), resolved);
 
         // A ledger that cannot be read may name it, as the sweep assumes.
-        return _agents.Values.Any(a => !a.IsCleanupStarted && Names(a.Worktree.Path))
+        return _agents.Values.Any(a => a.Id != except && !a.IsCleanupStarted && Names(a.Worktree.Path))
             || TryReadLedgers() is not { } entries
-            || entries.Any(e => KeepsItsDirectory(e) && !IsEnding(e.AgentId) && Names(e.Launch.WorktreePath));
+            || entries.Any(e => e.AgentId != except && KeepsItsDirectory(e) && !IsEnding(e.AgentId) && Names(e.Launch.WorktreePath));
     }
 
     public bool MayStillRun(string agentId) =>
@@ -1240,11 +1242,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
     bool IsEnding(string agentId) => _agents.TryGetValue(agentId, out var agent) && agent.IsCleanupStarted;
 
-    /// <summary>Only a tree this daemon created, and no shared workspace holds, is ever removed.</summary>
-    bool MayRemoveWorktree(WorkLocation work, string path) => work == WorkLocation.OwnedWorktree && !SharedWorkspaceHolds.IsHeld(path);
+    /// <summary>Only a tree this daemon created is ever removed, and only while no shared workspace holds it and no
+    /// other agent runs in it or would resume there: with the holds file unreadable, the holds cannot prove the
+    /// second.</summary>
+    bool MayRemoveWorktree(WorkLocation work, string path, string agentId) =>
+        work == WorkLocation.OwnedWorktree && !SharedWorkspaceHolds.IsHeld(path) && !NamesWorktree(path, except: agentId);
 
     async Task<bool?> RemoveUnlessHeldAsync(WorkLocation work, WorktreeInfo worktree, string agentId) =>
-        MayRemoveWorktree(work, worktree.Path) ? await RemoveOwnedWorktreeAsync(worktree, agentId) : null;
+        MayRemoveWorktree(work, worktree.Path, agentId) ? await RemoveOwnedWorktreeAsync(worktree, agentId) : null;
 
     /// <summary>A launch that published no agent leaves any workspace it joined and, when it created its tree, removes
     /// it. An id a live incarnation still holds keeps that incarnation's place. Never throws.</summary>
@@ -3880,7 +3885,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // creates no worktree and no mirror here; its attachments, if its runtime places them in
             // the daemon store, are released by the lease in the finally below. StartAsync throwing
             // means mcpConfigPath was never assigned.
-            if (worktree != null && resume is null && MayRemoveWorktree(work, worktree.Path)) {
+            if (worktree != null && resume is null && MayRemoveWorktree(work, worktree.Path, agentId)) {
                 if (_launchers.TryGetValue(cmd.Vendor, out var launcherForCleanup)) {
                     try {
                         // Build a transient AgentInstance with a no-op PTY just so launcher.Cleanup
