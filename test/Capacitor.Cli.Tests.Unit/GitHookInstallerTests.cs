@@ -25,6 +25,21 @@ public class GitHookInstallerTests {
 
     string? Hook(string key) => Entry(key, HookFile);
 
+    void Config(params string[] arguments) => GitRepo.At(Home.Path).Do(["config", "--file", Home.PathTo(".gitconfig"), ..arguments]);
+
+    // A git first on PATH that fails the calls matching a shell pattern the way a config lock another git holds does.
+    EnvScope FailingGit(string pattern) {
+        var git = BinaryProbe.FromEnvironment().Resolve("git")!;
+        var bin = Home.CreateDir("bin");
+        bin.CreateExecutable("git", $$"""
+            #!/bin/sh
+            case "$*" in {{pattern}}) echo "error: could not lock config file" >&2; exit 255;; esac
+            exec '{{git}}' "$@"
+            """);
+
+        return EnvScope.Exclusive("PATH", $"{bin.Path}{Path.PathSeparator}{Environment.GetEnvironmentVariable("PATH")}");
+    }
+
     /// <summary>The vendor suffixes Apple and Git for Windows append must not hide the version setup
     /// compares against the config-hook minimum.</summary>
     [Test]
@@ -190,26 +205,6 @@ public class GitHookInstallerTests {
         await Assert.That(Hook("hook.kcap.command")).IsEqualTo(GitHookProbe.CommandFor("/opt/new\nline/kcap", HookFile));
     }
 
-    /// <summary>A config lock another git holds can fail the events' removal, and the read that checks it can fail
-    /// too; the command must stay until they are known gone, or git refuses every add and commit.</summary>
-    [Test, NotInParallel, ExcludeOn(OS.Windows)]
-    public async Task An_older_entry_whose_events_cannot_be_removed_keeps_its_command() {
-        Home.CreateFile(".gitconfig", "[hook \"kcap\"]\n\tcommand = '/old/kcap' git-hook\n\tevent = post-commit\n");
-        var git = BinaryProbe.FromEnvironment().Resolve("git")!;
-        var bin = Home.CreateDir("bin");
-        bin.CreateExecutable("git", $$"""
-            #!/bin/sh
-            case "$*" in *"--unset-all hook.kcap.event"*|*"--get-all hook.kcap.event"*) echo "error: could not lock config file" >&2; exit 255;; esac
-            exec '{{git}}' "$@"
-            """);
-
-        using (EnvScope.Exclusive("PATH", $"{bin.Path}{Path.PathSeparator}{Environment.GetEnvironmentVariable("PATH")}"))
-            await Assert.That(Installer.Remove()).IsFalse();
-
-        await Assert.That(Entry("hook.kcap.command")).IsEqualTo("'/old/kcap' git-hook");
-        await Assert.That(Entry("hook.kcap.event")).IsEqualTo("post-commit");
-    }
-
     /// <summary>An entry older kcap wrote into the git config itself moves into the hook file, and the user's off
     /// switch stays where they set it.</summary>
     [Test]
@@ -278,5 +273,77 @@ public class GitHookInstallerTests {
 
         await Assert.That(File.Exists(HookFile)).IsFalse();
         await Assert.That(Installer.Remove()).IsFalse();
+    }
+
+    /// <summary>A config lock another git holds can fail the events' removal, and the read that checks it can fail
+    /// too; the command must stay until they are known gone, or git refuses every add and commit.</summary>
+    [Test, NotInParallel, ExcludeOn(OS.Windows)]
+    public async Task An_older_entry_whose_events_cannot_be_removed_keeps_its_command() {
+        Home.CreateFile(".gitconfig", "[hook \"kcap\"]\n\tcommand = '/old/kcap' git-hook\n\tevent = post-commit\n");
+
+        using (FailingGit("""*"--unset-all hook.kcap.event"*|*"--get-all hook.kcap.event"*"""))
+            await Assert.That(Installer.Remove()).IsFalse();
+
+        await Assert.That(Entry("hook.kcap.command")).IsEqualTo("'/old/kcap' git-hook");
+        await Assert.That(Entry("hook.kcap.event")).IsEqualTo("post-commit");
+    }
+
+    /// <summary>The events go before the include that supplies their command, so an uninstall that stops between
+    /// the two leaves git a valid config.</summary>
+    [Test, NotInParallel, ExcludeOn(OS.Windows)]
+    public async Task Remove_keeps_the_include_while_events_still_lean_on_it() {
+        Installer.Install();
+        Config("--add", "hook.kcap.event", "pre-push");
+
+        using (FailingGit("""*"--unset-all hook.kcap.event"*"""))
+            await Assert.That(Installer.Remove()).IsFalse();
+
+        await Assert.That(Entry("include.path")).IsEqualTo(HookFile);
+    }
+
+    /// <summary>An include git could not be asked about may still be there, and the next refresh would act on it.</summary>
+    [Test, NotInParallel, ExcludeOn(OS.Windows)]
+    public async Task Remove_fails_when_git_cannot_say_whether_the_config_includes_the_hook() {
+        Installer.Install();
+
+        using (FailingGit("""*"--get-all include.path"*"""))
+            await Assert.That(Installer.Remove()).IsFalse();
+
+        await Assert.That(Entry("include.path")).IsEqualTo(HookFile);
+    }
+
+    /// <summary>A command of the user's own in the other global file is what their event runs.</summary>
+    [Test]
+    public async Task Remove_keeps_events_a_command_in_the_other_global_file_runs() {
+        Home.CreateFile([".config", "git", "config"], "[hook \"kcap\"]\n\tcommand = /usr/local/bin/my-kcap-wrapper\n");
+        Home.CreateFile(".gitconfig", "[hook \"kcap\"]\n\tevent = pre-push\n");
+
+        await Assert.That(Installer.Remove()).IsTrue();
+
+        await Assert.That(Entry("hook.kcap.event")).IsEqualTo("pre-push");
+    }
+
+    /// <summary>Older kcap wrote one command value; another in the same file is the user's.</summary>
+    [Test]
+    public async Task Moving_an_older_entry_keeps_another_command_value_in_its_file() {
+        Home.CreateFile(".gitconfig", "[hook \"kcap\"]\n\tcommand = /usr/local/bin/my-kcap-wrapper\n\tcommand = '/old/kcap' git-hook\n\tevent = post-commit\n");
+
+        await Assert.That(Installer.Refresh()).IsTrue();
+
+        await Assert.That(Entry("hook.kcap.command")).IsEqualTo("/usr/local/bin/my-kcap-wrapper");
+    }
+
+    /// <summary>The hook file is kcap's own, so a refresh with no git still repoints it; one naming an old binary
+    /// holds an install the desktop app is taking over.</summary>
+    [Test, NotInParallel]
+    public async Task A_refresh_with_no_git_to_run_still_repoints_the_hook_file() {
+        Installer.Install();
+        File.WriteAllText(HookFile, "[hook \"kcap\"]\n\tcommand = \"'/old/kcap' git-hook\"\n\tevent = post-commit\n");
+        var empty = Home.CreateDir("empty-path").Path;
+
+        using (EnvScope.Exclusive("PATH", empty))
+            await Assert.That(Installer.Refresh()).IsTrue();
+
+        await Assert.That(Hook("hook.kcap.command")).IsEqualTo(Command);
     }
 }

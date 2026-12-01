@@ -101,9 +101,12 @@ The hook must go away however kcap was removed.
   the include line only when moving an older entry. It also rewrites a hook file nothing includes, because one
   naming an old binary would hold an install the desktop app is taking over; it never deletes one, since a
   refresh deciding a file is unused can race an install or miss an include the user wrote differently. With no
-  git on PATH, as in the desktop app's refresh, it changes nothing; a global file git cannot read fails it.
-- **Remove** unsets the include line (matched exactly) and any older entry in both files, then any event left
-  there without a command, which would lean on the command it just took away, and deletes the file.
+  git on PATH, as in the desktop app's refresh, it only repoints an existing hook file, which is kcap's own; a
+  global file git cannot read fails it. When migrating, it unsets only the command value older kcap wrote.
+- **Remove** takes out, in this order: events in either global file that would be left without a command
+  (unless a command of the user's own stays to run them), any older entry, the include line (matched exactly),
+  and the file. Events go before the include whose command they run, so an uninstall that stops partway leaves
+  a valid config. A read git cannot answer fails the uninstall instead of counting as nothing to remove.
 - **Probe:** the entry counts only when its command is exactly the one kcap writes for this binary and file, or
   the bare `'<bin>' git-hook` older kcap wrote, which stays until a refresh moves it. The CLI and the daemon
   both know the binary and the home, so they compute the same command.

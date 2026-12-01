@@ -46,8 +46,10 @@ sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinar
     bool Apply(bool optIn, out bool changed) {
         changed = false;
 
-        // With no git on PATH, as in the desktop app's refresh, nothing here can be read or written.
-        if (!optIn && InstalledGitVersion(gitTimeout) is null) return true;
+        // With no git on PATH, as in the desktop app's refresh, the global config can be neither read nor written,
+        // but the hook file is kcap's own.
+        if (!optIn && InstalledGitVersion(gitTimeout) is null)
+            return !File.Exists(HookFilePath) || ReadHookFile() == Content() || WriteHookFile();
 
         var files    = GlobalFiles().ToList();
         var included = files.Select(Includes).ToList();
@@ -87,12 +89,18 @@ sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinar
         // config it cannot read is a failure.
         if (InstalledGitVersion(gitTimeout) is null) return DeleteHookFile();
 
-        foreach (var file in GlobalFiles()) {
-            if (Git(file, "--list") is null) return false;
-            if (Includes(file) == true && Git(file, "--unset-all", "include.path", Exactly(HookFilePath)) is null) return false;
-            if (HasOlderEntry(file) == true && !RemoveOlderEntry(file)) return false;
-            if (!RemoveEventsWithoutCommand(file)) return false;
-        }
+        var files = GlobalFiles().ToList();
+        if (files.Any(file => Git(file, "--list") is null)) return false;
+
+        var included = files.Select(Includes).ToList();
+        var older    = files.Select(HasOlderEntry).ToList();
+        var commands = files.Select((file, i) => older[i] == true ? false : HasCommand(file)).ToList();
+        if (included.Contains(null) || older.Contains(null) || commands.Contains(null)) return false;
+
+        // Events go before the include whose command they run, unless a command of the user's own stays to run them.
+        if (!commands.Contains(true) && !files.All(RemoveEvents)) return false;
+        if (!files.Where((_, i) => older[i] == true).All(RemoveOlderEntry)) return false;
+        if (!files.Where((_, i) => included[i] == true).All(file => Git(file, "--unset-all", "include.path", Exactly(HookFilePath)) is not null)) return false;
 
         return DeleteHookFile();
     }
@@ -159,18 +167,22 @@ sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinar
     [GeneratedRegex(@"^'((?:[^']|'\\'')*)' git-hook$")]
     private static partial Regex OlderCommand();
 
-    // The command only once the events are known gone: events left without one stop every git add and commit.
-    bool RemoveOlderEntry(string file) {
-        Git(file, "--unset-all", $"{Section}.event");
+    bool? HasCommand(string file) => Read(file, "--get", $"{Section}.command") switch {
+        (0, _) => true,
+        (1, _) => false,
+        _      => null,
+    };
 
-        return Read(file, "--get-all", $"{Section}.event") is (1, _) && Git(file, "--unset-all", $"{Section}.command") is not null;
-    }
+    // Only the command value older kcap wrote, and only once the events are known gone: events left without a
+    // command stop every git add and commit.
+    bool RemoveOlderEntry(string file) =>
+        RemoveEvents(file)
+     && Read(file, "--get", $"{Section}.command") is (0, var command)
+     && Git(file, "--unset-all", $"{Section}.command", Exactly(command)) is not null;
 
-    // An event the user added leans on kcap's command, and is left without one once that goes.
-    bool RemoveEventsWithoutCommand(string file) =>
-        Read(file, "--get", $"{Section}.command") is not (1, _)
-     || Read(file, "--get-all", $"{Section}.event") is (1, _)
-     || Git(file, "--unset-all", $"{Section}.event") is not null;
+    bool RemoveEvents(string file) =>
+        Read(file, "--get-all", $"{Section}.event") is (1, _)
+     || (Git(file, "--unset-all", $"{Section}.event") is not null && Read(file, "--get-all", $"{Section}.event") is (1, _));
 
     // Both files git reads as the global config; an install can be in either.
     IEnumerable<string> GlobalFiles() =>
