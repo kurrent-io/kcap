@@ -79,6 +79,30 @@ public class GroupChatSeamTests {
         await Assert.That(seen.TakesAttachments).IsFalse();
     });
 
+    /// A detail naming no main, or no participants at all, reads as the host's and keeps every stream alive.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_detail_without_a_main_reads_as_the_hosts() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Detail = DetailWith("host") with { Participants = [] };
+        var seam = new GroupChatSeam(rig.Session, rig.Directory);
+        ChatSessionInfo? seen = null;
+        using var _ = seam.Session(new BehaviorSubject<ChatSessionInfo>(Own())).Subscribe(i => seen = i);
+        string? sessionId = null;
+        using var __ = seam.SessionIds(new BehaviorSubject<string?>("s-host")).Subscribe(i => sessionId = i);
+        string? cards = null;
+        using var ___ = seam.CardAgentIds("a1").Subscribe(i => cards = i);
+        await rig.ReadyAsync();
+
+        await Assert.That(seen!.FeedKey).IsEqualTo("s-host#group:g1");
+        await Assert.That(seen.Vendor).IsEqualTo("claude");
+        await Assert.That((sessionId, cards)).IsEqualTo(("s-host", "a1"));
+
+        rig.Detail = DetailWith("codex");
+        rig.Nudge();
+        await Until(() => cards == "a2");
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_main_without_a_row_yet_reads_as_starting() => Run(async () => {
