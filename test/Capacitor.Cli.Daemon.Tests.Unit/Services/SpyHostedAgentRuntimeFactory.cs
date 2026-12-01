@@ -41,6 +41,11 @@ sealed class SpyHostedAgentRuntimeFactory(string vendor) : IHostedAgentRuntimeFa
 
     public AttachmentPlacement AttachmentPlacementFor(LaunchKind kind) => Placement;
 
+    /// <summary>Stands in for a terminal Codex, whose session is found by its cwd.</summary>
+    public bool LocatesByCwd { get; set; }
+
+    public bool FindsSessionByCwd(LaunchAgentCommand cmd) => LocatesByCwd;
+
     public int                  StartCalls  { get; private set; }
     public string?              LastAgentId { get; private set; }
     public RuntimeStartContext? LastContext { get; private set; }
