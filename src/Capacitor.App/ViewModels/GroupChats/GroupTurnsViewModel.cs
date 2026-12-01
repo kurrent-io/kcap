@@ -2,6 +2,7 @@ using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
 using Capacitor.Client.GroupChats;
+using Capacitor.Models.Transcripts.ContextLog;
 using Capacitor.Remote.Models;
 using ReactiveUI.Reactive;
 
@@ -15,7 +16,6 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
     public const string CancelAction = "Cancel";
     public const string StopAction = "Stop";
     public const string ResendAction = "Edit and resend";
-    const string UserAuthor = "user";
 
     readonly IGroupChatClient _client;
     readonly Func<string, string> _agentLabel;
@@ -147,7 +147,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
     /// The host, when a guest's main turn on a user's message failed and the host can take it: running, or stopped and
     /// resumable on the server's say when it is made main.
     static GroupChatParticipantDto? HostToContinue(GroupChatState state, GroupChatTurnDto turn) =>
-        state.IsOpen && turn.Kind == GroupChatTurnKinds.Main && MessageOf(state, turn.MessageId) is { Text: not null, Author.Kind: UserAuthor }
+        state.IsOpen && turn.Kind == GroupChatTurnKinds.Main && MessageOf(state, turn.MessageId) is { Text: not null, Author.Kind: LogAuthorKinds.User }
         && state.Detail.Participants.FirstOrDefault(p => p.IsHost) is { State: GroupChatStates.Live or GroupChatStates.Stopped } host
         && host.ParticipantId != turn.ParticipantId
             ? host

@@ -295,6 +295,7 @@ public class GroupChatWireTests {
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.ForeignTurn), "foreign_turn")]
     [Arguments(typeof(GroupChatLaunchFeatures), nameof(GroupChatLaunchFeatures.GroupChat), "group-chat/1")]
     [Arguments(typeof(WireTokens), nameof(WireTokens.GroupChatNotFound), "Group chat not found.")]
+    [Arguments(typeof(WireTokens), nameof(WireTokens.InjectedHistoryKey), "$injectedHistory")]
     public async Task A_token_pins_its_server_literal(Type owner, string name, string literal) {
         var field = owner.GetField(name)!;
         await Assert.That((string)field.GetRawConstantValue()!).IsEqualTo(literal);

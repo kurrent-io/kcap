@@ -642,7 +642,7 @@ internal sealed class RemoteTranscriptFeed : IPagedTranscriptFeed {
         try {
             using var doc = JsonDocument.Parse(metadata);
             return doc.RootElement.ValueKind == JsonValueKind.Object
-                && doc.RootElement.TryGetProperty("$injectedHistory", out var grant) && grant.ValueKind == JsonValueKind.String
+                && doc.RootElement.TryGetProperty(WireTokens.InjectedHistoryKey, out var grant) && grant.ValueKind == JsonValueKind.String
                 && grant.GetString() is { Length: 32 } id && id.All(static c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
         } catch (JsonException) {
             return false;
