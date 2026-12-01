@@ -271,7 +271,9 @@ public class ServerConnectionAdvertisementTests {
         var both = conn.BuildDaemonConnect("mac", [], [], null, config.Advertisement).Capabilities ?? [];
 
         await Assert.That(adoptOnly).DoesNotContain(DaemonCapabilities.SharedWorkspace);
+        await Assert.That(adoptOnly).DoesNotContain(DaemonCapabilities.SharedWorkspaceResume);
         await Assert.That(both).Contains(DaemonCapabilities.SharedWorkspace);
+        await Assert.That(both).Contains(DaemonCapabilities.SharedWorkspaceResume);
     }
 
     [Test]

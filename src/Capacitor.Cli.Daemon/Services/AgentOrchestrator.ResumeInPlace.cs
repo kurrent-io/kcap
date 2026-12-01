@@ -33,8 +33,10 @@ internal partial class AgentOrchestrator {
     }
 
     /// <summary>Why the session cannot be resumed natively in <paramref name="directory"/> under the store it was
-    /// recorded with, or null when it can. The probe and the launch run this same check.</summary>
-    internal async Task<string?> InPlaceResumeRefusalAsync(string vendor, string sessionId, string directory, string? accountId, string? configDir) {
+    /// recorded with, or null when it can. The probe and the launch run this same check. A group's held tree is not the
+    /// user's checkout: holding it, not the borrow allow-list, admits it, so <paramref name="authorizeDirectory"/> is false.</summary>
+    internal async Task<string?> InPlaceResumeRefusalAsync(
+            string vendor, string sessionId, string directory, string? accountId, string? configDir, bool authorizeDirectory = true) {
         if (NativeResumeId.For(vendor, sessionId) is null
          || !_runtimeFactories.TryGetValue(vendor.ToLowerInvariant(), out var factory)
          || !factory.SupportsRestartResume(null) || !factory.IsAvailable())
@@ -44,7 +46,8 @@ internal partial class AgentOrchestrator {
 
         if (string.IsNullOrWhiteSpace(directory) || !Directory.Exists(directory)) return ResumeInPlaceRefusals.DirectoryMissing;
 
-        if (!(await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(directory)).Allowed) return ResumeInPlaceRefusals.DirectoryNotAllowed;
+        if (authorizeDirectory && !(await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(directory)).Allowed)
+            return ResumeInPlaceRefusals.DirectoryNotAllowed;
 
         return StoreRefusal(vendor, accountId, configDir);
     }
@@ -81,14 +84,16 @@ internal partial class AgentOrchestrator {
         if (cmd.Kind != LaunchKind.Default || cmd.Borrowed || cmd.Handoff is not null || cmd.ScratchWorkspace
          || !string.IsNullOrEmpty(cmd.ResumeSessionId) || string.IsNullOrWhiteSpace(cmd.Vendor)
          || string.IsNullOrWhiteSpace(inPlace.SourceSessionId) || string.IsNullOrWhiteSpace(inPlace.ReservationToken)
-            // Consent judges the command's path, so the runtime may only start where consent looked.
-         || !string.Equals(cmd.RepoPath, inPlace.Directory, StringComparison.Ordinal))
+            // Consent judges the command's path, so the runtime may only start where consent looked. A resume into a
+            // held tree names the group's repository instead, and runs only where the hold is.
+         || (cmd.SharedWorkspace is null && !string.Equals(cmd.RepoPath, inPlace.Directory, StringComparison.Ordinal)))
             return ResumeInPlaceRefusals.Invalid;
 
         // The launch looks its factory up by the command's own vendor, so the check must too.
         if (!_runtimeFactories.ContainsKey(cmd.Vendor)) return ResumeInPlaceRefusals.UnsupportedVendor;
 
-        return await InPlaceResumeRefusalAsync(cmd.Vendor, inPlace.SourceSessionId, inPlace.Directory, inPlace.AccountId, inPlace.ConfigDir);
+        return await InPlaceResumeRefusalAsync(cmd.Vendor, inPlace.SourceSessionId, inPlace.Directory, inPlace.AccountId, inPlace.ConfigDir,
+            authorizeDirectory: cmd.SharedWorkspace is null);
     }
 
     /// <summary>
@@ -100,13 +105,21 @@ internal partial class AgentOrchestrator {
     async Task<CommandOutcome> LaunchInPlaceAsync(
             LaunchAgentCommand cmd, ResumeInPlaceLaunch inPlace, SourceLeaseKeeper lease, string consented, LaunchConsentOutcome consent, LaunchHold hold,
             CancellationToken cancel, Action<AgentInstance>? onPublished) {
-        // Re-resolved after consent, which can take minutes: a symlink retargeted meanwhile must not move the runtime
-        // away from the directory consent judged.
-        var authorized = await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(inPlace.Directory);
-        if (!authorized.Allowed || authorized.CanonicalCwd is not { } directory || directory != consented) {
-            await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.DirectoryNotAllowed);
+        string directory;
+        if (cmd.SharedWorkspace is not null) {
+            // Joining the hold, on its lane, is what admits the tree; the join refuses a session recorded elsewhere.
+            directory = CanonicalPath.TryResolve(inPlace.Directory, out var resolved) ? resolved : inPlace.Directory;
+        } else {
+            // Re-resolved after consent, which can take minutes: a symlink retargeted meanwhile must not move the runtime
+            // away from the directory consent judged.
+            var authorized = await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(inPlace.Directory);
+            if (!authorized.Allowed || authorized.CanonicalCwd is not { } canonical || canonical != consented) {
+                await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.DirectoryNotAllowed);
 
-            return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
+                return new CommandOutcome(CommandOutcomeKind.LaunchRejected, cmd.AgentId, RejectReason: CommandRejectedReason.Semantic);
+            }
+
+            directory = canonical;
         }
 
         // The recorded store is checked again for the same reason: consent can outlast a rename or a retargeted link.
@@ -131,8 +144,11 @@ internal partial class AgentOrchestrator {
             Token         = cancel,
             StartsWaiting = string.IsNullOrWhiteSpace(cmd.Prompt) && factory.ResumesIdleWithoutPrompt(entry.Transport),
             KeepsNothing  = true,
+            Joins         = cmd.SharedWorkspace,
         };
-        var command = cmd with { RepoPath = directory, ResumeSessionId = native, ResumeInPlace = null, Prompt = cmd.Prompt ?? "" };
+        var command = cmd with {
+            RepoPath = cmd.SharedWorkspace is null ? directory : cmd.RepoPath, ResumeSessionId = native, ResumeInPlace = null, Prompt = cmd.Prompt ?? "",
+        };
 
         var outcome = await LaunchAdmittedAsync(command, consent, hold, resume, cancel, onPublished);
 
@@ -237,9 +253,9 @@ internal partial class AgentOrchestrator {
             Prompt:           cmd.Prompt,
             Model:            cmd.Model,
             Effort:           cmd.Effort,
-            RepoPath:         directory,
+            RepoPath:         cmd.SharedWorkspace is null ? directory : cmd.RepoPath,
             WorktreePath:     directory,
-            Work:             WorkLocation.InPlace,
+            Work:             cmd.SharedWorkspace is null ? WorkLocation.InPlace : WorkLocation.Shared,
             GitRelativeCwd:   null,
             SandboxPolicy:    cmd.CodexPosture?.Sandbox,
             ApprovalPolicy:   cmd.CodexPosture?.Approval,
