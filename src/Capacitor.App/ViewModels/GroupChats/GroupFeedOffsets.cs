@@ -15,5 +15,9 @@ public static class GroupFeedOffsets {
         return offset < next ? offset : next - 1;
     }
 
+    /// Whether a line at <paramref name="offset"/> comes at or after <paramref name="at"/>; a session's own
+    /// event numbers come before every time.
+    public static bool IsAtOrAfter(long offset, DateTimeOffset at) => offset >= Timed(at);
+
     static long Timed(DateTimeOffset at) => at.ToUnixTimeMilliseconds() * 1024;
 }

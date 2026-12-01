@@ -11,10 +11,14 @@
             <Binding Path="Reply.Time.Tip" />
         </MultiBinding>
     </views:ReplyFooter.Metadata>
-    <!-- Copy keeps the outer edge, then the marks of the reply's first message, then the time. -->
+    <!-- Copy keeps the outer edge, then the marks of the reply's first message, Ask about this, then the time. -->
     <StackPanel Orientation="Horizontal" Spacing="2">
         <views:MessageCopyButton Text="{Binding Reply.Text}" AutomationProperties.HelpText="{Binding $parent[views:ReplyFooter].Metadata}" />
         <views:MessageMarks DataContext="{Binding Reply.First}" />
+        <Button x:Name="AskButton" Classes="kcapGhost kcapIcon askAbout" IsVisible="False" Click="OnAskClick"
+                ToolTip.Tip="Ask about this" AutomationProperties.Name="Ask about this">
+            <views:AppIcon Kind="MessageCircleQuestionMark" Size="12" />
+        </Button>
         <TextBlock Classes="chatTime messageTime" Text="{Binding Reply.Time.Label}"
                    ToolTip.Tip="{Binding $parent[views:ReplyFooter].Metadata}"
                    AutomationProperties.HelpText="{Binding $parent[views:ReplyFooter].Metadata}"
