@@ -68,6 +68,31 @@ public class FeedbackViewModelTests {
     }
 
     [Test]
+    public async Task A_prefill_replaces_only_an_empty_or_untouched_message() {
+        var (vm, _, _, _) = New();
+
+        vm.Reopen(FeedbackCategory.Bug, "First.");
+        vm.Reopen(FeedbackCategory.Bug, "Second.");
+        var untouched = vm.Message;
+
+        vm.Message += "What I was doing.";
+        vm.Reopen(FeedbackCategory.Bug, "Third.");
+
+        await Assert.That(untouched).StartsWith("Second.");
+        await Assert.That(vm.Message).IsEqualTo(untouched + "What I was doing.");
+    }
+
+    [Test]
+    public async Task A_prefill_keeps_a_message_typed_before_it() {
+        var (vm, _, _, _) = New();
+        vm.Message = "typed by hand";
+
+        vm.Reopen(FeedbackCategory.Bug, "Header.");
+
+        await Assert.That(vm.Message).IsEqualTo("typed by hand");
+    }
+
+    [Test]
     public async Task A_prefill_replaces_a_sent_report_and_is_ignored_mid_send() {
         var (vm, api, _, _) = New();
         api.Then(new FeedbackResult.Sent("a@b.c"));

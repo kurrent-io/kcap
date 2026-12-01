@@ -32,6 +32,7 @@ public sealed class FeedbackViewModel : ReactiveObject, IDisposable {
     Guid _id = Guid.NewGuid();
     FeedbackCategory _category;
     string _message = "";
+    string? _prefill;
     bool _disposed;
 
     public FeedbackViewModel(IFeedbackApi api, FeedbackCategory initial, IObservable<string> trailer,
@@ -45,7 +46,7 @@ public sealed class FeedbackViewModel : ReactiveObject, IDisposable {
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(appLifetime);
 
         trailer.Subscribe(t => { _liveTrailer = t; RaiseDerived(); }).DisposeWith(_subscriptions);
-        if (initialMessage is not null) _message = FeedbackMessageComposer.Prefill(initialMessage, _liveTrailer);
+        if (initialMessage is not null) _message = _prefill = FeedbackMessageComposer.Prefill(initialMessage, _liveTrailer);
 
         SendCommand        = ReactiveCommand.CreateFromTask(SendAsync, this.WhenAnyValue(x => x.CanSend));
         SendAnotherCommand = ReactiveCommand.Create(() => StartNewReport(_category));
@@ -123,12 +124,15 @@ public sealed class FeedbackViewModel : ReactiveObject, IDisposable {
     internal Guid CurrentId => _id;
 
     /// <summary>A second entry-point click. Ignored mid-send; a sent window starts over. A text given
-    /// replaces what the form holds.</summary>
+    /// replaces the form's message only when it is empty or still the previous prefill: words the user typed stay.</summary>
     public void Reopen(FeedbackCategory category, string? initialMessage = null) {
         if (IsBusy) return;
         if (IsSent) StartNewReport(category);
         else Category = category;
-        if (initialMessage is not null) Message = FeedbackMessageComposer.Prefill(initialMessage, EffectiveTrailer);
+        if (initialMessage is null || (_message.Trim().Length > 0 && _message != _prefill)) return;
+
+        _prefill = FeedbackMessageComposer.Prefill(initialMessage, EffectiveTrailer);
+        Message  = _prefill;
     }
 
     string EffectiveTrailer => _boundTrailer ?? _liveTrailer;
