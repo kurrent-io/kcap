@@ -20,9 +20,11 @@ internal sealed class TimerCountingTimeProvider : TimeProvider {
     public override TimeZoneInfo LocalTimeZone => Fake.LocalTimeZone;
 
     public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
+        // Counted only once it exists, so a test that waits for the count never advances ahead of the timer.
+        var timer = Fake.CreateTimer(callback, state, dueTime, period);
         Interlocked.Increment(ref _timers);
 
-        return Fake.CreateTimer(callback, state, dueTime, period);
+        return timer;
     }
 
     public void Advance(TimeSpan by) => Fake.Advance(by);

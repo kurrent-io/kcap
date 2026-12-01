@@ -338,7 +338,8 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That(rt.HasExited).IsFalse();
     }
 
-    /// <summary>Owner cancellation during the delay ends the stream loop quietly.</summary>
+    /// <summary>Owner cancellation ends the delay at once: fake time never reaches it, so a delay that ignored
+    /// cancellation would hold disposal until the guard.</summary>
     [Test]
     public async Task Terminating_during_the_resubscribe_delay_ends_without_another_subscription() {
         var time   = new TimerCountingTimeProvider();
@@ -351,9 +352,7 @@ public class AntigravityEngineRuntimeTests {
         stream.TryComplete();
         await time.WaitForTimers(timers + 1);
 
-        var disposal = rt.DisposeAsync().AsTask();
-        await Drive(time.Fake, () => disposal.IsCompleted);
-        await disposal;
+        await rt.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(10));
 
         await Assert.That(client.SubscriptionCount).IsEqualTo(1);
     }
