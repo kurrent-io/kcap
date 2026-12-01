@@ -377,6 +377,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         GroupChatSession? group = null;
         GroupChatSeam? seam = null;
         GroupParticipantsViewModel? participants = null;
+        ContinueWithViewModel? continueWith = null;
         if (groupChat is not null) {
             var row = groupChat.Directory.Rows.Connect()
                 .Filter(r => r.Key == $"local:{agentId}")
@@ -385,8 +386,11 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                 .DisposeWith(_disposables);
             seam = new GroupChatSeam(group, groupChat.Directory,
                 PinnedDaemon(daemon, groupChat).Select(d => (IReadOnlyDictionary<string, string[]>?)d?.HostedVendorCapabilities));
+            continueWith = ContinueWithFor(daemon, group, groupChat).DisposeWith(_disposables);
             var invite = new InviteChoicesViewModel(group, groupChat.Client, groupChat.RemoteAgents.Daemons,
-                daemon.Snapshots.Select(s => s.Daemon.UserSubject), groupChat.ModelCatalog).DisposeWith(_disposables);
+                daemon.Snapshots.Select(s => s.Daemon.UserSubject), groupChat.ModelCatalog,
+                new PlainSessionInvite(agentId, continueWith.WhenAnyValue(c => c.IsOffered), daemon.Snapshots.Select(s => s.Daemon.Name)))
+                .DisposeWith(_disposables);
             participants = new GroupParticipantsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, invite).DisposeWith(_disposables);
             WorkContext.Participants = participants;
             _linkedFeeds = (sessionId, vendor) => groupChat.OpenSession(sessionId, vendor, time, LogGroupChat);
@@ -550,7 +554,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                                 ? new ComposerContext(checkout, HarnessId.From(dto.Vendor), agentId)
                                 : null), groupInput?.Participants, groupInput is null ? null : groupInput.Pick)
                         .DisposeWith(_disposables),
-                    ContinueWith = group is null || groupChat is null ? null : ContinueWithFor(daemon, group, groupChat).DisposeWith(_disposables),
+                    ContinueWith = continueWith,
                     GroupTurns = group is null || groupChat is null ? null
                         : new GroupTurnsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, text => Chat?.Draft(text), seam)
                             .DisposeWith(_disposables),

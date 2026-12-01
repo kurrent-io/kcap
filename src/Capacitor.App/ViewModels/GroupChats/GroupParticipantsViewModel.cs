@@ -8,6 +8,7 @@ using ReactiveUI.Reactive;
 namespace Capacitor.App.ViewModels.GroupChats;
 
 /// The work-context pane's PARTICIPANTS section: the group's agents, host first, then in the order they were invited.
+/// Outside a group it lists the host alone, as main, where Invite can start a group.
 public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
     public const string SharingNote = "Each agent's own session holds the conversation it was sent. Sharing one of them shares that text.";
 
@@ -16,6 +17,8 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
     readonly CompositeDisposable _disposables = new();
     readonly Dictionary<string, GroupParticipantRow> _rows = new(StringComparer.Ordinal);
     GroupChatState? _state;
+    AgentRow? _host;
+    GroupParticipantRow? _plainHost;
 
     /// <param name="agentLabel">A vendor token's display name.</param>
     /// <param name="invite">Null where this view cannot bring agents in.</param>
@@ -30,12 +33,24 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
                 Rebuild();
             })
             .DisposeWith(_disposables);
+        group.Row.ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(row => {
+                _host = row;
+                Rebuild();
+            })
+            .DisposeWith(_disposables);
+        if (invite is not null)
+            invite.WhenAnyValue(i => i.IsOffered)
+                .Subscribe(_ => this.RaisePropertyChanged(nameof(ShowsSection)))
+                .DisposeWith(_disposables);
     }
 
     public InviteChoicesViewModel? Invite { get; }
 
-    /// The section shows only in a group.
     public bool IsGroup => _state is not null;
+
+    /// In a group, or where Invite can start one.
+    public bool ShowsSection => IsGroup || Invite?.IsOffered == true;
 
     public IReadOnlyList<GroupParticipantRow> Rows {
         get;
@@ -50,8 +65,9 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
     void Rebuild() {
         if (_state is not { } state) {
             _rows.Clear();
-            Rows = [];
+            Rows = Invite is not null && _host is { } host ? [PlainHost(host)] : [];
         } else {
+            _plainHost = null;
             var ordered = state.Detail.Participants.OrderBy(p => p.IsHost ? 0 : 1).ToList();
             foreach (var participant in ordered) {
                 if (!_rows.TryGetValue(participant.ParticipantId, out var row))
@@ -64,6 +80,15 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
                 Rows = [.. ordered.Select(p => _rows[p.ParticipantId])];
         }
         this.RaisePropertyChanged(nameof(IsGroup));
+        this.RaisePropertyChanged(nameof(ShowsSection));
+    }
+
+    GroupParticipantRow PlainHost(AgentRow host) {
+        _plainHost ??= new GroupParticipantRow("host", _ => Task.CompletedTask, _ => Task.CompletedTask, (_, _) => { });
+        _plainHost.Update(new() {
+            ParticipantId = "host", Vendor = host.Vendor, Model = host.Model ?? "", IsHost = true, IsMain = true, State = GroupChatStates.Live,
+        }, _agentLabel(host.Vendor), joining: false, groupOpen: false);
+        return _plainHost;
     }
 
     static bool Joining(GroupChatState state, GroupChatParticipantDto participant) =>

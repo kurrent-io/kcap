@@ -16,15 +16,23 @@ namespace Capacitor.App.Tests.Unit.ViewModels.GroupChats;
 /// rule, and says when that harness can only be asked to stay read-only.
 public class InviteChoicesViewModelTests {
     sealed class Fixture : IDisposable {
-        public readonly GroupChatRig Rig = new();
+        public readonly GroupChatRig Rig;
         public readonly BehaviorSubject<IReadOnlyList<DaemonInfo>> Daemons;
         public readonly InviteChoicesViewModel Vm;
 
-        public Fixture(IReadOnlyList<DaemonInfo> daemons) {
+        public readonly BehaviorSubject<bool> ContinueWithOffered = new(true);
+
+        public Fixture(IReadOnlyList<DaemonInfo> daemons, bool plain = false) {
+            Rig = new GroupChatRig(plain ? null : "g1");
             Daemons = new(daemons);
             Vm = new InviteChoicesViewModel(Rig.Session, Rig.Client, Daemons, Observable.Return<string?>("me"),
-                Observable.Return<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>>(FrozenDictionary<string, IReadOnlyList<ModelChoice>>.Empty));
+                Observable.Return<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>>(FrozenDictionary<string, IReadOnlyList<ModelChoice>>.Empty),
+                plain ? new PlainSessionInvite("a1", ContinueWithOffered, Observable.Return("mac-mini")) : null);
         }
+
+        public void Creates(GroupChatCallKind kind = GroupChatCallKind.Ok, string? code = null) =>
+            Rig.Client.CreateAsync(default!, default).ReturnsForAnyArgs(Task.FromResult(new GroupChatCall<GroupChatWriteResponseDto>(
+                kind, kind == GroupChatCallKind.Ok ? new() { GroupId = "g1", ParticipantId = "p2" } : null, code)));
 
         public void Invites(GroupChatCallKind kind = GroupChatCallKind.Ok, string? code = null) =>
             Rig.Client.InviteAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(new GroupChatCall<GroupChatWriteResponseDto>(
@@ -158,5 +166,45 @@ public class InviteChoicesViewModelTests {
 
         await Until(() => !f.Vm.IsOffered);
         await Assert.That(f.Vm.CanInvite).IsFalse();
+    });
+
+    static Task RunPlain(Func<Fixture, Task> body) => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        using var fixture = new Fixture([Daemon()], plain: true);
+        fixture.Rig.Connect();
+        await Until(() => fixture.Vm.IsOffered);
+        fixture.Vm.Opened();
+        await body(fixture);
+    });
+
+    /// A host outside a group offers Invite exactly where it offers Continue with.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_plain_session_offers_invite_where_continue_with_is_offered() => RunPlain(async f => {
+        await Assert.That(f.Vm.CanInvite).IsTrue();
+
+        f.ContinueWithOffered.OnNext(false);
+
+        await Assert.That(f.Vm.IsOffered).IsFalse();
+        await Assert.That(f.Vm.CanInvite).IsFalse();
+    });
+
+    /// The first invite creates the group around the host, which stays main, and follows it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task The_first_invite_creates_the_group_without_a_make_main() => RunPlain(async f => {
+        f.Creates();
+        var completed = 0;
+        f.Vm.Completed += () => completed++;
+        await f.Vm.ChooseHarnessAsync("codex");
+
+        await f.Vm.InviteCommand.Execute();
+
+        var create = f.Rig.Client.ReceivedCalls().Where(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.CreateAsync))
+            .Select(c => c.GetArguments().OfType<CreateGroupChatRequestDto>().Single()).Single();
+        await Assert.That((create.HostAgentId, create.Vendor)).IsEqualTo(("a1", "codex"));
+        await Assert.That(f.Rig.Session.GroupId).IsEqualTo("g1");
+        await Assert.That(completed).IsEqualTo(1);
+        await f.Rig.Client.DidNotReceiveWithAnyArgs().InviteAsync(default!, default!, default);
+        await f.Rig.Client.DidNotReceiveWithAnyArgs().MakeMainAsync(default!, default!, default);
     });
 }
