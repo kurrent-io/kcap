@@ -469,9 +469,6 @@ public static partial class DaemonRunner {
         builder.Services.AddSingleton<ISnapshotBarrier>(NoSnapshotBarrier.Instance);
         builder.Services.AddSingleton<WorktreeManager>();
         builder.Services.AddSingleton(new SharedWorkspaceHolds(coverageStateDir, time));
-        builder.Services.AddSingleton(sp => new SharedWorkspaceCommands(
-            sp.GetRequiredService<SharedWorkspaceHolds>(), sp.GetRequiredService<AgentOrchestrator>(),
-            sp.GetRequiredService<WorktreeManager>(), sp.GetRequiredService<ILogger<SharedWorkspaceCommands>>()));
         builder.Services.AddSingleton<RepoMatcher>();
 
         builder.Services.AddHttpClient("Attachments", client => client.BaseAddress = new Uri(config.ServerUrl));
@@ -919,16 +916,18 @@ public static partial class DaemonRunner {
 
                 if (ledgerReadable) orchestrator.AttachmentStore.SweepOrphans(orchestrator.IsLiveAttachmentStem, logger);
 
+                var holds         = host.Services.GetRequiredService<SharedWorkspaceHolds>();
+                var holdsReadable = holds.Load();
+                if (!holdsReadable) LogSharedWorkspacesUnknown(logger, Path.Combine(coverageStateDir, SharedWorkspaceHolds.FileName));
+
                 // Before connecting: a launch the server sends during the sweep would create a worktree
                 // the sweep does not know is live.
                 var worktreeManager = host.Services.GetRequiredService<WorktreeManager>();
-                if (ledgerReadable) await worktreeManager.CleanupOrphanedAsync(orchestrator.LedgerWorktreePaths());
-
-                var holds = host.Services.GetRequiredService<SharedWorkspaceHolds>();
-                if (!holds.Load()) LogSharedWorkspacesUnknown(logger, Path.Combine(coverageStateDir, SharedWorkspaceHolds.FileName));
+                if (WorktreeSweepKeepSet(ledgerReadable, orchestrator.LedgerWorktreePaths(), holds, holdsReadable) is { } keep)
+                    await worktreeManager.CleanupOrphanedAsync(keep);
 
                 // Before connecting: the first DaemonConnect claims shared-workspace/1 only once both handlers are wired.
-                var sharedWorkspaces = host.Services.GetRequiredService<SharedWorkspaceCommands>();
+                var sharedWorkspaces = orchestrator.SharedWorkspaces;
                 connection.AdoptSharedWorkspaceHandler   = sharedWorkspaces.AdoptAsync;
                 connection.ReleaseSharedWorkspaceHandler = sharedWorkspaces.ReleaseAsync;
 
@@ -2144,6 +2143,12 @@ public static partial class DaemonRunner {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "The shared workspace holds in {Path} could not be read, so no shared worktree is swept. Delete the file to reset the holds")]
     static partial void LogSharedWorkspacesUnknown(ILogger logger, string path);
+
+    /// <summary>The worktrees the boot sweep keeps: the ledger's and every held shared one. Null skips the sweep, since
+    /// either list unread would leave what it protects unprotected.</summary>
+    internal static string[]? WorktreeSweepKeepSet(
+            bool ledgerReadable, IReadOnlyList<string> ledgerPaths, SharedWorkspaceHolds holds, bool holdsReadable) =>
+        ledgerReadable && holdsReadable ? [.. ledgerPaths, .. holds.HeldPaths()] : null;
 
     [LoggerMessage(Level = LogLevel.Information, Message = "startup phase: {Phase}")]
     static partial void LogStartupPhase(ILogger logger, string phase);

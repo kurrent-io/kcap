@@ -52,17 +52,21 @@ public class AgentOrchestratorLocalAttachTests {
 
     static DaemonConfig LauncherCfg() => new() { Name = "t", ServerUrl = "http://127.0.0.1:1" };
 
-    static LauncherContext CtxFor(string path)
+    static LauncherContext CtxFor(string path, WorkLocation work = WorkLocation.BorrowedCwd)
         => new("a", path, new WorktreeInfo(path, "", path, IsStandalone: true), null, "", null, null, false, false, null, null) {
-            Work = WorkLocation.BorrowedCwd
+            Work = work
         };
 
+    /// <summary>A directory the agent does not own is already configured by whoever owns it.</summary>
     [Test]
-    public async Task Claude_borrowed_cwd_prepare_writes_no_repo_files() {
+    [Arguments(WorkLocation.BorrowedCwd)]
+    [Arguments(WorkLocation.InPlace)]
+    [Arguments(WorkLocation.Shared)]
+    public async Task Claude_prepare_writes_no_files_into_a_directory_it_does_not_own(WorkLocation work) {
         using var tmp = new TempDir();
 
         var launcher = new ClaudeLauncher(LauncherCfg(), TestHarnesses.Under(Home), NullLogger<ClaudeLauncher>.Instance);
-        launcher.Prepare(CtxFor(tmp.Path));
+        launcher.Prepare(CtxFor(tmp.Path, work));
 
         await Assert.That(File.Exists(tmp.PathTo(".mcp.json"))).IsFalse();
         await Assert.That(File.Exists(tmp.PathTo(".claude", "settings.local.json"))).IsFalse();

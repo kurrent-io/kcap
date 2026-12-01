@@ -54,10 +54,10 @@ internal sealed partial class ClaudeLauncher(
         if (ctx is { IsReviewFlow: true, Work: WorkLocation.BorrowedCwd })
             throw new UnattendedReviewPolicyException(
                 "Claude borrowed review flows are not certified; retry with an owned review worktree.");
-        // A borrowed cwd or a resumed session's own directory is the user's, already trusted and
-        // configured — do NOT overlay settings, write .mcp.json, edit settings.local.json, or write
-        // .claude.json trust for it. Touch nothing.
-        if (ctx.Work is WorkLocation.BorrowedCwd or WorkLocation.InPlace) return;
+        // A borrowed cwd, a resumed session's own directory and a shared workspace's tree are already
+        // trusted and configured by whoever owns them — do NOT overlay settings, write .mcp.json, edit
+        // settings.local.json, or write .claude.json trust for them. Touch nothing.
+        if (ctx.Work is WorkLocation.BorrowedCwd or WorkLocation.InPlace or WorkLocation.Shared) return;
 
         var paths = PathsFor(ctx.Account);
 
@@ -292,8 +292,8 @@ internal sealed partial class ClaudeLauncher(
     }
 
     public void Cleanup(AgentInstance agent) {
-        // Prepare links nothing into a directory that is the user's, so a link found there is theirs.
-        if (agent.Work is not (WorkLocation.BorrowedCwd or WorkLocation.InPlace)) {
+        // Prepare links nothing into a directory it does not own, so a link found there is not its own.
+        if (agent.Work is not (WorkLocation.BorrowedCwd or WorkLocation.InPlace or WorkLocation.Shared)) {
             try { RemoveClaudeProjectSymlink(agent.Worktree.Path, PathsFor(agent.Account)); } catch (Exception ex) {
                 LogCleanupSymlinkFailed(ex, agent.Id);
             }

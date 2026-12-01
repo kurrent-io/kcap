@@ -124,10 +124,11 @@ public class ClaudeLauncherAccountTests {
         await Assert.That(Directory.Exists(account.ProjectDir(source))).IsTrue();
     }
 
-    /// <summary>A launch in the user's own directory linked nothing, so a link there is the user's and stays.</summary>
+    /// <summary>A launch in a directory it does not own linked nothing, so a link there is not its to remove.</summary>
     [Test]
     [Arguments(WorkLocation.InPlace)]
     [Arguments(WorkLocation.BorrowedCwd)]
+    [Arguments(WorkLocation.Shared)]
     public async Task Teardown_in_the_users_directory_keeps_its_project_symlink(WorkLocation work) {
         var directory  = Home.CreateDir("own");
         var target     = Home.CreateDir("elsewhere");

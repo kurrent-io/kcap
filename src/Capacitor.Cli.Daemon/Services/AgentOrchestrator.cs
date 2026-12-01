@@ -26,6 +26,7 @@ using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Harness.Muse;
 using Capacitor.Models.Transcripts.Harness.Claude;
 using Capacitor.Cli.Core.Setup;
+using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -919,8 +920,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // Null outside DaemonRunner: hosted sessions stay on their watchers.
             DaemonRecorder?                                   recorder = null,
             // Null outside DaemonRunner: no terminal session is steered.
-            ModAttachments?                                   attachments = null
+            ModAttachments?                                   attachments = null,
+            // Null outside DaemonRunner: a private store over this daemon's own state directory.
+            SharedWorkspaceHolds?                             sharedWorkspaceHolds = null
         ) {
+        SharedWorkspaceHolds = sharedWorkspaceHolds ?? new SharedWorkspaceHolds(config.Store.StateDirectory(config.Name), time);
+        SharedWorkspaces     = new SharedWorkspaceCommands(SharedWorkspaceHolds, this, worktreeManager, logger);
         _recorder        = recorder;
         _attachments     = attachments;
         if (attachments is not null) attachments.Hosts = Hosts;
@@ -1178,16 +1183,49 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     internal bool IsLiveAttachmentStem(string stem) =>
         _agents.Keys.Concat(_ledgerAgentIds).Any(id => AgentFileNames.For(id) == stem);
 
-    // A borrowed snapshot mirrors the user's checkout, so it answers as the checkout it mirrors.
+    internal SharedWorkspaceHolds    SharedWorkspaceHolds { get; }
+    internal SharedWorkspaceCommands SharedWorkspaces     { get; }
+
+    // A borrowed snapshot mirrors the user's checkout, so it answers as the checkout it mirrors. An agent being torn
+    // down is neither live nor resumable: its teardown may be removing the tree.
     public (string Path, WorkLocation Work)? LiveWorktreeOf(string agentId) =>
-        _agents.TryGetValue(agentId, out var agent) && agent.Status is not ("Completed" or "Failed")
+        _agents.TryGetValue(agentId, out var agent) && agent.Status is not ("Completed" or "Failed") && !agent.IsCleanupStarted
             ? (agent.Worktree.Path, agent.BorrowedSnapshotSource is null ? agent.Work : WorkLocation.BorrowedCwd)
             : null;
 
     public (string Path, WorkLocation Work)? LedgerWorktreeOf(string agentId) =>
-        StoreFor(agentId)?.TryRead(agentId) is { EndCommittedAt: null } entry && !IsTombstone(entry)
+        !IsEnding(agentId) && TryReadLedger(agentId) is { EndCommittedAt: null } entry && !IsTombstone(entry)
             ? (entry.Launch.WorktreePath, entry.Launch.Work)
             : null;
+
+    public bool NamesWorktree(string path) {
+        var resolved = CanonicalPath.Resolve(path);
+        bool Names(string candidate) => PathComparison.Equal(CanonicalPath.Resolve(candidate), resolved);
+
+        return _agents.Values.Any(a => !a.IsCleanupStarted && Names(a.Worktree.Path))
+            || LedgerEntriesForEndAgents().Concat(ParticipantEntriesForEndAgents())
+                .Any(e => KeepsItsDirectory(e) && !IsEnding(e.AgentId) && Names(e.Launch.WorktreePath));
+    }
+
+    bool IsEnding(string agentId) => _agents.TryGetValue(agentId, out var agent) && agent.IsCleanupStarted;
+
+    /// <summary>Only a tree this daemon created, and no shared workspace holds, is ever removed.</summary>
+    bool MayRemoveWorktree(WorkLocation work, string path) => work == WorkLocation.OwnedWorktree && !SharedWorkspaceHolds.IsHeld(path);
+
+    async Task<bool?> RemoveUnlessHeldAsync(WorkLocation work, WorktreeInfo worktree, string agentId) =>
+        MayRemoveWorktree(work, worktree.Path) ? await RemoveOwnedWorktreeAsync(worktree, agentId) : null;
+
+    /// <summary>A launch that published no agent leaves any workspace it joined and, when it created its tree, removes
+    /// it. An id a live incarnation still holds keeps that incarnation's place. Never throws.</summary>
+    async Task LeaveFailedLaunchAsync(string agentId, WorkLocation work, WorktreeInfo? worktree, bool createdWorktree) {
+        try {
+            await SharedWorkspaces.LeaveAsync(
+                _agents.ContainsKey(agentId) ? null : agentId,
+                createdWorktree && worktree is not null ? () => RemoveUnlessHeldAsync(work, worktree, agentId) : null);
+        } catch (Exception ex) {
+            LogCleanupStepFailed(ex, "leaving the workspace of a failed launch", agentId);
+        }
+    }
 
     /// Mutation FIRST, Pulse() second — always (a pulse published before its mutation lets a
     /// subscriber read the new version, snapshot the OLD state, and wait forever). These
@@ -2925,6 +2963,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
+        if (cmd is { SharedWorkspace: not null, Borrowed: true }) {
+            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
+                $"{SharedWorkspaceLaunchFailureCodes.Borrowed}: a shared workspace launch runs in the held tree, never a borrowed one");
+
+            return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
+        }
+
         // A caller-selected Codex posture is validated here — before the repo checks and the worktree
         // creation below, so a rejection leaves nothing to clean up. Selection is only ever valid for
         // an interactive daemon-owned-worktree launch: a posture on a borrowed, review-flow or
@@ -2975,7 +3020,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // is the user's real checkout — never removed on any path.
         var snapshotBorrow = cmd.Borrowed && runtimeFactory.BorrowedReviewRequiresIndependentSnapshot;
         var work = resume?.Work
-            ?? (cmd.Borrowed && !snapshotBorrow ? WorkLocation.BorrowedCwd : WorkLocation.OwnedWorktree);
+            ?? (cmd.SharedWorkspace is not null ? WorkLocation.Shared
+              : cmd.Borrowed && !snapshotBorrow ? WorkLocation.BorrowedCwd
+              : WorkLocation.OwnedWorktree);
         string? borrowedSnapshotSource = null;
 
         // The per-reviewer bridge token URL (if this is an unattended review-flow launch), hoisted to
@@ -3124,6 +3171,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
             if (resume is not null) {
                 worktree = resume.Worktree;
+            } else if (cmd.SharedWorkspace is { } shared) {
+                // The wire path only names the tree; the store's path is the one launched into.
+                var join = await SharedWorkspaces.JoinAsync(agentId, shared);
+                if (join.Refusal is { } joinRefused) {
+                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, joinRefused);
+
+                    return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
+                }
+
+                worktree = WorktreeInfo.Borrowed(join.Path!);
             } else if (cmd.Handoff is not null) {
                 using var handoffCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token, cancel);
                 var handoff = await PrepareHandoffAsync(cmd, sourceRepo, handoffCts.Token);
@@ -3285,9 +3342,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                     await LaunchFailedUnlessPrivateAsync(isPrivate, agentId,
                         $"Review-flow reviewer MCP allowlist contains a server that is not auto-approvable: '{rejected}'.");
 
-                    if (work == WorkLocation.OwnedWorktree) {
-                        try { await RemoveOwnedWorktreeAsync(worktree, agentId); } catch { /* best-effort */ }
-                    }
+                    await LeaveFailedLaunchAsync(agentId, work, worktree, createdWorktree: true);
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
@@ -3424,19 +3479,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 // token here (if we minted one) so it doesn't leak into the live-token set.
                 if (reviewerToken != null) _permissionBridge.RevokeReviewerToken(reviewerToken);
 
-                // Still need to clean up the worktree before returning — but ONLY if we own it.
-                // A borrowed cwd is the user's real checkout; removing it here would `git worktree
-                // remove` the user's tree (mirrors CleanupAgentAsync).
-                if (work == WorkLocation.OwnedWorktree && resume is null) {
-                    try { await RemoveOwnedWorktreeAsync(worktree, agentId); } catch {
-                        /* best-effort */
-                    }
-                }
-
                 // No AgentInstance was created here either, so the journal is otherwise never
                 // completed or deleted — this arm returns before the outer catch below.
                 await DiscardFailedLaunchJournalAsync(journal, agentId);
                 if (resume is null) DiscardFailedLaunchLedger(agentId);
+
+                // Only a tree this launch created goes; a borrowed cwd is the user's checkout and a shared one the group's.
+                await LeaveFailedLaunchAsync(agentId, work, worktree, createdWorktree: resume is null);
 
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
             }
@@ -3460,7 +3509,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             (string Sandbox, string Approval)? appliedPosture =
                 string.Equals(cmd.Vendor, "codex", StringComparison.OrdinalIgnoreCase)
              && cmd is { Kind: LaunchKind.Default, Borrowed: false }
-             && work is WorkLocation.OwnedWorktree or WorkLocation.InPlace
+             && work is WorkLocation.OwnedWorktree or WorkLocation.InPlace or WorkLocation.Shared
                     ? CodexPosturePolicy.Resolve(work, isReviewFlow, cmd.CodexPosture)
                     : null;
 
@@ -3744,7 +3793,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // creates no worktree and no mirror here; its attachments, if its runtime places them in
             // the daemon store, are released by the lease in the finally below. StartAsync throwing
             // means mcpConfigPath was never assigned.
-            if (worktree != null && work == WorkLocation.OwnedWorktree && resume is null) {
+            if (worktree != null && resume is null && MayRemoveWorktree(work, worktree.Path)) {
                 if (_launchers.TryGetValue(cmd.Vendor, out var launcherForCleanup)) {
                     try {
                         // Build a transient AgentInstance with a no-op PTY just so launcher.Cleanup
@@ -3771,11 +3820,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                         LogCleanupStepFailed(cleanupEx, "launcher.Cleanup (failed-launch)", agentId);
                     }
                 }
-
-                try { await RemoveOwnedWorktreeAsync(worktree, agentId); } catch {
-                    /* best-effort */
-                }
             }
+
+            await LeaveFailedLaunchAsync(agentId, work, worktree, createdWorktree: resume is null);
 
             // A factory failure before any AgentInstance exists lands here, so the fallback description is
             // the only cover a blank message gets. A resume whose attempt was cancelled ended by a stop or
@@ -6935,14 +6982,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             try { launcher.Cleanup(agent); } catch (Exception ex) { LogCleanupStepFailed(ex, "launcher.Cleanup", agentId); }
         }
 
-        // Owned worktrees are daemon-created and safe to remove. A borrowed cwd is the
-        // user's own checkout (local in-place launch) — NEVER delete it or its branch:
-        // RemoveAsync would Directory.Delete / `git worktree remove --force` + `branch -D`.
-        // A pending resume keeps everything the successor daemon resumes from.
+        // Only a daemon-created tree no shared workspace holds is removed; a borrowed or in-place cwd is the user's
+        // checkout. A pending resume keeps everything the successor daemon resumes from, its holds included. The last
+        // holder of a released workspace removes the workspace's tree instead.
         bool? worktreeRemoved = null;
 
-        if (!keepsResumeState && agent.Work == WorkLocation.OwnedWorktree) {
-            try { worktreeRemoved = await RemoveOwnedWorktreeAsync(agent.Worktree, agentId); } catch (Exception ex) { LogCleanupStepFailed(ex, "removing worktree", agentId); }
+        if (!keepsResumeState) {
+            try {
+                worktreeRemoved = await SharedWorkspaces.LeaveAsync(agentId, () => RemoveUnlessHeldAsync(agent.Work, agent.Worktree, agentId));
+            } catch (Exception ex) { LogCleanupStepFailed(ex, "removing worktree", agentId); }
         }
 
         if (!keepsResumeState) {
@@ -7201,6 +7249,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             } catch (Exception ex) {
                 LogDisposeStepFailed(ex, "processor");
             }
+
+            SharedWorkspaces.Dispose();
 
             // LAST: the shutdown CTS is disposed only after every token-dependent step above
             // (the agent-teardown loop, the lane drain and the timer-driven loops all use its

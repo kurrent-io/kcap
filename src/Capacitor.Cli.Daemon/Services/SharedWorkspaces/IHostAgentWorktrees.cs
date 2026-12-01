@@ -8,4 +8,7 @@ internal interface IHostAgentWorktrees {
 
     /// <summary>The worktree a resumable host that is not live would resume in.</summary>
     (string Path, WorkLocation Work)? LedgerWorktreeOf(string agentId);
+
+    /// <summary>Whether an agent that is not ending runs in <paramref name="path"/>, or has a ledger entry that would resume there.</summary>
+    bool NamesWorktree(string path);
 }

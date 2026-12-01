@@ -6,6 +6,7 @@ using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
+using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -431,6 +432,43 @@ public class AgentOrchestratorResumeOnBootTests {
         } else {
             await Assert.That(after.State).IsEqualTo(ResumeState.Running);
         }
+    }
+
+    /// <summary>A guest of a shared workspace resumes in the held tree as a guest: the tree is not its own, so it
+    /// carries no branch, and the sweep keeps it for the ledger.</summary>
+    [Test]
+    public async Task A_restart_resumes_a_shared_guest_in_place() {
+        var f = Build(new ResumableFactory { PtyStyle = true });
+        await using var _ = f.Orch;
+        var held = Tmp.CreateDir("held-tree");
+        Entry(f, "guest-1", worktree: held, work: WorkLocation.Shared);
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+
+        var ctx = f.Factory.Contexts.Single();
+        await Assert.That(ctx.Work).IsEqualTo(WorkLocation.Shared);
+        await Assert.That(ctx.Worktree.Path).IsEqualTo(held);
+        await Assert.That(ctx.Worktree.OwnsBranch).IsFalse();
+        await Assert.That(f.Orch.LedgerWorktreePaths()).Contains(held);
+    }
+
+    /// <summary>A host adopted from its ledger entry stops holding the tree once that entry is discarded, so the
+    /// workspace's release can finish.</summary>
+    [Test]
+    public async Task A_discarded_ledgered_host_stops_holding_its_workspace() {
+        var f = Build(new ResumableFactory { PtyStyle = true });
+        await using var _ = f.Orch;
+        var tree = Tmp.CreateDir("host-tree");
+        Entry(f, "host-1", worktree: tree, state: ResumeState.Interrupted);
+        var adopted = await f.Orch.SharedWorkspaces.AdoptAsync(new("g1", "host-1", "c1"));
+
+        f.Orch.TryDiscardResumeEntry("host-1");
+        await WaitHarness.PollUntilAsync(() => f.Orch.SharedWorkspaceHolds.Find("g1")!.Agents.Length == 0);
+        var release = await f.Orch.SharedWorkspaces.ReleaseAsync(new("g1", "c2"));
+
+        await Assert.That(adopted.Outcome).IsEqualTo(SharedWorkspaceOutcomes.Held);
+        await Assert.That(release.Outcome).IsNotEqualTo(SharedWorkspaceOutcomes.Held);
     }
 
     /// <summary>An in-place entry that goes straight to a continuation, having no session to resume natively, is still

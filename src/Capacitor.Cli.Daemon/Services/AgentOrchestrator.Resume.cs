@@ -661,7 +661,24 @@ internal partial class AgentOrchestrator {
                 _participantEntries.TryRemove(agentId, out _);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                 LogResumeLedgerFailed(ex, "deleting", agentId);
+                return;
             }
+        }
+
+        ForgetHolder(agentId);
+    }
+
+    /// <summary>An agent neither live nor ledgered holds no shared workspace, or a host adopted from its entry would
+    /// keep a released workspace's tree forever. A live agent leaves at its own teardown.</summary>
+    void ForgetHolder(string agentId) {
+        if (!_agents.ContainsKey(agentId)) _ = LeaveQuietlyAsync(agentId);
+    }
+
+    async Task LeaveQuietlyAsync(string agentId) {
+        try {
+            await SharedWorkspaces.LeaveAsync(agentId);
+        } catch (Exception ex) {
+            LogCleanupStepFailed(ex, "leaving a shared workspace", agentId);
         }
     }
 
@@ -1172,19 +1189,18 @@ internal partial class AgentOrchestrator {
 
         attempt?.Cancel();
         _statusNotifier.Pulse();
+        ForgetHolder(agentId);
 
         return new ResumeDiscard(entry, attempt is not null, null);
     }
 
     /// <summary>The owned worktree and attachment directory of a discarded entry, as a normal stop
-    /// removes them. A borrowed or external path is never touched. Never throws.</summary>
+    /// removes them. A borrowed, external or held path is never touched. Never throws.</summary>
     async Task RemoveDiscardedResourcesAsync(ResumeLedgerEntry entry) {
-        if (entry.Launch.Work == WorkLocation.OwnedWorktree) {
-            try {
-                await RemoveOwnedWorktreeAsync(ResumedWorktree(entry), entry.AgentId);
-            } catch (Exception ex) {
-                LogCleanupStepFailed(ex, "removing a discarded resume's worktree", entry.AgentId);
-            }
+        try {
+            await SharedWorkspaces.LeaveAsync(entry.AgentId, () => RemoveUnlessHeldAsync(entry.Launch.Work, ResumedWorktree(entry), entry.AgentId));
+        } catch (Exception ex) {
+            LogCleanupStepFailed(ex, "removing a discarded resume's worktree", entry.AgentId);
         }
 
         try {
@@ -1233,7 +1249,7 @@ internal partial class AgentOrchestrator {
     /// remove once it is clean.</summary>
     internal IReadOnlyList<string> LedgerWorktreePaths() => _ledgerWorktrees;
 
-    static bool KeepsItsDirectory(ResumeLedgerEntry entry) => entry.Launch.Work is WorkLocation.OwnedWorktree or WorkLocation.InPlace;
+    static bool KeepsItsDirectory(ResumeLedgerEntry entry) => entry.Launch.Work is WorkLocation.OwnedWorktree or WorkLocation.InPlace or WorkLocation.Shared;
 
     /// <summary>The boot resume lane: reports the entries interrupted at boot, then resumes the
     /// candidates at most <see cref="DaemonConfig.ResumeConcurrency"/> at a time. Never throws.</summary>
@@ -1885,7 +1901,7 @@ internal partial class AgentOrchestrator {
         var launch = entry.Launch;
         var path   = launch.WorktreePath;
 
-        if (launch.Work is WorkLocation.BorrowedCwd or WorkLocation.InPlace) return WorktreeInfo.Borrowed(path);
+        if (launch.Work is WorkLocation.BorrowedCwd or WorkLocation.InPlace or WorkLocation.Shared) return WorktreeInfo.Borrowed(path);
 
         // An entry written before the worktree fields existed carries none of them.
         return new WorktreeInfo(

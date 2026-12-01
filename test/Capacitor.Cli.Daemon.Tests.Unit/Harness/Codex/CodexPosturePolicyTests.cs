@@ -178,14 +178,13 @@ public class CodexPosturePolicyTests {
     }
 
     [Test]
-    public async Task Resolve_returns_derived_pairs_when_posture_absent() {
-        await Assert.That(CodexPosturePolicy.Resolve(WorkLocation.OwnedWorktree, false, null))
-            .IsEqualTo(("workspace-write", "on-request"));
-        await Assert.That(CodexPosturePolicy.Resolve(WorkLocation.OwnedWorktree, true, null))
-            .IsEqualTo(("workspace-write", "never"));
-        await Assert.That(CodexPosturePolicy.Resolve(WorkLocation.BorrowedCwd, true, null))
-            .IsEqualTo(("read-only", "never"));
-        await Assert.That(CodexPosturePolicy.Resolve(WorkLocation.BorrowedCwd, false, null))
-            .IsEqualTo(("read-only", "on-request"));
-    }
+    [Arguments(WorkLocation.OwnedWorktree, false, "workspace-write", "on-request")]
+    [Arguments(WorkLocation.OwnedWorktree, true, "workspace-write", "never")]
+    [Arguments(WorkLocation.InPlace, false, "workspace-write", "on-request")]
+    [Arguments(WorkLocation.Shared, false, "workspace-write", "on-request")]
+    [Arguments(WorkLocation.BorrowedCwd, true, "read-only", "never")]
+    [Arguments(WorkLocation.BorrowedCwd, false, "read-only", "on-request")]
+    public async Task Resolve_returns_derived_pairs_when_posture_absent(
+            WorkLocation work, bool isReviewFlow, string sandbox, string approval) =>
+        await Assert.That(CodexPosturePolicy.Resolve(work, isReviewFlow, null)).IsEqualTo((sandbox, approval));
 }
