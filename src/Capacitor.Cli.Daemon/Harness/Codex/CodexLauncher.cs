@@ -93,7 +93,8 @@ internal sealed partial class CodexLauncher(
         if (!WindowsVersionSupported) throw new CodexUnsupportedWindowsException(UnsupportedWindowsMessage);
 
         // A directory this launch did not create (a borrowed cwd, an in-place session, a shared tree)
-        // skips the repo-mutating steps (overlay, trust write). Only the read-only hooks preflight runs for it.
+        // skips the overlay. A shared tree is still trusted: its guest writes there, and an untrusted tree
+        // opens on a prompt no hosted launch can answer. Trust entries are never removed.
         var owned = ctx.Work == WorkLocation.OwnedWorktree;
         var paths = PathsFor(ctx.Account);
 
@@ -138,7 +139,7 @@ internal sealed partial class CodexLauncher(
             );
         }
 
-        if (owned) {
+        if (owned || ctx.Work == WorkLocation.Shared) {
             // Step 3: pre-trust the worktree in the launch account's config.toml. Best-effort.
             try {
                 CodexConfigWriter.TrustWorktree(ctx.Worktree.Path, paths, logger);

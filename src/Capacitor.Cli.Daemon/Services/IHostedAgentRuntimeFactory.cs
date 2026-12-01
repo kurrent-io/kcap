@@ -256,5 +256,7 @@ internal sealed record RuntimeStartContext(
         // runtime writes its entries; every other runtime ignores it.
         InputLog?           InputLog = null,
         // The dispatch the server minted for the prompt a PTY runtime pastes; null for the daemon's own text
-        Guid?               LaunchDispatchId = null
+        Guid?               LaunchDispatchId = null,
+        // Where this launch's attachments were fetched, when that is the daemon store rather than the tree.
+        string?             AttachmentsDirectory = null
     );
