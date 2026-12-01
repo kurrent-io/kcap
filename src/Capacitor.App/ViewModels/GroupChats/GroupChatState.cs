@@ -4,7 +4,8 @@ namespace Capacitor.App.ViewModels.GroupChats;
 
 /// A group's detail with every entry read so far, in cursor order.
 public sealed record GroupChatState(GroupChatDetailDto Detail, IReadOnlyList<GroupChatEntryDto> Entries) {
-    public GroupChatParticipantDto Main => Detail.Participants.Single(p => p.IsMain);
+    /// The host when the detail names no main; null when it lists no participants.
+    public GroupChatParticipantDto? Main => Detail.Participants.FirstOrDefault(p => p.IsMain) ?? Detail.Participants.FirstOrDefault(p => p.IsHost);
     public bool IsOpen => Detail.State == GroupChatStates.Open;
 
     /// Equal when the detail reads the same and the same entries were read: each read deserializes fresh arrays, and a

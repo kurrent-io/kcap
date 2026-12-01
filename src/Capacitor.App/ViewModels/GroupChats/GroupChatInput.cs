@@ -246,7 +246,7 @@ public sealed class GroupChatInput : ChatInput {
     static GroupChatTurnDto? RunningTurn(GroupChatState state) =>
         state.Detail.Turns.FirstOrDefault(t => t.State == GroupChatStates.Running && t.Kind != GroupChatTurnKinds.Introduce);
 
-    string MainLabel(GroupChatState state) => _agentLabel(state.Main.Vendor);
+    string MainLabel(GroupChatState state) => state.Main is { } main ? _agentLabel(main.Vendor) : UnreadMain;
 
     string? RefusalOf(string? code) {
         var sentence = GroupChatCopy.Refusal(code, Read is { } state ? MainLabel(state) : UnreadMain, Read?.Detail.DaemonName is { Length: > 0 } daemon ? daemon : UnreadDaemon);
