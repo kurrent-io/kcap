@@ -35,6 +35,7 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
     // Set by a test before Orch is first read.
     readonly StrongBox<WireMockServer?>   _attachmentsApi = new();
     readonly StrongBox<FakeTimeProvider?> _clock          = new();
+    readonly CapturingLogger<AgentOrchestrator> _log      = new();
     UserHome?                             _home;
     DaemonConfig?                         _config;
 
@@ -48,7 +49,7 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
             c.WorktreeRoot = CanonicalPath.Resolve(c.WorktreeRoot);
         },
         httpClientFactory: _attachmentsApi.Value is { } api ? new UrlHttpClientFactory(api.Url!) : null,
-        timeProvider: _clock.Value);
+        timeProvider: _clock.Value, logger: _log);
 
     string CodexSessions => new CodexPaths(_home!, null).Sessions;
 
@@ -427,6 +428,38 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         _clock.Value.Advance(TimeSpan.FromSeconds(3));
 
         await Assert.That(await LinkedSession(host)).IsEqualTo(hostSession);
+    }
+
+    /// <summary>The opening matched is the text the runtime starts with: a launch that put anything in front of it
+    /// would make every guest's own rollout read as another launch's.</summary>
+    [Test]
+    public async Task A_codex_guest_is_started_with_the_prompt_its_rollout_is_matched_on() {
+        await AdoptedHost();
+
+        var guest = await Launch(Guest("guest", "You join the group as Gil."));
+
+        await Assert.That(_codex.LastContext!.Prompt).IsEqualTo(guest.Prompt);
+    }
+
+    /// <summary>A guest that stays unlinked while rollouts in its tree were passed over for their opening says so,
+    /// rather than leaving the operator to infer a mismatch from silence.</summary>
+    [Test]
+    public async Task A_guest_left_unlinked_by_the_opening_match_says_so() {
+        _clock.Value = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await AdoptedHost();
+        StageRollout(HeldPath, prompt: "A preamble. You join the group as Gil.");
+
+        var guest = await Launch(Guest("guest", "You join the group as Gil."));
+        for (var step = 0; step < 40 && !Warned(); step++) {
+            _clock.Value.Advance(TimeSpan.FromSeconds(2));
+            await Task.Delay(25);
+        }
+
+        await Assert.That(guest.VendorSession).IsNull();
+        await Assert.That(Warned()).IsTrue();
+
+        bool Warned() => _log.Entries.Any(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Warning
+                                            && e.Message.Contains(guest.Id) && e.Message.Contains("first message"));
     }
 
     [Test]

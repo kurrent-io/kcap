@@ -103,6 +103,9 @@ internal record AgentInstance(
     /// Set by the first call that starts this agent's hand-off takeover; it runs once.
     public int HandoffTakeoverStarted;
 
+    /// Rollouts in this agent's tree its discovery passed over because their first message does not open with its prompt.
+    public int OpeningMismatches;
+
     /// The agent this one continues, announced on every registration so the server can follow its wake-ups here.
     public string?              ContinuesAgentId  { get; init; }
 
@@ -6740,13 +6743,18 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         return ruledOut => {
             var neighbours = NeighbourSessions(agent, out var held);
             var opening    = held && !string.IsNullOrWhiteSpace(agent.Prompt) ? agent.Prompt : null;
-            while (CodexSessionRolloutLocator.TryLocateWinner(sessions, agent.Worktree.Path, spawnedAtUtc, ruledOut, opening) is { } found) {
+            while (CodexSessionRolloutLocator.TryLocateWinner(sessions, agent.Worktree.Path, spawnedAtUtc, ruledOut, opening, PassedOver) is { } found) {
                 if (!neighbours.Contains(found.SessionId)) return found;
                 ruledOut.Add(found.Path);
             }
 
             return null;
         };
+
+        void PassedOver(string rollout) {
+            Interlocked.Increment(ref agent.OpeningMismatches);
+            LogOpeningPassedOver(agent.Id, rollout);
+        }
     }
 
     /// <summary>The canonical session ids of every other agent holding this agent's shared tree, live or ledgered.</summary>
@@ -6863,6 +6871,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         if (agent.TranscriptPath is not null) return;
 
         LogSessionIdSlow(agent.Id, SessionIdSlowWarnAfter.TotalSeconds);
+        if (Volatile.Read(ref agent.OpeningMismatches) is > 0 and var passedOver) LogOpeningNeverMatched(agent.Id, passedOver);
 
         await agent.Runtime.WaitForExitAsync(TimeSpan.Zero).ConfigureAwait(false);
         if (!agent.Runtime.HasExited) return;
@@ -7869,6 +7878,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Agent {AgentId} still has no transcript {Seconds:F0}s after spawn; the surface is showing 'waiting for session to start'. Detection continues while the agent is running.")]
     partial void LogSessionIdSlow(string agentId, double seconds);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Agent {AgentId} passed over rollout {Rollout}: its first message does not open with the agent's launch prompt")]
+    partial void LogOpeningPassedOver(string agentId, string rollout);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Agent {AgentId} has not linked its session, and {Count} rollout(s) in its shared tree were passed over because their first message does not open with its launch prompt. If one is its own, the text Codex was started with no longer begins with that prompt, and the agent never links")]
+    partial void LogOpeningNeverMatched(string agentId, int count);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Agent {AgentId} has exited (code {ExitCode}) though its output had not ended; ending its run")]
     partial void LogExitFoundByLivenessCheck(string agentId, int? exitCode);
