@@ -184,7 +184,7 @@ static class McpContextServer {
     }
 
     const string ReadFromTranscript = "your answer will be read from your transcript instead.";
-    const string TooLong            = "Your answer is longer than 65,536 characters; shorten it and call post_reply again.";
+    const string TooLong            = "Your answer is longer than 65,536 bytes; shorten it and call post_reply again.";
 
     static async Task<(string Text, bool IsError)> PostReplyAsync(HttpClient client, string bridge, JsonObject? arguments) {
         ContextPostReplyBody body;
