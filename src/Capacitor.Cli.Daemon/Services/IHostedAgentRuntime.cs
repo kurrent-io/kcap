@@ -14,6 +14,11 @@ internal interface IHostedAgentRuntime : IAsyncDisposable {
     /// decision against. Only the Codex app-server runtime reports something other than "pty".</summary>
     string RuntimeTransport => "pty";
 
+    /// <summary>The transport the resume ledger records and the factory is asked about on a restart. It differs from
+    /// <see cref="RuntimeTransport"/> only for a runtime the server's transport tokens cannot name, which must still
+    /// register as "pty".</summary>
+    string ResumeTransport => RuntimeTransport;
+
     /// <summary>What the vendor's resume takes when it is not the session id; recorded as the vendor
     /// session in the resume ledger. Null when the session id is enough.</summary>
     string? VendorResumeToken => null;

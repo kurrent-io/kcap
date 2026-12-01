@@ -40,7 +40,7 @@ internal partial class AgentOrchestrator {
     bool IsResumableParticipant(AgentInstance a) =>
         a is { Kind: LaunchKind.ReviewFlow, IsPrivate: false } && !IsResumableReviewer(a)
      && _runtimeFactories.TryGetValue(a.Vendor, out var factory)
-     && factory.SupportsReviewerRestartResume(a.RuntimeTransport, a.Work);
+     && factory.SupportsReviewerRestartResume(a.ResumeTransport, a.Work);
 
     bool IsLedgered(AgentInstance a) => IsInteractive(a) || IsResumableParticipant(a);
 
@@ -500,7 +500,7 @@ internal partial class AgentOrchestrator {
             AccountLabel:           agent.Account?.Label,
             HandoffSource:          agent.HandoffSource);
 
-        return NewRunningEntry(agent.Id, agent.Vendor, agent.RuntimeTransport, agent.SessionId, agent.VendorSession, launch, prior) with {
+        return NewRunningEntry(agent.Id, agent.Vendor, agent.ResumeTransport, agent.SessionId, agent.VendorSession, launch, prior) with {
             HasTerminal = agent.Runtime.EmitsTerminalOutput, TranscriptFormat = TranscriptFormatOf(agent),
             TranscriptPath = agent.TranscriptPath,
             AwaitingInput = agent.ActivityClock.NothingInFlight,
@@ -1958,7 +1958,7 @@ internal partial class AgentOrchestrator {
                 DaemonId              = _daemonId,
                 DaemonInstanceId      = _config.InstanceId,
                 UpdatedAt             = _time.GetUtcNow(),
-                Transport             = agent.RuntimeTransport,
+                Transport             = agent.ResumeTransport,
                 HasTerminal           = agent.Runtime.EmitsTerminalOutput,
                 TranscriptFormat      = TranscriptFormatOf(agent),
                 // A resumed Claude finds its transcript again after the spawn; until then it is the same file.

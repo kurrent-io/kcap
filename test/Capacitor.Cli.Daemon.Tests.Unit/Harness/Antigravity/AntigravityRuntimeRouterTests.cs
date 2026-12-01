@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core.Harness.Antigravity;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 using Capacitor.Cli.Daemon.Services;
@@ -92,6 +93,20 @@ public class AntigravityRuntimeRouterTests {
         await Assert.That(rig.Launched).IsEqualTo("engine");
         await Assert.That(router.CliPath).IsEqualTo(Installed.BinaryPath);
         await Assert.That(((IHostedAgentRuntimeFactory)router).SupportsRestartResume(null)).IsFalse();
+    }
+
+    /// <summary>The ledger names the engine's transport, so a restart after agy was installed still asks the engine,
+    /// which cannot resume; agy would be handed a conversation it never created.</summary>
+    [Test]
+    public async Task Recorded_engine_transport_is_not_resumed_even_with_agy() {
+        IHostedAgentRuntimeFactory router = new Rig { AgyInstalled = true, AppInstalled = true }.Router(Config());
+
+        await Assert.That(router.SupportsRestartResume(AntigravityEngineRuntime.Transport)).IsFalse();
+        await Assert.That(router.SupportsReviewerRestartResume(AntigravityEngineRuntime.Transport, WorkLocation.OwnedWorktree)).IsFalse();
+        await Assert.That(router.ResumesIdleWithoutPrompt(AntigravityEngineRuntime.Transport)).IsFalse();
+
+        // The control: agy's own agents keep resuming on agy.
+        await Assert.That(router.SupportsRestartResume("pty")).IsTrue();
     }
 
     [Test]

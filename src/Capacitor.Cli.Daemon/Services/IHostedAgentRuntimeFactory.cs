@@ -51,6 +51,10 @@ internal interface IHostedAgentRuntimeFactory {
     /// </summary>
     UnattendedSupport DescribeUnattendedSupport() => new(SupportsUnattended, null);
 
+    /// <summary>The build advertised for this vendor. The default runs <paramref name="probeCli"/> on
+    /// <see cref="CliPath"/>; a factory whose binary is not a CLI answers without running it.</summary>
+    string? AdvertisedCliVersion(Func<string, string?> probeCli) => CliPath is { Length: > 0 } path ? probeCli(path) : null;
+
     /// <summary>Whether a <see cref="LaunchKind.Review"/> launch gets the <c>kcap mcp review</c> tools and
     /// review prompt here. A runtime without them would host a PR reviewer with no review surface.</summary>
     bool SupportsPrReview => false;

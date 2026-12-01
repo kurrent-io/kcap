@@ -186,11 +186,34 @@ public class AntigravityReviewerReapingTests {
             .Any(r => r.AgentId == "engine-pid-1" && r.Pid == Environment.ProcessId)).IsTrue();
     }
 
+    /// <summary>The ledger records the engine's own transport, which is what keeps a restart from asking agy to resume
+    /// it, while registration keeps the "pty" the server's transport check expects.</summary>
+    [Test]
+    public async Task Engine_agent_ledger_records_the_engine_transport() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var factory = new EngineRuntimeSpyFactory();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(),
+            new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+
+        await orch.HandleLaunchAgentForTest(new LaunchAgentCommand(
+            AgentId: "engine-ledger-1", Prompt: "do the thing", Model: "auto", Effort: null,
+            RepoPath: repoPath, Tools: null, AttachmentIds: null, Vendor: "antigravity"));
+
+        await Assert.That(orch.ResumeLedger!.TryRead("engine-ledger-1")?.Transport).IsEqualTo(AntigravityEngineRuntime.Transport);
+        await Assert.That(factory.LastRuntime!.RuntimeTransport).IsEqualTo("pty");
+    }
+
     /// <summary>The real engine runtime over a fake engine whose pid is this live test process.</summary>
     sealed class EngineRuntimeSpyFactory : IHostedAgentRuntimeFactory {
         public string CliPath            => "unused-by-this-double";
         public string Vendor             => "antigravity";
         public bool   SupportsUnattended => true;
+
+        public IHostedAgentRuntime? LastRuntime { get; private set; }
 
         public bool IsAvailable() => true;
 
@@ -199,6 +222,7 @@ public class AntigravityReviewerReapingTests {
                 new FakeEngineProcess(pid: Environment.ProcessId), new FakeEngineClient(), "cascade-1", "MODEL_ID", "gemini-pro",
                 ctx.Worktree.Path, new EnginePermissionPolicy(true, new HashSet<string>()),
                 NullLogger.Instance, TimeProvider.System, onDisposed: null, journal: null);
+            LastRuntime = runtime;
 
             return Task.FromResult(new HostedRuntimeStart(runtime, McpConfigPath: null, Transcript: runtime));
         }

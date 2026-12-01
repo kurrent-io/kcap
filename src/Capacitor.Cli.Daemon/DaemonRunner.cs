@@ -1626,12 +1626,12 @@ public static partial class DaemonRunner {
         // A vendor whose binary is unresolved is not probed at all — its version stays null, exactly as
         // an inline probe of an empty path would leave it.
         var codexFromResolution = codex.Probed;
-        var probePaths = unattended
+        var probed = unattended
             .Where(v => !(codexFromResolution && IsCodex(v)))
-            .Where(v => byVendor.TryGetValue(v, out var f) && !string.IsNullOrEmpty(f.CliPath))
-            .ToDictionary(v => v, v => byVendor[v].CliPath, StringComparer.Ordinal);
+            .Where(byVendor.ContainsKey)
+            .ToArray();
         var probedVersions = ProbeVendorsConcurrently(
-            probePaths.Keys, vendor => ProbeCliVersion(probePaths[vendor]), timedOut: null);
+            probed, vendor => byVendor[vendor].AdvertisedCliVersion(ProbeCliVersion), timedOut: null);
 
         var capabilities = new List<UnattendedVendorCapability>();
         foreach (var vendor in unattended) {

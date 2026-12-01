@@ -306,6 +306,9 @@ internal record AgentInstance(
     /// registration and every reconnect re-registration (the same instance survives a reconnect).</summary>
     public string RuntimeTransport => Runtime.RuntimeTransport;
 
+    /// <summary><see cref="IHostedAgentRuntime.ResumeTransport"/>: what the resume ledger records.</summary>
+    public string ResumeTransport => Runtime.ResumeTransport;
+
     /// <summary>Single-flight teardown latch — a plain field (not a property) so
     /// <see cref="System.Threading.Interlocked.CompareExchange(ref int,int,int)"/> can gate it. Exactly
     /// one teardown runs even if the launch-catch and the read-loop's finally race.</summary>

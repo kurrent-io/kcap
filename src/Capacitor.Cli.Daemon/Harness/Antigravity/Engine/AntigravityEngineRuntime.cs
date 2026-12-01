@@ -114,7 +114,11 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     /// <summary>Assigned by the factory before the first turn; a null clock stamps nothing.</summary>
     internal AgentActivityClock? ActivityClock { get; set; }
 
+    /// <summary>Recorded in the resume ledger only: the server knows no such transport, so registration still says "pty".</summary>
+    internal const string Transport = "antigravity-app-engine";
+
     public string Vendor              => "antigravity";
+    public string ResumeTransport     => Transport;
     public int    Pid                 => _proc.Pid;
     public bool   EmitsTerminalOutput => false;
 

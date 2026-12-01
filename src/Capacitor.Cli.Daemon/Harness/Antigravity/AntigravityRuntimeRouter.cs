@@ -18,11 +18,18 @@ internal sealed class AntigravityRuntimeRouter(AntigravityHostedAgentRuntimeFact
 
     IHostedAgentRuntimeFactory Route => _agy.IsAvailable() ? _agy : _engine;
 
+    /// <summary>An agent the engine ran is asked about on the engine, whichever route is current: agy cannot resume a
+    /// conversation it never created.</summary>
+    IHostedAgentRuntimeFactory RouteFor(string? runtimeTransport) =>
+        runtimeTransport == AntigravityEngineRuntime.Transport ? _engine : Route;
+
     public string Vendor => _agy.Vendor;
 
     public bool IsAvailable() => _agy.IsAvailable() || _engine.IsAvailable();
 
     public string CliPath => Route.CliPath;
+
+    public string? AdvertisedCliVersion(Func<string, string?> probeCli) => Route.AdvertisedCliVersion(probeCli);
 
     public bool SupportsUnattended => Route.SupportsUnattended;
 
@@ -42,12 +49,12 @@ internal sealed class AntigravityRuntimeRouter(AntigravityHostedAgentRuntimeFact
 
     public bool SupportsModelSelection => Route.SupportsModelSelection;
 
-    public bool SupportsRestartResume(string? runtimeTransport) => Route.SupportsRestartResume(runtimeTransport);
+    public bool SupportsRestartResume(string? runtimeTransport) => RouteFor(runtimeTransport).SupportsRestartResume(runtimeTransport);
 
     public bool SupportsReviewerRestartResume(string? runtimeTransport, WorkLocation work) =>
-        Route.SupportsReviewerRestartResume(runtimeTransport, work);
+        RouteFor(runtimeTransport).SupportsReviewerRestartResume(runtimeTransport, work);
 
-    public bool ResumesIdleWithoutPrompt(string? runtimeTransport) => Route.ResumesIdleWithoutPrompt(runtimeTransport);
+    public bool ResumesIdleWithoutPrompt(string? runtimeTransport) => RouteFor(runtimeTransport).ResumesIdleWithoutPrompt(runtimeTransport);
 
     public bool ReportsLostWork(string? transcriptPath) => Route.ReportsLostWork(transcriptPath);
 

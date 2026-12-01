@@ -61,6 +61,9 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
     public bool IsAvailable() => findEngine() is not null;
 
+    /// <summary>The app's version: the engine has no version flag, and run with one it starts serving.</summary>
+    public string? AdvertisedCliVersion(Func<string, string?> probeCli) => findEngine()?.AppVersion;
+
     public bool SupportsUnattended => DescribeUnattendedSupport().Supported;
 
     public bool ReviewFlowRedirectsHome => true;
