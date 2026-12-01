@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
@@ -271,6 +272,56 @@ public class ServerConnectionAdvertisementTests {
 
         await Assert.That(adoptOnly).DoesNotContain(DaemonCapabilities.SharedWorkspace);
         await Assert.That(both).Contains(DaemonCapabilities.SharedWorkspace);
+    }
+
+    [Test]
+    public async Task Every_advertised_token_has_its_handler() {
+        var config = new DaemonConfig { Name = "test", ServerUrl = "http://127.0.0.1:1", ConfigRoot = Config.Root };
+        await using var conn = new ServerConnection(config, new FixedCredentialSource(), NullLoggerFactory.Instance,
+            NullLogger<ServerConnection>.Instance, TimeProvider.System);
+        conn.OnCompactAgent += _ => Task.CompletedTask;
+        conn.AdoptSharedWorkspaceHandler   = _ => Task.FromResult(default(SharedWorkspaceResponse));
+        conn.ReleaseSharedWorkspaceHandler = _ => Task.FromResult(default(SharedWorkspaceResponse));
+        conn.ContextServerReady            = () => true;
+
+        await Assert.That(conn.AdvertisedCapabilities ?? []).DoesNotContain(DaemonCapabilities.ContextSeed);
+    }
+
+    [Test]
+    public async Task The_context_server_is_claimed_only_while_it_can_be_served() {
+        var config = new DaemonConfig { Name = "test", ServerUrl = "http://127.0.0.1:1", ConfigRoot = Config.Root };
+        await using var conn = new ServerConnection(config, new FixedCredentialSource(), NullLoggerFactory.Instance,
+            NullLogger<ServerConnection>.Instance, TimeProvider.System);
+        var ready = false;
+        conn.ContextServerReady = () => ready;
+
+        var unready = conn.AdvertisedCapabilities ?? [];
+        ready = true;
+
+        await Assert.That(unready).DoesNotContain(DaemonCapabilities.ContextServer);
+        await Assert.That(conn.AdvertisedCapabilities ?? []).Contains(DaemonCapabilities.ContextServer);
+    }
+
+    /// <summary>Only an installed vendor's claims go out, on a connect and on a capability update alike.</summary>
+    [Test]
+    public async Task Connect_and_update_carry_the_installed_vendors_context_claims() {
+        var config = new DaemonConfig {
+            Name = "test", ServerUrl = "http://127.0.0.1:1", ConfigRoot = Config.Root, SupportedVendors = ["claude"],
+        };
+        await using var conn = new ServerConnection(config, new FixedCredentialSource(), NullLoggerFactory.Instance,
+            NullLogger<ServerConnection>.Instance, TimeProvider.System);
+        conn.HostedRuntimeFactories = new Dictionary<string, IHostedAgentRuntimeFactory>(StringComparer.Ordinal) {
+            ["claude"] = new SpyHostedAgentRuntimeFactory("claude") { ContextClaims = [HostedVendorCapabilities.ReservedServer] },
+            ["cursor"] = new SpyHostedAgentRuntimeFactory("cursor") { ContextClaims = [HostedVendorCapabilities.TurnAttest] },
+        };
+        conn.ContextServerReady = () => true;
+
+        var connect = conn.BuildDaemonConnect("mac", [], [], null, config.Advertisement).HostedVendorCapabilities;
+        var update  = conn.BuildCapabilitiesUpdate(config.Advertisement).HostedVendorCapabilities;
+
+        await Assert.That(connect!.Keys).IsEquivalentTo(["claude"]);
+        await Assert.That(connect["claude"]).IsEquivalentTo([HostedVendorCapabilities.ReservedServer]);
+        await Assert.That(update!["claude"]).IsEquivalentTo([HostedVendorCapabilities.ReservedServer]);
     }
 
     [Test]

@@ -98,6 +98,9 @@ internal sealed partial class MuseHostedAgentRuntimeFactory : IHostedAgentRuntim
 
     public string Vendor => DaemonRunner.MuseVendor;
 
+    /// <summary>No reserved server: a resumed session drops it.</summary>
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [Core.ContextLog.HostedVendorCapabilities.TurnAttest];
+
     public string CliPath => _config.MusePath;
 
     public bool IsAvailable() => _binaryExists(_config.MusePath);

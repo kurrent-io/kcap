@@ -139,9 +139,12 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     public IReviewerModelResolver? ReviewerModelResolver => null;
 
     /// <summary>The reserved server rides <c>session/new</c>, and its calls can be approved only where the permission
-    /// frame names the server.</summary>
-    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) =>
-        descriptor is { SupportsMcpServers: true, ParsesMcpServerIdentity: true } ? [HostedVendorCapabilities.ReservedServer] : [];
+    /// frame names the server. Every ACP prompt answers with its turn's stop reason.</summary>
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [
+        .. descriptor is { SupportsMcpServers: true, ParsesMcpServerIdentity: true }
+            ? [HostedVendorCapabilities.ReservedServer] : Array.Empty<string>(),
+        HostedVendorCapabilities.TurnAttest,
+    ];
 
     /// <summary>Delegated to the descriptor's selector, which is the single source of truth for model
     /// selection. Deliberately NOT a type test for <c>NoOpModelSelector</c>: a vendor's own selector

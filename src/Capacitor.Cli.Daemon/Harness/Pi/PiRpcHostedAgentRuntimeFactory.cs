@@ -60,6 +60,9 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
 
     public string Vendor => "pi";
 
+    /// <summary>No MCP channel, so no reserved server.</summary>
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [Core.ContextLog.HostedVendorCapabilities.TurnAttest];
+
     public string CliPath => config.PiPath;
 
     public bool IsAvailable() => _binaryExists(config.PiPath);

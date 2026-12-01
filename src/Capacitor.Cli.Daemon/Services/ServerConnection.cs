@@ -12,6 +12,7 @@ using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.SharedWorkspaces;
+using Capacitor.Cli.Daemon.Services.ContextLog;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
 using LogCursor = Capacitor.Models.Transcripts.ContextLog.LogCursor;
@@ -190,11 +191,30 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// <summary>Set by what serves attached agents, where it is offered; nothing else claims them.</summary>
     internal bool AdvertisesSteering { get; set; }
 
+    /// <summary>Whether a launch can be handed the reserved context server: the bridge is listening and the kcap
+    /// binary is known.</summary>
+    internal Func<bool>? ContextServerReady { get; set; }
+
+    /// <summary>The runtime factories by vendor, whose context claims are advertised for each installed vendor.</summary>
+    internal IReadOnlyDictionary<string, IHostedAgentRuntimeFactory>? HostedRuntimeFactories { get; set; }
+
+    Dictionary<string, string[]>? AdvertisedHostedVendorCapabilities(UnattendedAdvertisement advertised) {
+        if (HostedRuntimeFactories is not { } factories) return null;
+
+        var installed = (_config.SupportedVendors ?? []).ToHashSet(StringComparer.Ordinal);
+        var available = factories.Where(f => installed.Contains(f.Key)).ToDictionary(StringComparer.Ordinal);
+        var versions  = new Dictionary<string, string?>(StringComparer.Ordinal);
+        foreach (var c in advertised.Capabilities ?? []) versions[c.Vendor] = c.CliVersion;
+
+        return HostedVendorCapabilityMatrix.Build(available, versions, ContextServerReady?.Invoke() == true);
+    }
+
     internal string[]? AdvertisedCapabilities {
         get {
             string[] advertised = [
                 .. AdvertisesSteering ? [DaemonCapabilities.Steering] : Array.Empty<string>(),
                 .. OnCompactAgent is not null ? [DaemonCapabilities.Compaction] : Array.Empty<string>(),
+                .. ContextServerReady?.Invoke() == true ? [DaemonCapabilities.ContextServer] : Array.Empty<string>(),
                 .. AdoptSharedWorkspaceHandler is not null && ReleaseSharedWorkspaceHandler is not null
                     ? [DaemonCapabilities.SharedWorkspace] : Array.Empty<string>(),
             ];
@@ -784,7 +804,8 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
             HeadlessVendors: AdvertisedHeadlessVendors(),
             SupportsScratchWorkspace: true,
             SupportsHandoffLaunch: true, SupportsResumeInPlace: true, SupportsDenyMessage: true, SupportsInputAcks: true,
-            Capabilities: AdvertisedCapabilities);
+            Capabilities: AdvertisedCapabilities,
+            HostedVendorCapabilities: AdvertisedHostedVendorCapabilities(advertised));
     }
 
     async Task DaemonConnectCoreAsync(RegistrationAttempt attempt) {
@@ -966,7 +987,8 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     internal DaemonCapabilitiesUpdate BuildCapabilitiesUpdate(UnattendedAdvertisement advertised) => new(
         _config.MaxConcurrentAgents, _config.SupportedVendors, _config.UnattendedVendors, advertised.Capabilities,
         _config.AcpPresetVendors, _config.PermissionModeVendors, _config.PrReviewVendors,
-        _config.VendorModels, _config.VendorModelsByAccount, AdvertisedHeadlessVendors(), AdvertisedCapabilities);
+        _config.VendorModels, _config.VendorModelsByAccount, AdvertisedHeadlessVendors(), AdvertisedCapabilities,
+        AdvertisedHostedVendorCapabilities(advertised));
 
     internal virtual Task<DaemonCapabilitiesUpdateResponse?> InvokeUpdateCapabilitiesRawAsync(DaemonCapabilitiesUpdate update) =>
         _hub.InvokeAsync<DaemonCapabilitiesUpdateResponse?>(UpdateCapabilitiesMethod, update, cancellationToken: _ct);
