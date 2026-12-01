@@ -1210,14 +1210,15 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
             ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null,
-            ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null)
+            ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null,
+            IObservable<string>? cardAgentIds = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts, readingPositions), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
                findMemory: findMemory, models: models, wakeUps: wakeUps, chatMarks: chatMarks, promptImages: promptImages,
-               readingPositions: readingPositions, usage: usage) { }
+               readingPositions: readingPositions, usage: usage, cardAgentIds: cardAgentIds) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -1232,7 +1233,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
             ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null,
-            ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null) {
+            ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null,
+            IObservable<string>? cardAgentIds = null) {
         ReadingPositions = readingPositions;
         Topics = new(_items, chatMarks);
         _promptImages = promptImages ?? PromptImageFiles.Local;
@@ -1301,7 +1303,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 .Subscribe(_ => lookup.Restart(SenderLabels(Topics.Everything()))).DisposeWith(_disposables);
         }
         Cards = new PendingCardsViewModel(
-            agentId, origin, sessionId ?? Observable.Return<string?>(null), permissions, _rootSubject,
+            cardAgentIds ?? Observable.Return(agentId), origin, sessionId ?? Observable.Return<string?>(null), permissions, _rootSubject,
             localDaemonOnAppServer, viewerAccess);
         _hasPendingCards = Cards.WhenAnyValue(c => c.HasPendingCards)
             .ToProperty(this, x => x.HasPendingCards, initialValue: Cards.HasPendingCards)
