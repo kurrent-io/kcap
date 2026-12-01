@@ -6,6 +6,7 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
+using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels;
 
@@ -72,6 +73,16 @@ public partial class WorkContextView : UserControl {
             pane.FileLooseEnds(section);
     }
 
+    Flyout? _pageMenu;
+
+    void OnPageMenuOpening(object? sender, EventArgs e) => _pageMenu = sender as Flyout;
+
+    async void OnPageCopyLinkClick(object? sender, RoutedEventArgs e) {
+        var row = _pageMenu?.Target;
+        _pageMenu?.Hide();
+        if (row?.DataContext is PageRow page) await CopyTextAsync(row, page.Url);
+    }
+
     void OnBookmarkColorsOpening(object? sender, EventArgs e) {
         _colours = sender as FlyoutBase;
         _colouring = _colours?.Target?.DataContext as ChatBookmark;
@@ -122,7 +133,15 @@ public partial class WorkContextView : UserControl {
         _copyTarget = control;
         _copyRestore = (_, _) => ClearCopyFlash();
         control.PointerExited += _copyRestore;
+        // A copy from a context menu lands after the pointer has already left the row, so no exit will clear it.
+        var mine = ++_copies;
+        if (!control.IsPointerOver)
+            DispatcherTimer.RunOnce(() => { if (_copies == mine) ClearCopyFlash(); }, CopiedFor);
     }
+
+    int _copies;
+
+    static readonly TimeSpan CopiedFor = TimeSpan.FromSeconds(1.5);
 
     Control? _copyTarget;
     string? _copyRestoreText;
