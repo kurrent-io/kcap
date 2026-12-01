@@ -35,4 +35,12 @@ public class GroupChatCopyTests {
     [Test]
     public async Task A_failed_join_names_its_agent() =>
         await Assert.That(GroupChatCopy.JoinFailed("Codex")).IsEqualTo("Codex couldn't join");
+
+    [Test]
+    public async Task A_failed_turn_names_its_agent_and_reason() =>
+        await Assert.That(GroupChatCopy.TurnFailed("Codex", "usage limit reached")).IsEqualTo("Codex couldn't finish: usage limit reached");
+
+    [Test]
+    public async Task A_failed_turn_without_a_reason_names_its_agent() =>
+        await Assert.That(GroupChatCopy.TurnFailed("Codex", null)).IsEqualTo("Codex couldn't finish");
 }
