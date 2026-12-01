@@ -570,7 +570,9 @@ jobs:
           if-no-files-found: error
 
   # The hardened runtime is enforced when the binary runs, not when it is signed, so the smoke test
-  # runs the signed archive. Its runner holds only a read token for kcap-server.
+  # runs the signed archive. Its runner holds only a read token for kcap-server: it runs that
+  # release's binaries, so it takes none of this workflow's permissions, id-token above all, which
+  # would let them mint the OIDC token npm's trusted publishing accepts from this workflow.
   # Each rid publishes on its own: a matrix job's needs wait on every leg and report them as one
   # result, so a publish leg reads only what its own rid's legs uploaded, and a download fails when
   # that leg did not produce it.
@@ -578,6 +580,7 @@ jobs:
     name: Smoke-start the local bundle (${{ matrix.rid }})
     needs: local-bundle
     if: ${{ !cancelled() && needs.local-bundle.result != 'skipped' }}
+    permissions: {}
     strategy:
       fail-fast: false
       matrix:
