@@ -394,14 +394,16 @@ internal sealed partial class AcpInteractionBridge(
             return CancelledResult();
         }
 
-        // Read-only, ahead of every layer that could approve: a write, or a call whose kind says nothing, is refused,
-        // and a command or a mode switch, which can write, reaches a person at least.
+        // Read-only, ahead of every layer that could approve: a write, a fetch, an unnamed tool (an ambient MCP server's
+        // write arrives as `other`) or a call whose kind says nothing is refused, the agent's own context tools excepted;
+        // a command or a mode switch, which can write, reaches a person at least.
         var readOnly = unattendedPolicy == AcpUnattendedInteractionPolicy.Disabled && Posture == AgentPostures.ReadOnly;
         var rawKind  = TryGetToolKind(parsed.ToolCall);
         // A kind outside the protocol's set says no more than a missing one.
         var kind     = AcpToolKind.Normalize(rawKind) == rawKind ? rawKind : null;
 
-        if (readOnly && kind is null or AcpToolKind.Edit or AcpToolKind.Move or AcpToolKind.Delete && !IsReservedContextCall(parsed.ToolCall, kind)) {
+        if (readOnly && kind is null or AcpToolKind.Edit or AcpToolKind.Move or AcpToolKind.Delete or AcpToolKind.Other or AcpToolKind.Fetch
+                     && !IsReservedContextCall(parsed.ToolCall, kind)) {
             LogReadOnlyRefused(agentId, kind ?? "(none)", TryGetToolTitle(parsed.ToolCall) ?? "(untitled)");
 
             return DenyResult(options);
@@ -1078,7 +1080,7 @@ internal sealed partial class AcpInteractionBridge(
     /// <summary>A call on this launch's own reserved context server. Kiro names no kind on any frame, this one's
     /// included, so a read-only refusal of kind-less frames would otherwise cut a guest off from it.</summary>
     bool IsReservedContextCall(JsonElement toolCall, string? kind) =>
-        kind is null
+        kind is null or AcpToolKind.Other
      && contextServerId is not null
      && contextToolName?.Invoke(toolCall) is { } qualified
      && ContextServerTool.IsReserved(qualified, contextServerId);
