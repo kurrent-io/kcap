@@ -118,6 +118,26 @@ public class GroupChatInputTests {
 
         await Assert.That(await input.SendAsync("go on", [], default)).IsEqualTo(ChatSendOutcome.Rejected);
         await Assert.That(input.Hint).IsEqualTo("You can't send to this conversation");
+
+        await input.SendAsync("still there?", [], default);
+        await Assert.That(rig.Lane.UserInputs.Select(u => u.Text)).IsEquivalentTo(["still there?"]);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_refusal_before_the_first_read_names_the_main_agent() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Epoch: 1));
+        rig.Client.GetAsync(default!, default).ReturnsForAnyArgs(new TaskCompletionSource<GroupChatCall<GroupChatDetailDto>>().Task);
+        rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
+            new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.ParticipantUnknown)));
+        using var input = new GroupChatInput(Own(rig), rig.Session, rig.Client, HostedHarnessCatalog.LabelFor);
+        rig.Connect();
+        await Until(() => rig.Client.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.GetAsync)));
+
+        await input.SendAsync("go on", [], default);
+
+        await Assert.That(input.Hint).IsEqualTo("The main agent has left this conversation.");
     });
 
     [Test]

@@ -257,6 +257,50 @@ public class ContinueWithViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public Task Picking_another_harness_after_a_failure_brings_in_a_new_guest() => Run(async f => {
+        f.Vendors.OnNext(["claude", "codex", "gemini"]);
+        f.Creates(participant: "p2");
+        f.Rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
+            new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.DaemonOffline)));
+        await f.Vm.ContinueCommand.Execute();
+
+        f.Rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
+        f.Rig.Client.InviteAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written("p3")));
+        f.Vm.Opened();
+        await f.Vm.ChooseHarnessAsync("gemini");
+        await f.Vm.ContinueCommand.Execute();
+
+        var created = f.Requests<CreateGroupChatRequestDto>(nameof(IGroupChatClient.CreateAsync)).Single();
+        var invited = f.Requests<InviteGroupChatParticipantRequestDto>(nameof(IGroupChatClient.InviteAsync)).Single();
+        await Assert.That(invited.Vendor).IsEqualTo("gemini");
+        await Assert.That(invited.RequestId).IsNotEqualTo(created.RequestId);
+        await f.Rig.Client.Received(1).MakeMainAsync("g1", "p3", Arg.Any<CancellationToken>());
+        await f.Rig.Client.Received(1).MakeMainAsync("g1", "p2", Arg.Any<CancellationToken>());
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Edited_text_after_an_unconfirmed_post_goes_out_under_a_new_id() => Run(async f => {
+        f.Creates();
+        f.Rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
+            new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Unknown)));
+        f.Composer = "go on";
+        f.Vm.Opened();
+        await f.Vm.ContinueCommand.Execute();
+
+        f.Rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
+        f.Composer = "go on, carefully";
+        f.Vm.Opened();
+        await f.Vm.ContinueCommand.Execute();
+
+        var posts = f.Requests<PostGroupChatMessageRequestDto>(nameof(IGroupChatClient.PostAsync));
+        await Assert.That(posts.Select(p => p.Text ?? "")).IsEquivalentTo(["go on", "go on, carefully"], CollectionOrdering.Matching);
+        await Assert.That(posts[1].MessageId).IsNotEqualTo(posts[0].MessageId);
+        await Assert.That(f.Calls().Count(c => c == nameof(IGroupChatClient.CreateAsync))).IsEqualTo(1);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public Task A_finished_continue_closes_and_the_next_one_starts_fresh() => Run(async f => {
         f.Creates();
         var completed = 0;
