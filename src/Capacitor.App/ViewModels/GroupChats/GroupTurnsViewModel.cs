@@ -165,6 +165,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
                     GroupChatTurnFailureCodes.TurnFailed => Failed(GroupChatCopy.AskFailed(agent, FailureOf(state, turn.TurnId))),
                     GroupChatTurnFailureCodes.HostNotResumable => Failed(GroupChatCopy.AskNotResumable(agent)),
                     GroupChatTurnFailureCodes.GroupClosed => new(key, $"The conversation closed before {agent} answered", null, false, () => Task.CompletedTask),
+                    GroupChatTurnFailureCodes.RecipientBecameMain => new(key, GroupChatCopy.AskRecipientBecameMain(agent), null, false, () => Task.CompletedTask),
                     _ => Failed($"{agent} didn't answer"),
                 },
                 _ => null,

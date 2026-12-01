@@ -222,7 +222,11 @@ public static class GroupTimeline {
                 var turn = detail.Turns.FirstOrDefault(t => t.TurnId == entry.TurnId);
                 var failed = Find(detail, turn?.ParticipantId ?? entry.ParticipantId);
                 var label = agentLabel(failed?.Vendor ?? "");
-                return Note(turn?.Reason == GroupChatTurnFailureCodes.HostNotResumable ? GroupChatCopy.NotResumable(label) : GroupChatCopy.TurnFailed(label, reason), entry.At);
+                return Note(turn?.Reason switch {
+                    GroupChatTurnFailureCodes.HostNotResumable => GroupChatCopy.NotResumable(label),
+                    GroupChatTurnFailureCodes.RecipientBecameMain => GroupChatCopy.AskRecipientBecameMain(label),
+                    _ => GroupChatCopy.TurnFailed(label, reason),
+                }, entry.At);
             default:
                 return null;
         }
