@@ -3234,6 +3234,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 }
 
                 worktree = WorktreeInfo.Borrowed(join.Path!);
+            } else if (resume is { Work: WorkLocation.Shared }) {
+                var join = await SharedWorkspaces.RejoinAsync(agentId, resume.Worktree.Path);
+                if (join.Refusal is { } joinRefused) {
+                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, joinRefused);
+
+                    return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
+                }
+
+                worktree = WorktreeInfo.Borrowed(join.Path!);
             } else if (resume is not null) {
                 worktree = resume.Worktree;
             } else if (cmd.SharedWorkspace is { } shared) {

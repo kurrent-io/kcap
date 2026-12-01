@@ -5,6 +5,7 @@ using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
+using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using WireMock.RequestBuilders;
@@ -573,6 +574,63 @@ public class AgentOrchestratorContinueTests : IDisposable {
 
         await Assert.That(agent.TranscriptPath).IsEqualTo(own);
         await Assert.That(Declares().Single()["session_id"]!.GetValue<string>()).IsEqualTo(SessionIds.Canonical(pinned));
+    }
+
+    ResumeLedgerEntry SharedEntry(Fixture f, string? vendorSession = null) {
+        var entry = Entry(f, vendorSession: vendorSession, work: WorkLocation.Shared);
+        f.Orch.SharedWorkspaceHolds.Adopt("g1", entry.Launch.WorktreePath, "host");
+        f.Orch.SharedWorkspaceHolds.AddHolder("g1", OldAgent);
+
+        return entry;
+    }
+
+    /// <summary>The successor runs in the held tree, so it holds it too: the tree outlives the handover and a release
+    /// waits for the successor's exit.</summary>
+    [Test]
+    public async Task A_continuation_of_a_shared_entry_takes_its_place_in_the_hold() {
+        var f = Build();
+        await using var _ = f.Orch;
+        var entry = SharedEntry(f);
+
+        var outcome   = await f.Orch.ContinueEntryAsync(entry, "native_resume_unsupported", CancellationToken.None);
+        var successor = f.Factory.Starts.Single().Ctx.AgentId;
+
+        await Assert.That(outcome).IsEqualTo(ResumeOutcome.Continued);
+        string[] agents = [];
+        for (var deadline = DateTime.UtcNow.AddSeconds(10); DateTime.UtcNow < deadline; await Task.Delay(20)) {
+            agents = f.Orch.SharedWorkspaceHolds.Find("g1")!.Agents;
+            if (!agents.Contains(OldAgent)) break;
+        }
+        await Assert.That(agents).IsEquivalentTo(["host", successor]);
+    }
+
+    [Test]
+    public async Task A_shared_entry_resumes_as_a_holder_of_its_hold() {
+        var f = Build(resumeSupported: true);
+        await using var _ = f.Orch;
+        SharedEntry(f, vendorSession: "vendor-session-1");
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+
+        await Assert.That(f.Factory.Starts.Single().Ctx.AgentId).IsEqualTo(OldAgent);
+        await Assert.That(f.Orch.SharedWorkspaceHolds.Find("g1")!.Agents).Contains(OldAgent);
+    }
+
+    /// <summary>A tree no live hold tracks is one nothing would keep or remove, so neither a native resume nor a
+    /// continuation starts there.</summary>
+    [Test]
+    public async Task A_shared_entry_whose_hold_is_finished_does_not_resume() {
+        var f = Build(resumeSupported: true);
+        await using var _ = f.Orch;
+        SharedEntry(f, vendorSession: "vendor-session-1");
+        f.Orch.SharedWorkspaceHolds.Finish("g1", SharedWorkspaceOutcomes.KeptUnsaved);
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+
+        await Assert.That(f.Factory.Starts).IsEmpty();
+        await Assert.That(f.Orch.ResumeLedger!.TryRead(OldAgent)!.State).IsEqualTo(ResumeState.Interrupted);
     }
 
     static string Transcript(string projectDir, string sessionId, string cwd) =>

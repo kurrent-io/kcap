@@ -55,6 +55,22 @@ internal sealed partial class SharedWorkspaceCommands(
         }
     }
 
+    /// <summary>Makes a resumed or continuing agent a holder of the live workspace at <paramref name="path"/>, the tree
+    /// its entry was recorded in, released or not. A tree no live hold tracks is refused: nothing would keep or remove it.</summary>
+    public async Task<SharedWorkspaceJoin> RejoinAsync(string agentId, string path) {
+        await _lane.WaitAsync();
+        try {
+            if (holds.FindByPath(path) is not { } hold || !Directory.Exists(hold.Path))
+                return Refusal(SharedWorkspaceLaunchFailureCodes.Unknown, "no workspace this daemon holds is at the recorded path");
+
+            holds.AddHolder(hold.WorkspaceId, agentId);
+
+            return new(hold.Path, null);
+        } finally {
+            _lane.Release();
+        }
+    }
+
     /// <summary>Ends the agent's part in any workspace, then runs <paramref name="teardown"/>. A released workspace
     /// whose last holder this was has its tree removed here instead, and the answer is whether it went.</summary>
     public async Task<bool?> LeaveAsync(string? agentId, Func<Task<bool?>>? teardown = null) {

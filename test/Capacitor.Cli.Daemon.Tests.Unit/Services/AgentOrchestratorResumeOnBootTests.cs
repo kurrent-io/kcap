@@ -451,13 +451,15 @@ public class AgentOrchestratorResumeOnBootTests {
         await using var _ = f.Orch;
         var held = Tmp.CreateDir("held-tree");
         Entry(f, "guest-1", worktree: held, work: WorkLocation.Shared);
+        f.Orch.SharedWorkspaceHolds.Adopt("g1", held, "host-1");
+        f.Orch.SharedWorkspaceHolds.AddHolder("g1", "guest-1");
 
         f.Orch.LoadResumeLedger();
         await f.Orch.ResumeOnBootAsync(CancellationToken.None);
 
         var ctx = f.Factory.Contexts.Single();
         await Assert.That(ctx.Work).IsEqualTo(WorkLocation.Shared);
-        await Assert.That(ctx.Worktree.Path).IsEqualTo(held);
+        await Assert.That(ctx.Worktree.Path).IsEqualTo(CanonicalPath.Resolve(held));
         await Assert.That(ctx.Worktree.OwnsBranch).IsFalse();
         await Assert.That(f.Orch.LedgerWorktreePaths()).Contains(held);
     }
