@@ -289,6 +289,7 @@ public class GroupChatWireTests {
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.TurnFailed), "turn_failed")]
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.MessageTooLargeForTransport), "message_too_large_for_transport")]
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.SliceUnavailable), "slice_unavailable")]
+    [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.HostNotResumable), "host_not_resumable")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.Inactivity), "inactivity")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.Ceiling), "ceiling")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.ForeignTurn), "foreign_turn")]

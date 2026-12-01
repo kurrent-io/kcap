@@ -279,6 +279,24 @@ public class GroupTimelineTests {
     }
 
     [Test]
+    public async Task A_turn_that_could_not_be_resumed_reads_as_its_copy_not_the_servers_detail() {
+        var turnId = Guid.NewGuid();
+        var detail = Detail() with {
+            Turns = [new() {
+                TurnId = turnId, ParticipantId = "codex", Kind = GroupChatTurnKinds.Main, MessageId = Guid.NewGuid(),
+                State = GroupChatStates.Failed, Reason = GroupChatTurnFailureCodes.HostNotResumable, RequestedAt = T0,
+            }],
+        };
+        var failed = new GroupChatEntryDto {
+            Cursor = "3", Kind = GroupChatEntryKinds.TurnFailed, At = T0.AddSeconds(10), TurnId = turnId, Text = "resume refused by the daemon",
+        };
+        var built = GroupTimeline.Build(new(detail, [failed],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> { [HostSession] = [], [CodexSession] = [] }), Label);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex couldn't be resumed with the conversation's tools, so it kept its own session. Send again to use it as it is." }, CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task Segments_follow_main_changes() {
         var segments = GroupTimeline.Segments(Detail(),
             [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"), MainChanged(3, T0.AddSeconds(30), "host")]);
