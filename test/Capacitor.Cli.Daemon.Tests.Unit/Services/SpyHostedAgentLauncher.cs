@@ -26,6 +26,11 @@ sealed class SpyHostedAgentLauncher(string vendor, string cliPath) : IHostedAgen
 
     public bool IsAvailable() => true;
 
+    /// <summary>The context claims for a CLI version; unset, none.</summary>
+    public Func<string?, IReadOnlyList<string>>? ContextClaimsFor { get; init; }
+
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => ContextClaimsFor?.Invoke(cliVersion) ?? [];
+
     public void Prepare(LauncherContext ctx) {
         PrepareCalls++;
         LastContext = ctx;

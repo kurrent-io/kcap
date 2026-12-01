@@ -1068,6 +1068,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // Not awaited: a parked send must not hold up the reconnect path.
         _server.OnRegisteredHook              =  () => { _ = SendStatusReportNowAsync(); return Task.CompletedTask; };
         _server.FindRepoForRemoteHandler      =  HandleFindRepoForRemote;
+        _server.HostedRuntimeFactories        =  _runtimeFactories;
+        _server.ContextServerReady            =  () => _permissionBridge.BaseUrl is not null && !string.IsNullOrWhiteSpace(_config.CapacitorPath);
         _permissionBridge.AttributeHandler    =  HandleAttributePermission;
         _permissionBridge.InputWaitHandler    =  HandleInputWait;
         _permissionBridge.SubagentWorkHandler =  HandleSubagentWork;

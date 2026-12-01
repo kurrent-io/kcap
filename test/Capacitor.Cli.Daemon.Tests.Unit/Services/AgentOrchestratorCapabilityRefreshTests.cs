@@ -2,6 +2,7 @@ using System.Runtime.Versioning;
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
@@ -212,6 +213,34 @@ public class AgentOrchestratorCapabilityRefreshTests {
 
         await Assert.That(ClaudeVersion(config)).IsEqualTo("2.1.263");
         await Assert.That(server.RegisterDaemonCalls).IsEqualTo(1);
+    }
+
+    /// <summary>A vendor's context claims are read for its installed build, so a CLI update re-advertises them.</summary>
+    [Test]
+    [UnsupportedOSPlatform("windows")]
+    public async Task A_cli_update_re_advertises() {
+        Skip.Unless(!OperatingSystem.IsWindows(), "The stub binary is a POSIX shell script.");
+        var shared   = new DaemonConfig { Name = "test", ServerUrl = "http://127.0.0.1:1", Binaries = TestBinaries.None };
+        var server   = new CaptureServerConnection(shared) { CapabilityUpdate = _ => new(true) };
+        var launcher = new SpyHostedAgentLauncher("claude", StubClaude("2.1.263")) {
+            SupportsUnattended = true,
+            ContextClaimsFor   = version => version == "2.1.263" ? [HostedVendorCapabilities.TurnAttest] : [],
+        };
+        var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher> { ["claude"] = launcher },
+            sharedConfig: shared,
+            configure: config => {
+                config.SupportedVendors             = ["claude"];
+                config.UnattendedVendors            = ["claude"];
+                config.UnattendedVendorCapabilities = [Advertised("2.1.259")];
+            });
+        await using var _ = orch;
+
+        orch.RefreshAdvertisedCapabilities("watcher");
+        await orch.CapabilityRefreshForTest;
+
+        await Assert.That(server.CapabilityUpdates.Single().HostedVendorCapabilities!["claude"])
+            .IsEquivalentTo([HostedVendorCapabilities.TurnAttest]);
     }
 
     [Test]
