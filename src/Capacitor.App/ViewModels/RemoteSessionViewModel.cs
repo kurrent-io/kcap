@@ -348,7 +348,8 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             HandoffOutcomeReader? handoffOutcomes = null, IHeldMessagesApi? heldMessages = null,
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             Func<bool>? inAppPages = null, Func<Task>? retryConnection = null, LocalServerRecoveryViewModel? localServer = null,
-            IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null, ChatMarks? chatMarks = null) {
+            IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null, ChatMarks? chatMarks = null,
+            GroupChatServices? groupChat = null) {
         _drafts = drafts;
         _localMachine = localMachine;
         _handoffFactory = handoff;
@@ -439,11 +440,25 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         _held = heldMessages is null || row.Origin == AgentOrigin.Server
             ? null
             : new HeldMessagesViewModel(row.Id, heldMessages, lane.HeldMessagesChanged, HeldViewer(lane.Status, _rows));
+        Func<string, IChatTranscriptFeed> ownFeeds = key => new RemoteTranscriptFeed(key, row.Vendor, _accessStates, readEvents, lane, time, Log, cache: transcripts);
+        GroupChatSession? group = null;
+        GroupChatSeam? seam = null;
+        if (groupChat is not null) {
+            group = new GroupChatSession(_rows, groupChat.Client, groupChat.Lane, groupChat.Availability, time, Log).DisposeWith(_disposables);
+            seam = new GroupChatSeam(group, groupChat.Directory);
+            var participants = new GroupParticipantsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor).DisposeWith(_disposables);
+            WorkContext.Participants = participants;
+            ownFeeds = seam.Feeds(ownFeeds, id => groupChat.OpenSession(id, participants.VendorOf(id) ?? _row.Vendor, time, Log),
+                HostedHarnessCatalog.LabelFor, time, Log)!;
+            // A listed group reads as one in a session-only chat too, which still sends nothing.
+            if (row.Origin != AgentOrigin.Server) input = new GroupChatInput(input, group, groupChat.Client, HostedHarnessCatalog.LabelFor);
+        }
         Chat = new ChatTabViewModel(
-            row.Id, AgentOrigin.Remote, _session, Observable.Return<string[]?>(null), input, uploader ?? new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, row.Vendor, _accessStates, readEvents, lane, time, Log, cache: transcripts),
+            row.Id, AgentOrigin.Remote, seam?.Session(_session) ?? _session, Observable.Return<string[]?>(null), input,
+            uploader ?? new NoAttachmentUploader(), ownFeeds,
             // A session-only chat has no agent here to answer for it: no session, no cards, no send.
-            opener, time, permissions, runs, missingNote: MissingNote, sessionId: IsSessionOnly ? Observable.Return<string?>(null) : _sessionIds,
+            opener, time, permissions, runs, missingNote: MissingNote,
+            sessionId: IsSessionOnly ? Observable.Return<string?>(null) : seam?.SessionIds(_sessionIds) ?? _sessionIds,
             serverQueue: Observable.Switch(_sessionIds
                 .Select(sid => sid is null
                     ? Observable.Empty<IReadOnlyList<QueuedInputItem>>()
@@ -453,7 +468,14 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             signInCompleted: signInCompleted,
             handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(_sessionIds.DistinctUntilChanged()
                 .Select(sid => HandoffOutcomeReader.CardFor(handoffOutcomes, sid))),
-            openLink: Artefacts.OpenLink, viewerAccess: viewer, heldMessages: _held, findMemory: finds) { InputSending = inputSending, Reclaimer = HeapReclaimer.Shared };
+            openLink: Artefacts.OpenLink, viewerAccess: viewer, heldMessages: _held, findMemory: finds,
+            cardAgentIds: seam?.CardAgentIds(row.Id)) {
+            InputSending = inputSending,
+            Reclaimer = HeapReclaimer.Shared,
+            ContinueWith = group is null || groupChat is null || IsSessionOnly ? null : ContinueWithFor(group, groupChat).DisposeWith(_disposables),
+            GroupTurns = group is null || groupChat is null ? null
+                : new GroupTurnsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, text => Chat?.Draft(text)).DisposeWith(_disposables),
+        };
         WorkContext.Topics = Chat.Topics;
         WorkContext.Bookmarks = Chat.Bookmarks;
         Chat.Topics.Revealing += ShowTopic;
@@ -719,6 +741,16 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 && string.Equals(_row.OwnerUserId, _viewerSubject, StringComparison.Ordinal)),
         };
         if (info != _session.Value) _session.OnNext(info);
+    }
+
+    /// Pinned to the daemon the row runs on, as the listing names it for the row's owner.
+    ContinueWithViewModel ContinueWithFor(GroupChatSession group, GroupChatServices groupChat) {
+        var pinned = _rows.CombineLatest(groupChat.RemoteAgents.Daemons,
+                (r, daemons) => daemons.FirstOrDefault(d => d.Name == r.MachineBadge && d.OwnerUserId == r.OwnerUserId))
+            .Replay(1).RefCount();
+        return new ContinueWithViewModel(AgentId, group, groupChat.Client,
+            pinned.Select(d => d?.SupportedVendors), pinned.Select(d => d?.Capabilities), _rows.Select(r => r.MachineBadge ?? ""),
+            groupChat.ModelCatalog, () => Chat.ComposerText, () => Chat.ComposerText = "");
     }
 
     /// Only a session hosted by one of the signed-in account's daemons, which fetches the files with its

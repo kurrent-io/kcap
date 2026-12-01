@@ -1,5 +1,6 @@
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
+using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.Cli.Core.PullRequests;
 using Capacitor.Remote.Models;
 using DynamicData;
@@ -7,17 +8,22 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.App.Tests.Unit;
 
-/// The remote host's dependencies, held together so a test disposes them once. The lane is
+/// The remote host's dependencies, held together so a test disposes them once. Its own lane is
 /// never connected, so even a row that carries a session id dials nothing and the routing
-/// assertions stay deterministic.
+/// assertions stay deterministic; a test that follows a group passes the lane it connects.
 sealed class RemoteHost : IDisposable {
-    readonly FakeServerLane _lane = new();
+    readonly FakeServerLane _lane;
     readonly SessionAccessService _access;
     readonly FakePermissionService _permissions = new();
 
-    public RemoteHost() => _access = new SessionAccessService(_lane, new FakeTimeProvider());
+    public RemoteHost(FakeServerLane? lane = null, FakeAgentDirectory? directory = null) {
+        _lane = lane ?? new FakeServerLane();
+        Directory = directory ?? new FakeAgentDirectory();
+        _access = new SessionAccessService(_lane, new FakeTimeProvider());
+    }
 
-    public FakeAgentDirectory Directory { get; } = new();
+    public FakeAgentDirectory Directory { get; }
+    public SessionAccessService Access => _access;
     public FakeServerSessionsService Sessions { get; } = new();
     public FakeWorkContextSource WorkSource { get; } = new();
 
@@ -36,6 +42,13 @@ sealed class RemoteHost : IDisposable {
         return new RemoteSessionViewModel(row, Directory, _access, _permissions, WorkspaceFixtures.NewActions(), _lane,
             FakeSessionEvents.Paged(_ => Task.FromResult(new SessionDetailFetch(null))), new RecordingOpener(), new FakeTimeProvider(), WorkSource,
             () => new FakeTerminalSurface(), pullRequests: pullRequests, drafts: drafts);
+    }
+
+    /// A workspace over the given row that follows its group through the given services.
+    public RemoteSessionViewModel New(AgentRow row, GroupChatServices groupChat, SessionEventsReader readEvents, TimeProvider time) {
+        Directory.Rows.AddOrUpdate(row);
+        return new RemoteSessionViewModel(row, Directory, _access, _permissions, WorkspaceFixtures.NewActions(), _lane, readEvents,
+            new RecordingOpener(), time, WorkSource, () => new FakeTerminalSurface(), remoteAgents: groupChat.RemoteAgents, groupChat: groupChat);
     }
 
     /// A workspace over a remote launch's placeholder, before the registry lists the agent.

@@ -250,6 +250,8 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     readonly TimeProvider _time;
     readonly IPermissionService _permissions;
     readonly SessionRuns _runs;
+    /// Opens a participant's session by (sessionId, vendor); null while the workspace follows no group.
+    readonly Func<string, string, IPagedTranscriptFeed>? _linkedFeeds;
 
     // Read by StopCommand at click time -- the DTO's own Kind decides protected-ness
     // (AgentActionService.IsProtectedKind), so Stop must see whatever the LATEST resolved dto
@@ -274,7 +276,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             HandoffOutcomeReader? handoffOutcomes = null,
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             ComposerPickers? pickers = null,
-            Func<bool>? inAppPages = null, ChatMarks? chatMarks = null) {
+            Func<bool>? inAppPages = null, ChatMarks? chatMarks = null, GroupChatServices? groupChat = null) {
         AgentId = agentId;
         _drafts = drafts;
         _opener = opener;
@@ -369,6 +371,21 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         WorkContext.HasWorkspaceNotice = HasConnectionNotice;
         WorkContext.RunOpened += OpenSubagent;
         _disposables.Add(Disposable.Create(() => WorkContext.RunOpened -= OpenSubagent));
+        WorkContext.LinkedSessionOpened += OpenLinkedSession;
+        _disposables.Add(Disposable.Create(() => WorkContext.LinkedSessionOpened -= OpenLinkedSession));
+        GroupChatSession? group = null;
+        GroupChatSeam? seam = null;
+        GroupParticipantsViewModel? participants = null;
+        if (groupChat is not null) {
+            var row = groupChat.Directory.Rows.Connect()
+                .Filter(r => r.Key == $"local:{agentId}")
+                .SelectMany(changes => changes.Where(c => c.Reason != ChangeReason.Remove).Select(c => c.Current));
+            group = new GroupChatSession(row, groupChat.Client, groupChat.Lane, groupChat.Availability, time, LogGroupChat).DisposeWith(_disposables);
+            seam = new GroupChatSeam(group, groupChat.Directory);
+            participants = new GroupParticipantsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor).DisposeWith(_disposables);
+            WorkContext.Participants = participants;
+            _linkedFeeds = (sessionId, vendor) => groupChat.OpenSession(sessionId, vendor, time, LogGroupChat);
+        }
         // An open subagent belongs to the transcript it was opened from.
         presence.Select(p => p.Dto?.TranscriptPath).SkipWhile(path => path is null).DistinctUntilChanged().Skip(1)
             .ObserveOn(RxSchedulers.MainThreadScheduler)
@@ -504,14 +521,18 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                 ChatInput input = hasTerminal
                     ? new TerminalChatInput(Terminal, agentId, daemon, ops, presence)
                     : new LocalFrameChatInput(agentId, daemon, ops, presence);
+                if (group is not null && groupChat is not null) input = new GroupChatInput(input, group, groupChat.Client, HostedHarnessCatalog.LabelFor);
                 Chat = new ChatTabViewModel(
-                    agentId, daemon, input, uploader, projection, opener, time, permissions, runs, note, sessionIds, localDaemonOnAppServer, planActivity, OpenCard, drafts, transcripts,
+                    agentId, daemon, input, uploader, projection, opener, time, permissions, runs, note, seam?.SessionIds(sessionIds) ?? sessionIds,
+                    localDaemonOnAppServer, planActivity, OpenCard, drafts, transcripts,
                     senders, readings?.Local, readings?.Clock, signInCompleted,
                     handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(sessionIds
                         .Select(sid => HandoffOutcomeReader.CardFor(handoffOutcomes, sid))),
                     openLink: Artefacts.OpenLink, findMemory: finds, chatMarks: chatMarks,
                     viewerAccess: presence.Select(p => AgentViewerAccess.Unrestricted with { AtTerminal = p.Dto?.Kind == AgentActionService.AttachedKind })
-                        .DistinctUntilChanged()) {
+                        .DistinctUntilChanged(),
+                    cardAgentIds: seam?.CardAgentIds(agentId), groupChat: seam,
+                    groupSessions: _linkedFeeds is not { } linked ? null : id => linked(id, participants?.VendorOf(id) ?? dto.Vendor)) {
                     ShowTerminal = hasTerminal ? () => ActiveTab = WorkspaceTab.Terminal : null,
                     InputSending = inputSending,
                     Reclaimer = HeapReclaimer.Shared,
@@ -521,6 +542,10 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                                 ? new ComposerContext(checkout, HarnessId.From(dto.Vendor), agentId)
                                 : null))
                         .DisposeWith(_disposables),
+                    ContinueWith = group is null || groupChat is null ? null : ContinueWithFor(daemon, group, groupChat).DisposeWith(_disposables),
+                    GroupTurns = group is null || groupChat is null ? null
+                        : new GroupTurnsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, text => Chat?.Draft(text))
+                            .DisposeWith(_disposables),
                 };
                 Chat.Tasks.RunOpened += OpenSubagent;
                 _disposables.Add(Disposable.Create(() => Chat.Tasks.RunOpened -= OpenSubagent));
@@ -630,7 +655,28 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         ActiveTab = WorkspaceTab.Chat;
     }
 
+    void OpenLinkedSession(string sessionId, string title) {
+        if (_linkedFeeds is not { } open) return;
+        var vendor = WorkContext.Participants?.VendorOf(sessionId) ?? _latestDto?.Vendor ?? "";
+        CloseSubagent();
+        ReplaceLinkedSession(new LinkedSessionPaneViewModel(sessionId, title, vendor, id => open(id, vendor),
+            _opener, _time, _permissions, CloseLinkedSession));
+        ActiveTab = WorkspaceTab.Chat;
+    }
+
     void CloseLinkedSession() => ReplaceLinkedSession(null);
+
+    /// Pinned to this machine's daemon: its own snapshot names the harnesses, the server's listing its capabilities.
+    ContinueWithViewModel ContinueWithFor(IDaemonClientService daemon, GroupChatSession group, GroupChatServices groupChat) {
+        var info = daemon.Snapshots.Select(s => s.Daemon);
+        return new ContinueWithViewModel(AgentId, group, groupChat.Client, info.Select(d => d.SupportedVendors),
+            info.CombineLatest(groupChat.RemoteAgents.Daemons, (own, listed) => listed.FirstOrDefault(d => d.Name == own.Name
+                && (own.UserSubject is null || d.OwnerUserId == own.UserSubject))?.Capabilities),
+            info.Select(d => d.Name), groupChat.ModelCatalog, () => Chat?.ComposerText ?? "",
+            () => { if (Chat is { } chat) chat.ComposerText = ""; });
+    }
+
+    static void LogGroupChat(string note) => Console.Error.WriteLine($"kcap: group chat: {note}");
 
     void ReplaceLinkedSession(LinkedSessionPaneViewModel? next) {
         var previous = LinkedSession;
