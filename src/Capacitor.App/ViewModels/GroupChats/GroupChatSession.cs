@@ -29,6 +29,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
     readonly CompositeDisposable _subscriptions = new();
     readonly ITimer _nudge;
     readonly GroupChatHubHolds _holds;
+    readonly HeldGroupChats? _heldGroups;
     /// The group being followed: set while the server offers group chat and a group is known.
     string? _followed;
     /// A group a read found closed: it gives way to any other group the row lists or a create adopts.
@@ -42,9 +43,11 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
     string? _after;
     bool _disposed;
 
+    /// <param name="held">Where the app gathers the details its views hold.</param>
     public GroupChatSession(IObservable<AgentRow> row, IGroupChatClient client, IServerLane lane, GroupChatAvailability availability,
-            TimeProvider time, Action<string> log) {
+            TimeProvider time, Action<string> log, HeldGroupChats? held = null) {
         _client = client;
+        _heldGroups = held;
         _lane = lane;
         _log = log;
         _holds = GroupChatHubHolds.For(lane);
@@ -225,10 +228,13 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
     }
 
     void Publish(string groupId) {
+        GroupChatDetailDto published;
         lock (_lock) {
             if (_disposed || _followed != groupId || _detail is not { } detail) return;
             _state.OnNext(new GroupChatState(detail, [.. _entries]));
+            published = detail;
         }
+        _heldGroups?.Hold(this, published);
     }
 
     /// Forgets what was read, so a later read starts over; null clears whatever group was followed. A group the
@@ -240,6 +246,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
             _state.OnNext(null);
             _sendsTo.OnNext(null);
         }
+        _heldGroups?.Hold(this, null);
     }
 
     void Forget() {
@@ -314,6 +321,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         _lifetime.Cancel();
         _subscriptions.Dispose();
         _nudge.Dispose();
+        _heldGroups?.Hold(this, null);
         if (held is not null) Release(held);
     }
 }

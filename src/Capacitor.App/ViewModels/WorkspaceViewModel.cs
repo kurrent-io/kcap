@@ -381,7 +381,8 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             var row = groupChat.Directory.Rows.Connect()
                 .Filter(r => r.Key == $"local:{agentId}")
                 .SelectMany(changes => changes.Where(c => c.Reason != ChangeReason.Remove).Select(c => c.Current));
-            group = new GroupChatSession(row, groupChat.Client, groupChat.Lane, groupChat.Availability, time, LogGroupChat).DisposeWith(_disposables);
+            group = new GroupChatSession(row, groupChat.Client, groupChat.Lane, groupChat.Availability, time, LogGroupChat, groupChat.Held)
+                .DisposeWith(_disposables);
             seam = new GroupChatSeam(group, groupChat.Directory,
                 PinnedDaemon(daemon, groupChat).Select(d => (IReadOnlyDictionary<string, string[]>?)d?.HostedVendorCapabilities));
             var invite = new InviteChoicesViewModel(group, groupChat.Client, groupChat.RemoteAgents.Daemons,

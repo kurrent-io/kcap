@@ -447,7 +447,8 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         GroupChatSession? group = null;
         GroupChatSeam? seam = null;
         if (groupChat is not null) {
-            group = new GroupChatSession(_rows, groupChat.Client, groupChat.Lane, groupChat.Availability, time, Log).DisposeWith(_disposables);
+            group = new GroupChatSession(_rows, groupChat.Client, groupChat.Lane, groupChat.Availability, time, Log, groupChat.Held)
+                .DisposeWith(_disposables);
             seam = new GroupChatSeam(group, groupChat.Directory);
             var participants = new GroupParticipantsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor).DisposeWith(_disposables);
             WorkContext.Participants = participants;
