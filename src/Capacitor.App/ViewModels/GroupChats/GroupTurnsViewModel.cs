@@ -88,12 +88,16 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
                 GroupChatTurnFailureCodes.NotDelivered => Resend($"Your message didn't reach {agent}"),
                 GroupChatTurnFailureCodes.AgentStopped => Resend($"{agent} stopped before answering"),
                 GroupChatTurnFailureCodes.SessionMoved => Resend($"{agent} moved to another session before answering"),
+                GroupChatTurnFailureCodes.TurnFailed => Resend(GroupChatCopy.TurnFailed(agent, FailureOf(state, turn.TurnId))),
                 GroupChatTurnFailureCodes.GroupClosed => new(key, $"The conversation closed before {agent} answered", null, false, () => Task.CompletedTask),
                 _ => Resend($"{agent} didn't answer"),
             },
             _ => null,
         };
     }
+
+    static string? FailureOf(GroupChatState state, Guid turnId) =>
+        state.Entries.LastOrDefault(e => e.Kind == GroupChatEntryKinds.TurnFailed && e.TurnId == turnId)?.Text;
 
     async Task CancelAsync(string groupId, Guid turnId, string key) {
         Dismiss(key);

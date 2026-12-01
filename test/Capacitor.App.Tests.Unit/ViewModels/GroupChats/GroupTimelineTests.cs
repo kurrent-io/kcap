@@ -232,6 +232,26 @@ public class GroupTimelineTests {
     }
 
     [Test]
+    public async Task A_failed_turn_shows_its_reason_under_its_agent() {
+        var turnId = Guid.NewGuid();
+        var detail = Detail() with {
+            Turns = [new() {
+                TurnId = turnId, ParticipantId = "codex", Kind = GroupChatTurnKinds.Main, MessageId = Guid.NewGuid(),
+                State = GroupChatStates.Failed, Reason = GroupChatTurnFailureCodes.TurnFailed, RequestedAt = T0,
+            }],
+        };
+        var failed = new GroupChatEntryDto {
+            Cursor = "3", Kind = GroupChatEntryKinds.TurnFailed, At = T0.AddSeconds(10), TurnId = turnId, Text = "usage limit reached",
+        };
+        var built = GroupTimeline.Build(new(detail, [Message(2, T0.AddSeconds(6), "go on"), failed],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> { [HostSession] = [], [CodexSession] = [] }), Label);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "go on", "Codex couldn't finish: usage limit reached" }, CollectionOrdering.Matching);
+        await Assert.That(built[1].Key).IsEqualTo("entry:3");
+        await Assert.That(built[1].Line.Projection.Envelopes.Single().Kind).IsEqualTo(AcpEventKind.SystemNote);
+    }
+
+    [Test]
     public async Task Segments_follow_main_changes() {
         var segments = GroupTimeline.Segments(Detail(),
             [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"), MainChanged(3, T0.AddSeconds(30), "host")]);

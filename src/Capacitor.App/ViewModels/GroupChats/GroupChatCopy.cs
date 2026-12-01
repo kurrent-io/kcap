@@ -29,5 +29,8 @@ public static class GroupChatCopy {
 
     public static string JoinFailed(string agentLabel) => $"{agentLabel} couldn't join";
 
+    public static string TurnFailed(string agentLabel, string? reason) =>
+        string.IsNullOrWhiteSpace(reason) ? $"{agentLabel} couldn't finish" : $"{agentLabel} couldn't finish: {reason}";
+
     public static string LateAnswer(string agentLabel) => $"{agentLabel} answered a message sent before the switch";
 }

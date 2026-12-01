@@ -55,6 +55,7 @@ public class GroupTurnsViewModelTests {
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.AgentStopped, false, "Codex stopped before answering", "Edit and resend")]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.SessionMoved, false, "Codex moved to another session before answering", "Edit and resend")]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.GroupClosed, false, "The conversation closed before Codex answered", null)]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, false, "Codex couldn't finish", "Edit and resend")]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.SliceUnavailable, false, "Codex didn't answer", "Edit and resend")]
     [Arguments(GroupChatStates.Refused, "policy", false, "Codex can't take messages right now", "Edit and resend")]
     public Task Each_state_reads_as_its_line(string state, string? reason, bool anotherRunning, string expectedText, string? expectedAction) =>
@@ -69,6 +70,21 @@ public class GroupTurnsViewModelTests {
             await Assert.That(row.ActionLabel).IsEqualTo(expectedAction);
             await Assert.That(row.IsRunning).IsEqualTo(state == GroupChatStates.Running);
         });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_failed_turn_shows_its_reason() => Run(async f => {
+        var failed = Guid.NewGuid();
+        var page = f.Rig.Pages.Dequeue();
+        f.Rig.Pages.Enqueue(page with {
+            Entries = [.. page.Entries, new() { Cursor = "2", Kind = GroupChatEntryKinds.TurnFailed, At = T0, TurnId = failed, Text = "usage limit reached" }],
+        });
+        await f.ShowAsync(Turn(GroupChatStates.Failed, reason: GroupChatTurnFailureCodes.TurnFailed, id: failed, messageId: Sent));
+
+        var row = f.Vm.Rows.Single();
+        await Assert.That(row.Text).IsEqualTo("Codex couldn't finish: usage limit reached");
+        await Assert.That(row.ActionLabel).IsEqualTo("Edit and resend");
+    });
 
     [Test]
     [NotInParallel("AvaloniaSession")]
