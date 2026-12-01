@@ -2853,9 +2853,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
-        // Consent judges where a resume will run, not the path recorded for it, which may be a symlink.
+        // Consent judges where a resume will run, not the path recorded for it, which may be a symlink. A resume into a
+        // group's held tree is judged by its repository, as every launch into that tree is.
         var consentPath = cmd.RepoPath;
-        if (inPlace is { } resolving) {
+        if (inPlace is { } resolving && cmd.SharedWorkspace is null) {
             if ((await new BorrowAuthorizer(_config).AuthorizeBorrowAsync(resolving.Launch.Directory)).CanonicalCwd is not { } canonical) {
                 await _server.LaunchFailedAsync(cmd.AgentId, ResumeInPlaceRefusals.DirectoryNotAllowed);
 
@@ -3209,7 +3210,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
             }
 
-            if (resume is not null) {
+            if (resume is { Joins: { } rejoined }) {
+                var join = await SharedWorkspaces.JoinAsync(agentId, rejoined, resumedFrom: resume.Worktree.Path);
+                if (join.Refusal is { } joinRefused) {
+                    await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, joinRefused);
+
+                    return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
+                }
+
+                worktree = WorktreeInfo.Borrowed(join.Path!);
+            } else if (resume is not null) {
                 worktree = resume.Worktree;
             } else if (cmd.SharedWorkspace is { } shared) {
                 // The wire path only names the tree; the store's path is the one launched into.

@@ -103,7 +103,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     public Func<CancelHeadlessPromptArgs, Task>?                      CancelHeadlessPromptHandler { get; set; }
     public Func<string[]>?                                            GetHeadlessVendors          { get; set; }
 
-    // A group's shared worktree. DaemonCapabilities.SharedWorkspace is claimed only while both are wired.
+    // A group's shared worktree. DaemonCapabilities.SharedWorkspace and SharedWorkspaceResume are claimed only while both are wired.
     public Func<AdoptSharedWorkspaceCommand, Task<SharedWorkspaceResponse>>?   AdoptSharedWorkspaceHandler   { get; set; }
     public Func<ReleaseSharedWorkspaceCommand, Task<SharedWorkspaceResponse>>? ReleaseSharedWorkspaceHandler { get; set; }
 
@@ -233,7 +233,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
                 .. OnCompactAgent is not null ? [DaemonCapabilities.Compaction] : Array.Empty<string>(),
                 .. ContextServerReady?.Invoke() == true ? [DaemonCapabilities.ContextServer] : Array.Empty<string>(),
                 .. AdoptSharedWorkspaceHandler is not null && ReleaseSharedWorkspaceHandler is not null
-                    ? [DaemonCapabilities.SharedWorkspace] : Array.Empty<string>(),
+                    ? [DaemonCapabilities.SharedWorkspace, DaemonCapabilities.SharedWorkspaceResume] : Array.Empty<string>(),
             ];
 
             return advertised.Length == 0 ? null : advertised;

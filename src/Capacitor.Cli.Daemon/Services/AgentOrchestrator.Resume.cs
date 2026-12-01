@@ -5,6 +5,7 @@ using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Continuation;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
+using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Core.WorkItems;
 using Microsoft.Extensions.Logging;
 
@@ -735,6 +736,9 @@ internal partial class AgentOrchestrator {
 
         /// <summary>A failure keeps no worktree, ledger entry or PID record for a later resume.</summary>
         public bool KeepsNothing { get; init; }
+
+        /// <summary>The held workspace the resumed session joins as a holder before it starts.</summary>
+        public SharedWorkspaceLaunch? Joins { get; init; }
 
         /// <summary>The server's reason, empty when it gave none, once it refused the registration.</summary>
         public string? RefusedRegistration { get; set; }

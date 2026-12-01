@@ -3,6 +3,7 @@ using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
+using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
@@ -69,9 +70,9 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
 
     sealed class Fixture : IAsyncDisposable {
         public Fixture(TempDir tmp, LoadableFactory factory, CaptureServerConnection? server = null, LaunchConsentGate? consent = null,
-                TimeSpan? readiness = null) {
+                TimeSpan? readiness = null, string? repo = null) {
             Directory.CreateDirectory(tmp.PathTo("checkout"));
-            Checkout = tmp.GetResolvedPath("checkout");
+            Checkout = repo ?? tmp.GetResolvedPath("checkout");
             File.WriteAllText(Path.Combine(Checkout, "work.txt"), "uncommitted");
             Store    = AccountDirectory.Normalize(tmp.CreateDir(".claude"));
             Factory  = factory;
@@ -83,6 +84,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
                     c.ResumeReadinessWindow = readiness ?? TimeSpan.FromMilliseconds(300);
                     c.Accounts              = new AccountStore(tmp.PathTo("accounts"));
                     c.DefaultDirectories    = new Dictionary<HarnessId, string> { [HarnessId.Claude] = Store };
+                    c.WorktreeRoot          = CanonicalPath.Resolve(c.WorktreeRoot);
                 });
             Orch.SourceLeaseRenewal = TimeSpan.FromMilliseconds(50);
         }
@@ -537,6 +539,61 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
 
         var ctx = f.Factory.Context!;
         await Assert.That((ctx.AgentId, ctx.Work, ctx.Worktree.Path, ctx.ResumeSessionId)).IsEqualTo((AgentId, WorkLocation.InPlace, f.Checkout, Dashed));
+    }
+
+    /// <summary>A group's host, launched into its own worktree, adopted as workspace g1 and then stopped: the tree stays held.</summary>
+    static async Task<string> HeldTreeOfStoppedHost(Fixture f) {
+        await f.Orch.HandleLaunchAgentForTest(new LaunchAgentCommand("host", "work", "", null, f.Checkout, null, null, Vendor: f.Factory.Vendor));
+        var held = await f.Orch.SharedWorkspaces.AdoptAsync(new("g1", "host", "c1"));
+        if (held.Outcome != SharedWorkspaceOutcomes.Held) throw new InvalidOperationException($"adopt answered {held.Outcome} {held.Reason}");
+        await f.Orch.CleanupAgentForTest("host");
+
+        return f.Orch.SharedWorkspaceHolds.Find("g1")!.Path;
+    }
+
+    static LaunchAgentCommand SharedResume(Fixture f, string sessionDirectory, string held) =>
+        f.Launch() with {
+            RepoPath        = f.Checkout,
+            ResumeInPlace   = new ResumeInPlaceLaunch(Session, sessionDirectory, Token, null, f.Store),
+            SharedWorkspace = new SharedWorkspaceLaunch("g1", held),
+        };
+
+    /// <summary>A stopped participant resumes its own session inside the group's held tree as one of its holders, and
+    /// stopping it again leaves the tree for the group.</summary>
+    [Test]
+    public async Task A_resume_into_the_held_workspace_runs_there_and_holds_it() {
+        using var repo = GitRepo.CreateWithCommit("shared-resume");
+        await using var f = new Fixture(Tmp, new LoadableFactory("claude"), repo: CanonicalPath.Resolve(repo.Path));
+        var held = await HeldTreeOfStoppedHost(f);
+
+        await f.Orch.HandleLaunchAgentForTest(SharedResume(f, held, held));
+
+        await Assert.That(f.Failures()).IsEmpty();
+        var ctx = f.Factory.Context!;
+        await Assert.That((ctx.ResumeSessionId, ctx.Worktree.Path, ctx.Work)).IsEqualTo((Dashed, held, WorkLocation.Shared));
+        await Assert.That(f.Orch.SharedWorkspaceHolds.Find("g1")!.Agents).Contains(AgentId);
+        await Assert.That(f.Orch.ResumeLedger!.TryRead(AgentId)!.Launch.Work).IsEqualTo(WorkLocation.Shared);
+
+        await f.Orch.HandleStopAgent(AgentId);
+        await WaitHarness.PollUntilAsync(() => f.Orch.ResumeLedger!.TryRead(AgentId) is null);
+
+        await Assert.That(Directory.Exists(held)).IsTrue();
+        await Assert.That(f.Orch.SharedWorkspaceHolds.IsHeld(held)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_resume_whose_session_ran_outside_the_held_tree_is_refused_as_a_mismatch() {
+        using var repo = GitRepo.CreateWithCommit("shared-resume");
+        await using var f = new Fixture(Tmp, new LoadableFactory("claude"), repo: CanonicalPath.Resolve(repo.Path));
+        var held   = await HeldTreeOfStoppedHost(f);
+        var starts = f.Factory.Starts;
+
+        await f.Orch.HandleLaunchAgentForTest(SharedResume(f, f.Checkout, held));
+
+        await Assert.That(f.Failures().Single()).StartsWith($"{SharedWorkspaceLaunchFailureCodes.Mismatch}: ");
+        await Assert.That(f.Factory.Starts).IsEqualTo(starts);
+        await Assert.That(f.Orch.SharedWorkspaceHolds.Find("g1")!.Agents).DoesNotContain(AgentId);
+        await Assert.That(f.Server.HandoffEnds.ToArray()).IsEquivalentTo([Token]);
     }
 
     [Test]

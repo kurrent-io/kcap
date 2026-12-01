@@ -33,8 +33,9 @@ internal sealed partial class SharedWorkspaceCommands(
         }
     }
 
-    /// <summary>Makes the agent a holder of a held workspace, at the path the store records for it.</summary>
-    public async Task<SharedWorkspaceJoin> JoinAsync(string agentId, SharedWorkspaceLaunch launch) {
+    /// <summary>Makes the agent a holder of a held workspace, at the path the store records for it. A resumed session
+    /// joins only the tree it was recorded in, <paramref name="resumedFrom"/>.</summary>
+    public async Task<SharedWorkspaceJoin> JoinAsync(string agentId, SharedWorkspaceLaunch launch, string? resumedFrom = null) {
         await _lane.WaitAsync();
         try {
             if (holds.Find(launch.WorkspaceId) is not { FinalOutcome: null, WorkspaceHeld: true } hold || !Directory.Exists(hold.Path))
@@ -42,6 +43,9 @@ internal sealed partial class SharedWorkspaceCommands(
 
             if (!PathComparison.Equal(CanonicalPath.Resolve(launch.Path), hold.Path))
                 return Refusal(SharedWorkspaceLaunchFailureCodes.Mismatch, $"workspace {launch.WorkspaceId} is held at another path");
+
+            if (resumedFrom is not null && !PathComparison.Equal(CanonicalPath.Resolve(resumedFrom), hold.Path))
+                return Refusal(SharedWorkspaceLaunchFailureCodes.Mismatch, $"the session was recorded outside workspace {launch.WorkspaceId}");
 
             holds.AddHolder(launch.WorkspaceId, agentId);
 
