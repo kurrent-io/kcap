@@ -1,3 +1,4 @@
+using System.Globalization;
 using Capacitor.Cli.Core.WakeUps;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
@@ -46,8 +47,8 @@ public class SessionWakeUpsClientTests {
         var wakeUp = read.WakeUps.Single();
         await Assert.That(wakeUp.WakeUpId).IsEqualTo(Guid.Parse(WakeUpId));
         await Assert.That(wakeUp.State).IsEqualTo("pending");
-        await Assert.That(wakeUp.FireAt).IsEqualTo(DateTimeOffset.Parse("2026-12-01T13:59:00Z"));
-        await Assert.That(wakeUp.ScheduledAt).IsEqualTo(DateTimeOffset.Parse("2026-12-01T13:29:00Z"));
+        await Assert.That(wakeUp.FireAt).IsEqualTo(DateTimeOffset.Parse("2026-12-01T13:59:00Z", CultureInfo.InvariantCulture));
+        await Assert.That(wakeUp.ScheduledAt).IsEqualTo(DateTimeOffset.Parse("2026-12-01T13:29:00Z", CultureInfo.InvariantCulture));
         await Assert.That(wakeUp.Prompt).IsEqualTo("Read CI");
         await Assert.That(wakeUp.Outcome).IsNull();
         await Assert.That(wakeUp.SettledAt).IsNull();

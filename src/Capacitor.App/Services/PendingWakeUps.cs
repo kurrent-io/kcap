@@ -289,6 +289,7 @@ public sealed class PendingWakeUps : IDisposable {
                         each.Failures++;
                     }
                     break;
+                case SessionWakeUpsReadKind.Unreachable:
                 default:
                     entry.Failures++;
                     return;
