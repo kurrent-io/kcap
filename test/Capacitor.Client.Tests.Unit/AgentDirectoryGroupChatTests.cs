@@ -1,3 +1,4 @@
+using System.Reactive.Subjects;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Remote.Models;
 using DynamicData;
@@ -64,13 +65,62 @@ public class AgentDirectoryGroupChatTests {
         await Assert.That(dir.Rows.Count).IsEqualTo(2);
     }
 
-    static (FakeDaemonClientService Local, FakeRemoteAgents Remote, FakeServerSessionsService Sessions, AgentDirectory Dir) Build() {
+    /// A guest launched into a group the app holds is a participant from its first registry row, before its session links.
+    [Test]
+    [Arguments(AgentOrigin.Remote)]
+    [Arguments(AgentOrigin.Local)]
+    public async Task A_launching_guest_is_stamped_before_its_session_links(AgentOrigin origin) {
+        var held = new BehaviorSubject<IReadOnlyList<GroupChatDetailDto>>([]);
+        var (local, remote, sessions, dir) = Build(held);
+        using var _d = dir;
+        using var _s = sessions;
+        Connect(local, Server);
+        sessions.ViewerIdsSubject.OnNext(new HashSet<string> { "me" });
+        if (origin == AgentOrigin.Local) local.Agents.AddOrUpdate(LocalAgent("G", null));
+        else remote.Cache.AddOrUpdate(RemoteAgent("G", null));
+        var key = origin == AgentOrigin.Local ? "local:G" : "remote:G";
+        await Assert.That(dir.Rows.Lookup(key).Value.GroupChat).IsNull();
+
+        held.OnNext([Detail(GroupChatStates.Launching)]);
+
+        var group = dir.Rows.Lookup(key).Value.GroupChat;
+        await Assert.That(group?.Role).IsEqualTo(GroupChatRoles.Participant);
+        await Assert.That(group?.GroupId).IsEqualTo("g1");
+    }
+
+    [Test]
+    public async Task A_guest_that_left_is_unstamped() {
+        var held = new BehaviorSubject<IReadOnlyList<GroupChatDetailDto>>([Detail(GroupChatStates.Live)]);
+        var (local, remote, sessions, dir) = Build(held);
+        using var _d = dir;
+        using var _s = sessions;
+        Connect(local, Server);
+        remote.Cache.AddOrUpdate(RemoteAgent("G", "s-codex"));
+        Live(sessions, Listed("s-codex", Membership(GroupChatRoles.Participant)));
+        await Assert.That(dir.Rows.Lookup("remote:G").Value.GroupChat?.Role).IsEqualTo(GroupChatRoles.Participant);
+
+        held.OnNext([Detail(GroupChatStates.Left)]);
+
+        await Assert.That(dir.Rows.Lookup("remote:G").Value.GroupChat).IsNull();
+    }
+
+    static GroupChatDetailDto Detail(string guestState) => new() {
+        GroupId = "g1", HostSessionId = "s-host", State = GroupChatStates.Open, MainParticipantId = "host", DaemonName = "elsewhere",
+        CreatedAt = DateTimeOffset.UnixEpoch, Turns = [],
+        Participants = [
+            new() { ParticipantId = "host", Vendor = "claude", Model = "", IsHost = true, IsMain = true, State = GroupChatStates.Live, AgentId = "H", SessionId = "s-host" },
+            new() { ParticipantId = "p2", Vendor = "codex", Model = "", State = guestState, AgentId = "G" },
+        ],
+    };
+
+    static (FakeDaemonClientService Local, FakeRemoteAgents Remote, FakeServerSessionsService Sessions, AgentDirectory Dir) Build(
+            IObservable<IReadOnlyList<GroupChatDetailDto>>? heldGroups = null) {
         var local = new FakeDaemonClientService();
         var remote = new FakeRemoteAgents();
         var sessions = new FakeServerSessionsService();
         var dir = new AgentDirectory(
             local, remote, new FakeServerLane(), new RepoIdentityResolver(_ => null), p => p,
-            "m1", Server, new FakeTimeProvider(), sessions);
+            "m1", Server, new FakeTimeProvider(), sessions, heldGroups: heldGroups);
         return (local, remote, sessions, dir);
     }
 
@@ -94,12 +144,12 @@ public class AgentDirectoryGroupChatTests {
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch, GroupChat = group,
     };
 
-    static AgentStatusDto LocalAgent(string id, string sessionId) => new(
+    static AgentStatusDto LocalAgent(string id, string? sessionId) => new(
         Id: id, Kind: "agent", Vendor: "claude", RepoPath: "/r", Status: "Running",
         FlowRunId: null, FlowRole: null, Requester: null, CreatedAt: DateTime.UtcNow, Model: null,
         RequesterDisplay: null, SessionId: sessionId);
 
-    static AgentInstanceDto RemoteAgent(string id, string sessionId) => new() {
+    static AgentInstanceDto RemoteAgent(string id, string? sessionId) => new() {
         AgentId = id, Status = "Running", DaemonName = "elsewhere", OwnerUserId = "me", Vendor = "codex",
         RepoOwner = "o", RepoName = "r", SessionId = sessionId,
     };
