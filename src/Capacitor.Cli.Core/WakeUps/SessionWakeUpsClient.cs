@@ -17,8 +17,9 @@ public sealed class SessionWakeUpsClient(HttpClient http, string serverUrl) {
             if (status == 401) return SessionWakeUpsRead.Of(SessionWakeUpsReadKind.SignedOut);
 
             if (status is >= 200 and < 300)
-                return await ParseAsync(resp, ct).ConfigureAwait(false) is { } listing
-                    ? new(SessionWakeUpsReadKind.Ready, listing.WakeUps)
+                // System.Text.Json fills a null list and null elements despite their non-nullable types.
+                return await ParseAsync(resp, ct).ConfigureAwait(false) is { WakeUps: { } wakeUps } && wakeUps.All(w => w is not null)
+                    ? new(SessionWakeUpsReadKind.Ready, wakeUps)
                     : SessionWakeUpsRead.Of(SessionWakeUpsReadKind.Unreachable);
 
             if (status is >= 400 and < 500) {

@@ -82,6 +82,8 @@ public class SessionWakeUpsClientTests {
     [Test]
     [Arguments(500, """{"error":"boom"}""")]
     [Arguments(200, "not json")]
+    [Arguments(200, """{"wakeups":null}""")]
+    [Arguments(200, """{"wakeups":[null]}""")]
     public async Task A_server_error_or_unreadable_body_reads_as_unreachable(int status, string body) {
         using var server = Serve(status, body);
 
