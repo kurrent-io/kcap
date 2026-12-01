@@ -39,6 +39,23 @@ public partial class ContextServerToolSchemaTests {
     }
 
     [Test]
+    public async Task The_post_reply_schema_requires_the_turn_id_and_the_text() {
+        using var doc = JsonDocument.Parse(ContextServerToolSchemas.PostReplyInput);
+        var properties = doc.RootElement.GetProperty("properties");
+        var required   = doc.RootElement.GetProperty("required").EnumerateArray().Select(e => e.GetString()!).ToArray();
+        await Assert.That(required).IsEquivalentTo(new[] { "turn_id", "text" });
+        await Assert.That(properties.EnumerateObject().Select(p => p.Name).ToArray()).IsEquivalentTo(new[] { "turn_id", "text" });
+        await Assert.That(properties.GetProperty("turn_id").GetProperty("format").GetString()).IsEqualTo("uuid");
+        await Assert.That(properties.GetProperty("text").GetProperty("maxLength").GetInt32()).IsEqualTo(65536);
+    }
+
+    /// <summary>Gemini's function declarations reject the keyword, so the reply schema leaves it out too.</summary>
+    [Test]
+    public async Task The_post_reply_schema_carries_no_additional_properties_keyword() {
+        await Assert.That(ContextServerToolSchemas.PostReplyInput).DoesNotContain("additionalProperties");
+    }
+
+    [Test]
     public async Task The_server_id_is_the_prefix_plus_the_nonce() {
         await Assert.That(ContextServerWire.ServerIdFor("abc")).IsEqualTo("kcap-context-abc");
     }
