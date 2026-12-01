@@ -519,6 +519,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             SetComposerSendRejected(false);
             Notice(null);
             this.RaiseAndSetIfChanged(ref _composerText, value);
+            GroupInput?.TrackEdit(value);
             _drafts?.Set(_origin, _agentId, value);
         }
     }
@@ -547,6 +548,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             _composerEdits++;
             SetComposerSendRejected(false);
             this.RaiseAndSetIfChanged(ref _composerText, text, nameof(ComposerText));
+            GroupInput?.TrackEdit(text);
         }
         TakeBackReturnedSends();
     }
@@ -787,6 +789,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public ContinueWithViewModel? ContinueWith { get; init; }
     /// The group's turn lines above the composer; null outside a workspace that can host a group.
     public GroupTurnsViewModel? GroupTurns { get; init; }
+
+    /// The group composer, while this chat's sends can go to a group.
+    public GroupChatInput? GroupInput => _input as GroupChatInput;
     /// Raised once a turn has gone to the channel and was not refused.
     public event Action? TurnSubmitted;
     volatile string? _sessionId;

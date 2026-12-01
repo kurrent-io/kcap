@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels.Composer"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
              x:Class="Capacitor.App.Views.ComposerPickerPopup">
     <UserControl.Styles>
         <Style Selector="Button.pickerRow">
@@ -28,6 +29,20 @@
                                        Foreground="{StaticResource KcapTextBrush}" />
                             <TextBlock Grid.Column="1" Text="{Binding Command.Description}" Margin="12,0,0,0" TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
                                        Foreground="{StaticResource KcapMutedBrush}" />
+                        </Grid>
+                    </Button>
+                </DataTemplate>
+                <DataTemplate DataType="vm:ParticipantMention">
+                    <Button Classes="kcapGhost pickerRow" Focusable="False" Click="OnRowClick">
+                        <Grid ColumnDefinitions="220,*">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <ContentControl VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                                                Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=14}" />
+                                <TextBlock Text="{Binding Display}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                           Foreground="{StaticResource KcapTextBrush}" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="read-only" Margin="12,0,0,0" TextWrapping="NoWrap" VerticalAlignment="Center"
+                                       IsVisible="{Binding ReadOnlyEnforced}" Foreground="{StaticResource KcapMutedBrush}" />
                         </Grid>
                     </Button>
                 </DataTemplate>

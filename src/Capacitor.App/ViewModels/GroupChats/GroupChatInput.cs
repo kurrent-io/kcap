@@ -1,7 +1,9 @@
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using Capacitor.App.Services;
+using Capacitor.App.ViewModels.Composer;
 using Capacitor.Client.GroupChats;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.WorkItems;
 using Capacitor.Remote.Models;
 using ReactiveUI.Reactive;
@@ -11,6 +13,7 @@ namespace Capacitor.App.ViewModels.GroupChats;
 /// The workspace's own input while no group takes sends; the group's messages route while one does, read or not. A grouped send
 /// carries a client-made message id, kept across a retry after an unknown outcome so the server records it once.
 /// The server holds a message posted while a guest joins, so it reads as accepted and its turn shows it waiting.
+/// A send goes to the main unless a guest was picked with @.
 public sealed class GroupChatInput : ChatInput {
     public const string AttachUnavailable = "Attachments aren't available in a conversation with more than one agent yet";
     public const string Unconfirmed = "delivery unconfirmed — check the chat before sending again";
@@ -25,24 +28,32 @@ public sealed class GroupChatInput : ChatInput {
     readonly IGroupChatClient _client;
     readonly Func<string, string> _agentLabel;
     readonly CompositeDisposable _subscriptions = new();
+    IReadOnlyDictionary<string, string[]>? _vendorCapabilities;
     GroupChatState? _state;
     string? _groupId;
     bool _sending;
     string? _notice;
-    /// The last send whose outcome is unknown; sending the same text again repeats its id.
-    (string Text, Guid Id)? _unconfirmed;
+    /// The last send whose outcome is unknown; sending the same text to the same recipient again repeats its id.
+    (string Text, string? Recipient, Guid Id)? _unconfirmed;
     bool _disposed;
 
-    public GroupChatInput(ChatInput own, GroupChatSession group, IGroupChatClient client, Func<string, string> agentLabel) {
+    /// <param name="vendorCapabilities">The pinned daemon's per-vendor capabilities, which say whose asks run read-only.</param>
+    public GroupChatInput(ChatInput own, GroupChatSession group, IGroupChatClient client, Func<string, string> agentLabel,
+            IObservable<IReadOnlyDictionary<string, string[]>?>? vendorCapabilities = null) {
         _own = own;
         _group = group;
         _client = client;
         _agentLabel = agentLabel;
+        Participants = new ParticipantCompletion(Guests);
+        if (vendorCapabilities is not null)
+            _subscriptions.Add(vendorCapabilities.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(caps => _vendorCapabilities = caps));
         _subscriptions.Add(group.SendsTo.Subscribe(groupId => {
             if (groupId != _groupId) {
                 // Only the notice saying why sends stopped going to the group outlives it.
                 if (groupId is not null || _notice != NotPermitted) _notice = null;
                 _unconfirmed = null;
+                Recipient = null;
+                RaiseAsk();
             }
             _groupId = groupId;
             Raise();
@@ -71,9 +82,40 @@ public sealed class GroupChatInput : ChatInput {
         : _notice ?? (Availability switch {
             SendAvailability.Ended => GroupChatCopy.Refusal(GroupChatRefusalCodes.GroupClosed, "", Read!.Detail.DaemonName),
             SendAvailability.Sending => "Sending…",
+            _ when Recipient is { } recipient => $"Enter asks {recipient.Display} · Shift+Enter for a new line",
             _ when Read is { } state => $"Enter sends to {MainLabel(state)} · Shift+Enter for a new line",
             _ => _own.Hint,
         });
+
+    /// The participants an @ in the composer offers: everyone still in the group but the main.
+    public ParticipantCompletion Participants { get; }
+
+    /// Set by <see cref="Pick"/>; dropped once its token's text is edited or removed.
+    public ComposerRecipient? Recipient { get; private set; }
+
+    public string? RecipientLabel => Recipient is { } recipient ? $"Asking {recipient.Display}" : null;
+
+    public void Pick(ParticipantMention row, int start, int length) {
+        Recipient = new(row.ParticipantId, row.Display, start, length);
+        RaiseAsk();
+    }
+
+    public void TrackEdit(string text) {
+        if (Recipient is not { } recipient) return;
+        var token = "@" + recipient.Display;
+        if (recipient.Length == token.Length && recipient.Start >= 0 && recipient.Start + recipient.Length <= text.Length
+            && string.CompareOrdinal(text, recipient.Start, token, 0, token.Length) == 0) return;
+        Recipient = null;
+        RaiseAsk();
+    }
+
+    IReadOnlyList<ParticipantMention> Guests() {
+        if (Read is not { IsOpen: true } state) return [];
+        return [.. state.Detail.Participants
+            .Where(p => !p.IsMain && p.State != GroupChatStates.Left)
+            .Select(p => new ParticipantMention(p.ParticipantId, _agentLabel(p.Vendor), p.Vendor,
+                _vendorCapabilities?.GetValueOrDefault(p.Vendor)?.Contains(HostedVendorCapabilities.AskReadOnly) == true))];
+    }
 
     public override bool CanAttach => Routed is null && _own.CanAttach;
     public override string? AttachHint => Routed is null ? _own.AttachHint : AttachUnavailable;
@@ -113,8 +155,9 @@ public sealed class GroupChatInput : ChatInput {
         }
         if (!CanAcceptText || ct.IsCancellationRequested) return ChatSendOutcome.Rejected;
         if (attachmentIds.Count > 0) return Settle(ChatSendOutcome.Rejected, AttachUnavailable);
-        var id = _unconfirmed is { } last && last.Text == text ? last.Id : Guid.NewGuid();
-        var request = new PostGroupChatMessageRequestDto { MessageId = id, Text = text };
+        var recipient = Recipient?.ParticipantId;
+        var id = _unconfirmed is { } last && (last.Text, last.Recipient) == (text, recipient) ? last.Id : Guid.NewGuid();
+        var request = new PostGroupChatMessageRequestDto { MessageId = id, Text = text, RecipientParticipantId = recipient };
         _sending = true;
         _notice = null;
         Raise();
@@ -123,10 +166,14 @@ public sealed class GroupChatInput : ChatInput {
             call = await _client.PostAsync(groupId, request, ct);
             if (call.Kind == GroupChatCallKind.Unknown) call = await _client.PostAsync(groupId, request, ct);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-            _unconfirmed = (text, id);
+            _unconfirmed = (text, recipient, id);
             return Settle(ChatSendOutcome.Unconfirmed, Unconfirmed);
         }
-        _unconfirmed = call.Kind == GroupChatCallKind.Unknown ? (text, id) : null;
+        _unconfirmed = call.Kind == GroupChatCallKind.Unknown ? (text, recipient, id) : null;
+        if (call.Kind == GroupChatCallKind.Ok) {
+            Recipient = null;
+            RaiseAsk();
+        }
         return call.Kind switch {
             GroupChatCallKind.Ok => Settle(ChatSendOutcome.Accepted, null),
             GroupChatCallKind.Refused => Settle(ChatSendOutcome.Rejected, RefusalOf(call.Code)),
@@ -187,6 +234,13 @@ public sealed class GroupChatInput : ChatInput {
         this.RaisePropertyChanged(nameof(CanDiscardQueued));
         this.RaisePropertyChanged(nameof(SenderIdentity));
         this.RaisePropertyChanged(nameof(SenderUserId));
+        this.RaisePropertyChanged(nameof(Hint));
+    }
+
+    void RaiseAsk() {
+        if (_disposed) return;
+        this.RaisePropertyChanged(nameof(Recipient));
+        this.RaisePropertyChanged(nameof(RecipientLabel));
         this.RaisePropertyChanged(nameof(Hint));
     }
 
