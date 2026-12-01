@@ -41,14 +41,15 @@ public static class GroupTimeline {
         var blocks = new List<(DateTimeOffset At, int Rank, string? Author, (string Key, ProjectedLine Line)? Header,
             List<(string Key, ProjectedLine Line, DateTimeOffset At)> Lines)>();
 
-        var askTimes = input.Entries.Where(e => e is { Kind: GroupChatEntryKinds.Message, RecipientParticipantId: not null, MessageId: not null })
-            .GroupBy(e => e.MessageId!.Value).ToDictionary(g => g.Key, g => g.First().At);
+        // The group's detail lists only turns still open or in trouble, so an ask is known by its own entry once it settles.
+        var asks = input.Entries.Where(e => e is { Kind: GroupChatEntryKinds.Message, RecipientParticipantId: not null, MessageId: not null }).ToList();
+        DateTimeOffset? AskedAt(Guid turnId) => asks.FirstOrDefault(e => e.TurnId == turnId)?.At
+            ?? (detail.Turns.FirstOrDefault(t => t.TurnId == turnId) is { } turn ? asks.FirstOrDefault(e => e.MessageId == turn.MessageId)?.At : null);
         foreach (var entry in input.Entries) {
             if (IsRecordedIntroduction(entry, introduced) || EntryLine(entry, detail, agentLabel, enforcesReadOnly) is not { } line) continue;
             var rank = entry.Kind == GroupChatEntryKinds.Message ? PromptRank : NoteRank;
             // An answer sits right under its question, whatever the main did meanwhile.
-            var at = entry.AnswersTurnId is { } answered && detail.Turns.FirstOrDefault(t => t.TurnId == answered) is { } turn
-                && askTimes.TryGetValue(turn.MessageId, out var asked) ? asked : entry.At;
+            var at = entry.AnswersTurnId is { } answered && AskedAt(answered) is { } asked ? asked : entry.At;
             blocks.Add((at, rank, null, null, [($"entry:{entry.Cursor}", line, entry.At)]));
         }
         var entryTimes = blocks.Select(b => b.At).ToArray();
@@ -98,18 +99,22 @@ public static class GroupTimeline {
             return messages
                 .Where(e => !claimed.Contains(e.Cursor) && (e.At - at).Duration() <= MaxSkew && text.Contains(e.Text!, StringComparison.Ordinal)
                     && (e.SourceSessionId == sessionId
-                        || owner is not null && detail.Turns.Any(t => t.MessageId == e.MessageId && t.ParticipantId == owner.ParticipantId)))
+                        || owner is not null && (e.RecipientParticipantId == owner.ParticipantId
+                            || detail.Turns.Any(t => t.MessageId == e.MessageId && t.ParticipantId == owner.ParticipantId))))
                 .MinBy(e => (e.At - at).Duration());
         }
 
         // A guest's work on a question stays in its session: its answer speaks for it. Without the question's text in the
-        // prompt, the participant's turn requested nearest the run's start says what the run is.
+        // prompt, the participant's listed turn or ask requested nearest the run's start says what the run is.
         bool IsAsk(GroupChatEntryDto? message, DateTimeOffset at, GroupChatParticipantDto? owner) {
             if (message is not null) return message.RecipientParticipantId is not null;
             if (owner is null) return false;
-            return detail.Turns.Where(t => t.ParticipantId == owner.ParticipantId && t.Kind != GroupChatTurnKinds.Introduce
-                    && (t.RequestedAt - at).Duration() <= MaxSkew)
-                .MinBy(t => (t.RequestedAt - at).Duration())?.Kind == GroupChatTurnKinds.Ask;
+            return detail.Turns.Where(t => t.ParticipantId == owner.ParticipantId && t.Kind != GroupChatTurnKinds.Introduce)
+                .Select(t => (At: t.RequestedAt, Ask: t.Kind == GroupChatTurnKinds.Ask))
+                .Concat(asks.Where(e => e.RecipientParticipantId == owner.ParticipantId).Select(e => (e.At, Ask: true)))
+                .Where(c => (c.At - at).Duration() <= MaxSkew)
+                .OrderBy(c => (c.At - at).Duration())
+                .Select(c => (bool?)c.Ask).FirstOrDefault() == true;
         }
 
         // A run continues as a new part below each entry, and each other session's line, that falls while it streams, so
