@@ -3611,7 +3611,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 string.Equals(cmd.Vendor, "codex", StringComparison.OrdinalIgnoreCase)
              && cmd is { Kind: LaunchKind.Default, Borrowed: false }
              && work is WorkLocation.OwnedWorktree or WorkLocation.InPlace or WorkLocation.Shared
-                    ? CodexPosturePolicy.Resolve(work, isReviewFlow, cmd.CodexPosture)
+                    ? CodexPosturePolicy.Resolve(work, isReviewFlow, cmd.CodexPosture, PostureOf(cmd))
                     : null;
 
             // The permission bridge can never prompt under `never`, and danger-full-access reaches

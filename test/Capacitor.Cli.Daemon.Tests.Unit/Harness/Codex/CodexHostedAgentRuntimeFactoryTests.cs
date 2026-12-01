@@ -70,7 +70,7 @@ public class CodexHostedAgentRuntimeFactoryTests {
     CodexLauncher NewLauncher() =>
         new(new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example", Home = Home },
             TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => [],
+            ReadInheritedMcpServers = static _ => [],
         };
 
     static RuntimeStartContext Ctx(bool isReviewFlow, string worktreePath) => new(

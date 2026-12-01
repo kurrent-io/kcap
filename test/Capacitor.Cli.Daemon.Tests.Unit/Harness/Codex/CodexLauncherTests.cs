@@ -17,7 +17,7 @@ public class CodexLauncherTests {
     // exercise the isolation pass inject an explicit inherited list.
     CodexLauncher NewLauncher() =>
         new(new DaemonConfig { CodexPath = "codex" }, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => []
+            ReadInheritedMcpServers = static _ => []
         };
 
     static LauncherContext NewCtx(
@@ -263,7 +263,7 @@ public class CodexLauncherTests {
         var launcher = new CodexLauncher(config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
             // The user has a hand-registered kcap-flows (start_review_flow) plus heavy servers —
             // exactly the recursion-guard threat the dead `mcp_servers={}` clear failed to strip.
-            ReadInheritedMcpServers = static () => [new("kcap-flows"), new("node_repl"), new("computer-use")]
+            ReadInheritedMcpServers = static _ => [new("kcap-flows"), new("node_repl"), new("computer-use")]
         };
         var ctx = new LauncherContext(
             AgentId: "agent-xyz",
@@ -319,7 +319,7 @@ public class CodexLauncherTests {
         // injected submission server would be turned off.
         var config = new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" };
         var launcher = new CodexLauncher(config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => [new("kcap-flow-result"), new("node_repl")]
+            ReadInheritedMcpServers = static _ => [new("kcap-flow-result"), new("node_repl")]
         };
         var ctx = new LauncherContext(
             AgentId: "agent-xyz",
@@ -358,7 +358,7 @@ public class CodexLauncherTests {
         // `-c` deep-merges over that, so it must be forced back on, not merely left alone.
         var config = new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" };
         var launcher = new CodexLauncher(config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => [new("kcap-sessions")]
+            ReadInheritedMcpServers = static _ => [new("kcap-sessions")]
         };
 
         var args = launcher.BuildArgs(NewFlowCtx(["kcap-sessions"])).Args;
@@ -375,7 +375,7 @@ public class CodexLauncherTests {
         // table-value override targets it exactly, so it IS disabled now.
         var config = new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" };
         var launcher = new CodexLauncher(config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => [new("corp.flows"), new("node_repl")]
+            ReadInheritedMcpServers = static _ => [new("corp.flows"), new("node_repl")]
         };
         var ctx = new LauncherContext(
             AgentId: "agent-xyz",
@@ -407,7 +407,7 @@ public class CodexLauncherTests {
         // inherited servers are STILL disabled so they don't leak into the reviewer.
         var config = new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "" };
         var launcher = new CodexLauncher(config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => [new("kcap-flows"), new("node_repl")]
+            ReadInheritedMcpServers = static _ => [new("kcap-flows"), new("node_repl")]
         };
         var ctx = new LauncherContext(
             AgentId: "agent-xyz",
@@ -440,7 +440,7 @@ public class CodexLauncherTests {
         // ONLY kcap-flow-result — no source (config, plugin, or dotted) leaks a flow-starting tool.
         var config = new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" };
         var launcher = new CodexLauncher(config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => [
+            ReadInheritedMcpServers = static _ => [
                 new("kcap-flows"),           // user config.toml, plain — the classic recursion vector
                 new("corp.flows"),           // user config.toml, DOTTED (High 2)
                 new("sites-design-picker"),  // native plugin-provided (High 1 — missed by config-only)
@@ -473,7 +473,7 @@ public class CodexLauncherTests {
         // own url as the transport; stdio/transport-less servers keep the sentinel shape.
         var config = new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" };
         var launcher = new CodexLauncher(config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => [
+            ReadInheritedMcpServers = static _ => [
                 new("linear", "https://mcp.linear.app/mcp"),  // config-defined streamable_http
                 new("node_repl")                              // stdio — keeps the sentinel shape
             ]
@@ -499,7 +499,7 @@ public class CodexLauncherTests {
         // surfaces it as CodexReviewerMcpIsolationException for the orchestrator to reject the launch.
         var config = new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" };
         var launcher = new CodexLauncher(config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () =>
+            ReadInheritedMcpServers = static _ =>
                 throw new CodexReviewerMcpIsolationException("mcp list failed")
         };
 
@@ -810,7 +810,7 @@ public class CodexLauncherTests {
 
     CodexLauncher NewFlowResultLauncher() =>
         new(new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" }, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => []
+            ReadInheritedMcpServers = static _ => []
         };
 
     static LauncherContext NewFlowCtx(string[]? allowlist) => new(

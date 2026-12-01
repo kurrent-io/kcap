@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Codex;
 
@@ -172,7 +173,7 @@ public class CodexPosturePolicyTests {
 
     [Test]
     public async Task Resolve_returns_selected_pair_when_posture_present() {
-        var pair = CodexPosturePolicy.Resolve(WorkLocation.OwnedWorktree, false, new("read-only", "never"));
+        var pair = CodexPosturePolicy.Resolve(WorkLocation.OwnedWorktree, false, new("read-only", "never"), AgentPostures.Write);
 
         await Assert.That(pair).IsEqualTo(("read-only", "never"));
     }
@@ -186,5 +187,5 @@ public class CodexPosturePolicyTests {
     [Arguments(WorkLocation.BorrowedCwd, false, "read-only", "on-request")]
     public async Task Resolve_returns_derived_pairs_when_posture_absent(
             WorkLocation work, bool isReviewFlow, string sandbox, string approval) =>
-        await Assert.That(CodexPosturePolicy.Resolve(work, isReviewFlow, null)).IsEqualTo((sandbox, approval));
+        await Assert.That(CodexPosturePolicy.Resolve(work, isReviewFlow, null, AgentPostures.Write)).IsEqualTo((sandbox, approval));
 }

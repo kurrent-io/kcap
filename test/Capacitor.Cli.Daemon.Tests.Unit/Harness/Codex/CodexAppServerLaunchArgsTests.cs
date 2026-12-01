@@ -15,7 +15,7 @@ public class CodexAppServerLaunchArgsTests {
     CodexLauncher NewLauncher() =>
         new(new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" },
             TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => [new("kcap-flows"), new("node_repl")]
+            ReadInheritedMcpServers = static _ => [new("kcap-flows"), new("node_repl")]
         };
 
     static LauncherContext FlowCtx(string[]? allowlist = null) => new(

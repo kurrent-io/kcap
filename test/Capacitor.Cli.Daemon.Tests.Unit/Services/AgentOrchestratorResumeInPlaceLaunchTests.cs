@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.LocalIpc;
@@ -598,7 +599,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
 
     [Test]
     public async Task A_codex_in_place_resume_is_writable() =>
-        await Assert.That(CodexPosturePolicy.Resolve(WorkLocation.InPlace, isReviewFlow: false, posture: null).Sandbox).IsEqualTo("workspace-write");
+        await Assert.That(CodexPosturePolicy.Resolve(WorkLocation.InPlace, isReviewFlow: false, posture: null, AgentPostures.Write).Sandbox).IsEqualTo("workspace-write");
 
     [Test]
     public async Task A_week_old_codex_rollout_is_found_by_its_id() {

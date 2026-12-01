@@ -89,6 +89,10 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
     public bool             SupportsModelSelection                      => _pty.SupportsModelSelection;
     public IReadOnlyList<string> ContextCapabilities(string? cliVersion)    => _pty.ContextCapabilities(cliVersion);
 
+    /// <summary>Both transports hold a read-only agent in the read-only sandbox with approvals off and every MCP server
+    /// but its reserved one disabled. A thread's servers are fixed when it starts, so a change of posture relaunches.</summary>
+    public AgentPostureEnforcement PostureEnforcement { get; } = new(EnforcesReadOnly: true, AppliesLive: false);
+
     public Task<IReadOnlyList<VendorModelOption>?> ProbeModelsAsync(CancellationToken ct) => ProbeModelsAsync(null, ct);
 
     /// <summary>A null directory probes under the daemon's own environment; an account's probe gets that
@@ -191,7 +195,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         try { _launcher.Prepare(launcherCtx); }
         finally { if (owned) WorktreeManager.RecordDaemonBaseline(launcherCtx.Worktree.Path, before); }
 
-        var (sandbox, approval) = CodexPosturePolicy.Resolve(ctx.Work, ctx.IsReviewFlow, ctx.CodexPosture);
+        var (sandbox, approval) = CodexPosturePolicy.Resolve(ctx.Work, ctx.IsReviewFlow, ctx.CodexPosture, ctx.Posture);
         var appServerArgs = _launcher.BuildAppServerLaunchArgs(launcherCtx);
 
         // The app-server path is envelope-sourced: the daemon emits the transcript and defers the first
@@ -271,6 +275,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         Work         = ctx.Work,
         CodexPosture = ctx.CodexPosture,
         ContextServer = ctx.ContextServer,
+        Posture       = ctx.Posture,
     };
 
     internal static Dictionary<string, string> BuildEnv(RuntimeStartContext ctx, bool emitEnvelopeTranscript) {

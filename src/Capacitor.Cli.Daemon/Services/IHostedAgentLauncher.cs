@@ -180,6 +180,9 @@ internal sealed record LauncherContext(
 
     /// <summary>The reserved context server this launch carries, or null.</summary>
     public ContextLog.ContextServerLaunch? ContextServer { get; init; }
+
+    /// <summary>The launch's <see cref="Core.GroupChats.AgentPostures"/> token.</summary>
+    public string Posture { get; init; } = Core.GroupChats.AgentPostures.Write;
 }
 
 /// <param name="SessionId">The vendor session a local launch runs under, when its args pin or name one.</param>

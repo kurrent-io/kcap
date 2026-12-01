@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.LocalIpc;
 
@@ -33,6 +34,11 @@ internal static class CodexPosturePolicy {
         if (!string.Equals(cmd.Vendor, "codex", StringComparison.OrdinalIgnoreCase))
             return $"codex_posture_wrong_vendor: a Codex launch posture was supplied for vendor '{cmd.Vendor}' — "
                  + "the posture block applies only to Codex launches.";
+
+        // The agent posture owns a read-only launch's pair; a caller pair beside it would be silently overridden.
+        if (cmd.Posture == AgentPostures.ReadOnly)
+            return "codex_posture_conflict: a read-only agent runs in Codex's read-only sandbox, so it cannot also carry a "
+                 + "Codex launch posture.";
 
         // Positive eligibility: anything that is not an interactive launch is rejected, so a value
         // outside the known enum (LaunchKind crosses the wire as a number) cannot deserialize into
@@ -88,12 +94,16 @@ internal static class CodexPosturePolicy {
             ? posture.ApprovalsReviewer
             : null;
 
-    /// <summary>The effective sandbox/approval pair: the selected posture when one is present, else
-    /// the derived containment defaults. Callers establish eligibility via
+    /// <summary>A read-only agent's pair. Approvals stay off, so nothing can ask its way out of the sandbox.</summary>
+    public static readonly (string Sandbox, string Approval) ReadOnly = ("read-only", "never");
+
+    /// <summary>The effective sandbox/approval pair: <see cref="ReadOnly"/> for a read-only agent, else the selected
+    /// posture when one is present, else the derived containment defaults. Callers establish eligibility via
     /// <see cref="RejectionReason"/> before passing a non-null posture.</summary>
     public static (string Sandbox, string Approval) Resolve(
-            WorkLocation work, bool isReviewFlow, CodexLaunchPosture? posture) =>
-        posture is not null
+            WorkLocation work, bool isReviewFlow, CodexLaunchPosture? posture, string agentPosture) =>
+        agentPosture == AgentPostures.ReadOnly ? ReadOnly
+        : posture is not null
             ? (posture.Sandbox, posture.Approval)
             : (work == WorkLocation.BorrowedCwd ? "read-only" : "workspace-write",
                isReviewFlow ? "never" : "on-request");

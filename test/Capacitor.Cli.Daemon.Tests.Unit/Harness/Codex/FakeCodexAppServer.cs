@@ -65,6 +65,7 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
     public string?                     LastTurnStartModel;
     public string?                     LastResumeThreadId; // the threadId carried on thread/resume
     public string?                     LastTurnApprovalPolicy;
+    public string?                     LastTurnSandboxType;
     public string?                     LastTurnEffort;
     public string?                     LastSteerExpectedTurnId;
     public string?                     LastSteerText;
@@ -178,6 +179,8 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
                 }
                 if (@params.ValueKind == JsonValueKind.Object && @params.TryGetProperty("approvalPolicy", out var ap))
                     LastTurnApprovalPolicy = ap.GetString();
+                if (@params.ValueKind == JsonValueKind.Object && @params.TryGetProperty("sandboxPolicy", out var sp))
+                    LastTurnSandboxType = sp.Str("type");
                 if (@params.ValueKind == JsonValueKind.Object && @params.TryGetProperty("effort", out var ef))
                     LastTurnEffort = ef.GetString();
                 LastTurnStartHadModel = @params.Prop("model") is not null;

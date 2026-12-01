@@ -46,7 +46,7 @@ public partial class ContextServerInjectionTests {
         var harnesses = TestHarnesses.Under(Home);
         IHostedAgentLauncher launcher = vendor == "claude"
             ? new ClaudeLauncher(Config, harnesses, NullLogger<ClaudeLauncher>.Instance)
-            : new CodexLauncher(Config, harnesses, NullLogger<CodexLauncher>.Instance) { ReadInheritedMcpServers = static () => [] };
+            : new CodexLauncher(Config, harnesses, NullLogger<CodexLauncher>.Instance) { ReadInheritedMcpServers = static _ => [] };
         if (vendor == "codex") CodexHooksWriter.Install(((CodexLauncher) launcher).Paths.UserHooksJson);
 
         var pty     = new SpyPtyProcessFactory();
@@ -58,7 +58,7 @@ public partial class ContextServerInjectionTests {
     }
 
     (string[] Args, IReadOnlyDictionary<string, string> Env) BuildCodexAppServerLaunch(RuntimeStartContext ctx) {
-        var launcher = new CodexLauncher(Config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) { ReadInheritedMcpServers = static () => [] };
+        var launcher = new CodexLauncher(Config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) { ReadInheritedMcpServers = static _ => [] };
         var launcherCtx = new LauncherContext(ctx.AgentId, ctx.SourceRepoPath, ctx.Worktree, null, null, null, null, false, false, null, null) {
             ContextServer = ctx.ContextServer
         };

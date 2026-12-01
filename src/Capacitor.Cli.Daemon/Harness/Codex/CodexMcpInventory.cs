@@ -7,22 +7,12 @@ using Capacitor.Cli.Daemon.Services;
 namespace Capacitor.Cli.Daemon.Harness.Codex;
 
 /// <summary>
-/// Authoritative enumeration of the MCP servers a spawned Codex session would inherit, used by
-/// <see cref="CodexLauncher"/> to disable every non-whitelisted server for an unattended
-/// review-flow reviewer (the recursion guard).
-///
-/// Codex 0.144.3 composes its effective MCP registry from TWO sources: the user-level
-/// <c>$CODEX_HOME/config.toml</c> <c>[mcp_servers]</c> table AND active native plugins (each
-/// plugin manifest can register servers). Reading <c>config.toml</c> alone (the pre-hardening
-/// behaviour) therefore MISSED plugin-provided servers. A project/cwd-level
-/// <c>.codex/config.toml</c> is verified NOT to be an MCP source in 0.144.3 (it carries hooks /
-/// skills / AGENTS.md only), so the two sources above are the complete set.
-///
-/// <c>codex mcp list --json</c> is the one command that reports the fully-composed effective list
-/// (config + plugins), honouring <c>CODEX_HOME</c> exactly as the spawned reviewer will (both
-/// inherit the daemon's environment), so it is the enumeration authority. Failure to run or parse
-/// it is FAIL-CLOSED: the caller must reject the launch rather than proceed with an incomplete
-/// (fail-open) view of what the reviewer would inherit.
+/// Authoritative enumeration of the MCP servers a spawned Codex session would load, used by
+/// <see cref="CodexLauncher"/> to disable every server but the ones a review-flow reviewer or a read-only agent may
+/// reach. Codex composes the list from the user <c>$CODEX_HOME/config.toml</c>, active native plugins and, in a
+/// trusted directory, the project's <c>.codex/config.toml</c>. <c>codex mcp list --json</c>, run in the launch's
+/// directory under its <c>CODEX_HOME</c>, reports exactly that list, so it is the enumeration authority. Failure to
+/// run or parse it is fail-closed: the caller rejects the launch.
 /// </summary>
 internal static class CodexMcpInventory {
     /// <summary>Max time to wait for <c>codex mcp list --json</c> before treating enumeration as
@@ -30,27 +20,33 @@ internal static class CodexMcpInventory {
     const int TimeoutMs = 15_000;
 
     /// <summary>
-    /// Runs <c>{codexPath} mcp list --json</c> (inheriting this process's environment, so the same
-    /// <c>CODEX_HOME</c> the reviewer will use is honoured) and returns the effective MCP servers
-    /// (config.toml + plugins), each with its transport url when it has one. Throws
-    /// <see cref="CodexReviewerMcpIsolationException"/> if the process can't be started, times out,
-    /// exits non-zero, or emits output that isn't a parseable JSON array — never returns a
-    /// partial/empty list to mask such a failure.
+    /// Runs <c>{codexPath} mcp list --json</c> in <paramref name="cwd"/>, with <paramref name="overlay"/> set and
+    /// <paramref name="remove"/> unset over this process's environment, and returns the effective MCP servers, each
+    /// with its transport url when it has one. Throws <see cref="CodexReviewerMcpIsolationException"/> if the process
+    /// can't be started, times out, exits non-zero (a malformed config file does), or emits output that isn't a
+    /// parseable JSON array — never returns a partial/empty list to mask such a failure.
     /// </summary>
-    public static IReadOnlyList<InheritedMcpServer> ListInheritedServers(string codexPath) {
+    public static IReadOnlyList<InheritedMcpServer> ListInheritedServers(
+            string codexPath, string cwd, IReadOnlyDictionary<string, string> overlay, IReadOnlyCollection<string> remove) {
         string stdout;
         string stderr;
         int    exitCode;
 
         try {
-            using var process = Process.Start(WindowsLaunchCommand.Apply(new ProcessStartInfo {
+            var psi = new ProcessStartInfo {
                 FileName               = codexPath,
+                WorkingDirectory       = cwd,
                 UseShellExecute        = false,
                 RedirectStandardOutput = true,
                 RedirectStandardError  = true,
                 ArgumentList           = { "mcp", "list", "--json" }
-            }, BinaryProbe.FromEnvironment())) ?? throw new CodexReviewerMcpIsolationException(
-                $"Could not start '{codexPath} mcp list --json' to enumerate the reviewer's inherited MCP servers.");
+            };
+            foreach (var key in remove) psi.Environment.Remove(key);
+            foreach (var (key, value) in overlay) psi.Environment[key] = value;
+
+            using var process = Process.Start(WindowsLaunchCommand.Apply(psi, BinaryProbe.FromEnvironment()))
+                ?? throw new CodexReviewerMcpIsolationException(
+                    $"Could not start '{codexPath} mcp list --json' to enumerate the launch's MCP servers.");
 
             // Read to end BEFORE WaitForExit to avoid a full-pipe deadlock on large output.
             stdout = process.StandardOutput.ReadToEnd();
@@ -60,7 +56,7 @@ internal static class CodexMcpInventory {
                 try { ProcessTree.Kill(process); } catch { /* best-effort */ }
 
                 throw new CodexReviewerMcpIsolationException(
-                    $"'{codexPath} mcp list --json' timed out while enumerating the reviewer's inherited MCP servers.");
+                    $"'{codexPath} mcp list --json' timed out while enumerating the launch's MCP servers.");
             }
 
             exitCode = process.ExitCode;
@@ -68,14 +64,14 @@ internal static class CodexMcpInventory {
             throw;
         } catch (Exception ex) {
             throw new CodexReviewerMcpIsolationException(
-                $"Failed to enumerate the reviewer's inherited Codex MCP servers via '{codexPath} mcp list --json': {ex.Message}");
+                $"Failed to enumerate the launch's Codex MCP servers via '{codexPath} mcp list --json': {ex.Message}");
         }
 
         if (exitCode != 0) {
             var detail = string.IsNullOrWhiteSpace(stderr) ? stdout : stderr;
 
             throw new CodexReviewerMcpIsolationException(
-                $"'{codexPath} mcp list --json' exited {exitCode} while enumerating the reviewer's inherited MCP servers: {detail.Trim()}");
+                $"'{codexPath} mcp list --json' exited {exitCode} while enumerating the launch's MCP servers: {detail.Trim()}");
         }
 
         try {

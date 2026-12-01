@@ -4,6 +4,7 @@ using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.ContextLog;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.LocalIpc;
@@ -31,11 +32,12 @@ internal sealed partial class CodexLauncher(
     public bool   SupportsResume     => true;
     public bool   SupportsBorrowedReviewFlow => true;
 
-    // Approval prompts are off for review-flow launches (always `never`, any worktree) and for an
-    // interactive launch whose caller-selected posture chose `never`. In both cases no dialog an
-    // Enter could accept can appear, which is what gates the PTY submit strategy.
+    // Approval prompts are off for review-flow launches (always `never`, any worktree), for a read-only agent and for
+    // an interactive launch whose caller-selected posture chose `never`. Then no dialog an Enter could accept can
+    // appear, which is what gates the PTY submit strategy.
     public bool DisablesApprovalPrompts(LauncherContext ctx) =>
-        ctx.IsReviewFlow || string.Equals(ctx.CodexPosture?.Approval, "never", StringComparison.Ordinal);
+        ctx.IsReviewFlow || ctx.Posture == AgentPostures.ReadOnly
+     || string.Equals(ctx.CodexPosture?.Approval, "never", StringComparison.Ordinal);
     public string BorrowedReviewContainment => "native-tool-clamp";
 
     /// <summary>Codex owns its own reviewer-model policy (known OpenAI/Codex slug families →
@@ -64,18 +66,22 @@ internal sealed partial class CodexLauncher(
     public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [HostedVendorCapabilities.ReservedServer];
 
     /// <summary>
-    /// Enumerates the effective MCP servers a review-flow reviewer would otherwise inherit —
-    /// the recursion guard's foundation. Default runs <c>codex mcp list --json</c>
-    /// (<see cref="CodexMcpInventory.ListInheritedServers"/>), which reports the fully-composed
-    /// effective list (user <c>$CODEX_HOME/config.toml</c> <c>[mcp_servers]</c> AND active native
-    /// plugins), honouring <c>CODEX_HOME</c> exactly as the spawned reviewer will. Reading
-    /// <c>config.toml</c> alone (the pre-hardening behaviour) missed plugin-registered servers, so a
-    /// flow-capable plugin server would never be disabled. Injectable so <see cref="BuildArgs"/>
-    /// stays deterministic in unit tests. Throwing here is fail-closed — the launch is rejected
-    /// rather than proceeding with an incomplete view of what the reviewer inherits.
+    /// The MCP servers a launch would load: <c>codex mcp list --json</c>
+    /// (<see cref="CodexMcpInventory.ListInheritedServers"/>) run in the launch's directory under its account's
+    /// <c>CODEX_HOME</c>, so the user config, the project's <c>.codex/config.toml</c> and native plugins are all
+    /// counted. Injectable so <see cref="BuildArgs"/> stays deterministic in unit tests. Throwing is fail-closed: the
+    /// launch is rejected rather than started with servers it could not see.
     /// </summary>
-    internal Func<IReadOnlyList<InheritedMcpServer>> ReadInheritedMcpServers { get; init; } =
-        () => CodexMcpInventory.ListInheritedServers(harnesses.LaunchCommand(HarnessId.Codex, config.CodexPath));
+    internal Func<LauncherContext, IReadOnlyList<InheritedMcpServer>> ReadInheritedMcpServers { get; init; } =
+        ctx => ListLaunchServers(config, harnesses, ctx);
+
+    static IReadOnlyList<InheritedMcpServer> ListLaunchServers(DaemonConfig config, HarnessRegistry harnesses, LauncherContext ctx) {
+        var overlay = new Dictionary<string, string>(StringComparer.Ordinal);
+        var remove  = ctx.Account is { } account ? VendorHomeEnv.Apply(overlay, "codex", account, config.Home) : [];
+
+        return CodexMcpInventory.ListInheritedServers(
+            harnesses.LaunchCommand(HarnessId.Codex, config.CodexPath), ctx.Worktree.Path, overlay, remove);
+    }
 
     /// <summary>Inert <c>command</c> stamped on a disabled TRANSPORT-LESS server's override. Codex
     /// requires a transport to be present to accept an <c>mcp_servers.&lt;name&gt;</c> override — a
@@ -88,6 +94,10 @@ internal sealed partial class CodexLauncher(
     /// load with "url is not supported for stdio" (verified against 0.144.6) — those
     /// re-state their own <c>url</c> instead.</summary>
     internal const string DisabledServerSentinelCommand = "kcap-review-flow-isolation-disabled";
+
+    /// <summary>The server the terminal UI registers for its own task tools. <c>codex mcp list</c> never reports it,
+    /// and its <c>create_worktree</c> runs under <c>never</c> in the read-only sandbox.</summary>
+    internal const string TerminalUiServer = "codex_tui";
 
     static readonly string[] CriticalHookEvents = ["SessionStart", "Stop", "PermissionRequest"];
 
@@ -177,7 +187,7 @@ internal sealed partial class CodexLauncher(
         // values — borrowed cwd is read-only (read-only is proven in the headless runner, including
         // with MCP injection, so the flow-result tool still works), and a review-flow reviewer never
         // pauses for approval while an interactive agent keeps the user in the loop.
-        var (sandbox, approval) = CodexPosturePolicy.Resolve(ctx.Work, ctx.IsReviewFlow, ctx.CodexPosture);
+        var (sandbox, approval) = CodexPosturePolicy.Resolve(ctx.Work, ctx.IsReviewFlow, ctx.CodexPosture, ctx.Posture);
 
         var args = new List<string>();
 
@@ -223,11 +233,14 @@ internal sealed partial class CodexLauncher(
         // throws and the launch is rejected rather than proceeding with nothing disabled.
         if (ctx.IsReviewFlow) {
             AppendMcpIsolationArgs(args, ctx, appServer: false);
+        } else if (IsReadOnly(ctx)) {
+            args.AddRange(["--disable", "apps"]);
+            DisableAmbientMcpServers(args, ctx, [TerminalUiServer]);
         }
 
         AddContextServer(args, ctx, appServer: false);
 
-        if (!ctx.IsReviewFlow) ForwardSessionLookupToConfiguredServers(args, ctx);
+        if (!ctx.IsReviewFlow && !IsReadOnly(ctx)) ForwardSessionLookupToConfiguredServers(args, ctx);
 
         AddModelArg(args, ctx);
 
@@ -273,12 +286,30 @@ internal sealed partial class CodexLauncher(
         var args = new List<string> { "--disable", "apps" };
 
         if (ctx.IsReviewFlow) AppendMcpIsolationArgs(args, ctx, appServer: true);
+        else if (IsReadOnly(ctx)) DisableAmbientMcpServers(args, ctx, []);
 
         AddContextServer(args, ctx, appServer: true);
 
-        if (!ctx.IsReviewFlow) ForwardSessionLookupToConfiguredServers(args, ctx);
+        if (!ctx.IsReviewFlow && !IsReadOnly(ctx)) ForwardSessionLookupToConfiguredServers(args, ctx);
 
         return args;
+    }
+
+    static bool IsReadOnly(LauncherContext ctx) => ctx.Posture == AgentPostures.ReadOnly;
+
+    /// <summary>Codex runs MCP tools outside its sandbox, so a read-only agent may reach only its reserved server: every
+    /// other server the launch would load is disabled, plus <paramref name="unlisted"/>, which the listing cannot
+    /// report. A listing that fails fails the launch.</summary>
+    void DisableAmbientMcpServers(List<string> args, LauncherContext ctx, string[] unlisted) {
+        IReadOnlyList<InheritedMcpServer> servers;
+        try {
+            servers = ReadInheritedMcpServers(ctx);
+        } catch (CodexReviewerMcpIsolationException ex) {
+            throw new CodexReviewerMcpIsolationException($"read_only_unenforced: mcp config unreadable: {ex.Message}");
+        }
+
+        HashSet<string> reserved = ctx.ContextServer is { } server ? [server.ServerId] : [];
+        AppendDisableTable(args, [.. servers, .. unlisted.Select(name => new InheritedMcpServer(name))], reserved);
     }
 
     /// <summary>
@@ -295,12 +326,13 @@ internal sealed partial class CodexLauncher(
     /// </list>
     /// Fails closed: if the inherited set cannot be enumerated, the launch is rejected.
     /// </summary>
-    void DisableInheritedMcpServers(List<string> args, LauncherContext ctx) {
-        var whitelisted = WhitelistedServerNames(ctx);
+    void DisableInheritedMcpServers(List<string> args, LauncherContext ctx) =>
+        AppendDisableTable(args, ReadInheritedMcpServers(ctx), WhitelistedServerNames(ctx));
 
+    static void AppendDisableTable(List<string> args, IReadOnlyList<InheritedMcpServer> servers, HashSet<string> whitelisted) {
         var entries = new List<string>();
 
-        foreach (var server in ReadInheritedMcpServers()) {
+        foreach (var server in servers) {
             if (string.IsNullOrEmpty(server.Name)) continue;
             if (whitelisted.Contains(server.Name)) continue;
 

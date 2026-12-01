@@ -1,0 +1,207 @@
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.ContextLog;
+using Capacitor.Cli.Core.GroupChats;
+using Capacitor.Cli.Core.Harness.Codex;
+using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Daemon.Acp;
+using Capacitor.Cli.Daemon.Harness.Codex;
+using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Services.ContextLog;
+using Capacitor.Cli.Daemon.Tests.Unit.Pty;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Codex;
+
+/// A read-only Codex agent runs in the read-only sandbox with approvals off, and reaches no MCP server but its reserved
+/// context server: every server its config files would load is disabled, and a launch that cannot list them fails.
+public class CodexReadOnlyPostureTests {
+    [TempHome] public required TempHome Home { get; init; }
+
+    static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(5);
+
+    const string OwnKcap = "/opt/kcap/bin/kcap";
+
+    static DaemonConfig Config => new() { CodexPath = "codex", CapacitorPath = OwnKcap };
+
+    string Worktree => Home.CreateDir("wt");
+
+    ContextServerLaunch? _server;
+    ContextServerLaunch Server => _server ??= ContextServerLaunch.For(
+        Home.CreateDir("state"), ContextBridgeFiles.Write(Home.CreateDir("state"), "http://127.0.0.1:47011/ctx"), [ContextServerWire.ReadLog]);
+
+    CodexLauncher Launcher(Func<LauncherContext, IReadOnlyList<InheritedMcpServer>> inventory) =>
+        new(Config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) { ReadInheritedMcpServers = inventory };
+
+    LauncherContext Ctx(string posture) => new(
+        AgentId: "guest-1", SourceRepoPath: Worktree, Worktree: new WorktreeInfo(Worktree, "wt", Worktree),
+        Prompt: "q", Model: null, Effort: null, Tools: null, IsReview: false, IsReviewFlow: false, Review: null, ReviewLaunch: null) {
+        Work = WorkLocation.Shared, ContextServer = Server, Posture = posture,
+    };
+
+    static string[] Build(CodexLauncher launcher, LauncherContext ctx, bool appServer) =>
+        appServer ? [.. launcher.BuildAppServerLaunchArgs(ctx)] : launcher.BuildArgs(ctx).Args;
+
+    static string? DisableTable(string[] args) => args.FirstOrDefault(a => a.StartsWith("mcp_servers={", StringComparison.Ordinal));
+
+    static bool Disables(string[] args, string name) =>
+        DisableTable(args) is { } table && table.Contains($"\"{name}\"={{enabled=false", StringComparison.Ordinal);
+
+    [Test]
+    [Arguments(WorkLocation.InPlace, null)]
+    [Arguments(WorkLocation.Shared, null)]
+    [Arguments(WorkLocation.OwnedWorktree, "workspace-write")]
+    public async Task A_read_only_agent_resolves_to_the_read_only_sandbox(WorkLocation work, string? callerSandbox) {
+        var caller = callerSandbox is null ? null : new CodexLaunchPosture(callerSandbox, "on-request");
+
+        await Assert.That(CodexPosturePolicy.Resolve(work, false, caller, AgentPostures.ReadOnly)).IsEqualTo(("read-only", "never"));
+    }
+
+    [Test]
+    public async Task A_read_only_launch_refuses_a_codex_launch_posture() {
+        var cmd = new LaunchAgentCommand("a", "p", "default", null, "/repo", null, null, "codex",
+            CodexPosture: new("workspace-write", "on-request"), Posture: AgentPostures.ReadOnly);
+
+        await Assert.That(CodexPosturePolicy.RejectionReason(cmd)).StartsWith("codex_posture_conflict:");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_read_only_launch_disables_every_other_mcp_server(bool appServer) {
+        LauncherContext? listedFor = null;
+        var launcher = Launcher(ctx => { listedFor = ctx; return [new("kcap-flows"), new("repo")]; });
+
+        var args = Build(launcher, Ctx(AgentPostures.ReadOnly), appServer);
+
+        await Assert.That(listedFor!.Worktree.Path).IsEqualTo(Worktree);
+        await Assert.That(Disables(args, "kcap-flows")).IsTrue();
+        await Assert.That(Disables(args, "repo")).IsTrue();
+        await Assert.That(args).Contains($"mcp_servers.{Server.ServerId}.enabled=true");
+        await Assert.That(args).Contains("apps");
+    }
+
+    /// The terminal UI serves its own task tools, create_worktree among them, as a server the config files never name.
+    [Test]
+    public async Task A_pty_read_only_launch_disables_the_terminal_ui_tools() {
+        var args = Build(Launcher(_ => []), Ctx(AgentPostures.ReadOnly), appServer: false);
+
+        await Assert.That(Disables(args, "codex_tui")).IsTrue();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_reserved_server_survives_the_isolation(bool appServer) {
+        var launcher = Launcher(_ => [new(Server.ServerId), new("kcap-plans")]);
+
+        var args = Build(launcher, Ctx(AgentPostures.ReadOnly), appServer);
+
+        await Assert.That(Disables(args, Server.ServerId)).IsFalse();
+        await Assert.That(args).Contains($"mcp_servers.{Server.ServerId}.enabled=true");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task An_unreadable_codex_config_fails_the_read_only_launch_coded(bool appServer) {
+        var launcher = Launcher(_ => throw new CodexReviewerMcpIsolationException("'codex mcp list --json' exited 1: unclosed table"));
+
+        var ex = await Assert.That(() => Build(launcher, Ctx(AgentPostures.ReadOnly), appServer))
+            .Throws<CodexReviewerMcpIsolationException>();
+
+        await Assert.That(ex!.Message).StartsWith("read_only_unenforced: mcp config unreadable");
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_write_launch_keeps_its_ambient_servers(bool appServer) {
+        var listed = false;
+        var launcher = Launcher(_ => { listed = true; return [new("kcap-plans")]; });
+
+        var args = Build(launcher, Ctx(AgentPostures.Write), appServer);
+
+        await Assert.That(listed).IsFalse();
+        await Assert.That(DisableTable(args)).IsNull();
+    }
+
+    [Test]
+    public async Task A_pty_read_only_launch_passes_the_read_only_sandbox() {
+        var launcher = Launcher(_ => []);
+        CodexHooksWriter.Install(launcher.Paths.UserHooksJson);
+        var pty     = new SpyPtyProcessFactory();
+        var factory = new PtyHostedAgentRuntimeFactory(launcher, pty, NullLogger<PtyHostedAgentRuntimeFactory>.Instance, TimeProvider.System, Home);
+
+        var start = await factory.StartAsync(StartCtx(AgentPostures.ReadOnly), CancellationToken.None);
+        var outcome = await start.Runtime.SetPostureAsync(AgentPostures.Write, CancellationToken.None);
+        await start.Runtime.DisposeAsync();
+
+        await Assert.That(ArgAfter(pty.LastArgs!, "--sandbox")).IsEqualTo("read-only");
+        await Assert.That(ArgAfter(pty.LastArgs!, "--ask-for-approval")).IsEqualTo("never");
+        await Assert.That(launcher.DisablesApprovalPrompts(Ctx(AgentPostures.ReadOnly))).IsTrue();
+        await Assert.That(outcome).IsEqualTo(AgentPostureOutcomes.RelaunchRequired);
+    }
+
+    /// The thread's MCP servers are fixed when it starts, so neither direction can change without a relaunch: read-only
+    /// needs the ambient servers gone, and write needs them back.
+    [Test]
+    [NotInParallel]
+    [Arguments(AgentPostures.ReadOnly, AgentPostures.Write, "readOnly", "never")]
+    [Arguments(AgentPostures.Write, AgentPostures.ReadOnly, "workspaceWrite", "on-request")]
+    public async Task An_app_server_posture_change_needs_a_relaunch(string launched, string target, string sandboxType, string approval) {
+        var launcher = Launcher(_ => [new("kcap-plans")]);
+        CodexHooksWriter.Install(launcher.Paths.UserHooksJson);
+        await using var fake = new FakeCodexAppServer();
+        using var codexEnv = EnvScope.Exclusive("CODEX_HOME", Home.PathTo(".codex"));
+        IReadOnlyList<string>? spawnedWith = null;
+        CodexAppServerSpawnFactory seam = (_, args, _, _, _, _, _, _) => {
+            spawnedWith = args;
+            return Task.FromResult<(CodexAppServerConnection, IAcpProcess)>((fake.ConnectClient(), new FakeProcess()));
+        };
+        var config = new DaemonConfig { CodexPath = "codex", CapacitorPath = OwnKcap, Version = "0.146.0", Home = Home };
+        var resolution = CodexTransportResolution.Resolve(1, true, () => "0.146.0");
+        config.CodexResolution = config.AcknowledgedCodexResolution = resolution;
+        var factory = new CodexHostedAgentRuntimeFactory(launcher, new SpyPtyFactory(), config, NullLoggerFactory.Instance,
+            TimeProvider.System, seam, installedVersion: () => "0.146.0");
+
+        var start   = await factory.StartAsync(StartCtx(launched) with { Prompt = "q" }, CancellationToken.None).WaitAsync(HangGuard);
+        await ((CodexAppServerHostedAgentRuntime) start.Runtime).BeginFirstTurnAsync().WaitAsync(HangGuard);
+        var outcome = await start.Runtime.SetPostureAsync(target, CancellationToken.None);
+        await start.Runtime.DisposeAsync();
+
+        await Assert.That(outcome).IsEqualTo(AgentPostureOutcomes.RelaunchRequired);
+        await Assert.That(fake.LastTurnSandboxType).IsEqualTo(sandboxType);
+        await Assert.That(fake.LastTurnApprovalPolicy).IsEqualTo(approval);
+        await Assert.That(spawnedWith!.Any(a => a.StartsWith("mcp_servers={", StringComparison.Ordinal)))
+            .IsEqualTo(launched == AgentPostures.ReadOnly);
+    }
+
+    RuntimeStartContext StartCtx(string posture) => new(
+        AgentId: "guest-1", Vendor: "codex", SourceRepoPath: Worktree, Worktree: new WorktreeInfo(Worktree, "wt", Worktree),
+        Prompt: null, Model: null, Effort: null, Tools: null, IsReview: false, IsReviewFlow: false, Review: null,
+        Cols: 120, Rows: 40, ServerUrl: "", DaemonBridgeUrl: null, CapacitorPath: OwnKcap,
+        Work: WorkLocation.Shared, ContextServer: Server, Posture: posture);
+
+    static string ArgAfter(string[] args, string flag) {
+        var i = Array.IndexOf(args, flag);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : "";
+    }
+
+    sealed class FakeProcess : IAcpProcess {
+        public int  Pid       => 7;
+        public bool HasExited { get; private set; }
+        public int? ExitCode  => HasExited ? 0 : null;
+        public Task WaitForExitAsync(TimeSpan? timeout = null) => Task.CompletedTask;
+        public Task TerminateAsync(TimeSpan? timeout = null) { HasExited = true; return Task.CompletedTask; }
+        public ValueTask DisposeAsync() { HasExited = true; return ValueTask.CompletedTask; }
+    }
+
+    sealed class SpyPtyFactory : IHostedAgentRuntimeFactory {
+        public string Vendor  => "codex";
+        public string CliPath => "codex";
+        public bool IsAvailable() => true;
+        public bool SupportsUnattended => true;
+        public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) =>
+            throw new InvalidOperationException("the app-server route was expected");
+    }
+}
