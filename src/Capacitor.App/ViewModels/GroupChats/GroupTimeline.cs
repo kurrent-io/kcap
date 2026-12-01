@@ -23,19 +23,23 @@ public static class GroupTimeline {
     }
 
     /// <param name="agentLabel">A vendor token's display name.</param>
-    public static IReadOnlyList<TimelineLine> Build(GroupTimelineInput input, Func<string, string> agentLabel) {
+    /// <param name="shown">Keys the chat already shows: a header among them stays, though an older page may since have put
+    /// the same agent's run right before it.</param>
+    public static IReadOnlyList<TimelineLine> Build(GroupTimelineInput input, Func<string, string> agentLabel, IReadOnlySet<string>? shown = null) {
         var detail = input.Detail;
         var segments = Segments(detail, input.Entries);
         var owners = Owners(detail);
         var introduced = Introductions(detail);
         var cutoff = detail.HostCutoffEventNumber ?? -1;
         var opening = new List<TimelineLine>();
-        var blocks = new List<(DateTimeOffset At, int Rank, List<(string Key, ProjectedLine Line, DateTimeOffset At)> Lines)>();
+        // Author is the participant whose run a block is, null for the group's own entries.
+        var blocks = new List<(DateTimeOffset At, int Rank, string? Author, (string Key, ProjectedLine Line)? Header,
+            List<(string Key, ProjectedLine Line, DateTimeOffset At)> Lines)>();
 
         foreach (var entry in input.Entries) {
             if (IsRecordedIntroduction(entry, introduced) || EntryLine(entry, detail, agentLabel) is not { } line) continue;
             var rank = entry.Kind == GroupChatEntryKinds.Message ? PromptRank : NoteRank;
-            blocks.Add((entry.At, rank, [($"entry:{entry.Cursor}", line, entry.At)]));
+            blocks.Add((entry.At, rank, null, null, [($"entry:{entry.Cursor}", line, entry.At)]));
         }
 
         foreach (var (sessionId, lines) in input.Sessions.OrderBy(s => s.Key, StringComparer.Ordinal)) {
@@ -57,7 +61,9 @@ public static class GroupTimeline {
                 // A turn queued for the old main can run after the switch; its rows must not read as the new main's.
                 if (owner is not null && main is not null && main.ParticipantId != owner.ParticipantId)
                     run.Insert(0, ($"late:{sessionId}:{runStart}", Note(GroupChatCopy.LateAnswer(agentLabel(owner.Vendor)), runAt), runAt));
-                blocks.Add((runAt, RunRank, run));
+                var header = owner is null ? default((string, ProjectedLine)?)
+                    : ($"author:{sessionId}:{runStart}", Author(owner.Vendor, agentLabel(owner.Vendor), runAt));
+                blocks.Add((runAt, RunRank, owner?.ParticipantId, header, run));
             }
 
             foreach (var line in lines) {
@@ -85,7 +91,14 @@ public static class GroupTimeline {
 
         var built = new List<TimelineLine>(opening);
         var offset = opening.Count > 0 ? opening.Max(l => l.Line.Offset) : long.MinValue;
+        string? previousAuthor = null;
         foreach (var block in blocks.OrderBy(b => b.At).ThenBy(b => b.Rank)) {
+            // A run straight after the same agent's run continues its reply, so only the first carries the header.
+            if (block.Header is var (headerKey, header) && (block.Author != previousAuthor || shown?.Contains(headerKey) == true)) {
+                offset = GroupFeedOffsets.After(offset, block.At);
+                built.Add(new(headerKey, header with { Offset = offset }));
+            }
+            previousAuthor = block.Author;
             foreach (var (key, line, at) in block.Lines) {
                 offset = GroupFeedOffsets.After(offset, at);
                 built.Add(new(key, line with { Offset = offset }));
@@ -93,6 +106,10 @@ public static class GroupTimeline {
         }
         return built;
     }
+
+    static ProjectedLine Author(string vendor, string label, DateTimeOffset at) =>
+        new(new ChatProjectionResult([new AcpEventEnvelope(
+            Kind: AcpEventKind.SystemNote, Text: label, ToolKind: ChatDisplayKind.ReplyAuthor, ToolName: vendor, TimestampIso: Iso(at))], [], []), 0);
 
     static ProjectedLine? EntryLine(GroupChatEntryDto entry, GroupChatDetailDto detail, Func<string, string> agentLabel) {
         switch (entry.Kind) {

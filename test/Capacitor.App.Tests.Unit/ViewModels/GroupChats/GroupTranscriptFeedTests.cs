@@ -157,7 +157,7 @@ public class GroupTranscriptFeedTests {
         var released = held;
         await WaitUntilAsync(() => (released = rig.Feed.ReadAppended()).Lines.Count > 0, what: "the hold released");
         await Assert.That(released.Status).IsEqualTo(FeedStatus.Ok);
-        await Assert.That(Texts(released.Lines)).IsEquivalentTo(new[] { "go on", "on it" }, CollectionOrdering.Matching);
+        await Assert.That(Texts(released.Lines)).IsEquivalentTo(new[] { "go on", "Codex", "on it" }, CollectionOrdering.Matching);
     }
 
     [Test]
@@ -171,7 +171,22 @@ public class GroupTranscriptFeedTests {
         await Assert.That(rig.Feed.ReadAppended().Lines).IsEmpty();
 
         rig.Time.Advance(TimeSpan.FromMilliseconds(1));
-        await Assert.That(Texts(rig.Feed.ReadAppended().Lines)).IsEquivalentTo(new[] { "on it" }, CollectionOrdering.Matching);
+        await Assert.That(Texts(rig.Feed.ReadAppended().Lines)).IsEquivalentTo(new[] { "Codex", "on it" }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task The_same_agents_next_run_appends_without_a_header() {
+        using var rig = new Rig(null, MainChanged(1, T0.AddSeconds(5), "codex"));
+        var first = rig.Ready(codex: [Prompt(1, T0.AddSeconds(8), "<envelope>…a"), Text(2, T0.AddSeconds(9), "first")]);
+        await Assert.That(Texts(first.Lines)).IsEquivalentTo(new[] { "fix it", "done", "Codex is now the main agent", "Codex", "first" }, CollectionOrdering.Matching);
+
+        rig.Feeds["c"].Append(Prompt(3, T0.AddSeconds(10), "<envelope>…b"), Text(4, T0.AddSeconds(11), "second"));
+        await Assert.That(rig.Feed.ReadAppended().Lines).IsEmpty();
+        rig.Time.Advance(GroupTranscriptFeed.EntryWait);
+        var read = rig.Feed.ReadAppended();
+
+        await Assert.That(read.Status).IsEqualTo(FeedStatus.Ok);
+        await Assert.That(Texts(read.Lines)).IsEquivalentTo(new[] { "second" }, CollectionOrdering.Matching);
     }
 
     [Test]
@@ -232,7 +247,7 @@ public class GroupTranscriptFeedTests {
         var bounded = rig.Feed.ReadAppended();
 
         await Assert.That(bounded.Status).IsEqualTo(FeedStatus.Ok);
-        await Assert.That(Texts(bounded.Lines)).IsEquivalentTo(new[] { "on it" }, CollectionOrdering.Matching);
+        await Assert.That(Texts(bounded.Lines)).IsEquivalentTo(new[] { "Codex", "on it" }, CollectionOrdering.Matching);
     }
 
     [Test]
@@ -245,7 +260,7 @@ public class GroupTranscriptFeedTests {
             Prompt(3, T0.AddSeconds(8), "<envelope>…go on"), Text(4, T0.AddSeconds(9), "on it"),
         ]);
 
-        await Assert.That(Texts(first.Lines)).IsEquivalentTo(new[] { "fix it", "done", "Codex is now the main agent", "go on", "on it" }, CollectionOrdering.Matching);
+        await Assert.That(Texts(first.Lines)).IsEquivalentTo(new[] { "fix it", "done", "Codex is now the main agent", "go on", "Codex", "on it" }, CollectionOrdering.Matching);
     }
 
     [Test]
@@ -320,7 +335,7 @@ public class GroupTranscriptFeedTests {
             Prompt(3, T0.AddSeconds(11), "<envelope>…b"), Text(4, T0.AddSeconds(11), "codex eleven"));
         var first = rig.Feed.ReadAppended();
         await Assert.That(Texts(first.Lines)).IsEquivalentTo(new[] {
-            "Claude answered a message sent before the switch", "host ten", "codex eleven",
+            "Claude", "Claude answered a message sent before the switch", "host ten", "Codex", "codex eleven",
         }, CollectionOrdering.Matching);
         var firstOffset = first.Lines[0].Offset;
 
@@ -330,7 +345,7 @@ public class GroupTranscriptFeedTests {
         await Assert.That(read.Status).IsEqualTo(FeedStatus.Ok);
         await Assert.That(read.Lines).IsEmpty();
         await Assert.That(Texts(read.Older)).IsEquivalentTo(new[] {
-            "Codex is now the main agent", "codex seven", "Claude answered a message sent before the switch", "host eight",
+            "Codex is now the main agent", "Codex", "codex seven", "Claude", "Claude answered a message sent before the switch", "host eight",
         }, CollectionOrdering.Matching);
         await Assert.That(read.Older[^1].Offset).IsLessThan(firstOffset);
         for (var i = 1; i < read.Older.Count; i++) await Assert.That(read.Older[i].Offset).IsGreaterThan(read.Older[i - 1].Offset);
