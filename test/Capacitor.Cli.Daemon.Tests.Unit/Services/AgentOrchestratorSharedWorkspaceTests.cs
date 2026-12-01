@@ -11,6 +11,7 @@ using Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Microsoft.Extensions.Logging.Abstractions;
 using TUnit.Core.Enums;
+using Microsoft.Extensions.Time.Testing;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -29,16 +30,22 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
     readonly SpyHostedAgentRuntimeFactory _failing = new("kiro") { StartThrow = new InvalidOperationException("the agent died at start") };
     readonly SpyHostedAgentLauncher       _launcher = new("cursor", "spy-cursor");
 
-    readonly SpyHostedAgentRuntimeFactory _codex   = new("codex");
-    // Started by a test that serves attachments, before Orch is first read.
+    readonly SpyHostedAgentRuntimeFactory _codex   = new("codex") { LocatesByCwd = true };
+    // Set by a test before Orch is first read.
     readonly StrongBox<WireMockServer?>   _attachmentsApi = new();
+    readonly StrongBox<FakeTimeProvider?> _clock          = new();
     UserHome?                             _home;
 
+    // Worktrees under a resolved root, so a host's own path and the hold's spell the tree alike, as Codex's cwd does.
     AgentOrchestrator Orch => field ??= AgentOrchestratorHarness.BuildOrchestrator(
         _server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher> { ["cursor"] = _launcher },
         allowedRepoPath: _repo.Path, extraRuntimeFactories: [_factory, _failing, _codex],
-        configure: c => _home = c.Home,
-        httpClientFactory: _attachmentsApi.Value is { } api ? new UrlHttpClientFactory(api.Url!) : null);
+        configure: c => {
+            _home          = c.Home;
+            c.WorktreeRoot = CanonicalPath.Resolve(c.WorktreeRoot);
+        },
+        httpClientFactory: _attachmentsApi.Value is { } api ? new UrlHttpClientFactory(api.Url!) : null,
+        timeProvider: _clock.Value);
 
     string CodexSessions => new CodexPaths(_home!, null).Sessions;
 
@@ -272,7 +279,8 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
 
     [Test]
     public async Task An_app_server_codex_is_found_by_its_thread_id() {
-        _codex.AcpRuntime = ctx => new FakeAcpRuntime { Vendor = "codex", AcpSessionId = "t1", Cwd = ctx.Worktree.Path };
+        _codex.LocatesByCwd = false;
+        _codex.AcpRuntime   = ctx => new FakeAcpRuntime { Vendor = "codex", AcpSessionId = "t1", Cwd = ctx.Worktree.Path };
         await AdoptedHost();
 
         var guest = await Launch(Cmd("guest", "codex") with { SharedWorkspace = new("g1", HeldPath) });
@@ -293,13 +301,24 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         await Assert.That(await LinkedSession(guest)).IsEqualTo(other);
     }
 
+    /// <summary>Completes once <paramref name="agentId"/> starts waiting for its turn in a shared tree.</summary>
+    Task Waiting(string agentId) {
+        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Orch.TreeTurnWaitingForTest = id => { if (id == agentId) waiting.TrySetResult(); };
+
+        return waiting.Task.WaitAsync(TimeSpan.FromSeconds(15));
+    }
+
+    LaunchAgentCommand Guest(string agentId) => Cmd(agentId, "codex") with { SharedWorkspace = new("g1", HeldPath) };
+
     [Test]
     public async Task Pty_codex_launches_into_one_tree_wait_for_the_previous_ones_session() {
         await AdoptedHost();
-        var first = await Launch(Cmd("first", "codex") with { SharedWorkspace = new("g1", HeldPath) });
+        var first   = await Launch(Guest("first"));
+        var waiting = Waiting("second");
 
-        var second = Orch.HandleLaunchAgentForTest(Cmd("second", "codex") with { SharedWorkspace = new("g1", HeldPath) });
-        await Task.Delay(500);
+        var second = Orch.HandleLaunchAgentForTest(Guest("second"));
+        await waiting;
         var startsWhileUnlinked = _codex.StartCalls;
         var firstSession = StageRollout(HeldPath);
         await second.WaitAsync(TimeSpan.FromSeconds(15));
@@ -309,15 +328,85 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         await Assert.That(_codex.StartCalls).IsEqualTo(2);
     }
 
+    /// <summary>The wait is off the server's one lane: a launch into another tree and a stop both run through it.</summary>
     [Test]
-    public async Task A_pty_codex_waits_only_so_long_for_a_previous_launch_that_never_links() {
+    public async Task A_stop_and_another_trees_launch_run_while_a_shared_launch_waits() {
+        await AdoptedHost();
+        await Launch(Guest("first"));
+        var waiting = Waiting("second");
+        var second  = Orch.HandleLaunchAgentForTest(Guest("second"));
+        await waiting;
+
+        var elsewhere = await Launch(Cmd("elsewhere")).WaitAsync(TimeSpan.FromSeconds(5));
+        await Orch.HandleServerStopAgentForTest("second").WaitAsync(TimeSpan.FromSeconds(5));
+        await second.WaitAsync(TimeSpan.FromSeconds(5));
+
+        await Assert.That(elsewhere.Worktree.Path).IsNotEqualTo(HeldPath);
+        await Assert.That(_codex.StartCalls).IsEqualTo(1);
+        await Assert.That(Orch.GetAgentForTest("second")).IsNull();
+        await Assert.That(_server.LaunchFailedCalls.Single(c => c.AgentId == "second").Reason).IsEqualTo(AgentOrchestrator.LaunchCancelledReason);
+    }
+
+    /// <summary>A launch that never links holds its turn for one bound from when it took it, not for its life.</summary>
+    [Test]
+    public async Task A_turn_that_never_links_lets_go_after_the_bound() {
         await AdoptedHost();
         Orch.SharedTreeLaunchWait = TimeSpan.FromMilliseconds(200);
-        await Launch(Cmd("first", "codex") with { SharedWorkspace = new("g1", HeldPath) });
+        await Launch(Guest("first"));
 
-        await Launch(Cmd("second", "codex") with { SharedWorkspace = new("g1", HeldPath) });
+        await Launch(Guest("second")).WaitAsync(TimeSpan.FromSeconds(10));
 
         await Assert.That(_codex.StartCalls).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task A_tree_nobody_waits_for_keeps_no_gate() {
+        await AdoptedHost();
+        var guest = await Launch(Guest("guest"));
+        StageRollout(HeldPath);
+        await LinkedSession(guest);
+
+        for (var deadline = DateTime.UtcNow.AddSeconds(5); Orch.SharedTreeGatesForTest > 0 && DateTime.UtcNow < deadline;)
+            await Task.Delay(20);
+
+        await Assert.That(Orch.SharedTreeGatesForTest).IsEqualTo(0);
+    }
+
+    /// <summary>A host launched before its tree was shared took no turn, so a guest waits for the host's session too.</summary>
+    [Test]
+    public async Task A_codex_host_and_its_guest_each_link_their_own_rollout() {
+        var host = await Launch(Cmd("host", "codex"));
+        await Orch.SharedWorkspaces.AdoptAsync(new("g1", "host", "c1"));
+        var waiting = Waiting("guest");
+
+        var launching = Orch.HandleLaunchAgentForTest(Guest("guest"));
+        await waiting;
+        var hostSession = StageRollout(HeldPath);
+        await launching.WaitAsync(TimeSpan.FromSeconds(15));
+        var guest = Orch.GetAgentForTest("guest")!;
+        var guestSession = StageRollout(HeldPath, TimeSpan.FromSeconds(-2));
+
+        await Assert.That(host.Worktree.Path).IsEqualTo(HeldPath);
+        await Assert.That(await LinkedSession(host)).IsEqualTo(hostSession);
+        await Assert.That(await LinkedSession(guest)).IsEqualTo(guestSession);
+    }
+
+    /// <summary>A host whose tree became shared after its discovery began still passes over a guest's session, even
+    /// one written closer to the host's spawn. The clock is held so the host looks only when the test advances it.</summary>
+    [Test]
+    public async Task An_unlinked_host_passes_over_a_linked_guests_session() {
+        _clock.Value = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        var host = await Launch(Cmd("host", "codex"));
+        await Orch.SharedWorkspaces.AdoptAsync(new("g1", "host", "c1"));
+        Orch.SharedTreeLaunchWait = TimeSpan.Zero;
+        var guestSession = StageRollout(HeldPath);
+
+        var guest = await Launch(Guest("guest"));
+        await Assert.That(await LinkedSession(guest)).IsEqualTo(guestSession);
+        var hostSession = StageRollout(HeldPath, TimeSpan.FromSeconds(-2));
+        _clock.Value.Advance(TimeSpan.FromSeconds(3));
+
+        await Assert.That(await LinkedSession(host)).IsEqualTo(hostSession);
     }
 
     [Test]
@@ -334,7 +423,18 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         var attached = AttachmentPathOf(guest, _factory.LastContext!.Prompt!);
         await Assert.That(File.Exists(attached)).IsTrue();
         await Assert.That(CanonicalPath.IsWithin(attached, HeldPath)).IsFalse();
-        await Assert.That(_factory.LastContext.AttachmentsDirectory).IsEqualTo(Orch.AttachmentStore.DirectoryFor(guest.Id));
+    }
+
+    /// <summary>Set before anything is sent to the guest, so a launcher can let it read there from the start.</summary>
+    [Test]
+    public async Task Every_guest_gets_its_attachment_store_up_front() {
+        await AdoptedHost();
+
+        var guest = await Launch(Cmd("guest") with { SharedWorkspace = new("g1", HeldPath) });
+
+        var store = _factory.LastContext!.AttachmentsDirectory;
+        await Assert.That(store).IsEqualTo(Orch.AttachmentStore.DirectoryFor(guest.Id));
+        await Assert.That(Directory.Exists(store)).IsTrue();
     }
 
     static string AttachmentPathOf(AgentInstance agent, string prompt) {

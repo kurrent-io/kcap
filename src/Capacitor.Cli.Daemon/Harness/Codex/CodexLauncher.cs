@@ -93,8 +93,8 @@ internal sealed partial class CodexLauncher(
         if (!WindowsVersionSupported) throw new CodexUnsupportedWindowsException(UnsupportedWindowsMessage);
 
         // A directory this launch did not create (a borrowed cwd, an in-place session, a shared tree)
-        // skips the overlay. A shared tree is still trusted: its guest writes there, and an untrusted tree
-        // opens on a prompt no hosted launch can answer. Trust entries are never removed.
+        // skips the overlay. A shared tree is still trusted, since an untrusted one opens on a trust prompt no
+        // hosted launch can answer. Trust entries are never removed.
         var owned = ctx.Work == WorkLocation.OwnedWorktree;
         var paths = PathsFor(ctx.Account);
 
