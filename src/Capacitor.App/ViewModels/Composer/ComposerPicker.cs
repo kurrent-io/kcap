@@ -3,8 +3,8 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.Composer;
 
-/// Rows are <see cref="CommandRow"/>s, <see cref="ParticipantMention"/>s or <see cref="FileMention"/>s, participants ahead of
-/// files. Contexts must arrive on the UI thread.
+/// Rows are <see cref="CommandRow"/>s, <see cref="ParticipantMention"/>s, <see cref="InviteMention"/>s or
+/// <see cref="FileMention"/>s, participants ahead of files. Contexts must arrive on the UI thread.
 public sealed class ComposerPicker : ReactiveObject, IDisposable {
     readonly CommandCompletion _commands;
     readonly MentionCompletion _mention;
@@ -59,11 +59,13 @@ public sealed class ComposerPicker : ReactiveObject, IDisposable {
         CommandRow command => CommandCompletion.Insert(command),
         FileMention file => MentionCompletion.Insert(file, text, Math.Clamp(caret, 0, text.Length)),
         ParticipantMention participant => ParticipantCompletion.Insert(participant, text, Math.Clamp(caret, 0, text.Length)),
+        InviteMention invite => ParticipantCompletion.Insert(invite, text, Math.Clamp(caret, 0, text.Length)),
         _ => throw new ArgumentException($"not a picker row: {row.GetType().Name}", nameof(row)),
     };
 
     /// After <see cref="Insert"/> put <paramref name="row"/> in the text, with the caret it returned.
     public void Picked(object row, int caret) {
+        if (row is InviteMention invite) _participants?.PickInvite(invite);
         if (row is not ParticipantMention participant || _picked is null) return;
         var (start, length) = ParticipantCompletion.TokenBefore(participant, caret);
         _picked(participant, start, length);

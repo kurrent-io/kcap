@@ -207,4 +207,49 @@ public class InviteChoicesViewModelTests {
         await f.Rig.Client.DidNotReceiveWithAnyArgs().InviteAsync(default!, default!, default);
         await f.Rig.Client.DidNotReceiveWithAnyArgs().MakeMainAsync(default!, default!, default);
     });
+
+    /// Confirming an @ ask invites the harness, then posts the composer's text to the new guest; a retry after an
+    /// unanswered post repeats its message id without inviting again, and only a delivered ask clears the composer.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Confirming_an_ask_invites_then_posts_one_ask() => RunPlain(async f => {
+        f.Creates();
+        var answers = new Queue<GroupChatCallKind>([GroupChatCallKind.Unknown, GroupChatCallKind.Ok]);
+        f.Rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(_ =>
+            Task.FromResult(new GroupChatCall<GroupChatWriteResponseDto>(answers.Dequeue(), new() { GroupId = "g1" })));
+        var composer = "what changed? @Codex ";
+        var completed = 0;
+        f.Vm.Completed += () => completed++;
+
+        f.Vm.PrepareAsk("codex", () => composer, sent => { if (composer == sent) composer = ""; });
+        await Assert.That(f.Vm.SelectedVendor).IsEqualTo("codex");
+        await f.Vm.InviteCommand.Execute();
+        await Assert.That(composer).IsEqualTo("what changed? @Codex ");
+        await f.Vm.InviteCommand.Execute();
+
+        var posts = f.Rig.Client.ReceivedCalls().Where(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.PostAsync))
+            .Select(c => c.GetArguments().OfType<PostGroupChatMessageRequestDto>().Single()).ToList();
+        await Assert.That(posts.Select(p => $"{p.RecipientParticipantId}: {p.Text}")).IsEquivalentTo(
+            ["p2: what changed? @Codex ", "p2: what changed? @Codex "], CollectionOrdering.Matching);
+        await Assert.That(posts[1].MessageId).IsEqualTo(posts[0].MessageId);
+        await f.Rig.Client.ReceivedWithAnyArgs(1).CreateAsync(default!, default);
+        await f.Rig.Client.DidNotReceiveWithAnyArgs().MakeMainAsync(default!, default!, default);
+        await Assert.That(composer).IsEmpty();
+        await Assert.That(completed).IsEqualTo(1);
+    });
+
+    /// Closing the panel drops the ask: the text stays in the composer and a later Invite asks nothing.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_cancelled_ask_keeps_the_text() => RunPlain(async f => {
+        f.Creates();
+        var composer = "what changed? @Codex ";
+
+        f.Vm.PrepareAsk("codex", () => composer, _ => composer = "");
+        f.Vm.Closed();
+        await f.Vm.InviteCommand.Execute();
+
+        await f.Rig.Client.DidNotReceiveWithAnyArgs().PostAsync(default!, default!, default);
+        await Assert.That(composer).IsEqualTo("what changed? @Codex ");
+    });
 }

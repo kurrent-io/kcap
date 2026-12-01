@@ -40,13 +40,15 @@ public sealed class GroupChatInput : ChatInput {
     bool _disposed;
 
     /// <param name="vendorCapabilities">The pinned daemon's per-vendor capabilities, which say whose asks run read-only.</param>
+    /// <param name="invite">Where an @ can name an agent not in the conversation; null where nothing can be invited.</param>
     public GroupChatInput(ChatInput own, GroupChatSession group, IGroupChatClient client, Func<string, string> agentLabel,
-            IObservable<IReadOnlyDictionary<string, string[]>?>? vendorCapabilities = null) {
+            IObservable<IReadOnlyDictionary<string, string[]>?>? vendorCapabilities = null, InviteChoicesViewModel? invite = null) {
         _own = own;
         _group = group;
         _client = client;
         _agentLabel = agentLabel;
-        Participants = new ParticipantCompletion(Guests);
+        Invite = invite;
+        Participants = new ParticipantCompletion(Guests, Invitable, row => InviteRequested?.Invoke(row));
         if (vendorCapabilities is not null)
             _subscriptions.Add(vendorCapabilities.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(caps => _vendorCapabilities = caps));
         _subscriptions.Add(group.SendsTo.Subscribe(groupId => {
@@ -116,6 +118,11 @@ public sealed class GroupChatInput : ChatInput {
     /// Asks the composer to open the participant picker at its caret.
     public event Action? MentionRequested;
 
+    public InviteChoicesViewModel? Invite { get; }
+
+    /// An @ picked a harness not in the conversation: the composer opens the Invite panel for it.
+    public event Action<InviteMention>? InviteRequested;
+
     public void Pick(ParticipantMention row, int start, int length) {
         Recipient = new(row.ParticipantId, row.Display, start, length);
         _pickDropped = false;
@@ -170,6 +177,10 @@ public sealed class GroupChatInput : ChatInput {
             .Select(p => new ParticipantMention(p.ParticipantId, _agentLabel(p.Vendor), p.Vendor,
                 _vendorCapabilities?.GetValueOrDefault(p.Vendor)?.Contains(HostedVendorCapabilities.AskReadOnly) == true))];
     }
+
+    IReadOnlyList<InviteMention> Invitable() => Invite is { IsOffered: true } invite
+        ? [.. invite.UninvitedVendors().Select(v => new InviteMention(v, _agentLabel(v)))]
+        : [];
 
     public override bool CanAttach => Routed is null && _own.CanAttach;
     public override string? AttachHint => Routed is null ? _own.AttachHint : AttachUnavailable;
