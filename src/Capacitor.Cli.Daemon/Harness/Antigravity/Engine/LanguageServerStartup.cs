@@ -14,7 +14,7 @@ internal static class LanguageServerStartup {
 
     const string Unsupported = "antigravity_app_engine_unsupported";
 
-    static readonly JsonElement Empty = JsonDocument.Parse("{}").RootElement.Clone();
+    static readonly JsonElement Empty = JsonElement.Parse("{}");
 
     internal static async Task WaitReadyAsync(
             ILanguageServerProcess      proc,

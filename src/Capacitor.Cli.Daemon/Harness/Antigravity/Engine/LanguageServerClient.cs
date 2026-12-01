@@ -246,7 +246,7 @@ internal static class LanguageServerCalls {
             ct
         );
 
-    static readonly JsonElement Empty = JsonDocument.Parse("{}").RootElement.Clone();
+    static readonly JsonElement Empty = JsonElement.Parse("{}");
 
     static string? StringAt(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object
