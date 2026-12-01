@@ -125,6 +125,7 @@ public static class CommandServices {
         services.AddTransient<SharingCommand>();
         services.AddTransient<DaemonCommands>();
         services.AddTransient<ErrorsCommand>();
+        services.AddTransient<ExportCommand>();
         services.AddTransient<SetTitleCommand>();
         services.AddTransient<DisableCommand>();
         services.AddTransient<EvalCommand>();
