@@ -30,6 +30,7 @@ public sealed class FakeServerLane : IServerLane {
     public Subject<PendingInputUpdate> PendingInputSubject { get; } = new();
     public Subject<string> HeldMessagesSubject { get; } = new();
     public Subject<ReactiveUnit> NotificationsSubject { get; } = new();
+    public Subject<string> GroupChatChangedSubject { get; } = new();
     public Subject<TerminalOutputFrame> TerminalOutputSubject { get; } = new();
     public Subject<TerminalSize> TerminalDimensionsSubject { get; } = new();
     public Func<Task<IReadOnlyList<DaemonInfo>?>> DaemonsHandler { get; set; } = () => Task.FromResult<IReadOnlyList<DaemonInfo>?>([]);
@@ -39,6 +40,9 @@ public sealed class FakeServerLane : IServerLane {
     public Func<string, Task<HubCallOutcome>> SubscribeChatHandler { get; set; } = _ => Task.FromResult(HubCallOutcome.Ok);
     public Func<string, Task<HubCallOutcome>> UnsubscribeChatHandler { get; set; } = _ => Task.FromResult(HubCallOutcome.Ok);
     public Func<string, Task<HubCallOutcome>> AccessWatchHandler { get; set; } = _ => Task.FromResult(HubCallOutcome.Ok);
+    public Func<string, Task<(HubCallOutcome Outcome, GroupChatDetailDto? Detail)>> SubscribeGroupChatHandler { get; set; } =
+        _ => Task.FromResult<(HubCallOutcome, GroupChatDetailDto?)>((HubCallOutcome.Ok, null));
+    public Func<string, Task<HubCallOutcome>> UnsubscribeGroupChatHandler { get; set; } = _ => Task.FromResult(HubCallOutcome.Ok);
     /// Returns the exception a tail throws at its first MoveNextAsync, or null to tail normally.
     public Func<string, ulong?, Exception?> TailHandler { get; set; } = (_, _) => null;
     public Func<string, Task<HubCallOutcome>> TerminalSubscribeHandler { get; set; } = _ => Task.FromResult(HubCallOutcome.Ok);
@@ -47,6 +51,7 @@ public sealed class FakeServerLane : IServerLane {
     public Func<string, Task<HubCallOutcome>> SpecialKeyHandler { get; set; } = _ => Task.FromResult(HubCallOutcome.Ok);
     public Func<byte[], Task<HubCallOutcome>> TerminalInputHandler { get; set; } = _ => Task.FromResult(HubCallOutcome.Ok);
     ImmutableList<string> _stops = [], _chatSubscribes = [], _chatUnsubscribes = [], _accessWatches = [], _calls = [];
+    ImmutableList<string> _groupChatSubscribes = [], _groupChatUnsubscribes = [];
     ImmutableList<(string Stream, ulong? From)> _tails = [];
     ImmutableList<string> _terminalSubscribes = [], _terminalUnsubscribes = [], _resizeReleases = [];
     ImmutableList<(string AgentId, int Cols, int Rows)> _resizes = [];
@@ -61,6 +66,8 @@ public sealed class FakeServerLane : IServerLane {
     public ImmutableList<string> ChatSubscribes => Volatile.Read(ref _chatSubscribes);
     public ImmutableList<string> ChatUnsubscribes => Volatile.Read(ref _chatUnsubscribes);
     public ImmutableList<string> AccessWatches => Volatile.Read(ref _accessWatches);
+    public ImmutableList<string> GroupChatSubscribes => Volatile.Read(ref _groupChatSubscribes);
+    public ImmutableList<string> GroupChatUnsubscribes => Volatile.Read(ref _groupChatUnsubscribes);
     public ImmutableList<string> Calls => Volatile.Read(ref _calls);
     public ImmutableList<(string Stream, ulong? From)> Tails => Volatile.Read(ref _tails);
     public ImmutableList<string> TerminalSubscribes => Volatile.Read(ref _terminalSubscribes);
@@ -88,6 +95,7 @@ public sealed class FakeServerLane : IServerLane {
     public IObservable<PendingInputUpdate> PendingInputChanged => PendingInputSubject;
     public IObservable<string> HeldMessagesChanged => HeldMessagesSubject;
     public IObservable<ReactiveUnit> NotificationsChanged => NotificationsSubject;
+    public IObservable<string> GroupChatChanged => GroupChatChangedSubject;
     public IObservable<TerminalOutputFrame> TerminalOutput => TerminalOutputSubject;
     public IObservable<TerminalSize> TerminalDimensions => TerminalDimensionsSubject;
     public Task<IReadOnlyList<DaemonInfo>?> GetConnectedDaemonsAsync(CancellationToken ct) => DaemonsHandler();
@@ -115,6 +123,18 @@ public sealed class FakeServerLane : IServerLane {
         Append(ref _calls, $"watch:{sessionId}");
         Append(ref _accessWatches, sessionId);
         return AccessWatchHandler(sessionId);
+    }
+
+    public Task<(HubCallOutcome Outcome, GroupChatDetailDto? Detail)> SubscribeToGroupChatAsync(string groupId, CancellationToken ct) {
+        Append(ref _calls, $"group:{groupId}");
+        Append(ref _groupChatSubscribes, groupId);
+        return SubscribeGroupChatHandler(groupId);
+    }
+
+    public Task<HubCallOutcome> UnsubscribeFromGroupChatAsync(string groupId, CancellationToken ct) {
+        Append(ref _calls, $"ungroup:{groupId}");
+        Append(ref _groupChatUnsubscribes, groupId);
+        return UnsubscribeGroupChatHandler(groupId);
     }
 
     /// The channel is in place before the tail shows in Tails, which is the moment tests start

@@ -117,6 +117,7 @@ public class ServerConnectionServiceTests {
         [HubBroadcasts.RawStreamAccessRevoked]  = ["AgentSession-s1"],
         [HubBroadcasts.HeldMessagesChanged]     = ["a1"],
         [HubBroadcasts.NotificationsChanged]    = [],
+        [HubBroadcasts.GroupChatChanged]        = [new GroupChatChangedArgsDto { GroupId = "g1" }],
     };
 
     /// A push carrying arguments that no handler binds is dropped only after the client throws and
