@@ -6,6 +6,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.ContextLog;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Copilot;
 using Capacitor.Cli.Core.Harness.Grok;
@@ -147,6 +148,10 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             ? [HostedVendorCapabilities.ReservedServer] : Array.Empty<string>(),
         HostedVendorCapabilities.TurnAttest,
     ];
+
+    /// <summary>No ACP vendor has proven every arm of <see cref="AcpVendorDescriptor.EnforcesReadOnlyAsks"/>, so a guest of
+    /// one is told it is read-only and nothing more. Never live: a launch that can be held read-only already is.</summary>
+    public AgentPostureEnforcement PostureEnforcement => new(descriptor.EnforcesReadOnlyAsks, AppliesLive: false);
 
     /// <summary>The reserved server id a permission frame may be approved by: only the interactive <c>session/new</c>
     /// list carries the server.</summary>
@@ -371,7 +376,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 completesPermissionToolCall: descriptor.CompletesPermissionToolCall,
                 questionProtocol: descriptor.QuestionProtocol,
                 contextServerId: PermissionContextServerId(descriptor, ctx),
-                contextToolName: descriptor.ToolAdmitter?.QualifiedToolName
+                contextToolName: descriptor.ToolAdmitter?.QualifiedToolName,
+                launchPosture: ctx.IsReviewFlow ? null : AcpLaunchPosture.For(descriptor, ctx.Posture)
             );
 
             // MUST precede StartAsync below: the handshake's SetLaunchStage stamps are no-ops against
@@ -995,6 +1001,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 foreach (var toolId in CopilotAvailableToolIds(reviewMcp).Concat(extraToolIds))
                     argv.Add($"--available-tools={toolId}");
             }
+        } else if (ctx.Posture == AgentPostures.ReadOnly && descriptor.ReadOnlyLaunchMode is { } askingMode) {
+            argv.AddRange(askingMode);
         }
 
         // A hosted PR review stays interactive: only its PR-bound server reaches the argv, for the two
