@@ -1045,7 +1045,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         _server.OnRegisteredHook              =  () => { _ = SendStatusReportNowAsync(); return Task.CompletedTask; };
         _server.FindRepoForRemoteHandler      =  HandleFindRepoForRemote;
         _server.HostedRuntimeFactories        =  _runtimeFactories;
-        _server.ContextServerReady            =  () => _permissionBridge.BaseUrl is not null && _config.OwnCliKnown;
+        _server.ContextServerReady            =  ContextServerReady;
         _permissionBridge.AttributeHandler    =  HandleAttributePermission;
         _permissionBridge.InputWaitHandler    =  HandleInputWait;
         _permissionBridge.SessionStartHandler =  HandleSessionStart;
@@ -3457,8 +3457,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 if (brokeredResultDelivery) flowResultCapabilityUrl = reviewerUrl;
             }
 
-            // Only an interactive launch carries the reserved server; a review launch's MCP surface is its own.
-            if (cmd.ContextTools is { Length: > 0 } contextTools && !isReview && !isReviewFlow
+            // Only an interactive launch carries the reserved server; a review launch's MCP surface is its own. The server
+            // may ask for one this daemon no longer advertises, so the advertisement's own test is applied again.
+            if (cmd.ContextTools is { Length: > 0 } contextTools && !isReview && !isReviewFlow && ContextServerReady()
              && runtimeFactory.ContextCapabilities(null).Contains(HostedVendorCapabilities.ReservedServer)) {
                 contextBridge = MintContextBridge(agentId, activityClock);
                 if (contextBridge is not null)
@@ -7075,6 +7076,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     }
 
     /// <summary>Null while the bridge is not running: no context server can reach it then.</summary>
+    /// <summary>The bridge is up and the kcap handed to agents is this daemon's own, so it has <c>mcp context</c>.</summary>
+    bool ContextServerReady() => _permissionBridge.BaseUrl is not null && _config.OwnCliKnown;
+
     ContextBridge? MintContextBridge(string agentId, AgentActivityClock clock) {
         if (_permissionBridge.BaseUrl is null) return null;
 

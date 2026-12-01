@@ -38,7 +38,7 @@ public class AgentOrchestratorContextBridgeTests {
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
-            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], configure: AgentOrchestratorHarness.NameOwnKcap);
         var bridge = orch.PermissionBridgeForTest;
         await bridge.StartAsync(CancellationToken.None);
 
@@ -75,7 +75,7 @@ public class AgentOrchestratorContextBridgeTests {
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
-            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], logger: logger);
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], configure: AgentOrchestratorHarness.NameOwnKcap, logger: logger);
         var bridge = orch.PermissionBridgeForTest;
         await bridge.StartAsync(CancellationToken.None);
 
@@ -94,6 +94,31 @@ public class AgentOrchestratorContextBridgeTests {
         }
     }
 
+    /// <summary>A kcap left to PATH may be a build without <c>mcp context</c>, so a server asking for context tools
+    /// regardless, as from a stale advertisement, gets no server and no token.</summary>
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task A_launch_with_no_own_kcap_mints_nothing() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var factory = Claiming();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], configure: c => c.CapacitorPath = "kcap");
+        var bridge = orch.PermissionBridgeForTest;
+        await bridge.StartAsync(CancellationToken.None);
+
+        try {
+            await orch.HandleLaunchAgentForTest(Launch("ctx-path", repoPath, ["read_log"]));
+
+            await Assert.That(factory.StartCalls).IsEqualTo(1);
+            await Assert.That(factory.LastContext!.ContextServer).IsNull();
+            await Assert.That(bridge.ContextTokenCountForTest).IsEqualTo(0);
+            await Assert.That(BridgeFiles(orch)).IsEmpty();
+        } finally {
+            await bridge.DisposeAsync();
+        }
+    }
+
     [Test, NotInParallel("LocalPermissionBridgeTests")]
     public async Task A_launch_without_context_tools_mints_nothing() {
         using var repoPath = GitRepo.CreateWithCommit();
@@ -101,7 +126,7 @@ public class AgentOrchestratorContextBridgeTests {
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
-            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], configure: AgentOrchestratorHarness.NameOwnKcap);
         var bridge = orch.PermissionBridgeForTest;
         await bridge.StartAsync(CancellationToken.None);
 
@@ -125,7 +150,7 @@ public class AgentOrchestratorContextBridgeTests {
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
-            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], configure: AgentOrchestratorHarness.NameOwnKcap);
         var bridge = orch.PermissionBridgeForTest;
         await bridge.StartAsync(CancellationToken.None);
 
@@ -150,7 +175,7 @@ public class AgentOrchestratorContextBridgeTests {
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
-            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], configure: AgentOrchestratorHarness.NameOwnKcap);
         var bridge = orch.PermissionBridgeForTest;
         await bridge.StartAsync(CancellationToken.None);
 
@@ -173,7 +198,7 @@ public class AgentOrchestratorContextBridgeTests {
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
-            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], configure: AgentOrchestratorHarness.NameOwnKcap);
         var bridge = orch.PermissionBridgeForTest;
         await bridge.StartAsync(CancellationToken.None);
 
@@ -200,7 +225,7 @@ public class AgentOrchestratorContextBridgeTests {
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
-            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], configure: AgentOrchestratorHarness.NameOwnKcap);
         var bridge = orch.PermissionBridgeForTest;
         await bridge.StartAsync(CancellationToken.None);
 
@@ -221,7 +246,7 @@ public class AgentOrchestratorContextBridgeTests {
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
-            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], configure: AgentOrchestratorHarness.NameOwnKcap);
         var bridge = orch.PermissionBridgeForTest;
         await bridge.StartAsync(CancellationToken.None);
 

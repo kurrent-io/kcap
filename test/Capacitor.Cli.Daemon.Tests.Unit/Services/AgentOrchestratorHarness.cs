@@ -18,6 +18,9 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 /// and <see cref="WaitHarness"/>.
 /// </summary>
 internal static class AgentOrchestratorHarness {
+    /// <summary>Names a rooted kcap, as a daemon naming its own does: only then is the reserved context server offered.</summary>
+    internal static void NameOwnKcap(DaemonConfig config) => config.CapacitorPath = "/opt/kcap/kcap";
+
     internal static AgentOrchestrator BuildOrchestrator(
             ServerConnection                                    server,
             IPtyProcessFactory                                  ptyFactory,

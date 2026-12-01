@@ -1530,7 +1530,7 @@ public class AgentOrchestratorResumeOnBootTests {
     [Test, NotInParallel("LocalPermissionBridgeTests")]
     public async Task A_resumed_entry_with_context_tools_gets_its_context_server_again() {
         var factory = new ResumableFactory { ContextClaims = [HostedVendorCapabilities.ReservedServer] };
-        var f = Build(factory);
+        var f = Build(factory, AgentOrchestratorHarness.NameOwnKcap);
         await using var _ = f.Orch;
         await f.Orch.PermissionBridgeForTest.StartAsync(CancellationToken.None);
         Entry(f, "ctx-resume-1", contextTools: [ContextServerWire.ReadLog]);
@@ -1552,7 +1552,7 @@ public class AgentOrchestratorResumeOnBootTests {
             ContextClaims = [HostedVendorCapabilities.ReservedServer], IgnoresCancellation = true,
             Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
         };
-        var f = Build(factory);
+        var f = Build(factory, AgentOrchestratorHarness.NameOwnKcap);
         await using var _ = f.Orch;
         var bridge = f.Orch.PermissionBridgeForTest;
         await bridge.StartAsync(CancellationToken.None);

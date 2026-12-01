@@ -142,7 +142,7 @@ public class AgentOrchestratorPermissionAttributionTests {
         };
         await using var orch = BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
-            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], configure: AgentOrchestratorHarness.NameOwnKcap);
         var bridge = orch.PermissionBridgeForTest;
         await bridge.StartAsync(CancellationToken.None);
         LaunchAgentCommand launch = new(
