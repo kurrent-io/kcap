@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -1466,6 +1467,9 @@ sealed class FakeServerConnection(Func<string, string?, JsonElement?, JsonElemen
     public Func<CancellationToken, Func<bool>, Task<string>>? BeginScript { get; set; }
     public Func<string, CancellationToken, Task<PermissionDecision>>? AwaitScript { get; set; }
     public Func<RespondOutcome> RespondScript = () => new RespondOutcome(RespondOutcomeKind.Applied, null);
+
+    public HubConnectionState State { get; set; } = HubConnectionState.Disconnected;
+    internal override HubConnectionState HubState => State;
 
     public override Task<PermissionDecision> RequestPermissionAsync(string sessionId, string? toolName, JsonElement? toolInput, JsonElement? suggestions, CancellationToken ct = default) {
         Calls.Add(new Call(sessionId, toolName, toolInput, suggestions));

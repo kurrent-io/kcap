@@ -149,6 +149,9 @@ internal sealed partial class LocalPermissionBridge(
     /// <c>kcap mcp context</c>'s own 30 s request timeout, so the agent hears that rather than a timeout.</summary>
     internal TimeSpan PostReplyBudget { get; set; } = TimeSpan.FromSeconds(20);
 
+    /// <summary>How long a read waits for the server, below <c>kcap mcp context</c>'s 30 s request timeout for the same reason.</summary>
+    internal TimeSpan ReadLogBudget { get; set; } = TimeSpan.FromSeconds(20);
+
     static readonly object       PortClaimsLock = new();
     static readonly HashSet<int>  ClaimedPorts   = [];
 
@@ -1279,13 +1282,17 @@ internal sealed partial class LocalPermissionBridge(
 
         ContextLogReadResponse answer;
 
-        try {
-            answer = await grant.ReadLog(new ContextLogReadRequest(grant.AgentId, read.From, read.To, read.Filter), ct);
-        } catch (Exception) when (!server.IsConnected) {
-            LogContextReadUnavailable(logger, grant.AgentId);
-            Close(context, 503);
+        using (var timeout = new CancellationTokenSource(ReadLogBudget, time))
+        using (var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token)) {
+            try {
+                answer = await grant.ReadLog(new ContextLogReadRequest(grant.AgentId, read.From, read.To, read.Filter), budget.Token);
+            } catch (Exception ex) when (!ct.IsCancellationRequested
+                                      && (ex is OperationCanceledException or HubException || !server.IsConnected)) {
+                LogContextReadUnavailable(logger, grant.AgentId, ex.GetType().Name);
+                Close(context, 503);
 
-            return;
+                return;
+            }
         }
 
         await WriteResponseAsync(context, JsonSerializer.Serialize(answer, CapacitorJsonContext.Default.ContextLogReadResponse), time);
@@ -1533,8 +1540,8 @@ internal sealed partial class LocalPermissionBridge(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Local permission bridge has {PrefixCount} listener prefixes; revoked token prefixes are retained until the daemon stops")]
     static partial void LogTokenPrefixHighWater(ILogger logger, int prefixCount);
 
-    [LoggerMessage(Level = LogLevel.Debug, Message = "Context read for agent {AgentId} answered 503: the server is not connected")]
-    static partial void LogContextReadUnavailable(ILogger logger, string agentId);
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Context read for agent {AgentId} answered 503 ({Reason}): the server could not answer")]
+    static partial void LogContextReadUnavailable(ILogger logger, string agentId, string reason);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "post_reply for agent {AgentId} answered 503 ({Reason}); its transcript carries the answer")]
     static partial void LogContextReplyUndelivered(ILogger logger, string agentId, string reason);
