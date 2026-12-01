@@ -23,6 +23,13 @@ public static class GroupChatCopy {
         _ => $"Couldn't continue with {agentLabel}. Try again.",
     };
 
+    /// Why a hand-off to the host did not switch it to main; every sentence leaves the offer standing.
+    public static string ContinueRefusal(string? code, string agentLabel, string daemonName) => code switch {
+        GroupChatRefusalCodes.HostNotResumable => $"Couldn't continue with {agentLabel}: its session has stopped and can't be resumed.",
+        GroupChatRefusalCodes.DaemonOffline    => $"{daemonName} is offline. Try again once it reconnects.",
+        _ => $"Couldn't continue with {agentLabel}. Try again.",
+    };
+
     public static string Divider(string agentLabel) => $"{agentLabel} is now the main agent";
 
     public static string Joined(string agentLabel) => $"{agentLabel} joined";

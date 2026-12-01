@@ -14,7 +14,7 @@ public sealed class GroupTurnRow : ReactiveObject {
         IsRunning = isRunning;
         ActCommand = ReactiveCommand.CreateFromTask(act);
         FallbackLabel = fallback is null ? null : fallbackLabel;
-        FallbackCommand = ReactiveCommand.CreateFromTask(fallback ?? (() => Task.CompletedTask));
+        FallbackCommand = fallback is null ? null : ReactiveCommand.CreateFromTask(fallback);
     }
 
     public string Key { get; }
@@ -26,5 +26,5 @@ public sealed class GroupTurnRow : ReactiveObject {
     public ReactiveCommand<Unit, Unit> ActCommand { get; }
     public string? FallbackLabel { get; }
     public bool HasFallback => FallbackLabel is not null;
-    public ReactiveCommand<Unit, Unit> FallbackCommand { get; }
+    public ReactiveCommand<Unit, Unit>? FallbackCommand { get; }
 }

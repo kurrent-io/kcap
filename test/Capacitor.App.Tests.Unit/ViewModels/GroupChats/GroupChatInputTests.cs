@@ -158,6 +158,20 @@ public class GroupChatInputTests {
         await Assert.That(input.Hint).IsEqualTo("The agent's machine is offline. Continue once it reconnects.");
     });
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_refusal_from_a_group_naming_no_daemon_names_the_agents_machine() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Detail = DetailWith("host") with { DaemonName = "" };
+        rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
+            new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.DaemonOffline)));
+        using var input = await Grouped(rig);
+
+        await input.SendAsync("go on", [], default);
+
+        await Assert.That(input.Hint).IsEqualTo("The agent's machine is offline. Continue once it reconnects.");
+    });
+
     /// When sends stop routing to the group, its notice goes with it, except the one saying the viewer can't send there.
     [Test]
     [NotInParallel("AvaloniaSession")]
