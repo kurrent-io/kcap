@@ -16,10 +16,17 @@ internal static class HostedVendorCapabilityMatrix {
             string[] claims = [
                 .. factory.ContextCapabilities(cliVersions.GetValueOrDefault(vendor))
                     .Where(c => contextServerReady || c != HostedVendorCapabilities.ReservedServer),
+                .. PostureClaims(factory.PostureEnforcement),
             ];
             if (claims.Length > 0) matrix[vendor] = claims;
         }
 
         return matrix.Count == 0 ? null : matrix;
     }
+
+    static string[] PostureClaims(AgentPostureEnforcement enforcement) => enforcement switch {
+        { EnforcesReadOnly: true, AppliesLive: true } => [HostedVendorCapabilities.AskReadOnly, HostedVendorCapabilities.PostureLive],
+        { EnforcesReadOnly: true }                    => [HostedVendorCapabilities.AskReadOnly],
+        _                                             => [],
+    };
 }

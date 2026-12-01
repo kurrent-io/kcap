@@ -1,6 +1,7 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.ContextLog;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
@@ -274,6 +275,19 @@ public class ServerConnectionAdvertisementTests {
         await Assert.That(adoptOnly).DoesNotContain(DaemonCapabilities.SharedWorkspaceResume);
         await Assert.That(both).Contains(DaemonCapabilities.SharedWorkspace);
         await Assert.That(both).Contains(DaemonCapabilities.SharedWorkspaceResume);
+    }
+
+    [Test]
+    public async Task Agent_posture_is_claimed_only_with_its_handler() {
+        var config = new DaemonConfig { Name = "test", ServerUrl = "http://127.0.0.1:1", ConfigRoot = Config.Root };
+        await using var conn = new ServerConnection(config, new FixedCredentialSource(), NullLoggerFactory.Instance,
+            NullLogger<ServerConnection>.Instance, TimeProvider.System);
+
+        var unwired = conn.AdvertisedCapabilities ?? [];
+        conn.SetAgentPostureHandler = _ => Task.FromResult(default(AgentPostureResponse));
+
+        await Assert.That(unwired).DoesNotContain(DaemonCapabilities.AgentPosture);
+        await Assert.That(conn.AdvertisedCapabilities ?? []).Contains(DaemonCapabilities.AgentPosture);
     }
 
     [Test]

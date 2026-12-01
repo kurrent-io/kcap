@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Daemon.Services;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -57,6 +58,18 @@ sealed class FakeHostedAgentRuntime(string vendor, bool emitsTerminalOutput) : I
     }
 
     public void Resize(ushort              cols, ushort rows) { }
+
+    /// <summary>When set, a posture change applies to the running process; otherwise it needs a relaunch.</summary>
+    public bool AppliesPostureLive { get; init; }
+
+    public List<string> PostureCalls { get; } = [];
+
+    public ValueTask<string> SetPostureAsync(string posture, CancellationToken ct) {
+        lock (PostureCalls) PostureCalls.Add(posture);
+
+        return ValueTask.FromResult(AppliesPostureLive ? AgentPostureOutcomes.Applied : AgentPostureOutcomes.RelaunchRequired);
+    }
+
     /// <summary>The order the graceful-stop and terminate calls arrived in.</summary>
     public List<string> StopCalls { get; } = [];
 

@@ -932,6 +932,10 @@ public static partial class DaemonRunner {
                 connection.AdoptSharedWorkspaceHandler   = sharedWorkspaces.AdoptAsync;
                 connection.ReleaseSharedWorkspaceHandler = sharedWorkspaces.ReleaseAsync;
 
+                // Before connecting: the first DaemonConnect claims agent-posture/1 only once the handler is wired.
+                var postures = orchestrator.Postures;
+                connection.SetAgentPostureHandler = cmd => postures.HandleAsync(cmd, lifetime.ApplicationStopping);
+
                 // Before connecting: the first DaemonConnect advertises HeadlessVendors only once the handler is wired.
                 var headless = host.Services.GetRequiredService<HeadlessPromptRunner>();
                 connection.GetHeadlessVendors          = headless.AdvertisedHarnesses;

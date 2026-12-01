@@ -353,6 +353,8 @@ internal record AgentInstance(
     /// <summary>The reserved context server this launch was given; its <c>ServerId</c> is the one approval matches.</summary>
     public ContextServerLaunch? ContextServer { get; init; }
 
+    public AgentPostureState Posture { get; init; } = new();
+
     /// <summary>
     /// Reason string sent to the server when ending the AgentSession. Defaults to
     /// "agent_exited" (claude exited on its own); HandleStopAgent flips it to
@@ -935,6 +937,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         ) {
         SharedWorkspaceHolds = sharedWorkspaceHolds ?? new SharedWorkspaceHolds(config.Store.StateDirectory(config.Name), time);
         SharedWorkspaces     = new SharedWorkspaceCommands(SharedWorkspaceHolds, this, worktreeManager, logger);
+        Postures             = new SetAgentPostureHandler(id => _agents.GetValueOrDefault(id), RecordPosture);
         _recorder        = recorder;
         _attachments     = attachments;
         if (attachments is not null) attachments.Hosts = Hosts;
@@ -1196,6 +1199,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
     internal SharedWorkspaceHolds    SharedWorkspaceHolds { get; }
     internal SharedWorkspaceCommands SharedWorkspaces     { get; }
+    internal SetAgentPostureHandler  Postures             { get; }
 
     // A borrowed snapshot mirrors the user's checkout, so it answers as the checkout it mirrors. An agent being torn
     // down is neither live nor resumable: its teardown may be removing the tree.
@@ -3018,6 +3022,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
+        if (cmd.Posture is { } posture && !AgentPostureState.IsKnown(posture)) {
+            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, $"agent_posture_invalid: unknown posture '{posture}'");
+
+            return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
+        }
+
         if (CodexTransportDecision.ExpectedTransportRejection(cmd.Vendor, cmd.ExpectedRuntimeTransport) is { } transportRejection) {
             await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, transportRejection);
 
@@ -3503,7 +3513,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 PersistenceProbe: () => _agents.TryGetValue(agentId, out var bound) ? bound.AcpForwarder?.Forwarder : null,
                 Account: account,
                 AttachmentsDirectory: attachmentsDirectory,
-                ContextServer: contextServer
+                ContextServer: contextServer,
+                Posture: PostureOf(cmd)
             );
 
             HostedRuntimeStart start;
@@ -3642,6 +3653,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 ReviewerBridgeToken = reviewerToken,
                 ContextBridge       = contextBridge,
                 ContextServer       = contextServer,
+                Posture             = new AgentPostureState(PostureOf(cmd)),
                 BorrowedSnapshotSource = borrowedSnapshotSource,
                 Placement           = placement,
                 Kind                = cmd.Kind,       // flow identity + kind for LiveAgents/status report

@@ -142,6 +142,10 @@ internal interface IHostedAgentRuntimeFactory {
     /// <c>reserved-mcp/1</c>.</summary>
     IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [];
 
+    /// <summary>What this runtime guarantees for a <c>read_only</c> launch, advertised per vendor beside
+    /// <see cref="ContextCapabilities"/>.</summary>
+    AgentPostureEnforcement PostureEnforcement => AgentPostureEnforcement.None;
+
     /// <summary>
     /// Prepares and starts the hosted runtime. Any exception, including
     /// <see cref="CodexHooksNotInstalledException"/>, becomes <c>LaunchFailed</c> with worktree cleanup.
@@ -253,5 +257,7 @@ internal sealed record RuntimeStartContext(
         // Where this launch's attachments were fetched, when that is the daemon store rather than the tree.
         string?             AttachmentsDirectory = null,
         // The reserved context server, set only for a runtime claiming reserved-mcp/1.
-        ContextLog.ContextServerLaunch? ContextServer = null
+        ContextLog.ContextServerLaunch? ContextServer = null,
+        // An AgentPostures token; a launch that names none runs at write.
+        string              Posture = Core.GroupChats.AgentPostures.Write
     );

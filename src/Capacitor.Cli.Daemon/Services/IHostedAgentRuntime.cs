@@ -110,6 +110,12 @@ internal interface IHostedAgentRuntime : IAsyncDisposable {
     /// request as one, stamped with <paramref name="dispatchId"/>.</summary>
     CompactionStart StartCompaction(Guid dispatchId) => CompactionStart.Unsupported;
 
+    /// <summary>Moves the running agent to an <see cref="Core.GroupChats.AgentPostures"/> token, answering an
+    /// <see cref="Core.GroupChats.AgentPostureOutcomes"/> token. A runtime that cannot change it without a relaunch
+    /// answers <c>relaunch_required</c>.</summary>
+    ValueTask<string> SetPostureAsync(string posture, CancellationToken ct) =>
+        ValueTask.FromResult(Core.GroupChats.AgentPostureOutcomes.RelaunchRequired);
+
     /// <summary>Wait until any prior structured prompt turn has received its terminal response.
     /// PTY runtimes have no structured turn boundary and use the completed default.</summary>
     Task WaitForTurnIdleAsync(CancellationToken ct) => Task.CompletedTask;

@@ -7,6 +7,7 @@ using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.Eval.Contracts;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Core.Http;
@@ -106,6 +107,9 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     // A group's shared worktree. DaemonCapabilities.SharedWorkspace and SharedWorkspaceResume are claimed only while both are wired.
     public Func<AdoptSharedWorkspaceCommand, Task<SharedWorkspaceResponse>>?   AdoptSharedWorkspaceHandler   { get; set; }
     public Func<ReleaseSharedWorkspaceCommand, Task<SharedWorkspaceResponse>>? ReleaseSharedWorkspaceHandler { get; set; }
+
+    // DaemonCapabilities.AgentPosture is claimed only while this is wired.
+    public Func<SetAgentPostureCommand, Task<AgentPostureResponse>>? SetAgentPostureHandler { get; set; }
 
     /// <summary>What this daemon advertises it can run headless, to the server and on the local status alike.</summary>
     public string[] AdvertisedHeadlessVendors() => RunHeadlessPromptHandler is null ? [] : GetHeadlessVendors?.Invoke() ?? [];
@@ -234,6 +238,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
                 .. ContextServerReady?.Invoke() == true ? [DaemonCapabilities.ContextServer] : Array.Empty<string>(),
                 .. AdoptSharedWorkspaceHandler is not null && ReleaseSharedWorkspaceHandler is not null
                     ? [DaemonCapabilities.SharedWorkspace, DaemonCapabilities.SharedWorkspaceResume] : Array.Empty<string>(),
+                .. SetAgentPostureHandler is not null ? [DaemonCapabilities.AgentPosture] : Array.Empty<string>(),
             ];
 
             return advertised.Length == 0 ? null : advertised;
@@ -434,6 +439,10 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         _hub.On<ReleaseSharedWorkspaceCommand, SharedWorkspaceResponse>("ReleaseSharedWorkspace",
             cmd => ReleaseSharedWorkspaceHandler?.Invoke(cmd)
                 ?? Task.FromResult(new SharedWorkspaceResponse(SharedWorkspaceOutcomes.Refused, null, "no handler")));
+
+        _hub.On<SetAgentPostureCommand, AgentPostureResponse>("SetAgentPosture",
+            cmd => SetAgentPostureHandler?.Invoke(cmd)
+                ?? Task.FromResult(new AgentPostureResponse(AgentPostureOutcomes.Refused, "no handler")));
 
         // Eval protocol 2.
         _hub.On<RunQuestionCommand, QuestionResultV2>("RunQuestionV2",

@@ -45,6 +45,15 @@ sealed class SpyHostedAgentRuntimeFactory(string vendor) : IHostedAgentRuntimeFa
 
     public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => ContextClaims;
 
+    public AgentPostureEnforcement PostureEnforcement { get; init; } = AgentPostureEnforcement.None;
+
+    /// <summary>Threaded onto the <see cref="FakeHostedAgentRuntime"/> this factory returns.</summary>
+    public bool AppliesPostureLive { get; init; }
+
+    public bool ResumesOnRestart { get; init; }
+
+    public bool SupportsRestartResume(string? runtimeTransport) => ResumesOnRestart;
+
     public int                  StartCalls  { get; private set; }
     public string?              LastAgentId { get; private set; }
     public RuntimeStartContext? LastContext { get; private set; }
@@ -77,7 +86,7 @@ sealed class SpyHostedAgentRuntimeFactory(string vendor) : IHostedAgentRuntimeFa
         if (StartGate is not null) await StartGate.Task.WaitAsync(ct);
         if (AcpRuntime?.Invoke(ctx) is { } acp) return new HostedRuntimeStart(acp, McpConfigPath: null, Transcript: acp);
 
-        var runtime = new FakeHostedAgentRuntime(Vendor, EmitsTerminalOutput);
+        var runtime = new FakeHostedAgentRuntime(Vendor, EmitsTerminalOutput) { AppliesPostureLive = AppliesPostureLive };
         LastRuntime = runtime;
 
         return new HostedRuntimeStart(runtime, McpConfigPath: null);
