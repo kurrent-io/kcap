@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using System.Runtime.Versioning;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Codex;
@@ -30,7 +31,7 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
     readonly SpyHostedAgentRuntimeFactory _failing = new("kiro") { StartThrow = new InvalidOperationException("the agent died at start") };
     readonly SpyHostedAgentLauncher       _launcher = new("cursor", "spy-cursor");
 
-    readonly SpyHostedAgentRuntimeFactory _codex   = new("codex") { LocatesByCwd = true };
+    readonly SpyHostedAgentRuntimeFactory _codex   = new("codex");
     // Set by a test before Orch is first read.
     readonly StrongBox<WireMockServer?>   _attachmentsApi = new();
     readonly StrongBox<FakeTimeProvider?> _clock          = new();
@@ -256,14 +257,26 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
     }
 
     /// <summary>A rollout Codex wrote for <paramref name="cwd"/>, stamped <paramref name="age"/> ago in local time as
-    /// Codex names it. Answers the session id the locator reports for it.</summary>
-    string StageRollout(string cwd, TimeSpan age = default) {
+    /// Codex names it, opening with <paramref name="prompt"/> when one is given. Answers the session id the locator
+    /// reports for it.</summary>
+    string StageRollout(string cwd, TimeSpan age = default, string? prompt = null) {
         var id      = Guid.NewGuid();
         var stamped = TimeProvider.System.GetLocalNow() - age;
         var meta    = new JsonObject { ["type"] = "session_meta", ["payload"] = new JsonObject { ["id"] = id.ToString("D"), ["cwd"] = cwd } };
+        var lines   = meta.ToJsonString() + "\n";
+        if (prompt is not null) {
+            var opening = new JsonObject {
+                ["type"] = "response_item",
+                ["payload"] = new JsonObject {
+                    ["type"] = "message", ["role"] = "user",
+                    ["content"] = JsonNode.Parse("[{\"type\":\"input_text\",\"text\":" + JsonSerializer.Serialize(prompt) + "}]"),
+                },
+            };
+            lines += opening.ToJsonString() + "\n";
+        }
         new TempDirHandle(CodexSessions).CreateFile(
             [Stamp("yyyy"), Stamp("MM"), Stamp("dd"), $"rollout-{Stamp("yyyy-MM-dd")}T{Stamp("HH-mm-ss")}-{id:D}.jsonl"],
-            meta.ToJsonString() + "\n");
+            lines);
 
         return id.ToString("N");
 
@@ -279,7 +292,6 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
 
     [Test]
     public async Task An_app_server_codex_is_found_by_its_thread_id() {
-        _codex.LocatesByCwd = false;
         _codex.AcpRuntime   = ctx => new FakeAcpRuntime { Vendor = "codex", AcpSessionId = "t1", Cwd = ctx.Worktree.Path };
         await AdoptedHost();
 
@@ -289,6 +301,35 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         await Assert.That(Orch.DiscoveryStartsForTest).IsEqualTo(0);
     }
 
+    LaunchAgentCommand Guest(string agentId, string? prompt) =>
+        Cmd(agentId, "codex") with { SharedWorkspace = new("g1", HeldPath), Prompt = prompt };
+
+    /// <summary>Each guest opens with its own introduction, so the rollout it opens is its own whatever the stamps
+    /// say: here the later guest's rollout is the one closest to both spawns.</summary>
+    [Test]
+    public async Task Two_pty_codex_guests_each_link_the_rollout_their_prompt_opens() {
+        await AdoptedHost();
+        var aliceSession = StageRollout(HeldPath, TimeSpan.FromSeconds(1), "You join the group as Alice.");
+        var bobSession   = StageRollout(HeldPath, TimeSpan.FromSeconds(3), "You join the group as Bob.");
+
+        var bob   = await Launch(Guest("bob", "You join the group as Bob."));
+        var alice = await Launch(Guest("alice", "You join the group as Alice."));
+
+        await Assert.That(await LinkedSession(bob)).IsEqualTo(bobSession);
+        await Assert.That(await LinkedSession(alice)).IsEqualTo(aliceSession);
+    }
+
+    /// <summary>A launch with no prompt has nothing to match, so it is found by its cwd and spawn time.</summary>
+    [Test]
+    public async Task A_prompt_less_guest_links_by_its_cwd() {
+        await AdoptedHost();
+        var session = StageRollout(HeldPath);
+
+        var guest = await Launch(Guest("guest", null));
+
+        await Assert.That(await LinkedSession(guest)).IsEqualTo(session);
+    }
+
     /// <summary>The host's rollout is the one closest to the guest's spawn, so only the neighbour rule passes it over.</summary>
     [Test]
     public async Task A_pty_codex_rules_out_its_neighbours_sessions() {
@@ -296,112 +337,22 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         var other = StageRollout(HeldPath, TimeSpan.FromSeconds(3));
         host.VendorSession = StageRollout(HeldPath, TimeSpan.FromSeconds(1));
 
-        var guest = await Launch(Cmd("guest", "codex") with { SharedWorkspace = new("g1", HeldPath) });
+        var guest = await Launch(Guest("guest", null));
 
         await Assert.That(await LinkedSession(guest)).IsEqualTo(other);
     }
 
-    /// <summary>Completes once <paramref name="agentId"/> starts waiting for its turn in a shared tree.</summary>
-    Task Waiting(string agentId) {
-        var waiting = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        Orch.TreeTurnWaitingForTest = id => { if (id == agentId) waiting.TrySetResult(); };
-
-        return waiting.Task.WaitAsync(TimeSpan.FromSeconds(15));
-    }
-
-    LaunchAgentCommand Guest(string agentId) => Cmd(agentId, "codex") with { SharedWorkspace = new("g1", HeldPath) };
-
-    [Test]
-    public async Task Pty_codex_launches_into_one_tree_wait_for_the_previous_ones_session() {
-        await AdoptedHost();
-        var first   = await Launch(Guest("first"));
-        var waiting = Waiting("second");
-
-        var second = Orch.HandleLaunchAgentForTest(Guest("second"));
-        await waiting;
-        var startsWhileUnlinked = _codex.StartCalls;
-        var firstSession = StageRollout(HeldPath);
-        await second.WaitAsync(TimeSpan.FromSeconds(15));
-
-        await Assert.That(startsWhileUnlinked).IsEqualTo(1);
-        await Assert.That(first.VendorSession).IsEqualTo(firstSession);
-        await Assert.That(_codex.StartCalls).IsEqualTo(2);
-    }
-
-    /// <summary>The wait is off the server's one lane: a launch into another tree and a stop both run through it.</summary>
-    [Test]
-    public async Task A_stop_and_another_trees_launch_run_while_a_shared_launch_waits() {
-        await AdoptedHost();
-        await Launch(Guest("first"));
-        var waiting = Waiting("second");
-        var second  = Orch.HandleLaunchAgentForTest(Guest("second"));
-        await waiting;
-
-        var elsewhere = await Launch(Cmd("elsewhere")).WaitAsync(TimeSpan.FromSeconds(5));
-        await Orch.HandleServerStopAgentForTest("second").WaitAsync(TimeSpan.FromSeconds(5));
-        await second.WaitAsync(TimeSpan.FromSeconds(5));
-
-        await Assert.That(elsewhere.Worktree.Path).IsNotEqualTo(HeldPath);
-        await Assert.That(_codex.StartCalls).IsEqualTo(1);
-        await Assert.That(Orch.GetAgentForTest("second")).IsNull();
-        await Assert.That(_server.LaunchFailedCalls.Single(c => c.AgentId == "second").Reason).IsEqualTo(AgentOrchestrator.LaunchCancelledReason);
-    }
-
-    /// <summary>A launch that never links holds its turn for one bound from when it took it, not for its life.</summary>
-    [Test]
-    public async Task A_turn_that_never_links_lets_go_after_the_bound() {
-        await AdoptedHost();
-        Orch.SharedTreeLaunchWait = TimeSpan.FromMilliseconds(200);
-        await Launch(Guest("first"));
-
-        await Launch(Guest("second")).WaitAsync(TimeSpan.FromSeconds(10));
-
-        await Assert.That(_codex.StartCalls).IsEqualTo(2);
-    }
-
-    [Test]
-    public async Task A_tree_nobody_waits_for_keeps_no_gate() {
-        await AdoptedHost();
-        var guest = await Launch(Guest("guest"));
-        StageRollout(HeldPath);
-        await LinkedSession(guest);
-
-        for (var deadline = DateTime.UtcNow.AddSeconds(5); Orch.SharedTreeGatesForTest > 0 && DateTime.UtcNow < deadline;)
-            await Task.Delay(20);
-
-        await Assert.That(Orch.SharedTreeGatesForTest).IsEqualTo(0);
-    }
-
-    /// <summary>A host launched before its tree was shared took no turn, so a guest waits for the host's session too.</summary>
-    [Test]
-    public async Task A_codex_host_and_its_guest_each_link_their_own_rollout() {
-        var host = await Launch(Cmd("host", "codex"));
-        await Orch.SharedWorkspaces.AdoptAsync(new("g1", "host", "c1"));
-        var waiting = Waiting("guest");
-
-        var launching = Orch.HandleLaunchAgentForTest(Guest("guest"));
-        await waiting;
-        var hostSession = StageRollout(HeldPath);
-        await launching.WaitAsync(TimeSpan.FromSeconds(15));
-        var guest = Orch.GetAgentForTest("guest")!;
-        var guestSession = StageRollout(HeldPath, TimeSpan.FromSeconds(-2));
-
-        await Assert.That(host.Worktree.Path).IsEqualTo(HeldPath);
-        await Assert.That(await LinkedSession(host)).IsEqualTo(hostSession);
-        await Assert.That(await LinkedSession(guest)).IsEqualTo(guestSession);
-    }
-
-    /// <summary>A host whose tree became shared after its discovery began still passes over a guest's session, even
-    /// one written closer to the host's spawn. The clock is held so the host looks only when the test advances it.</summary>
+    /// <summary>A prompt-less host whose tree became shared after its discovery began still passes over a guest's
+    /// session, even one written closer to the host's spawn. The clock is held so the host looks only when the test
+    /// advances it.</summary>
     [Test]
     public async Task An_unlinked_host_passes_over_a_linked_guests_session() {
         _clock.Value = new FakeTimeProvider(DateTimeOffset.UtcNow);
-        var host = await Launch(Cmd("host", "codex"));
+        var host = await Launch(Cmd("host", "codex") with { Prompt = null });
         await Orch.SharedWorkspaces.AdoptAsync(new("g1", "host", "c1"));
-        Orch.SharedTreeLaunchWait = TimeSpan.Zero;
-        var guestSession = StageRollout(HeldPath);
+        var guestSession = StageRollout(HeldPath, prompt: "You join the group as Gil.");
 
-        var guest = await Launch(Guest("guest"));
+        var guest = await Launch(Guest("guest", "You join the group as Gil."));
         await Assert.That(await LinkedSession(guest)).IsEqualTo(guestSession);
         var hostSession = StageRollout(HeldPath, TimeSpan.FromSeconds(-2));
         _clock.Value.Advance(TimeSpan.FromSeconds(3));

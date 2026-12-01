@@ -40,6 +40,72 @@ internal static class CodexSessionRolloutLocator {
     /// disambiguator; the time filter only avoids re-reading old sessions.</summary>
     static readonly TimeSpan FileTimeSkewTolerance = TimeSpan.FromSeconds(5);
 
+    /// <summary>How many non-blank lines to read for a rollout's first typed message: Codex writes its own context
+    /// items ahead of it, which can be long, but never more than a handful.</summary>
+    public const int MaxOpeningLinesToInspect = 200;
+
+    /// <summary>How much of a launch prompt is compared, whitespace-collapsed, so a long one still matches as the
+    /// terminal pasted it.</summary>
+    const int OpeningPromptChars = 200;
+
+    /// <summary>Whether a rollout's first typed message carries the launch prompt.</summary>
+    internal enum OpeningMatch {
+        Yes,
+        /// <summary>The first typed message is another one; it never changes.</summary>
+        No,
+        /// <summary>No typed message yet within the read; re-check later.</summary>
+        Unknown,
+    }
+
+    /// <summary>
+    /// Finds the rollout's first typed message — the first <c>user_message</c> event or user <c>message</c> item that is
+    /// not Codex's own injected context — and answers whether it contains <paramref name="prompt"/>, both compared with
+    /// whitespace collapsed. Reads at most <see cref="MaxOpeningLinesToInspect"/> non-blank lines.
+    /// </summary>
+    internal static OpeningMatch MatchOpening(IEnumerable<string> lines, string prompt) {
+        var needle = Collapse(prompt);
+        if (needle.Length > OpeningPromptChars) needle = needle[..OpeningPromptChars];
+
+        var inspected = 0;
+        foreach (var line in lines) {
+            if (inspected >= MaxOpeningLinesToInspect) break;
+            if (string.IsNullOrWhiteSpace(line)) continue;
+
+            inspected++;
+            if (TypedMessage(line) is { } typed) return Collapse(typed).Contains(needle, StringComparison.Ordinal) ? OpeningMatch.Yes : OpeningMatch.No;
+        }
+
+        return OpeningMatch.Unknown;
+    }
+
+    static string? TypedMessage(string line) {
+        try {
+            if (JsonNode.Parse(line) is not JsonObject record || record["payload"] is not JsonObject payload) return null;
+
+            var type = record["type"]?.GetValue<string>();
+            if (type == "event_msg" && payload["type"]?.GetValue<string>() == "user_message")
+                return payload["message"]?.GetValue<string>();
+
+            if (type != "response_item" || payload["type"]?.GetValue<string>() != "message"
+             || payload["role"]?.GetValue<string>() != "user" || payload["content"] is not JsonArray content)
+                return null;
+
+            var text = string.Concat(content.Select(block => block?["text"]?.GetValue<string>() ?? ""));
+            return IsInjectedContext(text) ? null : text;
+        } catch {
+            return null; // a partial or malformed line
+        }
+    }
+
+    static bool IsInjectedContext(string text) {
+        var start = text.TrimStart();
+        return start.StartsWith("<environment_context>", StringComparison.Ordinal)
+            || start.StartsWith("<user_instructions>", StringComparison.Ordinal)
+            || start.StartsWith("# AGENTS.md instructions", StringComparison.Ordinal);
+    }
+
+    static string Collapse(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
+
     /// <summary>Outcome of inspecting a rollout's early lines for a <c>payload.cwd</c>.</summary>
     internal enum CwdMatch {
         /// <summary>A <c>payload.cwd</c> equal to the agent cwd was found — this is the reviewer's rollout.</summary>
@@ -89,8 +155,10 @@ internal static class CodexSessionRolloutLocator {
     /// AND its file path together — for a caller that must also read the rollout itself (the daemon
     /// caches the path to watch it for post-input growth as a Codex turn-start signal). Returning
     /// both from one scan means the id and the path can never disagree on which file won. Same
-    /// disambiguation, same best-effort contract: null when no candidate matches yet.</summary>
-    internal static (string SessionId, string Path)? TryLocateWinner(string sessionsRoot, string cwd, DateTime spawnedAtUtc, ISet<string>? ruledOut = null) {
+    /// disambiguation, same best-effort contract: null when no candidate matches yet. With
+    /// <paramref name="openingPrompt"/>, only a rollout whose first typed message carries it is a candidate.</summary>
+    internal static (string SessionId, string Path)? TryLocateWinner(
+            string sessionsRoot, string cwd, DateTime spawnedAtUtc, ISet<string>? ruledOut = null, string? openingPrompt = null) {
         if (!Directory.Exists(sessionsRoot)) return null;
 
         string?   bestId       = null;
@@ -117,7 +185,11 @@ internal static class CodexSessionRolloutLocator {
                     continue;
                 }
 
-                switch (MatchRollout(ReadFirstLines(file), cwd, DefaultPathComparison)) {
+                var lines = ReadFirstLines(file, openingPrompt is null ? MaxLinesToInspect : MaxOpeningLinesToInspect);
+                switch (MatchRollout(lines, cwd, DefaultPathComparison)) {
+                    case CwdMatch.Yes when openingPrompt is not null && MatchOpening(lines, openingPrompt) is var opening && opening != OpeningMatch.Yes:
+                        if (opening == OpeningMatch.No) ruledOut?.Add(file); // another launch's opening — it never changes
+                        break;
                     case CwdMatch.Yes:
                         // Prefer the rollout created closest AFTER spawn — not the numerically
                         // earliest creation, which could be an older, still-eligible (clock-skew
@@ -291,17 +363,17 @@ internal static class CodexSessionRolloutLocator {
     static string NormalizePath(string path) => path.Replace('\\', '/').TrimEnd('/');
 
     /// <summary>
-    /// Reads up to <see cref="MaxLinesToInspect"/> lines with <see cref="FileShare.ReadWrite"/>
+    /// Reads up to <paramref name="maxLines"/> lines with <see cref="FileShare.ReadWrite"/>
     /// (Codex is appending while we read) into memory, so the pure matcher never holds a file
     /// handle across JSON parsing.
     /// </summary>
-    static List<string> ReadFirstLines(string path) {
+    static List<string> ReadFirstLines(string path, int maxLines) {
         var lines = new List<string>(capacity: 16);
 
         using var fs     = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
         using var reader = new StreamReader(fs);
 
-        while (lines.Count < MaxLinesToInspect && reader.ReadLine() is { } line) {
+        while (lines.Count < maxLines && reader.ReadLine() is { } line) {
             lines.Add(line);
         }
 

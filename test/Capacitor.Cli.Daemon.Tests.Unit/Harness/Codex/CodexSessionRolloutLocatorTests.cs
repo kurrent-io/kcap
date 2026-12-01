@@ -278,4 +278,55 @@ public class CodexSessionRolloutLocatorTests {
         await Assert.That(CodexSessionRolloutLocator.MatchRollout([subagentMeta], Cwd, StringComparison.Ordinal))
             .IsEqualTo(CodexSessionRolloutLocator.CwdMatch.No);
     }
+
+    // ── the opening prompt ────────────────────────────────────────────────
+
+    static string UserItem(string text) =>
+        "{\"type\":\"response_item\",\"payload\":{\"type\":\"message\",\"role\":\"user\",\"content\":[{\"type\":\"input_text\",\"text\":"
+      + JsonSerializer.Serialize(text) + "}]}}";
+
+    static string UserEvent(string text) =>
+        "{\"type\":\"event_msg\",\"payload\":{\"type\":\"user_message\",\"message\":" + JsonSerializer.Serialize(text) + "}}";
+
+    const string Intro = "You join the group as Alice.\nRead the log first.";
+
+    /// <summary>Codex opens a session with its own context as user items, so the typed message is the first one past them.</summary>
+    [Test]
+    [Arguments(new[] { "intro" }, "Yes")]
+    [Arguments(new[] { "context", "intro" }, "Yes")]
+    [Arguments(new[] { "context", "event" }, "Yes")]
+    [Arguments(new[] { "context", "other", "intro" }, "No")]
+    [Arguments(new[] { "context" }, "Unknown")]
+    [Arguments(new string[0], "Unknown")]
+    public async Task The_first_typed_message_decides_whether_a_rollout_opened_with_the_prompt(
+            string[] shape, string expected) {
+        var lines = new List<string> { Meta(Cwd) };
+        foreach (var item in shape)
+            lines.Add(item switch {
+                "context" => UserItem("<environment_context>\n  <cwd>" + Cwd + "</cwd>\n</environment_context>"),
+                "intro"   => UserItem(Intro + "\n\n[Attached files: /x/f.png]"),
+                "event"   => UserEvent("  You join the group   as Alice. Read the log first."),
+                _         => UserItem("something else entirely"),
+            });
+
+        await Assert.That(CodexSessionRolloutLocator.MatchOpening(lines, Intro).ToString()).IsEqualTo(expected);
+    }
+
+    /// <summary>The rollout whose first message is this launch's prompt wins, however much closer to the spawn another is.</summary>
+    [Test]
+    public async Task TryLocateWinner_with_a_prompt_takes_the_rollout_it_opens() {
+        using var tmp = new TempDir();
+        var spawn = DateTime.UtcNow;
+        var wt    = tmp.PathTo("worktree");
+        var other = WriteRollout(tmp.Path, "019f0022-1702-7a02-a630-edbfb043add4", wt, creationUtc: spawn);
+        File.AppendAllText(other, UserItem("You join the group as Bob.") + "\n");
+        var own = WriteRollout(tmp.Path, "019f0022-1702-7a02-a630-edbfb043add5", wt, creationUtc: spawn.AddSeconds(3));
+        File.AppendAllText(own, UserItem(Intro) + "\n");
+        var ruledOut = new HashSet<string>();
+
+        var winner = CodexSessionRolloutLocator.TryLocateWinner(tmp.Path, wt, spawn.AddSeconds(-1), ruledOut, openingPrompt: Intro);
+
+        await Assert.That(winner?.Path).IsEqualTo(own);
+        await Assert.That(ruledOut).Contains(other);
+    }
 }
