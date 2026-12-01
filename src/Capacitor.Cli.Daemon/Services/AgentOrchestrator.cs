@@ -624,23 +624,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// subscribes to — is the one every agent mutation reaches (see DaemonStatusWiringTests).</summary>
     internal DaemonStatusNotifier StatusNotifierForTest => _statusNotifier;
 
-    /// <summary>How long a launch into a shared tree waits for an earlier one's session to be found, counted from when
-    /// that one took its turn or spawned. Past it the launch goes ahead, and the two may be told apart late.</summary>
-    internal TimeSpan SharedTreeLaunchWait { get; set; } = TimeSpan.FromSeconds(30);
-
-    /// <summary>Fresh launches waiting off the lane for their turn in a shared tree, by agent id.</summary>
-    readonly ConcurrentDictionary<string, TreeTurnWait> _treeTurnWaits = new(StringComparer.Ordinal);
-
-    /// <summary>Turns taken off the lane, waiting for their launch body to hand them to its session discovery.</summary>
-    readonly ConcurrentDictionary<string, IDisposable> _heldTreeTurns = new(StringComparer.Ordinal);
-
-    sealed record TreeTurnWait(CancellableLaunch Launch, Task Done);
-
-    /// <summary>Called with the agent id as a launch starts waiting for its turn in a shared tree.</summary>
-    internal Action<string>? TreeTurnWaitingForTest { get; set; }
-
-    internal int SharedTreeGatesForTest => _sharedTreeLaunches.TreesForTest;
-
     int _discoveryStarts;
     internal int DiscoveryStartsForTest => Volatile.Read(ref _discoveryStarts);
 
@@ -679,7 +662,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     readonly string _pidRecordRoot;
 
     readonly AttachmentStore _attachmentStore;
-    readonly SharedTreeLaunchGate _sharedTreeLaunches = new();
     readonly AttachmentFetcher _attachmentFetcher;
 
     // The durable coverage boot-chain verdict,
@@ -1157,7 +1139,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     bool IsKnownStopTarget(string agentId) =>
         !string.IsNullOrEmpty(agentId)
      && (_agents.ContainsKey(agentId)
-      || _treeTurnWaits.ContainsKey(agentId)
       || _attachments?.Holds(agentId) == true
       || (_pidRecords?.Exists(agentId) ?? false)
       || _resumeCandidates.ContainsKey(agentId)
@@ -2689,7 +2670,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // HandleLaunchAgentCore, which ServerConnection.SafeInvoke logs and swallows — so no
             // LaunchFailed reaches the server for a launch torn down mid-prompt by shutdown. That is
             // shutdown-only and the server's own reconciliation lanes are the backstop; do NOT re-add one.
-            try { await RunLaunchAsync(cmd, launch); }
+            try { await HandleLaunchAgentCore(cmd, launch); }
             finally { ReleaseInlineSlot(); }
             return;
         }
@@ -2698,7 +2679,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // Coalesced/DroppedUnknownTarget are stop-only outcomes: launches never coalesce and are never
         // admission-checked (a launch CREATES its target).
         var outcome = proc.SubmitUnsequenced(new UnsequencedItem(
-            UnsequencedKind.Launch, cmd.AgentId, UnsequencedLaunchPayloadKey, () => RunLaunchAsync(cmd, launch)));
+            UnsequencedKind.Launch, cmd.AgentId, UnsequencedLaunchPayloadKey, () => HandleLaunchAgentCore(cmd, launch)));
 
         if (outcome is not SubmitOutcome.Refused) return;
 
@@ -2724,70 +2705,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         try { await execution; }
         catch (Exception ex) { LogDetachedCommandFault(ex, agentId); }
         finally { launch?.Dispose(); }
-    }
-
-    /// <summary>A launch whose session is found by its cwd waits for its turn in a shared tree off the lane, so stops
-    /// and launches into other trees keep flowing; everything else runs on the lane as it arrived.</summary>
-    Task RunLaunchAsync(LaunchAgentCommand cmd, CancellableLaunch launch) {
-        if (SharedTreeTurnPath(cmd) is not { } tree) return HandleLaunchAgentCore(cmd, launch);
-
-        var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var wait = new TreeTurnWait(launch, done.Task);
-        _treeTurnWaits[cmd.AgentId] = wait;
-        _ = LaunchInTurnAsync(cmd, launch, tree, wait, done);
-
-        return Task.CompletedTask;
-    }
-
-    string? SharedTreeTurnPath(LaunchAgentCommand cmd) =>
-        cmd is { SharedWorkspace: { } shared, ResumeSessionId: null }
-     && _runtimeFactories.TryGetValue(cmd.Vendor, out var factory) && factory.FindsSessionByCwd(cmd)
-     && SharedWorkspaceHolds.Find(shared.WorkspaceId) is { IsHeld: true } hold
-            ? hold.Path
-            : null;
-
-    async Task LaunchInTurnAsync(LaunchAgentCommand cmd, CancellableLaunch launch, string tree, TreeTurnWait wait, TaskCompletionSource done) {
-        try {
-            try {
-                TreeTurnWaitingForTest?.Invoke(cmd.AgentId);
-                using var cts = CancellationTokenSource.CreateLinkedTokenSource(launch.Token, _shutdownCts.Token);
-                var turn = await _sharedTreeLaunches.EnterAsync(tree, SharedTreeLaunchWait, _time, cts.Token);
-                _heldTreeTurns[cmd.AgentId] = turn;
-                await AwaitUnlinkedHoldersAsync(cmd, tree, cts.Token);
-            } catch (OperationCanceledException) {
-                // The launch body reports the cancel.
-            }
-
-            await HandleLaunchAgentCore(cmd, launch);
-        } catch (Exception ex) {
-            LogDetachedCommandFault(ex, cmd.AgentId);
-        } finally {
-            if (_heldTreeTurns.TryRemove(cmd.AgentId, out var untaken)) untaken.Dispose();
-            _treeTurnWaits.TryRemove(new KeyValuePair<string, TreeTurnWait>(cmd.AgentId, wait));
-            done.TrySetResult();
-        }
-    }
-
-    /// <summary>A holder that launched before the tree was shared took no turn; its discovery is awaited instead, for
-    /// what is left of the bound since it spawned.</summary>
-    async Task AwaitUnlinkedHoldersAsync(LaunchAgentCommand cmd, string tree, CancellationToken ct) {
-        if (SharedWorkspaceHolds.FindByPath(tree) is not { } hold) return;
-
-        foreach (var holder in hold.Agents) {
-            if (!_agents.TryGetValue(holder, out var agent) || agent.VendorSession is not null
-             || !string.Equals(agent.Vendor, cmd.Vendor, StringComparison.OrdinalIgnoreCase)
-             || agent.DiscoveryTask is not { IsCompleted: false } discovery)
-                continue;
-
-            var left = SharedTreeLaunchWait - (_time.GetUtcNow().UtcDateTime - agent.CreatedAt);
-            try {
-                if (left > TimeSpan.Zero) await discovery.WaitAsync(left, _time, ct);
-            } catch (TimeoutException) {
-                // Falls through to the log below.
-            }
-
-            if (agent.VendorSession is null) LogSharedTreeHolderUnlinked(cmd.AgentId, tree, holder);
-        }
     }
 
     /// <summary>The daemon's rename fence; every new agent admits through it.</summary>
@@ -3130,10 +3047,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // Hoisted so the finally below can drop a store batch no launch completed. Disposing after
         // Keep() is a no-op, so the success path and the post-publish cleanup path both stay correct.
         AttachmentStoreLease? storeLease = null;
-
-        // This launch's turn in its shared tree, held until its session is found; the finally lets go of a turn no
-        // discovery took over.
-        IDisposable? sharedTreeTurn = null;
 
         // Set the instant PublishAgent makes _agents[agentId] THIS launch's own instance. Without
         // it, the catch below can't tell "_agents already holds agentId" apart from "a different,
@@ -3545,8 +3458,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
             HostedRuntimeStart start;
 
-            if (_heldTreeTurns.TryRemove(agentId, out var heldTurn)) sharedTreeTurn = heldTurn;
-
             // Captured BEFORE the spawn so the transcript-based session-id fallback
             // (DetectSessionIdAsync) can filter the shared project/rollout dir to files
             // written by THIS agent's process, not the user's earlier sessions.
@@ -3848,13 +3759,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // daemon liveness, so a missing id never blocks a launch.
             // Only a runtime that writes its own transcript has anything to discover: an
             // envelope-sourced one already carries its session id and the journal it is written to.
-            if (start.Transcript is null) {
-                var discovery = DetectSessionIdAsync(agent, cmd.Vendor, spawnedAtUtc);
-                if (sharedTreeTurn is { } turn) {
-                    sharedTreeTurn = null;
-                    _ = discovery.ContinueWith(_ => turn.Dispose(), CancellationToken.None, TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                }
-            }
+            if (start.Transcript is null) _ = DetectSessionIdAsync(agent, cmd.Vendor, spawnedAtUtc);
 
             // Report the resolved model so the server can display / validate the real model the agent
             // is running. Best-effort: never let a report failure break the launch. Sent once, so it
@@ -3952,7 +3857,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
         } finally {
             capacity?.Dispose();
-            sharedTreeTurn?.Dispose();
 
             if (recording is not null && !published) _recorder!.ReleaseClaim(recording);
 
@@ -4967,12 +4871,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// would let a parked consent prompt delay reviewer reaping — the exact inversion of its purpose.</summary>
     internal async Task HandleStopAgent(string agentId) {
         if (_attachments?.Stop(agentId) == true) return;
-
-        // A launch still waiting off the lane for its turn is ended here; one that publishes anyway is stopped as it settles.
-        if (!_agents.ContainsKey(agentId) && _treeTurnWaits.TryGetValue(agentId, out var waiting)) {
-            waiting.Launch.Cancel();
-            waiting.Launch.Abandon();
-        }
 
         if (!_agents.TryGetValue(agentId, out var agent)) {
             // An agent a restart left resuming or interrupted has only its ledger entry; a private one is
@@ -6749,8 +6647,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     }
 
     /// An agent that already holds its session is found by that id: a resumed rollout predates the spawn. In a held
-    /// tree every holder's rollout carries the same cwd, so the other holders' sessions are passed over; a host's tree
-    /// can become held after its discovery has started, so that is asked on every look.
+    /// tree every holder's rollout carries the same cwd and launches overlap, so an agent with a launch prompt takes
+    /// the rollout that opens with it, and the other holders' sessions are passed over. A host's tree can become held
+    /// after its discovery has started, so that is asked on every look.
     Func<ISet<string>, (string SessionId, string Path)?> CodexRolloutLocator(AgentInstance agent, DateTime spawnedAtUtc) {
         var sessions = CodexPathsFor(agent.Account).Sessions;
 
@@ -6758,8 +6657,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             return _ => CodexSessionRolloutLocator.TryLocateSession(sessions, known);
 
         return ruledOut => {
-            var neighbours = NeighbourSessions(agent);
-            while (CodexSessionRolloutLocator.TryLocateWinner(sessions, agent.Worktree.Path, spawnedAtUtc, ruledOut) is { } found) {
+            var neighbours = NeighbourSessions(agent, out var held);
+            var opening    = held && !string.IsNullOrWhiteSpace(agent.Prompt) ? agent.Prompt : null;
+            while (CodexSessionRolloutLocator.TryLocateWinner(sessions, agent.Worktree.Path, spawnedAtUtc, ruledOut, opening) is { } found) {
                 if (!neighbours.Contains(found.SessionId)) return found;
                 ruledOut.Add(found.Path);
             }
@@ -6769,9 +6669,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     }
 
     /// <summary>The canonical session ids of every other agent holding this agent's shared tree, live or ledgered.</summary>
-    HashSet<string> NeighbourSessions(AgentInstance agent) {
+    HashSet<string> NeighbourSessions(AgentInstance agent, out bool held) {
         var sessions = new HashSet<string>(StringComparer.Ordinal);
+        held = false;
         if (SharedWorkspaceHolds.FindByPath(agent.Worktree.Path) is not { IsHeld: true } hold) return sessions;
+
+        held = true;
 
         foreach (var holder in hold.Agents) {
             if (holder == agent.Id) continue;
@@ -7854,9 +7757,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     [LoggerMessage(Level = LogLevel.Warning, Message = "Agent {AgentId} has exited (code {ExitCode}) though its output had not ended; ending its run")]
     partial void LogExitFoundByLivenessCheck(string agentId, int? exitCode);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Agent {AgentId} launches into shared tree {Path} though agent {Holder} there has not linked its session")]
-    partial void LogSharedTreeHolderUnlinked(string agentId, string path, string holder);
-
     [LoggerMessage(Level = LogLevel.Warning, Message = "Agent {AgentId} found transcript of session {Found}, not its own session {Own}; not linking it")]
     partial void LogForeignTranscriptSkipped(string agentId, string found, string own);
 
@@ -7879,7 +7779,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     internal async Task HandleLaunchAgentForTest(LaunchAgentCommand cmd) {
         await HandleLaunchAgent(cmd);
         await DrainLaneForTest();
-        if (_treeTurnWaits.TryGetValue(cmd.AgentId, out var waiting)) await waiting.Done;
     }
 
     /// <summary>Test-only: drive the launch handler and return the moment IT returns — no waiting for

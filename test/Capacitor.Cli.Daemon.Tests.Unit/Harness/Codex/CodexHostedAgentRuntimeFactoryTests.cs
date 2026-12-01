@@ -2,7 +2,6 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
-using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Accounts.Readings;
 using Capacitor.Cli.Core.Harness;
@@ -176,20 +175,6 @@ public class CodexHostedAgentRuntimeFactoryTests {
         var route = factory.Route(Ctx(kind == Kind.ReviewFlow, Home.PathTo("routing")));
 
         await Assert.That(route.AppServer).IsEqualTo(acknowledgedActive);
-    }
-
-    /// <summary>Only a terminal launch is found by its cwd, so only it waits for its turn in a shared tree.</summary>
-    [Test]
-    [Arguments(true, null, false)]
-    [Arguments(false, null, true)]
-    [Arguments(true, "pty", true)]
-    [Arguments(false, "app-server", false)]
-    public async Task Only_a_terminal_launch_finds_its_session_by_cwd(bool appServerActive, string? expected, bool byCwd) {
-        var factory = Factory(new RecordingPtyFactory(), appServerActive);
-        var cmd = new LaunchAgentCommand("guest", "work", "default", null, Home.PathTo("tree"), null, null, Vendor: "codex")
-            with { ExpectedRuntimeTransport = expected };
-
-        await Assert.That(factory.FindsSessionByCwd(cmd)).IsEqualTo(byCwd);
     }
 
     /// <summary>A launch naming no transport that follows an app-server advertisement is checked against the

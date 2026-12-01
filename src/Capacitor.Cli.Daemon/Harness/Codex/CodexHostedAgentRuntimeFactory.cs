@@ -141,8 +141,13 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
     /// to PTY, which the server would refuse at registration, and the daemon is asked to re-advertise.
     /// </summary>
     internal CodexRoute Route(RuntimeStartContext ctx) {
-        if (!WantsAppServer(ctx.RequestedTransport, ctx.ExpectedRuntimeTransport, ctx.IsReview, ctx.IsReviewFlow))
-            return new(AppServer: false, Refusal: null);
+        var pinned = Recognised(ctx.RequestedTransport) ?? Recognised(ctx.ExpectedRuntimeTransport);
+        var appServer = pinned switch {
+            CodexTransportDecision.Pty       => false,
+            CodexTransportDecision.AppServer => true,
+            _ => ctx is not { IsReview: true, IsReviewFlow: false } && _config.AcknowledgedCodexResolution.Active,
+        };
+        if (!appServer) return new(AppServer: false, Refusal: null);
 
         var version = _installedVersion();
         if (CodexTransportDecision.MeetsFloor(version)) return new(AppServer: true, Refusal: null);
@@ -152,18 +157,6 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
             $"codex: this launch must run on app-server, which needs Codex {CodexTransportDecision.VersionFloor} or later; " +
             $"the installed Codex is {version ?? "of an unreadable version"}.");
     }
-
-    /// <summary>An app-server launch holds its thread id from the start; only a terminal one is found by its cwd.</summary>
-    public bool FindsSessionByCwd(LaunchAgentCommand cmd) =>
-        !WantsAppServer(null, cmd.ExpectedRuntimeTransport, cmd.Kind == LaunchKind.Review, cmd.Kind == LaunchKind.ReviewFlow);
-
-    /// <summary>Whether a launch is bound for app-server: it then runs there or is refused, never on the terminal.</summary>
-    bool WantsAppServer(string? requestedTransport, string? expectedTransport, bool isReview, bool isReviewFlow) =>
-        (Recognised(requestedTransport) ?? Recognised(expectedTransport)) switch {
-            CodexTransportDecision.Pty       => false,
-            CodexTransportDecision.AppServer => true,
-            _ => !(isReview && !isReviewFlow) && _config.AcknowledgedCodexResolution.Active,
-        };
 
     static string? Recognised(string? transport) =>
         transport is CodexTransportDecision.AppServer or CodexTransportDecision.Pty ? transport : null;

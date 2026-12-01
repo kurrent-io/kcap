@@ -136,10 +136,6 @@ internal interface IHostedAgentRuntimeFactory {
     /// safe for them.</summary>
     AttachmentPlacement AttachmentPlacementFor(LaunchKind kind) => AttachmentPlacement.Worktree;
 
-    /// <summary>Whether this fresh launch's session can only be found by matching its cwd, so two launches started
-    /// together in one tree could each find the other's.</summary>
-    bool FindsSessionByCwd(LaunchAgentCommand cmd) => false;
-
     /// <summary>
     /// Prepares and starts the hosted runtime. Any exception, including
     /// <see cref="CodexHooksNotInstalledException"/>, becomes <c>LaunchFailed</c> with worktree cleanup.
