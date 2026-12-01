@@ -25,37 +25,30 @@ public class EngineStepTranslatorTests {
         var envelopes = Play(new("gemini-test"), "stream-hosted.jsonl");
 
         await Assert.That(string.Join(",", envelopes.Select(e => e.Kind))).IsEqualTo(string.Join(",",
-            AcpEventKind.ToolCall, AcpEventKind.Usage, AcpEventKind.TokenUsage, AcpEventKind.ToolResult,
-            AcpEventKind.ToolCall, AcpEventKind.Usage, AcpEventKind.TokenUsage, AcpEventKind.ToolResult,
-            AcpEventKind.AssistantText, AcpEventKind.Usage, AcpEventKind.TokenUsage));
+            AcpEventKind.ToolCall, AcpEventKind.Usage, AcpEventKind.ToolResult,
+            AcpEventKind.ToolCall, AcpEventKind.Usage, AcpEventKind.ToolResult,
+            AcpEventKind.AssistantText, AcpEventKind.Usage));
 
         var read = envelopes[0];
         await Assert.That(read.ToolName).IsEqualTo("Read");
         await Assert.That(read.ToolCallId).IsEqualTo("call_17682041537532689440");
         await Assert.That(read.ToolInputJson).Contains("\"file_path\":\"/work/notes.txt\"");
 
-        await Assert.That(envelopes[3].ToolCallId).IsEqualTo(read.ToolCallId);
-        await Assert.That(envelopes[3].ToolResult).Contains("secret-in-workspace");
-        await Assert.That(envelopes[3].ToolIsError).IsFalse();
+        await Assert.That(envelopes[2].ToolCallId).IsEqualTo(read.ToolCallId);
+        await Assert.That(envelopes[2].ToolResult).Contains("secret-in-workspace");
+        await Assert.That(envelopes[2].ToolIsError).IsFalse();
 
-        await Assert.That(envelopes[4].ToolName).IsEqualTo("Bash");
-        await Assert.That(envelopes[7].ToolCallId).IsEqualTo(envelopes[4].ToolCallId);
-        await Assert.That(envelopes[7].ToolResult).StartsWith("Command exited with code 0.");
+        await Assert.That(envelopes[3].ToolName).IsEqualTo("Bash");
+        await Assert.That(envelopes[5].ToolCallId).IsEqualTo(envelopes[3].ToolCallId);
+        await Assert.That(envelopes[5].ToolResult).StartsWith("Command exited with code 0.");
 
-        await Assert.That(envelopes[8].Text).Contains("Succeeded");
+        await Assert.That(envelopes[6].Text).Contains("Succeeded");
 
         await Assert.That(envelopes[1].Model).IsEqualTo("gemini-test");
         await Assert.That(envelopes[1].ContextUsedTokens).IsEqualTo(13256);
-        await Assert.That(envelopes[2].UsageInputTokens).IsEqualTo(13256);
-        await Assert.That(envelopes[2].UsageOutputTokens).IsEqualTo(469);
-        await Assert.That(envelopes[2].UsageCachedInputTokens).IsNull();
-        await Assert.That(envelopes[5].ContextUsedTokens).IsEqualTo(2617 + 11202);
-        await Assert.That(envelopes[6].UsageInputTokens).IsEqualTo(2617 + 11202);
-        await Assert.That(envelopes[6].UsageCachedInputTokens).IsEqualTo(11202);
-        await Assert.That(envelopes[6].UsageOutputTokens).IsEqualTo(184);
-        await Assert.That(envelopes[10].UsageInputTokens).IsEqualTo(2324 + 11770);
-        await Assert.That(envelopes[10].UsageCachedInputTokens).IsEqualTo(11770);
-        await Assert.That(envelopes[10].UsageOutputTokens).IsEqualTo(330);
+        await Assert.That(envelopes[1].ContextWindowTokens).IsNull();
+        await Assert.That(envelopes[4].ContextUsedTokens).IsEqualTo(2617);
+        await Assert.That(envelopes[7].ContextUsedTokens).IsEqualTo(2324);
     }
 
     [Test]
@@ -65,7 +58,7 @@ public class EngineStepTranslatorTests {
         var first      = frames.SelectMany(translator.Apply).Count();
         var second     = frames.SelectMany(translator.Apply).Count();
 
-        await Assert.That(first).IsEqualTo(11);
+        await Assert.That(first).IsEqualTo(8);
         await Assert.That(second).IsEqualTo(0);
     }
 
@@ -83,6 +76,32 @@ public class EngineStepTranslatorTests {
         await Assert.That(done[0].ToolCallId).IsEqualTo("c1");
         await Assert.That(done[0].ToolIsError).IsTrue();
         await Assert.That(done[0].ToolResult).StartsWith("Command exited with code 1.");
+    }
+
+    [Test]
+    public async Task Unlisted_tool_type_still_settles_its_call() {
+        var translator = new EngineStepTranslator(null);
+
+        var envelopes = translator.Apply(StepFrame("CORTEX_STEP_STATUS_DONE", "CORTEX_STEP_TYPE_LIST_DIRECTORY",
+            "'metadata':{'toolCall':{'id':'c9','name':'list_dir','argumentsJson':'{}'}},'listDirectory':{'content':'a.txt'}"));
+
+        await Assert.That(envelopes.Count).IsEqualTo(1);
+        await Assert.That(envelopes[0].Kind).IsEqualTo(AcpEventKind.ToolResult);
+        await Assert.That(envelopes[0].ToolCallId).IsEqualTo("c9");
+        await Assert.That(envelopes[0].ToolResult).IsEqualTo("a.txt");
+    }
+
+    [Test]
+    public async Task Terminal_tool_step_without_call_id_is_emitted_when_a_later_frame_has_it() {
+        var translator = new EngineStepTranslator(null);
+
+        var first  = translator.Apply(StepFrame("CORTEX_STEP_STATUS_DONE", "CORTEX_STEP_TYPE_VIEW_FILE", "'viewFile':{'content':'x'}"));
+        var second = translator.Apply(StepFrame("CORTEX_STEP_STATUS_DONE", "CORTEX_STEP_TYPE_VIEW_FILE",
+            "'metadata':{'toolCall':{'id':'c2','name':'read_file'}},'viewFile':{'content':'x'}"));
+
+        await Assert.That(first.Count).IsEqualTo(0);
+        await Assert.That(second.Count).IsEqualTo(1);
+        await Assert.That(second[0].ToolCallId).IsEqualTo("c2");
     }
 
     [Test]

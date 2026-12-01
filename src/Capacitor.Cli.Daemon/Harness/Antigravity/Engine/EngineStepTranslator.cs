@@ -49,9 +49,11 @@ internal sealed class EngineStepTranslator(string? model) {
 
             _pending.Remove(index);
             if (status is not (Prefix + "STATUS_DONE" or Prefix + "STATUS_ERROR" or Prefix + "STATUS_CANCELED")) continue;
-            if (!_emitted.Add(index)) continue;
+            if (_emitted.Contains(index)) continue;
 
+            var before = envelopes.Count;
             Emit(step.Current, status == Prefix + "STATUS_ERROR", envelopes);
+            if (envelopes.Count > before) _emitted.Add(index);
         }
     }
 
@@ -72,7 +74,9 @@ internal sealed class EngineStepTranslator(string? model) {
                  && Str(error, "userErrorMessage") is { Length: > 0 } message)
                     envelopes.Add(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: message));
                 break;
-            case "RUN_COMMAND" or "VIEW_FILE" or "CODE_ACTION" or "MCP_TOOL" or "GENERIC":
+            case null or "USER_INPUT":
+                break;
+            default:
                 ToolResult(step, type, errored, envelopes);
                 break;
         }
@@ -111,15 +115,19 @@ internal sealed class EngineStepTranslator(string? model) {
         envelopes.Add(new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolCallId: id, ToolResult: text, ToolIsError: failed));
     }
 
-    // Each tool type carries its output under a payload named after the type; only commands and file views have been captured.
+    // Only commands and file views have a captured payload shape; any other tool type is searched for the usual text keys.
     static string? ResultText(JsonElement step, string type) =>
         type switch {
             "RUN_COMMAND" => Str(Obj(step, "runCommand", "combinedOutput"), "full"),
             "VIEW_FILE"   => Str(Obj(step, "viewFile"), "content"),
-            "CODE_ACTION" => FirstText(Obj(step, "codeAction")),
-            "MCP_TOOL"    => FirstText(Obj(step, "mcpTool")),
-            _             => FirstText(Obj(step, "generic")),
+            _             => FirstText(Obj(step, ToCamel(type))),
         };
+
+    static string ToCamel(string type) {
+        var words = type.ToLowerInvariant().Split('_');
+
+        return words[0] + string.Concat(words.Skip(1).Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
+    }
 
     static string? FirstText(JsonElement? payload) {
         if (payload is not { } p) return null;
@@ -148,23 +156,10 @@ internal sealed class EngineStepTranslator(string? model) {
             if (Obj(generator, "chatModel") is not { } chat || Obj(chat, "usage") is not { } usage) continue;
             if (Str(usage, "responseId") is not { Length: > 0 } responseId || !_usageSeen.Add(responseId)) continue;
 
-            var input  = Count(usage, "inputTokens");
-            var cached = Count(usage, "cacheReadTokens");
-            var gross  = input + cached;
-
             envelopes.Add(new AcpEventEnvelope(
                 Kind: AcpEventKind.Usage,
                 Model: model,
-                ContextUsedTokens: gross,
-                ContextWindowTokens: Obj(chat, "chatStartMetadata", "contextWindowMetadata") is { } window ? Count(window, "maxContextTokens") : null));
-
-            envelopes.Add(new AcpEventEnvelope(
-                Kind: AcpEventKind.TokenUsage,
-                Model: model,
-                UsageInputTokens: gross,
-                UsageCachedInputTokens: cached > 0 ? cached : null,
-                UsageOutputTokens: Count(usage, "outputTokens"),
-                UsageReasoningTokens: Count(usage, "thinkingOutputTokens")));
+                ContextUsedTokens: Count(usage, "inputTokens")));
         }
     }
 
