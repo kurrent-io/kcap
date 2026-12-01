@@ -179,7 +179,7 @@ public sealed partial class WorkContextViewModel {
         }
     }
     readonly WorkContextLayout _layout;
-    // Usage, checkout, session, topics and bookmarks folds are shared by every session's pane, so switching sessions
+    // Usage, checkout, session, topics and bookmarks, and participants folds are shared by every session's pane, so switching sessions
     // keeps what the reader opened.
     public bool UsageExpanded {
         get => _layout.UsageExpanded;
@@ -197,6 +197,10 @@ public sealed partial class WorkContextViewModel {
         get => _layout.OutlineExpanded;
         private set => _layout.OutlineExpanded = value;
     }
+    public bool ParticipantsExpanded {
+        get => _layout.ParticipantsExpanded;
+        private set => _layout.ParticipantsExpanded = value;
+    }
 
     /// The chat's topics, listed with its bookmarks under the session's facts.
     public ChatTopics? Topics { get; set => this.RaiseAndSetIfChanged(ref field, value); }
@@ -209,6 +213,7 @@ public sealed partial class WorkContextViewModel {
     public string CheckoutToggleName => FoldName("Checkout", CheckoutExpanded);
     public string SessionToggleName => FoldName("Session", SessionExpanded);
     public string OutlineToggleName => FoldName("Topics and bookmarks", OutlineExpanded);
+    public string ParticipantsToggleName => FoldName("Participants", ParticipantsExpanded);
     static string FoldName(string section, bool expanded) => $"{section}, {(expanded ? "expanded" : "collapsed")}";
 
     void OnLayoutChanged(object? sender, System.ComponentModel.PropertyChangedEventArgs e) {
@@ -229,6 +234,10 @@ public sealed partial class WorkContextViewModel {
                 this.RaisePropertyChanged(nameof(OutlineExpanded));
                 this.RaisePropertyChanged(nameof(OutlineToggleName));
                 break;
+            case nameof(WorkContextLayout.ParticipantsExpanded):
+                this.RaisePropertyChanged(nameof(ParticipantsExpanded));
+                this.RaisePropertyChanged(nameof(ParticipantsToggleName));
+                break;
         }
     }
 
@@ -241,6 +250,7 @@ public sealed partial class WorkContextViewModel {
     public ReactiveCommand<Unit, Unit> ToggleCheckoutCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> ToggleSessionCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> ToggleOutlineCommand { get; private set; } = null!;
+    public ReactiveCommand<Unit, Unit> ToggleParticipantsCommand { get; private set; } = null!;
     public ReactiveCommand<Unit, Unit> ToggleSubagentsCommand { get; private set; } = null!;
 
     void InitializeProjections() {
@@ -255,6 +265,7 @@ public sealed partial class WorkContextViewModel {
         ToggleCheckoutCommand = Toggle(() => CheckoutExpanded = !CheckoutExpanded);
         ToggleSessionCommand  = Toggle(() => SessionExpanded = !SessionExpanded);
         ToggleOutlineCommand  = Toggle(() => OutlineExpanded = !OutlineExpanded);
+        ToggleParticipantsCommand = Toggle(() => ParticipantsExpanded = !ParticipantsExpanded);
         _layout.PropertyChanged += OnLayoutChanged;
         _disposables.Add(System.Reactive.Disposables.Disposable.Create(() => _layout.PropertyChanged -= OnLayoutChanged));
         ToggleSubagentsCommand = Toggle(() => SubagentsExpanded = !SubagentsExpanded);

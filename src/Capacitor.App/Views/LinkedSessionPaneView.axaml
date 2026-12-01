@@ -1,0 +1,26 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:groups="clr-namespace:Capacitor.App.ViewModels.GroupChats"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             x:Class="Capacitor.App.Views.LinkedSessionPaneView"
+             x:DataType="groups:LinkedSessionPaneViewModel"
+             Background="{StaticResource KcapCanvasBrush}">
+    <DockPanel>
+        <Border DockPanel.Dock="Top" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1" Padding="14,8">
+            <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8">
+                <Button x:Name="BackToConversationButton" Classes="kcapGhost" Command="{Binding BackCommand}" Padding="6,4"
+                        Cursor="Hand" AutomationProperties.Name="Back to the conversation" ToolTip.Tip="Back to the conversation">
+                    <StackPanel Orientation="Horizontal" Spacing="5">
+                        <views:AppIcon Kind="ChevronLeft" Size="14" VerticalAlignment="Center" />
+                        <TextBlock Text="Back" FontSize="{StaticResource KcapFontSizeBody}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </Button>
+                <TextBlock x:Name="LinkedSessionTitleText" Grid.Column="1" Text="{Binding Title}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                           Foreground="{StaticResource KcapTextBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+            </Grid>
+        </Border>
+        <!-- Hidden with the pane itself, so its chat is not announced as onscreen while another tab shows. -->
+        <views:ChatTabView x:Name="LinkedSessionChat" DataContext="{Binding Chat}"
+                           IsVisible="{Binding $parent[views:LinkedSessionPaneView].IsVisible}" />
+    </DockPanel>
+</UserControl>
