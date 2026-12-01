@@ -292,13 +292,20 @@ internal sealed partial class ClaudeLauncher(
     }
 
     public void Cleanup(AgentInstance agent) {
+        CleanupTreeLinks(agent);
+        CleanupKeepingTreeLinks(agent);
+    }
+
+    public void CleanupTreeLinks(AgentInstance agent) {
         // Prepare links nothing into a directory it does not own, so a link found there is not its own.
         if (agent.Work is not (WorkLocation.BorrowedCwd or WorkLocation.InPlace or WorkLocation.Shared)) {
             try { RemoveClaudeProjectSymlink(agent.Worktree.Path, PathsFor(agent.Account)); } catch (Exception ex) {
                 LogCleanupSymlinkFailed(ex, agent.Id);
             }
         }
+    }
 
+    public void CleanupKeepingTreeLinks(AgentInstance agent) {
         if (agent.McpConfigPath is not null) {
             try { File.Delete(agent.McpConfigPath); } catch (Exception ex) {
                 LogCleanupMcpConfigFailed(ex, agent.Id);

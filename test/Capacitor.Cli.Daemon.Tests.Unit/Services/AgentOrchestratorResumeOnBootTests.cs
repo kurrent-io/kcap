@@ -459,7 +459,9 @@ public class AgentOrchestratorResumeOnBootTests {
     public async Task A_discarded_ledgered_host_stops_holding_its_workspace() {
         var f = Build(new ResumableFactory { PtyStyle = true });
         await using var _ = f.Orch;
-        var tree = Tmp.CreateDir("host-tree");
+        using var repo = GitRepo.CreateWithCommit("ledgered-host");
+        var tree = Tmp.PathTo("host-tree");
+        repo.Do("worktree", "add", "-q", "--detach", tree);
         Entry(f, "host-1", worktree: tree, state: ResumeState.Interrupted);
         var adopted = await f.Orch.SharedWorkspaces.AdoptAsync(new("g1", "host-1", "c1"));
 
@@ -468,7 +470,8 @@ public class AgentOrchestratorResumeOnBootTests {
         var release = await f.Orch.SharedWorkspaces.ReleaseAsync(new("g1", "c2"));
 
         await Assert.That(adopted.Outcome).IsEqualTo(SharedWorkspaceOutcomes.Held);
-        await Assert.That(release.Outcome).IsNotEqualTo(SharedWorkspaceOutcomes.Held);
+        await Assert.That(release.Outcome).IsEqualTo(SharedWorkspaceOutcomes.Released);
+        await Assert.That(Directory.Exists(tree)).IsFalse();
     }
 
     /// <summary>An in-place entry that goes straight to a continuation, having no session to resume natively, is still

@@ -1202,9 +1202,20 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         var resolved = CanonicalPath.Resolve(path);
         bool Names(string candidate) => PathComparison.Equal(CanonicalPath.Resolve(candidate), resolved);
 
+        // A ledger that cannot be read may name it, as the sweep assumes.
         return _agents.Values.Any(a => !a.IsCleanupStarted && Names(a.Worktree.Path))
-            || LedgerEntriesForEndAgents().Concat(ParticipantEntriesForEndAgents())
-                .Any(e => KeepsItsDirectory(e) && !IsEnding(e.AgentId) && Names(e.Launch.WorktreePath));
+            || TryReadLedgers() is not { } entries
+            || entries.Any(e => KeepsItsDirectory(e) && !IsEnding(e.AgentId) && Names(e.Launch.WorktreePath));
+    }
+
+    /// <summary>Both ledgers' entries, or null when either could not be read.</summary>
+    IReadOnlyList<ResumeLedgerEntry>? TryReadLedgers() {
+        try {
+            return [.. ResumeLedger?.ReadAll() ?? [], .. ParticipantLedger?.ReadAll() ?? []];
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            LogResumeLedgerFailed(ex, "reading", "*");
+            return null;
+        }
     }
 
     bool IsEnding(string agentId) => _agents.TryGetValue(agentId, out var agent) && agent.IsCleanupStarted;
@@ -6977,9 +6988,17 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         lock (_ledgerLock) keepsResumeState = agent.KeepsResumeState;
 
         // The launcher's teardown deletes the MCP config and the vendor's project link, which a
-        // pending resume still needs.
+        // pending resume still needs. A tree a shared workspace holds keeps its link for the guests
+        // running there until the workspace is finished with it.
         if (!keepsResumeState && _launchers.TryGetValue(agent.Vendor, out var launcher)) {
-            try { launcher.Cleanup(agent); } catch (Exception ex) { LogCleanupStepFailed(ex, "launcher.Cleanup", agentId); }
+            try {
+                if (agent.Work == WorkLocation.OwnedWorktree && SharedWorkspaceHolds.IsHeld(agent.Worktree.Path)) {
+                    launcher.CleanupKeepingTreeLinks(agent);
+                    await SharedWorkspaces.DeferTreeCleanupAsync(agent.Worktree.Path, () => launcher.CleanupTreeLinks(agent));
+                } else {
+                    launcher.Cleanup(agent);
+                }
+            } catch (Exception ex) { LogCleanupStepFailed(ex, "launcher.Cleanup", agentId); }
         }
 
         // Only a daemon-created tree no shared workspace holds is removed; a borrowed or in-place cwd is the user's

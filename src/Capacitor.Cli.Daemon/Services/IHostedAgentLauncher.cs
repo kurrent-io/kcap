@@ -117,6 +117,12 @@ internal interface IHostedAgentLauncher {
 
     /// <summary>Per-vendor cleanup AFTER the agent exits / is stopped.</summary>
     void Cleanup(AgentInstance agent);
+
+    /// <summary><see cref="Cleanup"/> for an agent whose tree a shared workspace still holds: what Prepare linked to
+    /// the tree stays for the agents still running there, until <see cref="CleanupTreeLinks"/> once the tree goes.</summary>
+    void CleanupKeepingTreeLinks(AgentInstance agent) => Cleanup(agent);
+
+    void CleanupTreeLinks(AgentInstance agent) { }
 }
 
 internal sealed record LauncherContext(

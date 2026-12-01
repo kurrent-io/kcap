@@ -12,6 +12,9 @@ internal sealed partial class SharedWorkspaceCommands(
         SharedWorkspaceHolds holds, IHostAgentWorktrees agents, WorktreeManager worktrees, ILogger logger) : IDisposable {
     readonly SemaphoreSlim _lane = new(1, 1);
 
+    // Keyed by held path; touched only on the lane. Lost with the process, which leaves only a dangling link.
+    readonly Dictionary<string, List<Action>> _treeCleanups = new(PathComparison.Comparer);
+
     public async Task<SharedWorkspaceResponse> AdoptAsync(AdoptSharedWorkspaceCommand cmd) {
         await _lane.WaitAsync();
         try {
@@ -57,6 +60,22 @@ internal sealed partial class SharedWorkspaceCommands(
                 return await FinishAsync(abandoned) is { } outcome ? outcome == SharedWorkspaceOutcomes.Released : false;
 
             return teardown is null ? null : await teardown();
+        } finally {
+            _lane.Release();
+        }
+    }
+
+    /// <summary>Runs <paramref name="cleanup"/> when the workspace holding <paramref name="path"/> is finished with,
+    /// or now when nothing holds it.</summary>
+    public async Task DeferTreeCleanupAsync(string path, Action cleanup) {
+        await _lane.WaitAsync();
+        try {
+            if (holds.FindByPath(path) is { IsHeld: true } hold) {
+                if (!_treeCleanups.TryGetValue(hold.Path, out var pending)) _treeCleanups[hold.Path] = pending = [];
+                pending.Add(cleanup);
+            } else {
+                Run(cleanup, hold: null);
+            }
         } finally {
             _lane.Release();
         }
@@ -108,7 +127,18 @@ internal sealed partial class SharedWorkspaceCommands(
 
         holds.Finish(hold.WorkspaceId, final);
 
+        if (_treeCleanups.Remove(hold.Path, out var pending))
+            foreach (var cleanup in pending) Run(cleanup, hold);
+
         return final;
+    }
+
+    void Run(Action cleanup, SharedWorkspaceHold? hold) {
+        try {
+            cleanup();
+        } catch (Exception ex) {
+            LogTreeCleanupFailed(logger, ex, hold?.WorkspaceId ?? "-");
+        }
     }
 
     public void Dispose() => _lane.Dispose();
@@ -127,4 +157,7 @@ internal sealed partial class SharedWorkspaceCommands(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Kept {Path} of released shared workspace {WorkspaceId}: another agent still runs or would resume there")]
     static partial void LogStillNamed(ILogger logger, string workspaceId, string path);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "A deferred cleanup of shared workspace {WorkspaceId} failed")]
+    static partial void LogTreeCleanupFailed(ILogger logger, Exception ex, string workspaceId);
 }
