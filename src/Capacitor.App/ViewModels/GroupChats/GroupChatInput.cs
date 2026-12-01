@@ -17,6 +17,8 @@ public sealed class GroupChatInput : ChatInput {
     public const string NotPermitted = "You can't send to this conversation";
     /// Names the main in a refusal before the group's detail is read.
     public const string UnreadMain = "the main agent";
+    /// Names the daemon in a refusal before the group's detail is read.
+    public const string UnreadDaemon = "the agent's machine";
 
     readonly ChatInput _own;
     readonly GroupChatSession _group;
@@ -38,8 +40,8 @@ public sealed class GroupChatInput : ChatInput {
         _agentLabel = agentLabel;
         _subscriptions.Add(group.SendsTo.Subscribe(groupId => {
             if (groupId != _groupId) {
-                // A group that stopped taking sends leaves its last notice up until the next send.
-                if (groupId is not null) _notice = null;
+                // Only the notice saying why sends stopped going to the group outlives it.
+                if (groupId is not null || _notice != NotPermitted) _notice = null;
                 _unconfirmed = null;
             }
             _groupId = groupId;
@@ -157,7 +159,7 @@ public sealed class GroupChatInput : ChatInput {
     string MainLabel(GroupChatState state) => _agentLabel(state.Main.Vendor);
 
     string? RefusalOf(string? code) {
-        var sentence = GroupChatCopy.Refusal(code, Read is { } state ? MainLabel(state) : UnreadMain, Read?.Detail.DaemonName ?? "");
+        var sentence = GroupChatCopy.Refusal(code, Read is { } state ? MainLabel(state) : UnreadMain, Read?.Detail.DaemonName ?? UnreadDaemon);
         return sentence.Length == 0 ? null : char.ToUpperInvariant(sentence[0]) + sentence[1..];
     }
 

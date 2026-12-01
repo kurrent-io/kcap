@@ -140,6 +140,48 @@ public class GroupChatInputTests {
         await Assert.That(input.Hint).IsEqualTo("The main agent has left this conversation.");
     });
 
+    /// A daemon-named refusal before the first read names the machine generically rather than leaving the name blank.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_refusal_before_the_first_read_names_the_agents_machine() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Epoch: 1));
+        rig.Client.GetAsync(default!, default).ReturnsForAnyArgs(new TaskCompletionSource<GroupChatCall<GroupChatDetailDto>>().Task);
+        rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
+            new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.DaemonOffline)));
+        using var input = new GroupChatInput(Own(rig), rig.Session, rig.Client, HostedHarnessCatalog.LabelFor);
+        rig.Connect();
+        await Until(() => rig.Client.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.GetAsync)));
+
+        await input.SendAsync("go on", [], default);
+
+        await Assert.That(input.Hint).IsEqualTo("The agent's machine is offline. Continue once it reconnects.");
+    });
+
+    /// When sends stop routing to the group, its notice goes with it, except the one saying the viewer can't send there.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(GroupChatCallKind.Refused, false)]
+    [Arguments(GroupChatCallKind.Forbidden, true)]
+    public Task A_group_notice_does_not_outlive_its_group(GroupChatCallKind answer, bool kept) => Run(async () => {
+        using var rig = new GroupChatRig();
+        Answer(rig, answer);
+        var own = Own(rig);
+        using var input = new GroupChatInput(own, rig.Session, rig.Client, HostedHarnessCatalog.LabelFor);
+        await rig.ReadyAsync();
+        await input.SendAsync("go on", [], default);
+        var notice = input.Hint;
+        string? routed = "g1";
+        using var routes = rig.Session.SendsTo.Subscribe(id => routed = id);
+
+        rig.DetailKind = GroupChatCallKind.NotFound;
+        rig.Nudge();
+        await Until(() => routed is null);
+
+        await Assert.That(input.Hint).IsEqualTo(kept ? GroupChatInput.NotPermitted : own.Hint);
+        await Assert.That(notice).IsNotEqualTo(own.Hint);
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_closed_group_takes_no_text() => Run(async () => {
