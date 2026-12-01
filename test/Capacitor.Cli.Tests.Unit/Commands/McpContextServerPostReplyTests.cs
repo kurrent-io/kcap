@@ -114,6 +114,17 @@ public sealed class McpContextServerPostReplyTests : IDisposable {
         await Assert.That(text).Contains("read from your transcript instead");
     }
 
+    /// The bridge caps the body in bytes, so a heavily escaped answer under the character limit can still be refused there.
+    [Test]
+    public async Task A_body_too_large_for_the_bridge_reads_as_too_long() {
+        Answer(413, "");
+
+        var (isError, text) = await CallTool($$"""{"turn_id":"{{TurnId}}","text":"x"}""");
+
+        await Assert.That(isError).IsTrue();
+        await Assert.That(text).IsEqualTo("Your answer is longer than 65,536 characters; shorten it and call post_reply again.");
+    }
+
     [Test]
     public async Task An_unreachable_bridge_says_the_answer_is_read_from_the_transcript() {
         Bridge.Stop();

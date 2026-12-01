@@ -184,6 +184,7 @@ static class McpContextServer {
     }
 
     const string ReadFromTranscript = "your answer will be read from your transcript instead.";
+    const string TooLong            = "Your answer is longer than 65,536 characters; shorten it and call post_reply again.";
 
     static async Task<(string Text, bool IsError)> PostReplyAsync(HttpClient client, string bridge, JsonObject? arguments) {
         ContextPostReplyBody body;
@@ -200,6 +201,8 @@ static class McpContextServer {
                 JsonSerializer.Serialize(body, CapacitorJsonContext.Default.ContextPostReplyBody), Encoding.UTF8, "application/json");
             using var response = await client.PostAsync(bridge + ContextServerWire.PostReplyLeaf, content);
 
+            // The bridge's byte cap can refuse an escaped answer the character limit would have refused anyway.
+            if (response.StatusCode == HttpStatusCode.RequestEntityTooLarge) return (TooLong, true);
             if (!response.IsSuccessStatusCode)
                 return ($"Error: your answer could not be delivered (HTTP {(int)response.StatusCode}); {ReadFromTranscript}", true);
 
@@ -211,7 +214,7 @@ static class McpContextServer {
                 GroupChatReplyOutcomes.Duplicate      => ("Your answer was already recorded.", false),
                 GroupChatReplyOutcomes.TurnNotOpen    => ("That question is closed; nothing was recorded.", true),
                 GroupChatReplyOutcomes.NotSentToAgent => ("That turn was not sent to you; nothing was recorded.", true),
-                GroupChatReplyOutcomes.TooLong        => ("Your answer is longer than 65,536 characters; shorten it and call post_reply again.", true),
+                GroupChatReplyOutcomes.TooLong        => (TooLong, true),
                 var other                             => ($"Error: post_reply refused: {other}.", true),
             };
         } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) {
