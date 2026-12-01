@@ -1502,7 +1502,7 @@ public partial class App : Application {
             new CommandCatalog(ops, shownService.Status, _userHome, _time, _shutdown.Token));
         // One for the app: the launch features are read once per connection however many workspaces follow a group.
         var groupChat = sessionHttp is null ? null : new GroupChatServices(
-            new GroupChatClient(sessionHttp, () => profiles?.Resolution.ServerUrl), serverLane, new GroupChatAvailability(launch, serverLane),
+            new GroupChatClient(sessionHttp, () => profiles?.Resolution.ServerUrl, LifecycleLog.Write), serverLane, new GroupChatAvailability(launch, serverLane),
             directory, sessionAccess, readEvents, remoteAgents, modelCatalog.Catalog);
         // The shown status: a planned restart must read as one in the workspace too, not as a dead daemon.
         WorkspaceViewModel BuildWorkspace(string agentId) => new(
