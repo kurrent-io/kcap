@@ -218,6 +218,9 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         }
     }
 
+    /// A write answered that the viewer may not see this group: it takes no sends and its state is forgotten.
+    public void NotReadable(string groupId) => Clear(groupId);
+
     void Route(string? groupId) {
         lock (_lock) {
             if (!_disposed) _sendsTo.OnNext(groupId);
