@@ -7,6 +7,17 @@ using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
 public class LaunchFailureDetailsTests {
+    [TempDir] public required TempDir Tmp { get; init; }
+
+    sealed class ThrowingFactory(Exception failure) : IHostedAgentRuntimeFactory {
+        public string CliPath            => "unused";
+        public string Vendor             => "claude";
+        public bool   SupportsUnattended => false;
+        public bool   IsAvailable()      => true;
+
+        public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) => throw failure;
+    }
+
     static AppEngineLaunchException EngineFailure(string details) => new("engine_down", "the engine is down", details);
 
     static async Task<CaptureServerConnection> FailAsync(bool isPrivate, string? details) {
@@ -62,5 +73,22 @@ public class LaunchFailureDetailsTests {
 
         await Assert.That(JsonSerializer.Serialize(new LaunchFailed("a", "r"), options)).IsEqualTo("""{"agent_id":"a","reason":"r"}""");
         await Assert.That(JsonSerializer.Serialize(new LaunchFailed("a", "r", "d"), options)).IsEqualTo("""{"agent_id":"a","reason":"r","details":"d"}""");
+    }
+
+    [Test]
+    public async Task A_launch_failing_with_an_engine_exception_reports_its_details_to_the_server() {
+        var checkout = Tmp.CreateDir("checkout");
+        var server   = new CaptureServerConnection();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(),
+            new Dictionary<string, IHostedAgentLauncher> { ["claude"] = new SpyHostedAgentLauncher("claude", "spy-claude") },
+            allowedRepoPath: checkout,
+            extraRuntimeFactories: [new ThrowingFactory(new AggregateException(EngineFailure("engine log line")))]);
+
+        await orch.HandleLaunchAgentForTest(
+            new LaunchAgentCommand(AgentId: "agent-1", Prompt: "p", Model: "", Effort: null, RepoPath: checkout, Tools: null, AttachmentIds: null, Vendor: "claude"));
+
+        await Assert.That(server.LaunchFailedDetails.Single()).IsEqualTo(("agent-1", "engine log line"));
     }
 }
