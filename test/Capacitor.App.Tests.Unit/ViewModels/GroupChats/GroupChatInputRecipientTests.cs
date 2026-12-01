@@ -13,7 +13,7 @@ using static Capacitor.App.Tests.Unit.ViewModels.GroupChats.GroupChatRig;
 
 namespace Capacitor.App.Tests.Unit.ViewModels.GroupChats;
 
-/// An ask goes to the guest picked with @, never to a name typed in the text, and an edit that drops the pick says where
+/// An ask goes to the guest picked with @ or named by a typed @ opening the text, and an edit that drops the pick says where
 /// the message goes instead; the main and a left or failed participant are never offered.
 public class GroupChatInputRecipientTests {
     static Task Run(Func<Task> body) => AvaloniaSession.WithImmediateRxScheduler(body);
@@ -93,15 +93,27 @@ public class GroupChatInputRecipientTests {
         await Assert.That(input.RecipientLabel).IsNull();
     });
 
+    /// A text opening with a guest's name typed after @, by label or vendor id in any case, asks that guest as a pick would;
+    /// the main's name, a name inside a longer word, a name later in the text or one nobody has sends to the main.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Sending_a_typed_name_goes_to_the_main() => Run(async () => {
+    [Arguments("@Codex is this right?", "codex")]
+    [Arguments("@codex is this right?", "codex")]
+    [Arguments("  @CODEX, is this right?", "codex")]
+    [Arguments("@Claude Code is this right?", null)]
+    [Arguments("@claude is this right?", null)]
+    [Arguments("@Codexy is this right?", null)]
+    [Arguments("so @Codex is this right?", null)]
+    [Arguments("@Gemini is this right?", null)]
+    public Task A_typed_name_at_the_start_is_resolved_at_send(string text, string? recipient) => Run(async () => {
         using var rig = new GroupChatRig();
         using var input = await Grouped(rig);
 
-        await input.SendAsync("@Codex is this right?", [], default);
+        await Assert.That(await input.SendAsync(text, [], default)).IsEqualTo(ChatSendOutcome.Accepted);
 
-        await Assert.That(Posts(rig).Single().RecipientParticipantId).IsNull();
+        var post = Posts(rig).Single();
+        await Assert.That(post.RecipientParticipantId).IsEqualTo(recipient);
+        await Assert.That(post.Text).IsEqualTo(text);
     });
 
     [Test]

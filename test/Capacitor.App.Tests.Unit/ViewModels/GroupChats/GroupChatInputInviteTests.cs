@@ -83,4 +83,44 @@ public class GroupChatInputInviteTests {
         await Assert.That(requested?.Vendor).IsEqualTo("codex");
         await Assert.That(input.Recipient).IsNull();
     });
+
+    /// A typed @ naming a harness Invite offers opens the Invite panel for it and sends nothing, leaving the text to ask it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_typed_name_of_an_uninvited_harness_opens_the_invite_panel_instead_of_sending() =>
+        AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var rig = new GroupChatRig(listedGroup: null);
+            using var invite = Invite(rig, Observable.Return(true));
+            using var input = new GroupChatInput(Own(rig), rig.Session, rig.Client, HostedHarnessCatalog.LabelFor, invite: invite);
+            rig.Connect();
+            await Until(() => invite.IsOffered);
+            InviteMention? requested = null;
+            input.InviteRequested += row => requested = row;
+
+            await Assert.That(await input.SendAsync("@Codex dont read history, what changed?", [], default))
+                .IsEqualTo(ChatSendOutcome.Rejected);
+
+            await Assert.That(requested?.Vendor).IsEqualTo("codex");
+            await Assert.That(GroupChatInputRecipientTests.Posts(rig)).IsEmpty();
+        });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_typed_name_in_a_group_asks_a_guest_and_invites_only_the_uninvited() => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        using var rig = new GroupChatRig();
+        using var invite = Invite(rig, Observable.Return(false));
+        using var input = new GroupChatInput(Own(rig), rig.Session, rig.Client, HostedHarnessCatalog.LabelFor, invite: invite);
+        await rig.ReadyAsync();
+        await Until(() => invite.IsOffered);
+        var requested = new List<string>();
+        input.InviteRequested += row => requested.Add(row.Vendor);
+
+        await input.SendAsync("@gemini have a look", [], default);
+        await input.SendAsync("@codex have a look", [], default);
+        await input.SendAsync("@Claude Code have a look", [], default);
+
+        await Assert.That(requested).IsEquivalentTo(["gemini"]);
+        await Assert.That(GroupChatInputRecipientTests.Posts(rig).Select(p => p.RecipientParticipantId))
+            .IsEquivalentTo(["codex", null], CollectionOrdering.Matching);
+    });
 }
