@@ -7,6 +7,7 @@ using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Services.ContextLog;
 using Microsoft.Extensions.Logging;
@@ -226,6 +227,8 @@ internal sealed partial class CodexLauncher(
 
         AddContextServer(args, ctx, appServer: false);
 
+        if (!ctx.IsReviewFlow) ForwardSessionLookupToConfiguredServers(args, ctx);
+
         AddModelArg(args, ctx);
 
         var effort = ctx.Effort;
@@ -272,6 +275,8 @@ internal sealed partial class CodexLauncher(
         if (ctx.IsReviewFlow) AppendMcpIsolationArgs(args, ctx, appServer: true);
 
         AddContextServer(args, ctx, appServer: true);
+
+        if (!ctx.IsReviewFlow) ForwardSessionLookupToConfiguredServers(args, ctx);
 
         return args;
     }
@@ -362,14 +367,11 @@ internal sealed partial class CodexLauncher(
         AddAppServerApprovalMode(args, name, appServer);
     }
 
-    /// <summary> D-c: materializes the flow definition's <see cref="LauncherContext.McpAllowlist"/>
-    /// as additional dotted overrides, in the same clear-then-whitelist style as
-    /// <see cref="AddFlowResultServer"/>. Each name resolves against the kcap-owned
-    /// <see cref="KcapMcpRegistry"/> — never ambient user config — unknown names are skipped,
-    /// and any flow-starting server is stripped regardless of listing (the recursion guard).
-    /// Allowlist servers get KCAP_URL only — never KCAP_FLOW_AGENT_ID, which is exclusive to
-    /// the flow-result submission channel. Skipped (same as the flow-result server) when the
-    /// daemon has no server URL or kcap path configured.</summary>
+    /// <summary>Materializes the flow definition's <see cref="LauncherContext.McpAllowlist"/> as dotted overrides.
+    /// Each name resolves against the kcap-owned <see cref="KcapMcpRegistry"/>, never user config; unknown names are
+    /// skipped and a flow-starting server is stripped whatever the listing (the recursion guard). These servers never
+    /// get KCAP_FLOW_AGENT_ID, which only the result channel carries. Skipped when the daemon has no server URL or
+    /// kcap path.</summary>
     void AddAllowlistServers(List<string> args, LauncherContext ctx, bool appServer) {
         if (string.IsNullOrWhiteSpace(config.ServerUrl) || string.IsNullOrWhiteSpace(config.CapacitorPath)) return;
 
@@ -401,7 +403,29 @@ internal sealed partial class CodexLauncher(
             args.Add($"mcp_servers.{id}.args=[{argsList}]");
             args.Add("-c");
             args.Add($"mcp_servers.{id}.env={{{ProfileOverrides.UrlVar}={TomlString(config.ServerUrl)}}}");
+            args.Add("-c");
+            args.Add($"mcp_servers.{id}.{SessionLookupEnvVars}");
             AddAppServerApprovalMode(args, id, appServer);
+        }
+    }
+
+    /// <summary>Codex starts an MCP server with a minimal environment plus the variables its entry names, so a kcap
+    /// server finds its hosted agent's session only through these. An unset one is skipped, which leaves a private
+    /// agent's servers unbound.</summary>
+    static readonly string SessionLookupEnvVars =
+        $"env_vars=[{string.Join(",", new[] {
+            HostedAgent.DaemonAgentIdVar, DaemonNameResolver.NameVar, DaemonStore.DaemonsDirEnvVar, ConfigRoot.ConfigDirEnvVar,
+        }.Select(TomlString))}]";
+
+    /// <summary>Only for the kcap servers the config defines: Codex rejects an override of a server with no transport.</summary>
+    void ForwardSessionLookupToConfiguredServers(List<string> args, LauncherContext ctx) {
+        var defined = CodexConfigToml.ReadMcpServerNames(PathsFor(ctx.Account).ConfigToml).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var server in KcapMcpServers.ForCodex) {
+            if (!defined.Contains(server.Name)) continue;
+
+            args.Add("-c");
+            args.Add($"mcp_servers.{server.Name}.{SessionLookupEnvVars}");
         }
     }
 
@@ -547,6 +571,7 @@ internal sealed partial class CodexLauncher(
             "--ask-for-approval", "on-request",
             "--no-alt-screen"
         };
+        ForwardSessionLookupToConfiguredServers(args, ctx);
         args.AddRange(userArgs);
 
         return new([.. args], McpConfigPath: null);

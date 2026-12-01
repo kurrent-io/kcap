@@ -747,6 +747,60 @@ public class CodexLauncherTests {
         await Assert.That(joined).Contains("mcp_servers.kcap-review.env={KCAP_URL=\"https://srv\\r/x\"}");
     }
 
+    const string SessionLookupEnvVars =
+        "env_vars=[\"KCAP_DAEMON_AGENT_ID\",\"KCAP_DAEMON_NAME\",\"KCAP_DAEMONS_DIR\",\"KCAP_CONFIG_DIR\"]";
+
+    /// <summary>Codex starts an MCP server with a minimal environment, so a kcap server the user's config
+    /// defines resolves its hosted session only when its entry forwards the daemon's lookup markers. A server
+    /// the config does not define gets no override: Codex rejects one without a transport.</summary>
+    [Test]
+    [Arguments("pty")]
+    [Arguments("app-server")]
+    [Arguments("local")]
+    public async Task A_hosted_codex_forwards_the_session_lookup_to_the_kcap_servers_its_config_defines(string transport) {
+        WriteCodexConfig("""
+            [mcp_servers.kcap-plans]
+            command = "kcap"
+            args = ["mcp", "plans"]
+
+            [mcp_servers.kcap-workitems]
+            command = "kcap"
+            args = ["mcp", "workitems"]
+
+            [mcp_servers.someone-else]
+            command = "other"
+            """);
+        var launcher = NewLauncher();
+        var ctx      = NewCtx();
+
+        IReadOnlyList<string> args = transport switch {
+            "pty"        => launcher.BuildArgs(ctx).Args,
+            "app-server" => launcher.BuildAppServerLaunchArgs(ctx),
+            _            => launcher.BuildPassthrough(ctx, ["--", "go"]).Args,
+        };
+
+        await Assert.That(args).Contains($"mcp_servers.kcap-plans.{SessionLookupEnvVars}");
+        await Assert.That(args).Contains($"mcp_servers.kcap-workitems.{SessionLookupEnvVars}");
+        await Assert.That(args.Any(a => a.StartsWith("mcp_servers.someone-else.", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(args.Any(a => a.StartsWith("mcp_servers.kcap-sessions.", StringComparison.Ordinal))).IsFalse();
+        if (transport == "local") await Assert.That(args.TakeLast(2)).IsEquivalentTo(["--", "go"], CollectionOrdering.Matching);
+    }
+
+    /// <summary>A reviewer's inherited servers are disabled, so only the ones it is handed carry the lookup.</summary>
+    [Test]
+    public async Task A_reviewer_forwards_the_session_lookup_only_to_its_allowlisted_servers() {
+        WriteCodexConfig("""
+            [mcp_servers.kcap-plans]
+            command = "kcap"
+            args = ["mcp", "plans"]
+            """);
+
+        var args = NewFlowResultLauncher().BuildArgs(NewFlowCtx(["kcap-sessions"])).Args;
+
+        await Assert.That(args).Contains($"mcp_servers.kcap-sessions.{SessionLookupEnvVars}");
+        await Assert.That(args).DoesNotContain($"mcp_servers.kcap-plans.{SessionLookupEnvVars}");
+    }
+
     [Test]
     public async Task Codex_launcher_supports_unattended() {
         await Assert.That(NewLauncher().SupportsUnattended).IsTrue();
@@ -783,7 +837,7 @@ public class CodexLauncherTests {
         await Assert.That(dotted.Any(a => a.StartsWith("mcp_servers.kcap-flow-result.", StringComparison.Ordinal))).IsTrue();
 
         var sessionsDotted = dotted.Where(a => a.StartsWith("mcp_servers.kcap-sessions.", StringComparison.Ordinal)).ToArray();
-        await Assert.That(sessionsDotted.Length).IsEqualTo(4);
+        await Assert.That(sessionsDotted.Length).IsEqualTo(5);
         await Assert.That(args).Contains("mcp_servers.kcap-sessions.enabled=true");
 
         var command = sessionsDotted.Single(a => a.Contains(".command="));
