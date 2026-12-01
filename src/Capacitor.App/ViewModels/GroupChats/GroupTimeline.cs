@@ -28,6 +28,7 @@ public static class GroupTimeline {
         var segments = Segments(detail, input.Entries);
         var owners = Owners(detail);
         var introduced = Introductions(detail);
+        var introducing = Introducing(detail);
         var cutoff = detail.HostCutoffEventNumber ?? -1;
         var opening = new List<TimelineLine>();
         var blocks = new List<(DateTimeOffset At, int Rank, List<(string Key, ProjectedLine Line, DateTimeOffset At)> Lines)>();
@@ -39,6 +40,7 @@ public static class GroupTimeline {
         }
 
         foreach (var (sessionId, lines) in input.Sessions.OrderBy(s => s.Key, StringComparer.Ordinal)) {
+            if (introducing.Contains(sessionId)) continue;
             var isHost = sessionId == detail.HostSessionId;
             var introducedThrough = introduced.GetValueOrDefault(sessionId, long.MinValue);
             var owner = owners.GetValueOrDefault(sessionId);
@@ -134,6 +136,21 @@ public static class GroupTimeline {
             if (participant is { IntroducedSessionId: { } session, IntroducedThrough: { } through }) introduced[session] = through;
         return introduced;
     }
+
+    /// The sessions of guests whose introduction is still open. Its end is named only once it settles, so until then
+    /// the whole session is hidden; otherwise the introduction would show and then vanish with a reset.
+    static HashSet<string> Introducing(GroupChatDetailDto detail) {
+        var sessions = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var turn in detail.Turns) {
+            if (turn.Kind != GroupChatTurnKinds.Introduce || !IsOpen(turn.State)) continue;
+            if (Find(detail, turn.ParticipantId) is { IsHost: false, SessionId: { } session }) sessions.Add(session);
+        }
+        return sessions;
+    }
+
+    /// Waiting, running or held: not yet settled, unclear, failed, refused or cancelled.
+    public static bool IsOpen(string turnState) =>
+        turnState is GroupChatStates.Waiting or GroupChatStates.Running or GroupChatStates.Held;
 
     static Dictionary<string, GroupChatParticipantDto> Owners(GroupChatDetailDto detail) {
         var owners = new Dictionary<string, GroupChatParticipantDto>(StringComparer.Ordinal);
