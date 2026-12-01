@@ -68,7 +68,9 @@ public sealed record AgentRow(
         // The session id as the listing spells it, which for an ACP session may be the server's token of SessionId.
         string? ListedSessionId = null,
         // An attached agent whose mod stops its running turn when its owner interrupts it.
-        bool ModInterrupts = false) {
+        bool ModInterrupts = false,
+        // The session's group chat from the listing, stamped on every lane's row; null when ungrouped or from an older server.
+        GroupChatMembershipDto? GroupChat = null) {
 
     /// A terminal session a daemon steers rather than hosts, from either lane.
     public bool IsAttached => Kind == AgentKinds.Attached;
@@ -158,7 +160,8 @@ public sealed record AgentRow(
             LastActivityAt: dto.LastActivityAt.UtcDateTime, EndedAt: dto.EndedAt?.UtcDateTime,
             IsStale: dto.Stale && !parked, IsTerminalSession: active && !parked && !hostedPresentation,
             ListedPullRequests: dto.PullRequests, Branch: dto.Branch, Recording: dto.Recording, DaemonName: dto.Recording?.DaemonName,
-            KcapSessionId: ListedKcapSessionId(dto), ContinuesKcapSessionId: dto.ContinuesKcapSessionId, ListedSessionId: dto.SessionId);
+            KcapSessionId: ListedKcapSessionId(dto), ContinuesKcapSessionId: dto.ContinuesKcapSessionId, ListedSessionId: dto.SessionId,
+            GroupChat: dto.GroupChat);
     }
 
     /// The listing's kcap id for its session; an older server lists none, and the id is then derived as the server would.
