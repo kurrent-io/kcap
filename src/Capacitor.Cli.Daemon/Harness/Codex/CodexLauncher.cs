@@ -232,6 +232,7 @@ internal sealed partial class CodexLauncher(
         // Fail-closed: if the inherited set can't be enumerated, DisableInheritedMcpServers
         // throws and the launch is rejected rather than proceeding with nothing disabled.
         if (ctx.IsReviewFlow) {
+            args.AddRange(["--disable", "apps"]);
             AppendMcpIsolationArgs(args, ctx, appServer: false);
         } else if (IsReadOnly(ctx)) {
             args.AddRange(["--disable", "apps"]);
@@ -270,7 +271,7 @@ internal sealed partial class CodexLauncher(
     /// does not). Emitting them here (rather than duplicating the isolation in the app-server builder)
     /// keeps the two transports' overrides byte-identical apart from that one arm.</summary>
     void AppendMcpIsolationArgs(List<string> args, LauncherContext ctx, bool appServer) {
-        DisableInheritedMcpServers(args, ctx);
+        DisableInheritedMcpServers(args, ctx, appServer ? [] : [TerminalUiServer]);
         AddFlowResultServer(args, ctx, appServer);
         AddAllowlistServers(args, ctx, appServer);
     }
@@ -314,7 +315,8 @@ internal sealed partial class CodexLauncher(
 
     /// <summary>
     /// Disables every MCP server a reviewer would inherit, from <c>config.toml</c> and native plugins
-    /// (<see cref="ReadInheritedMcpServers"/>), so only the whitelisted ones load. All disables go in one
+    /// (<see cref="ReadInheritedMcpServers"/>), plus <paramref name="unlisted"/>, which the listing cannot report, so
+    /// only the whitelisted ones load. All disables go in one
     /// <c>-c mcp_servers={…}</c> value:
     /// <list type="bullet">
     ///   <item>a dotted server name mis-splits as a <c>-c</c> key but targets exactly as a quoted key in the
@@ -326,8 +328,9 @@ internal sealed partial class CodexLauncher(
     /// </list>
     /// Fails closed: if the inherited set cannot be enumerated, the launch is rejected.
     /// </summary>
-    void DisableInheritedMcpServers(List<string> args, LauncherContext ctx) =>
-        AppendDisableTable(args, ReadInheritedMcpServers(ctx), WhitelistedServerNames(ctx));
+    void DisableInheritedMcpServers(List<string> args, LauncherContext ctx, string[] unlisted) =>
+        AppendDisableTable(args, [.. ReadInheritedMcpServers(ctx), .. unlisted.Select(name => new InheritedMcpServer(name))],
+            WhitelistedServerNames(ctx));
 
     static void AppendDisableTable(List<string> args, IReadOnlyList<InheritedMcpServer> servers, HashSet<string> whitelisted) {
         var entries = new List<string>();

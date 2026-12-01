@@ -82,6 +82,5 @@ public class CodexAppServerLaunchArgsTests {
     public async Task Pty_path_never_gets_the_app_server_arms() {
         var pty = NewLauncher().BuildArgs(FlowCtx(["kcap-sessions"])).Args;
         await Assert.That(string.Join(' ', pty)).DoesNotContain("default_tools_approval_mode");
-        await Assert.That(string.Join(' ', pty)).DoesNotContain("--disable");
     }
 }
