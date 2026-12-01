@@ -10,7 +10,8 @@ the two restarts it; the move waits until it is ready again and says how long it
 #endif
 #if unix
 The server runs as a per-user service that starts at login: a launchd LaunchAgent on macOS, a systemd user
-unit on Linux.
+unit on Linux. Either one stops when you log out. On Linux, `loginctl enable-linger` keeps your user units,
+this one included, running while you are not logged in.
 #endif
 
 Subcommands:

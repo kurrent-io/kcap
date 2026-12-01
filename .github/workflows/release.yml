@@ -381,9 +381,10 @@ jobs:
   # notarized as a zip, so each Mach-O's ticket is found online, and the manifest signature plus its
   # SHA-256 are what the CLI checks before it extracts anything. The win-x64 archive is the one
   # kcap-server smoke-started, with an Authenticode signature added to every PE file that had none
-  # once vars.ARTIFACT_SIGNING_PROFILE is set.
-  # Every rid the app offers the local edition on needs a leg in both matrices: kcap installs only a
-  # bundle whose manifest is published here.
+  # once vars.ARTIFACT_SIGNING_PROFILE is set. Linux has no code signing, so the linux-x64 archive is
+  # published as built, once it has started here on the Ubuntu release it is supported on.
+  # Every rid in LocalBundleTargets needs a leg in the bundle and publish matrices: kcap offers the
+  # local edition on those machines and installs only a bundle whose manifest is published here.
   # No job that holds a signing credential runs code from that release: signing only reads the
   # binaries, the smoke test runs where no secret is, and the manifest is signed on a fresh runner.
   local-manifest-key:
@@ -413,6 +414,9 @@ jobs:
             runner: ubuntu-latest
             notarize: false
             authenticode: true
+          - rid: linux-x64
+            runner: ubuntu-latest
+            notarize: false
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 120
     environment: ${{ matrix.authenticode && vars.ARTIFACT_SIGNING_PROFILE != '' && 'windows-signing' || '' }}
@@ -567,13 +571,22 @@ jobs:
 
   # The hardened runtime is enforced when the binary runs, not when it is signed, so the smoke test
   # runs the signed archive. Its runner holds only a read token for kcap-server.
-  # Each rid publishes on its own: a matrix job's needs wait on every leg, so these gates read the result of the
-  # one archive they use, which the download fails on when its leg did not produce it.
+  # Each rid publishes on its own: a matrix job's needs wait on every leg and report them as one
+  # result, so a publish leg reads only what its own rid's legs uploaded, and a download fails when
+  # that leg did not produce it.
   local-smoke:
-    name: Smoke-start the signed local bundle (osx-arm64)
+    name: Smoke-start the local bundle (${{ matrix.rid }})
     needs: local-bundle
     if: ${{ !cancelled() && needs.local-bundle.result != 'skipped' }}
-    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - rid: osx-arm64
+            runner: macos-latest
+          - rid: linux-x64
+            runner: ubuntu-24.04
+    runs-on: ${{ matrix.runner }}
     timeout-minutes: 20
     steps:
       - name: Get a token that reads kcap-server
@@ -600,15 +613,29 @@ jobs:
               "repos/kurrent-io/kcap-server/contents/$f?ref=$GITHUB_REF_NAME" > "$RUNNER_TEMP/server/$f"
           done
 
-      - name: Download the signed archive
+      - name: Download the archive
         uses: actions/download-artifact@v8
         with:
-          name: local-bundle-osx-arm64
+          name: local-bundle-${{ matrix.rid }}
           path: local/
 
-      - name: Smoke-start the signed archive
+      - name: Smoke-start the archive
         shell: bash
-        run: bash "$RUNNER_TEMP/server/scripts/smoke-local-bundle.sh" local/kcap-local-*-osx-arm64.tar.gz
+        run: bash "$RUNNER_TEMP/server/scripts/smoke-local-bundle.sh" local/kcap-local-*-${{ matrix.rid }}.tar.gz
+
+      - name: Record the archive that started
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p smoked
+          (cd local && shasum -a 256 kcap-local-*-${{ matrix.rid }}.tar.gz) > "smoked/${{ matrix.rid }}.sha256"
+
+      - name: Upload the record
+        uses: actions/upload-artifact@v7
+        with:
+          name: local-smoked-${{ matrix.rid }}
+          path: smoked/
+          if-no-files-found: error
 
   local-publish:
     name: Publish the local bundle (${{ matrix.rid }})
@@ -617,7 +644,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        rid: [osx-arm64, win-x64]
+        include:
+          - rid: osx-arm64
+            smoked: true
+          - rid: win-x64
+            smoked: false
+          - rid: linux-x64
+            smoked: true
     runs-on: ubuntu-latest
     timeout-minutes: 20
     concurrency:
@@ -631,13 +664,6 @@ jobs:
       DEST: s3://${{ secrets.R2_BUCKET }}/local/${{ matrix.rid }}
       MANIFEST_KEY: src/Capacitor.Cli.Core/Resources/local-bundle-manifest-key.pem
     steps:
-      - name: Refuse a macOS bundle the smoke test did not start
-        if: matrix.rid == 'osx-arm64' && needs.local-smoke.result != 'success'
-        shell: bash
-        run: |
-          echo "::error::The osx-arm64 smoke test did not pass (${{ needs.local-smoke.result }}); its bundle is not published."
-          exit 1
-
       - uses: actions/checkout@v7
 
       - name: Extract version from tag
@@ -650,6 +676,26 @@ jobs:
         with:
           name: local-bundle-${{ matrix.rid }}
           path: local/
+
+      - name: Download the smoke test's record
+        id: smoked
+        if: matrix.smoked
+        continue-on-error: true
+        uses: actions/download-artifact@v8
+        with:
+          name: local-smoked-${{ matrix.rid }}
+          path: smoked/
+
+      - name: Refuse a bundle the smoke test did not start
+        if: matrix.smoked
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ "${{ steps.smoked.outcome }}" != success ]; then
+            echo "::error::The ${{ matrix.rid }} smoke test did not pass; its bundle is not published."
+            exit 1
+          fi
+          (cd local && sha256sum -c "../smoked/${{ matrix.rid }}.sha256")
 
       - name: Build and sign the manifest
         env:
