@@ -805,8 +805,9 @@ public class SessionTakeoverTests {
             Requests.Add(path);
             BeforeSend?.Invoke(path);
 
+            // The body is read whatever the client's token says: a request it cancels mid-send was still sent.
             if (request.Method == HttpMethod.Post) {
-                var text = request.Content is null ? null : await request.Content.ReadAsStringAsync(ct);
+                var text = request.Content is null ? null : await request.Content.ReadAsStringAsync(CancellationToken.None);
                 Posts.Add((path, text is null ? null : JsonNode.Parse(text) as JsonObject));
             }
 

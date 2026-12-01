@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
