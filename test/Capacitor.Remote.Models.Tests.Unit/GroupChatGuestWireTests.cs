@@ -42,7 +42,7 @@ public class GroupChatGuestWireTests {
     }
 
     [Test]
-    public async Task A_milestone_A_entry_reads_both_guest_members_as_null() {
+    public async Task An_entry_without_guest_members_reads_both_as_null() {
         var page  = JsonSerializer.Deserialize(GroupChatWireLiterals.EntryPage, RemoteModelsJsonContext.Default.GroupChatEntryPageDto)!;
         var entry = page.Entries[0];
         await Assert.That(entry.RecipientParticipantId).IsNull();
