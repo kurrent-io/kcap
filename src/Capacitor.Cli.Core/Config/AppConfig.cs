@@ -299,7 +299,7 @@ public static class AppConfig {
         try {
             json = await File.ReadAllTextAsync(configPath, ct);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            await Console.Error.WriteLineAsync($"Warning: could not read config at {configPath}: {ex.Message}", ct);
+            await Console.Error.WriteLineAsync($"Warning: could not read config at {configPath}: {ex.Message}", CancellationToken.None);
 
             return (ProfileConfigLoad.Unreadable, ProfileConfig.Fresh());
         }
@@ -312,13 +312,13 @@ public static class AppConfig {
         } catch (JsonException ex) {
             // A typed field that will not deserialize. The migration reports the other two shapes
             // — not JSON, and JSON that is not an object — rather than throwing them.
-            await Console.Error.WriteLineAsync($"Warning: invalid config at {configPath}: {ex.Message}", ct);
+            await Console.Error.WriteLineAsync($"Warning: invalid config at {configPath}: {ex.Message}", CancellationToken.None);
 
             return (ProfileConfigLoad.Unreadable, ProfileConfig.Fresh());
         }
 
         if (migration == ConfigMigrationOutcome.Unreadable) {
-            await Console.Error.WriteLineAsync($"Warning: unreadable config at {configPath}", ct);
+            await Console.Error.WriteLineAsync($"Warning: unreadable config at {configPath}", CancellationToken.None);
 
             return (ProfileConfigLoad.Unreadable, ProfileConfig.Fresh());
         }
@@ -339,7 +339,7 @@ public static class AppConfig {
                 _v1MigrationSignalled = true;
                 try {
                     await Console.Error.WriteLineAsync(
-                        "kcap: migrated your config from the deprecated v1 format to the current format (one-time).", ct);
+                        "kcap: migrated your config from the deprecated v1 format to the current format (one-time).", CancellationToken.None);
                 } catch {
                     /* best effort */
                 }
@@ -359,7 +359,7 @@ public static class AppConfig {
                 // config must never be dropped just because the best-effort persist couldn't run.
                 // OperationCanceledException is excluded so a caller's own cancellation still
                 // propagates instead of being swallowed as a warning.
-                await Console.Error.WriteLineAsync($"Warning: could not persist migrated config at {configPath}: {ex.Message}", ct);
+                await Console.Error.WriteLineAsync($"Warning: could not persist migrated config at {configPath}: {ex.Message}", CancellationToken.None);
             }
         }
 

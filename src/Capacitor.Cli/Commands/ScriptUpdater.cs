@@ -31,36 +31,36 @@ public sealed partial class ScriptUpdater(KcapReleaseClient releases) {
             ScriptInstallLayout layout, string version, string channel, string rid, TextWriter stdout, TextWriter stderr,
             CancellationToken ct) {
         if (!ReleaseManifest.IsValidVersion(version)) {
-            await stderr.WriteLineAsync($"Refusing to install '{version}': not a release version.", ct);
+            await stderr.WriteLineAsync($"Refusing to install '{version}': not a release version.", CancellationToken.None);
             return false;
         }
 
         var manifest = await releases.GetVersionManifestAsync(version, ct);
         if (manifest is null || manifest.Version != version) {
-            await stderr.WriteLineAsync($"Could not read the manifest for kcap {version} ({releases.VersionManifestUrl(version)}). Nothing was installed.", ct);
+            await stderr.WriteLineAsync($"Could not read the manifest for kcap {version} ({releases.VersionManifestUrl(version)}). Nothing was installed.", CancellationToken.None);
             return false;
         }
 
         if (!manifest.Sha256ByRid.TryGetValue(rid, out var expected)) {
-            await stderr.WriteLineAsync($"kcap {version} has no build for {rid}. Nothing was installed.", ct);
+            await stderr.WriteLineAsync($"kcap {version} has no build for {rid}. Nothing was installed.", CancellationToken.None);
             return false;
         }
 
         if (!ReleaseManifest.IsValidSha256(expected)) {
-            await stderr.WriteLineAsync($"The manifest for kcap {version} has an invalid checksum for {rid}. Nothing was installed.", ct);
+            await stderr.WriteLineAsync($"The manifest for kcap {version} has an invalid checksum for {rid}. Nothing was installed.", CancellationToken.None);
             return false;
         }
 
         var current = new DirectoryInfo(layout.Current);
         if (current.LinkTarget is null && (current.Exists || File.Exists(layout.Current))) {
-            await stderr.WriteLineAsync($"{layout.Current} is not a link the installer made. Nothing was installed.", ct);
+            await stderr.WriteLineAsync($"{layout.Current} is not a link the installer made. Nothing was installed.", CancellationToken.None);
             return false;
         }
 
         var dest     = layout.VersionDir(version);
         var previous = ActiveVersionDir(layout);
         if (previous is not null && PathsEqual(previous, dest)) {
-            await stdout.WriteLineAsync($"kcap {version} is already the active version.", ct);
+            await stdout.WriteLineAsync($"kcap {version} is already the active version.", CancellationToken.None);
             TryWriteMarker(layout, channel, stderr);
             return true;
         }
@@ -73,17 +73,17 @@ public sealed partial class ScriptUpdater(KcapReleaseClient releases) {
             var url     = releases.ArchiveUrl(version, rid);
             var archive = Path.Combine(work, Path.GetFileName(new Uri(url).AbsolutePath));
 
-            await stdout.WriteLineAsync($"Downloading kcap {version} ({rid})", ct);
+            await stdout.WriteLineAsync($"Downloading kcap {version} ({rid})", CancellationToken.None);
             try {
                 await releases.DownloadAsync(url, archive, ct);
             } catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException) {
-                await stderr.WriteLineAsync($"Could not download {url}: {ex.Message}. Nothing was installed.", ct);
+                await stderr.WriteLineAsync($"Could not download {url}: {ex.Message}. Nothing was installed.", CancellationToken.None);
                 return false;
             }
 
             var actual = await Sha256Async(archive, ct);
             if (actual != expected) {
-                await stderr.WriteLineAsync($"Checksum mismatch for {url}: expected {expected}, got {actual}. Nothing was installed.", ct);
+                await stderr.WriteLineAsync($"Checksum mismatch for {url}: expected {expected}, got {actual}. Nothing was installed.", CancellationToken.None);
                 return false;
             }
 
@@ -91,13 +91,13 @@ public sealed partial class ScriptUpdater(KcapReleaseClient releases) {
             try {
                 await ExtractAsync(archive, staging, ct);
             } catch (Exception ex) when (ex is IOException or InvalidDataException or UnauthorizedAccessException) {
-                await stderr.WriteLineAsync($"Could not extract {Path.GetFileName(archive)}: {ex.Message}. Nothing was installed.", ct);
+                await stderr.WriteLineAsync($"Could not extract {Path.GetFileName(archive)}: {ex.Message}. Nothing was installed.", CancellationToken.None);
                 return false;
             }
 
             var exe = OperatingSystem.IsWindows() ? "kcap.exe" : "kcap";
             if (!File.Exists(Path.Combine(staging, "bin", exe))) {
-                await stderr.WriteLineAsync($"The archive does not contain bin/{exe}. Nothing was installed.", ct);
+                await stderr.WriteLineAsync($"The archive does not contain bin/{exe}. Nothing was installed.", CancellationToken.None);
                 return false;
             }
 
@@ -107,7 +107,7 @@ public sealed partial class ScriptUpdater(KcapReleaseClient releases) {
             try {
                 if (Directory.Exists(dest)) Directory.Move(dest, aside);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-                await stderr.WriteLineAsync($"Could not replace {dest}, which may be in use: {ex.Message}. Nothing was installed.", ct);
+                await stderr.WriteLineAsync($"Could not replace {dest}, which may be in use: {ex.Message}. Nothing was installed.", CancellationToken.None);
                 return false;
             }
 
@@ -115,15 +115,15 @@ public sealed partial class ScriptUpdater(KcapReleaseClient releases) {
                 Directory.Move(staging, dest);
                 SwitchCurrent(layout, dest);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception) {
-                await stderr.WriteLineAsync($"Could not activate kcap {version}: {ex.Message}", ct);
+                await stderr.WriteLineAsync($"Could not activate kcap {version}: {ex.Message}", CancellationToken.None);
                 return false;
             }
 
             TryWriteMarker(layout, channel, stderr);
-            await stdout.WriteLineAsync($"Installed kcap {version} to {layout.Root}", ct);
+            await stdout.WriteLineAsync($"Installed kcap {version} to {layout.Root}", CancellationToken.None);
 
             var pruned = PruneVersions(layout, keep: [dest, previous], stderr);
-            if (pruned > 0) await stdout.WriteLineAsync($"Removed {pruned} unused kcap version{(pruned == 1 ? "" : "s")}.", ct);
+            if (pruned > 0) await stdout.WriteLineAsync($"Removed {pruned} unused kcap version{(pruned == 1 ? "" : "s")}.", CancellationToken.None);
 
             return true;
         } finally {

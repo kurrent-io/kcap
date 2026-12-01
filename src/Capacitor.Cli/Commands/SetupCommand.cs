@@ -2446,7 +2446,7 @@ sealed class SetupCommand(
 
         if (await WorkspaceProbe.AskAsync(client, serverUrl, time, ct) == WorkspaceAnswer.Live) return true;
 
-        await Console.Out.WriteLineAsync($"  Waiting for {serverUrl} to answer — a new workspace can take a few minutes…", ct);
+        await Console.Out.WriteLineAsync($"  Waiting for {serverUrl} to answer — a new workspace can take a few minutes…", CancellationToken.None);
 
         var started  = time.GetUtcNow();
         var deadline = started + budget;
@@ -2463,14 +2463,14 @@ sealed class SetupCommand(
             }
 
             if (poll % WorkspaceProgressEvery == 0)
-                await Console.Out.WriteLineAsync($"  Still waiting ({(time.GetUtcNow() - started):m\\:ss} of {budget:m\\:ss})…", ct);
+                await Console.Out.WriteLineAsync($"  Still waiting ({(time.GetUtcNow() - started):m\\:ss} of {budget:m\\:ss})…", CancellationToken.None);
         }
 
         // Console rather than AnsiConsole so the command survives being copied: Spectre hard-wraps.
-        await Console.Error.WriteLineAsync($"  {serverUrl} is not answering, so setup stopped before configuring anything else.", ct);
+        await Console.Error.WriteLineAsync($"  {serverUrl} is not answering, so setup stopped before configuring anything else.", CancellationToken.None);
         _json?.Failed(SetupFailureCodes.WorkspaceUnavailable, $"{serverUrl} is not answering, so setup stopped before configuring anything else.");
         await Console.Error.WriteLineAsync(
-            $"  If it was just created, run `kcap setup --server-url {serverUrl}` once it is up. If not, it may have been removed.", ct);
+            $"  If it was just created, run `kcap setup --server-url {serverUrl}` once it is up. If not, it may have been removed.", CancellationToken.None);
 
         return false;
     }
