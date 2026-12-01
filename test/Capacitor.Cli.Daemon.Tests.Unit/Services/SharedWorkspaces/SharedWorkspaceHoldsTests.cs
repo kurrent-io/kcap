@@ -1,6 +1,8 @@
+using System.Runtime.Versioning;
 using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 using Microsoft.Extensions.Time.Testing;
+using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services.SharedWorkspaces;
 
@@ -168,5 +170,40 @@ public class SharedWorkspaceHoldsTests {
 
         await Assert.That(holds.Find("g0")).IsNull();
         await Assert.That(holds.Find("g1")).IsNotNull();
+    }
+
+    /// <summary>A change the file never took is not kept in memory either, so the store answers what a restart reads.</summary>
+    [Test]
+    [ExcludeOn(OS.Windows)] // the write is failed through the directory's mode
+    [UnsupportedOSPlatform("windows")]
+    public async Task A_failed_write_leaves_the_holds_as_they_were() {
+        var state = Tmp.CreateDir("state");
+        var holds = new SharedWorkspaceHolds(state, Time);
+        holds.Load();
+        holds.Adopt("g1", Tmp.CreateDir("w"), "host");
+        var before = holds.Find("g1");
+
+        File.SetUnixFileMode(state, UnixFileMode.UserRead | UnixFileMode.UserExecute);
+        try {
+            await Assert.That(() => holds.Adopt("g2", Tmp.CreateDir("w2"), "host2")).Throws<UnauthorizedAccessException>();
+            await Assert.That(() => holds.AddHolder("g1", "guest")).Throws<UnauthorizedAccessException>();
+            await Assert.That(() => holds.ReleaseWorkspace("g1")).Throws<UnauthorizedAccessException>();
+            await Assert.That(() => holds.Finish("g1", SharedWorkspaceOutcomes.Released)).Throws<UnauthorizedAccessException>();
+        } finally {
+            File.SetUnixFileMode(state, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+
+        await Assert.That(holds.Find("g2")).IsNull();
+        await Assert.That(holds.Find("g1")).IsEqualTo(before);
+    }
+
+    [Test]
+    public async Task Only_a_readable_store_is_complete() {
+        var known = Loaded();
+        Tmp.CreateFile(["other", SharedWorkspaceHolds.FileName], "{not json");
+        var unknown = new SharedWorkspaceHolds(Tmp.PathTo("other"), Time);
+
+        await Assert.That(known.IsComplete).IsTrue();
+        await Assert.That(unknown.IsComplete).IsFalse();
     }
 }
