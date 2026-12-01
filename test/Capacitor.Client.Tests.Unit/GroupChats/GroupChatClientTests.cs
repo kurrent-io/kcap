@@ -59,6 +59,21 @@ public class GroupChatClientTests {
     public async Task A_dropped_connection_is_unknown_not_refused() =>
         await Assert.That((await Build(Throw(new HttpRequestException())).PostAsync("g1", Post, default)).Kind).IsEqualTo(GroupChatCallKind.Unknown);
 
+    /// <summary>A failure reaches the log the app injects, with what failed and why.</summary>
+    [Test]
+    public async Task A_failed_call_goes_to_the_injected_log() {
+        var logged = new List<(string Event, (string Key, string? Value)[] Fields)>();
+        var client = new GroupChatClient(
+            new RecordingCapacitorHttpClient(Throw(new HttpRequestException("refused"))), () => Server, (evt, fields) => logged.Add((evt, fields)));
+
+        await client.PostAsync("g1", Post, default);
+
+        var (evt, fields) = logged.Single();
+        await Assert.That(evt).IsEqualTo("group_chat_call_failed");
+        await Assert.That(fields).Contains(("exception_type", nameof(HttpRequestException)));
+        await Assert.That(fields).Contains(("detail", "refused"));
+    }
+
     [Test]
     public async Task A_signed_out_lane_is_unauthorized_and_sends_nothing() {
         var stub = Respond(HttpStatusCode.OK, "{}");
