@@ -9,5 +9,9 @@ public interface IPagedTranscriptFeed : IChatTranscriptFeed {
     bool PrefetchesOlder { get; }
     /// Lines that span the whole conversation, so the run monitor keeps history.
     bool KeepsHistory => true;
+    /// While the session is live the chat pages back to its start unasked, for the runs that started before the window.
+    bool PagesBackWhileLive => true;
+    /// A read that rebuilds rather than drains is taken off the UI thread.
+    bool ReadsOffUiThread => false;
     bool RequestOlder();
 }

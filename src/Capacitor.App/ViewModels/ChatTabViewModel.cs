@@ -2007,7 +2007,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         var canSkipEmpty = Phase == ChatTabPhase.Reading && _failureNote is null
             && Tracked.All(queued => queued.IsForeign || queued.HasBaseline);
         try {
-            var read = lease.Feed is IPagedTranscriptFeed
+            var read = lease.Feed is IPagedTranscriptFeed { ReadsOffUiThread: false }
                 ? lease.Feed.ReadAppended()
                 : await Task.Run(lease.Feed.ReadAppended).ConfigureAwait(false);
             if (read.Status != FeedStatus.Failed) Volatile.Write(ref _settledEpoch, settleEpoch);
@@ -2268,8 +2268,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     /// Older rows go above the ones on screen. A call they leave open is settled by a result already
     /// shown, and the runs fold again from the start of what is loaded.
     /// A page that adds no rows asks for the next one at once: no scroll would ask for it. A live session
-    /// pages all the way back, so a run started before the window still shows as running, and any
-    /// session pages back while the feed prefetches.
+    /// pages all the way back unless its feed says not to, so a run started before the window still shows as
+    /// running, and any session pages back while the feed prefetches.
     void InsertOlder(LineCursor older, ReceiptCandidates candidates) {
         var matched = new List<AcpEventEnvelope>();
         foreach (var (id, call) in older.Pending) {
@@ -2311,7 +2311,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         Reconcile();
         SyncPendingCardItems();
         Topics.Restore();
-        if (hasOlder && (older.Fresh.Count == 0 || !_ended || prefetch)) RequestOlder();
+        if (hasOlder && (older.Fresh.Count == 0 || PagesBackLive() || prefetch)) RequestOlder();
     }
 
     void Finish(FeedRead read, LineCursor? cursor, ReceiptCandidates candidates) {
@@ -2364,10 +2364,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     }
 
     /// A seed whose events show no rows leaves nothing to scroll, so older pages are read until one does;
-    /// a live session's are read regardless, for the runs they start, and any session's while the feed prefetches.
+    /// a live session's are read regardless unless its feed says not to, for the runs they start, and any session's
+    /// while the feed prefetches.
     void RequestOlderUnasked() {
-        if (ShowsNoTranscriptRows() || !_ended || _lease?.Feed is IPagedTranscriptFeed { PrefetchesOlder: true }) RequestOlder();
+        if (ShowsNoTranscriptRows() || PagesBackLive() || _lease?.Feed is IPagedTranscriptFeed { PrefetchesOlder: true }) RequestOlder();
     }
+
+    bool PagesBackLive() => !_ended && _lease?.Feed is not IPagedTranscriptFeed { PagesBackWhileLive: false };
 
     /// Pending cards always sit last and are not part of the transcript.
     bool ShowsNoTranscriptRows() => _items.All(static item => item is PendingCardItem);

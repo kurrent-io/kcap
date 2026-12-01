@@ -13,6 +13,8 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
     public const int SessionWindow = RemoteTranscriptFeed.Window;
     /// How long a run held for the entries read after its prompt waits before it is delivered anyway.
     public static readonly TimeSpan EntryWait = TimeSpan.FromSeconds(5);
+    /// Each read rebuilds the whole merged timeline, so a session's streamed lines wake the chat at most this often.
+    public static readonly TimeSpan RebuildInterval = TimeSpan.FromMilliseconds(100);
 
     readonly IGroupChatFeedSource _group;
     readonly Func<string, IPagedTranscriptFeed> _openSession;
@@ -30,6 +32,9 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
     readonly List<(int Seq, string SessionId, long Offset, ITimer Timer)> _holds = [];
     readonly CancellationTokenSource _lifetime = new();
     readonly IDisposable _stateSubscription;
+    readonly ITimer _wake;
+    bool _wakeArmed;
+    DateTimeOffset? _lastRead;
     GroupChatState? _state;
     bool _entriesRead;
     bool _refreshing;
@@ -51,6 +56,7 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         _agentLabel = agentLabel;
         _time = time;
         _log = log;
+        _wake = time.CreateTimer(_ => OnWakeElapsed(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _stateSubscription = group.State.Subscribe(OnState);
     }
 
@@ -65,9 +71,13 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
 
     public event Action? Changed;
 
+    /// False while a session's lines wait out the rebuild interval; its end wakes the chat.
     public bool HasPendingChanges {
         get {
-            lock (_lock) return _dirty || _feeds.Values.Any(f => f.HasPendingChanges);
+            lock (_lock) {
+                if (!_dirty && !_feeds.Values.Any(f => f.HasPendingChanges)) return false;
+            }
+            return !Throttled();
         }
     }
 
@@ -77,6 +87,11 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
     }
 
     public bool PrefetchesOlder => false;
+
+    /// Paging every linked session back to its start grows each rebuild toward the whole history, so only a scroll pages.
+    public bool PagesBackWhileLive => false;
+
+    public bool ReadsOffUiThread => true;
 
     public long? CurrentOffset {
         get { lock (_lock) return _delivered is null ? null : _lastOffset + 1; }
@@ -103,6 +118,7 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
     FeedRead ReadLocked() {
         lock (_lock) {
             _dirty = false;
+            _lastRead = _time.GetUtcNow();
             if (_disposed || _state is not { } state) return Empty;
             foreach (var (sessionId, feed) in _feeds) Drain(sessionId, feed, state);
             if (!_entriesRead || _feeds.Keys.Any(id => !_seeded.Contains(id))) return Empty;
@@ -320,7 +336,30 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         Changed?.Invoke();
     }
 
-    void OnSessionChanged() => Changed?.Invoke();
+    void OnSessionChanged() {
+        if (!Throttled()) Changed?.Invoke();
+    }
+
+    /// Within the rebuild interval of the last read: arms the wake for its end.
+    bool Throttled() {
+        lock (_lock) {
+            if (_disposed || _wakeArmed) return true;
+            if (_lastRead is not { } last) return false;
+            var due = last + RebuildInterval - _time.GetUtcNow();
+            if (due <= TimeSpan.Zero) return false;
+            _wakeArmed = true;
+            _wake.Change(due, Timeout.InfiniteTimeSpan);
+            return true;
+        }
+    }
+
+    void OnWakeElapsed() {
+        lock (_lock) {
+            if (_disposed) return;
+            _wakeArmed = false;
+        }
+        Changed?.Invoke();
+    }
 
     static IEnumerable<string> Linked(GroupChatState state) {
         if (state.Detail.HostSessionId is { } host) yield return host;
@@ -340,6 +379,7 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
             foreach (var hold in _holds) hold.Timer.Dispose();
             _holds.Clear();
         }
+        _wake.Dispose();
         _stateSubscription.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
