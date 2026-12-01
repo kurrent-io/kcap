@@ -7,10 +7,10 @@ public static class ContextServerToolSchemas {
 
     public const string ReadLogInput =
         """
-        {"type":"object","additionalProperties":false,"properties":{
+        {"type":"object","properties":{
           "from":{"type":"string","description":"Log cursor to read after; omit for the start of what you may read."},
           "to":{"type":"string","description":"Log cursor to read through; omit for the end of what you may read."},
-          "filter":{"type":"object","additionalProperties":false,"properties":{
+          "filter":{"type":"object","properties":{
             "authors":{"type":"array","items":{"type":"string"}},
             "kinds":{"type":"array","items":{"type":"string","enum":["user_message","agent_message","tool_interaction","compaction_summary","note"]}},
             "text":{"type":"string"}}}}}

@@ -13,7 +13,12 @@ public partial class ContextServerToolSchemaTests {
         using var doc = JsonDocument.Parse(ContextServerToolSchemas.ReadLogInput);
         var names = doc.RootElement.GetProperty("properties").EnumerateObject().Select(p => p.Name).ToArray();
         await Assert.That(names).IsEquivalentTo(new[] { "from", "to", "filter" });
-        await Assert.That(doc.RootElement.GetProperty("additionalProperties").GetBoolean()).IsFalse();
+    }
+
+    /// <summary>Gemini's function declarations reject the keyword, so no level of the schema may carry it.</summary>
+    [Test]
+    public async Task The_read_log_schema_carries_no_additional_properties_keyword() {
+        await Assert.That(ContextServerToolSchemas.ReadLogInput).DoesNotContain("additionalProperties");
     }
 
     [Test]

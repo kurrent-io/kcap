@@ -47,9 +47,9 @@ static class McpContextServer {
         using var client = services.GetRequiredService<IHttpClientFactory>().CreateClient(CapacitorClients.Loopback);
         client.Timeout = TimeSpan.FromSeconds(30);
 
-        // No undeclared-argument refusal: the published schema has no McpTool form, and a call's arguments
-        // reach the bridge only as the from, to and filter they bind to.
-        await McpStdioLoop.RunAsync(reader, writer, [], (id, request) => CallToolAsync(client, bridge!, tools, id, request), (id, method, request) => method switch {
+        // tools/list publishes ReadLogInput itself; these declarations only let the loop refuse a stray top-level argument.
+        McpTool[] declared = [.. tools.Select(Declaration)];
+        await McpStdioLoop.RunAsync(reader, writer, declared, (id, request) => CallToolAsync(client, bridge!, tools, id, request), (id, method, request) => method switch {
             "initialize" => McpResponses.Initialize(id, request, ServerName, Instructions),
             "tools/list" => ToolsList(id, tools),
             _ => McpProtocol.TryHandleStandardMethod(method, id)
@@ -76,6 +76,17 @@ static class McpContextServer {
         validated = $"http://127.0.0.1:{uri.Port}{path}";
         return true;
     }
+
+    static McpTool Declaration(string name) => name switch {
+        ContextServerWire.ReadLog => new(name, ContextServerToolSchemas.ReadLogDescription,
+            new McpInputSchema("object", new() {
+                ["from"]   = new("string", "Log cursor to read after."),
+                ["to"]     = new("string", "Log cursor to read through."),
+                ["filter"] = new("object", "Authors, kinds and text to narrow the read."),
+            }, []),
+            McpToolAnnotations.Read),
+        _ => throw new ArgumentOutOfRangeException(nameof(name), name, "Not a tool this server serves."),
+    };
 
     static string ToolsList(JsonNode id, string[] tools) {
         using var buffer = new MemoryStream();
@@ -126,6 +137,7 @@ static class McpContextServer {
             return McpResponses.ToolResult(id, $"Error: Unknown tool: {name}", isError: true);
 
         ContextReadLogBody body;
+        // A key inside filter that it does not declare is dropped here, not refused.
         try {
             body = arguments?.Deserialize(CapacitorJsonContext.Default.ContextReadLogBody) ?? default;
         } catch (JsonException) {
