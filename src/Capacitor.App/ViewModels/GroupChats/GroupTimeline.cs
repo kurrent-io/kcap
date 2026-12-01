@@ -10,6 +10,8 @@ public static class GroupTimeline {
     const int NoteRank = 0;
     const int PromptRank = 1;
     const int RunRank = 2;
+    /// How far apart the server's and an agent's clocks may be for a run to be linked to the message it answers.
+    static readonly TimeSpan MaxSkew = TimeSpan.FromMinutes(2);
 
     public static IReadOnlyList<GroupSegment> Segments(GroupChatDetailDto detail, IReadOnlyList<GroupChatEntryDto> entries) {
         var segments = new List<GroupSegment>();
@@ -42,6 +44,8 @@ public static class GroupTimeline {
             blocks.Add((entry.At, rank, null, null, [($"entry:{entry.Cursor}", line, entry.At)]));
         }
         var entryTimes = blocks.Select(b => b.At).ToArray();
+        var asked = input.Entries.Where(e => e is { Kind: GroupChatEntryKinds.Message, Text.Length: > 0 }).ToList();
+        var claimed = new HashSet<string>(StringComparer.Ordinal);
 
         foreach (var (sessionId, lines) in input.Sessions.OrderBy(s => s.Key, StringComparer.Ordinal)) {
             var isHost = sessionId == detail.HostSessionId;
@@ -87,6 +91,10 @@ public static class GroupTimeline {
                 if (isPrompt || (run is null && isHost)) {
                     Close();
                     run = [];
+                    if (isPrompt && Answered(line, at, sessionId, owner) is { } message) {
+                        claimed.Add(message.Cursor);
+                        if (message.At > at) at = message.At;
+                    }
                     runAt = partAt = at;
                     runStart = partStart = line.Offset;
                     continued = false;
@@ -101,6 +109,16 @@ public static class GroupTimeline {
                 if ((isPrompt ? WithoutPrompt(line) : line) is { } kept) run.Add(($"{sessionId}:{line.Offset}", kept, at));
             }
             Close();
+        }
+
+        // The message a run's prompt carries: the agent's clock can run behind the server's, so a run is ordered after it.
+        GroupChatEntryDto? Answered(ProjectedLine prompt, DateTimeOffset at, string sessionId, GroupChatParticipantDto? owner) {
+            var text = string.Concat(prompt.Projection.Envelopes.Where(e => e.Kind == AcpEventKind.UserMessage).Select(e => e.Text));
+            return asked
+                .Where(e => !claimed.Contains(e.Cursor) && (e.At - at).Duration() <= MaxSkew && text.Contains(e.Text!, StringComparison.Ordinal)
+                    && (e.SourceSessionId == sessionId
+                        || owner is not null && detail.Turns.Any(t => t.MessageId == e.MessageId && t.ParticipantId == owner.ParticipantId)))
+                .MinBy(e => (e.At - at).Duration());
         }
 
         var built = new List<TimelineLine>(opening);
