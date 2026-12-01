@@ -58,12 +58,20 @@ internal sealed partial class ClaudeLauncher(
         if (ctx is { IsReviewFlow: true, Work: WorkLocation.BorrowedCwd })
             throw new UnattendedReviewPolicyException(
                 "Claude borrowed review flows are not certified; retry with an owned review worktree.");
-        // A borrowed cwd, a resumed session's own directory and a shared workspace's tree are already
-        // trusted and configured by whoever owns them — do NOT overlay settings, write .mcp.json, edit
-        // settings.local.json, or write .claude.json trust for them. Touch nothing.
-        if (ctx.Work is WorkLocation.BorrowedCwd or WorkLocation.InPlace or WorkLocation.Shared) return;
-
         var paths = PathsFor(ctx.Account);
+
+        // A borrowed cwd, a resumed session's own directory and a shared workspace's tree are configured by whoever
+        // owns them: no overlay, .mcp.json or settings.local.json. A shared tree was trusted, if at all, in its host's
+        // account, and an untrusted one opens on a dialog no hosted launch answers, so the guest's own account trusts it.
+        if (ctx.Work == WorkLocation.Shared) {
+            try {
+                TrustWorktreeInClaudeConfig(ctx.Worktree.Path, paths);
+            } catch (Exception ex) {
+                LogTrustWorktreeFailed(ex, ctx.AgentId);
+            }
+        }
+
+        if (ctx.Work is WorkLocation.BorrowedCwd or WorkLocation.InPlace or WorkLocation.Shared) return;
 
         // Overlay .claude/ local settings from source repo into worktree.
         try {
