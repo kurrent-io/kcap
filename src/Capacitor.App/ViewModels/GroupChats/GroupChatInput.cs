@@ -36,6 +36,7 @@ public sealed class GroupChatInput : ChatInput {
     string? _notice;
     /// The last send whose outcome is unknown; sending the same text to the same recipient again repeats its id.
     (string Text, string? Recipient, Guid? Pointed, Guid Id)? _unconfirmed;
+    bool _pickDropped;
     bool _disposed;
 
     /// <param name="vendorCapabilities">The pinned daemon's per-vendor capabilities, which say whose asks run read-only.</param>
@@ -67,6 +68,7 @@ public sealed class GroupChatInput : ChatInput {
             if (Routed is not null || _notice != NotPermitted) _notice = null;
             _unconfirmed = null;
             Recipient = null;
+            _pickDropped = false;
             Pointed = null;
             RaiseAsk();
         }
@@ -94,7 +96,8 @@ public sealed class GroupChatInput : ChatInput {
             _ => _own.Hint,
         });
 
-    /// The participants an @ in the composer offers: everyone still in the group but the main.
+    /// The participants an @ in the composer offers: everyone in the group but the main, a guest that left and one whose
+    /// join failed.
     public ParticipantCompletion Participants { get; }
 
     /// Set by <see cref="Pick"/>; dropped once its token's text is edited or removed.
@@ -104,7 +107,9 @@ public sealed class GroupChatInput : ChatInput {
 
     public Guid? PointedMessageId => Pointed?.MessageId;
 
-    public string? RecipientLabel => Recipient is { } recipient ? $"Asking {recipient.Display}" : null;
+    /// While an edit has dropped the pick, it says where the message goes instead, until the composer empties.
+    public string? RecipientLabel => Recipient is { } recipient ? $"Asking {recipient.Display}"
+        : _pickDropped && Read is { } state ? $"Sends to {MainLabel(state)}" : null;
 
     public string? PointedLabel => Pointed is { } pointed ? $"Asking about {pointed.AuthorDisplay}: {pointed.Excerpt}" : null;
 
@@ -113,15 +118,23 @@ public sealed class GroupChatInput : ChatInput {
 
     public void Pick(ParticipantMention row, int start, int length) {
         Recipient = new(row.ParticipantId, row.Display, start, length);
+        _pickDropped = false;
         RaiseAsk();
     }
 
     public void TrackEdit(string text) {
-        if (Recipient is not { } recipient) return;
+        if (Recipient is not { } recipient) {
+            if (_pickDropped && text.Length == 0) {
+                _pickDropped = false;
+                RaiseAsk();
+            }
+            return;
+        }
         var token = "@" + recipient.Display;
         if (recipient.Length == token.Length && recipient.Start >= 0 && recipient.Start + recipient.Length <= text.Length
             && string.CompareOrdinal(text, recipient.Start, token, 0, token.Length) == 0) return;
         Recipient = null;
+        _pickDropped = text.Length > 0;
         RaiseAsk();
     }
 
@@ -153,7 +166,7 @@ public sealed class GroupChatInput : ChatInput {
     IReadOnlyList<ParticipantMention> Guests() {
         if (Read is not { IsOpen: true } state) return [];
         return [.. state.Detail.Participants
-            .Where(p => !p.IsMain && p.State != GroupChatStates.Left)
+            .Where(p => !p.IsMain && p.State is not (GroupChatStates.Left or GroupChatStates.Failed))
             .Select(p => new ParticipantMention(p.ParticipantId, _agentLabel(p.Vendor), p.Vendor,
                 _vendorCapabilities?.GetValueOrDefault(p.Vendor)?.Contains(HostedVendorCapabilities.AskReadOnly) == true))];
     }
@@ -215,6 +228,7 @@ public sealed class GroupChatInput : ChatInput {
         _unconfirmed = call.Kind == GroupChatCallKind.Unknown ? (text, recipient, pointed, id) : null;
         if (call.Kind == GroupChatCallKind.Ok) {
             Recipient = null;
+            _pickDropped = false;
             Pointed = null;
             RaiseAsk();
         }

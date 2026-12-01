@@ -13,7 +13,8 @@ using static Capacitor.App.Tests.Unit.ViewModels.GroupChats.GroupChatRig;
 
 namespace Capacitor.App.Tests.Unit.ViewModels.GroupChats;
 
-/// An ask goes to the guest picked with @, never to a name typed in the text; the main and a left participant are never offered.
+/// An ask goes to the guest picked with @, never to a name typed in the text, and an edit that drops the pick says where
+/// the message goes instead; the main and a left or failed participant are never offered.
 public class GroupChatInputRecipientTests {
     static Task Run(Func<Task> body) => AvaloniaSession.WithImmediateRxScheduler(body);
 
@@ -35,13 +36,15 @@ public class GroupChatInputRecipientTests {
         var detail = DetailWith(main);
         return detail with {
             Participants = [.. detail.Participants,
-                new() { ParticipantId = "gone", Vendor = "gemini", Model = "pro", State = GroupChatStates.Left }],
+                new() { ParticipantId = "gone", Vendor = "gemini", Model = "pro", State = GroupChatStates.Left },
+                new() { ParticipantId = "broken", Vendor = "cursor", Model = "", State = GroupChatStates.Failed }],
         };
     }
 
+    /// A guest whose join failed has no session to ask, so it is not offered either.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task The_main_and_a_left_participant_are_never_offered() => Run(async () => {
+    public Task The_main_and_a_left_or_failed_participant_are_never_offered() => Run(async () => {
         using var rig = new GroupChatRig { Detail = WithLeftGuest("host") };
         using var input = await Grouped(rig);
 
@@ -84,6 +87,9 @@ public class GroupChatInputRecipientTests {
 
         input.TrackEdit("@Code what now?");
         await Assert.That(input.Recipient).IsNull();
+        await Assert.That(input.RecipientLabel).IsEqualTo("Sends to Claude Code");
+
+        input.TrackEdit("");
         await Assert.That(input.RecipientLabel).IsNull();
     });
 
