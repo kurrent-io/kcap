@@ -48,7 +48,7 @@ public class AcpReadOnlyPostureTests {
         public AcpInteractionBridge        Bridge    { get; }
         public AcpHostedAgentRuntime?      Runtime   { get; }
 
-        Rig(string posture, string? preset, PolicySnapshot? policy, AcpVendorDescriptor? runtimeOf) {
+        Rig(string posture, string? preset, PolicySnapshot? policy, AcpVendorDescriptor? runtimeOf, bool launchPosture = true) {
             AcpLaunchPermissionPreset? resolved = null;
             if (preset is not null) AcpPermissionPresets.TryResolve(preset, out resolved);
 
@@ -63,7 +63,7 @@ public class AcpReadOnlyPostureTests {
                     new AcpConnection(agent.ClientWriteStream, agent.ClientReadStream, NullLogger.Instance), new StubAcpProcess(),
                     NullLogger.Instance, TimeProvider.System, "guest-1", Card, vendor: descriptor.Vendor,
                     acpPermissionPreset: resolved, notifyAutoApproval: Notices.Add,
-                    launchPosture: AcpLaunchPosture.For(descriptor, posture));
+                    launchPosture: launchPosture ? AcpLaunchPosture.For(descriptor, posture) : null);
                 Bridge = Runtime.InteractionBridgeForTest!;
                 return;
             }
@@ -79,8 +79,8 @@ public class AcpReadOnlyPostureTests {
         public static Rig Interactive(string posture, string? preset = AcpPermissionPresets.Auto, PolicySnapshot? policy = null) =>
             new(posture, preset, policy, runtimeOf: null);
 
-        public static Rig Hosted(AcpVendorDescriptor descriptor, string posture, string? preset) =>
-            new(posture, preset, policy: null, descriptor);
+        public static Rig Hosted(AcpVendorDescriptor descriptor, string posture, string? preset, bool launchPosture = true) =>
+            new(posture, preset, policy: null, descriptor, launchPosture);
 
         public async Task<string> RequestPermissionAsync(string? kind, (string Id, string Kind)[]? options = null, string title = "Touch") {
             Forwarded = false;
@@ -183,6 +183,41 @@ public class AcpReadOnlyPostureTests {
         await Assert.That(await runtime.SetPostureAsync(AgentPostures.ReadOnly, CancellationToken.None))
             .IsEqualTo(AgentPostureOutcomes.Applied);
         await Assert.That(await rig.RequestPermissionAsync("edit")).IsEqualTo("reject_once");
+    }
+
+    /// A vendor that does not enforce relaunches into the same process, so a demoted guest made main again writes at once.
+    [Test]
+    public async Task Going_to_write_live_is_applied_where_the_vendor_does_not_enforce() {
+        var rig = Rig.Hosted(AcpVendorDescriptors.Cursor, AgentPostures.ReadOnly, AcpPermissionPresets.Edit);
+        await using var runtime = rig.Runtime!;
+        await Assert.That(await rig.RequestPermissionAsync("edit")).IsEqualTo("reject_once");
+
+        await Assert.That(await runtime.SetPostureAsync(AgentPostures.Write, CancellationToken.None)).IsEqualTo(AgentPostureOutcomes.Applied);
+        await Assert.That(await rig.RequestPermissionAsync("edit")).IsEqualTo("approved");
+    }
+
+    /// A runtime that was given no launch posture cannot say what its launch enforces, so it never goes read-only live.
+    [Test]
+    public async Task A_runtime_without_a_launch_posture_relaunches_to_go_read_only() {
+        var rig = Rig.Hosted(AcpVendorDescriptors.Cursor, AgentPostures.Write, AcpPermissionPresets.Edit, launchPosture: false);
+        await using var runtime = rig.Runtime!;
+
+        await Assert.That(await runtime.SetPostureAsync(AgentPostures.ReadOnly, CancellationToken.None))
+            .IsEqualTo(AgentPostureOutcomes.RelaunchRequired);
+        await Assert.That(await rig.RequestPermissionAsync("edit")).IsEqualTo("approved");
+    }
+
+    /// A read-only launch that left out the user's MCP servers would keep them from a new main, whether or not the
+    /// vendor enforces.
+    [Test]
+    public async Task Going_to_write_from_an_isolated_launch_of_an_unenforced_vendor_needs_a_relaunch() {
+        var descriptor = AcpVendorDescriptors.Cursor with { ExcludesAmbientMcp = true };
+        var rig = Rig.Hosted(descriptor, AgentPostures.ReadOnly, AcpPermissionPresets.Edit);
+        await using var runtime = rig.Runtime!;
+
+        await Assert.That(descriptor.EnforcesReadOnlyAsks).IsFalse();
+        await Assert.That(await runtime.SetPostureAsync(AgentPostures.Write, CancellationToken.None))
+            .IsEqualTo(AgentPostureOutcomes.RelaunchRequired);
     }
 
     /// A launch that loaded none of its own MCP servers would keep them away from a new main.
