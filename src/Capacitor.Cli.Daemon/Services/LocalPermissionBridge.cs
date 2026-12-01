@@ -5,6 +5,7 @@ using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Policy;
@@ -134,6 +135,9 @@ internal sealed partial class LocalPermissionBridge(
     /// envelope (session_id, tool_name, agent_id, cwd).</summary>
     internal const int MaxPermissionRequestBodyBytes = PermissionWire.MaxElementBytes * 2 + 4096;
 
+    /// <summary>Cap on a <c>read_log</c> body: two cursors and a filter.</summary>
+    internal const int MaxContextReadBodyBytes = 16 * 1024;
+
     static readonly object       PortClaimsLock = new();
     static readonly HashSet<int>  ClaimedPorts   = [];
 
@@ -164,6 +168,10 @@ internal sealed partial class LocalPermissionBridge(
     // interactive prompt path. The token is a secret only the reviewer process holds, so an
     // interactive agent (which has only the shared token) can't reach the unattended path.
     readonly ConcurrentDictionary<string, ReviewerGrant> _reviewerTokens = new(StringComparer.Ordinal);
+
+    // Live per-agent context tokens. A context token reaches only the read_log route, and that route
+    // stamps the grant's agent id on every read, whatever the body claims.
+    readonly ConcurrentDictionary<string, ContextGrant> _contextTokens = new(StringComparer.Ordinal);
     readonly object                                 _prefixLock     = new();
 
     /// <summary>
@@ -334,22 +342,54 @@ internal sealed partial class LocalPermissionBridge(
             throw new InvalidOperationException("LocalPermissionBridge not started");
 
         lock (_prefixLock) {
-            var token = NewToken();
-            while (string.Equals(token, _sharedToken, StringComparison.Ordinal) || _reviewerTokens.ContainsKey(token))
-                token = NewToken();   // CSPRNG collisions are negligible; never silently reuse one
-
-            _listener.Prefixes.Add($"http://127.0.0.1:{_port}/{token}/");
+            var token = NewUnusedTokenLocked(_listener);
             _reviewerTokens[token] = new ReviewerGrant(
                 [.. allowlistServers], reviewContext, activityClock, submitForwarder);
 
-            // Prefixes are never removed on revoke, so this count only rises — surface a warning at
-            // each high-water step so a leak is diagnosable (the count grows by one per launch).
-            var prefixCount = _listener.Prefixes.Count;
-            if (prefixCount % ReviewerPrefixHighWaterStep == 0)
-                LogReviewerPrefixHighWater(logger, prefixCount);
+            return $"http://127.0.0.1:{_port}/{token}";
+        }
+    }
+
+    /// <summary>Mints a token that reaches only <c>POST /{token}/context/read-log</c>, forwarding each read to
+    /// <paramref name="readLog"/> as <paramref name="agentId"/>. Returns the bridge URL; revoke it with
+    /// <see cref="RevokeContextToken"/> when the agent stops or its launch fails.</summary>
+    public string RegisterContextToken(
+            string agentId,
+            Func<ContextLogReadRequest, CancellationToken, Task<ContextLogReadResponse>> readLog,
+            AgentActivityClock? clock) {
+        if (_listener is null || _sharedToken is null)
+            throw new InvalidOperationException("LocalPermissionBridge not started");
+
+        lock (_prefixLock) {
+            var token = NewUnusedTokenLocked(_listener);
+            _contextTokens[token] = new ContextGrant(agentId, readLog, clock);
 
             return $"http://127.0.0.1:{_port}/{token}";
         }
+    }
+
+    /// <summary>Revokes a context token (the URL or the bare token); idempotent. Its prefix stays registered
+    /// for the reason <see cref="RevokeReviewerToken"/> gives, so a later request 404s.</summary>
+    public void RevokeContextToken(string urlOrToken) {
+        if (ExtractToken(urlOrToken) is { } token) _contextTokens.TryRemove(token, out _);
+    }
+
+    string NewUnusedTokenLocked(HttpListener listener) {
+        var token = NewToken();
+        while (string.Equals(token, _sharedToken, StringComparison.Ordinal)
+            || _reviewerTokens.ContainsKey(token)
+            || _contextTokens.ContainsKey(token))
+            token = NewToken();   // CSPRNG collisions are negligible; never silently reuse one
+
+        listener.Prefixes.Add($"http://127.0.0.1:{_port}/{token}/");
+
+        // Prefixes are never removed on revoke, so this count only rises — surface a warning at
+        // each high-water step so a leak is diagnosable (the count grows by one per launch).
+        var prefixCount = listener.Prefixes.Count;
+        if (prefixCount % ReviewerPrefixHighWaterStep == 0)
+            LogReviewerPrefixHighWater(logger, prefixCount);
+
+        return token;
     }
 
     /// <summary>Revoke a reviewer token (accepts the URL from <see cref="RegisterReviewerToken"/> or
@@ -388,6 +428,8 @@ internal sealed partial class LocalPermissionBridge(
     /// <summary>Test seam: number of live reviewer tokens (verifies mint/revoke without a real
     /// HTTP round-trip, so orchestrator tests needn't contend on a loopback port).</summary>
     internal int ReviewerTokenCountForTest => _reviewerTokens.Count;
+
+    internal int ContextTokenCountForTest => _contextTokens.Count;
 
     // 128 bits of CSPRNG entropy as 32 lowercase hex chars — same shape as the original shared
     // token, unguessable, and safe to place in a bearer URL.
@@ -472,6 +514,13 @@ internal sealed partial class LocalPermissionBridge(
                 }
                 context.Response.StatusCode = 404;
                 context.Response.Close();
+                return;
+            }
+
+            if (context.Request.HttpMethod == "POST" && rawUrl is not null
+             && rawUrl.EndsWith(ContextServerWire.ReadLogLeaf, StringComparison.Ordinal)) {
+                await HandleContextReadLogAsync(context, rawUrl, ct);
+
                 return;
             }
 
@@ -1165,6 +1214,45 @@ internal sealed partial class LocalPermissionBridge(
         return true;
     }
 
+    /// <c>POST /{token}/context/read-log</c> on a live context grant: the body's cursors and filter, read as the
+    /// grant's agent. Anything else on this leaf 404s.
+    async Task HandleContextReadLogAsync(HttpListenerContext context, string rawUrl, CancellationToken ct) {
+        var token = rawUrl.Length > ContextServerWire.ReadLogLeaf.Length + 1 && rawUrl[0] == '/'
+            ? rawUrl[1..^ContextServerWire.ReadLogLeaf.Length]
+            : "";
+
+        if (token.Length == 0 || token.Contains('/') || !_contextTokens.TryGetValue(token, out var grant)) {
+            Close(context, 404);
+
+            return;
+        }
+
+        grant.Clock?.Advance();
+
+        string? body;
+        using (var readCts = new CancellationTokenSource(RequestReadTimeout, time))
+            body = await ReadCappedBodyAsync(context.Request.InputStream, MaxContextReadBodyBytes, readCts.Token);
+
+        if (body is null) {
+            Close(context, 413);
+
+            return;
+        }
+
+        ContextReadLogBody read;
+
+        try {
+            read = JsonSerializer.Deserialize(body, CapacitorJsonContext.Default.ContextReadLogBody);
+        } catch (JsonException) {
+            Close(context, 400);
+
+            return;
+        }
+
+        var answer = await grant.ReadLog(new ContextLogReadRequest(grant.AgentId, read.From, read.To, read.Filter), ct);
+        await WriteResponseAsync(context, JsonSerializer.Serialize(answer, CapacitorJsonContext.Default.ContextLogReadResponse), time);
+    }
+
     /// The prologue the hook relays share: the shared token (or a live reviewer token, where the
     /// route admits one), a PTY vendor and a bounded JSON object carrying a session id. Null means
     /// the response is already closed with the refusal.
@@ -1258,6 +1346,11 @@ internal sealed partial class LocalPermissionBridge(
         BorrowedReviewContextGeneration? ReviewContext,
         AgentActivityClock? ActivityClock = null,
         Func<string, string, CancellationToken, Task<(int Status, string Body)>>? SubmitForwarder = null);
+
+    sealed record ContextGrant(
+        string AgentId,
+        Func<ContextLogReadRequest, CancellationToken, Task<ContextLogReadResponse>> ReadLog,
+        AgentActivityClock? Clock);
 
     static string BuildHookResponseJson(PermissionDecision decision, string vendor, JsonElement? suggestions, string? toolName) =>
         vendor switch {

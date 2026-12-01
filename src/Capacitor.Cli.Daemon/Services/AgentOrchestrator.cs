@@ -27,6 +27,7 @@ using Capacitor.Cli.Daemon.Harness.Muse;
 using Capacitor.Models.Transcripts.Harness.Claude;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Core.SharedWorkspaces;
+using Capacitor.Cli.Daemon.Services.ContextLog;
 using Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
@@ -343,6 +344,10 @@ internal record AgentInstance(
     /// <summary>The per-reviewer LocalPermissionBridge token URL minted for an unattended review-flow
     /// launch (null otherwise). Revoked on cleanup so the auto-approve path dies with the reviewer.</summary>
     public string? ReviewerBridgeToken { get; init; }
+
+    /// <summary>The context bridge minted for this launch: the URL is its revoke handle, the file the one-shot copy
+    /// <c>kcap mcp context</c> reads. Both are retired on cleanup.</summary>
+    public ContextBridge? ContextBridge { get; init; }
 
     /// <summary>
     /// Reason string sent to the server when ending the AgentSession. Defaults to
@@ -3040,6 +3045,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // method scope so the failure catch can revoke it when no AgentInstance was created to carry it.
         string? reviewerToken = null;
 
+        // Hoisted like reviewerToken: a failed launch revokes it and deletes its file.
+        ContextBridge? contextBridge = null;
+
         // Hoisted for the same reason: a launch that fails after the factory opened the journal must
         // be able to complete it, and remove a file no other incarnation has written to.
         TranscriptJournal? journal = null;
@@ -3394,6 +3402,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 if (brokeredResultDelivery) flowResultCapabilityUrl = reviewerUrl;
             }
 
+            if (cmd.ContextTools is { Length: > 0 }) contextBridge = MintContextBridge(agentId, activityClock);
+
             journal = TranscriptJournal.ForAgent(_pidRecordRoot, agentId, _logger, _time);
 
             var pinnedSessionId = cmd.ResumeSessionId is null ? MintPinnedSessionId(cmd) : null;
@@ -3499,6 +3509,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 // No AgentInstance was created, so CleanupAgentAsync won't run — revoke the reviewer
                 // token here (if we minted one) so it doesn't leak into the live-token set.
                 if (reviewerToken != null) _permissionBridge.RevokeReviewerToken(reviewerToken);
+                RetireContextBridge(contextBridge);
 
                 // No AgentInstance was created here either, so the journal is otherwise never
                 // completed or deleted — this arm returns before the outer catch below.
@@ -3589,6 +3600,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 PolicyUnavailable   = policyUnavailable,
                 BridgedSinceStart   = resume is null && cmd.ResumeSessionId is null,
                 ReviewerBridgeToken = reviewerToken,
+                ContextBridge       = contextBridge,
                 BorrowedSnapshotSource = borrowedSnapshotSource,
                 Placement           = placement,
                 Kind                = cmd.Kind,       // flow identity + kind for LiveAgents/status report
@@ -3807,6 +3819,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // If a reviewer token was minted before the failure and no AgentInstance was created to
             // own it, revoke it here so it can't linger in the bridge's live-token set.
             if (reviewerToken != null) _permissionBridge.RevokeReviewerToken(reviewerToken);
+            RetireContextBridge(contextBridge);
 
             // Only tear down a worktree we OWN. A borrowed cwd is the user's real checkout — never
             // remove it, its branch, or its Claude project symlink on a failed launch (mirrors the
@@ -6994,6 +7007,26 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         return result?.Result;
     }
 
+    /// <summary>Null while the bridge is not running: no context server can reach it then.</summary>
+    ContextBridge? MintContextBridge(string agentId, AgentActivityClock clock) {
+        if (_permissionBridge.BaseUrl is null) return null;
+
+        var url = _permissionBridge.RegisterContextToken(agentId, _server.ReadContextLogAsync, clock);
+        try {
+            return new ContextBridge(url, ContextBridgeFiles.Write(_pidRecordRoot, url));
+        } catch {
+            _permissionBridge.RevokeContextToken(url);
+            throw;
+        }
+    }
+
+    void RetireContextBridge(ContextBridge? bridge) {
+        if (bridge is null) return;
+
+        _permissionBridge.RevokeContextToken(bridge.Url);
+        ContextBridgeFiles.Delete(bridge.File);
+    }
+
     async Task CleanupAgentAsync(string agentId) {
         // Claim the single-flight teardown BEFORE removing the agent from _agents.
         // TryGetValue (not TryRemove) keeps the agent COUNTED in ActiveCount for the whole teardown, so a
@@ -7008,6 +7041,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         if (agent.ReviewerBridgeToken is { } reviewerToken) {
             try { _permissionBridge.RevokeReviewerToken(reviewerToken); } catch (Exception ex) { LogCleanupStepFailed(ex, "revoking reviewer bridge token", agentId); }
         }
+
+        RetireContextBridge(agent.ContextBridge);
 
         // Wake any attached local clients blocked on the user's stdin so they can flush the
         // last output and send Exited (the agent is going away). The exit code is already

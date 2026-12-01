@@ -5,6 +5,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.Eval.Contracts;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.Resume;
@@ -13,6 +14,7 @@ using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.SharedWorkspaces;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
+using LogCursor = Capacitor.Models.Transcripts.ContextLog.LogCursor;
 
 namespace Capacitor.Cli.Daemon.Services;
 
@@ -2071,6 +2073,35 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         ) => _hub.InvokeAsync<ParkParticipantOutcome>(ReportParticipantParkedMethod, agentId, canonicalSessionId, reason, cancellationToken: ct);
 
     const string ReportParticipantParkedMethod = "ReportParticipantParked";
+
+    const string ReadContextLogMethod  = "ReadContextLog";
+    const string ReadContextSeedMethod = "ReadContextSeed";
+
+    /// <summary>Forwards an agent's <c>read_log</c> call. A server that refuses with a <c>HubException</c>,
+    /// an older one lacking the method included, answers <see cref="ContextLogReadOutcomes.NoGrant"/>.</summary>
+    public async Task<ContextLogReadResponse> ReadContextLogAsync(ContextLogReadRequest request, CancellationToken ct) {
+        try {
+            return await InvokeReadContextLogRawAsync(request, ct);
+        } catch (Microsoft.AspNetCore.SignalR.HubException) {
+            return new(ContextLogReadOutcomes.NoGrant, "", null, LogCursor.Format(0), false);
+        }
+    }
+
+    /// <summary>Reads a page of an agent's seed history; a <c>HubException</c> answers
+    /// <see cref="ContextLogReadOutcomes.NoGrant"/> as <see cref="ReadContextLogAsync"/> does.</summary>
+    public async Task<ContextSeedPage> ReadContextSeedAsync(ContextSeedReadRequest request, CancellationToken ct) {
+        try {
+            return await InvokeReadContextSeedRawAsync(request, ct);
+        } catch (Microsoft.AspNetCore.SignalR.HubException) {
+            return new([], null, LogCursor.Format(0), ContextLogReadOutcomes.NoGrant);
+        }
+    }
+
+    internal virtual Task<ContextLogReadResponse> InvokeReadContextLogRawAsync(ContextLogReadRequest request, CancellationToken ct) =>
+        _hub.InvokeAsync<ContextLogReadResponse>(ReadContextLogMethod, request, ct);
+
+    internal virtual Task<ContextSeedPage> InvokeReadContextSeedRawAsync(ContextSeedReadRequest request, CancellationToken ct) =>
+        _hub.InvokeAsync<ContextSeedPage>(ReadContextSeedMethod, request, ct);
 
     /// <summary>
     /// One terminal chunk, straight to the hub. Throws when the send fails and honours
