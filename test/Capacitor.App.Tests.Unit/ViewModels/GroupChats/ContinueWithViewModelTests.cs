@@ -144,6 +144,23 @@ public class ContinueWithViewModelTests {
         await f.Rig.Client.DidNotReceiveWithAnyArgs().CreateAsync(default!, default);
     });
 
+    /// Text typed while the post is out is a new draft: only the text that went out is cleared.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task An_edit_typed_while_the_post_is_out_stays_in_the_composer() => Run(async f => {
+        f.Creates();
+        f.Composer = "go on";
+        f.Rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(_ => {
+            f.Composer = "go on, and then";
+            return Task.FromResult(Written());
+        });
+
+        await f.Vm.ContinueCommand.Execute();
+
+        await Assert.That(f.Cleared).IsEqualTo(0);
+        await Assert.That(f.Composer).IsEqualTo("go on, and then");
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_daemon_without_a_shared_worktree_refuses_with_a_reason() => Run(async f => {
