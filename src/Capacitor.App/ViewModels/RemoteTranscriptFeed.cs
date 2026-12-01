@@ -31,6 +31,8 @@ internal sealed class RemoteTranscriptFeed : IPagedTranscriptFeed {
     readonly int? _window;
     readonly int _prefetch;
     readonly IChatDisplayRules? _rules;
+    /// A group's sub-feed: history injected into the agent's native session is the group's to show, not this session's.
+    readonly bool _skipInjectedHistory;
     /// A seed fills its own and it replaces this one only when the seed is taken, so a seed abandoned
     /// half way leaves nothing behind. Tails add to it in stream order, locked on the instance: a
     /// superseded tail can still be projecting the event the next one starts from. Its Declined set is
@@ -109,8 +111,9 @@ internal sealed class RemoteTranscriptFeed : IPagedTranscriptFeed {
     public RemoteTranscriptFeed(
             string sessionId, string vendor, IObservable<SessionAccessState> access, SessionEventsReader readEvents,
             IServerLane lane, TimeProvider time, Action<string> log, int? window = Window, RemoteTranscriptCache? cache = null,
-            int prefetch = Prefetch) {
+            int prefetch = Prefetch, bool skipInjectedHistory = false) {
         _sessionId = sessionId;
+        _skipInjectedHistory = skipInjectedHistory;
         _window = window;
         _prefetch = prefetch;
         _cache = cache;
@@ -405,6 +408,7 @@ internal sealed class RemoteTranscriptFeed : IPagedTranscriptFeed {
         foreach (var evt in page.Events ?? []) {
             if (evt.EventNumber >= below || evt.EventNumber <= above) continue;
             first ??= evt.EventNumber;
+            if (_skipInjectedHistory && evt.IsInjectedHistory) continue;
             if (evt.Body is { } body && Project(evt.EventType, body.GetRawText(), evt.Vendors, null, evt.EventNumber, evt.Timestamp, scheduled) is { } line)
                 lines.Add(line);
         }
@@ -593,7 +597,7 @@ internal sealed class RemoteTranscriptFeed : IPagedTranscriptFeed {
                 }
                 ProjectedLine? line;
                 try {
-                    line = Project(envelope.EventType, envelope.JsonPayload, null, envelope.JsonMetadata, offset, envelope.Timestamp, scheduled);
+                    line = _skipInjectedHistory && IsInjected(envelope.JsonMetadata) ? null : Project(envelope.EventType, envelope.JsonPayload, null, envelope.JsonMetadata, offset, envelope.Timestamp, scheduled);
                 } catch {
                     lock (_lock) _projecting--;
                     throw;
@@ -630,6 +634,19 @@ internal sealed class RemoteTranscriptFeed : IPagedTranscriptFeed {
         ChatProjectionResult projected;
         lock (scheduled) projected = TranscriptChat.Project(new CanonicalEvent(eventType, payload, Guid.Empty, at), _rules, scheduled);
         return projected.Envelopes.Count == 0 && projected.SubmittedInputs.Count == 0 && projected.LiteralInputs.Count == 0 && projected.Runs.Count == 0 ? null : new(projected, offset);
+    }
+
+    /// The server's mark on a stored event: its grant id, 32 lowercase hex; anything else reads as unmarked.
+    static bool IsInjected(string? metadata) {
+        if (string.IsNullOrEmpty(metadata)) return false;
+        try {
+            using var doc = JsonDocument.Parse(metadata);
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("$injectedHistory", out var grant) && grant.ValueKind == JsonValueKind.String
+                && grant.GetString() is { Length: 32 } id && id.All(static c => c is >= '0' and <= '9' or >= 'a' and <= 'f');
+        } catch (JsonException) {
+            return false;
+        }
     }
 
     /// A verdict belongs to the attempt that reached it: one landing after its run was stopped
