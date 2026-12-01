@@ -1,0 +1,177 @@
+using System.Reactive.Linq;
+using System.Reactive.Subjects;
+using Capacitor.App.Services;
+using Capacitor.App.ViewModels;
+using Capacitor.App.ViewModels.GroupChats;
+using Capacitor.Client.GroupChats;
+using Capacitor.Remote.Models;
+using NSubstitute;
+using static Capacitor.App.Tests.Unit.ViewModels.GroupChats.GroupChatRig;
+
+namespace Capacitor.App.Tests.Unit.ViewModels.GroupChats;
+
+/// A grouped composer posts to the group's messages route with its own message id; without a group it is the host's own input.
+public class GroupChatInputTests {
+    static Task Run(Func<Task> body) => AvaloniaSession.WithImmediateRxScheduler(body);
+
+    static ServerChatInput Own(GroupChatRig rig) => new("a1", rig.Lane, Observable.Return(SessionAccessState.Established),
+        new BehaviorSubject<ChatSessionInfo>(new("Running", "Running", "claude", null, null, null, false, "", "s-host")), hasTerminal: true);
+
+    static async Task<GroupChatInput> Grouped(GroupChatRig rig) {
+        var input = new GroupChatInput(Own(rig), rig.Session, rig.Client, HostedHarnessCatalog.LabelFor);
+        await rig.ReadyAsync();
+        return input;
+    }
+
+    static void Answer(GroupChatRig rig, params GroupChatCallKind[] kinds) {
+        var calls = new Queue<GroupChatCallKind>(kinds);
+        rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(_ => {
+            var kind = calls.Count > 0 ? calls.Dequeue() : GroupChatCallKind.Ok;
+            return Task.FromResult(new GroupChatCall<GroupChatWriteResponseDto>(kind,
+                kind == GroupChatCallKind.Ok ? new() { GroupId = "g1" } : null,
+                kind == GroupChatCallKind.Refused ? GroupChatRefusalCodes.GroupClosed : null));
+        });
+    }
+
+    static List<PostGroupChatMessageRequestDto> Posts(GroupChatRig rig) =>
+        [.. rig.Client.ReceivedCalls().Where(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.PostAsync))
+            .Select(c => (PostGroupChatMessageRequestDto)c.GetArguments()[1]!)];
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_grouped_send_never_calls_SendUserInput() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Epoch: 1));
+        Answer(rig);
+        using var input = await Grouped(rig);
+
+        var outcome = await input.SendAsync("go on", [], default);
+
+        await Assert.That(outcome).IsEqualTo(ChatSendOutcome.Accepted);
+        await Assert.That(rig.Lane.UserInputs).IsEmpty();
+        await rig.Client.Received(1).PostAsync("g1", Arg.Is<PostGroupChatMessageRequestDto>(r => r.Text == "go on"), Arg.Any<CancellationToken>());
+        await Assert.That(input.Hint).IsEqualTo("Enter sends to Claude Code · Shift+Enter for a new line");
+        await Assert.That(input.CanAttach).IsFalse();
+        await Assert.That(input.AttachHint).IsEqualTo(GroupChatInput.AttachUnavailable);
+        await Assert.That(input.CanSendKeys || input.CanResubmit || input.CanDiscardQueued).IsFalse();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_retry_after_an_unknown_outcome_reuses_the_message_id() => Run(async () => {
+        using var rig = new GroupChatRig();
+        Answer(rig, GroupChatCallKind.Unknown, GroupChatCallKind.Ok);
+        using var input = await Grouped(rig);
+
+        var outcome = await input.SendAsync("go on", [], default);
+
+        var posts = Posts(rig);
+        await Assert.That(outcome).IsEqualTo(ChatSendOutcome.Accepted);
+        await Assert.That(posts.Count).IsEqualTo(2);
+        await Assert.That(posts[0].MessageId).IsNotNull();
+        await Assert.That(posts[1].MessageId).IsEqualTo(posts[0].MessageId);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Two_unknown_outcomes_leave_the_send_unconfirmed_and_its_resend_keeps_the_id() => Run(async () => {
+        using var rig = new GroupChatRig();
+        Answer(rig, GroupChatCallKind.Unknown, GroupChatCallKind.Unknown, GroupChatCallKind.Ok);
+        using var input = await Grouped(rig);
+
+        await Assert.That(await input.SendAsync("go on", [], default)).IsEqualTo(ChatSendOutcome.Unconfirmed);
+        await Assert.That(await input.SendAsync("go on", [], default)).IsEqualTo(ChatSendOutcome.Accepted);
+
+        await Assert.That(Posts(rig).Select(p => p.MessageId).Distinct().Count()).IsEqualTo(1);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Two_sends_carry_two_ids() => Run(async () => {
+        using var rig = new GroupChatRig();
+        Answer(rig);
+        using var input = await Grouped(rig);
+
+        await input.SendAsync("go on", [], default);
+        await input.SendAsync("go on", [], default);
+
+        await Assert.That(Posts(rig).Select(p => p.MessageId).Distinct().Count()).IsEqualTo(2);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_refusal_is_rejected_with_its_sentence() => Run(async () => {
+        using var rig = new GroupChatRig();
+        Answer(rig, GroupChatCallKind.Refused);
+        using var input = await Grouped(rig);
+
+        await Assert.That(await input.SendAsync("go on", [], default)).IsEqualTo(ChatSendOutcome.Rejected);
+        await Assert.That(input.Hint).IsEqualTo("This conversation is closed.");
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_hidden_group_is_rejected() => Run(async () => {
+        using var rig = new GroupChatRig();
+        Answer(rig, GroupChatCallKind.NotFound);
+        using var input = await Grouped(rig);
+
+        await Assert.That(await input.SendAsync("go on", [], default)).IsEqualTo(ChatSendOutcome.Rejected);
+        await Assert.That(input.Hint).IsEqualTo("You can't send to this conversation");
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_closed_group_takes_no_text() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Detail = DetailWith("host", GroupChatStates.Closed);
+        using var input = await Grouped(rig);
+
+        await Assert.That(input.Availability).IsEqualTo(SendAvailability.Ended);
+        await Assert.That(input.CanAcceptText).IsFalse();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Interrupt_cancels_the_running_turn() => Run(async () => {
+        using var rig = new GroupChatRig();
+        var running = Guid.NewGuid();
+        rig.Detail = DetailWith("codex", GroupChatStates.Open,
+            Turn(GroupChatStates.Running, kind: GroupChatTurnKinds.Introduce, participant: "codex"),
+            Turn(GroupChatStates.Running, id: running));
+        using var input = await Grouped(rig);
+
+        await Assert.That(input.CanInterrupt).IsTrue();
+        await input.InterruptAsync(default);
+
+        await rig.Client.Received(1).CancelTurnAsync("g1", running, Arg.Any<CancellationToken>());
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task An_introduction_alone_is_not_interruptible() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Detail = DetailWith("host", GroupChatStates.Open, Turn(GroupChatStates.Running, kind: GroupChatTurnKinds.Introduce));
+        using var input = await Grouped(rig);
+
+        await Assert.That(input.CanInterrupt).IsFalse();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Without_a_group_every_member_delegates() => Run(async () => {
+        using var rig = new GroupChatRig(listedGroup: null);
+        rig.Connect();
+        var own = Own(rig);
+        using var input = new GroupChatInput(own, rig.Session, rig.Client, HostedHarnessCatalog.LabelFor);
+
+        await Assert.That(input.CanAttach).IsEqualTo(own.CanAttach);
+        await Assert.That(input.Hint).IsEqualTo(own.Hint);
+        await Assert.That(input.Availability).IsEqualTo(own.Availability);
+        await Assert.That(input.CanInterrupt).IsEqualTo(own.CanInterrupt);
+        await input.SendAsync("go on", [], default);
+
+        await Assert.That(rig.Lane.UserInputs.Select(u => u.Text)).IsEquivalentTo(["go on"]);
+        await rig.Client.DidNotReceiveWithAnyArgs().PostAsync(default!, default!, default);
+    });
+}
