@@ -22,13 +22,17 @@ The hook must go away however kcap was removed.
 ## Goals
 
 - A missing binary never prints anything and never fails a git command.
-- The entry removes itself the first time git runs it after the binary has gone.
+- The hook removes itself the first time git runs it after the binary has gone.
+- No interleaving of a hook run with a refresh, and no refresh that dies halfway, leaves the git config in a
+  state git refuses.
 - A binary that only disappeared for a moment gets its hook back at the next refresh. This happens during an
   npm upgrade, an app update, or when the app takes over an npm install.
 
 ## Non-goals
 
 - Guarding against hand edits that leave half a section. That check is git's own.
+- The desktop app on macOS and Linux runs no refresh after an in-app update, so an app install keeps an older
+  entry until `kcap setup` or a plugin install moves it.
 - Cleaning up entries left by kcap installs already removed. None of our code runs there any more.
 
 ## Anti-goals
@@ -40,55 +44,61 @@ The hook must go away however kcap was removed.
 
 1. **Remove on the first miss.** One shell line, nothing else. A commit that lands while an upgrade swaps
    the binary loses the hook, and only `kcap setup` brings it back.
-2. **Remove on the first miss and leave a marker in kcap's own folder; refresh puts the hook back when it
-   finds one.** Chosen. Removes the hook however kcap was uninstalled, and heals the upgrade race at the next
-   refresh, which runs after every upgrade and app update. A section the user deletes by hand stays deleted,
-   because no marker is written for it.
-3. **Remove only after the binary has been missing for a day.** No marker, but date arithmetic in the user's
-   git config, and refresh still has to clear the timestamp, so it is no simpler than 2.
+2. **Remove the section from `~/.gitconfig` on the first miss and leave a marker in kcap's own folder;
+   refresh puts the hook back when it finds one.** git writes one key per call, so a refresh takes several
+   calls, and a hook removing the section between them leaves events without a command. A refresh that dies
+   there, or two failed writes in a row, leaves it that way, and then every `git add` and `git commit` fails.
+   The marker races the hook the same way.
+3. **Remove only after the binary has been missing for a day.** Date arithmetic in the user's git config, and
+   the same multi-call writes as 2.
+4. **Keep the hook in a file of kcap's own, which `~/.gitconfig` includes; the hook deletes the file on the
+   first miss.** Chosen. kcap replaces the file in one step, so no reader ever sees half a hook, and git skips
+   an include whose file is missing without a word (checked on git 2.54). The include line records that the
+   user opted in, so it takes the marker's place: a refresh rewrites the file while the line is there, and
+   adds nothing once the user takes it out. After kcap is gone, one include line naming a missing file stays.
 
 ## Design
 
-- `hook.kcap.command` becomes:
+- The hook file is `~/.config/kcap/git-hook.gitconfig`, anchored to the home rather than `KCAP_CONFIG_DIR`,
+  because the global git config belongs to the home. kcap writes it whole (temporary file, then rename):
 
   ```
-  [ -f '<bin>' ] || { case $(git config --file '<config>' --get hook.kcap.command) in *''\''<bin>'\'' git-hook') git config --file '<config>' --remove-section hook.kcap && true > '<marker>';; esac; exit 0; } 2>/dev/null; exec '<bin>' git-hook
+  # kcap's git hook, rewritten by kcap. Off: git config --global hook.kcap.enabled false
+  [hook "kcap"]
+  	command = "<command>"
+  	event = post-commit
+  	event = post-merge
+  ```
+
+  The value is double-quoted, because the command holds `;` and `#`, which otherwise start a comment.
+- The global config (`~/.gitconfig`, or the XDG file when only that exists) gets `include.path = <hook file>`,
+  one git call. The user's `hook.kcap.enabled` stays there, untouched.
+- The command:
+
+  ```
+  [ -f '<bin>' ] || { case $(git config --file '<hook file>' --get hook.kcap.command) in *''\''<bin>'\'' git-hook') rm -f '<hook file>';; esac; exit 0; } 2>/dev/null; exec '<bin>' git-hook
   ```
 
   - It ends in the kcap invocation, because git appends `"$@"` to a shell command, and post-merge passes its
     squash flag that way.
-  - It removes the section only while the stored command still runs the missing binary. A git process that read
-    the config before an upgrade repointed it (a long rebase or cherry-pick) runs the old command for every commit
-    it makes, and must leave the new entry alone. A section the user deleted therefore leaves no marker either.
-  - The marker is written only after the section is gone, with `true` rather than `:`: a failed redirection on a
-    special builtin ends a POSIX sh before `exit 0`.
+  - It deletes the file only while the file still runs the missing binary. A git process that read the config
+    before an upgrade moved kcap (a long rebase or cherry-pick) runs the old command for every commit it makes,
+    and must leave the rewritten file alone.
   - A bare `kcap`, written when kcap cannot find its own path, is checked with `command -v`, as `exec` resolves it.
   - Paths are single-quoted for sh; backslashes become slashes only on Windows.
-- `<config>` is the file the installer wrote to. `<marker>` is `~/.config/kcap/git-hook-removed`, anchored to
-  the home rather than `KCAP_CONFIG_DIR`, because the global git config belongs to the home. If that folder is
-  gone the marker write fails silently, and nothing needs to come back.
-- **Refresh:**
-  - it takes the marker first, by moving it, so a hook that removes the entry after that leaves a new one;
-  - with an entry present, it repoints the entry as it does today;
-  - with no entry and a marker taken, it writes the entry again, and leaves the marker again if that fails;
-  - with neither, it does nothing.
-
-  `kcap plugin install --if-installed` calls refresh whether or not an entry exists, since an entry the hook
-  removed is exactly the case refresh now handles. Install also takes the marker; remove deletes it.
-- **Writing the entry** takes several git calls, and a hook can remove the section between them. Events without
-  a command make every `git add` and `git commit` on the machine fail, while `git config` keeps working, so the
-  installer reads the entry back after writing it, writes it again on a mismatch (three attempts), and removes
-  the events if it never comes out whole.
-- **Probe:** it asks whether the entry runs this binary: the command is either the old bare `'<bin>' git-hook`,
-  or starts with this binary's guard and ends with `; exec '<bin>' git-hook`. A repository override that only
-  ends in the invocation (`echo '<bin>' git-hook`) does not count. The daemon, which knows only the CLI path,
-  needs neither the config file nor the marker path.
-- Existing entries move to the new form at the next upgrade's refresh, because the stored command no longer
-  matches the expected one.
-- Help: `help-plugin.txt` Notes and `help-uninstall.txt` say the hook removes itself once kcap's binary is gone,
-  and that refresh puts back one it removed that way.
-- `AGENTS.md` gets one invariant line (my call): the hook removes itself when its binary is missing, and refresh
-  restores only a hook that removed itself.
+- **Install** writes the file if its content differs, adds the include line if it is missing, and moves an
+  entry older kcap wrote into `~/.gitconfig` itself into the file, unsetting its events before its command.
+- **Refresh** (`kcap plugin install --if-installed`, after every upgrade and app update) does the same, but only
+  when the global config includes the file or still holds an older entry.
+- **Remove** unsets the include line (matched exactly), removes an older entry, and deletes the file.
+- **Probe:** the entry counts only when its command is exactly the one kcap writes for this binary and file, or
+  the bare `'<bin>' git-hook` older kcap wrote, which stays until a refresh moves it. The CLI and the daemon
+  both know the binary and the home, so they compute the same command.
+- The desktop app's CLI adoption reads the hook file among the files that can name an install.
+- Help: `help-plugin.txt` Notes and `help-uninstall.txt` name the file and say the hook deletes it once kcap's
+  binary is gone.
+- `AGENTS.md` gets one invariant (my call): the hook lives in its own included file, which it deletes once its
+  binary is gone, and refresh rewrites the file only while the include line is there.
 
 ## Left to the builder
 

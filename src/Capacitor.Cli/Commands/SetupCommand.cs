@@ -1263,7 +1263,7 @@ sealed class SetupCommand(
         if (installResult.AnyHooksInstalled && gitHook.Install(out var gitConfigChanged)) {
             WriteLine(GitHookLine(GitHookInstaller.InstalledGitVersion()));
 
-            if (gitConfigChanged) installedPaths.Add(gitHook.ConfigFilePath);
+            if (gitConfigChanged) installedPaths.AddRange([gitHook.ConfigFilePath, gitHook.HookFilePath]);
         }
 
         // Ticking Codex is consent to kcap's hooks running there, and codex exec never asks for it itself.

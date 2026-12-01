@@ -2,16 +2,21 @@ using System.Diagnostics;
 using System.Globalization;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Mcp;
+using Capacitor.Cli.Core.Skills;
 using Capacitor.Cli.Recording;
 
 namespace Capacitor.Cli;
 
 /// <summary>
-/// kcap's config hook (git 2.54+) in the global git config, which an older git ignores. Leaves
-/// <c>hook.kcap.enabled</c>, the user's off switch, as it finds it. Once its binary is gone the hook
-/// takes its own entry out and leaves <see cref="RemovedMarkerPath"/>, so that a refresh puts back only
-/// what the hook removed, never what the user did.
+/// kcap's config hook (git 2.54+), which an older git ignores. It lives in <see cref="HookFilePath"/>, which the
+/// global git config includes; the include line is the user's opt-in, which a refresh never adds. Leaves
+/// <c>hook.kcap.enabled</c>, the user's off switch, as it finds it.
 /// </summary>
+/// <remarks>
+/// Not a section in the global config itself: writing one takes several git calls, and a hook removing it between
+/// them leaves events without a command, which stops every git add and commit on the machine. The file is replaced
+/// whole, and the hook deletes it once kcap's binary is gone.
+/// </remarks>
 /// <param name="gitTimeout">Caps each git call; a test on a loaded runner passes a longer one.</param>
 sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = null, TimeSpan? gitTimeout = null) {
     // Not reference-transaction: when that hook fails, git refuses the commit. post-commit also fires
@@ -22,47 +27,72 @@ sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = 
 
     const string Section = $"hook.{GitHookProbe.Name}";
 
+    public string HookFilePath => GitHookProbe.FileIn(home);
+
     public bool Install() => Install(out _);
 
-    /// <param name="changed">Whether this call wrote the config, as opposed to finding it current.</param>
-    public bool Install(out bool changed) => Apply(install: true, out changed);
+    /// <param name="changed">Whether this call wrote a file, as opposed to finding the hook current.</param>
+    public bool Install(out bool changed) {
+        changed = false;
+
+        // The file goes first, so the include never names one that is not there yet.
+        if (ReadHookFile() != Content()) {
+            if (!WriteHookFile()) return false;
+            changed = true;
+        }
+
+        if (!Includes()) {
+            if (Git("--add", "include.path", HookFilePath) is null) return false;
+            changed = true;
+        }
+
+        if (InlineEntry() is not null) {
+            if (!RemoveInlineEntry()) return false;
+            changed = true;
+        }
+
+        return true;
+    }
 
     /// <summary>
-    /// Repoints an entry already there at this binary, or puts back one the hook removed, and adds none otherwise.
+    /// Rewrites the hook file of an install the global config includes, whether the hook deleted it or it runs
+    /// another binary, and moves an entry older kcap wrote into the config itself; adds none.
     /// </summary>
-    /// <returns>False only when a write failed, which keeps the marker for the next refresh.</returns>
-    public bool Refresh() => Apply(install: false, out _);
+    public bool Refresh() => !IsInstalled() || Install();
 
-    // The marker goes before the entry is read: a hook removing the entry after that leaves a new one.
-    bool Apply(bool install, out bool changed) {
-        var removed = TakeRemovalMarker();
-        var entry   = Entry();
-
-        changed = entry != Expected() && (install || removed || entry is not null);
-
-        if (!changed || Write()) return true;
-
-        if (removed) LeaveRemovalMarker();
-
-        return false;
-    }
+    public bool IsInstalled() => Includes() || InlineEntry() is not null;
 
     public bool Remove() {
         // No git reads an entry when none runs, so there is nothing to remove. With a working git, a
-        // config it cannot read is a failure: --remove-section on a missing section fails the same way.
-        if (!File.Exists(ConfigFile()) || InstalledGitVersion(gitTimeout) is null) return ForgetRemoval();
+        // config it cannot read is a failure.
+        if (!File.Exists(ConfigFile()) || InstalledGitVersion(gitTimeout) is null) return DeleteHookFile();
         if (Git("--list") is null) return false;
+        if (Includes() && Git("--unset-all", "include.path", Exactly(HookFilePath)) is null) return false;
+        if (InlineEntry() is not null && !RemoveInlineEntry()) return false;
 
-        return (Entry() is null || Git("--remove-section", Section) is not null) && ForgetRemoval();
+        return DeleteHookFile();
     }
 
-    // A move, so that a marker the hook leaves between looking and deleting is never deleted unseen.
-    bool TakeRemovalMarker() {
-        var taken = $"{RemovedMarkerPath}.{Environment.ProcessId}";
+    // The native binary rather than the npm launcher on PATH, which adds half a second to every commit
+    // on the machine.
+    string Command() => GitHookProbe.CommandFor(KcapBinaryCommand.Resolve(resolveBinaryPath), HookFilePath);
 
+    // A config value in double quotes, because the command holds ; and #, which otherwise start a comment.
+    string Content() =>
+        $"# kcap's git hook, rewritten by kcap. Off: git config --global {Section}.enabled false\n"
+      + $"[hook \"{GitHookProbe.Name}\"]\n"
+      + $"\tcommand = \"{Command().Replace("\\", "\\\\").Replace("\"", "\\\"")}\"\n"
+      + string.Concat(Events.Select(hookEvent => $"\tevent = {hookEvent}\n"));
+
+    string? ReadHookFile() {
+        try { return File.ReadAllText(HookFilePath); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { return null; }
+    }
+
+    bool WriteHookFile() {
         try {
-            File.Move(RemovedMarkerPath, taken, overwrite: true);
-            File.Delete(taken);
+            Directory.CreateDirectory(Path.GetDirectoryName(HookFilePath)!);
+            AtomicFile.Replace(HookFilePath, Content());
 
             return true;
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
@@ -70,52 +100,32 @@ sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = 
         }
     }
 
-    void LeaveRemovalMarker() {
-        try { File.WriteAllBytes(RemovedMarkerPath, []); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-    }
+    bool DeleteHookFile() {
+        try {
+            File.Delete(HookFilePath);
 
-    bool ForgetRemoval() {
-        try { File.Delete(RemovedMarkerPath); }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-
-        return true;
-    }
-
-    public bool IsInstalled() => Entry() is not null;
-
-    // The native binary rather than the npm launcher on PATH, which adds half a second to every commit
-    // on the machine.
-    string Command() => GitHookProbe.CommandFor(KcapBinaryCommand.Resolve(resolveBinaryPath), ConfigFile(), RemovedMarkerPath);
-
-    /// <summary>
-    /// Left by the hook when it took its own entry out. Beside the global git config's home, not under
-    /// <c>KCAP_CONFIG_DIR</c>, because that config belongs to the home.
-    /// </summary>
-    public string RemovedMarkerPath => Path.Combine(home.Path, ".config", "kcap", "git-hook-removed");
-
-    string Expected() =>
-        string.Join('\n', [$"{Section}.command {Command()}", ..Events.Select(hookEvent => $"{Section}.event {hookEvent}")]);
-
-    string? Entry() => Git("--get-regexp", $@"^hook\.{GitHookProbe.Name}\.(command|event)$");
-
-    // Several calls, and a hook whose binary an upgrade is replacing can take the section out between them. Events
-    // left without a command stop every git add and commit on the machine, so the result is checked, and a write
-    // that never comes out whole leaves no events at all.
-    bool Write() {
-        const string events = $"{Section}.event";
-
-        for (var attempt = 0; attempt < 3; attempt++) {
-            // Fails on a first install, when there is nothing to unset yet.
-            Git("--unset-all", events);
-
-            if (Git($"{Section}.command", Command()) is null || !Events.All(hookEvent => Git("--add", events, hookEvent) is not null)) break;
-            if (Entry() == Expected()) return true;
+            return true;
+        } catch (DirectoryNotFoundException) {
+            return true;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            return false;
         }
+    }
 
-        Git("--unset-all", events);
+    // git matches a value pattern as a POSIX extended regex.
+    static string Exactly(string value) =>
+        $"^{string.Concat(value.Select(c => @"\.[]()*+?{}|^$".Contains(c) ? $@"\{c}" : c.ToString()))}$";
 
-        return false;
+    bool Includes() => Git("--get-all", "include.path")?.Split('\n').Contains(HookFilePath) == true;
+
+    string? InlineEntry() => Git("--get-regexp", $@"^hook\.{GitHookProbe.Name}\.(command|event)$");
+
+    // Events before the command: events left without one stop every git add and commit on the machine.
+    bool RemoveInlineEntry() {
+        Git("--unset-all", $"{Section}.event");
+        Git("--unset-all", $"{Section}.command");
+
+        return InlineEntry() is null;
     }
 
     public string ConfigFilePath => ConfigFile();

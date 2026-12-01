@@ -8,9 +8,12 @@ namespace Capacitor.Cli.Recording.Tests.Unit;
 public class GitHookProbeTests {
     const string Session = "s1";
     const string Binary = "/opt/kcap";
+    const string HookFile = "/h/.config/kcap/git-hook.gitconfig";
 
-    // The whole command older kcap wrote, which an installed entry holds until a refresh rewrites it.
+    // The whole command older kcap wrote into the git config itself, which stays there until a refresh moves it.
     const string Invocation = "'/opt/kcap' git-hook";
+
+    static string Command(string binary = Binary) => GitHookProbe.CommandFor(binary, HookFile);
 
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
@@ -20,7 +23,7 @@ public class GitHookProbeTests {
         Task.FromResult(arguments.StartsWith("hook list", StringComparison.Ordinal) ? hookList : command);
 
     Task<bool> Covers(bool claimed, CommandRunner run, string sessionId = Session) =>
-        GitHookProbe.CoversAsync(sessionId, "/repo", _ => claimed, Binary, _time, run);
+        GitHookProbe.CoversAsync(sessionId, "/repo", _ => claimed, Binary, HookFile, _time, run);
 
     [Test]
     [Arguments("kcap", true)]
@@ -32,6 +35,10 @@ public class GitHookProbeTests {
 
     [Test]
     public async Task A_claimed_session_with_this_binarys_hook_is_covered() =>
+        await Assert.That(await Covers(claimed: true, Git("kcap", Command()))).IsTrue();
+
+    [Test]
+    public async Task An_entry_older_kcap_wrote_for_this_binary_covers() =>
         await Assert.That(await Covers(claimed: true, Git("kcap", Invocation))).IsTrue();
 
     [Test]
@@ -49,21 +56,17 @@ public class GitHookProbeTests {
 
     /// <summary>An entry left by a moved or removed kcap is listed and runs nothing.</summary>
     [Test]
-    public async Task A_hook_entry_naming_another_binary_does_not_cover() =>
+    public async Task A_hook_entry_naming_another_binary_does_not_cover() {
         await Assert.That(await Covers(claimed: true, Git("kcap", "'/gone/kcap' git-hook"))).IsFalse();
+        await Assert.That(await Covers(claimed: true, Git("kcap", Command("/gone/kcap")))).IsFalse();
+    }
 
+    /// <summary>A repository can override the command, and one that only looks like kcap's can skip it.</summary>
     [Test]
-    public async Task A_guarded_hook_entry_for_this_binary_covers() =>
-        await Assert.That(await Covers(claimed: true, Git("kcap", GitHookProbe.CommandFor("/opt/kcap", "/h/.gitconfig", "/h/m")))).IsTrue();
-
-    [Test]
-    public async Task A_guarded_hook_entry_for_another_binary_does_not_cover() =>
-        await Assert.That(await Covers(claimed: true, Git("kcap", GitHookProbe.CommandFor("/gone/kcap", "/h/.gitconfig", "/h/m")))).IsFalse();
-
-    /// <summary>A repository can override the command; one that only prints the invocation files nothing.</summary>
-    [Test]
-    public async Task A_command_that_only_ends_in_the_invocation_does_not_cover() =>
-        await Assert.That(await Covers(claimed: true, Git("kcap", $"echo {Invocation}"))).IsFalse();
+    [Arguments("echo '/opt/kcap' git-hook")]
+    [Arguments("[ -n \"$CI\" ] && exit 0; '/opt/kcap' git-hook")]
+    public async Task A_command_kcap_did_not_write_does_not_cover(string command) =>
+        await Assert.That(await Covers(claimed: true, Git("kcap", command))).IsFalse();
 
     [Test]
     public async Task A_hook_git_does_not_list_does_not_cover() =>
@@ -71,15 +74,15 @@ public class GitHookProbeTests {
 
     [Test]
     public async Task A_session_is_observed_as_covered_and_a_subagent_as_its_parents() {
-        await Assert.That(await GitHookProbe.ObservationAsync(Config.Root, Session, null, "/repo", _ => true, Binary, _time, Git("kcap", Invocation)))
+        await Assert.That(await GitHookProbe.ObservationAsync(Config.Root, Session, null, "/repo", _ => true, Binary, HookFile, _time, Git("kcap", Command())))
             .IsTypeOf<CommitObservation.Covered>();
-        await Assert.That(await GitHookProbe.ObservationAsync(Config.Root, Session, "a1", "/repo", _ => true, Binary, _time, Git("kcap", Invocation)))
+        await Assert.That(await GitHookProbe.ObservationAsync(Config.Root, Session, "a1", "/repo", _ => true, Binary, HookFile, _time, Git("kcap", Command())))
             .IsTypeOf<CommitObservation.Subagent>();
     }
 
     [Test]
     public async Task An_uncovered_session_is_observed_as_uncovered() =>
-        await Assert.That(await GitHookProbe.ObservationAsync(Config.Root, Session, null, "/repo", _ => false, Binary, _time, Git("kcap", Invocation)))
+        await Assert.That(await GitHookProbe.ObservationAsync(Config.Root, Session, null, "/repo", _ => false, Binary, HookFile, _time, Git("kcap", Command())))
             .IsTypeOf<CommitObservation.Uncovered>();
 
     [Test, RunOn(OS.Windows)]
@@ -92,12 +95,11 @@ public class GitHookProbeTests {
         await Assert.That(GitHookProbe.InvocationFor(@"/opt/a\b/kcap")).IsEqualTo(@"'/opt/a\b/kcap' git-hook");
 
     [Test]
-    public async Task The_guarded_command_quotes_every_path_for_sh() {
-        var command = GitHookProbe.CommandFor("/opt/it's/kcap", "/home/it's/.gitconfig", "/home/it's/.config/kcap/git-hook-removed");
+    public async Task The_hook_command_quotes_every_path_for_sh() {
+        var command = GitHookProbe.CommandFor("/opt/it's/kcap", "/home/it's/.config/kcap/git-hook.gitconfig");
 
         await Assert.That(command).StartsWith("""[ -f '/opt/it'\''s/kcap' ]""");
-        await Assert.That(command).Contains("""'/home/it'\''s/.gitconfig'""");
-        await Assert.That(command).Contains("""'/home/it'\''s/.config/kcap/git-hook-removed'""");
+        await Assert.That(command).Contains("""'/home/it'\''s/.config/kcap/git-hook.gitconfig'""");
         await Assert.That(command).EndsWith(GitHookProbe.InvocationFor("/opt/it's/kcap"));
     }
 }

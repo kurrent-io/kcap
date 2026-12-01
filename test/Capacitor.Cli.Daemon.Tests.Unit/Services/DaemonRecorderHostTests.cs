@@ -10,12 +10,13 @@ public class DaemonRecorderHostTests {
     const string Session = "0123456789abcdef0123456789abcdef";
 
     const string Cli = "/opt/kcap/kcap";
+    const string HookFile = "/h/.config/kcap/git-hook.gitconfig";
 
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
     DaemonRecorderHost Host(string? kcapCli) => new(
-        Config.Root, kcapCli, TimeProvider.System, () => { }, (_, _, _) => { }, _ => { },
-        (_, arguments, _, _) => Task.FromResult<string?>(arguments.StartsWith("hook list", StringComparison.Ordinal) ? GitHookProbe.Name : GitHookProbe.InvocationFor(Cli)));
+        Config.Root, kcapCli, HookFile, TimeProvider.System, () => { }, (_, _, _) => { }, _ => { },
+        (_, arguments, _, _) => Task.FromResult<string?>(arguments.StartsWith("hook list", StringComparison.Ordinal) ? GitHookProbe.Name : GitHookProbe.CommandFor(Cli, HookFile)));
 
     /// <summary>No hook has claimed this session in the claims file, and nothing here needs one to: the daemon started
     /// the process.</summary>

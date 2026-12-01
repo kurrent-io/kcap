@@ -156,7 +156,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
             },
             (source, log, stop, beat) => new RecorderHousekeeping(
                 source.Recording, source.SkipTitle || !TitlesAllowed(config, logger, source.Recording), parentPid: null,
-                new DaemonRecorderHost(config.ConfigRoot, config.KcapCliPath, time, stop, (session, vendor, path) => HandOffTitle(config, logger, session, vendor, path), log),
+                new DaemonRecorderHost(config.ConfigRoot, config.KcapCliPath, GitHookProbe.FileIn(config.Home), time, stop, (session, vendor, path) => HandOffTitle(config, logger, session, vendor, path), log),
                 config.ConfigRoot, config.Profiles, harnesses, http, router, time, accounts, config.Home, log, beat) {
                 Carry = post => recorder!.CarryAsync(source.SessionId, post),
             },

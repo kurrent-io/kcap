@@ -13,36 +13,39 @@ public static class GitHookProbe {
     static readonly TimeSpan GitTimeout = TimeSpan.FromSeconds(3);
 
     /// <summary>
+    /// The file kcap's git hook lives in, which the global git config includes. kcap writes it whole, and the hook
+    /// deletes it once kcap's binary is gone; git skips an include whose file is missing.
+    /// </summary>
+    public static string FileIn(UserHome home) => Path.Combine(home.Path, ".config", "kcap", "git-hook.gitconfig");
+
+    /// <summary>
     /// How the hook runs <paramref name="binary"/>, the end of its command.
     /// </summary>
     public static string InvocationFor(string binary) => $"{PathArgument(binary)} git-hook";
 
     /// <summary>
-    /// The hook's command: it runs <paramref name="binary"/>, or, once that is gone, takes its own section out of
-    /// <paramref name="configFile"/> and leaves <paramref name="marker"/>, silently.
+    /// The hook's command: it runs <paramref name="binary"/>, or, once that is gone, deletes <paramref name="hookFile"/>,
+    /// silently.
     /// </summary>
     /// <remarks>
-    /// It must end in the invocation, because git appends <c>"$@"</c> to a shell command. It removes the section only
-    /// while that still runs the missing binary, because a git that read the config before an upgrade repointed it
-    /// still runs the old command, and leaves the marker only when it removed something. <c>true</c>, not <c>:</c>:
-    /// a failed redirection on a special builtin ends sh before <c>exit 0</c>.
+    /// It must end in the invocation, because git appends <c>"$@"</c> to a shell command. It deletes the file only
+    /// while that still runs the missing binary, because a git that read the config before an upgrade moved kcap
+    /// still runs the old command.
     /// </remarks>
-    public static string CommandFor(string binary, string configFile, string marker) {
-        var config = $"git config --file {PathArgument(configFile)}";
+    public static string CommandFor(string binary, string hookFile) {
+        var file = PathArgument(hookFile);
 
-        return $"{GuardFor(binary)} || {{ case $({config} --get hook.{Name}.command) in *{Quoted(InvocationFor(binary))}) "
-             + $"{config} --remove-section hook.{Name} && true > {PathArgument(marker)};; esac; exit 0; }} 2>/dev/null; exec {InvocationFor(binary)}";
+        return $"{GuardFor(binary)} || {{ case $(git config --file {file} --get hook.{Name}.command) in *{Quoted(InvocationFor(binary))}) "
+             + $"rm -f {file};; esac; exit 0; }} 2>/dev/null; exec {InvocationFor(binary)}";
     }
 
     /// <summary>
     /// Whether a hook <paramref name="command"/> runs <paramref name="binary"/>: the one <see cref="CommandFor"/>
-    /// builds, or the bare invocation older kcap wrote, which an entry holds until a refresh rewrites it.
+    /// builds, or the bare invocation older kcap wrote into the git config itself, which stays there until a refresh
+    /// moves it into the hook file.
     /// </summary>
-    public static bool Runs(string? command, string binary) =>
-        command == InvocationFor(binary)
-     || (command is not null
-      && command.StartsWith($"{GuardFor(binary)} || {{", StringComparison.Ordinal)
-      && command.EndsWith($"; exec {InvocationFor(binary)}", StringComparison.Ordinal));
+    public static bool Runs(string? command, string binary, string hookFile) =>
+        command == CommandFor(binary, hookFile) || command == InvocationFor(binary);
 
     // A bare name is what exec looks up on PATH.
     static string GuardFor(string binary) =>
@@ -64,23 +67,26 @@ public static class GitHookProbe {
     /// </summary>
     /// <param name="isClaimed">Whether a live agent process runs the session, so the git hook files its commits.</param>
     /// <param name="binary">The kcap binary the hook entry has to run.</param>
+    /// <param name="hookFile">The hook's file, from <see cref="FileIn"/>.</param>
     public static async Task<CommitObservation> ObservationAsync(
-            ConfigRoot config, string sessionId, string? agentId, string? cwd, Func<SessionId, bool> isClaimed, string binary, TimeProvider time, CommandRunner? run = null) {
-        if (!await CoversAsync(sessionId, cwd, isClaimed, binary, time, run)) return new CommitObservation.Uncovered();
+            ConfigRoot config, string sessionId, string? agentId, string? cwd, Func<SessionId, bool> isClaimed, string binary, string hookFile,
+            TimeProvider time, CommandRunner? run = null) {
+        if (!await CoversAsync(sessionId, cwd, isClaimed, binary, hookFile, time, run)) return new CommitObservation.Uncovered();
 
         return agentId is null ? new CommitObservation.Covered(SessionCommits.Of(config, SessionId.Parse(sessionId)!)) : new CommitObservation.Subagent();
     }
 
     /// <inheritdoc cref="ObservationAsync"/>
-    public static async Task<bool> CoversAsync(string sessionId, string? cwd, Func<SessionId, bool> isClaimed, string binary, TimeProvider time, CommandRunner? run = null) =>
+    public static async Task<bool> CoversAsync(
+            string sessionId, string? cwd, Func<SessionId, bool> isClaimed, string binary, string hookFile, TimeProvider time, CommandRunner? run = null) =>
         SessionId.Parse(sessionId) is { } session
      && isClaimed(session)
-     && await RunsInAsync(cwd ?? "", binary, run ?? RepositoryDetection.DefaultRunner(time));
+     && await RunsInAsync(cwd ?? "", binary, hookFile, run ?? RepositoryDetection.DefaultRunner(time));
 
     // Listed means git runs config hooks and the entry is enabled. The command must also run this
     // binary: an entry left by a moved or removed kcap is listed, files nothing, and would still
     // stop the server reading commits from the transcript.
-    static async Task<bool> RunsInAsync(string dir, string binary, CommandRunner run) =>
+    static async Task<bool> RunsInAsync(string dir, string binary, string hookFile, CommandRunner run) =>
         ListedIn(await run("git", "hook list post-commit", dir, GitTimeout))
-     && Runs(await run("git", $"config --get hook.{Name}.command", dir, GitTimeout), binary);
+     && Runs(await run("git", $"config --get hook.{Name}.command", dir, GitTimeout), binary, hookFile);
 }
