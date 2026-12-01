@@ -552,6 +552,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public HeapReclaimer? Reclaimer { get; init; }
     /// The composer's "Continue with…" chip; null where the session cannot take another agent.
     public ContinueWithViewModel? ContinueWith { get; init; }
+    /// The group's turn lines above the composer; null outside a workspace that can host a group.
+    public GroupTurnsViewModel? GroupTurns { get; init; }
     /// Raised once a turn has gone to the channel and was not refused.
     public event Action? TurnSubmitted;
     volatile string? _sessionId;
