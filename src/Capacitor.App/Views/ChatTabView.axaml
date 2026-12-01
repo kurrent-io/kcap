@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
+             xmlns:gc="clr-namespace:Capacitor.App.ViewModels.GroupChats"
              xmlns:views="clr-namespace:Capacitor.App.Views"
              xmlns:mv="using:MarkView.Avalonia"
              x:Class="Capacitor.App.Views.ChatTabView"
@@ -832,7 +833,7 @@
                      draft off a short window. The bleed lets Modern's card shadows clear the clip. -->
                 <ScrollViewer x:Name="ComposerActivity" Classes="composerOverflow composerBleed" ScrollChanged="OnComposerOverflowChanged"
                               AutomationProperties.Name="Session activity and queued messages">
-                <Grid Classes="composerBleed" RowDefinitions="Auto,Auto,Auto,Auto,Auto">
+                <Grid Classes="composerBleed" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto">
                 <!-- The subagents and commands that outlive the turn, folded to a count until opened. 5px
                      here plus the toggle's 8px puts the title where the queue banner puts its text. -->
                 <StackPanel Grid.Row="0">
@@ -1061,10 +1062,33 @@
                     </ItemsControl>
                 </ScrollViewer>
 
-                <Panel Grid.Row="2" Margin="0,0,0,8" IsVisible="{Binding HasQueuedMessages}" IsHitTestVisible="False">
+                <!-- The group's turns, above the queue: both are messages on their way to an agent. -->
+                <Panel Grid.Row="2" Margin="0,0,0,8" IsVisible="{Binding GroupTurns.HasRows, FallbackValue=False}" IsHitTestVisible="False">
                     <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
                 </Panel>
-                <Border x:Name="QueuedMessagesBanner" Classes="composerTrayCard" Grid.Row="2" Margin="0,0,0,8" Padding="13,10"
+                <Border x:Name="GroupTurnsStrip" Classes="composerTrayCard" Grid.Row="2" Margin="0,0,0,8" Padding="13,10"
+                        IsVisible="{Binding GroupTurns.HasRows, FallbackValue=False}">
+                    <ItemsControl x:Name="GroupTurnsList" ItemsSource="{Binding GroupTurns.Rows}">
+                        <ItemsControl.ItemTemplate>
+                            <DataTemplate x:DataType="gc:GroupTurnRow">
+                                <Grid Margin="0,2" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource KcapActivityBrush}"
+                                             IsVisible="{Binding IsRunning}" />
+                                    <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap"
+                                               VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
+                                    <Button Grid.Column="2" Classes="kcapGhost" Content="{Binding ActionLabel}" Command="{Binding ActCommand}"
+                                            IsVisible="{Binding HasAction}" Height="24" Padding="10,0" VerticalContentAlignment="Center"
+                                            FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
+                                </Grid>
+                            </DataTemplate>
+                        </ItemsControl.ItemTemplate>
+                    </ItemsControl>
+                </Border>
+
+                <Panel Grid.Row="3" Margin="0,0,0,8" IsVisible="{Binding HasQueuedMessages}" IsHitTestVisible="False">
+                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
+                </Panel>
+                <Border x:Name="QueuedMessagesBanner" Classes="composerTrayCard" Grid.Row="3" Margin="0,0,0,8" Padding="13,10"
                         IsVisible="{Binding HasQueuedMessages}">
                     <StackPanel Spacing="6">
                         <TextBlock Text="{Binding QueueSummary}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
@@ -1114,10 +1138,10 @@
                 </Border>
 
                 <!-- Messages held for the owner's approval: the owner decides each, a sender may withdraw their own. -->
-                <Panel Grid.Row="3" Margin="0,0,0,8" IsVisible="{Binding Held.HasItems, FallbackValue=False}" IsHitTestVisible="False">
+                <Panel Grid.Row="4" Margin="0,0,0,8" IsVisible="{Binding Held.HasItems, FallbackValue=False}" IsHitTestVisible="False">
                     <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
                 </Panel>
-                <Border x:Name="HeldMessagesBanner" Classes="composerTrayCard" Grid.Row="3" Margin="0,0,0,8" Padding="13,10"
+                <Border x:Name="HeldMessagesBanner" Classes="composerTrayCard" Grid.Row="4" Margin="0,0,0,8" Padding="13,10"
                         IsVisible="{Binding Held.HasItems, FallbackValue=False}">
                     <StackPanel Spacing="6">
                         <TextBlock Text="Held messages" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}" />
@@ -1169,7 +1193,7 @@
                 <!-- Inset to the cards' text edge; a horizontal StackPanel here would never wrap it. The
                      band does not scroll, so the line cap keeps a server-sent reason from pushing the
                      composer off-screen. -->
-                <StackPanel x:Name="ChatActivityBand" Grid.Row="4" Margin="14,0,14,8" Spacing="2"
+                <StackPanel x:Name="ChatActivityBand" Grid.Row="5" Margin="14,0,14,8" Spacing="2"
                             IsVisible="{Binding ShowsActivityNote}">
                     <TextBlock x:Name="ChatActivityNote"
                                Text="{Binding ActivityNote}" views:TrimmedTextTooltip.ShowOnlyWhenTrimmed="True" ToolTip.Tip="{Binding ActivityNote}"
