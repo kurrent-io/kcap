@@ -144,25 +144,60 @@ public class GroupTimelineTests {
         await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "in c0", "in c" }, CollectionOrdering.Matching);
     }
 
-    /// The server names the introduction's end only once it settles, so an open one hides the guest's whole session.
+    /// Whatever the introduction's state and whether the server named its end, neither its prompt (as a session row or as
+    /// a terminal message the server recorded from the guest's session) nor its acknowledgement shows; an open one hides the
+    /// guest's whole session, and a closed one leaves the guest's first group-dispatched turn and what follows.
     [Test]
-    [Arguments(GroupChatStates.Waiting, false)]
-    [Arguments(GroupChatStates.Running, false)]
-    [Arguments(GroupChatStates.Held, false)]
-    [Arguments(GroupChatStates.Settled, true)]
-    public async Task An_open_introduction_hides_the_guests_session(string state, bool shown) {
+    [Arguments(GroupChatStates.Waiting, false, false)]
+    [Arguments(GroupChatStates.Running, false, false)]
+    [Arguments(GroupChatStates.Held, false, false)]
+    [Arguments(GroupChatStates.Settled, true, true)]
+    [Arguments(GroupChatStates.Settled, false, true)]
+    [Arguments(GroupChatStates.Cancelled, false, true)]
+    [Arguments(GroupChatStates.Failed, false, true)]
+    [Arguments(GroupChatStates.Unclear, false, true)]
+    public async Task A_guests_introduction_never_shows(string state, bool named, bool answerShown) {
+        var codex = Detail().Participants[1];
         var detail = Detail() with {
-            Turns = [new() {
-                TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Introduce, MessageId = Guid.Empty,
-                State = state, RequestedAt = T0,
-            }],
+            Participants = [Detail().Participants[0], named ? codex with { IntroducedSessionId = CodexSession, IntroducedThrough = 2 } : codex],
+            Turns = [
+                new() { TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Introduce, MessageId = Guid.Empty, State = state, RequestedAt = T0 },
+                new() { TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Handoff, MessageId = Guid.NewGuid(),
+                    State = GroupChatStates.Waiting, RequestedAt = T0.AddSeconds(6) },
+            ],
         };
-        var built = GroupTimeline.Build(new(detail, [], new Dictionary<string, IReadOnlyList<ProjectedLine>> {
-            [HostSession] = [],
-            [CodexSession] = [Prompt(1, T0.AddSeconds(3), "<intro>"), Text(2, T0.AddSeconds(4), "understood")],
-        }), Label);
+        var recorded = Message(1, T0.AddSeconds(3), "<intro>") with { SourceSessionId = CodexSession };
+        var built = GroupTimeline.Build(new(detail, [recorded, MainChanged(2, T0.AddSeconds(5), "codex"), Message(3, T0.AddSeconds(6), "go on")],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> {
+                [HostSession] = [],
+                [CodexSession] = [
+                    Prompt(1, T0.AddSeconds(3), "<intro>"), Text(2, T0.AddSeconds(4), "understood"), Text(3, T0.AddSeconds(5), "still introducing"),
+                    Prompt(4, T0.AddSeconds(8), "<envelope>…go on"), Text(5, T0.AddSeconds(9), "on it"),
+                ],
+            }), Label);
 
-        await Assert.That(Texts(built).Contains("understood")).IsEqualTo(shown);
+        var expected = answerShown
+            ? new[] { "Codex is now the main agent", "go on", "on it" }
+            : new[] { "Codex is now the main agent", "go on" };
+        await Assert.That(Texts(built)).IsEquivalentTo(expected, CollectionOrdering.Matching);
+    }
+
+    /// A message typed into a guest's terminal after its first group turn is the person's, and shows.
+    [Test]
+    public async Task A_terminal_message_after_a_guests_first_turn_shows() {
+        var detail = Detail() with {
+            Turns = [
+                new() { TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Introduce, MessageId = Guid.Empty,
+                    State = GroupChatStates.Cancelled, RequestedAt = T0 },
+                new() { TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Main, MessageId = Guid.NewGuid(),
+                    State = GroupChatStates.Settled, RequestedAt = T0.AddSeconds(6) },
+            ],
+        };
+        var typed = Message(2, T0.AddSeconds(20), "typed into codex") with { SourceSessionId = CodexSession };
+        var built = GroupTimeline.Build(new(detail, [Message(1, T0.AddSeconds(6), "go on"), typed],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> { [HostSession] = [], [CodexSession] = [] }), Label);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "go on", "typed into codex" }, CollectionOrdering.Matching);
     }
 
     [Test]
