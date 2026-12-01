@@ -56,6 +56,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     readonly IPermissionService _permissions;
     readonly SessionRuns _runs;
     readonly PlanActivity? _planActivity;
+    readonly PendingWakeUps? _wakeUps;
+    readonly WakeUpActivity _wakeUpActivity = new();
+    SessionWakeUps? _shownWakeUps;
+    string? _wakeUpFact;
     readonly Action<ToolCard>? _openCard;
     readonly MessageSenderLookup? _senders;
     readonly CompositeDisposable _disposables = new();
@@ -249,6 +253,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     IEnumerable<RunRow> BackgroundRows => _runs.Running.Where(static r => r.IsBackground);
 
     public BackgroundTasksViewModel Tasks { get; } = new();
+
+    /// The session's pending wake-ups above the composer; empty when the tab was given no store.
+    public WakeUpsBannerViewModel WakeUps { get; }
 
     void RefreshRuns() {
         Tasks.Refresh(BackgroundRows);
@@ -798,12 +805,30 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             question ? _usageLimit!.Summary : null, stage, elapsed,
             answerExpected: answerExpected, ended: _ended, liveCommands: work.Commands,
             terminalDialog: _terminalDialog is not null, interruption: _interruption, agentId: _agentId,
-            turnAttested: _turnAttested);
+            turnAttested: _turnAttested, wakeUp: _wakeUpFact);
         if (IsAttached && _ended) AgentStatus = SteeringEnded;
         StatusText = AgentStatus.Label;
     }
 
     static string WorkingNote(TimeSpan elapsed) => $"Working for {RunRow.Duration(elapsed)}";
+
+    void ShowWakeUps(SessionWakeUps? wakeUps) {
+        _shownWakeUps = wakeUps;
+        WakeUps.Show(wakeUps);
+        RefreshWakeUpFact();
+    }
+
+    /// The strip ticks every second; the status card's fact changes at most once a minute.
+    void RefreshWakeUpFact() {
+        var fact = WakeUpText.Fact(_shownWakeUps, _time);
+        if (fact == _wakeUpFact) return;
+        _wakeUpFact = fact;
+        RefreshAgentStatus();
+    }
+
+    void NoteWakeUpCalls(IEnumerable<ChatProjectionResult> lines) {
+        if (_wakeUpActivity.Apply(lines)) _wakeUps?.Refresh(_sessionId);
+    }
 
     /// True for a flow participant (any kind other than "agent"): the view swaps the composer
     /// input for the read-only banner, and the send gate refuses regardless of the terminal
@@ -897,13 +922,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<DateTimeOffset>? usageClock = null, IObservable<Unit>? signInCompleted = null,
             IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, Action<string>? openLink = null,
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
-            ChatMarks? chatMarks = null)
+            PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
-               findMemory: findMemory, chatMarks: chatMarks) { }
+               findMemory: findMemory, wakeUps: wakeUps, chatMarks: chatMarks) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -916,7 +941,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<Unit>? signInCompleted = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null,
             Action<string>? openLink = null, IObservable<AgentViewerAccess>? viewerAccess = null,
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
-            ChatMarks? chatMarks = null) {
+            PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null) {
         Topics = new(_items, chatMarks);
         Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
         ShowsMarks = chatMarks is not null;
@@ -946,6 +971,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _time = time;
         _permissions = permissions;
         _runs = runs;
+        _wakeUps = wakeUps;
+        WakeUps = new WakeUpsBannerViewModel(time);
         Tasks.Refresh(BackgroundRows);
         _runs.Changed += RefreshRuns;
         _lifetimeToken = _lifetime.Token;
@@ -957,6 +984,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         var onAppServer = origin == AgentOrigin.Remote ? Observable.Return(true) : localDaemonOnAppServer ?? Observable.Return(true);
         var admittedSessionId = sessionId?.CombineLatest(onAppServer, (id, admitted) => admitted ? id : null);
         admittedSessionId?.Subscribe(id => _sessionId = id).DisposeWith(_disposables);
+        if (wakeUps is not null) {
+            // Another session's change republishes the map but leaves this session's entry the same object.
+            (admittedSessionId ?? Observable.Return<string?>(null))
+                .CombineLatest(wakeUps.Changes, (id, map) => id is null ? null : map.GetValueOrDefault(id))
+                .DistinctUntilChanged()
+                .ObserveOn(RxSchedulers.MainThreadScheduler)
+                .Subscribe(ShowWakeUps)
+                .DisposeWith(_disposables);
+            WakeUps.Ticked += RefreshWakeUpFact;
+        }
         if (_senders is { } lookup) {
             admittedSessionId?.ObserveOn(RxSchedulers.MainThreadScheduler)
                 .Subscribe(id => lookup.SetSession(id, SenderLabels(Topics.Everything()))).DisposeWith(_disposables);
@@ -1574,6 +1611,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _marked.Clear();
         _runs.Clear();
         _planActivity?.StartFeed(key);
+        _wakeUpActivity.Clear();
         _senders?.Clear();
         _observedReceipts.Clear();
         _unboundReceipts.Clear();
@@ -2036,6 +2074,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 _marked.Clear();
                 _runs.Clear();
                 _planActivity?.Clear();
+                _wakeUpActivity.Clear();
                 _senders?.Clear();
                 _observedReceipts.Clear();
                 break;
@@ -2212,7 +2251,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         var prefetch = _lease?.Feed is RemoteTranscriptFeed { PrefetchesOlder: true };
         _settledTools.UnionWith(older.Settled);
         _questionAsks.InsertRange(0, older.Questions);
-        _planActivity?.Apply(older.Restored.Append(new ChatProjectionResult(matched, [], [])));
+        var earlier = older.Restored.Append(new ChatProjectionResult(matched, [], [])).ToList();
+        _planActivity?.Apply(earlier);
+        NoteWakeUpCalls(earlier);
         _runs.Prepend(older.Restored);
         _history.ObserveEarlier([.. older.Restored.SelectMany(static projected => projected.SubmittedInputs).Select(AttachmentTrailer.Strip)]);
         // A shell command at the page's end owns the output row that opens the rows already shown.
@@ -2254,6 +2295,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             if (_lease?.Feed is RemoteTranscriptFeed)
                 foreach (var (id, result) in cursor.Orphans) _orphanResults[id] = result;
             _planActivity?.Apply(read.Lines.Select(line => line.Projection));
+            NoteWakeUpCalls(read.Lines.Select(line => line.Projection));
             _runs.ApplyAll(cursor.Restored);
             foreach (var projected in cursor.Restored)
                 foreach (var text in projected.SubmittedInputs)
@@ -2536,6 +2578,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _disposables.Dispose();
         Cards.Dispose();
         Tasks.Dispose();
+        WakeUps.Dispose();
         Tray.Clear();
         _rootSubject.Dispose();
         _intakeNotice.Dispose();

@@ -839,7 +839,8 @@
                   AutomationProperties.LandmarkType="Form">
                 <!-- The subagents and commands that outlive the turn, folded to a count until opened. 5px
                      here plus the toggle's 8px puts the title where the queue banner puts its text. -->
-                <Border x:Name="BackgroundTasksBanner" Grid.Row="0" Margin="0,0,0,8" Padding="5,4"
+                <StackPanel Grid.Row="0">
+                <Border x:Name="BackgroundTasksBanner" Margin="0,0,0,8" Padding="5,4"
                         Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
                         BorderThickness="1" CornerRadius="8"
                         DataContext="{Binding Tasks}" x:DataType="vm:BackgroundTasksViewModel"
@@ -915,6 +916,56 @@
                         </ScrollViewer>
                     </StackPanel>
                 </Border>
+                <!-- A hosted agent's scheduled wake-ups, folded to a countdown until opened. Muted, never a status
+                     colour: a wake-up is neither an outcome nor running work. -->
+                <Border x:Name="WakeUpsBanner" Margin="0,0,0,8" Padding="5,4"
+                        Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
+                        BorderThickness="1" CornerRadius="8"
+                        DataContext="{Binding WakeUps}" x:DataType="vm:WakeUpsBannerViewModel"
+                        IsVisible="{Binding HasRows}">
+                    <StackPanel>
+                        <Button x:Name="WakeUpsToggle" Classes="kcapGhost tasksToggle" Command="{Binding ToggleCommand}"
+                                AutomationProperties.Name="{Binding AccessibleName}">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <views:AppIcon Kind="Bell" Size="12" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                <TextBlock x:Name="WakeUpsHeader" Grid.Column="1" Text="{Binding HeaderText}" FontSize="{StaticResource KcapFontSizeBody}"
+                                           FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                                <Panel Grid.Column="2" Width="12" Height="12" VerticalAlignment="Center">
+                                    <views:AppIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsExpanded}"
+                                                   Foreground="{StaticResource KcapMutedBrush}" />
+                                    <views:AppIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsExpanded}"
+                                                   Foreground="{StaticResource KcapMutedBrush}" />
+                                </Panel>
+                            </Grid>
+                        </Button>
+                        <ScrollViewer x:Name="WakeUpsScroll" MaxHeight="144" Margin="2,2,2,4" IsVisible="{Binding IsExpanded}"
+                                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="WakeUpsList" ItemsSource="{Binding Rows}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Spacing="1" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:WakeUpRow">
+                                        <!-- The prompt can run to 4 KB; the row shows its first line and the tooltip the rest. -->
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8" Margin="6,3" Background="Transparent"
+                                              ToolTip.Tip="{Binding Prompt}">
+                                            <TextBlock Text="{Binding TimeText}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Summary}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                       Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <TextBlock Grid.Column="2" Margin="4,0,0,0" Text="{Binding StateText}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                       Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </StackPanel>
+                </Border>
+                </StackPanel>
 
                 <!-- A settled message to an attached agent waits for nothing: it sits apart from the queue with the server's
                      word on it. -->

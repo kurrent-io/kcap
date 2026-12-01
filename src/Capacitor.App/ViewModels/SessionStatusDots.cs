@@ -65,7 +65,7 @@ public static class SessionStatusDots {
             string? requester = null, string? borrowedFrom = null, bool answerExpected = false,
             string? model = null, string? harness = null, bool ended = false, int liveCommands = 0,
             bool terminalDialog = false, string? interruption = null, string? agentId = null,
-            bool turnAttested = false, bool stale = false) {
+            bool turnAttested = false, string? wakeUp = null, bool stale = false) {
         var kind =
             status == "Failed" ? AgentStatusKind.Failed
             // Nothing else the row says can be acted on while no daemon runs it.
@@ -108,6 +108,7 @@ public static class SessionStatusDots {
             : kind == AgentStatusKind.Stale ? "No activity for over an hour"
             : label;
         var facts = new List<AgentStatusFact> { new(sentence, null) };
+        Add(facts, wakeUp);
         Add(facts, harness, "Harness");
         Add(facts, model, "Model");
         Add(facts, usageLimitSummary, "Usage limit");
