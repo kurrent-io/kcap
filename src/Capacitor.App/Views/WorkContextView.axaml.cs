@@ -134,9 +134,12 @@ public partial class WorkContextView : UserControl {
         _copyRestore = (_, _) => ClearCopyFlash();
         control.PointerExited += _copyRestore;
         // A copy from a context menu lands after the pointer has already left the row, so no exit will clear it.
+        var mine = ++_copies;
         if (!control.IsPointerOver)
-            DispatcherTimer.RunOnce(() => { if (_copyTarget == control) ClearCopyFlash(); }, CopiedFor);
+            DispatcherTimer.RunOnce(() => { if (_copies == mine) ClearCopyFlash(); }, CopiedFor);
     }
+
+    int _copies;
 
     static readonly TimeSpan CopiedFor = TimeSpan.FromSeconds(1.5);
 
