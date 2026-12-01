@@ -153,6 +153,21 @@ public class CodexLauncherTests {
         await Assert.That(args).DoesNotContain("never");
     }
 
+    /// The terminal UI's own task tools, create_worktree among them, run under never and are no listed server; the
+    /// ChatGPT apps runtime is no server at all. A PTY reviewer gets neither.
+    [Test]
+    public async Task A_pty_reviewer_disables_the_terminal_ui_tools_and_apps() {
+        var args = NewLauncher().BuildArgs(NewCtx(isReviewFlow: true)).Args;
+
+        await Assert.That(DisablesServer(args, CodexLauncher.TerminalUiServer)).IsTrue();
+        await Assert.That(ValueAfter(args, "--disable")).IsEqualTo("apps");
+    }
+
+    static string? ValueAfter(string[] args, string flag) {
+        var i = Array.IndexOf(args, flag);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
     [Test]
     public async Task BuildArgs_uses_on_request_and_keeps_mcp_for_default_kind() {
         // Interactive (non review-flow) hosted Codex agents stay user-in-the-loop:
@@ -887,8 +902,7 @@ public class CodexLauncherTests {
 
     [Test]
     public async Task ReviewFlow_no_inherited_servers_emits_only_the_flow_result_whitelist() {
-        // With no inherited servers there is nothing to disable — the dead `mcp_servers={}`
-        // clear is gone and the args are exactly the flow-result whitelist.
+        // With no inherited servers only the terminal UI's own server is disabled.
         var args = NewFlowResultLauncher().BuildArgs(NewFlowCtx(null)).Args;
 
         string[] expected = [
@@ -897,6 +911,8 @@ public class CodexLauncherTests {
             "--ask-for-approval", "on-request",
             "-c", "approvals_reviewer=\"auto_review\"",
             "--dangerously-bypass-hook-trust",
+            "--disable", "apps",
+            "-c", "mcp_servers={\"codex_tui\"={enabled=false,command=\"kcap-review-flow-isolation-disabled\",args=[]}}",
             "-c", "mcp_servers.kcap-flow-result.enabled=true",
             "-c", "mcp_servers.kcap-flow-result.command=\"/opt/kcap\"",
             "-c", "mcp_servers.kcap-flow-result.args=[\"mcp\",\"flow-result\"]",
