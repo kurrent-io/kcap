@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging;
@@ -66,7 +67,12 @@ internal sealed partial class AcpInteractionBridge(
         // The vendor's own match for an admitted frame; Kiro's title match when unset.
         Func<JsonElement, IReadOnlySet<string>, bool>?                                admissionMatcher = null,
         // The vendor's own question method, answered through question cards; unhandled when null.
-        AcpQuestionProtocol?                                                          questionProtocol = null
+        AcpQuestionProtocol?                                                          questionProtocol = null,
+        // The reserved context server this launch was started with, and the vendor's reading of a frame as
+        // mcp__<server>__<tool>. A call on that exact server is approved on the INTERACTIVE path; both are
+        // null for a launch without the server or a vendor whose frame names no server.
+        string?                                                                       contextServerId = null,
+        Func<JsonElement, string?>?                                                   contextToolName = null
     ) {
     static readonly IReadOnlySet<string> EmptyAdmitted = new HashSet<string>(StringComparer.Ordinal);
 
@@ -441,6 +447,17 @@ internal sealed partial class AcpInteractionBridge(
              && TryGetToolKind(parsed.ToolCall) is AcpToolKind.Execute or AcpToolKind.Fetch or AcpToolKind.Read
                     or AcpToolKind.Search or AcpToolKind.Edit or AcpToolKind.Move or AcpToolKind.Delete)
                 policyForcedAsk = true;
+        }
+
+        if (unattendedPolicy == AcpUnattendedInteractionPolicy.Disabled
+         && !policyForcedAsk
+         && contextServerId is not null
+         && contextToolName?.Invoke(parsed.ToolCall) is { } qualified
+         && ContextServerTool.IsReserved(qualified, contextServerId)
+         && TrySelectSingleAllowOnce(options) is { } contextChoice) {
+            LogContextToolAutoApproved(agentId, qualified);
+
+            return SelectedResult(contextChoice);
         }
 
         // Launch-time permission preset (INTERACTIVE path only). Sits strictly between "frame
@@ -1071,6 +1088,9 @@ internal sealed partial class AcpInteractionBridge(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "ACP unattended review-flow: auto-approved '{Kind}' permission for agent {AgentId} (tool title, untrusted: {ToolTitle})")]
     partial void LogUnattendedAutoApproved(string agentId, string kind, string toolTitle);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "ACP auto-approved {Tool} on the reserved context server of agent {AgentId}")]
+    partial void LogContextToolAutoApproved(string agentId, string tool);
 
     // Launch-time preset auto-approval audit. Payload-free by construction: agent id + the classified
     // ACP kind + the preset token, plus the tool title as EXPLICITLY untrusted, agent-supplied context.

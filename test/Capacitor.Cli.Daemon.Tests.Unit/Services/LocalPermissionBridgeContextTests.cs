@@ -1,4 +1,5 @@
 using System.Net;
+using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core.ContextLog;
@@ -12,10 +13,12 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 public class LocalPermissionBridgeContextTests {
     static readonly ContextLogReadResponse Ok = new(ContextLogReadOutcomes.Ok, "", null, "0", false);
 
-    sealed class Harness(ILogger<LocalPermissionBridge>? logger = null) : IAsyncDisposable {
-        public LocalPermissionBridge Bridge { get; } = new(
-            new FakeServerConnection(respond: null), logger ?? NullLogger<LocalPermissionBridge>.Instance,
-            EphemeralLoopbackPortSource.Instance, TimeProvider.System);
+    sealed class Harness : IAsyncDisposable {
+        public Harness(ILogger<LocalPermissionBridge>? logger = null) =>
+            Bridge = new(Server, logger ?? NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance, TimeProvider.System);
+
+        public FakeServerConnection Server { get; } = new(respond: null);
+        public LocalPermissionBridge Bridge { get; }
 
         public HttpClient Client { get; } = new() { Timeout = TimeSpan.FromSeconds(5) };
         public List<ContextLogReadRequest> Captured { get; } = [];
@@ -188,5 +191,42 @@ public class LocalPermissionBridgeContextTests {
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
         await Assert.That(logger.Entries.Where(e => e.Level >= LogLevel.Warning)).IsEmpty();
+    }
+
+    const string ServerId = "kcap-context-0123456789abcdef0123456789abcdef";
+    const string Session  = "6ba7b8109dad11d180b400c04fd430c8";
+
+    static async Task<string> HookBehaviorAsync(Harness h, string vendor, string toolName) {
+        using var response = await h.Client.PostAsync($"{h.Bridge.BaseUrl}/{vendor}/permission-request",
+            JsonContent.Create(new { session_id = Session, tool_name = toolName, agent_id = "agent-a", cwd = "/repo" }));
+        using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
+        return doc.RootElement.GetProperty("hookSpecificOutput").GetProperty("decision").GetProperty("behavior").GetString()!;
+    }
+
+    [Test, NotInParallel(nameof(LocalPermissionBridgeContextTests))]
+    [Arguments("codex")]
+    [Arguments("claude")]
+    public async Task The_reserved_read_is_approved_for_an_agent_launched_with_it(string vendor) {
+        await using var h = await StartedAsync();
+        h.Bridge.AttributeHandler = _ => new AttributedAgent("agent-a", ContextServerId: ServerId);
+
+        var behavior = await HookBehaviorAsync(h, vendor, $"mcp__{ServerId}__read_log");
+
+        await Assert.That(behavior).IsEqualTo("allow");
+        await Assert.That(h.Server.Calls).IsEmpty();
+    }
+
+    /// A prompt here reaches the server leg, whose fake answers allow; the call it records is what tells it from an approval.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeContextTests))]
+    [Arguments(ServerId, "mcp__kcap-context__read_log")]
+    [Arguments(ServerId, "mcp__kcap-context-ffffffffffffffffffffffffffffffff__read_log")]
+    [Arguments(null, $"mcp__{ServerId}__read_log")]
+    public async Task Any_other_server_or_an_agent_launched_without_it_gets_a_prompt(string? launchedWith, string toolName) {
+        await using var h = await StartedAsync();
+        h.Bridge.AttributeHandler = _ => new AttributedAgent("agent-a", ContextServerId: launchedWith);
+
+        await HookBehaviorAsync(h, "codex", toolName);
+
+        await Assert.That(h.Server.Calls.Select(c => c.ToolName ?? "")).IsEquivalentTo([toolName]);
     }
 }

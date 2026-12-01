@@ -13,19 +13,28 @@ namespace Capacitor.Cli.Daemon.Harness.Grok;
 internal static class GrokToolAdmission {
     const string Separator = "__";
 
-    internal static readonly UnattendedToolAdmitter Admitter = new(AdmittedFor, IsAdmitted);
+    internal static readonly UnattendedToolAdmitter Admitter = new(AdmittedFor, IsAdmitted, QualifiedToolName);
 
     internal static IReadOnlySet<string> AdmittedFor(IReadOnlyList<AcpMcpServerSpec> injected, LaunchIdentity _) =>
         injected.Select(s => s.Name).ToHashSet(StringComparer.Ordinal);
 
     internal static bool IsAdmitted(JsonElement toolCall, IReadOnlySet<string> admitted) {
-        if (admitted.Count == 0 || toolCall.ValueKind != JsonValueKind.Object) return false;
-        if (toolCall.Obj("_meta")?.Obj("x.ai/tool")?.Str("name") != "use_tool") return false;
-        if (toolCall.Obj("rawInput") is not { } raw || raw.Str("variant") != "UseTool" || raw.Str("tool_name") is not { } name) return false;
-        if (toolCall.Str("title") != name) return false;
+        if (admitted.Count == 0 || ToolName(toolCall) is not { } name) return false;
+
+        return admitted.Contains(name[..name.IndexOf(Separator, StringComparison.Ordinal)]);
+    }
+
+    internal static string? QualifiedToolName(JsonElement toolCall) => ToolName(toolCall) is { } name ? "mcp__" + name : null;
+
+    /// <summary>The <c>&lt;server&gt;__&lt;tool&gt;</c> a well-formed <c>use_tool</c> frame calls; null for any other frame.</summary>
+    static string? ToolName(JsonElement toolCall) {
+        if (toolCall.ValueKind != JsonValueKind.Object) return null;
+        if (toolCall.Obj("_meta")?.Obj("x.ai/tool")?.Str("name") != "use_tool") return null;
+        if (toolCall.Obj("rawInput") is not { } raw || raw.Str("variant") != "UseTool" || raw.Str("tool_name") is not { } name) return null;
+        if (toolCall.Str("title") != name) return null;
 
         var separator = name.IndexOf(Separator, StringComparison.Ordinal);
 
-        return separator > 0 && separator + Separator.Length < name.Length && admitted.Contains(name[..separator]);
+        return separator > 0 && separator + Separator.Length < name.Length ? name : null;
     }
 }
