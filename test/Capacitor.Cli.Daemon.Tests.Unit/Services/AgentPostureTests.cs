@@ -55,6 +55,33 @@ public class AgentPostureTests {
         await Assert.That(rig.State.Current).IsEqualTo(AgentPostures.ReadOnly);
     }
 
+    /// A vendor that does not enforce read-only launches the same process at either posture, so a relaunch would only cost
+    /// the conversation; the change is recorded and applied.
+    [Test]
+    [Arguments(AgentPostures.ReadOnly, AgentPostures.Write)]
+    [Arguments(AgentPostures.Write, AgentPostures.ReadOnly)]
+    public async Task An_unenforced_posture_change_is_applied_without_a_relaunch(string from, string to) {
+        await using var rig = await PostureRig.Agent(posture: from, appliesLive: false, enforces: false);
+
+        var r = await rig.Handler.HandleAsync(new(rig.AgentId, to, "c1"), default);
+
+        await Assert.That(r.Outcome).IsEqualTo(AgentPostureOutcomes.Applied);
+        await Assert.That(rig.State.Current).IsEqualTo(to);
+        await Assert.That(rig.Orch.ResumeLedger!.TryRead(rig.AgentId)!.Launch.Posture).IsEqualTo(to);
+    }
+
+    /// Each vendor family's factory claim decides it: the enforcing ones relaunch, the rest apply.
+    [Test]
+    [Arguments("claude",           AgentPostureOutcomes.RelaunchRequired)]
+    [Arguments("codex-app-server", AgentPostureOutcomes.RelaunchRequired)]
+    [Arguments("codex-pty",        AgentPostureOutcomes.RelaunchRequired)]
+    [Arguments("pi",               AgentPostureOutcomes.Applied)]
+    public async Task A_vendor_family_relaunches_only_where_it_enforces(string factory, string expected) {
+        var enforcement = PostureRig.Available(factory, Home).Single().Value.PostureEnforcement;
+
+        await Assert.That(SetAgentPostureHandler.Settle(AgentPostureOutcomes.RelaunchRequired, enforcement)).IsEqualTo(expected);
+    }
+
     [Test]
     public async Task Setting_the_current_posture_is_applied() {
         await using var rig = await PostureRig.Agent(posture: AgentPostures.ReadOnly, appliesLive: false);

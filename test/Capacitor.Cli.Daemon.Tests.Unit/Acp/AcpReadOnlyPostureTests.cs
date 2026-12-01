@@ -160,15 +160,29 @@ public class AcpReadOnlyPostureTests {
         await Assert.That(await rig.RequestPermissionAsync("edit")).IsEqualTo("approved");
     }
 
-    /// Going read-only live would leave a launch that never asked for its writes, or kept its own MCP servers.
+    /// For an enforcing vendor, going read-only live would leave a launch that never asked for its writes, or kept its
+    /// own MCP servers.
     [Test]
-    public async Task Going_read_only_live_needs_a_relaunch() {
-        var rig = Rig.Hosted(AcpVendorDescriptors.Cursor, AgentPostures.Write, AcpPermissionPresets.Edit);
+    public async Task Going_read_only_live_needs_a_relaunch_where_the_vendor_enforces() {
+        var descriptor = AcpVendorDescriptors.Grok with { ReadOnlyLaunchMode = [], ExcludesAmbientMcp = true };
+        var rig = Rig.Hosted(descriptor, AgentPostures.Write, AcpPermissionPresets.Edit);
         await using var runtime = rig.Runtime!;
 
         await Assert.That(await runtime.SetPostureAsync(AgentPostures.ReadOnly, CancellationToken.None))
             .IsEqualTo(AgentPostureOutcomes.RelaunchRequired);
         await Assert.That(await rig.RequestPermissionAsync("edit")).IsEqualTo("approved");
+    }
+
+    /// A vendor that does not enforce would relaunch into the same process, so the bridge's own refusal, the one arm a
+    /// relaunch would add, is switched on live.
+    [Test]
+    public async Task Going_read_only_live_is_applied_where_the_vendor_does_not_enforce() {
+        var rig = Rig.Hosted(AcpVendorDescriptors.Cursor, AgentPostures.Write, AcpPermissionPresets.Edit);
+        await using var runtime = rig.Runtime!;
+
+        await Assert.That(await runtime.SetPostureAsync(AgentPostures.ReadOnly, CancellationToken.None))
+            .IsEqualTo(AgentPostureOutcomes.Applied);
+        await Assert.That(await rig.RequestPermissionAsync("edit")).IsEqualTo("reject_once");
     }
 
     /// A launch that loaded none of its own MCP servers would keep them away from a new main.

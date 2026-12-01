@@ -3,10 +3,13 @@ using Capacitor.Cli.Core.GroupChats;
 namespace Capacitor.Cli.Daemon.Services;
 
 /// <summary>Answers the server's <c>SetAgentPosture</c>. A change the runtime cannot apply live answers
-/// <c>relaunch_required</c> and leaves the posture as it was: the server relaunches the agent at the new one.</summary>
+/// <c>relaunch_required</c> and leaves the posture as it was: the server relaunches the agent at the new one. A vendor
+/// that does not enforce read-only relaunches into the same process, so its change is applied instead.</summary>
 /// <param name="find">The live agent with the id, or null.</param>
 /// <param name="applied">Records a live change where a resume will read it.</param>
-internal sealed class SetAgentPostureHandler(Func<string, AgentInstance?> find, Action<AgentInstance> applied) {
+/// <param name="enforcementOf">What the agent's runtime factory guarantees, or null when no factory serves its vendor.</param>
+internal sealed class SetAgentPostureHandler(
+        Func<string, AgentInstance?> find, Action<AgentInstance> applied, Func<AgentInstance, AgentPostureEnforcement?> enforcementOf) {
     public const string UnknownAgent   = "unknown_agent";
     public const string UnknownPosture = "unknown_posture";
     public const string AgentEnding    = "agent_ending";
@@ -48,6 +51,7 @@ internal sealed class SetAgentPostureHandler(Func<string, AgentInstance?> find, 
         if (agent.Posture.Current == command.Posture) return new(AgentPostureOutcomes.Applied, null);
 
         var outcome = await agent.Runtime.SetPostureAsync(command.Posture, ct).ConfigureAwait(false);
+        if (enforcementOf(agent) is { } enforcement) outcome = Settle(outcome, enforcement);
         if (outcome != AgentPostureOutcomes.Applied) return new(outcome, null);
 
         agent.Posture.TrySet(command.Posture);
@@ -55,6 +59,10 @@ internal sealed class SetAgentPostureHandler(Func<string, AgentInstance?> find, 
 
         return new(AgentPostureOutcomes.Applied, null);
     }
+
+    /// <summary>The runtime's answer, as the server should hear it under the vendor's <paramref name="enforcement"/>.</summary>
+    internal static string Settle(string outcome, AgentPostureEnforcement enforcement) =>
+        outcome == AgentPostureOutcomes.RelaunchRequired && !enforcement.EnforcesReadOnly ? AgentPostureOutcomes.Applied : outcome;
 
     AgentPostureResponse? Answered(string commandId) {
         lock (_gate) return _answered.TryGetValue(commandId, out var earlier) ? earlier : null;
