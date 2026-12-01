@@ -33,6 +33,8 @@ using Capacitor.App.Services.Update;
 using Capacitor.Cli.Core.Install;
 using Capacitor.App.ProgressiveDisclosure;
 using Capacitor.App.ViewModels;
+using Capacitor.App.ViewModels.GroupChats;
+using Capacitor.Client.GroupChats;
 using Capacitor.App.ViewModels.Inbox;
 using Capacitor.App.ViewModels.NextWork;
 using Capacitor.App.ViewModels.Onboarding;
@@ -1597,6 +1599,10 @@ public partial class App : Application {
         var pickers = new ComposerPickers(
             new FileCatalog(new ProcessRunner(_time), _userHome, _shutdown.Token),
             new CommandCatalog(ops, shownService.Status, _userHome, _time, _shutdown.Token));
+        // One for the app: the launch features are read once per connection however many workspaces follow a group.
+        var groupChat = sessionHttp is null ? null : new GroupChatServices(
+            new GroupChatClient(sessionHttp, () => profiles?.Resolution.ServerUrl), serverLane, new GroupChatAvailability(launch, serverLane),
+            directory, sessionAccess, readEvents, remoteAgents, modelCatalog.Catalog);
         // The shown status: a planned restart must read as one in the workspace too, not as a dead daemon.
         WorkspaceViewModel BuildWorkspace(string agentId) => new(
             agentId, shownService, actions, attachFactory, () => XtermTerminalSurface.ForLocalPane(PtyDumpPath), _time, workspaceOpener, permissions,
@@ -1612,7 +1618,7 @@ public partial class App : Application {
             handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
             pickers: pickers,
             inAppPages: () => inAppPages.IsOn, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), readingPositions: readingPositions,
-            usage: _usage);
+            usage: _usage, groupChat: groupChat);
         // The origin lookup below and this call are two reads of a cache the directory's own
         // background recompute mutates, so the row can be gone by the time this runs: no row, no
         // host, and the click opens nothing.
@@ -1628,7 +1634,7 @@ public partial class App : Application {
                     heldMessages: heldMessages, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
                     uploader: uploader, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions,
-                    usage: _usage)
+                    usage: _usage, groupChat: groupChat)
                 : null;
         // One for the app's life: a failed hand-off's draft outlives the composer that sent it.
         var handoffDrafts = new HandoffDrafts(serverLane.LaunchFailures, directory, _time);
@@ -1667,7 +1673,7 @@ public partial class App : Application {
                     handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
                     models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions,
-                    usage: _usage)
+                    usage: _usage, groupChat: groupChat)
                 : null;
 
         // Windows hides the main window to the notification area on close, where nothing else says kcap is still there.

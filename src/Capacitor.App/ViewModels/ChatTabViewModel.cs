@@ -1194,6 +1194,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         return path => transcripts?.Open(path, projection, agentId, time, log, positions) ?? new LocalTranscriptFeed(path, projection, agentId, time, log, positions);
     }
 
+    /// Own feeds, or the group's chat over linked sessions that groupSessions opens while the session hosts a group.
+    static Func<string, IChatTranscriptFeed>? GroupFeeds(GroupChatSeam? groupChat, Func<string, IPagedTranscriptFeed>? groupSessions,
+            Func<string, IChatTranscriptFeed>? own, TimeProvider time) =>
+        groupChat is null || groupSessions is null ? own
+        : groupChat.Feeds(own, groupSessions, HostedHarnessCatalog.LabelFor, time, reason => Console.Error.WriteLine($"kcap: group chat: {reason}"));
+
     /// Test-only seam: the read in flight, or the last one started. A switch that loses the
     /// in-flight CAS starts no read of its own, so this still points at the previous file's read —
     /// await that, advance one tick, then await again to see the new path's first rows.
@@ -1215,9 +1221,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
             ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null,
             ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null,
-            IObservable<string>? cardAgentIds = null)
-        : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
-               input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts, readingPositions), opener, time, permissions,
+            IObservable<string>? cardAgentIds = null, GroupChatSeam? groupChat = null,
+            Func<string, IPagedTranscriptFeed>? groupSessions = null)
+        : this(agentId, AgentOrigin.Local, groupChat?.Session(LocalSession(agentId, daemon)) ?? LocalSession(agentId, daemon),
+               daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
+               input, uploader, GroupFeeds(groupChat, groupSessions, projection is null ? null : LocalFeed(agentId, projection, time, transcripts, readingPositions), time),
+               opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
