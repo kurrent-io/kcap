@@ -3801,6 +3801,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
             }
 
+            await DiscardReplacedInterruptedAsync(agent, cmd.ResumeSessionId);
+
             // The server drops a list for an agent it has not registered, so the callback, which flushes any list
             // captured during the ACP or Codex handshake, is attached only now. PTY runtimes never raise it.
             if (!agent.IsServerSilent) runtime.OnCommandsAvailable = commands => ReportCommands(agentId, commands);
