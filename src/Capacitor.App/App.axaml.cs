@@ -1309,11 +1309,13 @@ public partial class App : Application {
             _time, onUnauthorized: serverLane.ParkSignedOut, fetchSummary: ServerSearchHttp.Summary(sessionHttp, profiles),
             fetchHandoffContext: ServerSearchHttp.HandoffContext(sessionHttp, profiles));
         var repoIdentity = new RepoIdentityResolver();
+        var heldGroups = new HeldGroupChats();
         var directory = new AgentDirectory(
             service, remoteAgents, serverLane, repoIdentity, GitRepository.ResolveMainRepoRoot,
             machineId, profiles?.Resolution.ServerUrl, _time, sessions,
             localStarting: expectedRestart.Starting,
-            resumingAgents: () => DaemonResumeLedger.ResumingAgents(_daemonStore, service.DaemonName));
+            resumingAgents: () => DaemonResumeLedger.ResumingAgents(_daemonStore, service.DaemonName),
+            heldGroups: heldGroups.Details);
         _remoteAgents = remoteAgents;
         _sessions = sessions;
         _directory = directory;
@@ -1502,8 +1504,8 @@ public partial class App : Application {
             new CommandCatalog(ops, shownService.Status, _userHome, _time, _shutdown.Token));
         // One for the app: the launch features are read once per connection however many workspaces follow a group.
         var groupChat = sessionHttp is null ? null : new GroupChatServices(
-            new GroupChatClient(sessionHttp, () => profiles?.Resolution.ServerUrl, LifecycleLog.Write), serverLane, new GroupChatAvailability(launch, serverLane),
-            directory, sessionAccess, readEvents, remoteAgents, modelCatalog.Catalog);
+            new GroupChatClient(sessionHttp, () => profiles?.Resolution.ServerUrl, LifecycleLog.Write), serverLane, new GroupChatAvailability(launch, serverLane, _time),
+            directory, sessionAccess, readEvents, remoteAgents, modelCatalog.Catalog, heldGroups);
         // The shown status: a planned restart must read as one in the workspace too, not as a dead daemon.
         WorkspaceViewModel BuildWorkspace(string agentId) => new(
             agentId, shownService, actions, attachFactory, () => XtermTerminalSurface.ForLocalPane(PtyDumpPath), _time, workspaceOpener, permissions,

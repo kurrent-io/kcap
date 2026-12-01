@@ -25,12 +25,21 @@ public sealed class GroupChatClient(
             () => JsonContent.Create(new MakeGroupChatMainRequestDto { ParticipantId = participantId }, Json.MakeGroupChatMainRequestDto),
             Json.GroupChatWriteResponseDto, ct);
 
+    public Task<GroupChatCall<GroupChatWriteResponseDto>> LeaveAsync(string groupId, string participantId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Delete, ApiRoutes.GroupChatParticipant(groupId, participantId), null, Json.GroupChatWriteResponseDto, ct);
+
     public Task<GroupChatCall<GroupChatWriteResponseDto>> PostAsync(string groupId, PostGroupChatMessageRequestDto request, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, ApiRoutes.GroupChatMessages(groupId),
             () => JsonContent.Create(request, Json.PostGroupChatMessageRequestDto), Json.GroupChatWriteResponseDto, ct);
 
     public Task<GroupChatCall<GroupChatWriteResponseDto>> CancelTurnAsync(string groupId, Guid turnId, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, ApiRoutes.GroupChatTurnCancel(groupId, turnId), null, Json.GroupChatWriteResponseDto, ct);
+
+    public Task<GroupChatCall<GroupChatWriteResponseDto>> AcceptOutputAsync(string groupId, Guid turnId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, ApiRoutes.GroupChatTurnAcceptOutput(groupId, turnId), null, Json.GroupChatWriteResponseDto, ct);
+
+    public Task<GroupChatCall<GroupChatWriteResponseDto>> RetryAsync(string groupId, Guid turnId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, ApiRoutes.GroupChatTurnRetry(groupId, turnId), null, Json.GroupChatWriteResponseDto, ct);
 
     public Task<GroupChatCall<GroupChatDetailDto>> GetAsync(string groupId, CancellationToken ct) =>
         SendAsync(HttpMethod.Get, ApiRoutes.GroupChat(groupId), null, Json.GroupChatDetailDto, ct);

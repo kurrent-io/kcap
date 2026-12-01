@@ -174,6 +174,27 @@ public class GroupTranscriptFeedTests {
         await Assert.That(Texts(rig.Feed.ReadAppended().Lines)).IsEquivalentTo(new[] { "Codex", "on it" }, CollectionOrdering.Matching);
     }
 
+    /// An entries read slower than the wait lets the run through first, so its late message resets the chat. The
+    /// snapshot sits at that message, not past it, so the chat can still match it to the send that posted it.
+    [Test]
+    public async Task A_late_message_resets_with_its_line_after_the_snapshot() {
+        using var rig = new Rig(null, MainChanged(1, T0.AddSeconds(5), "codex"));
+        rig.Ready();
+        rig.Feeds["c"].Append(Prompt(1, T0.AddSeconds(8), "<envelope>…go on"), Text(2, T0.AddSeconds(9), "on it"));
+        rig.Feed.ReadAppended();
+        rig.Time.Advance(GroupTranscriptFeed.EntryWait);
+        await Assert.That(Texts(rig.Feed.ReadAppended().Lines)).Contains("on it");
+
+        rig.CompleteRefresh(Message(2, T0.AddSeconds(6), "go on"));
+        var reset = rig.Feed.ReadAppended();
+
+        await Assert.That(reset.Status).IsEqualTo(FeedStatus.Reset);
+        var echo = reset.Lines.Single(l => l.Projection.Envelopes[0].Text == "go on");
+        await Assert.That(echo.Offset).IsGreaterThanOrEqualTo(reset.SnapshotOffset!.Value);
+        await Assert.That(reset.Lines.Where(l => l.Offset < reset.SnapshotOffset).Select(l => l.Projection.Envelopes[0].Text))
+            .Contains("Codex is now the main agent");
+    }
+
     [Test]
     public async Task The_same_agents_next_run_appends_without_a_header() {
         using var rig = new Rig(null, MainChanged(1, T0.AddSeconds(5), "codex"));
@@ -201,6 +222,31 @@ public class GroupTranscriptFeedTests {
         await Assert.That(read.Status).IsEqualTo(FeedStatus.Reset);
         var texts = Texts(read.Lines);
         await Assert.That(texts.IndexOf("late host")).IsLessThan(texts.IndexOf("on it"));
+    }
+
+    /// An entry recorded while the main's run streams sits at its own time; the run's later lines then append below it.
+    [Test]
+    [Arguments(GroupChatEntryKinds.Message)]
+    [Arguments(GroupChatEntryKinds.MainChanged)]
+    [Arguments(GroupChatEntryKinds.ParticipantJoined)]
+    public async Task An_entry_recorded_mid_run_keeps_the_runs_later_lines_appending(string kind) {
+        using var rig = new Rig(null, MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"));
+        rig.Ready(codex: [Prompt(1, T0.AddSeconds(8), "<envelope>…go on"), Text(2, T0.AddSeconds(9), "on it")]);
+        var entry = kind switch {
+            GroupChatEntryKinds.Message => Message(3, T0.AddSeconds(10), "and this"),
+            GroupChatEntryKinds.MainChanged => MainChanged(3, T0.AddSeconds(10), "host"),
+            _ => MainChanged(3, T0.AddSeconds(10), "codex") with { Kind = GroupChatEntryKinds.ParticipantJoined },
+        };
+        rig.Add(entry);
+        await Assert.That(rig.Feed.ReadAppended().Status).IsEqualTo(FeedStatus.Ok);
+
+        foreach (var (offset, text) in new[] { (3L, "still going"), (4L, "and done") }) {
+            rig.Feeds["c"].Append(Text(offset, T0.AddSeconds(10 + offset), text));
+            var read = rig.Feed.ReadAppended();
+
+            await Assert.That(read.Status).IsEqualTo(FeedStatus.Ok);
+            await Assert.That(Texts(read.Lines)[^1]).IsEqualTo(text);
+        }
     }
 
     [Test]
@@ -326,6 +372,20 @@ public class GroupTranscriptFeedTests {
         await Assert.That(rig.Feeds["c"].OlderRequests).IsEqualTo(0);
     }
 
+    /// A session whose window holds no timed line sets no floor, yet still has older lines to bring in.
+    [Test]
+    public async Task Requesting_older_pages_a_session_with_no_timed_line() {
+        using var rig = new Rig();
+        rig.CompleteRefresh();
+        var untimed = new ProjectedLine(new ChatProjectionResult([new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "untimed")], [], []), 10);
+        rig.Feeds["h"].Seed(true, untimed);
+        rig.Feeds["c"].Seed(false, Prompt(1, T0.AddSeconds(6), "<envelope>…a"), Text(2, T0.AddSeconds(7), "codex seven"));
+        rig.Feed.ReadAppended();
+
+        await Assert.That(rig.Feed.RequestOlder()).IsTrue();
+        await Assert.That(rig.Feeds["h"].OlderRequests).IsEqualTo(1);
+    }
+
     [Test]
     public async Task An_older_page_prepends_without_a_reset() {
         using var rig = new Rig(null, MainChanged(1, T0.AddSeconds(5), "codex"));
@@ -368,6 +428,26 @@ public class GroupTranscriptFeedTests {
         rig.Feed.ReadAppended();
         await Assert.That(rig.Feed.HasOlder).IsFalse();
         await Assert.That(rig.Feed.RequestOlder()).IsFalse();
+    }
+
+    /// A streamed line within the rebuild interval of the last read waits for it, so a busy group rebuilds at most once
+    /// per interval however fast its sessions write.
+    [Test]
+    public async Task Lines_streamed_right_after_a_read_wake_the_chat_once_the_interval_passes() {
+        using var rig = new Rig(null, MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"));
+        rig.Ready(codex: [Prompt(1, T0.AddSeconds(8), "<envelope>…go on"), Text(2, T0.AddSeconds(9), "on it")]);
+        var wakes = 0;
+        rig.Feed.Changed += () => wakes++;
+
+        rig.Feeds["c"].Append(Text(3, T0.AddSeconds(10), "a"));
+        rig.Feeds["c"].Append(Text(4, T0.AddSeconds(11), "b"));
+        await Assert.That(wakes).IsEqualTo(0);
+        await Assert.That(rig.Feed.HasPendingChanges).IsFalse();
+
+        rig.Time.Advance(GroupTranscriptFeed.RebuildInterval);
+        await Assert.That(wakes).IsEqualTo(1);
+        await Assert.That(rig.Feed.HasPendingChanges).IsTrue();
+        await Assert.That(Texts(rig.Feed.ReadAppended().Lines)).IsEquivalentTo(new[] { "a", "b" }, CollectionOrdering.Matching);
     }
 
     [Test]

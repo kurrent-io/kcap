@@ -5,6 +5,7 @@ using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Capacitor.App.ViewModels;
 using Capacitor.App.Views;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 using static Capacitor.App.Tests.Unit.Views.MarkdownViewHarness;
@@ -128,6 +129,35 @@ public class TextContextMenuTests {
                 var presenter = RightClick(window, Paragraphs(view).Single(), view);
                 await Assert.That(Row(presenter, "Copy selection").IsEnabled).IsFalse();
                 await Assert.That(Row(presenter, "Select all").IsEnabled).IsTrue();
+            } finally { window.Close(); }
+        });
+    }
+
+    sealed class Asker(bool grouped) : IAskAboutThis {
+        public readonly List<ChatItemViewModel> Asked = [];
+        public bool CanAskAbout(ChatItemViewModel item) => grouped && item.Key is not null;
+        public void AskAbout(ChatItemViewModel item) => Asked.Add(item);
+    }
+
+    /// "Ask about this" is offered on a message only where the chat it sits in can point an ask at it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task The_menu_offers_ask_about_this_only_in_a_group_chat(bool grouped) {
+        await RunOnUiAsync(async () => {
+            var asker = new Asker(grouped);
+            var item = new AssistantTextItem("A reply.") { Key = new(7, 0) };
+            var view = new MarkdownView { Text = "A reply.", Width = 400 };
+            var window = ShowIn(new Panel { DataContext = asker, Children = { new ChatMessageRow { DataContext = item, Children = { view } } } });
+            try {
+                var presenter = RightClick(window, Paragraphs(view).Single(), view);
+                var ask = Row(presenter, "Ask about this");
+                await Assert.That(ask.IsVisible).IsEqualTo(grouped);
+                if (!grouped) return;
+                ask.RaiseEvent(new Avalonia.Interactivity.RoutedEventArgs(Button.ClickEvent));
+                Dispatcher.UIThread.RunJobs();
+                await Assert.That(asker.Asked.Single()).IsSameReferenceAs(item);
             } finally { window.Close(); }
         });
     }

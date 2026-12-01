@@ -79,6 +79,30 @@ public class GroupChatSeamTests {
         await Assert.That(seen.TakesAttachments).IsFalse();
     });
 
+    /// A detail naming no main, or no participants at all, reads as the host's and keeps every stream alive.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_detail_without_a_main_reads_as_the_hosts() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Detail = DetailWith("host") with { Participants = [] };
+        var seam = new GroupChatSeam(rig.Session, rig.Directory);
+        ChatSessionInfo? seen = null;
+        using var _ = seam.Session(new BehaviorSubject<ChatSessionInfo>(Own())).Subscribe(i => seen = i);
+        string? sessionId = null;
+        using var __ = seam.SessionIds(new BehaviorSubject<string?>("s-host")).Subscribe(i => sessionId = i);
+        string? cards = null;
+        using var ___ = seam.CardAgentIds("a1").Subscribe(i => cards = i);
+        await rig.ReadyAsync();
+
+        await Assert.That(seen!.FeedKey).IsEqualTo("s-host#group:g1");
+        await Assert.That(seen.Vendor).IsEqualTo("claude");
+        await Assert.That((sessionId, cards)).IsEqualTo(("s-host", "a1"));
+
+        rig.Detail = DetailWith("codex");
+        rig.Nudge();
+        await Until(() => cards == "a2");
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_main_without_a_row_yet_reads_as_starting() => Run(async () => {
@@ -226,6 +250,84 @@ public class GroupChatSeamTests {
         rig.Dispose();
         await Until(() => rig.Lane.GroupChatUnsubscribes.Count == 1);
         await Assert.That(rig.Lane.GroupChatUnsubscribes).IsEquivalentTo(["g1"]);
+    });
+
+    /// A nudge whose reads find nothing new publishes nothing, though every read deserializes fresh arrays.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_reread_with_nothing_new_publishes_no_state() => Run(async () => {
+        using var rig = new GroupChatRig();
+        await rig.ReadyAsync();
+        var published = 0;
+        using var _ = rig.Session.State.Subscribe(_ => published++);
+        var reads = rig.Client.ReceivedCalls().Count();
+
+        rig.Detail = DetailWith("host");
+        rig.Nudge();
+        await Until(() => rig.Client.ReceivedCalls().Count() >= reads + 2);
+        await Task.Delay(20);
+        await Assert.That(published).IsEqualTo(1);
+
+        rig.Detail = DetailWith("host", GroupChatStates.Open, Turn(GroupChatStates.Running));
+        rig.Nudge();
+        await Until(() => published == 2);
+    });
+
+    /// A closed group gives way to a newer open one the row lists, and the session follows that one instead.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_closed_group_gives_way_to_a_newer_one() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Detail = DetailWith("host", GroupChatStates.Closed);
+        await rig.ReadyAsync();
+        await Assert.That(rig.Session.GroupId).IsNull();
+
+        rig.Detail = DetailWith("host") with { GroupId = "g2" };
+        GroupChatState? latest = null;
+        using var _ = rig.Session.State.Subscribe(s => latest = s);
+        rig.Row.OnNext(HostRow("g2"));
+        await Until(() => latest?.Detail.GroupId == "g2");
+
+        await Assert.That(rig.Session.GroupId).IsEqualTo("g2");
+        await Assert.That(rig.Lane.GroupChatSubscribes).IsEquivalentTo(["g1", "g2"], CollectionOrdering.Matching);
+        await Until(() => rig.Lane.GroupChatUnsubscribes.Count == 1);
+        await Assert.That(rig.Lane.GroupChatUnsubscribes).IsEquivalentTo(["g1"]);
+    });
+
+    /// The hub keeps one subscription per connection and group, so only the last workspace following the group lets it go.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Only_the_last_workspace_following_a_group_unsubscribes() => Run(async () => {
+        using var rig = new GroupChatRig();
+        using var other = new GroupChatSession(rig.Row, rig.Client, rig.Lane, new GroupChatAvailability(rig.Launch, rig.Lane), rig.Time, rig.Logged.Add);
+        await rig.ReadyAsync();
+        await Until(() => rig.Lane.GroupChatSubscribes.Count == 2);
+
+        rig.Session.Dispose();
+        await Task.Delay(20);
+        await Assert.That(rig.Lane.GroupChatUnsubscribes).IsEmpty();
+
+        other.Dispose();
+        await Until(() => rig.Lane.GroupChatUnsubscribes.Count == 1);
+    });
+
+    /// A reopened workspace's subscribe waits for the closed one's unsubscribe, which could otherwise land after it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_reopened_workspace_subscribes_after_the_closed_ones_unsubscribe() => Run(async () => {
+        using var rig = new GroupChatRig();
+        var unsubscribed = new TaskCompletionSource<HubCallOutcome>();
+        rig.Lane.UnsubscribeGroupChatHandler = _ => unsubscribed.Task;
+        await rig.ReadyAsync();
+        rig.Session.Dispose();
+        await Until(() => rig.Lane.GroupChatUnsubscribes.Count == 1);
+
+        using var reopened = new GroupChatSession(rig.Row, rig.Client, rig.Lane, new GroupChatAvailability(rig.Launch, rig.Lane), rig.Time, rig.Logged.Add);
+        await Task.Delay(50);
+        await Assert.That(rig.Lane.GroupChatSubscribes.Count).IsEqualTo(1);
+
+        unsubscribed.SetResult(HubCallOutcome.Ok);
+        await Until(() => rig.Lane.GroupChatSubscribes.Count == 2);
     });
 
     [Test]

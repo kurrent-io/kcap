@@ -1,3 +1,4 @@
+using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Primitives;
 using Avalonia.Layout;
@@ -17,6 +18,11 @@ public static class TextContextMenu {
     // The whole message the menu opened on, apart from any selection in it.
     static readonly Row CopyMessage = new("Copy message", _ => true,
         c => _ = MessageRowOf(c)?.CopyMessageAsync(), c => MessageRowOf(c)?.MessageText is not null);
+
+    // Points the next ask at the message the menu opened on, where its chat is a group's.
+    static readonly Row AskAboutThis = new("Ask about this", _ => true,
+        c => { if (AskOf(c) is var (asker, item)) asker.AskAbout(item); },
+        c => AskOf(c) is var (asker, item) && asker.CanAskAbout(item), StartsGroup: true);
 
     public static FlyoutBase ForTextBox { get; } = Build<TextBox>(false,
         new("Cut", c => ((TextBox)c).CanCut, c => ((TextBox)c).Cut()),
@@ -39,14 +45,20 @@ public static class TextContextMenu {
         new("Bookmark each list item", _ => true, c => ((MarkdownView)c).BookmarkListItems(),
             c => ((MarkdownView)c).Bookmarks is not null && ((MarkdownView)c).ContextListItems is not null),
         new("Bookmark message", _ => true, c => ((MarkdownView)c).BookmarkMessage(),
-            c => ((MarkdownView)c) is { Bookmarks: not null, DataContext: ChatItemViewModel { Bookmark: null } }));
+            c => ((MarkdownView)c) is { Bookmarks: not null, DataContext: ChatItemViewModel { Bookmark: null } }),
+        AskAboutThis);
 
     public static FlyoutBase ForImage { get; } = Build<ToolImagePreview>(true,
         new Row("Copy image", c => ((ToolImagePreview)c).CanCopyImage, c => _ = ((ToolImagePreview)c).CopyImageAsync()), CopyMessage);
 
-    public static FlyoutBase ForMessageRow { get; } = Build<ChatMessageRow>(true, CopyMessage);
+    public static FlyoutBase ForMessageRow { get; } = Build<ChatMessageRow>(true, CopyMessage, AskAboutThis);
 
     static ChatMessageRow? MessageRowOf(Control target) => target.FindAncestorOfType<ChatMessageRow>(includeSelf: true);
+
+    static (IAskAboutThis Asker, ChatItemViewModel Item)? AskOf(Control target) =>
+        MessageRowOf(target) is { DataContext: ChatItemViewModel item } row
+        && row.GetVisualAncestors().OfType<StyledElement>().Select(a => a.DataContext).OfType<IAskAboutThis>().FirstOrDefault() is { } asker
+            ? (asker, item) : null;
 
     static Flyout Build<T>(bool tracksMessage, params Row[] rows) where T : Control {
         var flyout = new Flyout();

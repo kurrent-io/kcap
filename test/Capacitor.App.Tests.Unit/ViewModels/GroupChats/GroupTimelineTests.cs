@@ -192,6 +192,29 @@ public class GroupTimelineTests {
         await Assert.That(Texts(built)).IsEquivalentTo(expected, CollectionOrdering.Matching);
     }
 
+    /// The agent's clock runs behind the server's: its answer still follows the message it answers, linked by the
+    /// message's turn or by the session it was typed into, not by the two clocks.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_answer_follows_its_message_when_the_agents_clock_is_behind(bool byTurn) {
+        var message = Message(2, T0.AddSeconds(10), "go on");
+        if (!byTurn) message = message with { SourceSessionId = CodexSession };
+        var detail = Detail() with {
+            Turns = byTurn ? [new() {
+                TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Main, MessageId = message.MessageId!.Value,
+                State = GroupChatStates.Settled, RequestedAt = T0.AddSeconds(10),
+            }] : [],
+        };
+        var built = GroupTimeline.Build(new(detail, [MainChanged(1, T0.AddSeconds(5), "codex"), message],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> {
+                [HostSession] = [],
+                [CodexSession] = [Prompt(1, T0.AddSeconds(8), "<envelope>…go on"), Text(2, T0.AddSeconds(9), "on it")],
+            }), Label);
+
+        await Assert.That(Shown(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "go on", "Codex", "on it" }, CollectionOrdering.Matching);
+    }
+
     [Test]
     public async Task A_run_at_the_switch_instant_belongs_to_the_new_main() {
         var built = Build(entries: [MainChanged(1, T0.AddSeconds(5), "codex")],
@@ -275,10 +298,12 @@ public class GroupTimelineTests {
     }
 
     [Test]
-    public async Task A_join_reads_as_one_line() {
-        var built = Build(entries: [Joined(1, T0.AddSeconds(3), "codex"), MainChanged(2, T0.AddSeconds(3), "codex")]);
+    [Arguments(GroupChatEntryKinds.ParticipantJoined, "Codex joined")]
+    [Arguments(GroupChatEntryKinds.ParticipantLeft, "Codex left")]
+    public async Task Joined_and_left_entries_read_as_notes(string kind, string expected) {
+        var built = Build(entries: [Note(1, T0.AddSeconds(3), kind, "codex"), Note(2, T0.AddSeconds(4), kind, "host")]);
 
-        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex joined", "Codex is now the main agent" }, CollectionOrdering.Matching);
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { expected }, CollectionOrdering.Matching);
         await Assert.That(built[0].Line.Projection.Envelopes.Single().Kind).IsEqualTo(AcpEventKind.SystemNote);
     }
 
@@ -424,8 +449,6 @@ public class GroupTimelineTests {
     };
 
     static GroupChatEntryDto MainChanged(long cursor, DateTimeOffset at, string participantId) => Note(cursor, at, GroupChatEntryKinds.MainChanged, participantId);
-
-    static GroupChatEntryDto Joined(long cursor, DateTimeOffset at, string participantId) => Note(cursor, at, GroupChatEntryKinds.ParticipantJoined, participantId);
 
     static GroupChatEntryDto Note(long cursor, DateTimeOffset at, string kind, string participantId) => new() {
         Cursor = cursor.ToString(System.Globalization.CultureInfo.InvariantCulture), Kind = kind, At = at, ParticipantId = participantId,

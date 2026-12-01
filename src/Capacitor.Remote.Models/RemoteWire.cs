@@ -159,6 +159,8 @@ public static class WireTokens {
     public const string QuestionPending = "the agent is waiting on a question you can't answer";
     /// HubException message for a group the caller may not read, a missing one, or a server without group chat.
     public const string GroupChatNotFound = "Group chat not found.";
+    /// Stored-event metadata key whose value, the grant id, marks an event ingested from injected history.
+    public const string InjectedHistoryKey = "$injectedHistory";
     /// held-message route error code for a decision the open question blocks.
     public const string HeldQuestionPending = "question_pending";
 

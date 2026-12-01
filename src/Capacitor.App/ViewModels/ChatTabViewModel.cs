@@ -15,6 +15,7 @@ using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Remote.Models;
@@ -31,7 +32,7 @@ public enum ChatTabPhase { Waiting, Reading, Missing, Unavailable, Failed }
 /// Feed identity is part of the read generation: a distinct feed key clears the rows and installs a
 /// fresh feed in one UI-thread step, and any read still in flight for the old source completes
 /// under a stale generation and is discarded.
-public sealed class ChatTabViewModel : ReactiveObject, IComposer {
+public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis {
     internal static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
     /// How long a send may go unechoed while the agent is not working before Enter is pressed once
     /// more, and again before the row says the agent has not picked it up. Outlasts the echo of a
@@ -387,6 +388,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             _composerEdits++;
             Notice(null);
             this.RaiseAndSetIfChanged(ref _composerText, value);
+            GroupInput?.TrackEdit(value);
             _drafts?.Set(_origin, _agentId, value);
         }
     }
@@ -414,6 +416,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         if (string.Equals(_composerText, text, StringComparison.Ordinal)) return;
         _composerEdits++;
         this.RaiseAndSetIfChanged(ref _composerText, text, nameof(ComposerText));
+        GroupInput?.TrackEdit(text);
     }
 
     readonly ComposerHistory _history = new();
@@ -554,6 +557,15 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public ContinueWithViewModel? ContinueWith { get; init; }
     /// The group's turn lines above the composer; null outside a workspace that can host a group.
     public GroupTurnsViewModel? GroupTurns { get; init; }
+
+    /// The group composer, while this chat's sends can go to a group.
+    public GroupChatInput? GroupInput => _input as GroupChatInput;
+
+    public bool CanAskAbout(ChatItemViewModel item) => item.Key is { } key && GroupInput?.CanAskAbout(key.Line) == true;
+
+    public void AskAbout(ChatItemViewModel item) {
+        if (item.Key is { } key && GroupInput is { } group && group.PointerAt(key.Line) is { } pointed) group.PointAt(pointed);
+    }
     /// Raised once a turn has gone to the channel and was not refused.
     public event Action? TurnSubmitted;
     volatile string? _sessionId;
@@ -1996,7 +2008,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         var canSkipEmpty = Phase == ChatTabPhase.Reading && _failureNote is null
             && Tracked.All(queued => queued.IsForeign || queued.HasBaseline);
         try {
-            var read = lease.Feed is IPagedTranscriptFeed
+            var read = lease.Feed is IPagedTranscriptFeed { ReadsOffUiThread: false }
                 ? lease.Feed.ReadAppended()
                 : await Task.Run(lease.Feed.ReadAppended).ConfigureAwait(false);
             if (read.Status != FeedStatus.Failed) Volatile.Write(ref _settledEpoch, settleEpoch);
@@ -2137,6 +2149,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                         cursor.OpenShell = new ShellCommandItem(e.Text ?? "", SenderOf(e, offset));
                         cursor.Fresh.Add(cursor.OpenShell);
                         break;
+                    case AcpEventKind.UserMessage when e.ToolKind == ChatDisplayKind.GuestAsk:
+                        cursor.OpenGroup = null;
+                        cursor.OpenShell = null;
+                        cursor.Fresh.Add(new GuestAskItem(e.Text ?? "", SenderOf(e, offset), e.ToolResult ?? "", e.ToolName ?? "", TimeOf(e)) {
+                            Key = new(offset, message++),
+                        });
+                        break;
                     case AcpEventKind.UserMessage:
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
@@ -2146,6 +2165,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                         break;
                     // A whitespace-only message, often written beside a tool call, would be a row with nothing in
                     // it. It still takes its index, so the keys of the messages after it, and their bookmarks, hold.
+                    case AcpEventKind.AssistantText when e.ToolKind == ChatDisplayKind.GuestAnswer:
+                        cursor.OpenGroup = null;
+                        cursor.OpenShell = null;
+                        cursor.Fresh.Add(new GuestAnswerItem(Guid.TryParse(e.ToolCallId, out var answered) ? answered : Guid.Empty, e.Text ?? "",
+                            e.ToolResult ?? "", e.ToolName ?? "", e.SessionMode == AgentPostures.ReadOnly, TimeOf(e)) { Key = new(offset, message++) });
+                        break;
                     case AcpEventKind.AssistantText when string.IsNullOrWhiteSpace(e.Text):
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
@@ -2257,8 +2282,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// Older rows go above the ones on screen. A call they leave open is settled by a result already
     /// shown, and the runs fold again from the start of what is loaded.
     /// A page that adds no rows asks for the next one at once: no scroll would ask for it. A live session
-    /// pages all the way back, so a run started before the window still shows as running, and any
-    /// session pages back while the feed prefetches.
+    /// pages all the way back unless its feed says not to, so a run started before the window still shows as
+    /// running, and any session pages back while the feed prefetches.
     void InsertOlder(LineCursor older, ReceiptCandidates candidates) {
         var matched = new List<AcpEventEnvelope>();
         foreach (var (id, call) in older.Pending) {
@@ -2300,7 +2325,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         Reconcile();
         SyncPendingCardItems();
         Topics.Restore();
-        if (hasOlder && (older.Fresh.Count == 0 || !_ended || prefetch)) RequestOlder();
+        if (hasOlder && (older.Fresh.Count == 0 || PagesBackLive() || prefetch)) RequestOlder();
     }
 
     void Finish(FeedRead read, LineCursor? cursor, ReceiptCandidates candidates) {
@@ -2353,10 +2378,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     }
 
     /// A seed whose events show no rows leaves nothing to scroll, so older pages are read until one does;
-    /// a live session's are read regardless, for the runs they start, and any session's while the feed prefetches.
+    /// a live session's are read regardless unless its feed says not to, for the runs they start, and any session's
+    /// while the feed prefetches.
     void RequestOlderUnasked() {
-        if (ShowsNoTranscriptRows() || !_ended || _lease?.Feed is IPagedTranscriptFeed { PrefetchesOlder: true }) RequestOlder();
+        if (ShowsNoTranscriptRows() || PagesBackLive() || _lease?.Feed is IPagedTranscriptFeed { PrefetchesOlder: true }) RequestOlder();
     }
+
+    bool PagesBackLive() => !_ended && _lease?.Feed is not IPagedTranscriptFeed { PagesBackWhileLive: false };
 
     /// Pending cards always sit last and are not part of the transcript.
     bool ShowsNoTranscriptRows() => _items.All(static item => item is PendingCardItem);
@@ -2372,6 +2400,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     IEnumerable<SenderLabel> SenderLabels(IEnumerable<ChatItemViewModel> items, ReceiptCandidates? candidates = null) {
         foreach (var item in items) {
             var label = item is UserTurnItem turn ? turn.Sender
+                : item is GuestAskItem ask ? ask.Sender
                 : item is ShellCommandItem { HasCommand: true } shell ? shell.Sender : null;
             if (label is null) continue;
             if (!_observedReceipts.ContainsKey(label))

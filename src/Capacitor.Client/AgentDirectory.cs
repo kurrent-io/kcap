@@ -80,6 +80,7 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
     readonly BehaviorSubject<bool> _onAppServer = new(false);
 
     IReadOnlyList<DaemonInfo> _daemons = [];
+    IReadOnlyList<GroupChatDetailDto> _heldGroups = [];
     (string OwnerUserId, string DaemonName)? _provenTwin;
     bool _localConnected;
     bool _localStarting;
@@ -111,12 +112,14 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
 
     /// <param name="localStarting">The local daemon's process is up but not yet serving its socket.</param>
     /// <param name="resumingAgents">The agent ids the local daemon's resume ledger holds as resuming.</param>
+    /// <param name="heldGroups">The group details the app holds: their guests are stamped by agent id, before their sessions link.</param>
     public AgentDirectory(
             IDaemonClientService local, IRemoteAgentsService remote, IServerLane lane,
             RepoIdentityResolver repoIdentity, Func<string, string> resolveLocalRepoRoot,
             string? localMachineId, string? appServerUrl, TimeProvider time,
             IServerSessionsService? sessions = null,
-            IObservable<bool>? localStarting = null, Func<IReadOnlySet<string>>? resumingAgents = null) {
+            IObservable<bool>? localStarting = null, Func<IReadOnlySet<string>>? resumingAgents = null,
+            IObservable<IReadOnlyList<GroupChatDetailDto>>? heldGroups = null) {
         _local = local;
         _repoIdentity = repoIdentity;
         _resolveLocalRepoRoot = resolveLocalRepoRoot;
@@ -129,6 +132,9 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
 
         remote.Current
             .Subscribe(current => { lock (_lock) _registryCurrent = current; Recompute(); })
+            .DisposeWith(_subscriptions);
+        heldGroups?
+            .Subscribe(groups => { lock (_lock) _heldGroups = groups; Recompute(); })
             .DisposeWith(_subscriptions);
         if (sessions is not null) {
             // One subscription for all three sets: a recompute between two of them would judge a
@@ -462,6 +468,7 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
             next.AddRange(pendingRows);
             next.AddRange(_placeholders.Values.Where(r => !starting.Contains(r.Id)));
             next.AddRange(_remotePlaceholders.Values);
+            StampGuests(next);
 
             var nextKeys = next.Select(r => r.Key).ToHashSet(StringComparer.Ordinal);
             _rows.Edit(cache => {
@@ -479,6 +486,37 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
             // session to a server one on that basis is what this exists to prevent.
             var onAppServer = ServerIdentity.SameServer(_localServerUrl, _appServerUrl);
             if (_onAppServer.Value != onAppServer) _onAppServer.OnNext(onAppServer);
+        }
+    }
+
+    /// A guest of a held group is a participant from its first row, before any listing links its session; one that left
+    /// that group is no longer one, whatever the listing still says. Agent ids are only comparable on the app's server.
+    void StampGuests(List<AgentRow> next) {
+        if (_heldGroups.Count == 0) return;
+        var guests = new Dictionary<string, (string GroupId, GroupChatParticipantDto Participant)>(StringComparer.Ordinal);
+        foreach (var detail in _heldGroups)
+            foreach (var participant in detail.Participants)
+                if (!participant.IsHost && AgentIds.Normalize(participant.AgentId) is { } id
+                    && (!guests.TryGetValue(id, out var known) || known.Participant.State == GroupChatStates.Left))
+                    guests[id] = (detail.GroupId, participant);
+        var localMatchable = ServerIdentity.SameServer(_localServerUrl, _appServerUrl);
+        var registryMatchable = _appServerUrl is not null;
+        for (var i = 0; i < next.Count; i++) {
+            var row = next[i];
+            var matchable = row.Origin switch {
+                AgentOrigin.Local => localMatchable,
+                AgentOrigin.Remote => registryMatchable,
+                _ => false,
+            };
+            if (!matchable || AgentIds.Normalize(row.Id) is not { } id || !guests.TryGetValue(id, out var guest)) continue;
+            if (guest.Participant.State == GroupChatStates.Left) {
+                if (row.GroupChat is { Role: GroupChatRoles.Participant } stamped && stamped.GroupId == guest.GroupId)
+                    next[i] = row with { GroupChat = null };
+            } else if (row.GroupChat is null) {
+                next[i] = row with {
+                    GroupChat = new() { GroupId = guest.GroupId, Role = GroupChatRoles.Participant, IsMain = guest.Participant.IsMain },
+                };
+            }
         }
     }
 

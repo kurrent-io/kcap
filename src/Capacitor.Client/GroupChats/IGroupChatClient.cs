@@ -7,8 +7,14 @@ public interface IGroupChatClient {
     Task<GroupChatCall<GroupChatWriteResponseDto>> CreateAsync(CreateGroupChatRequestDto request, CancellationToken ct);
     Task<GroupChatCall<GroupChatWriteResponseDto>> InviteAsync(string groupId, InviteGroupChatParticipantRequestDto request, CancellationToken ct);
     Task<GroupChatCall<GroupChatWriteResponseDto>> MakeMainAsync(string groupId, string participantId, CancellationToken ct);
+    /// Takes a guest out of the group; the host can't leave.
+    Task<GroupChatCall<GroupChatWriteResponseDto>> LeaveAsync(string groupId, string participantId, CancellationToken ct);
     Task<GroupChatCall<GroupChatWriteResponseDto>> PostAsync(string groupId, PostGroupChatMessageRequestDto request, CancellationToken ct);
     Task<GroupChatCall<GroupChatWriteResponseDto>> CancelTurnAsync(string groupId, Guid turnId, CancellationToken ct);
+    /// Settles an unclear turn with the agent's latest output.
+    Task<GroupChatCall<GroupChatWriteResponseDto>> AcceptOutputAsync(string groupId, Guid turnId, CancellationToken ct);
+    /// Runs an unclear or failed turn again.
+    Task<GroupChatCall<GroupChatWriteResponseDto>> RetryAsync(string groupId, Guid turnId, CancellationToken ct);
     Task<GroupChatCall<GroupChatDetailDto>> GetAsync(string groupId, CancellationToken ct);
     Task<GroupChatCall<GroupChatEntryPageDto>> EntriesAsync(string groupId, string? after, int limit, CancellationToken ct);
 }

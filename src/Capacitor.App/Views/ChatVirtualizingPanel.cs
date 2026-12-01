@@ -8,6 +8,7 @@ using Avalonia.Media;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels;
+using Capacitor.App.ViewModels.GroupChats;
 
 namespace Capacitor.App.Views;
 
@@ -114,7 +115,7 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
     }
 
     /// A user's turn spans the column to sit at its right edge; the agent's rows keep to the lane.
-    static bool SpansColumn(object item) => item is UserTurnItem or ShellCommandItem or ChatTopicItem or ChatTopicEndItem;
+    static bool SpansColumn(object item) => item is UserTurnItem or GuestAskItem or ShellCommandItem or ChatTopicItem or ChatTopicEndItem;
 
     // Every row keeps the rail's space, so marking a topic never shifts its messages sideways; a
     // topic's header and end sit out over the rail.

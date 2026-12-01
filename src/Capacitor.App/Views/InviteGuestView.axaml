@@ -1,0 +1,42 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:gc="clr-namespace:Capacitor.App.ViewModels.GroupChats"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             x:Class="Capacitor.App.Views.InviteGuestView"
+             x:DataType="gc:InviteChoicesViewModel">
+    <StackPanel Spacing="10" Margin="14,12" MinWidth="320" MaxWidth="460">
+        <TextBlock Text="Invite an agent" FontSize="{StaticResource KcapFontSizeLarge}" FontWeight="SemiBold"
+                   Foreground="{StaticResource KcapTextBrush}" />
+        <TextBlock Text="It joins read-only, to answer what you ask it. Make it main to let it work."
+                   FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
+
+        <views:LaunchChipsView x:Name="InviteChips" ShowsAgentPolicy="False" />
+
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding HasPostureNote}">
+            <views:AppIcon Kind="Info" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
+                           Foreground="{StaticResource KcapMutedBrush}" />
+            <TextBlock x:Name="PostureNote" Grid.Column="1" Text="{Binding PostureNote}" TextWrapping="Wrap"
+                       FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
+                       AutomationProperties.LiveSetting="Polite" />
+        </Grid>
+
+        <Button x:Name="InviteConfirmButton" Classes="kcapPrimary" HorizontalAlignment="Left" Content="Invite"
+                Command="{Binding InviteCommand}" Height="28" Padding="14,0" VerticalContentAlignment="Center"
+                FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
+
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding HasDisabledReason}">
+            <views:AppIcon Kind="CircleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
+                           Foreground="{StaticResource KcapMutedBrush}" />
+            <TextBlock x:Name="InviteDisabledReason" Grid.Column="1" Text="{Binding DisabledReason}" TextWrapping="Wrap"
+                       FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapTextBrush}"
+                       AutomationProperties.LiveSetting="Polite" />
+        </Grid>
+        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding HasRefusal}">
+            <views:AppIcon Kind="CircleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
+                           Foreground="{StaticResource KcapMutedBrush}" />
+            <TextBlock x:Name="InviteRefusal" Grid.Column="1" Text="{Binding Refusal}" TextWrapping="Wrap"
+                       FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapTextBrush}"
+                       AutomationProperties.LiveSetting="Polite" />
+        </Grid>
+    </StackPanel>
+</UserControl>

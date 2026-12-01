@@ -56,15 +56,15 @@ public class GroupTurnsViewModelTests {
     [Arguments(GroupChatStates.Waiting, null, false, "Waiting for Codex", "Cancel")]
     [Arguments(GroupChatStates.Running, null, false, "Codex is working", "Stop")]
     [Arguments(GroupChatStates.Held, null, false, "Waiting for approval", "Cancel")]
-    [Arguments(GroupChatStates.Unclear, GroupChatUnclearReasons.Inactivity, false, "Codex stopped without a clear finish", "Edit and resend")]
-    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.LaunchFailed, false, "Codex couldn't start", "Edit and resend")]
-    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.NotDelivered, false, "Your message didn't reach Codex", "Edit and resend")]
-    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.AgentStopped, false, "Codex stopped before answering", "Edit and resend")]
-    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.SessionMoved, false, "Codex moved to another session before answering", "Edit and resend")]
+    [Arguments(GroupChatStates.Unclear, GroupChatUnclearReasons.Inactivity, false, "Codex stopped without a clear finish", "Use latest output")]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.LaunchFailed, false, "Codex couldn't start", "Retry")]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.NotDelivered, false, "Your message didn't reach Codex", "Retry")]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.AgentStopped, false, "Codex stopped before answering", "Retry")]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.SessionMoved, false, "Codex moved to another session before answering", "Retry")]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.GroupClosed, false, "The conversation closed before Codex answered", null)]
-    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, false, "Codex couldn't finish", "Edit and resend")]
-    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.SliceUnavailable, false, "Codex didn't answer", "Edit and resend")]
-    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.HostNotResumable, false, "Codex couldn't be resumed with the conversation's tools, so it kept its own session. Send again to use it as it is.", "Edit and resend")]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, false, "Codex couldn't finish", "Retry")]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.SliceUnavailable, false, "Codex didn't answer", "Retry")]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.HostNotResumable, false, "Codex couldn't be resumed with the conversation's tools, so it kept its own session. Send again to use it as it is.", "Retry")]
     [Arguments(GroupChatStates.Refused, "policy", false, "Codex can't take messages right now", "Edit and resend")]
     public Task Each_state_reads_as_its_line(string state, string? reason, bool anotherRunning, string expectedText, string? expectedAction) =>
         Run(async f => {
@@ -76,6 +76,13 @@ public class GroupTurnsViewModelTests {
             var row = f.Vm.Rows[^1];
             await Assert.That(row.Text).IsEqualTo(expectedText);
             await Assert.That(row.ActionLabel).IsEqualTo(expectedAction);
+            await Assert.That(row.ActionName).IsEqualTo(expectedAction switch {
+                null => null,
+                GroupTurnsViewModel.ResendAction => "Edit and resend your message to Codex",
+                GroupTurnsViewModel.RetryAction => "Retry Codex's turn",
+                GroupTurnsViewModel.UseLatestAction => "Use Codex's latest output",
+                _ => $"{expectedAction} Codex's turn",
+            });
             await Assert.That(row.IsRunning).IsEqualTo(state == GroupChatStates.Running);
         });
 
@@ -91,7 +98,7 @@ public class GroupTurnsViewModelTests {
 
         var row = f.Vm.Rows.Single();
         await Assert.That(row.Text).IsEqualTo("Codex couldn't finish: usage limit reached");
-        await Assert.That(row.ActionLabel).IsEqualTo("Edit and resend");
+        await Assert.That(row.ActionLabel).IsEqualTo("Retry");
     });
 
     [Test]
@@ -118,7 +125,7 @@ public class GroupTurnsViewModelTests {
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Edit_and_resend_drafts_and_does_not_post() => Run(async f => {
-        await f.ShowAsync(Turn(GroupChatStates.Failed, reason: GroupChatTurnFailureCodes.AgentStopped, messageId: Sent));
+        await f.ShowAsync(Turn(GroupChatStates.Refused, reason: "policy", messageId: Sent));
 
         await f.Vm.Rows.Single().ActCommand.Execute();
 
@@ -135,14 +142,14 @@ public class GroupTurnsViewModelTests {
         await Until(() => f.Vm.Rows.Count == 2);
     });
 
-    /// A guest's failed or unclear main turn offers to hand the message to a live or resumable host; nothing else does.
+    /// A guest's failed main turn offers to hand the message to a live or resumable host; nothing else does.
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, "codex", GroupChatStates.Live, true)]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.LaunchFailed, "codex", GroupChatStates.Live, true)]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.AgentStopped, "codex", GroupChatStates.Stopped, true)]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.NotDelivered, "codex", GroupChatStates.Live, true)]
-    [Arguments(GroupChatStates.Unclear, GroupChatUnclearReasons.Inactivity, "codex", GroupChatStates.Live, true)]
+    [Arguments(GroupChatStates.Unclear, GroupChatUnclearReasons.Inactivity, "codex", GroupChatStates.Live, false)]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, "host", GroupChatStates.Live, false)]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, "codex", GroupChatStates.Left, false)]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.SessionMoved, "codex", GroupChatStates.Live, false)]
@@ -154,8 +161,8 @@ public class GroupTurnsViewModelTests {
             await f.Rig.ReadyAsync();
 
             var row = f.Vm.Rows.Single();
-            await Assert.That(row.HasFallback).IsEqualTo(offered);
-            await Assert.That(row.FallbackLabel).IsEqualTo(offered ? "Continue with Claude" : null);
+            await Assert.That(row.FallbackLabel == "Continue with Claude").IsEqualTo(offered);
+            await Assert.That(row.FallbackName == "Continue with Claude in place of Codex").IsEqualTo(offered);
         });
 
     [Test]
@@ -245,7 +252,7 @@ public class GroupTurnsViewModelTests {
         var row = f.Vm.Rows.Single();
         await Assert.That(row.Text).IsEqualTo(expected);
         await Assert.That(row.HasFallback).IsTrue();
-        await Assert.That(row.ActionLabel).IsEqualTo("Edit and resend");
+        await Assert.That(row.ActionLabel).IsEqualTo("Retry");
 
         f.Rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
         await row.FallbackCommand!.Execute();

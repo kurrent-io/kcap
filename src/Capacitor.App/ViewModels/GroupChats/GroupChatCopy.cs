@@ -1,3 +1,4 @@
+using Capacitor.Client.GroupChats;
 using Capacitor.Remote.Models;
 
 namespace Capacitor.App.ViewModels.GroupChats;
@@ -5,7 +6,8 @@ namespace Capacitor.App.ViewModels.GroupChats;
 /// App-owned group chat copy; a refusal code never reaches the user as is.
 public static class GroupChatCopy {
     /// Empty for a refusal that means the change already happened: the caller re-reads and treats it as done.
-    public static string Refusal(string? code, string agentLabel, string daemonName) => code switch {
+    /// <param name="recipientLabel">The guest a question went to.</param>
+    public static string Refusal(string? code, string agentLabel, string daemonName, string? recipientLabel = null) => code switch {
         GroupChatRefusalCodes.SharedWorkspaceUnsupported =>
             $"{daemonName} can't share this session's worktree with another agent. Update kcap on {daemonName}, then try again.",
         GroupChatRefusalCodes.VendorNotAdvertised => $"{daemonName} doesn't offer {agentLabel}. Choose another agent.",
@@ -20,6 +22,10 @@ public static class GroupChatCopy {
         GroupChatRefusalCodes.ParticipantUnknown => $"{agentLabel} has left this conversation.",
         GroupChatRefusalCodes.TurnNotCancellable => "That message has already finished.",
         GroupChatRefusalCodes.HostCannotLeave    => "The agent this conversation started with can't leave it.",
+        GroupChatRefusalCodes.RecipientIsMain    => $"{recipientLabel ?? AnotherAgent} is the main agent now. Remove @{recipientLabel ?? AnotherAgent} and send again.",
+        GroupChatRefusalCodes.AsksUnavailable    => $"{recipientLabel ?? AnotherAgent} has left this conversation. Ask another agent.",
+        GroupChatRefusalCodes.PointedMessageUnknown => "The message you asked about isn't in this conversation. Clear it and ask again.",
+        GroupChatRefusalCodes.TurnNotRetryable   => "That turn has already moved on, so it can't be retried.",
         GroupChatRefusalCodes.AlreadyGrouped or GroupChatRefusalCodes.AlreadyMain => "",
         _ => $"Couldn't continue with {agentLabel}. Try again.",
     };
@@ -31,9 +37,52 @@ public static class GroupChatCopy {
         _ => $"Couldn't continue with {agentLabel}. Try again.",
     };
 
+    const string AnotherAgent = "That agent";
+
+    /// Why an invite brought no guest in.
+    public static string InviteRefusal(string? code, string agentLabel, string daemonName) => code switch {
+        GroupChatRefusalCodes.DaemonOffline => InviteOffline(daemonName),
+        GroupChatRefusalCodes.VendorNotAdvertised or GroupChatRefusalCodes.GroupClosed or GroupChatRefusalCodes.SharedWorkspaceUnsupported =>
+            Refusal(code, agentLabel, daemonName),
+        _ => $"Couldn't invite {agentLabel}. Try again.",
+    };
+
+    public static string InviteOffline(string daemonName) => $"{daemonName} is offline. Invite once it reconnects.";
+
+    /// Why a guest is still in the conversation; null when it is already gone.
+    public static string? LeaveRefusal(string? code, string agentLabel, string daemonName) => code switch {
+        GroupChatRefusalCodes.ParticipantUnknown => null,
+        GroupChatRefusalCodes.HostCannotLeave or GroupChatRefusalCodes.GroupClosed => Refusal(code, agentLabel, daemonName),
+        GroupChatRefusalCodes.DaemonOffline => $"{daemonName} is offline. Try again once it reconnects.",
+        _ => $"Couldn't remove {agentLabel}. Try again.",
+    };
+
+    public static string PostureUnenforced(string agentLabel) =>
+        $"{agentLabel} can't be held read-only on this machine. Its answers follow instructions only.";
+
+    /// Why a turn's Retry or Use latest output did nothing; the line stays so the user can try again.
+    public static string TurnActionFailure(GroupChatCallKind kind, string? code, string daemonName) => kind switch {
+        GroupChatCallKind.Refused => code switch {
+            GroupChatRefusalCodes.TurnNotRetryable => Refusal(code, "", daemonName),
+            GroupChatRefusalCodes.GroupClosed      => Refusal(code, "", daemonName),
+            GroupChatRefusalCodes.DaemonOffline    => $"{daemonName} is offline. Try again once it reconnects.",
+            _ => "That didn't work. Try again.",
+        },
+        GroupChatCallKind.Unauthorized => GroupChatInput.SignedOut,
+        GroupChatCallKind.NotFound or GroupChatCallKind.Forbidden => "You can't change this conversation.",
+        _ => "Couldn't reach kcap. Try again.",
+    };
+
+    public static string AskFailed(string agentLabel, string? reason) =>
+        string.IsNullOrWhiteSpace(reason) ? $"{agentLabel} couldn't answer" : $"{agentLabel} couldn't answer: {reason}";
+
+    public static string AskNotResumable(string agentLabel) => $"{agentLabel}'s session couldn't be resumed to answer. Retry once it can.";
+
     public static string Divider(string agentLabel) => $"{agentLabel} is now the main agent";
 
     public static string Joined(string agentLabel) => $"{agentLabel} joined";
+
+    public static string Left(string agentLabel) => $"{agentLabel} left";
 
     public static string JoinFailed(string agentLabel) => $"{agentLabel} couldn't join";
 

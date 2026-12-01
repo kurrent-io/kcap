@@ -4,15 +4,17 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.GroupChats;
 
-/// One agent in the work-context pane's participant list. A re-read updates it in place, so a Make main in flight
-/// keeps its disabled button and its outcome.
+/// One agent in the work-context pane's participant list. A re-read updates it in place, so a Make main or Remove in
+/// flight keeps its disabled button and its outcome.
 public sealed class GroupParticipantRow : ReactiveObject {
     public const string CurrentSession = "Current session";
     public const string OpenSession = "Open session";
 
-    public GroupParticipantRow(string participantId, Func<GroupParticipantRow, Task> makeMain, Action<string, string> openSession) {
+    public GroupParticipantRow(string participantId, Func<GroupParticipantRow, Task> makeMain, Func<GroupParticipantRow, Task> leave,
+            Action<string, string> openSession) {
         ParticipantId = participantId;
         MakeMainCommand = ReactiveCommand.CreateFromTask(() => makeMain(this), this.WhenAnyValue(r => r.CanMakeMain));
+        LeaveCommand = ReactiveCommand.CreateFromTask(() => leave(this), this.WhenAnyValue(r => r.CanLeave));
         OpenSessionCommand = ReactiveCommand.Create<string>(sessionId => {
             if (Sessions.FirstOrDefault(s => s.SessionId == sessionId) is { } session)
                 openSession(sessionId, session.Label == CurrentSession ? Label : $"{AgentLabel} · {session.Label}");
@@ -35,6 +37,8 @@ public sealed class GroupParticipantRow : ReactiveObject {
         };
         CanMakeMain = !IsMain && participant.State != GroupChatStates.Left && groupOpen;
         MakeMainName = $"Make {agentLabel} the main agent";
+        CanLeave = !participant.IsHost && !IsMain && participant.State != GroupChatStates.Left && groupOpen;
+        LeaveName = $"Remove {agentLabel} from this conversation";
         List<GroupParticipantSession> sessions = [];
         if (participant.SessionId is { } current)
             sessions.Add(new(current, CurrentSession, OpenSession, $"Open {agentLabel}'s session"));
@@ -65,6 +69,10 @@ public sealed class GroupParticipantRow : ReactiveObject {
     public bool CanMakeMain { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public string MakeMainName { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
     public ReactiveCommand<Unit, Unit> MakeMainCommand { get; }
+    /// A guest that is not main can be taken out of the conversation; the host never leaves.
+    public bool CanLeave { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+    public string LeaveName { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
+    public ReactiveCommand<Unit, Unit> LeaveCommand { get; }
 
     /// The current session first, then the earlier ones in the order the agent left them.
     public IReadOnlyList<GroupParticipantSession> Sessions {
@@ -78,7 +86,7 @@ public sealed class GroupParticipantRow : ReactiveObject {
     public bool HasSessions => Sessions.Count > 0;
     public ReactiveCommand<string, Unit> OpenSessionCommand { get; }
 
-    /// Why the last Make main did not go through.
+    /// Why the last Make main or Remove did not go through.
     public string? Refusal {
         get;
         internal set {

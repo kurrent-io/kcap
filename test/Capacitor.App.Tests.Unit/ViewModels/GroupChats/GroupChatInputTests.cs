@@ -109,6 +109,18 @@ public class GroupChatInputTests {
         await Assert.That(input.Hint).IsEqualTo("This conversation is closed.");
     });
 
+    /// A rejected sign-in says to sign in again, not that this conversation refuses the viewer.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_send_while_signed_out_says_to_sign_in() => Run(async () => {
+        using var rig = new GroupChatRig();
+        Answer(rig, GroupChatCallKind.Unauthorized);
+        using var input = await Grouped(rig);
+
+        await Assert.That(await input.SendAsync("go on", [], default)).IsEqualTo(ChatSendOutcome.Rejected);
+        await Assert.That(input.Hint).IsEqualTo(GroupChatInput.SignedOut);
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_hidden_group_is_rejected() => Run(async () => {
@@ -196,15 +208,22 @@ public class GroupChatInputTests {
         await Assert.That(notice).IsNotEqualTo(own.Hint);
     });
 
+    /// The host outlives its closed group, so its composer is its own again.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task A_closed_group_takes_no_text() => Run(async () => {
+    public Task A_closed_group_hands_the_composer_back_to_the_host() => Run(async () => {
         using var rig = new GroupChatRig();
         rig.Detail = DetailWith("host", GroupChatStates.Closed);
-        using var input = await Grouped(rig);
+        var own = Own(rig);
+        using var input = new GroupChatInput(own, rig.Session, rig.Client, HostedHarnessCatalog.LabelFor);
+        await rig.ReadyAsync();
 
-        await Assert.That(input.Availability).IsEqualTo(SendAvailability.Ended);
-        await Assert.That(input.CanAcceptText).IsFalse();
+        await Assert.That(input.Availability).IsEqualTo(own.Availability);
+        await Assert.That(input.Hint).IsEqualTo(own.Hint);
+        await input.SendAsync("go on", [], default);
+
+        await Assert.That(rig.Lane.UserInputs.Select(u => u.Text)).IsEquivalentTo(["go on"]);
+        await rig.Client.DidNotReceiveWithAnyArgs().PostAsync(default!, default!, default);
     });
 
     [Test]
@@ -257,6 +276,29 @@ public class GroupChatInputTests {
         await rig.Client.Received(1).PostAsync("g1", Arg.Is<PostGroupChatMessageRequestDto>(r => r.Text == "go on"), Arg.Any<CancellationToken>());
         await Assert.That(input.CanAttach).IsFalse();
         never.TrySetResult(new(GroupChatCallKind.NotFound));
+    });
+
+    /// The row's membership routes a send at once: a host never takes a group's message in its own session, whether the
+    /// lane is down, the launch-feature read is out, or it went unanswered.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("lane down")]
+    [Arguments("read out")]
+    [Arguments("read unanswered")]
+    public Task A_listed_group_routes_before_the_server_says_it_offers_group_chat(string when) => Run(async () => {
+        using var rig = new GroupChatRig();
+        if (when == "read out") rig.Launch.GetLaunchFeaturesAsync(default).ReturnsForAnyArgs(new TaskCompletionSource<IReadOnlySet<string>?>().Task);
+        if (when == "read unanswered") rig.Launch.GetLaunchFeaturesAsync(default).ReturnsForAnyArgs(Task.FromResult<IReadOnlySet<string>?>(null));
+        rig.Client.GetAsync(default!, default).ReturnsForAnyArgs(new TaskCompletionSource<GroupChatCall<GroupChatDetailDto>>().Task);
+        Answer(rig);
+        using var input = new GroupChatInput(Own(rig), rig.Session, rig.Client, HostedHarnessCatalog.LabelFor);
+        if (when != "lane down") rig.Connect();
+
+        var outcome = await input.SendAsync("go on", [], default);
+
+        await Assert.That(outcome).IsEqualTo(ChatSendOutcome.Accepted);
+        await Assert.That(rig.Lane.UserInputs).IsEmpty();
+        await rig.Client.Received(1).PostAsync("g1", Arg.Is<PostGroupChatMessageRequestDto>(r => r.Text == "go on"), Arg.Any<CancellationToken>());
     });
 
     [Test]

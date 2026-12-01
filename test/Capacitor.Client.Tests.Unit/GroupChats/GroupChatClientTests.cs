@@ -125,6 +125,9 @@ public class GroupChatClientTests {
         await client.InviteAsync("g1", new InviteGroupChatParticipantRequestDto { Vendor = "codex" }, default);
         await client.PostAsync("g1", Post, default);
         await client.CancelTurnAsync("g1", turn, default);
+        await client.AcceptOutputAsync("g1", turn, default);
+        await client.RetryAsync("g1", turn, default);
+        await client.LeaveAsync("g1", "p2", default);
         var detail = await client.GetAsync("g1", default);
         var page = await client.EntriesAsync("g1", "12", 50, default);
 
@@ -133,6 +136,9 @@ public class GroupChatClientTests {
             "POST https://kcap.example/api/group-chats/g1/participants",
             "POST https://kcap.example/api/group-chats/g1/messages",
             "POST https://kcap.example/api/group-chats/g1/turns/33333333-3333-3333-3333-333333333333/cancel",
+            "POST https://kcap.example/api/group-chats/g1/turns/33333333-3333-3333-3333-333333333333/accept-output",
+            "POST https://kcap.example/api/group-chats/g1/turns/33333333-3333-3333-3333-333333333333/retry",
+            "DELETE https://kcap.example/api/group-chats/g1/participants/p2",
             "GET https://kcap.example/api/group-chats/g1",
             "GET https://kcap.example/api/group-chats/g1/entries?after=12&limit=50",
         }, TUnit.Assertions.Enums.CollectionOrdering.Matching);

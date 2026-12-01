@@ -109,6 +109,44 @@ public class GroupParticipantsViewModelTests {
         await Assert.That(vm.Rows[0].Refusal).IsNull();
     });
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Leave_calls_the_route_and_is_absent_for_the_main_and_the_host() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
+        rig.Detail = DetailWith("codex") with {
+            Participants = [.. DetailWith("codex").Participants, Guest("gemini", "gemini", GroupChatStates.Live),
+                Guest("kiro", "kiro", GroupChatStates.Failed), Guest("pi", "pi", GroupChatStates.Left)],
+        };
+        using var vm = await ReadyAsync(rig);
+
+        await Assert.That(vm.Rows.Select(r => (r.ParticipantId, r.CanLeave))).IsEquivalentTo(
+            [("host", false), ("codex", false), ("gemini", true), ("kiro", true), ("pi", false)], CollectionOrdering.Matching);
+        await Assert.That(vm.Rows[2].LeaveName).IsEqualTo("Remove Gemini from this conversation");
+
+        await vm.Rows[2].LeaveCommand.Execute();
+
+        await rig.Client.Received(1).LeaveAsync("g1", "gemini", Arg.Any<CancellationToken>());
+        await Assert.That(vm.Rows[2].Refusal).IsNull();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(GroupChatCallKind.Refused, GroupChatRefusalCodes.HostCannotLeave, "The agent this conversation started with can't leave it.")]
+    [Arguments(GroupChatCallKind.Refused, GroupChatRefusalCodes.GroupClosed, "This conversation is closed.")]
+    [Arguments(GroupChatCallKind.Refused, GroupChatRefusalCodes.ParticipantUnknown, null)]
+    [Arguments(GroupChatCallKind.Refused, "something_new", "Couldn't remove Codex. Try again.")]
+    [Arguments(GroupChatCallKind.Unknown, null, "Couldn't remove Codex. Try again.")]
+    public Task A_refused_leave_reads_in_its_row(GroupChatCallKind kind, string? code, string? expected) => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(new GroupChatCall<GroupChatWriteResponseDto>(kind, null, code)));
+        using var vm = await ReadyAsync(rig);
+
+        await vm.Rows[1].LeaveCommand.Execute();
+
+        await Assert.That(vm.Rows[1].Refusal).IsEqualTo(expected);
+    });
+
     /// A re-read that lands while Make main is in flight keeps the row: its button stays disabled and the refusal lands on it.
     [Test]
     [NotInParallel("AvaloniaSession")]

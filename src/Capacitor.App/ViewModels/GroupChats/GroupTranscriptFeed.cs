@@ -1,6 +1,7 @@
 using System.Globalization;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.ContextLog;
 
 namespace Capacitor.App.ViewModels.GroupChats;
 
@@ -13,6 +14,8 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
     public const int SessionWindow = RemoteTranscriptFeed.Window;
     /// How long a run held for the entries read after its prompt waits before it is delivered anyway.
     public static readonly TimeSpan EntryWait = TimeSpan.FromSeconds(5);
+    /// Each read rebuilds the whole merged timeline, so a session's streamed lines wake the chat at most this often.
+    public static readonly TimeSpan RebuildInterval = TimeSpan.FromMilliseconds(100);
 
     readonly IGroupChatFeedSource _group;
     readonly Func<string, IPagedTranscriptFeed> _openSession;
@@ -30,6 +33,11 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
     readonly List<(int Seq, string SessionId, long Offset, ITimer Timer)> _holds = [];
     readonly CancellationTokenSource _lifetime = new();
     readonly IDisposable _stateSubscription;
+    readonly IDisposable? _capabilitySubscription;
+    IReadOnlyDictionary<string, string[]>? _capabilities;
+    readonly ITimer _wake;
+    bool _wakeArmed;
+    DateTimeOffset? _lastRead;
     GroupChatState? _state;
     bool _entriesRead;
     bool _refreshing;
@@ -44,14 +52,21 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
 
     /// <param name="openSession">Opens a windowed sub-feed (<see cref="OpenSession"/>) and holds its access lease until disposed.</param>
     /// <param name="agentLabel">A vendor token's display name.</param>
+    /// <param name="vendorCapabilities">The pinned daemon's capabilities per vendor; a guest's answer reads as read-only only
+    /// where its vendor advertises that it enforces it.</param>
     public GroupTranscriptFeed(IGroupChatFeedSource group, Func<string, IPagedTranscriptFeed> openSession,
-            Func<string, string> agentLabel, TimeProvider time, Action<string> log) {
+            Func<string, string> agentLabel, TimeProvider time, Action<string> log,
+            IObservable<IReadOnlyDictionary<string, string[]>?>? vendorCapabilities = null) {
         _group = group;
         _openSession = openSession;
         _agentLabel = agentLabel;
         _time = time;
         _log = log;
+        _wake = time.CreateTimer(_ => OnWakeElapsed(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _stateSubscription = group.State.Subscribe(OnState);
+        _capabilitySubscription = vendorCapabilities?.Subscribe(capabilities => {
+            lock (_lock) _capabilities = capabilities;
+        });
     }
 
     /// A session's feed as a group reads it: its latest window, without injected history, under its own access lease.
@@ -65,9 +80,13 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
 
     public event Action? Changed;
 
+    /// False while a session's lines wait out the rebuild interval; its end wakes the chat.
     public bool HasPendingChanges {
         get {
-            lock (_lock) return _dirty || _feeds.Values.Any(f => f.HasPendingChanges);
+            lock (_lock) {
+                if (!_dirty && !_feeds.Values.Any(f => f.HasPendingChanges)) return false;
+            }
+            return !Throttled();
         }
     }
 
@@ -78,16 +97,22 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
 
     public bool PrefetchesOlder => false;
 
+    /// Paging every linked session back to its start grows each rebuild toward the whole history, so only a scroll pages.
+    public bool PagesBackWhileLive => false;
+
+    public bool ReadsOffUiThread => true;
+
     public long? CurrentOffset {
         get { lock (_lock) return _delivered is null ? null : _lastOffset + 1; }
     }
 
-    /// Pages the sessions whose oldest loaded line defines the floor.
+    /// Pages the sessions whose oldest loaded line defines the floor, and any whose loaded lines carry no time to set one.
     public bool RequestOlder() {
         List<IPagedTranscriptFeed> floor;
         lock (_lock) {
-            if (_disposed || Floor() is not { } at) return false;
-            floor = [.. _feeds.Where(f => f.Value.HasOlder && OldestAt(f.Key) == at).Select(f => f.Value)];
+            if (_disposed) return false;
+            var at = Floor();
+            floor = [.. _feeds.Where(f => f.Value.HasOlder && OldestAt(f.Key) is var oldest && (oldest is null || oldest == at)).Select(f => f.Value)];
         }
         var asked = false;
         foreach (var feed in floor) asked |= feed.RequestOlder();
@@ -103,6 +128,7 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
     FeedRead ReadLocked() {
         lock (_lock) {
             _dirty = false;
+            _lastRead = _time.GetUtcNow();
             if (_disposed || _state is not { } state) return Empty;
             foreach (var (sessionId, feed) in _feeds) Drain(sessionId, feed, state);
             if (!_entriesRead || _feeds.Keys.Any(id => !_seeded.Contains(id))) return Empty;
@@ -112,7 +138,7 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
             if (_delivered is null) return Reset(visible, cut);
 
             var start = IndexOfRun(visible);
-            if (start < 0) return Reset(visible, cut);
+            if (start < 0) return Reset(visible, cut, [.. _delivered]);
             var end = start + _delivered.Count;
             cut = Math.Max(cut, end);
 
@@ -139,18 +165,22 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
 
     static FeedRead Empty => new(FeedStatus.Ok, []);
 
-    FeedRead Reset(List<(string Key, ProjectedLine Line, DateTimeOffset At)> visible, int cut) {
+    /// <param name="shown">Keys the chat showed before this reset: the snapshot ends at the first line it did not, so a
+    /// send's echo that arrives with a reset can still settle that send.</param>
+    FeedRead Reset(List<(string Key, ProjectedLine Line, DateTimeOffset At)> visible, int cut, HashSet<string>? shown = null) {
         var lines = visible.Take(cut).ToList();
         _delivered = [.. lines.Select(v => v.Key)];
         var offset = long.MinValue;
+        long? fresh = null;
         var delivered = new List<ProjectedLine>(lines.Count);
-        foreach (var (_, line, _) in lines) {
+        foreach (var (key, line, _) in lines) {
             offset = Math.Max(line.Offset, offset == long.MinValue ? line.Offset : offset + 1);
             delivered.Add(line with { Offset = offset });
+            if (fresh is null && shown?.Contains(key) == false) fresh = offset;
         }
         _firstOffset = delivered.Count > 0 ? delivered[0].Offset : GroupFeedOffsets.After(long.MinValue, _time.GetUtcNow());
         _lastOffset = delivered.Count > 0 ? delivered[^1].Offset : _firstOffset - 1;
-        return new(FeedStatus.Reset, delivered, _lastOffset + 1);
+        return new(FeedStatus.Reset, delivered, fresh ?? _lastOffset + 1);
     }
 
     /// Where the delivered keys sit, as one contiguous run, in the rebuilt list; -1 when they no longer do.
@@ -271,7 +301,9 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         var visible = new List<(string, ProjectedLine, DateTimeOffset)>();
         DateTimeOffset? previous = null;
         var shown = _delivered is null ? null : new HashSet<string>(_delivered, StringComparer.Ordinal);
-        foreach (var line in GroupTimeline.Build(input, _agentLabel, shown)) {
+        var capabilities = _capabilities;
+        foreach (var line in GroupTimeline.Build(input, _agentLabel, shown,
+                     vendor => capabilities?.GetValueOrDefault(vendor)?.Contains(HostedVendorCapabilities.AskReadOnly) == true)) {
             var at = TimeOf(line.Line) ?? previous ?? state.Detail.CreatedAt;
             previous = at;
             if (floor is null || at >= floor) visible.Add((line.Key, line.Line, at));
@@ -320,7 +352,30 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         Changed?.Invoke();
     }
 
-    void OnSessionChanged() => Changed?.Invoke();
+    void OnSessionChanged() {
+        if (!Throttled()) Changed?.Invoke();
+    }
+
+    /// Within the rebuild interval of the last read: arms the wake for its end.
+    bool Throttled() {
+        lock (_lock) {
+            if (_disposed || _wakeArmed) return true;
+            if (_lastRead is not { } last) return false;
+            var due = last + RebuildInterval - _time.GetUtcNow();
+            if (due <= TimeSpan.Zero) return false;
+            _wakeArmed = true;
+            _wake.Change(due, Timeout.InfiniteTimeSpan);
+            return true;
+        }
+    }
+
+    void OnWakeElapsed() {
+        lock (_lock) {
+            if (_disposed) return;
+            _wakeArmed = false;
+        }
+        Changed?.Invoke();
+    }
 
     static IEnumerable<string> Linked(GroupChatState state) {
         if (state.Detail.HostSessionId is { } host) yield return host;
@@ -340,7 +395,9 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
             foreach (var hold in _holds) hold.Timer.Dispose();
             _holds.Clear();
         }
+        _wake.Dispose();
         _stateSubscription.Dispose();
+        _capabilitySubscription?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
         foreach (var feed in feeds) {
