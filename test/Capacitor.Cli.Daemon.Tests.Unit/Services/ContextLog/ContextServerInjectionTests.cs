@@ -283,6 +283,31 @@ public partial class ContextServerInjectionTests {
         await Assert.That(codex.ContextCapabilities(null)).Contains(HostedVendorCapabilities.ReservedServer);
     }
 
+    /// <summary>Each channel admits the reply tool wherever it admits the read: by exact tool name (Claude, the hook and ACP
+    /// arms) or by this launch's server id (Codex, Gemini).</summary>
+    [Test]
+    public async Task Every_harness_that_admits_read_log_admits_post_reply() {
+        var launch = ContextServerLaunch.For(StateDir, ContextBridgeFiles.Write(StateDir, BridgeUrl),
+            [ContextServerWire.ReadLog, ContextServerWire.PostReply]);
+
+        var (claude, _) = await BuildPtyLaunch("claude", Context("claude", launch));
+        await Assert.That(ArgAfter(claude, "--allowedTools").Split(','))
+            .IsEquivalentTo([$"mcp__{launch.ServerId}__read_log", $"mcp__{launch.ServerId}__post_reply"]);
+
+        var tools = $"KCAP_CONTEXT_TOOLS=\"read_log,post_reply\"";
+        var (codexPty, _) = await BuildPtyLaunch("codex", Context("codex", launch));
+        await Assert.That(codexPty.Any(a => a.StartsWith($"mcp_servers.{launch.ServerId}.env=", StringComparison.Ordinal) && a.Contains(tools))).IsTrue();
+        var (codexApp, _) = BuildCodexAppServerLaunch(Context("codex", launch));
+        await Assert.That(codexApp).Contains($"mcp_servers.{launch.ServerId}.default_tools_approval_mode=\"approve\"");
+
+        var gemini = AcpHostedAgentRuntimeFactory.BuildProcessStartInfo(
+            AcpVendorDescriptors.Gemini, new DaemonConfig(), Context("gemini", launch)).ArgumentList.ToArray();
+        await Assert.That(ArgAfter(gemini, "--allowed-mcp-server-names")).IsEqualTo(launch.ServerId);
+
+        foreach (var name in launch.ClaudeToolNames)
+            await Assert.That(ContextServerTool.IsReserved(name, launch.ServerId)).IsTrue().Because(name);
+    }
+
     [Test]
     public async Task No_context_tools_means_no_server() {
         foreach (var vendor in new[] { "claude", "codex" }) {

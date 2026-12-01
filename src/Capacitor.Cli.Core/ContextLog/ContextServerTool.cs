@@ -8,7 +8,7 @@ public static class ContextServerTool {
     const string Separator = "__";
 
     /// <summary>The tools <c>kcap mcp context</c> serves.</summary>
-    public static readonly FrozenSet<string> Served = new[] { ContextServerWire.ReadLog }.ToFrozenSet(StringComparer.Ordinal);
+    public static readonly FrozenSet<string> Served = new[] { ContextServerWire.ReadLog, ContextServerWire.PostReply }.ToFrozenSet(StringComparer.Ordinal);
 
     /// <summary>true only when the qualified name's server segment equals <paramref name="serverId"/> exactly (the agent's
     /// own per-launch id; a harness that turns '-' into '_' is matched on that same exact spelling) and the tool is one

@@ -18,6 +18,9 @@ public static class ContextServerToolSchemas {
             "text":{"type":"string"}}}}}
         """;
 
+    public const string PostReplyDescription =
+        "Answer a question you were asked, once, with the turn_id the request named; put your whole answer in `text`.";
+
     public const string PostReplyInput =
         """
         {"type":"object","required":["turn_id","text"],"properties":{

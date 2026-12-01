@@ -29,14 +29,15 @@ public class McpServerInstructionsTests {
     public async Task Instructions_fit_in_what_Claude_Code_keeps(string server, string instructions) =>
         await Assert.That(instructions.Length).IsLessThanOrEqualTo(ClaudeCodeInstructionsCap).Because(server);
 
-    /// <summary>A hosted group agent pulls what it missed instead of being sent it, and the instructions are re-read
+    /// <summary>A hosted group agent pulls what it missed instead of being sent it and answers a question once, and the instructions are re-read
     /// on every request, so they stay short.</summary>
     [Test]
-    public async Task The_context_instructions_teach_pulling_missed_turns() {
+    public async Task The_context_instructions_teach_pulling_missed_turns_and_answering_once() {
         await Assert.That(McpContextServer.Instructions).Contains("not copied to you");
         await Assert.That(McpContextServer.Instructions).Contains("missed turns");
         await Assert.That(McpContextServer.Instructions).Contains("read_log");
         await Assert.That(McpContextServer.Instructions).Contains("only what you need");
+        await Assert.That(McpContextServer.Instructions).Contains("post_reply");
         await Assert.That(McpContextServer.Instructions.Length).IsLessThanOrEqualTo(400);
     }
 }

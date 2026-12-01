@@ -218,6 +218,34 @@ public class AgentOrchestratorContextBridgeTests {
         }
     }
 
+    /// The launch's own token carries its post_reply to the server, stamped with the launch's agent id.
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task A_reply_on_the_launchs_token_reaches_the_server_as_that_agent() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var server = new CaptureServerConnection();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [Claiming()], configure: AgentOrchestratorHarness.NameOwnKcap);
+        var bridge = orch.PermissionBridgeForTest;
+        await bridge.StartAsync(CancellationToken.None);
+
+        try {
+            await orch.HandleLaunchAgentForTest(Launch("ctx-reply", repoPath, [ContextServerWire.ReadLog, ContextServerWire.PostReply]));
+            var url = orch.GetAgentForTest("ctx-reply")!.ContextBridge!.Url;
+
+            using var client   = new HttpClient();
+            using var response = await client.PostAsync(url + ContextServerWire.PostReplyLeaf, new StringContent(
+                """{"turn_id":"6f1c2b4e-0a7d-4d55-9a3e-1c2d3e4f5a6b","text":"x","agent_id":"agent-m"}""",
+                System.Text.Encoding.UTF8, "application/json"));
+
+            await Assert.That(response.IsSuccessStatusCode).IsTrue();
+            await Assert.That(server.GroupChatReplies.Single().AgentId).IsEqualTo("ctx-reply");
+        } finally {
+            await bridge.DisposeAsync();
+        }
+    }
+
     [Test, NotInParallel("LocalPermissionBridgeTests")]
     public async Task The_resume_ledger_keeps_the_launchs_context_tools() {
         using var repoPath = GitRepo.CreateWithCommit();
