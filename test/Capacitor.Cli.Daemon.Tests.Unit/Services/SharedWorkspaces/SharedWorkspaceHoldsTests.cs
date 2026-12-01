@@ -1,0 +1,132 @@
+using Capacitor.Cli.Core.SharedWorkspaces;
+using Capacitor.Cli.Daemon.Services.SharedWorkspaces;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Capacitor.Cli.Daemon.Tests.Unit.Services.SharedWorkspaces;
+
+public class SharedWorkspaceHoldsTests {
+    [TempDir] public required TempDir Tmp { get; init; }
+
+    FakeTimeProvider Time { get; } = new(new DateTimeOffset(2026, 11, 30, 12, 0, 0, TimeSpan.Zero));
+
+    SharedWorkspaceHolds Loaded() {
+        var holds = new SharedWorkspaceHolds(Tmp.Path, Time);
+        holds.Load();
+        return holds;
+    }
+
+    [Test]
+    public async Task Holds_survive_a_new_instance() {
+        var a = Loaded();
+        a.Adopt("g1", Tmp.CreateDir("w"), "host");
+        a.AddHolder("g1", "guest");
+
+        var b = new SharedWorkspaceHolds(Tmp.Path, Time);
+
+        await Assert.That(b.Load()).IsTrue();
+        await Assert.That(b.Find("g1")!.Agents).IsEquivalentTo(["host", "guest"]);
+        await Assert.That(b.IsHeld(Tmp.PathTo("w"))).IsTrue();
+    }
+
+    [Test]
+    public async Task A_missing_store_reads_as_known_and_empty() {
+        var holds = new SharedWorkspaceHolds(Tmp.Path, Time);
+
+        await Assert.That(holds.Load()).IsTrue();
+        await Assert.That(holds.HeldPaths()).IsEmpty();
+    }
+
+    [Test]
+    public async Task An_unreadable_store_reads_as_unknown_not_empty() {
+        Tmp.CreateFile(SharedWorkspaceHolds.FileName, "{not json");
+
+        await Assert.That(new SharedWorkspaceHolds(Tmp.Path, Time).Load()).IsFalse();
+    }
+
+    /// <summary>A write after an unreadable load must not turn the unknown holds into a known-empty set,
+    /// or the next boot would sweep what the lost file held.</summary>
+    [Test]
+    public async Task An_unreadable_store_stays_unknown_after_a_write() {
+        Tmp.CreateFile(SharedWorkspaceHolds.FileName, "{not json");
+        Loaded().Adopt("g1", Tmp.CreateDir("w"), "host");
+
+        var next = new SharedWorkspaceHolds(Tmp.Path, Time);
+
+        await Assert.That(next.Load()).IsFalse();
+        await Assert.That(next.IsHeld(Tmp.PathTo("w"))).IsTrue();
+    }
+
+    [Test]
+    public async Task Adopting_twice_is_one_hold() {
+        var holds = Loaded();
+        var w     = Tmp.CreateDir("w");
+        holds.Adopt("g1", w, "host");
+        holds.Adopt("g1", w, "host");
+
+        await Assert.That(holds.Find("g1")!.Agents).IsEquivalentTo(["host"]);
+        await Assert.That(holds.HeldPaths()).Count().IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_path_is_found_through_a_symlinked_spelling() {
+        var holds = Loaded();
+        holds.Adopt("g1", Tmp.CreateDir("w"), "host");
+        Directory.CreateSymbolicLink(Tmp.PathTo("link"), Tmp.PathTo("w"));
+
+        await Assert.That(holds.FindByPath(Tmp.PathTo("link"))?.WorkspaceId).IsEqualTo("g1");
+    }
+
+    [Test]
+    public async Task The_last_holder_leaving_after_release_empties_the_hold() {
+        var holds = Loaded();
+        holds.Adopt("g1", Tmp.CreateDir("w"), "host");
+        holds.AddHolder("g1", "guest");
+
+        var released = holds.ReleaseWorkspace("g1");
+
+        await Assert.That(released!.WorkspaceHeld).IsFalse();
+        await Assert.That(released.Agents).IsNotEmpty();
+        await Assert.That(holds.RemoveHolder("host")).IsNull();
+        await Assert.That(holds.RemoveHolder("guest")?.WorkspaceId).IsEqualTo("g1");
+        await Assert.That(holds.IsHeld(Tmp.PathTo("w"))).IsFalse();
+    }
+
+    [Test]
+    public async Task Agents_leaving_a_held_workspace_do_not_empty_it() {
+        var holds = Loaded();
+        holds.Adopt("g1", Tmp.CreateDir("w"), "host");
+
+        await Assert.That(holds.RemoveHolder("host")).IsNull();
+        await Assert.That(holds.IsHeld(Tmp.PathTo("w"))).IsTrue();
+    }
+
+    [Test]
+    public async Task Releasing_an_unknown_workspace_answers_null() =>
+        await Assert.That(Loaded().ReleaseWorkspace("nope")).IsNull();
+
+    [Test]
+    public async Task A_finished_workspace_answers_its_outcome_and_holds_nothing() {
+        var holds = Loaded();
+        holds.Adopt("g1", Tmp.CreateDir("w"), "host");
+
+        holds.Finish("g1", SharedWorkspaceOutcomes.KeptUnsaved);
+
+        await Assert.That(holds.Find("g1")!.FinalOutcome).IsEqualTo(SharedWorkspaceOutcomes.KeptUnsaved);
+        await Assert.That(holds.IsHeld(Tmp.PathTo("w"))).IsFalse();
+        await Assert.That(new SharedWorkspaceHolds(Tmp.Path, Time).Find("g1")!.FinalOutcome).IsEqualTo(SharedWorkspaceOutcomes.KeptUnsaved);
+    }
+
+    [Test]
+    public async Task Tombstones_are_capped_oldest_first() {
+        var holds = Loaded();
+        var w     = Tmp.CreateDir("w");
+        for (var n = 0; n <= SharedWorkspaceHolds.TombstoneCapacity; n++) {
+            holds.Adopt($"g{n}", w, "host");
+            holds.Finish($"g{n}", SharedWorkspaceOutcomes.Released);
+            Time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        await Assert.That(holds.Find("g0")).IsNull();
+        await Assert.That(holds.Find("g1")).IsNotNull();
+    }
+}
