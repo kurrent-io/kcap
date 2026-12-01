@@ -106,8 +106,10 @@ public static class GroupTimeline {
             case GroupChatEntryKinds.ParticipantJoined when Find(detail, entry.ParticipantId) is { IsHost: false } joined:
                 return Note(GroupChatCopy.Joined(agentLabel(joined.Vendor)), entry.At);
             case GroupChatEntryKinds.TurnFailed when entry.Text is { Length: > 0 } reason:
-                var failed = Find(detail, detail.Turns.FirstOrDefault(t => t.TurnId == entry.TurnId)?.ParticipantId ?? entry.ParticipantId);
-                return Note(GroupChatCopy.TurnFailed(agentLabel(failed?.Vendor ?? ""), reason), entry.At);
+                var turn = detail.Turns.FirstOrDefault(t => t.TurnId == entry.TurnId);
+                var failed = Find(detail, turn?.ParticipantId ?? entry.ParticipantId);
+                var label = agentLabel(failed?.Vendor ?? "");
+                return Note(turn?.Reason == GroupChatTurnFailureCodes.HostNotResumable ? GroupChatCopy.NotResumable(label) : GroupChatCopy.TurnFailed(label, reason), entry.At);
             default:
                 return null;
         }

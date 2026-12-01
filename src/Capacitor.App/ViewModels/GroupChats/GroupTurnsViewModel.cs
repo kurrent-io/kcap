@@ -104,6 +104,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
                 GroupChatTurnFailureCodes.AgentStopped => Resend($"{agent} stopped before answering"),
                 GroupChatTurnFailureCodes.SessionMoved => Resend($"{agent} moved to another session before answering", hostMayContinue: false),
                 GroupChatTurnFailureCodes.TurnFailed => Resend(GroupChatCopy.TurnFailed(agent, FailureOf(state, turn.TurnId))),
+                GroupChatTurnFailureCodes.HostNotResumable => Resend(GroupChatCopy.NotResumable(agent), hostMayContinue: false),
                 GroupChatTurnFailureCodes.GroupClosed => new(key, $"The conversation closed before {agent} answered", null, false, () => Task.CompletedTask),
                 _ => Resend($"{agent} didn't answer", hostMayContinue: false),
             },

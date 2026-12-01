@@ -63,6 +63,7 @@ public class GroupTurnsViewModelTests {
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.GroupClosed, false, "The conversation closed before Codex answered", null)]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, false, "Codex couldn't finish", "Edit and resend")]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.SliceUnavailable, false, "Codex didn't answer", "Edit and resend")]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.HostNotResumable, false, "Codex couldn't be resumed with the conversation's tools, so it kept its own session. Send again to use it as it is.", "Edit and resend")]
     [Arguments(GroupChatStates.Refused, "policy", false, "Codex can't take messages right now", "Edit and resend")]
     public Task Each_state_reads_as_its_line(string state, string? reason, bool anotherRunning, string expectedText, string? expectedAction) =>
         Run(async f => {
@@ -144,6 +145,7 @@ public class GroupTurnsViewModelTests {
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, "host", GroupChatStates.Live, false)]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, "codex", GroupChatStates.Left, false)]
     [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.SessionMoved, "codex", GroupChatStates.Live, false)]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.HostNotResumable, "codex", GroupChatStates.Live, false)]
     [Arguments(GroupChatStates.Refused, "policy", "codex", GroupChatStates.Live, false)]
     public Task Only_a_guests_failed_turn_offers_the_host(string state, string reason, string participant, string hostState, bool offered) =>
         Run(async f => {

@@ -40,5 +40,8 @@ public static class GroupChatCopy {
     public static string TurnFailed(string agentLabel, string? reason) =>
         string.IsNullOrWhiteSpace(reason) ? $"{agentLabel} couldn't finish" : $"{agentLabel} couldn't finish: {reason}";
 
+    public static string NotResumable(string agentLabel) =>
+        $"{agentLabel} couldn't be resumed with the conversation's tools, so it kept its own session. Send again to use it as it is.";
+
     public static string LateAnswer(string agentLabel) => $"{agentLabel} answered a message sent before the switch";
 }
