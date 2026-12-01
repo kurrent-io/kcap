@@ -28,13 +28,15 @@ internal static class LanguageServerStartup {
         var end = time.GetUtcNow() + deadline;
 
         // Each call is bounded by the poll's own limit: an engine that accepts a connection and never answers
-        // would otherwise hold the launch past its deadline.
+        // would otherwise hold the launch past its deadline. Running out of time, mid-call or between calls, is the
+        // poll's own timeout, so its failure keeps the reason that poll names.
         async Task<T> Poll<T>(
-                string method, Func<ILanguageServerClient, CancellationToken, Task<T>> call, Func<T, bool> done,
+                Func<ILanguageServerClient, CancellationToken, Task<T>> call, Func<T, bool> done,
                 Func<T, Exception?> fail, DateTimeOffset limit, Func<Exception> timedOut) {
             while (true) {
                 ct.ThrowIfCancellationRequested();
                 ThrowIfExited(proc, appVersion);
+                if (time.GetUtcNow() >= limit) throw timedOut();
 
                 try {
                     using var bound  = new CancellationTokenSource(Remaining(limit), time);
@@ -49,7 +51,7 @@ internal static class LanguageServerStartup {
                     // Port not listening yet.
                 } catch (OperationCanceledException) when (!ct.IsCancellationRequested) {
                     ThrowIfExited(proc, appVersion);
-                    throw NoAnswer(method);
+                    throw timedOut();
                 }
 
                 if (time.GetUtcNow() >= limit) throw timedOut();
@@ -70,9 +72,9 @@ internal static class LanguageServerStartup {
             $"App version: {appVersion}; method={method}; the engine never answered before the deadline.{Environment.NewLine}{proc.LogTail(LogTailBytes)}"
         );
 
-        await Poll("GetStatus", (c, t) => c.CallAsync("GetStatus", Empty, t), _ => true, _ => null, end, () => NoAnswer("GetStatus"));
+        await Poll((c, t) => c.CallAsync("GetStatus", Empty, t), _ => true, _ => null, end, () => NoAnswer("GetStatus"));
 
-        await Poll("GetAuthStatus", (c, t) => c.GetAuthStatusAsync(t),
+        await Poll((c, t) => c.GetAuthStatusAsync(t),
             valid => valid,
             valid => valid
                 ? null
@@ -85,7 +87,7 @@ internal static class LanguageServerStartup {
             () => NoAnswer("GetAuthStatus")
         );
 
-        await Poll("GetCascadeModelConfigData", (c, t) => c.GetModelCatalogAsync(t),
+        await Poll((c, t) => c.GetModelCatalogAsync(t),
             models => models.Count > 0,
             _ => null,
             end,
@@ -106,7 +108,7 @@ internal static class LanguageServerStartup {
         var wanted = mcpServers.ToHashSet(StringComparer.Ordinal);
         IReadOnlySet<string> present = new HashSet<string>();
 
-        await Poll("GetMcpServerStates", async (c, t) => present = await c.GetMcpServersWithToolsAsync(t),
+        await Poll(async (c, t) => present = await c.GetMcpServersWithToolsAsync(t),
             listed => wanted.All(listed.Contains),
             _ => null,
             mcpEnd,

@@ -37,6 +37,12 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     /// even for a turn that then runs for minutes), so this bounds only a wedged engine.</summary>
     internal static readonly TimeSpan SendBound = TimeSpan.FromSeconds(30);
 
+    // A resubscribe waits first, doubling up to the cap, so an engine that closes every stream right after its
+    // snapshot is not resubscribed in a loop; a stream that stayed open past StableStream starts the delay over.
+    static readonly TimeSpan FirstResubscribeDelay = TimeSpan.FromSeconds(1);
+    static readonly TimeSpan MaxResubscribeDelay   = TimeSpan.FromSeconds(30);
+    static readonly TimeSpan StableStream          = TimeSpan.FromSeconds(60);
+
     // Delays before each retry of a failed permission answer.
     static readonly TimeSpan[] AnswerBackoff = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
 
@@ -266,15 +272,18 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
     /// <summary>
     /// One subscription at a time. The stream can end without an end frame, so an end is treated like an error:
-    /// while the engine is alive the runtime resubscribes, once per stream that delivered a frame, and goes terminal
-    /// when a stream drops before delivering any — a runtime with no subscription would never see its turn finish.
+    /// while the engine is alive the runtime resubscribes after a backoff, once per stream that delivered a frame,
+    /// and goes terminal when a stream drops before delivering any — a runtime with no subscription would never see
+    /// its turn finish.
     /// A frame that fails to handle is skipped, never taken for a drop.
     /// </summary>
     async Task RunStreamAsync() {
-        var ct = _ownerCts.Token;
+        var ct    = _ownerCts.Token;
+        var delay = FirstResubscribeDelay;
 
         while (!ct.IsCancellationRequested) {
             Exception? dropped = null;
+            var        opened  = _time.GetTimestamp();
 
             try {
                 await foreach (var frame in _client.StreamAsync("StreamAgentStateUpdates", _subscribeBody, ct).ConfigureAwait(false)) {
@@ -311,7 +320,19 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 return;
             }
 
-            _logger.LogWarning(dropped, "Antigravity engine: the update stream dropped (cascade={CascadeId}); resubscribing.", _cascadeId);
+            if (_time.GetElapsedTime(opened) >= StableStream) delay = FirstResubscribeDelay;
+
+            _logger.LogWarning(dropped, "Antigravity engine: the update stream dropped (cascade={CascadeId}); resubscribing in {Delay}.", _cascadeId, delay);
+
+            try {
+                await Task.Delay(delay, _time, ct).ConfigureAwait(false);
+            } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+                return;
+            }
+
+            if (IsTerminal) return;
+
+            delay = delay * 2 < MaxResubscribeDelay ? delay * 2 : MaxResubscribeDelay;
         }
     }
 

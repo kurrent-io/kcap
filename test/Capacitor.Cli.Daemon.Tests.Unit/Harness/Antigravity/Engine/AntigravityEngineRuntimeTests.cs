@@ -229,13 +229,15 @@ public class AntigravityEngineRuntimeTests {
 
     [Test]
     public async Task Stream_drop_with_process_alive_reconnects_once() {
+        var time   = new FakeTimeProvider();
         var client = new FakeEngineClient();
-        await using var rt = Runtime(new FakeEngineProcess(), client);
+        await using var rt = Runtime(new FakeEngineProcess(), client, time: time);
         var first = await client.NextSubscription();
         await rt.SendUserInputAndWaitForWriteAsync("go");
 
         first.TryWrite(EngineFrames.Status("RUNNING"));
         first.TryComplete();
+        await Drive(time, () => client.SubscriptionCount == 2);
         var second = await client.NextSubscription();
         await Assert.That(rt.HasExited).IsFalse();
 
@@ -248,8 +250,6 @@ public class AntigravityEngineRuntimeTests {
         await Idle(rt);
     }
 
-    /// <summary>Only a stream that delivered nothing since the last drop spends the budget, so an idle agent
-    /// whose stream closes now and then stays up with no turn to refill it.</summary>
     /// <summary>The engine answers a message as soon as it accepts it, however long the turn then runs, so a send
     /// still unanswered after the bound is a wedged engine: the user is told and the agent stays up.</summary>
     [Test]
@@ -278,32 +278,95 @@ public class AntigravityEngineRuntimeTests {
         await Idle(rt);
     }
 
+    /// <summary>Only a stream that delivered nothing since the last drop spends the budget, so an idle agent
+    /// whose stream closes now and then stays up with no turn to refill it.</summary>
     [Test]
     public async Task An_idle_agent_survives_drops_separated_by_a_frame() {
+        var time   = new FakeTimeProvider();
         var client = new FakeEngineClient();
-        await using var rt = Runtime(new FakeEngineProcess(), client);
+        await using var rt = Runtime(new FakeEngineProcess(), client, time: time);
         var first = await client.NextSubscription();
         await Next(rt);
 
         first.TryComplete();
+        await Drive(time, () => client.SubscriptionCount == 2);
         var second = await client.NextSubscription();
         second.TryWrite(EngineFrames.Planner(1, "still here", status: "IDLE"));
         await Assert.That((await Next(rt)).Text).IsEqualTo("still here");
 
         second.TryComplete(new IOException("connection reset"));
-        await client.NextSubscription();
+        await Drive(time, () => client.SubscriptionCount == 3);
 
         await Assert.That(rt.HasExited).IsFalse();
         await Assert.That(client.SubscriptionCount).IsEqualTo(3);
     }
 
+    /// <summary>An engine that closes every stream right after its snapshot is resubscribed on a doubling delay, not
+    /// in a loop, and a stream that stayed open long enough starts the delay over.</summary>
+    [Test]
+    public async Task Resubscribes_back_off_while_streams_close_after_one_frame() {
+        var time   = new TimerCountingTimeProvider();
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client, time: time);
+        var stream = await client.NextSubscription();
+        await Next(rt);
+
+        async Task CloseAfterAFrame(TimeSpan expectedDelay) {
+            var subscriptions = client.SubscriptionCount;
+            var timers        = time.Timers;
+
+            stream.TryWrite(EngineFrames.Planner((uint)subscriptions, "snapshot", status: "IDLE"));
+            await Next(rt);
+            stream.TryComplete();
+            await time.WaitForTimers(timers + 1);
+
+            time.Advance(expectedDelay - TimeSpan.FromMilliseconds(1));
+            await Task.Delay(50);
+            await Assert.That(client.SubscriptionCount).IsEqualTo(subscriptions);
+
+            time.Advance(TimeSpan.FromMilliseconds(1));
+            stream = await client.NextSubscription();
+        }
+
+        await CloseAfterAFrame(TimeSpan.FromSeconds(1));
+        await CloseAfterAFrame(TimeSpan.FromSeconds(2));
+        await CloseAfterAFrame(TimeSpan.FromSeconds(4));
+
+        time.Advance(TimeSpan.FromSeconds(61));
+        await CloseAfterAFrame(TimeSpan.FromSeconds(1));
+
+        await Assert.That(rt.HasExited).IsFalse();
+    }
+
+    /// <summary>Owner cancellation during the delay ends the stream loop quietly.</summary>
+    [Test]
+    public async Task Terminating_during_the_resubscribe_delay_ends_without_another_subscription() {
+        var time   = new TimerCountingTimeProvider();
+        var client = new FakeEngineClient();
+        var rt     = Runtime(new FakeEngineProcess(), client, time: time);
+        var stream = await client.NextSubscription();
+        await Next(rt);
+        var timers = time.Timers;
+
+        stream.TryComplete();
+        await time.WaitForTimers(timers + 1);
+
+        var disposal = rt.DisposeAsync().AsTask();
+        await Drive(time.Fake, () => disposal.IsCompleted);
+        await disposal;
+
+        await Assert.That(client.SubscriptionCount).IsEqualTo(1);
+    }
+
     [Test]
     public async Task Two_drops_with_no_frame_between_go_terminal() {
+        var time   = new FakeTimeProvider();
         var client = new FakeEngineClient();
-        await using var rt = Runtime(new FakeEngineProcess(), client);
+        await using var rt = Runtime(new FakeEngineProcess(), client, time: time);
         var first = await client.NextSubscription();
 
         first.TryComplete();
+        await Drive(time, () => client.SubscriptionCount == 2);
         var second = await client.NextSubscription();
         second.TryComplete();
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));

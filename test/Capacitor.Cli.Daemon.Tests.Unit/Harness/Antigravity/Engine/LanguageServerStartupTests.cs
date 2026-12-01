@@ -30,7 +30,10 @@ public class LanguageServerStartupTests {
     sealed class FakeClient(Func<string, FakeClient, JsonElement> reply) : ILanguageServerClient {
         public List<string> Calls { get; } = [];
 
+        /// <summary>Honours its token as a real HTTP call does: a call started with an expired bound fails at once.</summary>
         public Task<JsonElement> CallAsync(string method, JsonElement body, CancellationToken ct) {
+            if (ct.IsCancellationRequested) return Task.FromCanceled<JsonElement>(ct);
+
             Calls.Add(method);
 
             return Task.FromResult(reply(method, this));
@@ -121,7 +124,7 @@ public class LanguageServerStartupTests {
         var client = new FakeClient((m, c) => {
             if (m == "GetStatus" && ++calls < 4) throw new HttpRequestException("refused");
 
-            return inner.CallAsync(m, Json("{}"), CancellationToken.None).Result;
+            return inner.CallAsync(m, Json("{}"), CancellationToken.None).GetAwaiter().GetResult();
         });
         var task = LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Version, client, [], time, Deadline, CancellationToken.None);
 
@@ -152,6 +155,7 @@ public class LanguageServerStartupTests {
         );
 
         await Assert.That(ex.Code).IsEqualTo("antigravity_app_engine_unsupported");
+        await Assert.That(ex.Message).Contains("reported no models");
     }
 
     [Test]

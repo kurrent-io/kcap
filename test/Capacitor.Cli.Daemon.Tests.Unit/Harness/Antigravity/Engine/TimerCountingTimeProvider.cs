@@ -1,0 +1,36 @@
+using Microsoft.Extensions.Time.Testing;
+
+namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity.Engine;
+
+/// <summary>Fake time that counts the timers created on it, so a test can advance only once the code under test is
+/// actually waiting: an advance made before a delay's timer exists would not fire it.</summary>
+internal sealed class TimerCountingTimeProvider : TimeProvider {
+    int _timers;
+
+    public FakeTimeProvider Fake { get; } = new();
+
+    public int Timers => Volatile.Read(ref _timers);
+
+    public override DateTimeOffset GetUtcNow() => Fake.GetUtcNow();
+
+    public override long GetTimestamp() => Fake.GetTimestamp();
+
+    public override long TimestampFrequency => Fake.TimestampFrequency;
+
+    public override TimeZoneInfo LocalTimeZone => Fake.LocalTimeZone;
+
+    public override ITimer CreateTimer(TimerCallback callback, object? state, TimeSpan dueTime, TimeSpan period) {
+        Interlocked.Increment(ref _timers);
+
+        return Fake.CreateTimer(callback, state, dueTime, period);
+    }
+
+    public void Advance(TimeSpan by) => Fake.Advance(by);
+
+    /// <summary>Waits, in real time, until at least <paramref name="count"/> timers have been created.</summary>
+    public async Task WaitForTimers(int count) {
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        while (Timers < count) await Task.Delay(5, guard.Token);
+    }
+}
