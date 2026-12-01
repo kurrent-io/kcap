@@ -4,8 +4,9 @@ namespace Capacitor.Remote.Models;
 
 public sealed record GroupChatDetailDto {
     [JsonPropertyName("group_id")]                 public required string GroupId { get; init; }
-    [JsonPropertyName("host_session_id")]          public required string HostSessionId { get; init; }
-    [JsonPropertyName("host_cutoff_event_number")] public long HostCutoffEventNumber { get; init; }
+    /// Null, with the cutoff, once the host session is deleted.
+    [JsonPropertyName("host_session_id")]          public string? HostSessionId { get; init; }
+    [JsonPropertyName("host_cutoff_event_number")] public long? HostCutoffEventNumber { get; init; }
     /// A <see cref="GroupChatStates"/> literal: open or closed.
     [JsonPropertyName("state")]                    public required string State { get; init; }
     [JsonPropertyName("main_participant_id")]      public required string MainParticipantId { get; init; }

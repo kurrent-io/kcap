@@ -107,6 +107,21 @@ public class GroupChatWireTests {
     }
 
     [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_detail_without_its_host_session_reads(bool explicitNulls) {
+        var json = explicitNulls
+            ? GroupChatWireLiterals.DetailWithoutHost
+            : GroupChatWireLiterals.DetailWithoutHost.Replace("\"host_session_id\":null,\"host_cutoff_event_number\":null,", "");
+
+        var dto = JsonSerializer.Deserialize(json, RemoteModelsJsonContext.Default.GroupChatDetailDto)!;
+
+        await Assert.That(dto.HostSessionId).IsNull();
+        await Assert.That(dto.HostCutoffEventNumber).IsNull();
+        await Assert.That(dto.MainParticipantId).IsEqualTo("p2");
+    }
+
+    [Test]
     public async Task The_entry_page_reads_every_member() {
         var dto = JsonSerializer.Deserialize(GroupChatWireLiterals.EntryPage, RemoteModelsJsonContext.Default.GroupChatEntryPageDto)!;
         await Assert.That(dto.NextCursor).IsEqualTo("124");
