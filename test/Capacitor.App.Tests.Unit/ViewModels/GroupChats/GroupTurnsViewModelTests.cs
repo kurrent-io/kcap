@@ -1,5 +1,6 @@
 using System.Reactive.Linq;
 using Capacitor.App.ViewModels.GroupChats;
+using Capacitor.Client.GroupChats;
 using Capacitor.Remote.Models;
 using NSubstitute;
 using TUnit.Assertions.Enums;
@@ -35,6 +36,9 @@ public class GroupTurnsViewModelTests {
             Rig.Dispose();
         }
     }
+
+    static GroupChatDetailDto WithHost(GroupChatDetailDto detail, string hostState) =>
+        detail with { Participants = [.. detail.Participants.Select(p => p.IsHost ? p with { State = hostState } : p)] };
 
     static string Label(string vendor) => vendor switch { "claude" => "Claude", "codex" => "Codex", _ => vendor };
 
@@ -125,6 +129,62 @@ public class GroupTurnsViewModelTests {
         f.Rig.Detail = f.Rig.Detail with { Turns = [.. f.Rig.Detail.Turns, Turn(GroupChatStates.Waiting)] };
         f.Rig.Nudge();
         await Until(() => f.Vm.Rows.Count == 2);
+    });
+
+    /// A guest's failed or unclear main turn offers to hand the message to a live or resumable host; nothing else does.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, "codex", GroupChatStates.Live, true)]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.LaunchFailed, "codex", GroupChatStates.Live, true)]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.AgentStopped, "codex", GroupChatStates.Stopped, true)]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.NotDelivered, "codex", GroupChatStates.Live, true)]
+    [Arguments(GroupChatStates.Unclear, GroupChatUnclearReasons.Inactivity, "codex", GroupChatStates.Live, true)]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, "host", GroupChatStates.Live, false)]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.TurnFailed, "codex", GroupChatStates.Left, false)]
+    [Arguments(GroupChatStates.Failed, GroupChatTurnFailureCodes.SessionMoved, "codex", GroupChatStates.Live, false)]
+    [Arguments(GroupChatStates.Refused, "policy", "codex", GroupChatStates.Live, false)]
+    public Task Only_a_guests_failed_turn_offers_the_host(string state, string reason, string participant, string hostState, bool offered) =>
+        Run(async f => {
+            f.Rig.Detail = WithHost(DetailWith("codex", GroupChatStates.Open, Turn(state, participant: participant, reason: reason, messageId: Sent)), hostState);
+            await f.Rig.ReadyAsync();
+
+            var row = f.Vm.Rows.Single();
+            await Assert.That(row.HasFallback).IsEqualTo(offered);
+            await Assert.That(row.FallbackLabel).IsEqualTo(offered ? "Continue with Claude" : null);
+        });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Continuing_with_the_host_makes_it_main_then_sends_the_message_once() => Run(async f => {
+        await f.ShowAsync(Turn(GroupChatStates.Failed, reason: GroupChatTurnFailureCodes.TurnFailed, messageId: Sent));
+        var row = f.Vm.Rows.Single();
+
+        await row.FallbackCommand.Execute();
+        await row.FallbackCommand.Execute();
+
+        var calls = f.Rig.Client.ReceivedCalls().Select(c => c.GetMethodInfo().Name)
+            .Where(n => n is nameof(IGroupChatClient.MakeMainAsync) or nameof(IGroupChatClient.PostAsync)).ToList();
+        await Assert.That(calls).IsEquivalentTo([nameof(IGroupChatClient.MakeMainAsync), nameof(IGroupChatClient.PostAsync)], CollectionOrdering.Matching);
+        await f.Rig.Client.Received(1).MakeMainAsync("g1", "host", Arg.Any<CancellationToken>());
+        await f.Rig.Client.Received(1).PostAsync("g1",
+            Arg.Is<PostGroupChatMessageRequestDto>(r => r.Text == "please fix the build" && r.MessageId != Sent), Arg.Any<CancellationToken>());
+        await Assert.That(f.Vm.Rows).IsEmpty();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_refused_switch_sends_nothing_and_says_why() => Run(async f => {
+        f.Rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
+            new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.HostNotResumable)));
+        await f.ShowAsync(Turn(GroupChatStates.Failed, reason: GroupChatTurnFailureCodes.AgentStopped, messageId: Sent));
+
+        await f.Vm.Rows.Single().FallbackCommand.Execute();
+
+        await f.Rig.Client.DidNotReceiveWithAnyArgs().PostAsync(default!, default!, default);
+        var row = f.Vm.Rows.Single();
+        await Assert.That(row.Text).IsEqualTo(GroupChatCopy.Refusal(GroupChatRefusalCodes.HostNotResumable, "Claude", "mac-mini"));
+        await Assert.That(row.HasFallback).IsFalse();
+        await Assert.That(row.ActionLabel).IsEqualTo("Edit and resend");
     });
 
     [Test]
