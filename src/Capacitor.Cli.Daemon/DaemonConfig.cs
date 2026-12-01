@@ -437,14 +437,18 @@ public class DaemonConfig {
     /// same flag. Off by default: a session then records exactly as it would without it.</summary>
     public bool RecordHostedClaude { get; set; }
 
-    /// <summary>
-    /// Path to the kcap CLI binary. Used by the daemon to spawn auxiliary
-    /// processes (e.g. <c>generate-whats-done</c>) when claude didn't fire its
-    /// own session-end hook. Defaults to "kcap" — resolved via PATH, which
-    /// works for npm installs that place both <c>kcap</c> and
-    /// <c>kcap-daemon</c> in <c>node_modules/.bin</c>.
-    /// </summary>
-    public string CapacitorPath { get; set; } = "kcap";
+    /// <summary>The kcap the daemon spawns, including every MCP server it hands an agent: <see cref="KcapCliPath"/>,
+    /// else the bare <c>kcap</c> resolved on PATH, which may be an older install than this daemon.</summary>
+    public string CapacitorPath {
+        get => _capacitorPath ?? KcapCliPath ?? Core.Mcp.KcapMcpServers.Command;
+        set => _capacitorPath = value;
+    }
+
+    string? _capacitorPath;
+
+    /// <summary>Whether <see cref="CapacitorPath"/> names a binary rather than leaving it to PATH; a command newer than
+    /// the installed kcap, such as <c>kcap mcp context</c>, is offered only then.</summary>
+    public bool OwnCliKnown => Path.IsPathRooted(CapacitorPath);
 
     /// <summary>The argv the daemon was launched with, captured for self-respawn (detached restart).</summary>
     public IReadOnlyList<string> OriginalArgs { get; set; } = [];

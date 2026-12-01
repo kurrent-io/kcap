@@ -1042,7 +1042,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         _server.OnRegisteredHook              =  () => { _ = SendStatusReportNowAsync(); return Task.CompletedTask; };
         _server.FindRepoForRemoteHandler      =  HandleFindRepoForRemote;
         _server.HostedRuntimeFactories        =  _runtimeFactories;
-        _server.ContextServerReady            =  () => _permissionBridge.BaseUrl is not null && !string.IsNullOrWhiteSpace(_config.CapacitorPath);
+        _server.ContextServerReady            =  () => _permissionBridge.BaseUrl is not null && _config.OwnCliKnown;
         _permissionBridge.AttributeHandler    =  HandleAttributePermission;
         _permissionBridge.InputWaitHandler    =  HandleInputWait;
         _permissionBridge.SessionStartHandler =  HandleSessionStart;
