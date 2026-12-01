@@ -156,9 +156,11 @@ internal static class CodexSessionRolloutLocator {
     /// caches the path to watch it for post-input growth as a Codex turn-start signal). Returning
     /// both from one scan means the id and the path can never disagree on which file won. Same
     /// disambiguation, same best-effort contract: null when no candidate matches yet. With
-    /// <paramref name="openingPrompt"/>, only a rollout whose first typed message carries it is a candidate.</summary>
+    /// <paramref name="openingPrompt"/>, only a rollout whose first typed message carries it is a candidate, and
+    /// <paramref name="passedOver"/> hears of each one whose first message does not.</summary>
     internal static (string SessionId, string Path)? TryLocateWinner(
-            string sessionsRoot, string cwd, DateTime spawnedAtUtc, ISet<string>? ruledOut = null, string? openingPrompt = null) {
+            string sessionsRoot, string cwd, DateTime spawnedAtUtc, ISet<string>? ruledOut = null, string? openingPrompt = null,
+            Action<string>? passedOver = null) {
         if (!Directory.Exists(sessionsRoot)) return null;
 
         string?   bestId       = null;
@@ -188,7 +190,8 @@ internal static class CodexSessionRolloutLocator {
                 var lines = ReadFirstLines(file, openingPrompt is null ? MaxLinesToInspect : MaxOpeningLinesToInspect);
                 switch (MatchRollout(lines, cwd, DefaultPathComparison)) {
                     case CwdMatch.Yes when openingPrompt is not null && MatchOpening(lines, openingPrompt) is var opening && opening != OpeningMatch.Yes:
-                        if (opening == OpeningMatch.No) ruledOut?.Add(file); // another launch's opening — it never changes
+                        // Another launch's opening: it never changes.
+                        if (opening == OpeningMatch.No && ruledOut?.Add(file) != false) passedOver?.Invoke(file);
                         break;
                     case CwdMatch.Yes:
                         // Prefer the rollout created closest AFTER spawn — not the numerically
