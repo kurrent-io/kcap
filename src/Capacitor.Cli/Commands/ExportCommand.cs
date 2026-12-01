@@ -27,8 +27,9 @@ internal sealed class ExportCommand(ITrajectoryApi api) {
         }
         if (format != "atif" || string.IsNullOrWhiteSpace(output) || scope is not ("tree" or "root")) return Invalid();
         string? temporary = null;
+        string destination;
         try {
-            var destination = Path.GetFullPath(output);
+            destination = Path.GetFullPath(output);
             if (File.Exists(destination)) throw new IOException("Output already exists; choose a new file.");
             var values = redactFile is null ? [] : (await File.ReadAllLinesAsync(redactFile)).Where(v => v.Length > 0).OrderByDescending(v => v.Length).ToArray();
             var trajectory = await new TrajectoryExport(api).ReadAsync(id, includeSubagents: scope == "tree");
@@ -43,14 +44,17 @@ internal sealed class ExportCommand(ITrajectoryApi api) {
             }
             File.Move(temporary, destination, overwrite: false);
             temporary = null;
-            await Console.Out.WriteLineAsync($"Exported ATIF-v1.7 to {destination}");
-            return 0;
         } catch (Exception ex) when (ex is CapacitorApiException or HttpRequestException or IOException or UnauthorizedAccessException or JsonException or RegexMatchTimeoutException) {
             await Console.Error.WriteLineAsync($"Export failed: {ex.Message}");
             return 1;
         } finally {
             if (temporary is not null) File.Delete(temporary);
         }
+        // The file is published; a closed stdout must not turn that into a reported failure.
+        try {
+            await Console.Out.WriteLineAsync($"Exported ATIF-v1.7 to {destination}");
+        } catch (IOException) { }
+        return 0;
     }
 
     static int Invalid() {

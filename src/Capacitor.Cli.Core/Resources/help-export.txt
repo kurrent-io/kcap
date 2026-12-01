@@ -8,7 +8,9 @@ and embeds recorded subagent streams. The destination must not already exist.
 The default scope is tree; unreadable children still fail a full-tree export.
 Secret redaction runs again on export. --redact-values supplies a UTF-8 file containing
 one exact customer-sensitive value per line; empty lines are ignored. This is literal,
-case-sensitive replacement, not automatic personal-data detection.
+case-sensitive replacement in recorded values and property names, not automatic
+personal-data detection. A replacement that makes two property names identical fails
+the export.
 
 Unknown harness versions and repository starting snapshots are not inferred. Non-chat
 event counts are recorded in extra.kcap. Missing tool calls or unreadable child streams

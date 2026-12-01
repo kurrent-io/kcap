@@ -260,5 +260,42 @@ public class AtifExporterTests {
         await Assert.That(result.ToJsonString().Contains("Alice Example", StringComparison.Ordinal)).IsFalse();
     }
 
+    [Test]
+    public async Task Redacted_literal_in_a_recorded_property_name_is_renamed_and_structural_names_stay() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Tag","arguments":{"labels":{"Alice Example":"customer"}}}]}}
+            ]
+            """);
+        TrajectoryExport.Redact(result, ["Alice Example", "arguments"]);
+        var call = result["steps"]![0]!["tool_calls"]![0]!;
+        await Assert.That(call["arguments"]!["labels"]!["[REDACTED]"]!.GetValue<string>()).IsEqualTo("customer");
+        await Assert.That(call["extra"]!["kcap"]!["arguments"]!["labels"]!["[REDACTED]"]).IsNotNull();
+        await Assert.That(result.ToJsonString().Contains("Alice Example", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
+    public async Task Redaction_that_makes_two_property_names_identical_refuses_the_export() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Tag","arguments":{"Alice":1,"[REDACTED]":2}}]}}
+            ]
+            """);
+        await Assert.That(() => TrajectoryExport.Redact(result, ["Alice"])).Throws<JsonException>();
+    }
+
+    [Test]
+    public async Task Values_nested_under_a_secret_key_are_redacted_as_secrets() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Login","arguments":{"password":["supersecret"],"api_key":{"inner":"plainvalue"}}}]}}
+            ]
+            """);
+        TrajectoryExport.Redact(result, []);
+        var json = result.ToJsonString();
+        await Assert.That(json.Contains("supersecret", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(json.Contains("plainvalue", StringComparison.Ordinal)).IsFalse();
+    }
+
     static JsonObject Export(string events) => AtifExporter.Convert("session", new JsonObject { ["vendor"] = "claude" }, (JsonArray)JsonNode.Parse(events)!);
 }

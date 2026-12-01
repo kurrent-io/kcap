@@ -25,6 +25,13 @@ public class TrajectoryApiTests : IDisposable {
     }
 
     [Test]
+    public async Task Stream_that_skips_past_its_advertised_tail_is_rejected_not_returned_partial() {
+        Page("0", """{"last_event_number":102,"next_from":2,"events":[{"event_number":100},{"event_number":101}]}""");
+        Page("2", """{"last_event_number":104,"next_from":4,"events":[{"event_number":103},{"event_number":104}]}""");
+        await Assert.That(async () => await Api().GetEventsAsync("s")).Throws<JsonException>();
+    }
+
+    [Test]
     public async Task Nonadvancing_cursor_is_rejected() {
         Page("0", """{"last_event_number":10,"next_from":0,"events":[{"event_number":0}]}""");
         await Assert.That(async () => await Api().GetEventsAsync("s")).Throws<JsonException>();

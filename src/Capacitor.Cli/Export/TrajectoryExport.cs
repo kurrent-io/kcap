@@ -36,10 +36,23 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         }
     }
 
-    internal static void Redact(JsonNode node, IReadOnlyList<string> values) {
+    /// Keys the exporter writes. They keep their names so the file stays ATIF; every other key is recorded data.
+    static readonly HashSet<string> StructuralKeys = new(StringComparer.Ordinal) {
+        "schema_version", "session_id", "trajectory_id", "agent", "name", "version", "model_name", "steps", "final_metrics",
+        "total_steps", "notes", "extra", "kcap", "step_id", "source", "message", "timestamp", "reasoning_content",
+        "tool_calls", "tool_call_id", "function_name", "arguments", "observation", "results", "source_call_id", "content",
+        "metrics", "prompt_tokens", "completion_tokens", "cached_tokens", "kcap_usage", "cache_creation_input_tokens",
+        "context_management", "event_type", "event_number", "extensions", "encrypted_reasoning_omitted", "repo", "owner",
+        "branch", "start_sha", "url", "start_branch", "start_source", "pr", "number", "omitted_event_types",
+        "repository_snapshot_available", "unattributed_usage_backfills", "export_scope", "excluded_subagent_ids",
+        "subagent_trajectories", "action", "status", "is_error", "exit_code", "kind", "command", "paths", "cwd", "text",
+        "shape", "drive", "segments"
+    };
+
+    internal static void Redact(JsonNode root, IReadOnlyList<string> values) {
         var protocol = new HashSet<(JsonObject, string)>();
-        if (node is JsonObject trajectory) KeepProtocol(trajectory);
-        RedactNode(node);
+        if (root is JsonObject top) KeepProtocol(top);
+        RedactNode(root, false);
 
         void KeepProtocol(JsonObject trajectory) {
             protocol.Add((trajectory, "schema_version"));
@@ -49,26 +62,38 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
                 foreach (var child in children.OfType<JsonObject>()) KeepProtocol(child);
         }
 
-        void RedactNode(JsonNode node) {
-            if (node is JsonObject obj) {
+        void RedactNode(JsonNode current, bool inSecret) {
+            if (current is JsonObject obj) {
+                RenameKeys(obj);
                 foreach (var key in obj.Select(pair => pair.Key).ToArray()) {
                     if (protocol.Contains((obj, key))) continue;
-                    if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text))
-                        obj[key] = RedactText(text, SecretRedactor.IsSecretKey(key));
-                    else if (obj[key] is { } child) RedactNode(child);
+                    var secret = inSecret || SecretRedactor.IsSecretKey(key);
+                    if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = RedactText(text, secret);
+                    else if (obj[key] is { } child) RedactNode(child, secret);
                 }
-            } else if (node is JsonArray array) {
+            } else if (current is JsonArray array) {
                 for (var i = 0; i < array.Count; i++) {
-                    if (array[i] is JsonValue value && value.TryGetValue<string>(out var text)) array[i] = RedactText(text, false);
-                    else if (array[i] is { } child) RedactNode(child);
+                    if (array[i] is JsonValue value && value.TryGetValue<string>(out var text)) array[i] = RedactText(text, inSecret);
+                    else if (array[i] is { } child) RedactNode(child, inSecret);
                 }
             }
         }
 
-        string RedactText(string text, bool secret) {
-            var redacted = SecretRedactor.RedactValue(text, secret) ?? text;
-            foreach (var value in values) redacted = redacted.Replace(value, "[REDACTED]", StringComparison.Ordinal);
-            return redacted;
+        void RenameKeys(JsonObject obj) {
+            if (values.Count == 0) return;
+            var renamed = obj.Select(pair => (Key: StructuralKeys.Contains(pair.Key) ? pair.Key : Literal(pair.Key), pair.Value)).ToArray();
+            if (renamed.Select(pair => pair.Key).SequenceEqual(obj.Select(pair => pair.Key), StringComparer.Ordinal)) return;
+            if (renamed.Select(pair => pair.Key).Distinct(StringComparer.Ordinal).Count() != renamed.Length)
+                throw new JsonException("Redaction made two recorded property names identical; the export was not written.");
+            obj.Clear();
+            foreach (var (key, value) in renamed) obj[key] = value;
+        }
+
+        string RedactText(string text, bool secret) => Literal(SecretRedactor.RedactValue(text, secret) ?? text);
+
+        string Literal(string text) {
+            foreach (var value in values) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
+            return text;
         }
     }
 }

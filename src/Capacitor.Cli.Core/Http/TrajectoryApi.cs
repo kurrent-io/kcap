@@ -32,7 +32,7 @@ internal sealed class TrajectoryApi(ICapacitorHttpClient http, CapacitorServer s
                 var revision = evt["event_number"]?.GetValue<long>() ?? throw new JsonException("Event has no revision.");
                 if (revision <= previous) throw new JsonException("Event revisions did not advance.");
                 previous = revision;
-                if (revision > tail) return events;
+                if (revision > tail) throw new JsonException("Event stream moved past its advertised tail before delivering it.");
                 events.Add(evt.DeepClone());
                 if (revision == tail) return events;
             }
