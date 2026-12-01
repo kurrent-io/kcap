@@ -17,7 +17,7 @@ public class AgentPostureTests {
     [Test]
     [Arguments("codex-app-server", true,  false)]
     [Arguments("codex-pty",        true,  false)]
-    [Arguments("claude",           true,  false, Skip = "enforced in Tasks 10–11")]
+    [Arguments("claude",           true,  false)]
     [Arguments("pi",               false, false)]
     public async Task Vendor_tokens_follow_enforcement(string factory, bool askReadOnly, bool live) {
         var tokens = HostedVendorCapabilityMatrix.Build(PostureRig.Available(factory, Home), PostureRig.TestedVersions, contextServerReady: true)!

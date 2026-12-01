@@ -126,6 +126,9 @@ internal interface IHostedAgentLauncher {
 
     /// <summary>See <see cref="IHostedAgentRuntimeFactory.ContextCapabilities"/>.</summary>
     IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [];
+
+    /// <summary>See <see cref="IHostedAgentRuntimeFactory.PostureEnforcement"/>.</summary>
+    AgentPostureEnforcement PostureEnforcement => AgentPostureEnforcement.None;
 }
 
 internal sealed record LauncherContext(

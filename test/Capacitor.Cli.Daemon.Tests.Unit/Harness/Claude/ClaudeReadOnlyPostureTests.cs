@@ -1,0 +1,148 @@
+using System.Text.Json;
+using Capacitor.Cli.Core.ContextLog;
+using Capacitor.Cli.Core.GroupChats;
+using Capacitor.Cli.Daemon.Harness.Claude;
+using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Services.ContextLog;
+using Capacitor.Cli.Daemon.Tests.Unit.Pty;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Claude;
+
+/// A read-only Claude launch offers only Read, Grep, Glob and the reserved server's tools, asks before anything else, and
+/// loads no MCP server but the reserved one. Verified against Claude Code 2.1.309: the deny-list alone leaves
+/// EnterWorktree, which creates a git worktree without asking, and Workflow; `--tools` removes both.
+public class ClaudeReadOnlyPostureTests {
+    [TempHome] public required TempHome Home { get; init; }
+
+    const string OwnKcap = "/opt/kcap/bin/kcap";
+
+    string Worktree => Home.CreateDir("wt");
+
+    ContextServerLaunch? _server;
+    ContextServerLaunch Server => _server ??= ContextServerLaunch.For(
+        Home.CreateDir("state"), ContextBridgeFiles.Write(Home.CreateDir("state"), "http://127.0.0.1:1/t"),
+        [ContextServerWire.ReadLog, ContextServerWire.PostReply]);
+
+    ClaudeLauncher NewLauncher() => new(
+        new DaemonConfig { ClaudePath = "claude", ServerUrl = "", CapacitorPath = OwnKcap }, TestHarnesses.Under(Home),
+        NullLogger<ClaudeLauncher>.Instance);
+
+    LauncherContext Context(string? posture, string? permissionMode = null, bool contextServer = true) =>
+        new(AgentId: "guest-1", SourceRepoPath: Worktree, Worktree: new WorktreeInfo(Worktree, "wt", Worktree),
+            Prompt: "answer", Model: null, Effort: null, Tools: null, IsReview: false, IsReviewFlow: false, Review: null,
+            ReviewLaunch: null) {
+            PermissionMode = permissionMode,
+            ContextServer  = contextServer ? Server : null,
+            Posture        = posture ?? AgentPostures.Write,
+        };
+
+    string[] Args(string? posture, string? permissionMode = null, bool contextServer = true) =>
+        NewLauncher().BuildArgs(Context(posture, permissionMode, contextServer)).Args;
+
+    static string? ValueAfter(string[] args, string flag) {
+        var i = Array.IndexOf(args, flag);
+        return i >= 0 && i + 1 < args.Length ? args[i + 1] : null;
+    }
+
+    static string[] ValuesAfter(string[] args, string flag) =>
+        [.. args.Select((a, i) => (a, i)).Where(p => p.a == flag && p.i + 1 < args.Length).Select(p => args[p.i + 1])];
+
+    [Test]
+    public async Task A_read_only_launch_denies_every_writing_tool() {
+        var denied = ValueAfter(Args(AgentPostures.ReadOnly), "--disallowedTools")!.Split(',');
+
+        await Assert.That(denied).Contains("Edit").And.Contains("Write").And.Contains("MultiEdit")
+            .And.Contains("NotebookEdit").And.Contains("Bash").And.Contains("Agent");
+    }
+
+    [Test]
+    public async Task A_read_only_launch_offers_only_the_reading_built_ins() {
+        var args = Args(AgentPostures.ReadOnly);
+
+        await Assert.That(args.Count(a => a == "--tools")).IsEqualTo(1);
+        await Assert.That(ValueAfter(args, "--tools")!.Split(',')).IsEquivalentTo(["Read", "Grep", "Glob"]);
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("manual")]
+    [Arguments("bypassPermissions")]
+    [Arguments("acceptEdits")]
+    [Arguments("auto")]
+    public async Task A_read_only_launch_never_loosens_permissions(string? requested) {
+        var args = Args(AgentPostures.ReadOnly, requested);
+
+        await Assert.That(ValuesAfter(args, "--permission-mode")).IsEquivalentTo(["manual"]);
+    }
+
+    [Test]
+    public async Task A_read_only_launch_keeps_the_reserved_tools_allowed() {
+        var allowed = ValueAfter(Args(AgentPostures.ReadOnly), "--allowedTools")!.Split(',');
+
+        await Assert.That(allowed).IsEquivalentTo([
+            $"mcp__{Server.ServerId}__{ContextServerWire.ReadLog}", $"mcp__{Server.ServerId}__{ContextServerWire.PostReply}",
+        ]);
+    }
+
+    [Test]
+    public async Task A_read_only_launch_loads_only_the_reserved_server() {
+        var args = Args(AgentPostures.ReadOnly);
+
+        await Assert.That(args).Contains("--strict-mcp-config");
+        await Assert.That(ValuesAfter(args, "--mcp-config")).IsEquivalentTo([Server.ConfigPath]);
+
+        using var doc = JsonDocument.Parse(await File.ReadAllTextAsync(Server.ConfigPath));
+        await Assert.That(doc.RootElement.GetProperty("mcpServers").EnumerateObject().Select(p => p.Name).ToArray())
+            .IsEquivalentTo([Server.ServerId]);
+    }
+
+    /// Strict mode without a config file of its own would still load none, but an explicit empty map leaves no doubt.
+    [Test]
+    public async Task A_read_only_launch_without_the_reserved_server_loads_none() {
+        var args = Args(AgentPostures.ReadOnly, contextServer: false);
+
+        await Assert.That(args).Contains("--strict-mcp-config");
+        await Assert.That(ValuesAfter(args, "--mcp-config")).IsEquivalentTo(["""{"mcpServers":{}}"""]);
+        await Assert.That(args).DoesNotContain("--allowedTools");
+    }
+
+    [Test]
+    public async Task A_write_launch_is_unchanged() {
+        var write   = Args(posture: null, "bypassPermissions");
+        var written = Args(AgentPostures.Write, "bypassPermissions");
+
+        await Assert.That(written).IsEquivalentTo(write);
+        await Assert.That(write).DoesNotContain("--strict-mcp-config");
+        await Assert.That(write).DoesNotContain("--tools");
+        await Assert.That(write).DoesNotContain("--disallowedTools");
+        await Assert.That(ValueAfter(write, "--permission-mode")).IsEqualTo("bypassPermissions");
+    }
+
+    /// The posture reaches the launcher from the runtime start, so a resume at the recorded posture is read-only too.
+    [Test]
+    public async Task The_runtime_launches_at_its_start_posture() {
+        var pty     = new SpyPtyProcessFactory();
+        var factory = new PtyHostedAgentRuntimeFactory(NewLauncher(), pty, NullLogger<PtyHostedAgentRuntimeFactory>.Instance, TimeProvider.System, Home);
+        var start = await factory.StartAsync(new RuntimeStartContext(
+            AgentId: "guest-1", Vendor: "claude", SourceRepoPath: Worktree, Worktree: new WorktreeInfo(Worktree, "wt", Worktree),
+            Prompt: null, Model: null, Effort: null, Tools: null, IsReview: false, IsReviewFlow: false, Review: null,
+            Cols: 120, Rows: 40, ServerUrl: "", DaemonBridgeUrl: null, CapacitorPath: OwnKcap,
+            ResumeSessionId: "0b6e4a0e-3f5d-4c1e-9d55-0c3b1c1f2a77", ContextServer: Server) {
+            PermissionMode = "bypassPermissions", Posture = AgentPostures.ReadOnly,
+        }, CancellationToken.None);
+        await start.Runtime.DisposeAsync();
+
+        await Assert.That(pty.LastArgs!).Contains("--strict-mcp-config");
+        await Assert.That(ValueAfter(pty.LastArgs!, "--permission-mode")).IsEqualTo("manual");
+        await Assert.That(ValueAfter(pty.LastArgs!, "--resume")).IsEqualTo("0b6e4a0e-3f5d-4c1e-9d55-0c3b1c1f2a77");
+    }
+
+    [Test]
+    public async Task Claude_enforces_read_only_at_launch_only() {
+        IHostedAgentRuntimeFactory factory = new PtyHostedAgentRuntimeFactory(NewLauncher(), new SpyPtyProcessFactory(),
+            NullLogger<PtyHostedAgentRuntimeFactory>.Instance, TimeProvider.System, Home);
+
+        await Assert.That(factory.PostureEnforcement).IsEqualTo(new AgentPostureEnforcement(EnforcesReadOnly: true, AppliesLive: false));
+    }
+}

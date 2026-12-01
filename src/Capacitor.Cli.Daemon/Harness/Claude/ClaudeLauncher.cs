@@ -5,6 +5,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.ContextLog;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
@@ -53,6 +54,16 @@ internal sealed partial class ClaudeLauncher(
     // unattended review-flow reviewer cannot recursively invoke kcap-flows. Emitted as a
     // constant string (not a built JsonNode) to stay AOT-safe.
     const string EmptyMcpConfig = """{"mcpServers":{}}""";
+
+    /// <summary>Every built-in that writes, runs a command or starts a subagent. MultiEdit is gone from current
+    /// builds, which warn on a rule naming no tool; older builds still have it.</summary>
+    const string WritingTools = "Agent,Edit,MultiEdit,Write,NotebookEdit,Bash";
+
+    /// <summary>The only built-ins a read-only launch offers. The deny-list alone leaves EnterWorktree, which creates a
+    /// git worktree without asking, Workflow and whatever a later build adds.</summary>
+    const string ReadingTools = "Read,Grep,Glob";
+
+    public AgentPostureEnforcement PostureEnforcement { get; } = new(EnforcesReadOnly: true, AppliesLive: false);
 
     public void Prepare(LauncherContext ctx) {
         if (ctx is { IsReviewFlow: true, Work: WorkLocation.BorrowedCwd })
@@ -202,9 +213,22 @@ internal sealed partial class ClaudeLauncher(
                 // repeated flags, so both denials must be merged into a single argument
                 // Read/Grep/Glob and the flow-result MCP tool stay available.
                 args.Add("--disallowedTools");
-                args.Add(ctx.Work == WorkLocation.BorrowedCwd
-                    ? "Agent,Edit,MultiEdit,Write,NotebookEdit,Bash"
-                    : "Agent");
+                args.Add(ctx.Work == WorkLocation.BorrowedCwd ? WritingTools : "Agent");
+            } else if (ctx.Posture == AgentPostures.ReadOnly) {
+                // Manual whatever was asked, so anything outside the allowlist still reaches the user's card. Not plan
+                // mode: it can block the reserved server's tools and ends a turn asking to leave plan mode.
+                args.Add("--permission-mode");
+                args.Add(ClaudePermissionModes.Manual);
+                args.Add("--tools");
+                args.Add(ReadingTools);
+                args.Add("--disallowedTools");
+                args.Add(WritingTools);
+                // Only the --mcp-config files load: no plugin, user or repository server.
+                args.Add("--strict-mcp-config");
+                if (ctx.ContextServer is null) {
+                    args.Add("--mcp-config");
+                    args.Add(EmptyMcpConfig);
+                }
             } else if (ctx.PermissionMode is { Length: > 0 } permissionMode) {
                 args.Add("--permission-mode");
                 args.Add(permissionMode);

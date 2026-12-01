@@ -54,6 +54,8 @@ internal sealed partial class PtyHostedAgentRuntimeFactory(
 
     public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => launcher.ContextCapabilities(cliVersion);
 
+    public AgentPostureEnforcement PostureEnforcement => launcher.PostureEnforcement;
+
     /// <remarks>
     /// <paramref name="ct"/> is accepted for interface parity with <see cref="IHostedAgentRuntimeFactory"/>
     /// but is not observed on this path — <c>Prepare</c>, <c>BuildArgs</c>, and the PTY spawn are all
