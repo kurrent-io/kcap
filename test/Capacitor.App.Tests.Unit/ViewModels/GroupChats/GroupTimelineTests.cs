@@ -144,6 +144,27 @@ public class GroupTimelineTests {
         await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "in c0", "in c" }, CollectionOrdering.Matching);
     }
 
+    /// The server names the introduction's end only once it settles, so an open one hides the guest's whole session.
+    [Test]
+    [Arguments(GroupChatStates.Waiting, false)]
+    [Arguments(GroupChatStates.Running, false)]
+    [Arguments(GroupChatStates.Held, false)]
+    [Arguments(GroupChatStates.Settled, true)]
+    public async Task An_open_introduction_hides_the_guests_session(string state, bool shown) {
+        var detail = Detail() with {
+            Turns = [new() {
+                TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Introduce, MessageId = Guid.Empty,
+                State = state, RequestedAt = T0,
+            }],
+        };
+        var built = GroupTimeline.Build(new(detail, [], new Dictionary<string, IReadOnlyList<ProjectedLine>> {
+            [HostSession] = [],
+            [CodexSession] = [Prompt(1, T0.AddSeconds(3), "<intro>"), Text(2, T0.AddSeconds(4), "understood")],
+        }), Label);
+
+        await Assert.That(Texts(built).Contains("understood")).IsEqualTo(shown);
+    }
+
     [Test]
     public async Task A_run_at_the_switch_instant_belongs_to_the_new_main() {
         var built = Build(entries: [MainChanged(1, T0.AddSeconds(5), "codex")],
