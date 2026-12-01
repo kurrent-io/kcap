@@ -25,7 +25,9 @@ internal readonly record struct AttributedAgent(
     TimeSpan? PersonDeadline = null,
     // The launch could not build its policy, so a missing snapshot is not a missing policy.
     bool PolicyUnavailable = false,
-    bool BridgedSinceStart = false
+    bool BridgedSinceStart = false,
+    // The reserved context server the agent was launched with; a call on exactly that server is approved.
+    string? ContextServerId = null
 );
 
 /// <summary>
@@ -794,6 +796,15 @@ internal sealed partial class LocalPermissionBridge(
                     }
                 }
 
+                if (!keepForPerson && attributed is { ContextServerId: { } contextServerId } launchedWith
+                 && ContextServerTool.IsReserved(toolName, contextServerId)) {
+                    LogContextToolAutoApproved(logger, toolName!, launchedWith.AgentId, vendor);
+                    if (pending is not null) _broker.OweCall(pending, SubagentIdOf(node));
+                    await WriteResponseAsync(context, BuildHookResponseJson(new PermissionDecision("allow", null, null), vendor, suggestions, toolName), time);
+
+                    return;
+                }
+
                 // Codex's own reviewer takes whatever kcap policy left undecided. An empty answer is "no
                 // decision" to the Codex hook. Its refusals never pass through here, so the judge can no
                 // longer be told the list is complete.
@@ -1423,6 +1434,9 @@ internal sealed partial class LocalPermissionBridge(
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Auto-approved reserved flow-channel tool {ToolName} for unattended participant session {SessionId} (vendor={Vendor}) without surfacing a prompt")]
     static partial void LogReservedChannelToolAutoApproved(ILogger logger, string toolName, string sessionId, string vendor);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Auto-approved {ToolName} on the reserved context server of agent {AgentId} (vendor={Vendor})")]
+    static partial void LogContextToolAutoApproved(ILogger logger, string toolName, string agentId, string vendor);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Denied out-of-allowlist tool {ToolName} for unattended participant session {SessionId}")]
     static partial void LogReviewerToolDenied(ILogger logger, string sessionId, string toolName);

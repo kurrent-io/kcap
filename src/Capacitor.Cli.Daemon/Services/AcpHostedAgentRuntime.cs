@@ -526,7 +526,9 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             Func<AcpNotification, IReadOnlyList<AcpEventEnvelope>>?                         turnUsageReader = null,
             Func<AcpNotification, AcpSubagentSignal?>?                                      subagentReader = null,
             bool                                                                            completesPermissionToolCall = false,
-            AcpQuestionProtocol?                                                            questionProtocol = null
+            AcpQuestionProtocol?                                                            questionProtocol = null,
+            string?                                                                         contextServerId = null,
+            Func<JsonElement, string?>?                                                     contextToolName = null
         ) {
         _sessionNewMeta = sessionNewMeta;
         _turnUsageReader = turnUsageReader;
@@ -584,7 +586,9 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 policyCwd,
                 policyJudge,
                 admissionMatcher: admissionMatcher,
-                questionProtocol: questionProtocol);
+                questionProtocol: questionProtocol,
+                contextServerId: contextServerId,
+                contextToolName: contextToolName);
         }
 
         // The original launch's incarnation. Every later candidate goes through the same wiring

@@ -50,23 +50,30 @@ internal static class UnattendedToolAdmission {
     /// True when this frame's title is EXACTLY one admitted tool, modulo the measured prefix.
     /// <paramref name="toolCall"/> is the raw <c>toolCall</c> object from the request.
     /// </summary>
-    internal static bool IsAdmitted(JsonElement toolCall, IReadOnlySet<string> admitted) {
-        if (admitted.Count == 0) return false;
+    internal static bool IsAdmitted(JsonElement toolCall, IReadOnlySet<string> admitted) =>
+        admitted.Count != 0 && Candidate(toolCall) is { } candidate && admitted.Contains(candidate);
 
+    /// <summary>The complete title as <c>mcp__&lt;server&gt;__&lt;tool&gt;</c> when, modulo the measured prefix, it is exactly
+    /// one <c>@server/tool</c> with no whitespace; null otherwise.</summary>
+    internal static string? QualifiedToolName(JsonElement toolCall) {
+        if (Candidate(toolCall) is not ['@', .. var rest] || rest.Any(char.IsWhiteSpace)) return null;
+
+        var slash = rest.IndexOf('/', StringComparison.Ordinal);
+
+        return slash > 0 && slash < rest.Length - 1 ? $"mcp__{rest[..slash]}__{rest[(slash + 1)..]}" : null;
+    }
+
+    static string? Candidate(JsonElement toolCall) {
         var title = toolCall.ValueKind == JsonValueKind.Object
                  && toolCall.TryGetProperty("title", out var t)
                  && t.ValueKind == JsonValueKind.String
                         ? t.GetString()
                         : null;
 
-        if (title is not { Length: > 0 }) return false;
+        if (title is not { Length: > 0 }) return null;
 
         // Ordinal throughout. A culture-aware comparison can equate strings that are different bytes,
         // which is the wrong behaviour for an identity check.
-        var candidate = title.StartsWith(TitlePrefix, StringComparison.Ordinal)
-            ? title[TitlePrefix.Length..]
-            : title;
-
-        return admitted.Contains(candidate);
+        return title.StartsWith(TitlePrefix, StringComparison.Ordinal) ? title[TitlePrefix.Length..] : title;
     }
 }

@@ -350,7 +350,10 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 turnUsageReader: descriptor.TurnUsageReader,
                 subagentReader: descriptor.SubagentReader,
                 completesPermissionToolCall: descriptor.CompletesPermissionToolCall,
-                questionProtocol: descriptor.QuestionProtocol
+                questionProtocol: descriptor.QuestionProtocol,
+                // Only the interactive session/new list carries the reserved server.
+                contextServerId: !ctx.IsReviewFlow && descriptor.SupportsMcpServers ? ctx.ContextServer?.ServerId : null,
+                contextToolName: descriptor.ToolAdmitter?.QualifiedToolName
             );
 
             // MUST precede StartAsync below: the handshake's SetLaunchStage stamps are no-ops against

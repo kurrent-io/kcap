@@ -1313,7 +1313,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// one, such as an older session resumed inside the agent, may carry refusals this daemon never saw.</summary>
     AttributedAgent Attributed(AgentInstance agent, string canonicalSession) =>
         new(agent.Id, agent.PolicySnapshot, agent.ApprovalsReviewer, PersonDeadlineOf(agent),
-            PolicyUnavailable: agent.PolicyUnavailable, BridgedSinceStart: FreshIn(agent, canonicalSession));
+            PolicyUnavailable: agent.PolicyUnavailable, BridgedSinceStart: FreshIn(agent, canonicalSession),
+            ContextServerId: agent.ContextServer?.ServerId);
 
     /// <summary>An app-server Codex on auto-review raises its person-lane prompts through the bridge rather
     /// than its own approval bridge, so they keep that bridge's fail-closed deadline.</summary>
