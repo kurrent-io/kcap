@@ -25,5 +25,7 @@ public static class GroupChatCopy {
 
     public static string Divider(string agentLabel) => $"{agentLabel} is now the main agent";
 
+    public static string Joined(string agentLabel) => $"{agentLabel} joined";
+
     public static string LateAnswer(string agentLabel) => $"{agentLabel} answered a message sent before the switch";
 }
