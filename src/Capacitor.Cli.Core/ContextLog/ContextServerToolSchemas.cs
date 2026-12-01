@@ -3,7 +3,9 @@ namespace Capacitor.Cli.Core.ContextLog;
 /// <summary>The MCP definition of each tool on the <c>kcap-context</c> server.</summary>
 public static class ContextServerToolSchemas {
     public const string ReadLogDescription =
-        "Read the group conversation log you are allowed to see, in order. Pass the returned cursor as `from` to continue a truncated read.";
+        "Read the group conversation you share with other agents; its history is not copied to you. When a message says you " +
+        "missed turns, read from the position it gives before acting, and only what you need. Pass the returned cursor as " +
+        "`from` to continue a truncated read.";
 
     public const string ReadLogInput =
         """
