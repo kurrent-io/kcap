@@ -7,6 +7,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.FirstRun;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
@@ -55,6 +56,11 @@ if (args is ["mcp", "review"] &&
     Environment.GetEnvironmentVariable(McpReviewContextServer.ModeEnvVar) == "1")
     return await McpReviewContextServer.RunAsync(
         Environment.GetEnvironmentVariable(McpReviewContextServer.UrlEnvVar));
+
+// The reserved context server reads its one authority from the daemon's bridge file; it resolves no
+// server, profile or update and starts no telemetry.
+if (args is [ContextServerWire.Command, ContextServerWire.Subcommand])
+    return await McpContextServer.RunAsync();
 
 // Interactive commands block on synchronous Spectre.Console prompts. Install a
 // signal + parent-liveness safety net so an abandoned prompt (closed terminal,
@@ -588,12 +594,13 @@ switch (command) {
     }
     case "mcp": {
         if (args.Length < 2) {
-            Console.Error.WriteLine("Usage: kcap mcp review|judge|sessions|flows|flow-result|memory|workitems|plans|analytics|pages|knowledge|pass …");
+            Console.Error.WriteLine("Usage: kcap mcp review|judge|sessions|flows|flow-result|context|memory|workitems|plans|analytics|pages|knowledge|pass …");
             Console.Error.WriteLine("  kcap mcp review [--owner <owner> --repo <repo> --pr <number>]");
             Console.Error.WriteLine("  kcap mcp judge --session <sessionId>");
             Console.Error.WriteLine("  kcap mcp sessions");
             Console.Error.WriteLine("  kcap mcp flows");
             Console.Error.WriteLine("  kcap mcp flow-result   (launched by the daemon for hosted reviewers)");
+            Console.Error.WriteLine("  kcap mcp context       (launched by the daemon for hosted agents)");
             Console.Error.WriteLine("  kcap mcp memory");
             Console.Error.WriteLine("  kcap mcp workitems");
             Console.Error.WriteLine("  kcap mcp plans");

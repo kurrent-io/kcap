@@ -1200,6 +1200,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(ContextLog.ContextLogFilter))]
 [JsonSerializable(typeof(ContextLog.ContextLogReadRequest))]
 [JsonSerializable(typeof(ContextLog.ContextLogReadResponse))]
+[JsonSerializable(typeof(ContextLog.ContextReadLogBody))]
 [JsonSerializable(typeof(ContextLog.SeedAgentHistoryCommand))]
 [JsonSerializable(typeof(ContextLog.SeedAgentHistoryResponse))]
 [JsonSerializable(typeof(SharedWorkspaces.SharedWorkspaceLaunch))]
