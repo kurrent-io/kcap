@@ -680,6 +680,9 @@
                                             <Button x:Name="MakeMainButton" Classes="kcapGhost" Content="Make main" Padding="8,3"
                                                     Command="{Binding MakeMainCommand}" IsVisible="{Binding CanMakeMain}"
                                                     AutomationProperties.Name="{Binding MakeMainName}" ToolTip.Tip="{Binding MakeMainName}" />
+                                            <Button x:Name="LeaveButton" Classes="kcapGhost" Content="Remove" Padding="8,3"
+                                                    Command="{Binding LeaveCommand}" IsVisible="{Binding CanLeave}"
+                                                    AutomationProperties.Name="{Binding LeaveName}" ToolTip.Tip="{Binding LeaveName}" />
                                             <ItemsControl ItemsSource="{Binding Sessions}">
                                                 <ItemsControl.ItemsPanel>
                                                     <ItemsPanelTemplate>
@@ -702,6 +705,20 @@
                                 </DataTemplate>
                             </ItemsControl.ItemTemplate>
                         </ItemsControl>
+                        <Button x:Name="InviteButton" Classes="kcapChip" HorizontalAlignment="Left"
+                                IsVisible="{Binding Participants.Invite.IsOffered, FallbackValue=False}"
+                                AutomationProperties.Name="Invite another agent" ToolTip.Tip="Invite another agent to answer questions"
+                                Height="24" Padding="10,0" VerticalContentAlignment="Center">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <views:AppIcon Kind="UserPlus" Size="14" VerticalAlignment="Center" />
+                                <TextBlock Text="Invite" FontSize="{StaticResource KcapFontSizeBody}" VerticalAlignment="Center" />
+                            </StackPanel>
+                            <Button.Flyout>
+                                <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="kcapPanel">
+                                    <views:InviteGuestView DataContext="{Binding Participants.Invite}" />
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
                         <TextBlock Text="{x:Static groups:GroupParticipantsViewModel.SharingNote}" FontSize="{StaticResource KcapFontSizeSmall}"
                                    Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
                     </StackPanel>

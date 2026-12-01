@@ -298,10 +298,12 @@ public class GroupTimelineTests {
     }
 
     [Test]
-    public async Task A_join_reads_as_one_line() {
-        var built = Build(entries: [Joined(1, T0.AddSeconds(3), "codex"), MainChanged(2, T0.AddSeconds(3), "codex")]);
+    [Arguments(GroupChatEntryKinds.ParticipantJoined, "Codex joined")]
+    [Arguments(GroupChatEntryKinds.ParticipantLeft, "Codex left")]
+    public async Task Joined_and_left_entries_read_as_notes(string kind, string expected) {
+        var built = Build(entries: [Note(1, T0.AddSeconds(3), kind, "codex"), Note(2, T0.AddSeconds(4), kind, "host")]);
 
-        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex joined", "Codex is now the main agent" }, CollectionOrdering.Matching);
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { expected }, CollectionOrdering.Matching);
         await Assert.That(built[0].Line.Projection.Envelopes.Single().Kind).IsEqualTo(AcpEventKind.SystemNote);
     }
 
@@ -447,8 +449,6 @@ public class GroupTimelineTests {
     };
 
     static GroupChatEntryDto MainChanged(long cursor, DateTimeOffset at, string participantId) => Note(cursor, at, GroupChatEntryKinds.MainChanged, participantId);
-
-    static GroupChatEntryDto Joined(long cursor, DateTimeOffset at, string participantId) => Note(cursor, at, GroupChatEntryKinds.ParticipantJoined, participantId);
 
     static GroupChatEntryDto Note(long cursor, DateTimeOffset at, string kind, string participantId) => new() {
         Cursor = cursor.ToString(System.Globalization.CultureInfo.InvariantCulture), Kind = kind, At = at, ParticipantId = participantId,
