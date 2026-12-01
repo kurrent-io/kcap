@@ -209,6 +209,27 @@ public class RailSessionViewModelTests {
         });
     }
 
+    /// A local row's session id names a session on the app's server only while the daemon reports that server.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_local_row_on_another_server_shows_no_wake_up() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var time = WakeClock();
+            using var wakeUps = new BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>>(WakeUpAt(time, "s1", TimeSpan.FromMinutes(5)));
+            using var localReadable = new BehaviorSubject<bool>(false);
+            using var local = new RailSessionViewModel(Row(awaitingInput: true) with { SessionId = "s1" },
+                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, time, localOnAppServer: localReadable, wakeUps: wakeUps);
+            using var remote = new RailSessionViewModel(RemoteRow("a2") with { SessionId = "s1" },
+                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, time, localOnAppServer: localReadable, wakeUps: wakeUps);
+
+            await Assert.That(local.HasWakeUp).IsFalse();
+            await Assert.That(local.Status.Tip).DoesNotContain("Wake-up");
+            await Assert.That(remote.HasWakeUp).IsTrue();
+            localReadable.OnNext(true);
+            await Assert.That(local.HasWakeUp).IsTrue();
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task No_wake_up_hides_the_bell() {

@@ -188,8 +188,10 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         // The age ticks move "in 4m" along; the fact changes at most once a minute.
         var wakeUpFact = _row.CombineLatest(
                 wakeUps ?? Observable.Return<IReadOnlyDictionary<string, SessionWakeUps>>(FrozenDictionary<string, SessionWakeUps>.Empty),
+                localOnAppServer ?? Observable.Return(true),
                 (ageTicks ?? Observable.Empty<Unit>()).StartWith(Unit.Default),
-                (current, map, _) => current.SessionId is { Length: > 0 } sid ? WakeUpText.Fact(map.GetValueOrDefault(sid), time) : null)
+                (current, map, localReadable, _) => current.SessionId is { Length: > 0 } sid && (current.Origin != AgentOrigin.Local || localReadable)
+                    ? WakeUpText.Fact(map.GetValueOrDefault(sid), time) : null)
             .DistinctUntilChanged()
             .Replay(1).RefCount();
         _wakeUpTip = wakeUpFact.ToProperty(this, x => x.WakeUpTip, initialValue: null).DisposeWith(_disposables);

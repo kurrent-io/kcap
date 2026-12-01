@@ -152,8 +152,8 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
             })
             .DisposeWith(_disposables);
         var wakeUpMap = wakeUps ?? Observable.Return<IReadOnlyDictionary<string, SessionWakeUps>>(FrozenDictionary<string, SessionWakeUps>.Empty);
-        var wakeUpsHere = query.CombineLatest(wakeUpMap, (ageTicks ?? Observable.Empty<Unit>()).StartWith(Unit.Default), (rows, map, _) =>
-                rows.Items.Where(row => row.SessionId is { Length: > 0 } sid && map.ContainsKey(sid))
+        var wakeUpsHere = query.CombineLatest(wakeUpMap, localOnAppServer, (ageTicks ?? Observable.Empty<Unit>()).StartWith(Unit.Default), (rows, map, localReadable, _) =>
+                rows.Items.Where(row => row.SessionId is { Length: > 0 } sid && (row.Origin != AgentOrigin.Local || localReadable) && map.ContainsKey(sid))
                     .ToDictionary(row => row.Key, row => WakeUpText.Fact(map[row.SessionId!], time)!, StringComparer.Ordinal))
             .DistinctUntilChanged(EqualityComparer<Dictionary<string, string>>.Create((a, b) => a!.Count == b!.Count && a.All(item => b.GetValueOrDefault(item.Key) == item.Value)));
         var header = query.CombineLatest(pendingHere, answeringHere, workHere, wakeUpsHere, _expanded,
