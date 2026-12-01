@@ -6,7 +6,8 @@ namespace Capacitor.Cli.Daemon.Acp;
 /// before every write and command, whether it loaded no MCP server but those in <c>session/new</c>, and whether the
 /// vendor enforces read-only at all.</summary>
 internal sealed record AcpLaunchPosture(string Posture, bool AsksForWrites, bool ExcludesAmbientMcp, bool Enforces) {
-    public static readonly AcpLaunchPosture Write = new(AgentPostures.Write, false, false, false);
+    /// <summary>A write launch whose enforcement nobody stated, taken as enforcing so nothing goes read-only live.</summary>
+    public static readonly AcpLaunchPosture Unknown = new(AgentPostures.Write, false, false, Enforces: true);
 
     public static AcpLaunchPosture For(AcpVendorDescriptor descriptor, string posture) {
         var readOnly = posture == AgentPostures.ReadOnly;
