@@ -15,8 +15,11 @@ public sealed class GroupChatInput : ChatInput {
     public const string AttachUnavailable = "Attachments aren't available in a conversation with more than one agent yet";
     public const string Unconfirmed = "delivery unconfirmed — check the chat before sending again";
     public const string NotPermitted = "You can't send to this conversation";
+    /// Names the main in a refusal before the group's detail is read.
+    public const string UnreadMain = "the main agent";
 
     readonly ChatInput _own;
+    readonly GroupChatSession _group;
     readonly IGroupChatClient _client;
     readonly Func<string, string> _agentLabel;
     readonly CompositeDisposable _subscriptions = new();
@@ -30,11 +33,13 @@ public sealed class GroupChatInput : ChatInput {
 
     public GroupChatInput(ChatInput own, GroupChatSession group, IGroupChatClient client, Func<string, string> agentLabel) {
         _own = own;
+        _group = group;
         _client = client;
         _agentLabel = agentLabel;
         _subscriptions.Add(group.SendsTo.Subscribe(groupId => {
             if (groupId != _groupId) {
-                _notice = null;
+                // A group that stopped taking sends leaves its last notice up until the next send.
+                if (groupId is not null) _notice = null;
                 _unconfirmed = null;
             }
             _groupId = groupId;
@@ -60,7 +65,7 @@ public sealed class GroupChatInput : ChatInput {
 
     public override bool CanAcceptText => Routed is null ? _own.CanAcceptText : Read is not { IsOpen: false } && !_sending;
 
-    public override string Hint => Routed is null ? _own.Hint
+    public override string Hint => Routed is null ? _notice ?? _own.Hint
         : _notice ?? (Availability switch {
             SendAvailability.Ended => GroupChatCopy.Refusal(GroupChatRefusalCodes.GroupClosed, "", Read!.Detail.DaemonName),
             SendAvailability.Sending => "Sending…",
@@ -97,7 +102,13 @@ public sealed class GroupChatInput : ChatInput {
     }
 
     public override async Task<ChatSendOutcome> SendAsync(string text, IReadOnlyList<string> attachmentIds, CancellationToken ct) {
-        if (Routed is not { } groupId) return await _own.SendAsync(text, attachmentIds, ct);
+        if (Routed is not { } groupId) {
+            if (_notice is not null) {
+                _notice = null;
+                Raise();
+            }
+            return await _own.SendAsync(text, attachmentIds, ct);
+        }
         if (!CanAcceptText || ct.IsCancellationRequested) return ChatSendOutcome.Rejected;
         if (attachmentIds.Count > 0) return Settle(ChatSendOutcome.Rejected, AttachUnavailable);
         var id = _unconfirmed is { } last && last.Text == text ? last.Id : Guid.NewGuid();
@@ -116,10 +127,9 @@ public sealed class GroupChatInput : ChatInput {
         _unconfirmed = call.Kind == GroupChatCallKind.Unknown ? (text, id) : null;
         return call.Kind switch {
             GroupChatCallKind.Ok => Settle(ChatSendOutcome.Accepted, null),
-            GroupChatCallKind.Refused => Settle(ChatSendOutcome.Rejected,
-                GroupChatCopy.Refusal(call.Code, Read is { } state ? MainLabel(state) : "", Read?.Detail.DaemonName ?? "") is { Length: > 0 } sentence
-                    ? sentence : null),
+            GroupChatCallKind.Refused => Settle(ChatSendOutcome.Rejected, RefusalOf(call.Code)),
             GroupChatCallKind.Unknown => Settle(ChatSendOutcome.Unconfirmed, Unconfirmed),
+            GroupChatCallKind.NotFound => NotReadable(groupId),
             _ => Settle(ChatSendOutcome.Rejected, NotPermitted),
         };
     }
@@ -145,6 +155,17 @@ public sealed class GroupChatInput : ChatInput {
         state.Detail.Turns.FirstOrDefault(t => t.State == GroupChatStates.Running && t.Kind != GroupChatTurnKinds.Introduce);
 
     string MainLabel(GroupChatState state) => _agentLabel(state.Main.Vendor);
+
+    string? RefusalOf(string? code) {
+        var sentence = GroupChatCopy.Refusal(code, Read is { } state ? MainLabel(state) : UnreadMain, Read?.Detail.DaemonName ?? "");
+        return sentence.Length == 0 ? null : char.ToUpperInvariant(sentence[0]) + sentence[1..];
+    }
+
+    /// A group the viewer may not see takes no further sends; the notice says why this one went nowhere.
+    ChatSendOutcome NotReadable(string groupId) {
+        _group.NotReadable(groupId);
+        return Settle(ChatSendOutcome.Rejected, NotPermitted);
+    }
 
     ChatSendOutcome Settle(ChatSendOutcome outcome, string? notice) {
         _sending = false;

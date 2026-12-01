@@ -28,8 +28,12 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
     string _daemonName = "";
     Guid _requestId = Guid.NewGuid();
     Guid _sendId = Guid.NewGuid();
-    /// The participant this open already brought in, so a retry after a failed switch does not invite again.
+    /// The participant this attempt already brought in, so a retry after a failed switch does not invite again.
     (string GroupId, string ParticipantId)? _joined;
+    /// The harness the attempt's request id asks for; another choice is another guest.
+    (string Vendor, string Model, string? Effort)? _choice;
+    /// The text the attempt's message id carries; edited text is another message.
+    string? _sentText;
     string? _failure;
     bool _busy;
 
@@ -128,7 +132,8 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
     }
 
     /// An open clears the last refusal and reads the label off the composer. The attempt's ids and the guest it brought
-    /// in stay until it finishes, so a retry after reopening repeats them instead of inviting or posting twice.
+    /// in stay until it finishes, so a retry after reopening repeats them instead of inviting or posting twice, unless the
+    /// harness or the text changed in between.
     public void Opened() {
         if (_busy) return;
         _failure = null;
@@ -140,6 +145,12 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
         if (!CanContinue) return;
         var vendor = SelectedVendor;
         var label = LabelOf(vendor);
+        var choice = (vendor, SelectedModel, SelectedEffort);
+        if (_choice != choice) {
+            _choice = choice;
+            _requestId = Guid.NewGuid();
+            _joined = null;
+        }
         IsBusy = true;
         try {
             if (_joined is not { } joined) {
@@ -203,6 +214,10 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
             Finish();
             return;
         }
+        if (_sentText != text) {
+            _sentText = text;
+            _sendId = Guid.NewGuid();
+        }
         var posted = await _client.PostAsync(groupId, new() { MessageId = _sendId, Text = text }, CancellationToken.None);
         if (posted.Kind != GroupChatCallKind.Ok) {
             Fail(posted, label);
@@ -216,6 +231,8 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
         _requestId = Guid.NewGuid();
         _sendId = Guid.NewGuid();
         _joined = null;
+        _choice = null;
+        _sentText = null;
         _failure = null;
         ContinueLabel = "Continue";
         Refresh();
