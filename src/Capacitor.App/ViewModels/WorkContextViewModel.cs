@@ -7,6 +7,7 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Avalonia.Collections;
 using Capacitor.App.Services;
+using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
@@ -39,6 +40,22 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         }
     }
     public bool ShowsLegacyLinks => PullRequests is null;
+
+    /// The PARTICIPANTS section; null where the workspace follows no group.
+    public GroupParticipantsViewModel? Participants {
+        get;
+        internal set {
+            if (field is { } previous) previous.LinkedSessionOpened -= OnLinkedSessionOpened;
+            field = value;
+            if (value is not null) value.LinkedSessionOpened += OnLinkedSessionOpened;
+            this.RaisePropertyChanged();
+        }
+    }
+
+    /// (sessionId, title): a participant's own session, which the workspace shows read-only in place of the chat.
+    public event Action<string, string>? LinkedSessionOpened;
+
+    void OnLinkedSessionOpened(string sessionId, string title) => LinkedSessionOpened?.Invoke(sessionId, title);
     public PullRequestRepository? PrimaryRepository {
         get;
         private set {
@@ -604,6 +621,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         if (_tornDown) return;
         _tornDown = true;
         _runs.Changed -= RefreshRuns;
+        if (Participants is { } participants) participants.LinkedSessionOpened -= OnLinkedSessionOpened;
         _timer?.Dispose();
         _timer = null;
         _disposables.Dispose();

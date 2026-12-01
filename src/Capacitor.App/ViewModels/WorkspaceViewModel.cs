@@ -5,6 +5,7 @@ using System.Reactive.Linq;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.App.ViewModels.Composer;
+using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.App.Services.Composer;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Claude;
@@ -117,8 +118,8 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
 
     /// Built once, on the first dto; the reader comes from transcript_format and the input channel
     /// from has_terminal.
-    /// Whether the header offers the progressive disclosure toggle: the chat on screen, the session's
-    /// or an open subagent's, has a graded reply.
+    /// Whether the header offers the progressive disclosure toggle: the chat on screen, the session's,
+    /// an open subagent's or a linked session's, has a graded reply.
     public bool ShowsProgressiveDisclosure => _showsProgressiveDisclosure.Value;
     readonly ObservableAsPropertyHelper<bool> _showsProgressiveDisclosure;
 
@@ -129,6 +130,17 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             this.RaiseAndSetIfChanged(ref field, value);
             this.RaisePropertyChanged(nameof(ShowsChat));
             this.RaisePropertyChanged(nameof(ShowsSubagent));
+            RaiseBannerNotice();
+        }
+    }
+
+    /// A participant's own session, shown read-only in place of the chat until the user goes back.
+    public LinkedSessionPaneViewModel? LinkedSession {
+        get;
+        private set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(ShowsChat));
+            this.RaisePropertyChanged(nameof(ShowsLinkedSession));
             RaiseBannerNotice();
         }
     }
@@ -170,6 +182,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             this.RaisePropertyChanged(nameof(IsChatActive));
             this.RaisePropertyChanged(nameof(ShowsChat));
             this.RaisePropertyChanged(nameof(ShowsSubagent));
+            this.RaisePropertyChanged(nameof(ShowsLinkedSession));
             this.RaisePropertyChanged(nameof(IsTerminalActive));
             this.RaisePropertyChanged(nameof(IsPullRequestActive));
             this.RaisePropertyChanged(nameof(ShowsPullRequestTab));
@@ -185,8 +198,9 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     public bool IsChatActive => ActiveTab == WorkspaceTab.Chat;
     /// A chat surface with no view model behind it fails every visibility binding open, drawing
     /// its banners and composer as empty shells.
-    public bool ShowsChat => IsChatActive && Chat is not null && Subagent is null;
+    public bool ShowsChat => IsChatActive && Chat is not null && Subagent is null && LinkedSession is null;
     public bool ShowsSubagent => IsChatActive && Subagent is not null;
+    public bool ShowsLinkedSession => IsChatActive && LinkedSession is not null;
     public bool IsTerminalActive => ActiveTab == WorkspaceTab.Terminal;
     public bool IsPullRequestActive => ActiveTab == WorkspaceTab.PullRequest;
     public bool IsArtefactsActive => ActiveTab == WorkspaceTab.Artefacts;
@@ -208,8 +222,9 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     void PrefillComposer(string prompt) {
         if (Chat is not { } chat) return;
         chat.Draft(prompt);
-        // The prompt is in the session's own composer, which an open subagent pane would hide.
+        // The prompt is in the session's own composer, which an open subagent or linked session would hide.
         CloseSubagent();
+        CloseLinkedSession();
         ActiveTab = WorkspaceTab.Chat;
     }
 
@@ -346,8 +361,8 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             canSendToAgent: () => Chat is { ShowsComposer: true, CanSendText: true },
             sendToAgent: text => Chat?.SendTextAsync(text) ?? Task.FromResult(false),
             canDraftForAgent: () => Chat is { ShowsComposer: true }, draftForAgent: PrefillComposer, layout: workContextLayout);
-        _showsProgressiveDisclosure = Observable.Switch(this.WhenAnyValue(w => w.IsChatActive, w => w.Chat, w => w.Subagent,
-                (active, chat, subagent) => active ? subagent?.Chat ?? chat : null)
+        _showsProgressiveDisclosure = Observable.Switch(this.WhenAnyValue(w => w.IsChatActive, w => w.Chat, w => w.Subagent, w => w.LinkedSession,
+                (active, chat, subagent, linked) => active ? linked?.Chat ?? subagent?.Chat ?? chat : null)
             .Select(static chat => chat is null ? Observable.Return(false) : chat.WhenAnyValue(c => c.HasProgressiveDisclosureMarks)))
             .ToProperty(this, w => w.ShowsProgressiveDisclosure)
             .DisposeWith(_disposables);
@@ -594,6 +609,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             || TranscriptChat.ForSubagent(dto.Vendor) is not { } projection) return;
         var path   = ClaudeSubagentFiles.TranscriptPath(parentPath, subagentId);
         var logged = new System.Collections.Concurrent.ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
+        CloseLinkedSession();
         ReplaceSubagent(new SubagentPaneViewModel(
             _runs, row, Title, AgentOrigin.Local, AgentId, dto.Vendor, path,
             key => new LocalTranscriptFeed(key, projection, subagentId, _time,
@@ -610,7 +626,16 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
 
     void ShowTopic() {
         CloseSubagent();
+        CloseLinkedSession();
         ActiveTab = WorkspaceTab.Chat;
+    }
+
+    void CloseLinkedSession() => ReplaceLinkedSession(null);
+
+    void ReplaceLinkedSession(LinkedSessionPaneViewModel? next) {
+        var previous = LinkedSession;
+        LinkedSession = next;
+        if (previous is not null) _ = previous.TeardownAsync();
     }
 
     void ReplaceSubagent(SubagentPaneViewModel? next) {
@@ -626,6 +651,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         if (PullRequests is { } pullRequests) await pullRequests.TeardownAsync();
         if (Chat is { } chat) await chat.TeardownAsync();
         if (Subagent is { } subagent) await subagent.TeardownAsync();
+        if (LinkedSession is { } linked) await linked.TeardownAsync();
         await WorkContext.TeardownAsync();
         await Artefacts.TeardownAsync();
         await Terminal.TeardownAsync();

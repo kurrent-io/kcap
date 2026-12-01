@@ -1,6 +1,7 @@
 <UserControl xmlns="https://github.com/avaloniaui"
              xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
+             xmlns:groups="clr-namespace:Capacitor.App.ViewModels.GroupChats"
              xmlns:views="clr-namespace:Capacitor.App.Views"
              xmlns:client="clr-namespace:Capacitor.Client;assembly=Capacitor.Client"
              x:Class="Capacitor.App.Views.WorkContextView"
@@ -638,6 +639,72 @@
                             </Button>
                         </Grid>
                     </Panel>
+                </Border>
+            </StackPanel>
+
+            <!-- The agents in this session's conversation: each one's own session, and which of them answers. -->
+            <StackPanel x:Name="ParticipantsSection" Margin="0,18,0,0" IsVisible="{Binding Participants.IsGroup, FallbackValue=False}">
+                <Button x:Name="ParticipantsToggle" Command="{Binding ToggleParticipantsCommand}" Classes="sectionHeader expandable"
+                        AutomationProperties.Name="{Binding ParticipantsToggleName}">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">
+                        <TextBlock Text="PARTICIPANTS" Classes="eyebrow" />
+                        <Panel Grid.Column="1" Width="12" Height="12" VerticalAlignment="Center">
+                            <views:AppIcon Kind="ChevronDown" Size="12" Classes="chevron" IsVisible="{Binding ParticipantsExpanded}" />
+                            <views:AppIcon Kind="ChevronRight" Size="12" Classes="chevron" IsVisible="{Binding !ParticipantsExpanded}" />
+                        </Panel>
+                    </Grid>
+                </Button>
+                <Border Classes="sectionBody" IsVisible="{Binding ParticipantsExpanded}">
+                    <StackPanel Spacing="10">
+                        <ItemsControl x:Name="ParticipantList" ItemsSource="{Binding Participants.Rows}">
+                            <ItemsControl.ItemsPanel>
+                                <ItemsPanelTemplate>
+                                    <StackPanel Spacing="10" />
+                                </ItemsPanelTemplate>
+                            </ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate x:DataType="groups:GroupParticipantRow">
+                                    <StackPanel Spacing="4">
+                                        <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                            <ContentControl VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                                                            Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=14}" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Label}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                                                       Foreground="{StaticResource KcapTextBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
+                                            <Border Grid.Column="2" Classes="kcapBadge" IsVisible="{Binding IsMain}" VerticalAlignment="Center">
+                                                <TextBlock Classes="kcapStatusWord" Text="Main" />
+                                            </Border>
+                                        </Grid>
+                                        <TextBlock Text="{Binding StateText}" IsVisible="{Binding HasStateText}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                   Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
+                                        <WrapPanel ItemSpacing="6" LineSpacing="4">
+                                            <Button x:Name="MakeMainButton" Classes="kcapGhost" Content="Make main" Padding="8,3"
+                                                    Command="{Binding MakeMainCommand}" IsVisible="{Binding CanMakeMain}"
+                                                    AutomationProperties.Name="{Binding MakeMainName}" ToolTip.Tip="{Binding MakeMainName}" />
+                                            <ItemsControl ItemsSource="{Binding Sessions}">
+                                                <ItemsControl.ItemsPanel>
+                                                    <ItemsPanelTemplate>
+                                                        <WrapPanel ItemSpacing="6" LineSpacing="4" />
+                                                    </ItemsPanelTemplate>
+                                                </ItemsControl.ItemsPanel>
+                                                <ItemsControl.ItemTemplate>
+                                                    <DataTemplate x:DataType="groups:GroupParticipantSession">
+                                                        <Button Classes="kcapGhost" Content="{Binding ActionText}" Padding="8,3"
+                                                                Command="{Binding $parent[ItemsControl].((groups:GroupParticipantRow)DataContext).OpenSessionCommand}"
+                                                                CommandParameter="{Binding SessionId}"
+                                                                AutomationProperties.Name="{Binding AccessibleName}" ToolTip.Tip="{Binding AccessibleName}" />
+                                                    </DataTemplate>
+                                                </ItemsControl.ItemTemplate>
+                                            </ItemsControl>
+                                        </WrapPanel>
+                                        <TextBlock Text="{Binding Refusal}" IsVisible="{Binding HasRefusal}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                   Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
+                                    </StackPanel>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                        <TextBlock Text="{x:Static groups:GroupParticipantsViewModel.SharingNote}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                   Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
+                    </StackPanel>
                 </Border>
             </StackPanel>
 
