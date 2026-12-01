@@ -170,9 +170,64 @@ public class SharedWorkspaceCommandsTests : IDisposable {
         await Assert.That(Holds.Find("g1")!.FinalOutcome).IsNull();
     }
 
+    [Test]
+    public async Task Re_adopting_a_held_workspace_whose_tree_is_gone_is_refused() {
+        await AdoptLiveHost();
+        _repo.Do("worktree", "remove", "--force", HostTree);
+
+        var r = await Commands.AdoptAsync(new("g1", "host", "c2"));
+
+        await Assert.That(r.Outcome).IsEqualTo(SharedWorkspaceOutcomes.Refused);
+        await Assert.That(r.Reason).IsEqualTo(SharedWorkspaceLaunchFailureCodes.HostNotResumable);
+    }
+
+    /// <summary>An agent outside the hold that still runs in, or would resume in, the tree keeps it past the release.</summary>
+    [Test]
+    public async Task Release_keeps_a_tree_another_agent_still_names() {
+        await AdoptLiveHost();
+        Holds.RemoveHolder("host");
+        _agents.Naming.Add(Holds.Find("g1")!.Path);
+
+        var r = await Commands.ReleaseAsync(new("g1", "c2"));
+
+        await Assert.That(r.Outcome).IsEqualTo(SharedWorkspaceOutcomes.Held);
+        await Assert.That(Directory.Exists(HostTree)).IsTrue();
+        await Assert.That(Holds.Find("g1")!.FinalOutcome).IsNull();
+    }
+
+    [Test]
+    public async Task The_last_holder_leaving_a_released_workspace_removes_its_tree() {
+        await AdoptLiveHost();
+        await Commands.ReleaseAsync(new("g1", "c2"));
+
+        var removed = await Commands.LeaveAsync("host");
+
+        await Assert.That(removed).IsTrue();
+        await Assert.That(Directory.Exists(HostTree)).IsFalse();
+        await Assert.That(Holds.Find("g1")!.FinalOutcome).IsEqualTo(SharedWorkspaceOutcomes.Released);
+    }
+
+    /// <summary>A path below a repository's working tree is no worktree: git would answer for the repository around it.</summary>
+    [Test]
+    public async Task Removing_a_path_that_is_no_worktree_keeps_it() {
+        var inside = Path.Combine(_repo.Path, "inside");
+        Directory.CreateDirectory(inside);
+        File.WriteAllText(Path.Combine(inside, "file.txt"), "x");
+
+        var removal = await new WorktreeManager(new DaemonConfig(), NullLogger<WorktreeManager>.Instance, NoSnapshotBarrier.Instance, TimeProvider.System)
+            .RemoveByPathAsync(inside);
+
+        await Assert.That(removal.TreeRemoved).IsFalse();
+        await Assert.That(removal.KeptBecause).IsEqualTo("not a git worktree");
+        await Assert.That(Directory.Exists(inside)).IsTrue();
+    }
+
     sealed class FakeHostAgents : IHostAgentWorktrees {
         public Dictionary<string, (string Path, WorkLocation Work)> Live   { get; } = [];
         public Dictionary<string, (string Path, WorkLocation Work)> Ledger { get; } = [];
+        public HashSet<string>                                      Naming { get; } = [];
+
+        public bool NamesWorktree(string path) => Naming.Contains(path);
 
         public (string Path, WorkLocation Work)? LiveWorktreeOf(string agentId) =>
             Live.TryGetValue(agentId, out var w) ? w : null;

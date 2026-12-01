@@ -92,8 +92,8 @@ internal sealed partial class CodexLauncher(
         // launch and turns it into an actionable LaunchFailed instead of a spawn error.
         if (!WindowsVersionSupported) throw new CodexUnsupportedWindowsException(UnsupportedWindowsMessage);
 
-        // A borrowed cwd is the user's own repo: skip the repo-mutating steps (overlay, trust
-        // write). Only the read-only hooks preflight runs for it.
+        // A directory this launch did not create (a borrowed cwd, an in-place session, a shared tree)
+        // skips the repo-mutating steps (overlay, trust write). Only the read-only hooks preflight runs for it.
         var owned = ctx.Work == WorkLocation.OwnedWorktree;
         var paths = PathsFor(ctx.Account);
 

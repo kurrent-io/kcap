@@ -1,0 +1,206 @@
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Core.SharedWorkspaces;
+using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Services.SharedWorkspaces;
+using Capacitor.Cli.Daemon.Tests.Unit.Pty;
+using Microsoft.Extensions.Logging.Abstractions;
+
+namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
+
+/// <summary>A guest launches into the tree a group's workspace holds, and no teardown, failed launch or boot sweep
+/// removes a tree while the store holds it.</summary>
+[ParallelLimiter<SubprocessLimit>]
+public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
+    [TempDir] public required TempDir Tmp { get; init; }
+
+    readonly GitRepo                      _repo    = GitRepo.CreateWithCommit("shared-workspace-launch");
+    readonly CaptureServerConnection      _server  = new();
+    readonly SpyHostedAgentRuntimeFactory _factory = new("cursor");
+    readonly SpyHostedAgentRuntimeFactory _failing = new("kiro") { StartThrow = new InvalidOperationException("the agent died at start") };
+
+    AgentOrchestrator Orch => field ??= AgentOrchestratorHarness.BuildOrchestrator(
+        _server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+        allowedRepoPath: _repo.Path, extraRuntimeFactories: [_factory, _failing]);
+
+    SharedWorkspaceHolds Holds => Orch.SharedWorkspaceHolds;
+
+    string HeldPath => Holds.Find("g1")!.Path;
+
+    LaunchAgentCommand Cmd(string agentId, string vendor = "cursor") =>
+        new(agentId, "work", "default", null, _repo.Path, null, null, Vendor: vendor);
+
+    public async ValueTask DisposeAsync() {
+        await Orch.DisposeAsync();
+        _repo.Dispose();
+    }
+
+    async Task<AgentInstance> Launch(LaunchAgentCommand cmd) {
+        await Orch.HandleLaunchAgentForTest(cmd);
+
+        return Orch.GetAgentForTest(cmd.AgentId) ?? throw new InvalidOperationException(
+            $"{cmd.AgentId} did not launch: {string.Join("; ", _server.LaunchFailedCalls.Select(c => c.Reason))}");
+    }
+
+    async Task<string> LaunchFailure(LaunchAgentCommand cmd) {
+        await Orch.HandleLaunchAgentForTest(cmd);
+
+        return _server.LaunchFailedCalls.Single(c => c.AgentId == cmd.AgentId).Reason;
+    }
+
+    async Task<AgentInstance> AdoptedHost() {
+        var host = await Launch(Cmd("host"));
+        var held = await Orch.SharedWorkspaces.AdoptAsync(new("g1", "host", "c1"));
+        if (held.Outcome != SharedWorkspaceOutcomes.Held) throw new InvalidOperationException($"adopt answered {held.Outcome} {held.Reason}");
+
+        return host;
+    }
+
+    Task Exit(AgentInstance agent) => Orch.CleanupAgentForTest(agent.Id);
+
+    [Test]
+    public async Task Host_exit_keeps_a_held_worktree() {
+        var host = await AdoptedHost();
+
+        await Exit(host);
+
+        await Assert.That(Directory.Exists(host.Worktree.Path)).IsTrue();
+        await Assert.That(Holds.IsHeld(host.Worktree.Path)).IsTrue();
+        await Assert.That(Holds.Find("g1")!.Agents).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_guest_launches_writable_into_the_held_path() {
+        await AdoptedHost();
+
+        var guest = await Launch(Cmd("guest") with { SharedWorkspace = new("g1", HeldPath) });
+
+        await Assert.That(guest.Work).IsEqualTo(WorkLocation.Shared);
+        await Assert.That(guest.Worktree.Path).IsEqualTo(HeldPath);
+        await Assert.That(guest.Worktree.OwnsBranch).IsFalse();
+        await Assert.That(_factory.LastContext!.Work).IsEqualTo(WorkLocation.Shared);
+        await Assert.That(Holds.Find("g1")!.Agents).Contains(guest.Id);
+    }
+
+    /// <summary>The wire names the tree in its own spelling; the store's resolved path is the one launched into.</summary>
+    [Test]
+    public async Task A_wire_path_spelled_through_a_link_still_launches_into_the_held_path() {
+        var host = await AdoptedHost();
+        var link = Tmp.PathTo("link-to-tree");
+        Directory.CreateSymbolicLink(link, host.Worktree.Path);
+
+        var guest = await Launch(Cmd("guest") with { SharedWorkspace = new("g1", link) });
+
+        await Assert.That(guest.Worktree.Path).IsEqualTo(HeldPath);
+    }
+
+    [Test]
+    public async Task A_wire_path_that_differs_from_the_hold_is_refused() {
+        await AdoptedHost();
+
+        var reason = await LaunchFailure(Cmd("guest") with { SharedWorkspace = new("g1", "/elsewhere") });
+
+        await Assert.That(reason).StartsWith($"{SharedWorkspaceLaunchFailureCodes.Mismatch}: ");
+        await Assert.That(Holds.Find("g1")!.Agents).DoesNotContain("guest");
+    }
+
+    [Test]
+    public async Task An_unknown_workspace_is_refused() {
+        var reason = await LaunchFailure(Cmd("guest") with { SharedWorkspace = new("nope", Tmp.Path) });
+
+        await Assert.That(reason).StartsWith($"{SharedWorkspaceLaunchFailureCodes.Unknown}: ");
+        await Assert.That(_factory.StartCalls).IsEqualTo(0);
+    }
+
+    /// <summary>A released workspace takes no new holder, so its last holder's exit is what removes the tree.</summary>
+    [Test]
+    public async Task A_released_workspace_is_refused_as_unknown() {
+        await AdoptedHost();
+        await Orch.SharedWorkspaces.ReleaseAsync(new("g1", "c2"));
+
+        var reason = await LaunchFailure(Cmd("guest") with { SharedWorkspace = new("g1", HeldPath) });
+
+        await Assert.That(reason).StartsWith($"{SharedWorkspaceLaunchFailureCodes.Unknown}: ");
+        await Assert.That(Holds.Find("g1")!.Agents).DoesNotContain("guest");
+    }
+
+    [Test]
+    public async Task A_shared_launch_that_also_borrows_is_refused() {
+        await AdoptedHost();
+
+        var reason = await LaunchFailure(Cmd("guest") with { SharedWorkspace = new("g1", HeldPath), Borrowed = true, BorrowCwd = HeldPath });
+
+        await Assert.That(reason).StartsWith($"{SharedWorkspaceLaunchFailureCodes.Borrowed}: ");
+    }
+
+    [Test]
+    public async Task A_failed_guest_launch_never_removes_the_shared_tree() {
+        var host = await AdoptedHost();
+
+        await LaunchFailure(Cmd("guest", "kiro") with { SharedWorkspace = new("g1", HeldPath) });
+
+        await Assert.That(Directory.Exists(host.Worktree.Path)).IsTrue();
+        await Assert.That(Holds.Find("g1")!.Agents).IsEquivalentTo(["host"]);
+    }
+
+    [Test]
+    public async Task The_last_holder_after_release_removes_the_tree() {
+        var host  = await AdoptedHost();
+        var guest = await Launch(Cmd("guest") with { SharedWorkspace = new("g1", HeldPath) });
+
+        var release = await Orch.SharedWorkspaces.ReleaseAsync(new("g1", "c2"));
+        await Exit(guest);
+        var afterGuest = Directory.Exists(host.Worktree.Path);
+        await Exit(host);
+
+        await Assert.That(release.Outcome).IsEqualTo(SharedWorkspaceOutcomes.Held);
+        await Assert.That(afterGuest).IsTrue();
+        await Assert.That(Directory.Exists(host.Worktree.Path)).IsFalse();
+        await Assert.That(Holds.Find("g1")!.FinalOutcome).IsEqualTo(SharedWorkspaceOutcomes.Released);
+    }
+
+    /// <summary>A host being torn down is neither live nor resumable, so an adopt racing its exit cannot hold the
+    /// tree its teardown is removing.</summary>
+    [Test]
+    public async Task A_host_in_teardown_is_neither_live_nor_resumable() {
+        var host = await Launch(Cmd("host"));
+
+        host.CleanupStarted = 1;
+
+        await Assert.That(Orch.LiveWorktreeOf("host")).IsNull();
+        await Assert.That(Orch.LedgerWorktreeOf("host")).IsNull();
+    }
+
+    [Test]
+    public async Task An_unreadable_ledger_entry_reads_as_no_host() {
+        var entry = Orch.ResumeLedger!.EntryPath("absent");
+        Directory.CreateDirectory(entry);
+
+        await Assert.That(Orch.LedgerWorktreeOf("absent")).IsNull();
+    }
+
+    [Test]
+    public async Task The_boot_sweep_keeps_every_held_path() {
+        var config   = new DaemonConfig { WorktreeRoot = Tmp.CreateDir("worktrees"), AllowedRepoPaths = [_repo.Path] };
+        var manager  = new WorktreeManager(config, NullLogger<WorktreeManager>.Instance, NoSnapshotBarrier.Instance, TimeProvider.System);
+        var held     = await manager.CreateAsync(_repo.Path);
+        var unheld   = await manager.CreateAsync(_repo.Path);
+        var holds    = new SharedWorkspaceHolds(Tmp.CreateDir("state"), TimeProvider.System);
+        holds.Adopt("g1", held.Path, "host");
+
+        var keep = DaemonRunner.WorktreeSweepKeepSet(ledgerReadable: true, ledgerPaths: [], holds, holdsReadable: holds.Load());
+        await manager.CleanupOrphanedAsync(keep);
+
+        await Assert.That(Directory.Exists(held.Path)).IsTrue();
+        await Assert.That(Directory.Exists(unheld.Path)).IsFalse();
+    }
+
+    [Test]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task The_boot_sweep_is_skipped_when_either_keep_set_is_unreadable(bool ledgerReadable, bool holdsReadable) {
+        var holds = new SharedWorkspaceHolds(Tmp.CreateDir("state"), TimeProvider.System);
+
+        await Assert.That(DaemonRunner.WorktreeSweepKeepSet(ledgerReadable, [], holds, holdsReadable)).IsNull();
+    }
+}

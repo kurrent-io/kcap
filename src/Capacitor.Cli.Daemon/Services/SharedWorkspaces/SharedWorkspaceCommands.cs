@@ -1,11 +1,13 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.SharedWorkspaces;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 
-/// <summary>The server's adopt and release of a group's shared worktree. Both are idempotent per workspace
-/// id and run one at a time, so a release never removes a tree an adopt is taking.</summary>
+/// <summary>Who holds a group's shared worktree: the server's adopt and release, idempotent per workspace id, and
+/// the agents joining and leaving it. All of them run one at a time, so a tree is never removed while an adopt or a
+/// launch is taking it.</summary>
 internal sealed partial class SharedWorkspaceCommands(
         SharedWorkspaceHolds holds, IHostAgentWorktrees agents, WorktreeManager worktrees, ILogger logger) : IDisposable {
     readonly SemaphoreSlim _lane = new(1, 1);
@@ -28,9 +30,43 @@ internal sealed partial class SharedWorkspaceCommands(
         }
     }
 
+    /// <summary>Makes the agent a holder of a held workspace, at the path the store records for it.</summary>
+    public async Task<SharedWorkspaceJoin> JoinAsync(string agentId, SharedWorkspaceLaunch launch) {
+        await _lane.WaitAsync();
+        try {
+            if (holds.Find(launch.WorkspaceId) is not { FinalOutcome: null, WorkspaceHeld: true } hold || !Directory.Exists(hold.Path))
+                return Refusal(SharedWorkspaceLaunchFailureCodes.Unknown, $"this daemon holds no workspace {launch.WorkspaceId}");
+
+            if (!PathComparison.Equal(CanonicalPath.Resolve(launch.Path), hold.Path))
+                return Refusal(SharedWorkspaceLaunchFailureCodes.Mismatch, $"workspace {launch.WorkspaceId} is held at another path");
+
+            holds.AddHolder(launch.WorkspaceId, agentId);
+
+            return new(hold.Path, null);
+        } finally {
+            _lane.Release();
+        }
+    }
+
+    /// <summary>Ends the agent's part in any workspace, then runs <paramref name="teardown"/>. A released workspace
+    /// whose last holder this was has its tree removed here instead, and the answer is whether it went.</summary>
+    public async Task<bool?> LeaveAsync(string? agentId, Func<Task<bool?>>? teardown = null) {
+        await _lane.WaitAsync();
+        try {
+            if (agentId is not null && holds.RemoveHolder(agentId) is { } abandoned)
+                return await FinishAsync(abandoned) is { } outcome ? outcome == SharedWorkspaceOutcomes.Released : false;
+
+            return teardown is null ? null : await teardown();
+        } finally {
+            _lane.Release();
+        }
+    }
+
     SharedWorkspaceResponse Adopt(AdoptSharedWorkspaceCommand cmd) {
         if (holds.Find(cmd.WorkspaceId) is { FinalOutcome: null } live)
-            return Held(holds.Adopt(cmd.WorkspaceId, live.Path, cmd.HostAgentId));
+            return Directory.Exists(live.Path)
+                ? Held(holds.Adopt(cmd.WorkspaceId, live.Path, cmd.HostAgentId))
+                : Refused(SharedWorkspaceLaunchFailureCodes.HostNotResumable);
 
         var host = agents.LiveWorktreeOf(cmd.HostAgentId) ?? agents.LedgerWorktreeOf(cmd.HostAgentId);
         if (host is not { } tree || !Directory.Exists(tree.Path))
@@ -54,13 +90,25 @@ internal sealed partial class SharedWorkspaceCommands(
         if (hold.FinalOutcome is { } outcome) return new(outcome, null, null);
         if (hold.Agents.Length > 0) return Held(hold);
 
+        return await FinishAsync(hold) is { } final ? new(final, null, null) : Held(hold);
+    }
+
+    /// <summary>Removes a released workspace's tree and records the outcome, unless an agent outside the hold still
+    /// runs in it or would resume there: then null, and the hold stays for a retried release.</summary>
+    async Task<string?> FinishAsync(SharedWorkspaceHold hold) {
+        if (agents.NamesWorktree(hold.Path)) {
+            LogStillNamed(logger, hold.WorkspaceId, hold.Path);
+
+            return null;
+        }
+
         var removal = await worktrees.RemoveByPathAsync(hold.Path);
         var final   = removal.TreeRemoved ? SharedWorkspaceOutcomes.Released : SharedWorkspaceOutcomes.KeptUnsaved;
-        if (removal.KeptBecause is { } why) LogKept(logger, workspaceId, hold.Path, why);
+        if (removal.KeptBecause is { } why) LogKept(logger, hold.WorkspaceId, hold.Path, why);
 
-        holds.Finish(workspaceId, final);
+        holds.Finish(hold.WorkspaceId, final);
 
-        return new(final, null, null);
+        return final;
     }
 
     public void Dispose() => _lane.Dispose();
@@ -69,9 +117,14 @@ internal sealed partial class SharedWorkspaceCommands(
 
     static SharedWorkspaceResponse Refused(string reason) => new(SharedWorkspaceOutcomes.Refused, null, reason);
 
+    static SharedWorkspaceJoin Refusal(string code, string detail) => new(null, $"{code}: {detail}");
+
     [LoggerMessage(Level = LogLevel.Information, Message = "Adopted {Path} as shared workspace {WorkspaceId}")]
     static partial void LogAdopted(ILogger logger, string workspaceId, string path);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Released shared workspace {WorkspaceId} but kept {Path}: it holds {Reason}")]
     static partial void LogKept(ILogger logger, string workspaceId, string path, string reason);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Kept {Path} of released shared workspace {WorkspaceId}: another agent still runs or would resume there")]
+    static partial void LogStillNamed(ILogger logger, string workspaceId, string path);
 }

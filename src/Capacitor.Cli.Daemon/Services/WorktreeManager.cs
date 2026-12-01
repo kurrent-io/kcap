@@ -1890,7 +1890,8 @@ public partial class WorktreeManager(
             // Live if it is (or contains) an active worktree, or if it is a vendor state or review
             // context directory beside an active snapshot. The first check runs unconditionally: a snapshot
             // an older daemon named with the raw agent id can itself end in one of those suffixes.
-            if (IsActive(fullDir, activePaths)) continue;
+            // Kept paths may be recorded resolved, as the shared workspace store records them.
+            if (IsActive(fullDir, activePaths) || IsActive(CanonicalPath.Resolve(fullDir), activePaths)) continue;
             if (fullDir.EndsWith(VendorStateSuffix, StringComparison.OrdinalIgnoreCase) &&
                 IsActive(fullDir[..^VendorStateSuffix.Length], activePaths))
                 continue;
@@ -1936,6 +1937,10 @@ public partial class WorktreeManager(
     /// exists nowhere else or its git state cannot be read. A path already gone counts as removed.</summary>
     internal async Task<WorktreeRemoval> RemoveByPathAsync(string dir) {
         if (!Directory.Exists(dir)) return WorktreeRemoval.Removed;
+
+        // Without its own .git, git would answer for whatever repository encloses the directory.
+        var dotGit = Path.Combine(dir, ".git");
+        if (!File.Exists(dotGit) && !Directory.Exists(dotGit)) return WorktreeRemoval.Keep("not a git worktree");
 
         return await LeftWorktreeAsync(dir) is { } worktree
             ? await RemoveAsync(worktree, time)
