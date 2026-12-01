@@ -1494,14 +1494,17 @@
                                                                     </StackPanel>
 
                                                                     <StackPanel Grid.Column="1" Spacing="2" VerticalAlignment="Center">
-                                                                        <Grid ColumnDefinitions="*,Auto,Auto">
+                                                                        <Grid ColumnDefinitions="*,Auto,Auto,Auto">
                                                                             <TextBlock x:Name="SimplifiedRowTitle" Grid.Column="0" Text="{Binding DisplayTitle}"
                                                                                        FontSize="{StaticResource KcapFontSizeBody}" LineHeight="18"
                                                                                        Classes="rowTitle" Foreground="{StaticResource KcapTextBrush}"
                                                                                        TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
-                                                                            <Border Grid.Column="1" Width="{Binding #SessionPullRequestLink.Bounds.Width}" Margin="6,0,0,0"
+                                                                            <views:AppIcon x:Name="SimplifiedWakeUpBell" Grid.Column="1" Kind="Bell" Size="12" Foreground="{StaticResource KcapMutedBrush}"
+                                                                                           Margin="6,0,0,0" VerticalAlignment="Center" IsVisible="{Binding HasWakeUp}"
+                                                                                           ToolTip.Tip="{Binding WakeUpTip}" AutomationProperties.Name="{Binding WakeUpTip}" />
+                                                                            <Border Grid.Column="2" Width="{Binding #SessionPullRequestLink.Bounds.Width}" Margin="6,0,0,0"
                                                                                     IsVisible="{Binding ShowsInlinePullRequest}" />
-                                                                            <TextBlock x:Name="SimplifiedRowAge" Grid.Column="2" Margin="6,0,0,0" Text="{Binding CompactAge}" Classes="railMeta"
+                                                                            <TextBlock x:Name="SimplifiedRowAge" Grid.Column="3" Margin="6,0,0,0" Text="{Binding CompactAge}" Classes="railMeta"
                                                                                        IsVisible="{Binding CompactAge, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                                                        Foreground="{StaticResource KcapFaintBrush}" VerticalAlignment="Center" />
                                                                         </Grid>
