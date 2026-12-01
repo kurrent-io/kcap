@@ -112,12 +112,13 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
             return GroupTimeline.IsOpen(turn.State) ? new($"joining:{key}", $"{agent} is joining", null, false, () => Task.CompletedTask) : null;
 
         GroupTurnRow Cancel(string text, string action = CancelAction, bool running = false) =>
-            new(key, text, action, running, () => CancelAsync(state.Detail.GroupId, turn.TurnId, key));
+            new(key, text, action, running, () => CancelAsync(state.Detail.GroupId, turn.TurnId, key), actionName: $"{action} {agent}'s turn");
         GroupTurnRow Resend(string text, bool hostMayContinue = true) {
             var host = hostMayContinue && !_handingOff.Contains(key) && !_postFailures.ContainsKey(key) ? HostToContinue(state, turn) : null;
+            var continueWith = host is null ? null : $"Continue with {_agentLabel(host.Vendor)}";
             return new(key, _postFailures.GetValueOrDefault(key) ?? _switchFailures.GetValueOrDefault(key) ?? text, ResendAction, false, () => ResendAsync(state, turn.MessageId, key),
-                host is null ? null : $"Continue with {_agentLabel(host.Vendor)}",
-                host is null ? null : () => ContinueWithHostAsync(state, turn.MessageId, host, key));
+                continueWith, host is null ? null : () => ContinueWithHostAsync(state, turn.MessageId, host, key),
+                actionName: $"Edit and resend your message to {agent}", fallbackName: continueWith is null ? null : $"{continueWith} in place of {agent}");
         }
 
         if (turn.State is GroupChatStates.Running || (turn.State == GroupChatStates.Waiting && !anotherRunning)) {

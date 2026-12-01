@@ -976,9 +976,11 @@
                                     <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap"
                                                VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
                                     <Button Grid.Column="2" Classes="kcapGhost" Content="{Binding ActionLabel}" Command="{Binding ActCommand}"
+                                            AutomationProperties.Name="{Binding ActionName}"
                                             IsVisible="{Binding HasAction}" Height="24" Padding="10,0" VerticalContentAlignment="Center"
                                             FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
                                     <Button Grid.Column="3" Classes="kcapGhost" Content="{Binding FallbackLabel}" Command="{Binding FallbackCommand}"
+                                            AutomationProperties.Name="{Binding FallbackName}"
                                             IsVisible="{Binding HasFallback}" Height="24" Padding="10,0" VerticalContentAlignment="Center"
                                             FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
                                 </Grid>
