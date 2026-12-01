@@ -9,6 +9,7 @@ namespace Capacitor.Cli.Daemon.Services;
 internal sealed class SetAgentPostureHandler(Func<string, AgentInstance?> find, Action<AgentInstance> applied) {
     public const string UnknownAgent   = "unknown_agent";
     public const string UnknownPosture = "unknown_posture";
+    public const string AgentEnding    = "agent_ending";
 
     // Bounds the replay memory; a redelivery comes within seconds of the first delivery.
     const int RememberedCommands = 256;
@@ -34,13 +35,15 @@ internal sealed class SetAgentPostureHandler(Func<string, AgentInstance?> find, 
         if (Answered(command.CommandId) is { } earlier) return earlier;
 
         var response = await DecideAsync(command, ct).ConfigureAwait(false);
-        Remember(command.CommandId, response);
+        // A refusal is transient (the agent not yet registered, or on its way out) and the server retries under the same id.
+        if (response.Outcome != AgentPostureOutcomes.Refused) Remember(command.CommandId, response);
 
         return response;
     }
 
     async Task<AgentPostureResponse> DecideAsync(SetAgentPostureCommand command, CancellationToken ct) {
         if (find(command.AgentId) is not { } agent) return new(AgentPostureOutcomes.Refused, UnknownAgent);
+        if (agent.IsCleanupStarted) return new(AgentPostureOutcomes.Refused, AgentEnding);
         if (!AgentPostureState.IsKnown(command.Posture)) return new(AgentPostureOutcomes.Refused, UnknownPosture);
         if (agent.Posture.Current == command.Posture) return new(AgentPostureOutcomes.Applied, null);
 
