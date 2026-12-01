@@ -477,7 +477,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             Reclaimer = HeapReclaimer.Shared,
             ContinueWith = group is null || groupChat is null || IsSessionOnly ? null : ContinueWithFor(group, groupChat).DisposeWith(_disposables),
             GroupTurns = group is null || groupChat is null ? null
-                : new GroupTurnsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, text => Chat?.Draft(text)).DisposeWith(_disposables),
+                : new GroupTurnsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, text => Chat?.Draft(text), seam).DisposeWith(_disposables),
         };
         WorkContext.Topics = Chat.Topics;
         WorkContext.Bookmarks = Chat.Bookmarks;

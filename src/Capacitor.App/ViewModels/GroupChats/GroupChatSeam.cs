@@ -32,6 +32,15 @@ public sealed class GroupChatSeam(GroupChatSession group, IAgentDirectory direct
     public IObservable<string> CardAgentIds(string ownAgentId) =>
         group.State.Select(state => state?.Main.AgentId ?? ownAgentId).DistinctUntilChanged();
 
+    /// Whether the participant's agent sits at its prompt: true idle, false working, null unknown (no row, or no verdict yet).
+    public bool? IsIdle(GroupChatParticipantDto participant) {
+        if (RowOf(participant) is not { Status: "Running", AwaitingInput: { } waiting } row) return null;
+        return waiting && !SessionStatusDots.IsWorking(row.Status, waiting, row.LiveSubagents);
+    }
+
+    /// Fires when any agent row changes.
+    public IObservable<Unit> RowChanges => MainRowChanges();
+
     IObservable<Unit> MainRowChanges() => directory.Rows.Connect().Select(_ => Unit.Default).StartWith(Unit.Default);
 
     ChatSessionInfo Apply(ChatSessionInfo own, GroupChatState? state) {

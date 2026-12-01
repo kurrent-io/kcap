@@ -30,18 +30,31 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
     readonly Dictionary<string, string> _switchFailures = new(StringComparer.Ordinal);
     /// Why the post after a switch failed; the host is main by then, so the offer is gone.
     readonly Dictionary<string, string> _postFailures = new(StringComparer.Ordinal);
+    /// Turns whose agent was seen working; an idle agent only reads as finished after that, never from a stale prompt wait.
+    readonly HashSet<Guid> _sawWorking = [];
+    readonly GroupChatSeam? _seam;
     GroupChatState? _state;
 
     /// <param name="agentLabel">A vendor token's display name.</param>
     /// <param name="draft">Puts a message's text back into the composer.</param>
-    public GroupTurnsViewModel(GroupChatSession group, IGroupChatClient client, Func<string, string> agentLabel, Action<string> draft) {
+    /// <param name="seam">Tells whether a participant's agent is idle; without it a turn's line waits for the server to settle it.</param>
+    public GroupTurnsViewModel(GroupChatSession group, IGroupChatClient client, Func<string, string> agentLabel, Action<string> draft,
+            GroupChatSeam? seam = null) {
         _client = client;
+        _seam = seam;
         _agentLabel = agentLabel;
         _draft = draft;
         group.State.ObserveOn(RxSchedulers.MainThreadScheduler)
             .Subscribe(state => {
                 if (Signature(state) != Signature(_state)) _dismissed.Clear();
                 _state = state;
+                Observe();
+                Rebuild();
+            })
+            .DisposeWith(_disposables);
+        seam?.RowChanges.ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(_ => {
+                Observe();
                 Rebuild();
             })
             .DisposeWith(_disposables);
@@ -58,6 +71,21 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
     } = [];
 
     public bool HasRows => Rows.Count > 0;
+
+    void Observe() {
+        if (_seam is null || _state is not { } state) return;
+        foreach (var turn in state.Detail.Turns.Where(t => t.State is GroupChatStates.Running or GroupChatStates.Waiting)) {
+            if (state.Detail.Participants.FirstOrDefault(p => p.ParticipantId == turn.ParticipantId) is { } participant
+                && _seam.IsIdle(participant) == false)
+                _sawWorking.Add(turn.TurnId);
+        }
+    }
+
+    /// The agent answered and is back at its prompt; the server settles the turn shortly, so the line is already done.
+    bool Answered(GroupChatState state, GroupChatTurnDto turn) =>
+        _seam is not null && _sawWorking.Contains(turn.TurnId)
+        && state.Detail.Participants.FirstOrDefault(p => p.ParticipantId == turn.ParticipantId) is { } participant
+        && _seam.IsIdle(participant) == true;
 
     void Rebuild() {
         var rows = new List<GroupTurnRow>();
@@ -90,6 +118,10 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
             return new(key, _postFailures.GetValueOrDefault(key) ?? _switchFailures.GetValueOrDefault(key) ?? text, ResendAction, false, () => ResendAsync(state, turn.MessageId, key),
                 host is null ? null : $"Continue with {_agentLabel(host.Vendor)}",
                 host is null ? null : () => ContinueWithHostAsync(state, turn.MessageId, host, key));
+        }
+
+        if (turn.State is GroupChatStates.Running || (turn.State == GroupChatStates.Waiting && !anotherRunning)) {
+            if (Answered(state, turn)) return null;
         }
 
         return turn.State switch {

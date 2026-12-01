@@ -544,7 +544,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                         .DisposeWith(_disposables),
                     ContinueWith = group is null || groupChat is null ? null : ContinueWithFor(daemon, group, groupChat).DisposeWith(_disposables),
                     GroupTurns = group is null || groupChat is null ? null
-                        : new GroupTurnsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, text => Chat?.Draft(text))
+                        : new GroupTurnsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, text => Chat?.Draft(text), seam)
                             .DisposeWith(_disposables),
                 };
                 Chat.Tasks.RunOpened += OpenSubagent;

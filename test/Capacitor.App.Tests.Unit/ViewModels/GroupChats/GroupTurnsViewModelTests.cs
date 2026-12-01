@@ -1,5 +1,6 @@
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
+using DynamicData;
 using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.Client.GroupChats;
 using Capacitor.Remote.Models;
@@ -286,6 +287,24 @@ public class GroupTurnsViewModelTests {
         await f.Rig.ReadyAsync();
 
         await Assert.That(f.Vm.Rows.Select(r => r.Text)).IsEquivalentTo([GroupChatCopy.JoinFailed("Codex")]);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_running_turn_clears_once_its_agent_is_back_at_the_prompt() => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        using var rig = new GroupChatRig();
+        var seam = new GroupChatSeam(rig.Session, rig.Directory);
+        using var vm = new GroupTurnsViewModel(rig.Session, rig.Client, Label, _ => { }, seam);
+        rig.Detail = DetailWith("codex", GroupChatStates.Open, Turn(GroupChatStates.Waiting));
+        rig.Directory.Rows.AddOrUpdate(GuestRow("a2", "codex") with { AwaitingInput = true });
+        await rig.ReadyAsync();
+        await Assert.That(vm.Rows.Select(r => r.Text)).IsEquivalentTo(["Waiting for Codex"]);
+
+        rig.Directory.Rows.AddOrUpdate(GuestRow("a2", "codex") with { AwaitingInput = false });
+        await Assert.That(vm.Rows.Select(r => r.Text)).IsEquivalentTo(["Waiting for Codex"]);
+
+        rig.Directory.Rows.AddOrUpdate(GuestRow("a2", "codex") with { AwaitingInput = true });
+        await Assert.That(vm.Rows).IsEmpty();
     });
 
     [Test]
