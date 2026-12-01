@@ -33,6 +33,9 @@ sealed class GroupChatRig : IDisposable {
         Client.GetAsync(default!, default).ReturnsForAnyArgs(_ => Task.FromResult(new GroupChatCall<GroupChatDetailDto>(DetailKind, DetailKind == GroupChatCallKind.Ok ? Detail : null)));
         Client.EntriesAsync(default!, default, default, default).ReturnsForAnyArgs(_ => Task.FromResult(
             new GroupChatCall<GroupChatEntryPageDto>(GroupChatCallKind.Ok, Pages.Count > 0 ? Pages.Dequeue() : new() { Entries = [] })));
+        Client.CancelTurnAsync(default!, default, default).ReturnsForAnyArgs(Task.FromResult(Written()));
+        Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
+        Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
         Row = new(HostRow(listedGroup));
         _session = new(() => new GroupChatSession(Row, Client, Lane, new GroupChatAvailability(Launch, Lane), Time, Logged.Add));
     }
@@ -60,6 +63,9 @@ sealed class GroupChatRig : IDisposable {
         for (var i = 0; i < 500 && !condition(); i++) await Task.Delay(10);
         if (!condition()) throw new TimeoutException("condition never held");
     }
+
+    public static GroupChatCall<GroupChatWriteResponseDto> Written(string? participantId = null) =>
+        new(GroupChatCallKind.Ok, new() { GroupId = "g1", ParticipantId = participantId });
 
     public static AgentRow HostRow(string? groupId) => new(
         Key: "remote:a1", Origin: AgentOrigin.Remote, Id: "a1", SessionId: "s-host", Kind: "agent", Vendor: "claude", Status: "Running",
