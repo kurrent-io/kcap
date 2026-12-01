@@ -643,7 +643,7 @@
             </StackPanel>
 
             <!-- The agents in this session's conversation: each one's own session, and which of them answers. -->
-            <StackPanel x:Name="ParticipantsSection" Margin="0,18,0,0" IsVisible="{Binding Participants.IsGroup, FallbackValue=False}">
+            <StackPanel x:Name="ParticipantsSection" Margin="0,18,0,0" IsVisible="{Binding Participants.ShowsSection, FallbackValue=False}">
                 <Button x:Name="ParticipantsToggle" Command="{Binding ToggleParticipantsCommand}" Classes="sectionHeader expandable"
                         AutomationProperties.Name="{Binding ParticipantsToggleName}">
                     <Grid ColumnDefinitions="*,Auto" ColumnSpacing="10">

@@ -1,4 +1,6 @@
+using System.Collections.Frozen;
 using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels.GroupChats;
@@ -41,8 +43,31 @@ public class GroupParticipantsViewModelTests {
         rig.Connect();
 
         await Assert.That(vm.IsGroup).IsFalse();
+        await Assert.That(vm.ShowsSection).IsFalse();
         await Assert.That(vm.Rows).IsEmpty();
         await Assert.That(rig.Lane.GroupChatSubscribes).IsEmpty();
+    });
+
+    /// Outside a group the section shows only where Invite is offered, listing the host alone as main.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_plain_session_lists_the_host_beside_invite() => Run(async () => {
+        using var rig = new GroupChatRig(listedGroup: null);
+        var offered = new BehaviorSubject<bool>(true);
+        using var invite = new InviteChoicesViewModel(rig.Session, rig.Client,
+            Observable.Return<IReadOnlyList<DaemonInfo>>([new DaemonInfo { Name = "mac-mini", OwnerUserId = "me", Connected = true, SupportedVendors = ["claude", "codex"] }]),
+            Observable.Return<string?>("me"),
+            Observable.Return<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>>(FrozenDictionary<string, IReadOnlyList<ModelChoice>>.Empty),
+            new PlainSessionInvite("a1", offered, Observable.Return("mac-mini")));
+        using var vm = new GroupParticipantsViewModel(rig.Session, rig.Client, HostedHarnessCatalog.LabelFor, invite);
+        rig.Connect();
+        await Until(() => vm.ShowsSection);
+
+        await Assert.That(vm.IsGroup).IsFalse();
+        await Assert.That(vm.Rows.Select(r => (r.Label, r.IsMain, r.CanMakeMain, r.CanLeave))).IsEquivalentTo([("Claude Code", true, false, false)]);
+
+        offered.OnNext(false);
+        await Until(() => !vm.ShowsSection);
     });
 
     [Test]
