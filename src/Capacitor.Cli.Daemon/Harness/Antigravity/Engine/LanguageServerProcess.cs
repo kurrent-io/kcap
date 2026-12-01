@@ -72,10 +72,18 @@ internal sealed class LanguageServerProcess : ILanguageServerProcess {
         }
 
         var logPath = Path.Combine(home, "engine.log");
-        var process = Process.Start(psi)
-         ?? throw new InvalidOperationException($"antigravity_app_engine_spawn_failed: '{engine.BinaryPath}' did not start.");
+        var log = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+        Process process;
 
-        var log   = new FileStream(logPath, FileMode.Append, FileAccess.Write, FileShare.ReadWrite);
+        try {
+            process = Process.Start(psi)
+             ?? throw new InvalidOperationException($"antigravity_app_engine_spawn_failed: '{engine.BinaryPath}' did not start.");
+        } catch {
+            log.Dispose();
+
+            throw;
+        }
+
         var gate  = new object();
         var pumps = Task.WhenAll(Pump(process.StandardOutput, log, gate), Pump(process.StandardError, log, gate))
             .ContinueWith(_ => log.Dispose(), TaskScheduler.Default);
@@ -111,20 +119,28 @@ internal sealed class LanguageServerProcess : ILanguageServerProcess {
         _process.Dispose();
     }
 
+    /// <summary>A log write failure drops the output but keeps reading: an undrained pipe would block the engine.</summary>
     static async Task Pump(StreamReader reader, FileStream log, object gate) {
-        var buffer = new char[4096];
+        var  buffer   = new char[4096];
+        bool logAlive = true;
 
         try {
             int read;
 
             while ((read = await reader.ReadAsync(buffer)) > 0) {
+                if (!logAlive) continue;
+
                 var bytes = Encoding.UTF8.GetBytes(buffer, 0, read);
 
-                lock (gate) {
-                    log.Write(bytes);
-                    log.Flush();
+                try {
+                    lock (gate) {
+                        log.Write(bytes);
+                        log.Flush();
+                    }
+                } catch (Exception ex) when (ex is IOException or ObjectDisposedException) {
+                    logAlive = false;
                 }
             }
-        } catch (IOException) { /* pipe closed with the process */ } catch (ObjectDisposedException) { /* log closed */ }
+        } catch (IOException) { /* pipe closed with the process */ }
     }
 }

@@ -5,6 +5,8 @@ using Microsoft.Extensions.Time.Testing;
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity.Engine;
 
 public class LanguageServerStartupTests {
+    const string Version = "1.2.3";
+
     static readonly TimeSpan Deadline = TimeSpan.FromSeconds(60);
 
     static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement.Clone();
@@ -64,7 +66,7 @@ public class LanguageServerStartupTests {
     public async Task Waits_for_catalog_then_settles_three_seconds() {
         var time   = new FakeTimeProvider();
         var client = Healthy();
-        var task   = LanguageServerStartup.WaitReadyAsync(new FakeProcess(), client, [], time, Deadline, CancellationToken.None);
+        var task   = LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Version, client, [], time, Deadline, CancellationToken.None);
 
         for (var i = 0; i < 3; i++) await Task.Yield();
         time.Advance(TimeSpan.FromMilliseconds(2900));
@@ -79,7 +81,7 @@ public class LanguageServerStartupTests {
     public async Task No_auth_throws_auth_unavailable() {
         var time = new FakeTimeProvider();
         var ex   = await Failure(
-            LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Healthy(auth: false), [], time, Deadline, CancellationToken.None),
+            LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Version, Healthy(auth: false), [], time, Deadline, CancellationToken.None),
             time
         );
 
@@ -91,7 +93,7 @@ public class LanguageServerStartupTests {
         var time   = new FakeTimeProvider();
         var proc   = new FakeProcess { HasExited = true, ExitCode = 3, Log = "bind: address in use" };
         var client = new FakeClient((_, _) => throw new HttpRequestException("refused"));
-        var ex     = await Failure(LanguageServerStartup.WaitReadyAsync(proc, client, [], time, Deadline, CancellationToken.None), time);
+        var ex     = await Failure(LanguageServerStartup.WaitReadyAsync(proc, Version, client, [], time, Deadline, CancellationToken.None), time);
 
         await Assert.That(ex.Code).IsEqualTo("antigravity_app_engine_exited");
         await Assert.That(ex.Details).Contains("3").And.Contains("bind: address in use");
@@ -107,7 +109,7 @@ public class LanguageServerStartupTests {
 
             return inner.CallAsync(m, Json("{}"), CancellationToken.None).Result;
         });
-        var task = LanguageServerStartup.WaitReadyAsync(new FakeProcess(), client, [], time, Deadline, CancellationToken.None);
+        var task = LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Version, client, [], time, Deadline, CancellationToken.None);
 
         await Drive(time, task);
         await task;
@@ -119,19 +121,19 @@ public class LanguageServerStartupTests {
         var time   = new FakeTimeProvider();
         var client = new FakeClient((m, _) => throw new LanguageServerRpcException(m, 404, "no such method"));
         var ex     = await Failure(
-            LanguageServerStartup.WaitReadyAsync(new FakeProcess { Log = "tail" }, client, [], time, Deadline, CancellationToken.None),
+            LanguageServerStartup.WaitReadyAsync(new FakeProcess { Log = "tail" }, Version, client, [], time, Deadline, CancellationToken.None),
             time
         );
 
         await Assert.That(ex.Code).IsEqualTo("antigravity_app_engine_unsupported");
-        await Assert.That(ex.Details).Contains("GetStatus").And.Contains("404").And.Contains("no such method").And.Contains("tail");
+        await Assert.That(ex.Details).Contains("GetStatus").And.Contains("404").And.Contains("no such method").And.Contains("tail").And.Contains("App version: 1.2.3");
     }
 
     [Test]
     public async Task Empty_catalog_at_deadline_is_unsupported() {
         var time = new FakeTimeProvider();
         var ex   = await Failure(
-            LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Healthy(catalog: false), [], time, TimeSpan.FromSeconds(10), CancellationToken.None),
+            LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Version, Healthy(catalog: false), [], time, TimeSpan.FromSeconds(10), CancellationToken.None),
             time
         );
 
@@ -148,7 +150,7 @@ public class LanguageServerStartupTests {
             "GetMcpServerStates"        => Json(Mcp([.. listed])),
             _                           => Json("{}")
         });
-        var task = LanguageServerStartup.WaitReadyAsync(new FakeProcess(), client, ["a", "b"], time, Deadline, CancellationToken.None);
+        var task = LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Version, client, ["a", "b"], time, Deadline, CancellationToken.None);
 
         for (var i = 0; i < 40; i++) { time.Advance(TimeSpan.FromMilliseconds(250)); await Task.Yield(); }
         await Assert.That(task.IsCompleted).IsFalse();
@@ -162,7 +164,7 @@ public class LanguageServerStartupTests {
     public async Task Missing_mcp_server_times_out_with_names() {
         var time = new FakeTimeProvider();
         var ex   = await Failure(
-            LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Healthy(mcp: ["a"]), ["a", "b"], time, Deadline, CancellationToken.None),
+            LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Version, Healthy(mcp: ["a"]), ["a", "b"], time, Deadline, CancellationToken.None),
             time
         );
 

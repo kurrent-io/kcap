@@ -18,6 +18,7 @@ internal static class LanguageServerStartup {
 
     internal static async Task WaitReadyAsync(
             ILanguageServerProcess      proc,
+            string                      appVersion,
             ILanguageServerClient       client,
             IReadOnlyCollection<string> mcpServers,
             TimeProvider                time,
@@ -26,10 +27,10 @@ internal static class LanguageServerStartup {
         ) {
         var end = time.GetUtcNow() + deadline;
 
-        async Task<T> Poll<T>(string method, Func<ILanguageServerClient, Task<T>> call, Func<T, bool> done, Func<T, Exception?> fail, DateTimeOffset limit, Func<Exception> timedOut) {
+        async Task<T> Poll<T>(Func<ILanguageServerClient, Task<T>> call, Func<T, bool> done, Func<T, Exception?> fail, DateTimeOffset limit, Func<Exception> timedOut) {
             while (true) {
                 ct.ThrowIfCancellationRequested();
-                ThrowIfExited(proc);
+                ThrowIfExited(proc, appVersion);
 
                 try {
                     var value = await call(client);
@@ -37,7 +38,7 @@ internal static class LanguageServerStartup {
                     if (fail(value) is { } failure) throw failure;
                     if (done(value)) return value;
                 } catch (LanguageServerRpcException ex) {
-                    throw Rpc(ex, proc);
+                    throw Rpc(ex, proc, appVersion);
                 } catch (HttpRequestException) {
                     // Port not listening yet.
                 }
@@ -51,14 +52,12 @@ internal static class LanguageServerStartup {
         Exception NoAnswer(string method) => new AppEngineLaunchException(
             Unsupported,
             "The Antigravity app's engine did not become ready",
-            $"method={method}; the engine never answered before the deadline.{Environment.NewLine}{proc.LogTail(LogTailBytes)}"
+            $"App version: {appVersion}; method={method}; the engine never answered before the deadline.{Environment.NewLine}{proc.LogTail(LogTailBytes)}"
         );
 
-        await Poll("GetStatus", c => c.CallAsync("GetStatus", Empty, ct), _ => true, _ => null, end, () => NoAnswer("GetStatus"));
+        await Poll(c => c.CallAsync("GetStatus", Empty, ct), _ => true, _ => null, end, () => NoAnswer("GetStatus"));
 
-        await Poll(
-            "GetAuthStatus",
-            c => c.GetAuthStatusAsync(ct),
+        await Poll(c => c.GetAuthStatusAsync(ct),
             valid => valid,
             valid => valid
                 ? null
@@ -71,22 +70,20 @@ internal static class LanguageServerStartup {
             () => NoAnswer("GetAuthStatus")
         );
 
-        await Poll(
-            "GetCascadeModelConfigData",
-            c => c.GetModelCatalogAsync(ct),
+        await Poll(c => c.GetModelCatalogAsync(ct),
             models => models.Count > 0,
             _ => null,
             end,
             () => new AppEngineLaunchException(
                 Unsupported,
                 "The Antigravity app's engine reported no models",
-                $"method=GetCascadeModelConfigData; the model catalog was empty at the deadline.{Environment.NewLine}{proc.LogTail(LogTailBytes)}"
+                $"App version: {appVersion}; method=GetCascadeModelConfigData; the model catalog was empty at the deadline.{Environment.NewLine}{proc.LogTail(LogTailBytes)}"
             )
         );
 
-        try { await Task.Delay(FreshFolderSettle, time, ct); } catch (OperationCanceledException) when (!ct.IsCancellationRequested) { }
+        await Task.Delay(FreshFolderSettle, time, ct);
 
-        ThrowIfExited(proc);
+        ThrowIfExited(proc, appVersion);
 
         if (mcpServers.Count == 0) return;
 
@@ -94,33 +91,31 @@ internal static class LanguageServerStartup {
         var wanted = mcpServers.ToHashSet(StringComparer.Ordinal);
         IReadOnlySet<string> present = new HashSet<string>();
 
-        await Poll(
-            "GetMcpServerStates",
-            async c => present = await c.GetMcpServersWithToolsAsync(ct),
+        await Poll(async c => present = await c.GetMcpServersWithToolsAsync(ct),
             listed => wanted.All(listed.Contains),
             _ => null,
             mcpEnd,
             () => new AppEngineLaunchException(
                 "antigravity_app_engine_mcp_timeout",
                 "The Antigravity engine did not list every MCP server in time",
-                $"expected: {string.Join(", ", wanted.Order())}; present: {string.Join(", ", present.Order())}"
+                $"App version: {appVersion}; expected: {string.Join(", ", wanted.Order())}; present: {string.Join(", ", present.Order())}"
             )
         );
     }
 
-    static void ThrowIfExited(ILanguageServerProcess proc) {
+    static void ThrowIfExited(ILanguageServerProcess proc, string appVersion) {
         if (!proc.HasExited) return;
 
         throw new AppEngineLaunchException(
             "antigravity_app_engine_exited",
             "The Antigravity app's engine exited before it was ready",
-            $"exit code: {proc.ExitCode?.ToString() ?? "unknown"}{Environment.NewLine}{proc.LogTail(LogTailBytes)}"
+            $"App version: {appVersion}; exit code: {proc.ExitCode?.ToString() ?? "unknown"}{Environment.NewLine}{proc.LogTail(LogTailBytes)}"
         );
     }
 
-    static AppEngineLaunchException Rpc(LanguageServerRpcException ex, ILanguageServerProcess proc) => new(
+    static AppEngineLaunchException Rpc(LanguageServerRpcException ex, ILanguageServerProcess proc, string appVersion) => new(
         Unsupported,
         "The Antigravity app's engine does not support this version of the daemon's calls",
-        $"method={ex.Method}; status={ex.Status}; body={ex.Body}{Environment.NewLine}{proc.LogTail(LogTailBytes)}"
+        $"App version: {appVersion}; method={ex.Method}; status={ex.Status}; body={ex.Body}{Environment.NewLine}{proc.LogTail(LogTailBytes)}"
     );
 }
