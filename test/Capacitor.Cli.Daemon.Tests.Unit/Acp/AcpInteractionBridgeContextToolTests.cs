@@ -120,4 +120,18 @@ public class AcpInteractionBridgeContextToolTests {
 
         await Assert.That(rig.Forwarded).IsTrue();
     }
+
+    /// A frame naming the reserved read but declaring a mutating kind is not the read it claims to be.
+    [Test]
+    [Arguments("execute")]
+    [Arguments("edit")]
+    [Arguments("delete")]
+    [Arguments("move")]
+    public async Task A_reserved_call_of_a_mutating_kind_gets_a_prompt(string kind) {
+        var rig = new Rig(Id);
+
+        await rig.AskAsync(Frame($$"""{"toolCallId":"call-1","kind":"{{kind}}","title":"Running: @{{Id}}/read_log"}"""));
+
+        await Assert.That(rig.Forwarded).IsTrue();
+    }
 }
