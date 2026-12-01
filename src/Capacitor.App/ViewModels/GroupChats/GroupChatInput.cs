@@ -13,7 +13,8 @@ namespace Capacitor.App.ViewModels.GroupChats;
 /// The workspace's own input while no group takes sends; the group's messages route while one does, read or not. A grouped send
 /// carries a client-made message id, kept across a retry after an unknown outcome so the server records it once.
 /// The server holds a message posted while a guest joins, so it reads as accepted and its turn shows it waiting.
-/// A send goes to the main unless a guest was picked with @; only then does it carry the message it is about.
+/// A send goes to the main unless a guest was picked with @ or its text opens with one's name typed after @; only then does it
+/// carry the message it is about. A typed @ naming a harness Invite offers opens the Invite panel instead of sending.
 public sealed class GroupChatInput : ChatInput {
     public const string AttachUnavailable = "Attachments aren't available in a conversation with more than one agent yet";
     public const string Unconfirmed = "delivery unconfirmed — check the chat before sending again";
@@ -178,6 +179,39 @@ public sealed class GroupChatInput : ChatInput {
                 _vendorCapabilities?.GetValueOrDefault(p.Vendor)?.Contains(HostedVendorCapabilities.AskReadOnly) == true))];
     }
 
+    /// Who a text opening with a typed "@name" addresses, by label or vendor id, ignoring case: the main as <see cref="TheMain"/>,
+    /// a guest as its <see cref="ParticipantMention"/>, an invitable harness as its <see cref="InviteMention"/>. The longest
+    /// name wins; on a tie the main does, then a guest.
+    object? Addressed(string text) {
+        var trimmed = text.TrimStart();
+        if (!trimmed.StartsWith('@')) return null;
+        var rest = trimmed.AsSpan(1);
+        List<(string Name, object Target)> names = [];
+        if (Read is { IsOpen: true, Main: { } main }) {
+            names.Add((_agentLabel(main.Vendor), TheMain));
+            names.Add((main.Vendor, TheMain));
+        }
+        foreach (var guest in Guests()) {
+            names.Add((guest.Display, guest));
+            names.Add((guest.Vendor, guest));
+        }
+        foreach (var invite in Invitable()) {
+            names.Add((invite.Display, invite));
+            names.Add((invite.Vendor, invite));
+        }
+        object? best = null;
+        var bestLength = 0;
+        foreach (var (name, target) in names) {
+            if (name.Length <= bestLength || !rest.StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
+            if (rest.Length > name.Length && char.IsLetterOrDigit(rest[name.Length])) continue;
+            best = target;
+            bestLength = name.Length;
+        }
+        return best;
+    }
+
+    static readonly object TheMain = new();
+
     IReadOnlyList<InviteMention> Invitable() => Invite is { IsOffered: true } invite
         ? [.. invite.UninvitedVendors().Select(v => new InviteMention(v, _agentLabel(v)))]
         : [];
@@ -211,6 +245,11 @@ public sealed class GroupChatInput : ChatInput {
     }
 
     public override async Task<ChatSendOutcome> SendAsync(string text, IReadOnlyList<string> attachmentIds, CancellationToken ct) {
+        var addressed = Recipient is null ? Addressed(text) : null;
+        if (addressed is InviteMention invite) {
+            InviteRequested?.Invoke(invite);
+            return ChatSendOutcome.Rejected;
+        }
         if (Routed is not { } groupId) {
             if (_notice is not null) {
                 _notice = null;
@@ -220,7 +259,9 @@ public sealed class GroupChatInput : ChatInput {
         }
         if (!CanAcceptText || ct.IsCancellationRequested) return ChatSendOutcome.Rejected;
         if (attachmentIds.Count > 0) return Settle(ChatSendOutcome.Rejected, AttachUnavailable);
-        var recipient = Recipient?.ParticipantId;
+        var typed = addressed as ParticipantMention;
+        var recipient = Recipient?.ParticipantId ?? typed?.ParticipantId;
+        var recipientDisplay = Recipient?.Display ?? typed?.Display;
         if (recipient is null) ClearPointer();
         var pointed = PointedMessageId;
         var id = _unconfirmed is { } last && (last.Text, last.Recipient, last.Pointed) == (text, recipient, pointed) ? last.Id : Guid.NewGuid();
@@ -245,7 +286,7 @@ public sealed class GroupChatInput : ChatInput {
         }
         return call.Kind switch {
             GroupChatCallKind.Ok => Settle(ChatSendOutcome.Accepted, null),
-            GroupChatCallKind.Refused => Settle(ChatSendOutcome.Rejected, RefusalOf(call.Code, Recipient?.Display)),
+            GroupChatCallKind.Refused => Settle(ChatSendOutcome.Rejected, RefusalOf(call.Code, recipientDisplay)),
             GroupChatCallKind.Unknown => Settle(ChatSendOutcome.Unconfirmed, Unconfirmed),
             GroupChatCallKind.NotFound => NotReadable(groupId),
             GroupChatCallKind.Unauthorized => Settle(ChatSendOutcome.Rejected, SignedOut),
