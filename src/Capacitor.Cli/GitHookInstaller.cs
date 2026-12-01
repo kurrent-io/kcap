@@ -46,7 +46,8 @@ sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = 
 
     // The native binary rather than the npm launcher on PATH, which adds half a second to every commit
     // on the machine.
-    string Command() => GitHookProbe.CommandFor(KcapBinaryCommand.Resolve(resolveBinaryPath));
+    string Command() =>
+        GitHookProbe.CommandFor(KcapBinaryCommand.Resolve(resolveBinaryPath), ConfigFile(), Path.Combine(home.Path, ".config", "kcap", "git-hook-removed"));
 
     string Expected() =>
         string.Join('\n', [$"{Section}.command {Command()}", ..Events.Select(hookEvent => $"{Section}.event {hookEvent}")]);

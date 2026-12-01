@@ -1,10 +1,13 @@
+using Capacitor.Cli.Recording;
+
 namespace Capacitor.Cli.Tests.Unit;
 
 [ParallelLimiter<SubprocessLimit>]
 public class GitHookInstallerTests {
     [TempHome] public required TempHome Home { get; init; }
 
-    const string Command = """'/opt/kcap'\''s/kcap' git-hook""";
+    string Command(string config = ".gitconfig") =>
+        GitHookProbe.CommandFor("/opt/kcap's/kcap", Path.Combine(Home.Path, config), Path.Combine(Home.Path, ".config", "kcap", "git-hook-removed"));
 
     // The production cap is shorter than a loaded Windows runner can take to start git.
     GitHookInstaller Installer => field ??= new(Home.Home, () => "/opt/kcap's/kcap", gitTimeout: TimeSpan.FromMinutes(1));
@@ -53,7 +56,7 @@ public class GitHookInstallerTests {
         await Assert.That(Entry("hook.kcap.command")).IsNull();
 
         await Assert.That(Installer.Install()).IsTrue();
-        await Assert.That(Entry("hook.kcap.command")).IsEqualTo(Command);
+        await Assert.That(Entry("hook.kcap.command")).IsEqualTo(Command());
         await Assert.That(Entry("hook.kcap.event")).IsEqualTo("post-commit\npost-merge");
 
         await Assert.That(Installer.Refresh()).IsTrue();
@@ -66,7 +69,7 @@ public class GitHookInstallerTests {
 
         await Assert.That(Installer.Refresh()).IsTrue();
 
-        await Assert.That(Entry("hook.kcap.command")).IsEqualTo(Command);
+        await Assert.That(Entry("hook.kcap.command")).IsEqualTo(Command());
         await Assert.That(Entry("hook.kcap.event")).IsEqualTo("post-commit\npost-merge");
         await Assert.That(Entry("hook.kcap.enabled")).IsEqualTo("false");
     }
@@ -77,7 +80,7 @@ public class GitHookInstallerTests {
 
         Installer.Install();
 
-        await Assert.That(Entry("hook.kcap.command", ".config/git/config")).IsEqualTo(Command);
+        await Assert.That(Entry("hook.kcap.command", ".config/git/config")).IsEqualTo(Command(Path.Combine(".config", "git", "config")));
         await Assert.That(File.Exists(Path.Combine(Home.Path, ".gitconfig"))).IsFalse();
     }
 
