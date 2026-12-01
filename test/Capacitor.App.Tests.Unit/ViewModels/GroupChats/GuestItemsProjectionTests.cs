@@ -85,6 +85,25 @@ public class GuestItemsProjectionTests {
         await Assert.That(Texts(built)).IsEquivalentTo(new[] { "is this right?", "No." }, CollectionOrdering.Matching);
     }
 
+    /// Once the ask settles the group's detail no longer lists its turn: its entry still marks the guest's run as the ask's,
+    /// so the answer stays the only thing shown for it, right under the question.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_settled_asks_run_stays_hidden_behind_its_answer(bool promptQuotesTheQuestion) {
+        var built = GroupTimeline.Build(new(Detail(),
+            [Ask(1, T0.AddSeconds(10), "is this right?"), Message(2, T0.AddSeconds(11), "keep going"), Answer(3, T0.AddSeconds(30), "No.")],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> {
+                [HostSession] = [Prompt(5, T0.AddSeconds(12), "<envelope>…keep going"), Text(6, T0.AddSeconds(13), "going")],
+                [CodexSession] = [
+                    Prompt(1, T0.AddSeconds(11), promptQuotesTheQuestion ? "<note>…Roman's question:\nis this right?" : "<note>…"),
+                    Text(2, T0.AddSeconds(12), "reading the loop"), Text(3, T0.AddSeconds(34), "No, and I posted that in kcap."),
+                ],
+            }), Label);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "is this right?", "No.", "keep going", "going" }, CollectionOrdering.Matching);
+    }
+
     /// The guest's main-turn work still shows: only an ask's rows are its own.
     [Test]
     public async Task A_guests_main_turn_still_shows() {
@@ -187,7 +206,7 @@ public class GuestItemsProjectionTests {
     };
 
     static GroupChatEntryDto Ask(long cursor, DateTimeOffset at, string text) =>
-        Message(cursor, at, text) with { MessageId = AskId, RecipientParticipantId = "codex" };
+        Message(cursor, at, text) with { MessageId = AskId, RecipientParticipantId = "codex", TurnId = AskTurn };
 
     static GroupChatEntryDto Answer(long cursor, DateTimeOffset at, string text) => new() {
         Cursor = Cursor(cursor), Kind = GroupChatEntryKinds.Message, At = at, Text = text, MessageId = Guid.NewGuid(),
