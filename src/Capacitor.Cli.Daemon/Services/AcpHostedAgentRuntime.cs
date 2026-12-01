@@ -6,6 +6,7 @@ using System.Text.Json.Nodes;
 using System.Threading.Channels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Kiro;
@@ -189,6 +190,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     readonly bool          _debugFrames;
     readonly IAcpModelSelector _modelSelector;
     readonly AcpInteractionBridge? _interactionBridge;
+    readonly AcpLaunchPosture      _launchPosture;
     readonly CancellationTokenSource _cts = new();
     // Raw reduced-update surface, used only for test/live-inspection — the production transcript
     // pipeline reads Envelopes, not this. Bounded + DropOldest so a long session with no reader
@@ -528,8 +530,10 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             bool                                                                            completesPermissionToolCall = false,
             AcpQuestionProtocol?                                                            questionProtocol = null,
             string?                                                                         contextServerId = null,
-            Func<JsonElement, string?>?                                                     contextToolName = null
+            Func<JsonElement, string?>?                                                     contextToolName = null,
+            AcpLaunchPosture?                                                               launchPosture = null
         ) {
+        _launchPosture = launchPosture ?? AcpLaunchPosture.Write;
         _sessionNewMeta = sessionNewMeta;
         _turnUsageReader = turnUsageReader;
         _subagentReader  = subagentReader;
@@ -588,7 +592,9 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 admissionMatcher: admissionMatcher,
                 questionProtocol: questionProtocol,
                 contextServerId: contextServerId,
-                contextToolName: contextToolName);
+                contextToolName: contextToolName) {
+                Posture = _launchPosture.Posture,
+            };
         }
 
         // The original launch's incarnation. Every later candidate goes through the same wiring
@@ -680,6 +686,22 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     }
 
     public string Vendor { get; }
+
+    internal AcpInteractionBridge? InteractionBridgeForTest => _interactionBridge;
+
+    /// <summary>Applied at once in the bridge where the launch already holds the new posture: read-only needs a launch
+    /// that asks for every write and loaded no MCP server of its own, and a launch that loaded none keeps them from a
+    /// writer.</summary>
+    public ValueTask<string> SetPostureAsync(string posture, CancellationToken ct) {
+        var live = posture == AgentPostures.ReadOnly
+            ? _launchPosture is { AsksForWrites: true, ExcludesAmbientMcp: true }
+            : !_launchPosture.ExcludesAmbientMcp;
+        if (_interactionBridge is null || !live) return ValueTask.FromResult(AgentPostureOutcomes.RelaunchRequired);
+
+        _interactionBridge.Posture = posture;
+
+        return ValueTask.FromResult(AgentPostureOutcomes.Applied);
+    }
 
     /// <summary>The CURRENT (installed) child's pid — changes at a reconnect commit, so consumers
     /// reading it live (registry displays, spawn logs) track the serving incarnation. The durable

@@ -2,6 +2,7 @@ using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.ContextLog;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging;
@@ -81,6 +82,11 @@ internal sealed partial class AcpInteractionBridge(
     internal static readonly TimeSpan JudgeBudget = TimeSpan.FromSeconds(5);
 
     readonly PermissionRefusalLedger _refusals = new();
+
+    volatile string _posture = AgentPostures.Write;
+
+    /// <summary>The agent's <see cref="AgentPostures"/> token, read afresh for every request on the interactive path.</summary>
+    internal string Posture { get => _posture; set => _posture = value; }
 
     /// <summary>The runtime opened this session with <c>session/new</c>, so every refusal in it passes through here.</summary>
     internal void MarkBridgedSinceStart(string sessionId) => _refusals.MarkBridgedSinceStart(sessionId);
@@ -388,6 +394,21 @@ internal sealed partial class AcpInteractionBridge(
             return CancelledResult();
         }
 
+        // Read-only, ahead of every layer that could approve: a write, or a call whose kind says nothing, is refused,
+        // and a command or a mode switch, which can write, reaches a person at least.
+        var readOnly = unattendedPolicy == AcpUnattendedInteractionPolicy.Disabled && Posture == AgentPostures.ReadOnly;
+        var rawKind  = TryGetToolKind(parsed.ToolCall);
+        // A kind outside the protocol's set says no more than a missing one.
+        var kind     = AcpToolKind.Normalize(rawKind) == rawKind ? rawKind : null;
+
+        if (readOnly && kind is null or AcpToolKind.Edit or AcpToolKind.Move or AcpToolKind.Delete && !IsReservedContextCall(parsed.ToolCall, kind)) {
+            LogReadOnlyRefused(agentId, kind ?? "(none)", TryGetToolTitle(parsed.ToolCall) ?? "(untitled)");
+
+            return DenyResult(options);
+        }
+
+        var mustAsk = readOnly && kind is AcpToolKind.Execute or AcpToolKind.SwitchMode;
+
         // The launch's own policy, ahead of every kcap layer that could widen it (INTERACTIVE path
         // only). A deny or an allow is answered here; an ask is terminal for these layers — the
         // preset below is skipped and the request parks on the human lane — and only a no-decision
@@ -420,6 +441,10 @@ internal sealed partial class AcpInteractionBridge(
                         TryNotifyPolicyDecision(snapshot, act, eval, parsed.SessionId, correlationId, "deny", "deny", judged);
 
                         return DenyResult(options);
+                    case PolicyOutcome.Allow when mustAsk:
+                        TryNotifyPolicyDecision(snapshot, act, eval, parsed.SessionId, correlationId, "allow", "parked", judged);
+                        policyForcedAsk = true;
+                        break;
                     case PolicyOutcome.Allow when TrySelectSingleAllowOnce(options) is { } policyChoice:
                         TryNotifyPolicyDecision(snapshot, act, eval, parsed.SessionId, correlationId, "allow", "allow", judged);
 
@@ -469,6 +494,7 @@ internal sealed partial class AcpInteractionBridge(
         // the launch's policy and this audit.
         if (unattendedPolicy == AcpUnattendedInteractionPolicy.Disabled
          && !policyForcedAsk
+         && !mustAsk
          && preset is not null
          && preset.Covers(TryGetToolKind(parsed.ToolCall))) {
             var autoChoice = TrySelectSingleAllowOnce(options);
@@ -1049,6 +1075,14 @@ internal sealed partial class AcpInteractionBridge(
     /// only <c>{toolCallId, title}</c> — therefore never matches a preset and keeps prompting.</summary>
     static string? TryGetToolKind(JsonElement toolCall)   => toolCall.Str("kind");
 
+    /// <summary>A call on this launch's own reserved context server. Kiro names no kind on any frame, this one's
+    /// included, so a read-only refusal of kind-less frames would otherwise cut a guest off from it.</summary>
+    bool IsReservedContextCall(JsonElement toolCall, string? kind) =>
+        kind is null
+     && contextServerId is not null
+     && contextToolName?.Invoke(toolCall) is { } qualified
+     && ContextServerTool.IsReserved(qualified, contextServerId);
+
     /// <summary>The offered options as <c>optionId:kind</c> pairs, e.g. <c>[allow-once:allow_once,
     /// deny:reject_once]</c> — never <see cref="PermissionOptionDto.Name"/>, which is an
     /// agent-supplied label, not a stable identifier.</summary>
@@ -1089,6 +1123,9 @@ internal sealed partial class AcpInteractionBridge(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "ACP unattended review-flow: auto-approved '{Kind}' permission for agent {AgentId} (tool title, untrusted: {ToolTitle})")]
     partial void LogUnattendedAutoApproved(string agentId, string kind, string toolTitle);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "ACP refused '{Kind}' permission for read-only agent {AgentId} (tool title, untrusted: {ToolTitle})")]
+    partial void LogReadOnlyRefused(string agentId, string kind, string toolTitle);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "ACP auto-approved {Tool} on the reserved context server of agent {AgentId}")]
     partial void LogContextToolAutoApproved(string agentId, string tool);

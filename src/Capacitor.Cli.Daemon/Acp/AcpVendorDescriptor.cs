@@ -115,6 +115,19 @@ internal sealed record AcpVendorDescriptor {
     /// reserved server needs. Read off <see cref="ToolAdmitter"/>, the rule that already parses that identity.</summary>
     public bool                        ParsesMcpServerIdentity => ToolAdmitter is not null;
 
+    /// <summary>Appended to a read-only launch's argv so the vendor raises <c>session/request_permission</c> for every
+    /// write and command, whatever the user's own config says; empty when every launch already does, null when no such
+    /// mode is known for the vendor.</summary>
+    public IReadOnlyList<string>?      ReadOnlyLaunchMode { get; init; }
+
+    /// <summary>Whether a read-only launch loads no MCP server but the ones in <c>session/new</c>. Set only together
+    /// with the launch code that does it and a recorded test proving it.</summary>
+    public bool                        ExcludesAmbientMcp { get; init; }
+
+    /// <summary>Whether a read-only agent of this vendor is held to it: no write reaches the vendor unasked, nothing
+    /// outside kcap's servers is reachable, and the reserved server's calls can be told from every other.</summary>
+    public bool                        EnforcesReadOnlyAsks => ReadOnlyLaunchMode is not null && ExcludesAmbientMcp && ParsesMcpServerIdentity;
+
     /// <summary>Reads a turn's token usage from a notification other than <c>session/update</c>, for a
     /// vendor that reports it on its own extension method. Null for every vendor that does not.</summary>
     public Func<Core.Acp.AcpNotification, IReadOnlyList<Core.AcpEventEnvelope>>? TurnUsageReader { get; }
