@@ -233,6 +233,16 @@ public class AcpEventEnvelopeWireCompatTests {
     }
 
     [Test]
+    public async Task Prompt_images_never_ride_the_wire() {
+        var json = JsonSerializer.Serialize(new AcpEventEnvelope(Kind: AcpEventKind.UserMessage, Text: "hi",
+                Images: [new PromptImage(Guid.NewGuid(), "a.png", "image/png", Data: [1, 2, 3])]),
+            CapacitorJsonContext.Default.AcpEventEnvelope);
+
+        await Assert.That(json).IsEqualTo(JsonSerializer.Serialize(new AcpEventEnvelope(Kind: AcpEventKind.UserMessage, Text: "hi"),
+            CapacitorJsonContext.Default.AcpEventEnvelope));
+    }
+
+    [Test]
     public async Task DispatchId_rides_the_wire_only_when_set() {
         var dispatch = Guid.NewGuid();
         var set   = JsonSerializer.Serialize(new AcpEventEnvelope(Kind: AcpEventKind.UserMessage, DispatchId: dispatch), CapacitorJsonContext.Default.AcpEventEnvelope);

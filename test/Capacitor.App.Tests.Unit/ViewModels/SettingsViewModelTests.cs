@@ -322,8 +322,8 @@ public class SettingsViewModelTests {
     [Arguments("offline", "will apply when the daemon starts")]
     [Arguments("old", "Update the daemon")]
     [Arguments("transport", "could not reach")]
-    [Arguments("refusal", "invalid_max_agents")]
-    [Arguments("bad-ack", "unexpected reply")]
+    [Arguments("refusal", "Choose another value and save again.")]
+    [Arguments("bad-ack", "Restart the daemon to apply it.")]
     public Task Save_reports_degraded_results_honestly(string mode, string message) => AvaloniaSession.RunOnUiAsync(async () => {
         var store = Seed();
         var service = Connected(supportsSettings: mode != "old");
@@ -507,6 +507,32 @@ public class SettingsViewModelTests {
 
         await Assert.That(access.SettingsOpened).IsEqualTo(1);
         await Assert.That(access.Requests).IsEqualTo(0);
+    });
+
+    [Test]
+    [Arguments(true, "if the Focus allows time-sensitive notifications")]
+    [Arguments(false, "holds back")]
+    public Task Allowed_access_says_how_notifications_fare_in_a_focus(bool timeSensitive, string expected) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var notifications = new NotificationSettingsService(Config.PathTo("notifications.json"));
+        var access = new FakeDesktopNotificationAccess(DesktopNotificationAccess.Allowed) { TimeSensitive = timeSensitive };
+        using var vm = Make(Seed(), Connected(), notificationSettings: notifications, notificationAccess: access);
+
+        await WaitUntilAsync(() => vm.NotificationFocusText is not null);
+        await Assert.That(vm.NotificationFocusText!).Contains(expected);
+        await Assert.That(vm.NotificationAccessText).IsNull();
+    });
+
+    [Test]
+    public Task No_focus_note_where_the_platform_has_no_focus_or_access_is_off() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var notifications = new NotificationSettingsService(Config.PathTo("notifications.json"));
+        var denied = new FakeDesktopNotificationAccess(DesktopNotificationAccess.Denied) { TimeSensitive = false };
+        using var off = Make(Seed(), Connected(), notificationSettings: notifications, notificationAccess: denied);
+        var plain = new FakeDesktopNotificationAccess(DesktopNotificationAccess.Allowed);
+        using var noFocus = Make(Seed(), Connected(), notificationSettings: notifications, notificationAccess: plain);
+
+        await WaitUntilAsync(() => off.NotificationAccessText is not null && plain.Reads > 0);
+        await Assert.That(off.NotificationFocusText).IsNull();
+        await Assert.That(noFocus.NotificationFocusText).IsNull();
     });
 
     [Test]

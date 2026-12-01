@@ -16,8 +16,6 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
 
-public enum WorkContextPhase { WaitingForSession, Loading, Ready, NoWorkItem, SignedOut, NotInPlan, Unreachable, SessionUnknown }
-
 /// The work-context sidebar for one session: facts from the daemon's dto, the work item from the
 /// server. Ctor-scoped; TeardownAsync is the one exit.
 ///
@@ -49,7 +47,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
             if (changed) PullRequests?.PrimaryRepositoryChanged();
         }
     }
-    internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(30);
+    internal static readonly TimeSpan PollInterval = WorkContextTiming.PollInterval;
     internal const double CompactThreshold = 80;
     internal static readonly TimeSpan CompactPollInterval = TimeSpan.FromSeconds(3);
     internal static readonly TimeSpan CompactPollLimit = TimeSpan.FromMinutes(2);
@@ -64,6 +62,8 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     internal const string UnreachableNote  = "Couldn’t load work details. Try again.";
 
     readonly bool _isRemote;
+    readonly ModelHost _modelHost;
+    SessionModelCatalog _models = SessionModelCatalog.Empty;
     readonly IWorkContextSource _source;
     readonly SingleFlightReader<string, WorkContextRead> _reader;
     readonly SingleFlightReader<(string? Path, string? Reported), string> _branchReader;
@@ -209,19 +209,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         return string.Concat(value.AsSpan(0, head), "…", value.AsSpan(value.Length - tail));
     }
 
-    public WorkContextPhase Phase {
-        get;
-        private set {
-            if (field == value) return;
-            this.RaiseAndSetIfChanged(ref field, value);
-            this.RaisePropertyChanged(nameof(PhaseNote));
-            this.RaisePropertyChanged(nameof(IsReady));
-            this.RaisePropertyChanged(nameof(ShowsSignIn));
-            this.RaisePropertyChanged(nameof(ShowsRetry));
-            this.RaisePropertyChanged(nameof(ShowsReadProgress));
-            RaiseRelated();
-        }
-    } = WorkContextPhase.WaitingForSession;
+    public WorkContextPhase Phase => _card.Phase;
 
     public bool HasWorkspaceNotice {
         get;
@@ -264,6 +252,9 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     string? _storedBranch;
     /// The summary's repository name, for a remote row whose listing carries no cwd.
     string? _storedRepository;
+    /// The summary's model, for a row that carries none: the server's session listing has no model, so an
+    /// ended session would otherwise read as Default whatever it ran on.
+    string? _storedModel;
 
     void ResolveRepository(string? repoPath) =>
         Repository = repoPath is null && _isRemote && _storedRepository is { } stored ? stored : RepoLabel.Leaf(repoPath);
@@ -283,14 +274,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         _branchReader.Switch(state);
     }
 
-    public bool IsStale {
-        get => field || _pullRequests?.HasStaleOverview == true;
-        private set {
-            if (field == value) return;
-            field = value;
-            this.RaisePropertyChanged();
-        }
-    }
+    public bool IsStale => _card.IsStale || _pullRequests?.HasStaleOverview == true;
     public bool IsReading {
         get;
         private set {
@@ -358,8 +342,10 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
             ArtefactsTabViewModel? artefacts = null, bool isRemote = false,
             IObservable<ServerLaneStatus>? serverLane = null, Func<bool>? canSendToAgent = null,
             Func<string, Task<bool>>? sendToAgent = null, Func<bool>? canDraftForAgent = null,
-            Action<string>? draftForAgent = null, WorkContextLayout? layout = null) {
+            Action<string>? draftForAgent = null, IObservable<SessionModelCatalog>? models = null, ModelHost? modelHost = null,
+            WorkContextLayout? layout = null) {
         _isRemote = isRemote;
+        _modelHost = modelHost ?? (isRemote ? ModelHost.Unknown : ModelHost.Local);
         _canSendToAgent = canSendToAgent ?? (() => false);
         _sendToAgent = sendToAgent ?? (_ => Task.FromResult(false));
         _canDraftForAgent = canDraftForAgent ?? (() => false);
@@ -373,12 +359,14 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
             }, ct),
             _ => string.IsNullOrWhiteSpace(_reportedBranch) ? "—" : _reportedBranch,
             branch => Branch = branch,
-            "checkout branch");
+            "checkout branch",
+            UiReads.Post);
         _reader = new SingleFlightReader<string, WorkContextRead>(
             _source.ReadAsync,
             ex => WorkContextRead.Of(WorkContextReadKind.Unreachable, ex.Message),
             Apply,
             "work context",
+            UiReads.Post,
             reading => IsReading = reading,
             cached: _source.Cached);
         Plan = new PlanSectionViewModel(plans, planActivity ?? new PlanActivity(), time);
@@ -422,6 +410,10 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         _disposables.Add(CompactCommand);
 
         presence.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(OnDto).DisposeWith(_disposables);
+        models?.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(catalog => {
+            _models = catalog;
+            if (!_tornDown && _dto is { } dto) RefreshHarness(dto);
+        }).DisposeWith(_disposables);
         if (serverLane is not null) {
             // Only an attempt nothing answered is evidence the server is down; a read in flight then ends in the
             // unreachable state rather than loading for as long as the outage lasts.
@@ -461,10 +453,8 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
             IsReading = false;
             SessionIdText = "resolving…";
             PrimaryRepository = null;
-            ClearServerProjections();
+            ClearServerProjections(WorkContextPhase.WaitingForSession);
             ApplySessionFacts(null);
-            IsStale = false;
-            Phase = WorkContextPhase.WaitingForSession;
             Plan.SwitchSession(null);
             Artefacts?.SwitchSession(null, null);
             _runs.Clear();
@@ -541,22 +531,23 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         _reportedBranch = dto.Branch;
         ResolveBranch();
         var vendorLabel = HostedHarnessCatalog.LabelFor(DefaultHarnessOptions, dto.Vendor);
-        Harness = $"{vendorLabel} · {HostedHarnessCatalog.ModelLabelFor(dto.Vendor, dto.Model ?? "")}";
+        RefreshHarness(dto);
         AgentVendor = dto.Vendor;
         if (!_reader.HasCurrent) SessionIdText = SessionIds.Canonical(dto.SessionId) ?? "resolving…";
         UpdateRequester(dto, vendorLabel);
     }
 
+    void RefreshHarness(AgentStatusDto dto) =>
+        Harness = $"{HostedHarnessCatalog.LabelFor(DefaultHarnessOptions, dto.Vendor)} · {_models.LabelFor(_modelHost, dto.Vendor, FirstNonBlank(dto.Model, _storedModel), dto.AccountId)}";
+
     void SwitchSession(string id) {
         HasSession = true;
         SessionIdText = SessionIds.Canonical(id) ?? id;
         PrimaryRepository = null;
-        ClearServerProjections();
+        ClearServerProjections(WorkContextPhase.Loading);
         ApplySessionFacts(null);
-        IsStale = false;
-        Phase = WorkContextPhase.Loading;
         _reader.Switch(id);
-        if (_serverDown && Phase == WorkContextPhase.Loading) Phase = WorkContextPhase.Unreachable;
+        if (_serverDown && Phase == WorkContextPhase.Loading) ShowCard(_card with { Phase = WorkContextPhase.Unreachable });
         Plan.SwitchSession(id);
         Artefacts?.SwitchSession(id, _isRemote ? null : WorktreePath ?? RepositoryPath);
     }
@@ -565,7 +556,7 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         if (_tornDown) return;
         _serverDown = down;
         Plan.SetServerDown(down);
-        if (down && Phase == WorkContextPhase.Loading) Phase = WorkContextPhase.Unreachable;
+        if (down && Phase == WorkContextPhase.Loading) ShowCard(_card with { Phase = WorkContextPhase.Unreachable });
     }
 
     void OnTick() {
@@ -594,39 +585,33 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         _reader.Refresh();
     }
 
-    /// Applies one read for the current lease. Section-level merging lives in the projections half.
+    /// Applies one read for the current lease: the card merges in the client library, the session
+    /// facts and link cards here.
     void Apply(WorkContextRead read) {
-        switch (read.Kind) {
-            case WorkContextReadKind.SignedOut:      ApplyTerminal(WorkContextPhase.SignedOut);      return;
-            case WorkContextReadKind.NotInPlan:
-                // The plan gates work items only; a failed summary keeps the last session facts, stale.
-                ApplyTerminal(WorkContextPhase.NotInPlan, keepSessionFacts: true);
-                if (!read.SummaryFailed) ApplySessionFacts(read.Summary);
-                else IsStale = _hasSessionFacts;
-                return;
-            case WorkContextReadKind.SessionUnknown: ApplyTerminal(WorkContextPhase.SessionUnknown); return;
-            case WorkContextReadKind.Unreachable:
-                // A plan-gated pane that holds session facts goes stale rather than blank.
-                if (Phase is WorkContextPhase.Ready or WorkContextPhase.NoWorkItem
-                    || (Phase == WorkContextPhase.NotInPlan && _hasSessionFacts)) IsStale = true;
-                else Phase = WorkContextPhase.Unreachable;
-                return;
-            case WorkContextReadKind.Ready:
-                ApplyReady(read);
-                return;
-            default:
-                Phase = WorkContextPhase.Unreachable;
-                return;
+        // A plan-gated pane that holds session facts goes stale rather than blank.
+        if (read.Kind == WorkContextReadKind.Unreachable && Phase == WorkContextPhase.NotInPlan && _hasSessionFacts) {
+            ShowCard(_card with { IsStale = true });
+            return;
         }
-    }
-
-    /// The server has just said the viewer may not have this data, so nothing it gates stays visible.
-    void ApplyTerminal(WorkContextPhase phase, bool keepSessionFacts = false) {
-        ClearServerProjections();
-        if (!keepSessionFacts) ApplySessionFacts(null);
-        ForgetViewer();
-        Phase = phase;
-        IsStale = false;
+        var card = WorkContextCards.Apply(_card, read, SessionRequester());
+        switch (read.Kind) {
+            case WorkContextReadKind.SignedOut or WorkContextReadKind.SessionUnknown:
+                ClearLinks();
+                ApplySessionFacts(null);
+                break;
+            case WorkContextReadKind.NotInPlan:
+                ClearLinks();
+                // The plan gates work items only; a failed summary keeps the last session facts, stale.
+                if (!read.SummaryFailed) ApplySessionFacts(read.Summary);
+                else card = card with { IsStale = _hasSessionFacts };
+                break;
+            case WorkContextReadKind.Ready:
+                // A failed summary keeps the last figures, marked stale with the rest of the pane.
+                if (!read.SummaryFailed) ApplySessionFacts(read.Summary);
+                break;
+        }
+        ShowCard(card, itemServed: read.Item is not null);
+        if (read.Kind == WorkContextReadKind.Ready) ApplyLinks(read);
     }
 
     public async Task TeardownAsync() {

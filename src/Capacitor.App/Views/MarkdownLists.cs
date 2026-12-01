@@ -12,11 +12,13 @@ public static class MarkdownLists {
     /// The items of the innermost list holding the paragraph that reads <paramref name="blockText"/>, each
     /// as its own text without the lists nested in it; null when that paragraph is in no list.
     /// <paramref name="occurrence"/> counts the paragraphs before it that read the same, so the same text
-    /// in two lists finds the one clicked.
-    public static IReadOnlyList<string>? ItemsAround(string? markdown, string? blockText, int occurrence = 0) {
+    /// in two lists finds the one clicked. Read through <paramref name="pipeline"/>, the one the text was
+    /// rendered with, a block reads as it was shown: chat's progressive-disclosure marks are taken out,
+    /// and a hidden span is left out.
+    public static IReadOnlyList<string>? ItemsAround(string? markdown, string? blockText, int occurrence = 0, MarkdownPipeline? pipeline = null) {
         if (string.IsNullOrWhiteSpace(markdown) || Normalize(blockText) is not { Length: > 0 } hit) return null;
         MarkdownDocument document;
-        try { document = Markdown.Parse(markdown, Pipeline); }
+        try { document = Markdown.Parse(markdown, pipeline ?? Pipeline); }
         catch (Exception) { return null; }
         // Counted as the viewer counts its blocks, code blocks included.
         var same = document.Descendants<LeafBlock>().Where(leaf => Normalize(TextOf(leaf)) == hit).ToList();

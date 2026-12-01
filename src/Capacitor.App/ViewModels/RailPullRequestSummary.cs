@@ -20,6 +20,10 @@ public sealed record RailPullRequestSummary(IReadOnlyList<RailPullRequestMenuIte
         ? $"PR #{item.Subject.Number.ToString(CultureInfo.InvariantCulture)}"
         : $"{Count.ToString(CultureInfo.InvariantCulture)} PRs";
 
+    public string ShortLabel => SingleItem is { } item
+        ? $"#{item.Subject.Number.ToString(CultureInfo.InvariantCulture)}"
+        : Label;
+
     public PullRequestStatus Status => SingleItem?.Status ?? new("Unknown", "unknown");
     public bool HasLifecycle => SingleItem is not null;
     public string Description => SingleItem is { } item

@@ -34,6 +34,21 @@ public class LocalPermissionBridgeJudgeTests {
 
     static PolicySnapshot Ungoverned => new("snap-0", [], false, []);
 
+    const string ReviewerSession = "0f8fad5bd9cb469fa16570867728950e";
+
+    const string AllowReleaseRules = """
+        version: 1
+        judge:
+          mode: unmatched
+        rules:
+          - match: { kind: shell, command: "make release" }
+            outcome: allow
+        """;
+
+    static PolicySnapshot AllowingRelease => new("snap-allow", [
+        new PolicyScopeDocument(PolicyScope.Repo, "/wt/.kcap/approvals.yaml", AllowReleaseRules,
+            PolicyDocumentBinder.Bind(AllowReleaseRules, PolicyScope.Repo))], false, []);
+
     sealed class Harness : IAsyncDisposable {
         public WireMockServer         Judge  { get; } = WireMockServer.Start();
         public PolicyServerConnection Server { get; } = new();
@@ -51,11 +66,13 @@ public class LocalPermissionBridgeJudgeTests {
                 AttributeHandler = a => a.AgentId switch {
                     "agent-1"          => new AttributedAgent("agent-1", Governed, approvalsReviewer, BridgedSinceStart: bridgedSinceStart),
                     "agent-ungoverned" => new AttributedAgent("agent-ungoverned", Ungoverned, BridgedSinceStart: bridgedSinceStart),
+                    null when a.SessionId == ReviewerSession => new AttributedAgent("reviewer-1"),
                     _                  => null,
                 },
                 // Far above production's: a cold first consultation under a loaded suite can outlive
                 // it and park the request on a card nothing settles.
                 JudgeBudget = TimeSpan.FromSeconds(20),
+                ReviewerSessionWait = TimeSpan.FromMilliseconds(300),
             };
         }
 
@@ -208,6 +225,45 @@ public class LocalPermissionBridgeJudgeTests {
             .Select(e => JsonElement.Parse(e.RequestMessage.Body!).GetProperty("refusals").GetProperty("complete").GetBoolean())
             .ToArray();
         await Assert.That(complete).IsEquivalentTo([true, false], CollectionOrdering.Matching);
+    }
+
+    /// A reviewer token proves its reviewer, not the session a request names, so a reviewer's call naming another
+    /// session is refused without touching that session's refusals.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeJudgeTests))]
+    public async Task A_reviewer_call_naming_another_session_leaves_its_refusals_complete() {
+        await using var h = new Harness(approvalsReviewer: "auto_review");
+        h.Answer("uncertain");
+        await h.StartAsync();
+        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-review"],
+            agent: new AttributedAgent("reviewer-1", ApprovalsReviewer: "auto_review", Unattended: true));
+
+        using var refused = await h.Client.PostAsync($"{reviewerUrl}/codex/permission-request",
+            JsonContent.Create(new { session_id = Session, tool_name = "Bash", tool_input = new { command = "make release" }, cwd = "/wt" }));
+        await Assert.That(await Harness.BehaviorOf(refused)).IsEqualTo("deny");
+
+        await h.PostAsync("make deploy", "toolu_2", vendor: "codex");
+
+        var consulted = JsonElement.Parse(h.Judge.LogEntries.Single().RequestMessage.Body!);
+        await Assert.That(consulted.GetProperty("refusals").GetProperty("complete").GetBoolean()).IsTrue();
+    }
+
+    /// The reviewed revision could add an allow rule for the very call, so a reviewer's escalation is judged
+    /// whether or not one matches, and the judge's deny stands.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeJudgeTests))]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_reviewer_escalation_is_judged_whether_or_not_a_rule_allows_it(bool allowRule) {
+        await using var h = new Harness();
+        h.Answer("deny");
+        await h.StartAsync();
+        var reviewerUrl = h.Bridge.RegisterReviewerToken(["kcap-review"],
+            agent: new AttributedAgent("reviewer-1", allowRule ? AllowingRelease : Governed, "auto_review", Unattended: true));
+
+        using var response = await h.Client.PostAsync($"{reviewerUrl}/codex/permission-request",
+            JsonContent.Create(new { session_id = ReviewerSession, tool_name = "Bash", tool_input = new { command = "make release" }, cwd = "/wt" }));
+
+        await Assert.That(await Harness.BehaviorOf(response)).IsEqualTo("deny");
+        await Assert.That(h.Judge.LogEntries).Count().IsEqualTo(1);
     }
 
     /// A judge that failed has not judged: the call reaches a person rather than Codex's reviewer. An

@@ -6,6 +6,7 @@ using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Accounts.Readings;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Codex;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
@@ -461,6 +462,20 @@ public class CodexHostedAgentRuntimeFactoryTests {
 
         await Assert.That(auto["KCAP_CODEX_AUTO_REVIEW"]).IsEqualTo("1");
         await Assert.That(plain.ContainsKey("KCAP_CODEX_AUTO_REVIEW")).IsFalse();
+    }
+
+    /// <summary>Its hook then reaches the daemon's bridge, which leaves an escalation to Codex's own
+    /// reviewer, instead of yielding to an app-server approval bridge that would ask a person.</summary>
+    [Test]
+    public async Task BuildEnv_marks_an_owned_reviewer_as_auto_review_and_a_borrowed_one_not() {
+        using var wt = new TempDir();
+        var reviewer = Ctx(isReviewFlow: true, wt.Path);
+
+        var owned    = CodexHostedAgentRuntimeFactory.BuildEnv(reviewer, emitEnvelopeTranscript: true);
+        var borrowed = CodexHostedAgentRuntimeFactory.BuildEnv(reviewer with { Work = WorkLocation.BorrowedCwd }, emitEnvelopeTranscript: true);
+
+        await Assert.That(owned["KCAP_CODEX_AUTO_REVIEW"]).IsEqualTo("1");
+        await Assert.That(borrowed.ContainsKey("KCAP_CODEX_AUTO_REVIEW")).IsFalse();
     }
 
     [Test]

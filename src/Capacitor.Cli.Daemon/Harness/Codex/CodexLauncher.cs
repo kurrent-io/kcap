@@ -28,11 +28,11 @@ internal sealed partial class CodexLauncher(
     public bool   SupportsResume     => true;
     public bool   SupportsBorrowedReviewFlow => true;
 
-    // Approval prompts are off for review-flow launches (always `never`, any worktree) and for an
-    // interactive launch whose caller-selected posture chose `never`. In both cases no dialog an
-    // Enter could accept can appear, which is what gates the PTY submit strategy.
+    // Only `never` guarantees no dialog an Enter could accept, which is what gates the PTY submit
+    // strategy. A PR review always asks (BuildReviewArgs), whatever Resolve says.
     public bool DisablesApprovalPrompts(LauncherContext ctx) =>
-        ctx.IsReviewFlow || string.Equals(ctx.CodexPosture?.Approval, "never", StringComparison.Ordinal);
+        !ctx.IsReview
+     && string.Equals(CodexPosturePolicy.Resolve(ctx.Work, ctx.IsReviewFlow, ctx.CodexPosture).Approval, "never", StringComparison.Ordinal);
     public string BorrowedReviewContainment => "native-tool-clamp";
 
     /// <summary>Codex owns its own reviewer-model policy (known OpenAI/Codex slug families →
@@ -169,8 +169,7 @@ internal sealed partial class CodexLauncher(
 
         // Selected pair for an interactive owned-worktree launch; otherwise the derived containment
         // values — borrowed cwd is read-only (read-only is proven in the headless runner, including
-        // with MCP injection, so the flow-result tool still works), and a review-flow reviewer never
-        // pauses for approval while an interactive agent keeps the user in the loop.
+        // with MCP injection, so the flow-result tool still works).
         var (sandbox, approval) = CodexPosturePolicy.Resolve(ctx.Work, ctx.IsReviewFlow, ctx.CodexPosture);
 
         var args = new List<string>();
@@ -191,10 +190,7 @@ internal sealed partial class CodexLauncher(
             approval
         ]);
 
-        if (CodexPosturePolicy.Reviewer(ctx.CodexPosture) is { } reviewer) {
-            args.Add("-c");
-            args.Add($"approvals_reviewer={TomlString(reviewer)}");
-        }
+        AddReviewerArg(args, ctx);
 
         // codex 0.146+ parks the interactive session on a "Hooks need review" prompt for any hook
         // it hasn't persisted trust for. A hosted launch has no one to answer it, so it hangs at
@@ -458,11 +454,10 @@ internal sealed partial class CodexLauncher(
     /// up), and pass the rendered review prompt as Codex's initial prompt (Codex has
     /// no --system-prompt equivalent).
     ///
-    /// Sandbox/approval stay FIXED here by design: the PR-review path sits outside the
-    /// caller-posture seam, and a posture supplied with this launch kind is rejected upstream by
-    /// CodexPosturePolicy rather than reaching this method.
+    /// The posture is FIXED here, Codex auto-review deciding each request: a posture supplied with
+    /// this launch kind is rejected upstream by CodexPosturePolicy rather than reaching this method.
     LaunchArgs BuildReviewArgs(LauncherContext ctx, ReviewLaunchBuilder.ReviewLaunch launch) {
-        const string serverName = "kcap-review";
+        const string serverName = ReviewLaunchBuilder.McpServerName;
         var          mcp        = launch.Mcp;
 
         var args = new List<string> {
@@ -473,6 +468,8 @@ internal sealed partial class CodexLauncher(
             "--ask-for-approval",
             "on-request"
         };
+
+        AddReviewerArg(args, ctx);
 
         var argsList = string.Join(",", mcp.Args.Select(TomlString));
         var envList  = string.Join(",", mcp.Env.Select(kv => $"{kv.Key}={TomlString(kv.Value)}"));
@@ -500,6 +497,13 @@ internal sealed partial class CodexLauncher(
     // Shared with the codex app-server argv builder so the two transports encode -c overrides
     // identically; the implementation lives in CodexToml.
     static string TomlString(string value) => CodexToml.Quote(value);
+
+    static void AddReviewerArg(List<string> args, LauncherContext ctx) {
+        if (CodexPosturePolicy.Reviewer(ctx.Work, ctx.IsReview, ctx.IsReviewFlow, ctx.CodexPosture) is not { } reviewer) return;
+
+        args.Add("-c");
+        args.Add($"approvals_reviewer={TomlString(reviewer)}");
+    }
 
     /// Local launch: emit the mandatory daemon-level flags Codex always needs, then append
     /// the user's verbatim post-`--` args. A user duplicate of a mandatory flag is rejected

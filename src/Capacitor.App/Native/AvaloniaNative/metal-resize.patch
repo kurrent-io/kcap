@@ -1,5 +1,5 @@
 diff --git a/native/Avalonia.Native/src/OSX/metal.mm b/native/Avalonia.Native/src/OSX/metal.mm
-index 05f9fe0e34a..f8f113c9118 100644
+index e796bbd..1875141 100644
 --- a/native/Avalonia.Native/src/OSX/metal.mm
 +++ b/native/Avalonia.Native/src/OSX/metal.mm
 @@ -1,11 +1,39 @@
@@ -42,7 +42,7 @@ index 05f9fe0e34a..f8f113c9118 100644
  class API_AVAILABLE(macos(12.0)) AvnMTLSharedEvent : public ComSingleObject<IAvnMTLSharedEvent, &IID_IAvnMTLSharedEvent>
  {
      id<MTLSharedEvent> _event;
-@@ -182,12 +210,18 @@ bool GetIOKitRegistryId(uint64_t *value) override {
+@@ -180,12 +208,18 @@ bool GetIOKitRegistryId(uint64_t *value) override {
      AvnPixelSize _size;
      double _scaling;
      bool _presentWithTransaction;
@@ -51,8 +51,8 @@ index 05f9fe0e34a..f8f113c9118 100644
  public:
      FORWARD_IUNKNOWN()
  
--    AvnMetalRenderSession(AvnMetalDevice* device, CAMetalLayer* layer, id <CAMetalDrawable> drawable, const AvnPixelSize &size, double scaling, bool presentWithTransaction)
-+    AvnMetalRenderSession(AvnMetalDevice* device, CAMetalLayer* layer, id <CAMetalDrawable> drawable,
+-    AvnMetalRenderSession(const ComPtr<AvnMetalDevice>& device, CAMetalLayer* layer, id <CAMetalDrawable> drawable, const AvnPixelSize &size, double scaling, bool presentWithTransaction)
++    AvnMetalRenderSession(const ComPtr<AvnMetalDevice>& device, CAMetalLayer* layer, id <CAMetalDrawable> drawable,
 +                          const AvnPixelSize &size, double scaling, bool presentWithTransaction,
 +                          const AvnMetalLayout& renderedLayout,
 +                          std::shared_ptr<AvnMetalLayoutState> layoutState)
@@ -63,7 +63,7 @@ index 05f9fe0e34a..f8f113c9118 100644
          _layer = layer;
      }
  
-@@ -207,32 +241,80 @@ HRESULT GetPixelSize(AvnPixelSize *ret) override {
+@@ -205,32 +239,80 @@ HRESULT GetPixelSize(AvnPixelSize *ret) override {
      ~AvnMetalRenderSession()
      {
          START_ARP_CALL;
@@ -149,9 +149,9 @@ index 05f9fe0e34a..f8f113c9118 100644
 -    double PendingScaling = 1;
 -    AvnPixelSize PendingSize = {1,1};
      FORWARD_IUNKNOWN()
-     AvnMetalRenderTarget(CAMetalLayer* layer, ComPtr<AvnMetalDevice> device)
+     AvnMetalRenderTarget(CAMetalLayer* layer, const ComPtr<AvnMetalDevice>& device)
      {
-@@ -240,25 +322,38 @@ HRESULT GetPixelSize(AvnPixelSize *ret) override {
+@@ -238,24 +320,37 @@ HRESULT GetPixelSize(AvnPixelSize *ret) override {
          _device = device;
      }
  
@@ -167,8 +167,7 @@ index 05f9fe0e34a..f8f113c9118 100644
 +        SyncLayout();
 +    }
 +
-     HRESULT BeginDrawing(IAvnMetalRenderingSession **ret) override {
-         START_COM_ARP_CALL;
+     HRESULT BeginDrawing(ComPtr<IAvnMetalRenderingSession>& ret) override {
          bool onMainThread = [NSThread isMainThread];
          if(onMainThread)
          {
@@ -198,11 +197,11 @@ index 05f9fe0e34a..f8f113c9118 100644
          auto drawable = [_layer nextDrawable];
          if(drawable == nil)
          {
-@@ -267,7 +362,18 @@ HRESULT BeginDrawing(IAvnMetalRenderingSession **ret) override {
-             *ret = nullptr;
+@@ -264,7 +359,18 @@ HRESULT BeginDrawing(ComPtr<IAvnMetalRenderingSession>& ret) override {
+             ret = nullptr;
              return E_FAIL;
          }
--        *ret = new AvnMetalRenderSession(_device, _layer, drawable, _size, _scaling, onMainThread);
+-        ret = comnew<AvnMetalRenderSession>(_device, _layer, drawable, _size, _scaling, onMainThread);
 +
 +        // Skia requires this to match the Metal texture exactly.
 +        AvnPixelSize drawableSize = {
@@ -212,13 +211,13 @@ index 05f9fe0e34a..f8f113c9118 100644
 +        if(drawableSize.Width < 1) drawableSize.Width = 1;
 +        if(drawableSize.Height < 1) drawableSize.Height = 1;
 +
-+        *ret = new AvnMetalRenderSession(_device, _layer, drawable,
-+                                         drawableSize, layout.Scaling, onMainThread,
-+                                         layout, _layoutState);
++        ret = comnew<AvnMetalRenderSession>(_device, _layer, drawable,
++                                            drawableSize, layout.Scaling, onMainThread,
++                                            layout, _layoutState);
          return 0;
      }
  };
-@@ -294,9 +400,7 @@ -(void) getRenderTarget: (IAvnMetalRenderTarget**) ppv
+@@ -293,9 +399,7 @@ - (MetalRenderTarget *)initWithDevice:(const ComPtr<IAvnMetalDevice>&)device {
  }
  
  - (void)resize:(AvnPixelSize)size withScale:(float)scale {

@@ -4,12 +4,10 @@ using System.Text.RegularExpressions;
 namespace Capacitor.Cli.Daemon.Services;
 
 /// <summary>
-/// Watches a spawned CLI's PTY output for Claude Code's one-time Bypass-Permissions consent
-/// dialog, which a hosted, UNATTENDED launch (a review-flow reviewer) can never dismiss — it
-/// would otherwise block forever and die silently at the server's 30s "waiting for session id"
-/// timeout. The launcher pre-accepts bypass mode in user settings; this detector is the
-/// belt-and-braces fail-fast for when that write didn't take (org policy override, a relocated
-/// config dir, a read-only settings file, etc.).
+/// Watches a spawned CLI's PTY output for Claude Code's one-time startup dialogs (Bypass-Permissions
+/// consent, workspace trust), which a hosted, UNATTENDED launch (a review-flow reviewer) can never
+/// dismiss — it would otherwise block forever and die silently at the server's 30s "waiting for
+/// session id" timeout.
 ///
 /// Maintains a bounded, ANSI-stripped rolling window so a banner split across PTY reads still
 /// matches. A signature trips only when ALL its markers — including the STRUCTURAL numbered

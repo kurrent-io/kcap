@@ -51,6 +51,11 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         Func<AgyTurnSpawn, CancellationToken, Task<IAgyTurnProcess>>?    turnSource = null,
         Func<string, bool>?                                              binaryExists = null,
         Func<string, string?>?                                           resolveVersion = null,
+        // agy's own model-list command; null publishes no catalog.
+        ICliModelList?                                                   modelList = null,
+        // Asks the daemon to re-probe the named vendor's catalog alone; null never asks.
+        Action<string>?                                                  requestCatalogRefresh = null,
+        bool?                                                            macHost = null,
         bool?                                                            windowsHost = null
     ) : IHostedAgentRuntimeFactory {
     readonly ILogger _logger = loggerFactory.CreateLogger<AntigravityHostedAgentRuntimeFactory>();
@@ -67,6 +72,8 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     readonly Func<string, string?> _resolveVersion =
         resolveVersion ?? (path => new VendorVersionResolver(config.Binaries).Resolve(path));
 
+    readonly bool _macHost = macHost ?? OperatingSystem.IsMacOS();
+
     readonly bool _windowsHost = windowsHost ?? OperatingSystem.IsWindows();
 
 
@@ -77,6 +84,17 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     public string CliPath => config.AntigravityPath;
 
     public bool IsAvailable() => _binaryExists(config.AntigravityPath);
+
+    public Task<IReadOnlyList<VendorModelOption>?> ProbeModelsAsync(CancellationToken ct) =>
+        modelList is null
+            ? Task.FromResult<IReadOnlyList<VendorModelOption>?>(null)
+            : CliModelListProbe.RunAsync(
+                Vendor, () => config.Binaries.Resolve(config.AntigravityPath), modelList,
+                CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), Vendor),
+                config.Binaries, time, _logger, ct,
+                retry: () => requestCatalogRefresh?.Invoke(Vendor));
+
+    public IReadOnlyList<string> CatalogFingerprintPaths => modelList?.FingerprintPaths ?? [];
 
     public bool SupportsUnattended => DescribeUnattendedSupport().Supported;
 
@@ -223,17 +241,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         // its own watcher session, while this runtime is already the transcript source. An inherited
         // HOME would duplicate capture, not add it.
         var stateDir = ReviewerStateDir(config);
-        // The grant is review-only for the same reason the result channel is: a hosted launch already
-        // runs with --dangerously-skip-permissions, so an allow-rule for it would be dead config, and
-        // its injected servers are a caller's rather than a review definition's.
-        var home     = AntigravityReviewerHome.Create(
-            stateDir, config.DaemonEpoch ?? "unpinned", ctx.AgentId, injected,
-            grantInjectedMcpTools: ctx.IsReviewFlow, _logger);
-
-        // Created here rather than left to agy: the temp and profile directories the environment names
-        // must exist before the child writes into them, and they sit inside the home so they inherit its
-        // restriction and are removed with it.
-        foreach (var dir in LaunchDirectoriesIn(home, _windowsHost)) Directory.CreateDirectory(dir);
+        var home     = CreateLaunchHome(config, ctx.AgentId, injected, ctx.IsReviewFlow, _macHost, _windowsHost, _logger);
 
         var model = ResolveModel(config, ctx);
 
@@ -312,6 +320,28 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         return new HostedRuntimeStart(runtime, McpConfigPath: null, Transcript: runtime);
     }
 
+    /// <summary>The per-launch home, ready for a turn. The launch and the live containment check both build
+    /// it here, so the check certifies the home a launch actually gets.</summary>
+    internal static string CreateLaunchHome(
+            DaemonConfig config, string agentId, IReadOnlyList<AcpMcpServerSpec> injected, bool reviewFlow,
+            bool macHost, bool windowsHost, ILogger log) {
+        // The grant is review-only for the same reason the result channel is: a hosted launch already
+        // runs with --dangerously-skip-permissions, so an allow-rule for it would be dead config, and
+        // its injected servers are a caller's rather than a review definition's.
+        var home = AntigravityReviewerHome.Create(
+            ReviewerStateDir(config), config.DaemonEpoch ?? "unpinned", agentId, injected,
+            grantInjectedMcpTools: reviewFlow, log);
+
+        // Created here rather than left to agy: the temp and profile directories the environment names
+        // must exist before the child writes into them, and they sit inside the home so they inherit its
+        // restriction and are removed with it.
+        foreach (var dir in LaunchDirectoriesIn(home, windowsHost)) Directory.CreateDirectory(dir);
+
+        if (macHost) AntigravityHomeKeychain.Apply(config.Home.Path, home, log);
+
+        return home;
+    }
+
     /// <summary>The reviewer's injected MCP surface — the <c>kcap-flow-result</c> submit channel plus
     /// the flow definition's allowlist — or a throw naming what makes it undeliverable. Called for a
     /// review flow ONLY: every refusal in here describes a review, and a hosted launch that hit one
@@ -350,10 +380,9 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
 
     /// <summary>
     /// Turns a failed handshake into a reason an operator can act on. The auth arm is
-    /// <b>non-retryable and names the kcap command that fixes it</b>, not the three environment
-    /// variables it sets — every CLI-driven daemon start (<c>daemon start</c>, <c>-d</c>,
-    /// <c>service install</c>) derives them the same way, so the fix is a restart, not manual
-    /// export.
+    /// <b>non-retryable and names both ways in</b>: agy's own sign-in where the launch can reach it,
+    /// and the kcap command that derives the ADC variables, since every CLI-driven daemon start
+    /// (<c>daemon start</c>, <c>-d</c>, <c>service install</c>) derives them the same way.
     ///
     /// <para><b>Naming GOOGLE_APPLICATION_CREDENTIALS is still load-bearing.</b> ADC's default
     /// location hangs off <c>HOME</c> (<c>%APPDATA%</c> on Windows), and this launch redirects both to a
@@ -378,19 +407,19 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         if (firstTurn is IAgyTurnDiagnostics { Diagnostics: { } diagnostics } && LooksLikeAuthFailure(diagnostics))
             return new InvalidOperationException(
                 "antigravity_reviewer_auth_unavailable: agy could not authenticate, and a daemon-hosted "
-              + "agy has no way to complete an interactive login (its stdin carries only the prompt). Give the "
-              + "daemon durable credentials: `gcloud auth application-default login`, then stop and "
-              + "start it (`kcap daemon stop` then `kcap daemon start` or `-d`) — or re-run `kcap "
-              + "daemon service install` for a supervised macOS or Linux daemon. That derives AGY_ADC_AUTH=1 and "
-              + "GOOGLE_APPLICATION_CREDENTIALS from the credential you just wrote, and "
-              + "GOOGLE_CLOUD_PROJECT from your active gcloud project — so set one first if you have "
-              + "not (`gcloud config set project <id>`). The explicit credentials path matters even "
-              + "though ADC has a default location, because a reviewer launch redirects HOME and that "
-              + "default location is not visible to it. On Windows that restart derives nothing unless "
-              + "AGY_ADC_AUTH=1 is set for the command that starts the daemon, and a signed-in agy needs "
-              + "none of it: its sign-in is not kept in the profile the launch redirects, so run `agy` "
-              + "once in a terminal as this daemon's user, sign in, and start the daemon without "
-              + "AGY_ADC_AUTH.",
+              + "agy has no way to complete an interactive login (its stdin carries only the prompt). "
+              + "On macOS and Windows a hosted agy uses agy's own sign-in: run `agy` once in a terminal as "
+              + "this daemon's user and sign in. A daemon carrying AGY_ADC_AUTH=1 puts agy on Google Cloud "
+              + "credentials instead, so to use the sign-in re-run `kcap daemon service install`, or stop "
+              + "and start the daemon, from a shell without AGY_ADC_AUTH. To use Google Cloud credentials "
+              + "instead, the only way on Linux: `gcloud auth application-default login`, set a project "
+              + "(`gcloud config set project <id>`), then stop and start the daemon (`kcap daemon stop` then "
+              + "`kcap daemon start` or `-d`), or on macOS and Linux re-run `kcap daemon service install`. On "
+              + "macOS and Windows set AGY_ADC_AUTH=1 for that command; a Windows service cannot carry the "
+              + "credentials path, so there it has to be a daemon you start yourself. That derives "
+              + "GOOGLE_APPLICATION_CREDENTIALS and GOOGLE_CLOUD_PROJECT; the explicit credentials path matters "
+              + "even though ADC has a default location, because the launch redirects HOME and that default "
+              + "is not visible to it.",
                 cause);
 
         if (launchToken.IsCancellationRequested && !callerToken.IsCancellationRequested)
@@ -544,6 +573,12 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             argv.Add(model);
         }
 
+        // agy scopes --effort to one CLI session and every turn is its own process, so each spawn carries it.
+        if (!string.IsNullOrEmpty(ctx.Effort)) {
+            argv.Add("--effort");
+            argv.Add(ctx.Effort);
+        }
+
         var psi = new ProcessStartInfo(config.AntigravityPath, argv) {
             WorkingDirectory = ctx.Worktree.Path,
             // Carries the prompt and is then CLOSED (see AgyTurnProcess): nothing can consume a pasted
@@ -554,11 +589,13 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             StandardInputEncoding  = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false),
             RedirectStandardOutput = true,
             RedirectStandardError  = true,
-            // Also what makes the daemon's own Google auth variables reach the child by inheritance —
+            // Also what makes the daemon's own Google credentials reach the child by inheritance —
             // they are deliberately not re-stamped below, so a rotated ADC path is read at spawn.
             UseShellExecute = false,
             CreateNoWindow  = true
         };
+
+        AntigravityAdcFlag.Apply(psi.Environment, config.AntigravityAdcAuth);
 
         // Containment: every per-user directory is the per-launch isolated one, temp included, so agy's
         // writes are removed with the home rather than left in the operator's tree.

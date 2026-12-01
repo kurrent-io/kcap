@@ -37,7 +37,6 @@ public sealed class ChatTopicRailLayer(ChatVirtualizingPanel panel) : Control, I
     void Hover(ChatTopicItem? topic) {
         if (ReferenceEquals(topic, _hovered)) return;
         _hovered = topic;
-        Cursor = topic is null ? null : new Cursor(StandardCursorType.Hand);
         ToolTip.SetTip(this, topic is null ? null : topic.ToggleTip);
         InvalidateVisual();
     }

@@ -22,8 +22,10 @@ using Avalonia.VisualTree;
 using Capacitor.App.Services;
 using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.ViewModels;
+using Capacitor.App.ViewModels.Composer;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.LocalIpc;
 using DynamicData;
 using Microsoft.Extensions.Time.Testing;
@@ -135,14 +137,14 @@ public class ChatTabViewSmokeTests {
         /// first read starts before the workspace view exists.
         public Host(bool show = true, IObservable<string?>? sessionId = null, IObservable<Cli.Core.Accounts.AccountsSnapshotDto?>? accountReadings = null,
                 ChatFindMemory? findMemory = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, PendingWakeUps? wakeUps = null,
-                bool marks = true) {
+                bool marks = true, ComposerPicker? picker = null) {
             Runs = new SessionRuns(Time);
             Terminal = new TerminalTabViewModel("a1", Daemon, Attach.Factory, () => new FakeTerminalSurface(), Time);
             Chat = new ChatTabViewModel(
                 "a1", Daemon, new TerminalChatInput(Terminal, "a1", Daemon, new ScriptedLocalControlOps(), _presence), new NoAttachmentUploader(), TranscriptChat.For("claude"), Opener, Time, Permissions, Runs,
                 sessionId: sessionId, localDaemonOnAppServer: Observable.Return(true),
                 accountReadings: accountReadings, usageClock: Observable.Return(StripReadings.Now), findMemory: findMemory,
-                handoffOutcome: handoffOutcome, wakeUps: wakeUps, chatMarks: marks ? new ChatMarks() : null);
+                handoffOutcome: handoffOutcome, wakeUps: wakeUps, chatMarks: marks ? new ChatMarks() : null) { Picker = picker };
             View = new ChatTabView { DataContext = Chat };
             Window = new Window { Content = View, Width = 800, Height = 600 };
             if (!show) return;
@@ -620,6 +622,38 @@ public class ChatTabViewSmokeTests {
                 await host.Chat.TerminalMenuChoices[2].Choose.Execute().ToTask();
                 host.Settle();
                 await Assert.That(client.SentInput.Any(bytes => bytes is [(byte)'3'])).IsTrue();
+            } finally { await host.CloseAsync(); }
+        });
+    }
+
+    /// A dialog whose choices could not be read is answered in the terminal: Close comes first and
+    /// Open Terminal second, and the message box is out of the way until it closes.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_unread_terminal_dialog_offers_close_then_open_terminal_and_sets_the_composer_aside() {
+        await RunOnUiAsync(async () => {
+            var host = new Host();
+            var path = Tmp.CreateFile("unread-dialog.jsonl", [UserLine]);
+            var client = await host.AttachAsync(path);
+            var agent = Agent("a1", "claude", hasTerminal: true) with {
+                TranscriptPath = path, Status = "Running",
+                TerminalDialog = new TerminalDialogDto("", "", [], -1, "Bash command\nDo you want to proceed?"),
+            };
+            try {
+                host.Daemon.Agents.AddOrUpdate(agent);
+                host.Settle();
+
+                var card = host.View.FindControl<Border>("TerminalMenuCard")!;
+                var actions = card.GetVisualDescendants().OfType<Button>().Where(b => b.IsEffectivelyVisible).Select(b => b.Name ?? "").ToArray();
+                await Assert.That(actions).IsEquivalentTo(new[] { "TerminalMenuClose", "TerminalMenuOpenTerminal" }, CollectionOrdering.Matching);
+                await Assert.That(host.Composer.IsEffectivelyVisible).IsFalse();
+
+                Click(host, host.View.FindControl<Button>("TerminalMenuClose")!);
+                await WaitUntilAsync(() => client.SentInput.Any(bytes => bytes is [0x1b]), what: "escape written");
+
+                host.Daemon.Agents.AddOrUpdate(agent with { TerminalDialog = null });
+                host.Settle();
+                await Assert.That(host.Composer.IsEffectivelyVisible).IsTrue();
             } finally { await host.CloseAsync(); }
         });
     }
@@ -1348,6 +1382,22 @@ public class ChatTabViewSmokeTests {
         });
     }
 
+    /// Where topics can be made, Send squares off the side it shares with its mode caret.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Send_and_its_mode_caret_join_as_one_button() {
+        await RunOnUiAsync(async () => {
+            var host = new Host();
+            try {
+                var path = Tmp.CreateFile("send-split.jsonl", Enumerable.Repeat(UserLine, 3).ToArray());
+                await host.AttachAsync(path);
+                var buttons = host.View.GetVisualDescendants().OfType<Button>().ToList();
+                await Assert.That(buttons.Single(b => b.Name == "SendButton").CornerRadius).IsEqualTo(new CornerRadius(7, 0, 0, 7));
+                await Assert.That(buttons.Single(b => b.Name == "SendModeButton").CornerRadius).IsEqualTo(new CornerRadius(0, 7, 7, 0));
+            } finally { await host.CloseAsync(); }
+        });
+    }
+
     /// A marked message keeps its toggle, lit, and that toggle takes the topic away again; a click
     /// just past the chevron, or at the header's very edge, folds.
     [Test]
@@ -1613,7 +1663,13 @@ public class ChatTabViewSmokeTests {
                 await Assert.That(host.Chat.Bookmarks.All).DoesNotContain(message);
                 await Assert.That(toggle.Classes.Contains("on")).IsFalse();
 
-                Invoke(MenuRow(OpenContextMenu(host, reply, item), "Bookmark message"));
+                // Copying comes first, then a rule, then bookmarking.
+                var menu = OpenContextMenu(host, reply, item);
+                var shown = ((StackPanel)menu.Content!).Children.Where(static child => child.IsVisible)
+                    .Select(static child => child is Button { Content: string label } ? label : "—").ToArray();
+                await Assert.That(shown).IsEquivalentTo(["Copy selection", "Copy message", "Select all", "—",
+                    "Bookmark selection", "Bookmark each list item", "Bookmark message"], CollectionOrdering.Matching);
+                Invoke(MenuRow(menu, "Bookmark message"));
                 host.Settle();
                 await Assert.That(toggle.Classes.Contains("on")).IsTrue();
             } finally { await host.CloseAsync(); }
@@ -1644,6 +1700,7 @@ public class ChatTabViewSmokeTests {
                 await Assert.That(menu.GetVisualDescendants().OfType<Button>()
                     .Any(b => b is { IsEffectivelyVisible: true, Content: string text } && text.StartsWith("Bookmark", StringComparison.Ordinal))).IsFalse();
                 await Assert.That(MenuRow(menu, "Select all").IsEffectivelyVisible).IsTrue();
+                await Assert.That(((StackPanel)menu.Content!).Children.OfType<Border>().Any(static rule => rule.IsVisible)).IsFalse();
             } finally { await host.CloseAsync(); }
         });
     }
@@ -2027,6 +2084,39 @@ public class ChatTabViewSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task Wheeling_over_tool_output_scrolls_the_output_and_never_the_chat_even_at_its_end() {
+        await RunOnUiAsync(async () => {
+            var host = new Host();
+            try {
+                var output = string.Join("\n", Enumerable.Repeat("recorded output", 800));
+                var encoded = System.Text.Json.Nodes.JsonValue.Create(output).ToJsonString();
+                var result = ToolResultLine.Replace("\"ok\"", encoded);
+                await host.LoadAsync(Tmp.CreateFile("wheel-output.jsonl",
+                    [.. Enumerable.Repeat(UserLine, 4), ToolCallLine, result, .. Enumerable.Repeat(UserLine, 30)]));
+                WheelUp(host);
+                host.Settle();
+                var row = ToolRows(host.View).Single();
+                Click(host, row.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "ToolRowToggle"));
+                var inner = row.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "ToolInspection")
+                    .GetVisualDescendants().OfType<ScrollViewer>().Single();
+                inner.BringIntoView();
+                var over = PresentAndLocate(host, inner);
+                var chatOffset = host.Scroll.Offset.Y;
+
+                host.Window.MouseWheel(over, new Vector(0, -100_000));
+                host.Settle();
+                await Assert.That(inner.Offset.Y).IsGreaterThan(0);
+                await Assert.That(host.Scroll.Offset.Y).IsEqualTo(chatOffset);
+
+                host.Window.MouseWheel(over, new Vector(0, -3));
+                host.Settle();
+                await Assert.That(host.Scroll.Offset.Y).IsEqualTo(chatOffset);
+            } finally { await host.CloseAsync(); }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task Returning_from_tool_details_by_keyboard_reveals_the_collapse_toggle_without_following_new_messages() {
         await RunOnUiAsync(async () => {
             var host = new Host();
@@ -2133,6 +2223,36 @@ public class ChatTabViewSmokeTests {
             await host.Terminal.PendingDeliveryForTesting!;
             await Assert.That(client.SentInput.Select(Encoding.UTF8.GetString))
                 .IsEquivalentTo(["\e[200~hi\e[201~", "\r"], CollectionOrdering.Matching);
+            await host.CloseAsync();
+        });
+    }
+
+    /// Enter on an open command picker inserts the highlighted command and sends nothing: the view's own send
+    /// handler on the composer must not see the key first, or the half-typed query goes out and the agent's
+    /// own completion runs a command the queued row never matches.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Enter_on_an_open_command_picker_inserts_the_command_instead_of_sending_the_query() {
+        await RunOnUiAsync(async () => {
+            var picker = new ComposerPicker(
+                Observable.Return<ComposerContext?>(new("/repo", HarnessId.Claude)),
+                new CommandCompletion(_ => Task.FromResult<IReadOnlyList<HostedAgentCommand>>([new("simplify", null, null), new("insights", null, null)]), _ => '/'),
+                new MentionCompletion(_ => Task.FromResult<IReadOnlyList<string>>([]), (_, _) => Task.FromResult<IReadOnlyList<string>>([])));
+            var host = new Host(picker: picker);
+            var client = await host.AttachAsync(Tmp.CreateFile("pick.jsonl", UserLine));
+            host.Type("/si");
+            host.Settle();
+            await Assert.That(picker.Rows.Count).IsEqualTo(2);
+
+            host.PressEnter(RawInputModifiers.None);
+            host.Settle();
+
+            await Assert.That(host.Composer.Text).IsEqualTo("/simplify ");
+            await Assert.That(client.SentInput).IsEmpty();
+
+            host.PressEnter(RawInputModifiers.None);
+            await WaitUntilAsync(() => client.SentInput.Count == 1, what: "paste written");
+            await Assert.That(client.SentInput[0]).IsEquivalentTo(TerminalInputEncoder.Paste("/simplify "));
             await host.CloseAsync();
         });
     }
@@ -2635,7 +2755,9 @@ public class ChatTabViewSmokeTests {
             await Assert.That(copies.All(c => c.Opacity == 0)).IsTrue();
 
             var assistant = copies[1];
-            var row = assistant.GetVisualAncestors().OfType<Panel>().First(p => p.Classes.Contains("messageRow"));
+            // The reply ends at its tool call, so its Copy sits after that card, and the message above reveals it.
+            await Assert.That(assistant.FindAncestorOfType<ChatRowContainer>()!.DataContext).IsTypeOf<ToolGroupItem>();
+            var row = host.View.GetVisualDescendants().OfType<ChatMessageRow>().Single(r => r.DataContext is AssistantTextItem);
             host.Window.MouseMove(row.TranslatePoint(new Point(4, 4), host.Window)!.Value);
             host.Settle();
             await Assert.That(assistant.Opacity).IsEqualTo(1);
@@ -2649,7 +2771,7 @@ public class ChatTabViewSmokeTests {
     public Task Message_chrome_keeps_mixed_rows_still_and_leaves_prose_selectable() =>
         RunOnUiAsync(async () => {
             var reading = new DesktopReadingResources(Application.Current!);
-            var palette = new ClassicPreviewPalette(Application.Current!);
+            var palette = new DesktopPalette(Application.Current!);
             var host = new Host(show: false, marks: false);
             host.Window.Content = null;
             host.Window.Content = new LayoutTransformControl { Child = host.View, LayoutTransform = new ScaleTransform(1.3, 1.3) };
@@ -2663,15 +2785,15 @@ public class ChatTabViewSmokeTests {
                 await host.LoadAsync(path);
                 var list = host.View.FindControl<ItemsControl>("ChatItems")!;
                 var user = host.View.GetVisualDescendants().OfType<ChatMessageRow>().First();
-                await Assert.That(MessageAuthor(user).IsEffectivelyVisible).IsFalse();
+                await Assert.That(MessageAuthor(user)!.IsEffectivelyVisible).IsFalse();
                 await Assert.That(MessageTime(user).Opacity).IsEqualTo(0);
 
-                palette.TryApply(ClassicAppearance.Light);
+                palette.TryApply(DesktopTheme.Light);
                 reading.Apply(new DesktopAppearancePreferences());
                 host.Settle();
                 await Assert.That(MessageTime(user).Opacity).IsEqualTo(0);
 
-                palette.TryApply(ClassicAppearance.Dark);
+                palette.TryApply(DesktopTheme.Dark);
                 host.Window.Width = 460;
                 reading.Apply(new DesktopAppearancePreferences(DesktopDensity.Compact));
                 host.Settle();
@@ -2686,16 +2808,15 @@ public class ChatTabViewSmokeTests {
                 host.Window.MouseMove(new Point(4, 4));
                 host.Settle();
                 var messageRows = host.View.GetVisualDescendants().OfType<ChatMessageRow>().ToArray();
-                // The background task's note starts a reply of its own; the tool call inside the second does not split it.
-                await Assert.That(messageRows.Select(row => row.CopyAction is not null)).IsEquivalentTo([true, true, false, true], CollectionOrdering.Matching);
-                foreach (var row in messageRows.Where(row => row.CopyAction is not null)) {
+                // Neither the background task's note nor the tool call splits the agent's reply to the prompt.
+                var chatItems = host.Chat.Items;
+                await Assert.That(chatItems.Where(static item => item.EndsReply)).IsEquivalentTo(new[] { chatItems[^1] }, CollectionOrdering.Matching);
+                foreach (var row in messageRows) {
                     var prose = row.GetVisualDescendants().OfType<MarkdownView>().Single();
                     var time = MessageTime(row);
-                    var copy = row.CopyAction!;
+                    var copy = Copy(row)!;
                     var button = copy.FindControl<Button>("CopyButton")!;
-                    await Assert.That(MessageAuthor(row).IsEffectivelyVisible).IsFalse();
-                    host.Window.MouseMove(PresentAndLocate(host, button));
-                    host.Settle();
+                    await Assert.That(MessageAuthor(row)?.IsEffectivelyVisible ?? false).IsFalse();
                     await Assert.That(time.Opacity).IsEqualTo(0);
                     await Assert.That(copy.Opacity).IsEqualTo(0);
                     host.Window.MouseMove(PresentAndLocate(host, prose));
@@ -2713,12 +2834,12 @@ public class ChatTabViewSmokeTests {
                     host.Window.MouseMove(new Point(4, 4));
                     host.Settle();
                 }
-                var replyCopy = messageRows[^1].CopyAction!;
+                var replyCopy = Copy(messageRows[^1])!;
                 host.Window.MouseMove(PresentAndLocate(host, messageRows[^1].GetVisualDescendants().OfType<MarkdownView>().Single()));
                 Click(host, replyCopy.FindControl<Button>("CopyButton")!);
                 await replyCopy.PendingCopyForTesting!;
                 const string replyText = "Open [docs](https://example.com/docs) and run `resume`.";
-                await Assert.That(await host.Window.Clipboard!.TryGetTextAsync()).IsEqualTo($"{replyText}\n\n{replyText}");
+                await Assert.That(await host.Window.Clipboard!.TryGetTextAsync()).IsEqualTo($"{replyText}\n\n{replyText}\n\n{replyText}");
                 // The context menu's Copy message copies the message it opened on, not the reply that message ends.
                 var inner = messageRows[^1].GetVisualDescendants().OfType<MarkdownView>().Single();
                 var innerParagraph = inner.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("markdown-paragraph"));
@@ -2765,7 +2886,7 @@ public class ChatTabViewSmokeTests {
                 host.Settle();
                 await Assert.That(items[^2]).IsTypeOf<AssistantTextItem>();
                 await Assert.That(((AssistantTextItem)items[^2]).EndsReply).IsFalse();
-                await Assert.That(longReply.ReplyText).IsEqualTo($"{((AssistantTextItem)items[^2]).Text}\n\n{detail}");
+                await Assert.That(longReply.Reply!.Text).IsEqualTo($"{((AssistantTextItem)items[^2]).Text}\n\n{detail}");
                 var lastContainer = list.ContainerFromIndex(items.Count - 1)!;
                 var last = lastContainer.GetVisualDescendants().OfType<ChatMessageRow>().Single();
                 var lastProse = last.GetVisualDescendants().OfType<MarkdownView>().Single();
@@ -2777,7 +2898,7 @@ public class ChatTabViewSmokeTests {
                     glyph.Y + link.Padding.Top + glyph.Height / 2), host.Window)!.Value;
                 var appendPositions = Positions();
                 var lastTime = MessageTime(last);
-                var lastCopy = last.CopyAction!;
+                var lastCopy = Copy(last)!;
                 var lastButton = lastCopy.FindControl<Button>("CopyButton")!;
                 async Task CheckWrappedRevealAsync() {
                     await Assert.That(lastTime.Opacity).IsEqualTo(1);
@@ -2802,11 +2923,68 @@ public class ChatTabViewSmokeTests {
                 await CheckWrappedRevealAsync();
             } finally {
                 await host.CloseAsync();
-                reading.Apply(null);
-                palette.TryApply(ClassicAppearance.Original);
+                AppearanceScope.ResetReading(reading);
+                palette.TryApply(DesktopTheme.Light);
             }
         });
 
+    /// The footer follows whatever row ends the reply, so a message the agent goes on from with a tool call
+    /// keeps no space for it between the text and the card.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_reply_footer_moves_after_the_row_that_ends_it_and_leaves_no_space_under_the_text() =>
+        RunOnUiAsync(async () => {
+            var host = new Host(marks: false);
+            try {
+                var rows = (Avalonia.Collections.AvaloniaList<ChatItemViewModel>)host.Chat.Items;
+                var text = new AssistantTextItem("Next, the pages in headless Chromium:", new ChatTimestamp("16:30", "2026-11-25 16:30"));
+                rows.AddRange([new UserTurnItem("render them"), text]);
+                host.Settle();
+                var list = host.View.FindControl<ItemsControl>("ChatItems")!;
+                var textRow = (ChatRowContainer)list.ContainerFromIndex(1)!;
+                var ending = textRow.Bounds.Height;
+                await Assert.That(textRow.Footer.IsVisible).IsTrue();
+
+                var group = new ToolGroupItem();
+                group.Add(new ToolCallItem("Bash", "", ToolCategory.Command));
+                rows.Add(group);
+                host.Settle();
+
+                await Assert.That(textRow.Footer.IsVisible).IsFalse();
+                await Assert.That(textRow.Bounds.Height).IsLessThan(ending);
+                var groupRow = (ChatRowContainer)list.ContainerFromIndex(2)!;
+                await Assert.That(groupRow.Footer.IsVisible).IsTrue();
+                // Against the card, not past the gap the card keeps below itself.
+                var card = groupRow.GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("toolGroup"));
+                var cardBottom = card.TranslatePoint(new Point(0, card.Bounds.Height), groupRow)!.Value.Y;
+                await Assert.That(groupRow.Footer.Bounds.Top - cardBottom).IsEqualTo(4);
+            } finally { await host.CloseAsync(); }
+        });
+
+    /// A whitespace-only message after the last tool call would be an empty row that took the reply's
+    /// time and Copy from the message above it, where nothing can be hovered to reveal them.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_whitespace_only_message_adds_no_row_and_leaves_the_reply_its_actions() =>
+        RunOnUiAsync(async () => {
+            var host = new Host(marks: false);
+            try {
+                const string prompt = """{"type":"user","timestamp":"2026-11-02T09:04:00Z","message":{"role":"user","content":"review it"}}""";
+                const string reply = """{"type":"assistant","timestamp":"2026-11-02T09:05:00Z","message":{"content":[{"type":"text","text":"The boundary checks match."}]}}""";
+                const string blank = """{"type":"assistant","timestamp":"2026-11-02T09:06:00Z","message":{"content":[{"type":"text","text":"\n\n"}]}}""";
+                await host.LoadAsync(Tmp.CreateFile("blank-tail.jsonl", [prompt, reply, ToolCallLine, ToolResultLine, blank]));
+
+                await Assert.That(host.Chat.Items.OfType<AssistantTextItem>().Select(static item => item.Text)).IsEquivalentTo(["The boundary checks match."]);
+                var last = host.View.GetVisualDescendants().OfType<ChatMessageRow>().Last();
+                host.Window.MouseMove(PresentAndLocate(host, last.GetVisualDescendants().OfType<MarkdownView>().Single()));
+                host.Settle();
+                await Assert.That(Copy(last)!.Opacity).IsEqualTo(1);
+                await Assert.That(Copy(last)!.FindAncestorOfType<ChatRowContainer>()!.DataContext).IsTypeOf<ToolGroupItem>();
+            } finally { await host.CloseAsync(); }
+        });
+
+    /// A prompt's marks share the hidden row under its bubble with its time and Copy, read from Copy at the
+    /// outer edge inwards, and the pointer reveals them there without first crossing the bubble.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Inactive_marks_reveal_with_time_and_copy() =>
@@ -2819,28 +2997,28 @@ public class ChatTabViewSmokeTests {
                     """{"type":"user","timestamp":"2026-11-02T09:04:00Z","message":{"role":"user","content":"ok"}}""",
                 ]));
                 var row = host.View.GetVisualDescendants().OfType<ChatMessageRow>().Single();
-                var body = row.GetVisualDescendants().OfType<MarkdownView>().Single();
                 var markButtons = row.GetVisualDescendants().OfType<Button>().ToArray();
                 var topic = markButtons.Single(b => b.Classes.Contains("topicHere"));
                 var bookmark = markButtons.Single(b => b.Classes.Contains("bookmarkHere"));
                 var time = MessageTime(row);
-                var copy = row.CopyAction!;
+                var copy = Copy(row)!;
+                var body = row.GetVisualDescendants().OfType<MarkdownView>().Single();
+                var bodyBottom = body.TranslatePoint(new Point(0, body.Bounds.Height), row)!.Value.Y;
+                var parts = new (string Name, Control Part)[] { ("Time", time), ("Topic", topic), ("Bookmark", bookmark), ("Copy", copy) };
+                await Assert.That(parts.OrderByDescending(p => p.Part.TranslatePoint(default, row)!.Value.X).Select(p => p.Name))
+                    .IsEquivalentTo(["Copy", "Bookmark", "Topic", "Time"], CollectionOrdering.Matching);
+                await Assert.That(new Control[] { copy, bookmark, topic, time }.All(part => part.TranslatePoint(default, row)!.Value.Y >= bodyBottom)).IsTrue();
 
                 var blank = row.TranslatePoint(new Point(2, row.Bounds.Height / 2), host.Window)!.Value;
                 host.Window.MouseMove(blank);
                 host.Settle();
                 await Assert.That(new[] { time.Opacity, copy.Opacity, topic.Opacity, bookmark.Opacity }).IsEquivalentTo([0d, 0d, 0d, 0d]);
-                host.Window.MouseMove(PresentAndLocate(host, bookmark));
-                Click(host, bookmark);
-                await Assert.That(host.Chat.Bookmarks.All).IsEmpty();
 
-                host.Window.MouseMove(PresentAndLocate(host, body));
-                var bookmarkPoint = PresentAndLocate(host, bookmark);
-                host.Window.MouseMove(bookmarkPoint);
+                host.Window.MouseMove(PresentAndLocate(host, bookmark));
                 host.Settle();
                 await Assert.That(new[] { time.Opacity, copy.Opacity, topic.Opacity, bookmark.Opacity }).IsEquivalentTo([1d, 1d, 1d, 1d]);
                 Click(host, bookmark);
-                await Assert.That(host.Chat.Bookmarks.All).Count().IsEqualTo(1);
+                await Assert.That(host.Chat.Items.OfType<UserTurnItem>().Single().Bookmark).IsSameReferenceAs(host.Chat.Bookmarks.All.Single());
 
                 host.Composer.Focus();
                 host.Window.MouseMove(blank);
@@ -2853,7 +3031,54 @@ public class ChatTabViewSmokeTests {
                 await Assert.That(new[] { time.Opacity, copy.Opacity, topic.Opacity, bookmark.Opacity }).IsEquivalentTo([1d, 1d, 1d, 1d]);
             } finally {
                 await host.CloseAsync();
-                reading.Apply(null);
+                AppearanceScope.ResetReading(reading);
+            }
+        });
+
+    /// A reply's marks sit once with its time and Copy, after its last row, read from Copy at the outer
+    /// edge inwards, and mark the reply's first message, so a topic or bookmark starts where the reply does.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_replys_marks_follow_its_copy_and_mark_its_first_message() =>
+        RunOnUiAsync(async () => {
+            var reading = new DesktopReadingResources(Application.Current!);
+            reading.Apply(new DesktopAppearancePreferences());
+            var host = new Host();
+            try {
+                const string prompt = """{"type":"user","timestamp":"2026-11-02T09:04:00Z","message":{"role":"user","content":"review it"}}""";
+                const string first = """{"type":"assistant","timestamp":"2026-11-02T09:05:00Z","message":{"content":[{"type":"text","text":"Checking the bounds."}]}}""";
+                const string last = """{"type":"assistant","timestamp":"2026-11-02T09:06:00Z","message":{"content":[{"type":"text","text":"The boundary checks match."}]}}""";
+                await host.LoadAsync(Tmp.CreateFile("reply-marks.jsonl", [prompt, first, ToolCallLine, ToolResultLine, last]));
+                var messages = host.Chat.Items.OfType<AssistantTextItem>().ToArray();
+                var footer = host.View.GetVisualDescendants().OfType<ReplyFooter>().Single(f => f.IsEffectivelyVisible);
+                await Assert.That(footer.FindAncestorOfType<ChatRowContainer>()!.DataContext).IsSameReferenceAs(messages[^1]);
+                var topic = footer.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("topicHere"));
+                var bookmark = footer.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("bookmarkHere"));
+                var copy = footer.GetVisualDescendants().OfType<MessageCopyButton>().Single();
+                var time = footer.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("messageTime"));
+                var parts = new (string Name, Control Part)[] { ("Time", time), ("Topic", topic), ("Bookmark", bookmark), ("Copy", copy) };
+                await Assert.That(parts.OrderBy(p => p.Part.TranslatePoint(default, footer)!.Value.X).Select(p => p.Name))
+                    .IsEquivalentTo(["Copy", "Bookmark", "Topic", "Time"], CollectionOrdering.Matching);
+                // Neither message row keeps marks of its own.
+                await Assert.That(host.View.GetVisualDescendants().OfType<ChatMessageRow>().Where(row => row.DataContext is AssistantTextItem)
+                    .SelectMany(row => row.GetVisualDescendants().OfType<Button>())
+                    .Any(b => b.Classes.Contains("topicHere") || b.Classes.Contains("bookmarkHere"))).IsFalse();
+
+                host.Window.MouseMove(PresentAndLocate(host, bookmark));
+                host.Settle();
+                await Assert.That(new[] { time.Opacity, copy.Opacity, topic.Opacity, bookmark.Opacity }).IsEquivalentTo([1d, 1d, 1d, 1d]);
+                Click(host, bookmark);
+                await Assert.That(messages[0].Bookmark).IsSameReferenceAs(host.Chat.Bookmarks.All.Single());
+                await Assert.That(messages[^1].Bookmark).IsNull();
+
+                Click(host, topic);
+                await Assert.That(messages[0].StartsTopic).IsTrue();
+                await Assert.That(messages[^1].StartsTopic).IsFalse();
+                var topicAt = host.Chat.Items.IndexOf(host.Chat.Items.OfType<ChatTopicItem>().Single());
+                await Assert.That(host.Chat.Items[topicAt + 1]).IsSameReferenceAs(messages[0]);
+            } finally {
+                await host.CloseAsync();
+                AppearanceScope.ResetReading(reading);
             }
         });
 
@@ -2870,13 +3095,13 @@ public class ChatTabViewSmokeTests {
                     """{"type":"assistant","timestamp":"2026-11-02T09:05:00Z","message":{"content":[{"type":"text","text":"See [docs](https://example.com/docs)."}]}}""",
                 ]));
                 var rows = host.View.GetVisualDescendants().OfType<ChatMessageRow>().ToArray();
-                var prompt = rows[0].CopyAction!;
+                var prompt = Copy(rows[0])!;
                 var copyButton = prompt.FindControl<Button>("CopyButton")!;
                 copyButton.Focus(NavigationMethod.Tab);
                 host.Settle();
                 await Assert.That(MessageTime(rows[0]).Opacity).IsEqualTo(1);
                 await Assert.That(prompt.Opacity).IsEqualTo(1);
-                await Assert.That(ControlAutomationPeer.CreatePeerForElement(MessageAuthor(rows[0])).GetName()).IsEqualTo("You");
+                await Assert.That(ControlAutomationPeer.CreatePeerForElement(MessageAuthor(rows[0])!).GetName()).IsEqualTo("You");
                 await Assert.That(ControlAutomationPeer.CreatePeerForElement(MessageTime(rows[0])).GetHelpText()).IsEqualTo(rows[0].Timestamp!.Tip);
                 await Assert.That(ControlAutomationPeer.CreatePeerForElement(copyButton).GetHelpText()).IsEqualTo(rows[0].AccessibleMetadata);
                 PaneCycle.Attach(host.Window);
@@ -2895,7 +3120,9 @@ public class ChatTabViewSmokeTests {
                 await Assert.That(assistant.IsKeyboardFocusWithin).IsTrue();
                 await Assert.That(MessageTime(assistant).Opacity).IsEqualTo(1);
                 await Assert.That(ToolTip.GetTip(MessageTime(assistant))).IsEqualTo(assistant.AccessibleMetadata);
-                await Assert.That(assistant.CopyAction!.Flavor).IsEqualTo(MarkdownFlavor.Chat);
+                await Assert.That(ControlAutomationPeer.CreatePeerForElement(Copy(assistant)!.FindControl<Button>("CopyButton")!).GetHelpText())
+                    .IsEqualTo(assistant.AccessibleMetadata);
+                await Assert.That(Copy(assistant)!.Flavor).IsEqualTo(MarkdownFlavor.Chat);
                 var prose = assistant.GetVisualDescendants().OfType<MarkdownView>().Single();
                 prose.SelectAll();
                 var p = PresentAndLocate(host, prose.GetVisualDescendants().OfType<TextBlock>().First(t => t.Classes.Contains("markdown-paragraph")));
@@ -2905,50 +3132,77 @@ public class ChatTabViewSmokeTests {
                 var menu = (Flyout)prose.ContextFlyout!;
                 await Assert.That(menu.IsOpen).IsTrue();
                 var panel = (StackPanel)menu.Content!;
-                await Assert.That(panel.Children.OfType<TextBlock>().Single().Text).IsEqualTo($"{host.Chat.AssistantTitle} · {assistant.Timestamp!.Tip}");
-                await Assert.That(panel.Children.OfType<Button>().Single(b => Equals(b.Content, "Copy")).IsEnabled).IsTrue();
+                await Assert.That(panel.Children.OfType<TextBlock>()).IsEmpty();
+                await Assert.That(panel.Children.OfType<Button>().Single(b => Equals(b.Content, "Copy selection")).IsEnabled).IsTrue();
                 var whole = panel.Children.OfType<Button>().Single(b => Equals(b.Content, "Copy message"));
                 await Assert.That(whole.IsVisible).IsTrue();
                 whole.Focus(NavigationMethod.Tab);
                 host.Window.MouseMove(new Point(4, 4));
                 host.Settle();
                 await Assert.That(menu.IsOpen).IsTrue();
-                await Assert.That(MessageTime(assistant).Opacity).IsEqualTo(1);
-                await Assert.That(assistant.CopyAction!.Opacity).IsEqualTo(1);
                 host.Press(PhysicalKey.Enter);
                 host.Settle();
                 await Assert.That(menu.IsOpen).IsFalse();
                 await Assert.That(await host.Window.Clipboard!.TryGetTextAsync()).IsEqualTo("See [docs](https://example.com/docs).");
 
-                var assistantCopy = assistant.CopyAction!.FindControl<Button>("CopyButton")!;
+                // The reply's footer follows the keyboard like the prompt's: a click hands it to the pointer, a key takes it back.
+                var replyCopy = Copy(assistant)!.FindControl<Button>("CopyButton")!;
                 host.Composer.Focus();
-                assistantCopy.Focus(NavigationMethod.Tab);
+                replyCopy.Focus(NavigationMethod.Tab);
+                host.Settle();
+                await Assert.That(Copy(assistant)!.Opacity).IsEqualTo(1);
+                var replyPoint = PresentAndLocate(host, replyCopy);
+                host.Window.MouseMove(replyPoint);
+                host.Window.MouseDown(replyPoint, MouseButton.Left);
+                host.Window.MouseUp(replyPoint, MouseButton.Left);
+                host.Window.MouseMove(new Point(4, 4));
+                host.Settle();
+                await Assert.That(replyCopy.IsFocused).IsTrue();
+                await Assert.That(Copy(assistant)!.Opacity).IsEqualTo(0);
+                host.Press(PhysicalKey.Space);
+                await Assert.That(Copy(assistant)!.Opacity).IsEqualTo(1);
+                // Shift+F10 on the reply's Copy opens the menu of the reply's message.
+                var messageMenu = (Flyout)assistant.ContextFlyout!;
                 host.Window.KeyPressQwerty(PhysicalKey.F10, RawInputModifiers.Shift);
                 host.Window.KeyReleaseQwerty(PhysicalKey.F10, RawInputModifiers.Shift);
                 host.Settle();
-                var rowMenu = (Flyout)assistant.ContextFlyout!;
+                await Assert.That(messageMenu.IsOpen).IsTrue();
+                await Assert.That(((StackPanel)messageMenu.Content!).Children.OfType<Button>().Single(b => Equals(b.Content, "Copy message")).IsVisible).IsTrue();
+                host.Press(PhysicalKey.Escape);
+                host.Settle();
+                await Assert.That(messageMenu.IsOpen).IsFalse();
+                // Focus comes back to the reply's Copy, and it is still shown.
+                await Assert.That(replyCopy.IsFocused).IsTrue();
+                await Assert.That(Copy(assistant)!.Opacity).IsEqualTo(1);
+
+                host.Composer.Focus();
+                copyButton.Focus(NavigationMethod.Tab);
+                host.Window.KeyPressQwerty(PhysicalKey.F10, RawInputModifiers.Shift);
+                host.Window.KeyReleaseQwerty(PhysicalKey.F10, RawInputModifiers.Shift);
+                host.Settle();
+                var rowMenu = (Flyout)rows[0].ContextFlyout!;
                 await Assert.That(rowMenu.IsOpen).IsTrue();
                 host.Press(PhysicalKey.Escape);
                 host.Settle();
                 await Assert.That(rowMenu.IsOpen).IsFalse();
-                await Assert.That(assistantCopy.IsFocused).IsTrue();
+                await Assert.That(copyButton.IsFocused).IsTrue();
                 // The control the keyboard returned to stays visible.
-                await Assert.That(assistant.CopyAction!.Opacity).IsEqualTo(1);
+                await Assert.That(Copy(rows[0])!.Opacity).IsEqualTo(1);
 
                 // A click on the focused Copy hands it to the pointer: leaving the message hides it.
-                var copyPoint = PresentAndLocate(host, assistantCopy);
+                var copyPoint = PresentAndLocate(host, copyButton);
                 host.Window.MouseMove(copyPoint);
                 host.Window.MouseDown(copyPoint, MouseButton.Left);
                 host.Window.MouseUp(copyPoint, MouseButton.Left);
                 host.Window.MouseMove(new Point(4, 4));
                 host.Settle();
-                await Assert.That(assistantCopy.IsFocused).IsTrue();
-                await Assert.That(assistant.CopyAction!.Opacity).IsEqualTo(0);
+                await Assert.That(copyButton.IsFocused).IsTrue();
+                await Assert.That(Copy(rows[0])!.Opacity).IsEqualTo(0);
                 // A key on it hands it back to the keyboard.
                 host.Press(PhysicalKey.Space);
-                await Assert.That(assistant.CopyAction!.Opacity).IsEqualTo(1);
+                await Assert.That(Copy(rows[0])!.Opacity).IsEqualTo(1);
                 // A tap on the keyboard-revealed Copy runs it, though the press hands the reveal away.
-                await assistant.CopyAction!.PendingCopyForTesting!;
+                await Copy(rows[0])!.PendingCopyForTesting!;
                 await host.Window.Clipboard!.SetTextAsync("before the tap");
                 using (var tap = host.Window.TouchBegin(copyPoint, RawInputModifiers.None))
                     host.Window.TouchEnd(tap, copyPoint, RawInputModifiers.None);
@@ -2956,7 +3210,7 @@ public class ChatTabViewSmokeTests {
                 // the tap's copy from an earlier one; the clipboard can.
                 await WaitUntilAsync(async () => {
                     host.Settle();
-                    return await host.Window.Clipboard!.TryGetTextAsync() == "See [docs](https://example.com/docs).";
+                    return await host.Window.Clipboard!.TryGetTextAsync() == "ok";
                 }, what: "the tap's copy on the clipboard");
 
                 var tabs = 0;
@@ -2965,26 +3219,22 @@ public class ChatTabViewSmokeTests {
                     tabs++;
                 }
                 await Assert.That(host.Composer.IsFocused).IsTrue();
-                assistantCopy.Focus(NavigationMethod.Tab);
+                copyButton.Focus(NavigationMethod.Tab);
                 host.Window.KeyPressQwerty(PhysicalKey.F10, RawInputModifiers.Shift);
                 host.Window.KeyReleaseQwerty(PhysicalKey.F10, RawInputModifiers.Shift);
                 host.Settle();
                 await Assert.That(rowMenu.IsOpen).IsTrue();
-                // The message chrome is not part of the redesign preview.
-                reading.Apply(null);
-                host.Settle();
-                await Assert.That(rowMenu.IsOpen).IsTrue();
-                await Assert.That(MessageTime(assistant).Opacity).IsEqualTo(1);
-                await Assert.That(MessageAuthor(assistant).IsEffectivelyVisible).IsFalse();
+                await Assert.That(MessageTime(rows[0]).Opacity).IsEqualTo(1);
+                await Assert.That(MessageAuthor(assistant)).IsNull();
             } finally {
                 await host.CloseAsync();
-                reading.Apply(null);
+                AppearanceScope.ResetReading(reading);
             }
         });
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Attachment_only_metadata_survives_touch_and_container_reuse() =>
+    public Task Attachment_only_metadata_survives_container_reuse() =>
         RunOnUiAsync(async () => {
             var reading = new DesktopReadingResources(Application.Current!);
             reading.Apply(new DesktopAppearancePreferences());
@@ -2998,19 +3248,10 @@ public class ChatTabViewSmokeTests {
                 var list = host.View.FindControl<ItemsControl>("ChatItems")!;
                 var firstContainer = list.ContainerFromIndex(0)!;
                 var first = host.View.GetVisualDescendants().OfType<ChatMessageRow>().Single();
-                var attachmentLabel = first.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Text == "synthetic.png");
-                var point = PresentAndLocate(host, attachmentLabel);
-                var menu = (Flyout)first.ContextFlyout!;
-                using (var touch = host.Window.TouchBegin(point, RawInputModifiers.None)) {
-                    for (var tries = 0; !menu.IsOpen && tries < 30; tries++) await Task.Delay(50);
-                    host.Window.TouchEnd(touch, point, RawInputModifiers.None);
-                }
-                host.Settle();
-                await Assert.That(menu.IsOpen).IsTrue();
-                await Assert.That(MessageTime(first).Opacity).IsEqualTo(1);
-                await Assert.That(first.CopyAction).IsNull();
-                await Assert.That(((StackPanel)menu.Content!).Children.OfType<TextBlock>().Single().Text).IsEqualTo($"You · {time.Tip}");
-                menu.Hide();
+                // Nothing in it can be copied as a message, so the row offers no menu of its own.
+                await Assert.That(first.ContextFlyout).IsNull();
+                await Assert.That(Copy(first)).IsNull();
+                await Assert.That(first.AccessibleMetadata).IsEqualTo($"You · {time.Tip}");
 
                 host.Composer.Focus();
                 first.Focus(NavigationMethod.Tab);
@@ -3025,6 +3266,7 @@ public class ChatTabViewSmokeTests {
                 var recycled = list.ContainerFromIndex(0)!;
                 await Assert.That(recycled).IsSameReferenceAs(firstContainer);
                 var rebound = recycled.GetVisualDescendants().OfType<ChatMessageRow>().Single();
+                await Assert.That(rebound).IsSameReferenceAs(first);
                 await Assert.That(rebound.AccessibleMetadata).IsEqualTo("You · Replacement 0");
                 await Assert.That(rebound.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "synthetic.png" && t.IsEffectivelyVisible)).IsFalse();
 
@@ -3049,16 +3291,183 @@ public class ChatTabViewSmokeTests {
                 await Assert.That(nextRow.AccessibleMetadata).IsEqualTo($"You · Replacement {nextUnrealized}");
             } finally {
                 await host.CloseAsync();
-                reading.Apply(null);
+                AppearanceScope.ResetReading(reading);
             }
         });
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_pressed_message_action_keeps_its_pointer_through_a_far_jump() =>
+        RunOnUiAsync(async () => {
+            var reading = new DesktopReadingResources(Application.Current!);
+            reading.Apply(new DesktopAppearancePreferences());
+            var host = new Host();
+            try {
+                var rows = (Avalonia.Collections.AvaloniaList<ChatItemViewModel>)host.Chat.Items;
+                rows.AddRange(Enumerable.Range(0, 200).Select(i => new UserTurnItem($"Prompt {i}")));
+                host.Settle();
+                var list = host.View.FindControl<ItemsControl>("ChatItems")!;
+                var row = list.GetRealizedContainers().SelectMany(c => c.GetVisualDescendants())
+                    .OfType<ChatMessageRow>().First(r => r.TranslatePoint(default, host.Scroll)!.Value.Y >= 0);
+                var message = row.DataContext;
+                var body = row.GetVisualDescendants().OfType<MarkdownView>().Single();
+                host.Window.MouseMove(PresentAndLocate(host, body));
+                var copy = Copy(row)!.FindControl<Button>("CopyButton")!;
+                var point = PresentAndLocate(host, copy);
+                IPointer? pointer = null;
+                copy.AddHandler(InputElement.PointerPressedEvent, (_, e) => pointer = e.Pointer,
+                    RoutingStrategies.Tunnel, handledEventsToo: true);
+                host.Window.MouseMove(point);
+                host.Window.MouseDown(point, MouseButton.Left);
+                var pressedTarget = pointer?.Captured as Visual;
+                await Assert.That(pressedTarget == copy || pressedTarget is not null && copy.IsVisualAncestorOf(pressedTarget)).IsTrue();
+                host.Composer.Focus();
+                list.ScrollIntoView(100);
+                host.Settle();
+                list.ScrollIntoView(120);
+                host.Settle();
+                await Assert.That(pointer!.Captured).IsSameReferenceAs(pressedTarget);
+                await Assert.That(copy.DataContext).IsSameReferenceAs(message);
+                host.Window.MouseUp(point, MouseButton.Left);
+                await Assert.That(pointer.Captured).IsNull();
+            } finally {
+                await host.CloseAsync();
+                AppearanceScope.ResetReading(reading);
+            }
+        });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Transcript_far_jumps_rebind_visible_actions_and_discard_removed_messages() =>
+        RunOnUiAsync(async () => {
+            var reading = new DesktopReadingResources(Application.Current!);
+            reading.Apply(new DesktopAppearancePreferences());
+            var host = new Host();
+            try {
+                var rows = (Avalonia.Collections.AvaloniaList<ChatItemViewModel>)host.Chat.Items;
+                var sender = new SenderLabel(default, null) { Title = "First participant" };
+                var image = Tmp.CreateFile("synthetic-preview.svg",
+                    """<svg xmlns="http://www.w3.org/2000/svg" width="24" height="16"><rect width="24" height="16" fill="blue" /></svg>""");
+                var first = new UserTurnItem("First prompt", [new UserAttachment("synthetic-preview.svg", image)],
+                    sender, new ChatTimestamp("10:00", "First timestamp"));
+                var tool = new ToolCallItem("Bash", "echo current", ToolCategory.Command, label: "Run") { PreviewPath = image };
+                const string reply = "Current **reply** with a [link](https://example.com/current).";
+                rows.AddRange(Enumerable.Range(0, 320).Select(i => i % 2 == 0
+                    ? (ChatItemViewModel)new UserTurnItem($"Prompt {i}")
+                    : new AssistantTextItem($"Reply {i}")));
+                rows[0] = first;
+                rows[160] = new UserTurnItem("Current prompt", time: new ChatTimestamp("11:00", "Current timestamp"));
+                rows[161] = new AssistantTextItem(reply);
+                rows[162] = tool;
+                host.Settle();
+                WheelUp(host);
+                host.Settle();
+
+                var list = host.View.FindControl<ItemsControl>("ChatItems")!;
+                ChatMessageRow Message(int index) => list.ContainerFromIndex(index)!.GetVisualDescendants()
+                    .OfType<ChatMessageRow>().Single();
+                MarkdownView Body(int index) => Message(index).GetVisualDescendants().OfType<MarkdownView>().Single();
+                void Jump(int index) {
+                    list.ScrollIntoView(index);
+                    host.Settle();
+                }
+
+                var attachment = Message(0).GetVisualDescendants().OfType<ToolImagePreview>().Single();
+                await attachment.Loading;
+                await Assert.That(attachment.CanCopyImage).IsTrue();
+                var firstBody = Body(0);
+                firstBody.SelectAll();
+                var oldCopy = Copy(Message(0))!.FindControl<Button>("CopyButton")!;
+                oldCopy.Focus(NavigationMethod.Tab);
+                host.Settle();
+                Jump(160);
+                await Assert.That(oldCopy.IsFocused).IsTrue();
+                await Assert.That(firstBody.Text).IsEqualTo(first.Text);
+                host.Window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+                host.Window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+                await Copy(Message(0))!.PendingCopyForTesting!;
+                await Assert.That(await host.Window.Clipboard!.TryGetTextAsync()).IsEqualTo(first.Text);
+                await Assert.That(Body(160).HasSelection).IsFalse();
+                await Assert.That(Body(161).Text).IsEqualTo(reply);
+
+                host.Composer.Focus();
+                Jump(0);
+                Jump(160);
+                await Assert.That(host.Composer.IsFocused).IsTrue();
+                await Assert.That(attachment.CanCopyImage).IsFalse();
+                await Assert.That(MessageTime(Message(160)).Text).IsEqualTo("11:00");
+                sender.Title = "Former participant";
+                await Assert.That(MessageAuthor(Message(160))!.Text).IsEqualTo("You");
+                var copy = Copy(Message(161))!;
+                copy.FindControl<Button>("CopyButton")!.Focus(NavigationMethod.Tab);
+                host.Window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+                host.Window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+                await copy.PendingCopyForTesting!;
+                // The tool call in place of the next prompt keeps the reply open through the message after it.
+                await Assert.That(await host.Window.Clipboard!.TryGetTextAsync()).IsEqualTo($"{reply}\n\nReply 163");
+
+                Jump(162);
+                var toolButton = list.ContainerFromIndex(162)!.GetVisualDescendants().OfType<Button>()
+                    .Single(button => button.Name == "ToolRowToggle");
+                Click(host, toolButton);
+                await Assert.That(tool.IsExpanded).IsTrue();
+                host.Composer.Focus();
+                Jump(0);
+                Jump(162);
+                var inspection = list.ContainerFromIndex(162)!.GetVisualDescendants().OfType<Border>()
+                    .Single(border => border.Name == "ToolInspection");
+                await Assert.That(inspection.IsEffectivelyVisible).IsTrue();
+                var toolImage = list.ContainerFromIndex(162)!.GetVisualDescendants().OfType<ToolImagePreview>().Single();
+                await toolImage.Loading;
+                await Assert.That(toolImage.CanCopyImage).IsTrue();
+
+                Jump(160);
+                var removedCopy = Copy(Message(160))!.FindControl<Button>("CopyButton")!;
+                removedCopy.Focus(NavigationMethod.Tab);
+                // A density change relays the transcript out under the focused action.
+                reading.Apply(new DesktopAppearancePreferences(DesktopDensity.Compact));
+                host.Settle();
+                await Assert.That(removedCopy.IsFocused).IsTrue();
+                await Assert.That(MessageTime(Message(160)).Text).IsEqualTo("11:00");
+                host.Window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+                host.Window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+                await Copy(Message(160))!.PendingCopyForTesting!;
+                await Assert.That(await host.Window.Clipboard!.TryGetTextAsync()).IsEqualTo("Current prompt");
+                rows.Clear();
+                rows.Add(new AssistantTextItem("Replacement feed"));
+                host.Settle();
+                await Assert.That(removedCopy.IsFocused).IsFalse();
+                await Assert.That(toolImage.CanCopyImage).IsFalse();
+                await Assert.That(host.View.GetVisualDescendants().OfType<MarkdownView>().Select(view => view.Text ?? ""))
+                    .IsEquivalentTo(["Replacement feed"]);
+            } finally {
+                await host.CloseAsync();
+                AppearanceScope.ResetReading(reading);
+            }
+        });
+
+
+    // A prompt's time and Copy sit in its row; a reply's in the footer after the reply's last row.
+    static IEnumerable<Visual> RowAndFooter(ChatMessageRow row) {
+        yield return row;
+        if (row.DataContext is not ChatItemViewModel { Reply: { } reply } || row.FindAncestorOfType<ItemsControl>() is not { } list) yield break;
+        foreach (var container in list.GetRealizedContainers().OfType<ChatRowContainer>()) {
+            if (container.DataContext is ChatItemViewModel { EndsReply: true } end && ReferenceEquals(end.Reply, reply))
+                yield return container.Footer;
+        }
+    }
+
     static TextBlock MessageTime(ChatMessageRow row) =>
-        row.GetVisualDescendants().OfType<TextBlock>()
+        RowAndFooter(row).SelectMany(static part => part.GetVisualDescendants()).OfType<TextBlock>()
             .Single(t => t.Classes.Contains("messageTime") && t.IsEffectivelyVisible);
 
-    static TextBlock MessageAuthor(ChatMessageRow row) =>
-        row.GetVisualDescendants().OfType<TextBlock>().Single(t => t.Classes.Contains("messageAuthor"));
+    static MessageCopyButton? Copy(ChatMessageRow row) =>
+        RowAndFooter(row).SelectMany(static part => part.GetVisualDescendants()).OfType<MessageCopyButton>()
+            .FirstOrDefault(copy => copy is { IsEffectivelyVisible: true, Text.Length: > 0 });
+
+    // Only a prompt can come from another participant, so only a prompt has a place for a name.
+    static TextBlock? MessageAuthor(ChatMessageRow row) =>
+        row.GetVisualDescendants().OfType<TextBlock>().SingleOrDefault(t => t.Classes.Contains("messageAuthor"));
 
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -3077,9 +3486,9 @@ public class ChatTabViewSmokeTests {
                 var messages = host.View.GetVisualDescendants().OfType<ChatMessageRow>().ToArray();
                 var user = messages[0];
                 var assistant = messages[1];
-                var author = MessageAuthor(user);
+                var author = MessageAuthor(user)!;
                 await Assert.That(author.IsEffectivelyVisible).IsFalse();
-                await Assert.That(MessageAuthor(assistant).IsEffectivelyVisible).IsFalse();
+                await Assert.That(MessageAuthor(assistant)).IsNull();
                 other.Title = "Riley";
                 other.IsOtherParticipant = true;
                 host.Settle();
@@ -3095,10 +3504,10 @@ public class ChatTabViewSmokeTests {
                 var prose = user.GetVisualDescendants().OfType<MarkdownView>().Single();
                 await Assert.That(time.TranslatePoint(default, user)!.Value.Y)
                     .IsGreaterThanOrEqualTo(prose.TranslatePoint(new Point(0, prose.Bounds.Height), user)!.Value.Y);
-                await Assert.That(user.CopyAction!.Opacity).IsEqualTo(1);
+                await Assert.That(Copy(user)!.Opacity).IsEqualTo(1);
             } finally {
                 await host.CloseAsync();
-                reading.Apply(null);
+                AppearanceScope.ResetReading(reading);
             }
         });
 
@@ -3121,14 +3530,14 @@ public class ChatTabViewSmokeTests {
             await Assert.That(((ToolCallItem)ToolRows(host.View)[0].DataContext!).Outcome).IsEqualTo(ToolOutcome.Running);
             var card = host.View.GetVisualDescendants().OfType<Border>().Single(b => b.Classes.Contains("toolGroup"));
             await Assert.That(card.Classes.Contains("folded")).IsTrue();
-            await Assert.That(card.Margin.Bottom).IsEqualTo(10);
+            var foldedGap = card.Margin.Bottom;
 
             Click(host, summary);
             await Assert.That(OnlyGroup(host).IsExpanded).IsTrue();
             await Assert.That(OnlyGroup(host).Summary).IsEqualTo("Ran a command, read a file");
             await Assert.That(ToolRows(host.View)).Count().IsEqualTo(3);
             await Assert.That(card.Classes.Contains("folded")).IsFalse();
-            await Assert.That(card.Margin.Bottom).IsEqualTo(22);
+            await Assert.That(card.Margin.Bottom).IsGreaterThan(foldedGap);
 
             Click(host, summary);
             await Assert.That(OnlyGroup(host).IsExpanded).IsFalse();

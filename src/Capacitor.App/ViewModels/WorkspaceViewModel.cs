@@ -47,9 +47,10 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         TerminalNotices.For(Terminal.State, Terminal.ReattachCommand, Terminal.DetachCommand, Terminal.RetryResolveCommand);
 
     // Keep the terminal laid out behind the centered notice so the attach can use its measured size.
+    // A session no restart resumed has no process, so its blank screen gives way to the notice too.
     public bool HasTerminalPaneNotice => IsTerminalActive && Terminal.State.Phase is
         TerminalSessionPhase.Resolving or TerminalSessionPhase.Connecting or TerminalSessionPhase.Resuming
-        or TerminalSessionPhase.NotFound or TerminalSessionPhase.Failed;
+        or TerminalSessionPhase.NotFound or TerminalSessionPhase.Failed or TerminalSessionPhase.Interrupted;
     public SessionConnectionPresentation? TerminalPaneNotice => HasTerminalPaneNotice ? ConnectionNotice ?? TerminalNotice : null;
     public bool ShowsTerminalSurface => IsTerminalActive && !HasTerminalPaneNotice;
 
@@ -259,7 +260,8 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             HandoffOutcomeReader? handoffOutcomes = null,
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             ComposerPickers? pickers = null,
-            Func<bool>? inAppPages = null, PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null) {
+            Func<bool>? inAppPages = null, IObservable<SessionModelCatalog>? models = null,
+            PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null) {
         AgentId = agentId;
         _drafts = drafts;
         _opener = opener;
@@ -345,7 +347,8 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             actions.OpenWorkItemInWeb, plans, planActivity, artefacts: Artefacts, serverLane: serverLane,
             canSendToAgent: () => Chat is { ShowsComposer: true, CanSendText: true },
             sendToAgent: text => Chat?.SendTextAsync(text) ?? Task.FromResult(false),
-            canDraftForAgent: () => Chat is { ShowsComposer: true }, draftForAgent: PrefillComposer, layout: workContextLayout);
+            canDraftForAgent: () => Chat is { ShowsComposer: true }, draftForAgent: PrefillComposer, models: models,
+            layout: workContextLayout);
         _showsProgressiveDisclosure = Observable.Switch(this.WhenAnyValue(w => w.IsChatActive, w => w.Chat, w => w.Subagent,
                 (active, chat, subagent) => active ? subagent?.Chat ?? chat : null)
             .Select(static chat => chat is null ? Observable.Return(false) : chat.WhenAnyValue(c => c.HasProgressiveDisclosureMarks)))
@@ -494,7 +497,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                     senders, readings?.Local, readings?.Clock, signInCompleted,
                     handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(sessionIds
                         .Select(sid => HandoffOutcomeReader.CardFor(handoffOutcomes, sid))),
-                    openLink: Artefacts.OpenLink, findMemory: finds, wakeUps: wakeUps, chatMarks: chatMarks,
+                    openLink: Artefacts.OpenLink, findMemory: finds, models: models, wakeUps: wakeUps, chatMarks: chatMarks,
                     viewerAccess: presence.Select(p => AgentViewerAccess.Unrestricted with { AtTerminal = p.Dto?.Kind == AgentActionService.AttachedKind })
                         .DistinctUntilChanged()) {
                     ShowTerminal = hasTerminal ? () => ActiveTab = WorkspaceTab.Terminal : null,

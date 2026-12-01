@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Windows.Input;
@@ -27,6 +28,10 @@ public partial class ChatTabView : UserControl {
     ChatTopics? _topics;
     MarkdownView? _currentFindView;
     ScrollViewer? _scroll;
+    ChatTailPanel? _tailPanel;
+    ScrollBar? _verticalScrollBar;
+    double _effectiveTopInset;
+    double _effectiveBottomInset;
     TextPresenter? _composerPresenter;
     readonly Composer _composer;
     bool _followTail = true;
@@ -88,27 +93,84 @@ public partial class ChatTabView : UserControl {
             handle.AddHandler(PointerWheelChangedEvent, OnReaderGesture, RoutingStrategies.Tunnel, handledEventsToo: true);
             handle.AddHandler(PointerWheelChangedEvent, OnChatWheelChanged, RoutingStrategies.Tunnel);
         }
+        ComposerBand.AddHandler(PointerWheelChangedEvent, OnReaderGesture, RoutingStrategies.Tunnel, handledEventsToo: true);
+        ComposerBand.AddHandler(PointerWheelChangedEvent, OnChatWheelChanged, RoutingStrategies.Tunnel);
+        ComposerBand.SizeChanged += (_, _) => UpdateModernScrollInsets();
+        ComposerBand.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateModernScrollInsets(); };
+        HandoffOutcomeCard.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateModernScrollInsets(); };
+        ChatConnectionBanner.PropertyChanged += (_, e) => { if (e.Property == IsVisibleProperty) UpdateModernScrollInsets(); };
         ComposerInput.TemplateApplied += (_, e) =>
             _composerPresenter = e.NameScope.Find<TextPresenter>("PART_TextPresenter");
         // The ScrollViewer is the list template's; it exists only once the list is first measured,
         // which for a surface built before its first layout is later than the first rows.
-        ChatItems.TemplateApplied += (_, _) => {
+        ChatItems.TemplateApplied += (_, e) => {
+            _tailPanel = e.NameScope.Find<ChatTailPanel>("ChatTail");
             var next = ChatItems.GetVisualDescendants().OfType<ScrollViewer>().FirstOrDefault();
-            if (ReferenceEquals(next, _scroll)) return;
-            DropToggleAnchor();
-            CancelSmoothScroll();
-            _thumbDragging = false;
-            _thumbFraction = null;
-            if (_scroll is not null) _scroll.ScrollChanged -= OnScrollChanged;
-            _scroll = next;
-            if (_scroll is not null) _scroll.ScrollChanged += OnScrollChanged;
+            if (!ReferenceEquals(next, _scroll)) {
+                DropToggleAnchor();
+                CancelSmoothScroll();
+                _thumbDragging = false;
+                _thumbFraction = null;
+                if (_scroll is not null) _scroll.ScrollChanged -= OnScrollChanged;
+                _scroll = next;
+                _verticalScrollBar = null;
+                if (_scroll is not null) _scroll.ScrollChanged += OnScrollChanged;
+            }
+            UpdateModernScrollInsets();
         };
     }
 
     void OnScalingChanged(object? sender, EventArgs e) =>
         (ChatItems.ItemsPanelRoot as ChatVirtualizingPanel)?.InvalidateReadingMeasurements();
 
+    void OnRootClassesChanged(object? sender, NotifyCollectionChangedEventArgs e) =>
+        UpdateModernScrollInsets();
+
+    protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
+        base.OnPropertyChanged(change);
+        if (change.Property == HeaderOverlapProperty) UpdateModernScrollInsets();
+    }
+
+    void UpdateModernScrollInsets() {
+        var glass = _pointerRoot?.Classes.Contains(DesktopModernChrome.GlassClass) == true;
+        Grid.SetRowSpan(ChatItems, glass ? 2 : 1);
+        var topOverlap = glass ? Math.Max(0, HeaderOverlap) : 0;
+        var hasTopBanner = HandoffOutcomeCard.IsVisible || ChatConnectionBanner.IsVisible;
+        Padding = hasTopBanner && topOverlap > 0 ? new Thickness(0, topOverlap, 0, 0) : default;
+        var topInset = hasTopBanner ? 0 : topOverlap;
+        var bottomInset = glass && ComposerBand.IsVisible ? Math.Max(0, ComposerBand.Bounds.Height) : 0;
+        _effectiveTopInset = topInset;
+        _effectiveBottomInset = bottomInset;
+        if (_tailPanel is not null) {
+            _tailPanel.TopInset = topInset;
+            _tailPanel.BottomInset = bottomInset;
+        }
+        FindBar.Margin = new Thickness(0, 10 + topInset, 22, 0);
+        ChatEmptyState.Margin = new Thickness(0, topInset, 0, bottomInset);
+        _verticalScrollBar ??= _scroll?.GetVisualDescendants().OfType<ScrollBar>()
+            .FirstOrDefault(sb => sb.Orientation == Avalonia.Layout.Orientation.Vertical && ReferenceEquals(sb.TemplatedParent, _scroll));
+        if (_verticalScrollBar is not null) {
+            var topBar = topInset > 0 ? topInset + 4 : 0;
+            var bottomBar = bottomInset > 0 ? bottomInset + 4 : 0;
+            if (_scroll is { Bounds.Height: > 64 } sv && topBar + bottomBar > sv.Bounds.Height - 48) {
+                var scale = Math.Max(0, sv.Bounds.Height - 48) / (topBar + bottomBar);
+                topBar *= scale;
+                bottomBar *= scale;
+            }
+            _verticalScrollBar.Margin = new Thickness(0, topBar, 0, bottomBar);
+        }
+    }
+
     internal ChatColumnSizing ColumnSizing { get; }
+
+    public static readonly StyledProperty<double> HeaderOverlapProperty =
+        AvaloniaProperty.Register<ChatTabView, double>(nameof(HeaderOverlap));
+
+    /// Vertical space occupied by the session header when the chat scrolls underneath it in Modern mode.
+    public double HeaderOverlap {
+        get => GetValue(HeaderOverlapProperty);
+        set => SetValue(HeaderOverlapProperty, value);
+    }
 
     public static readonly StyledProperty<double> LaneWidthProperty =
         AvaloniaProperty.Register<ChatTabView, double>(nameof(LaneWidth), double.PositiveInfinity);
@@ -137,7 +199,11 @@ public partial class ChatTabView : UserControl {
         _pointerRoot?.AddHandler(PointerReleasedEvent, OnPrimaryReleased, RoutingStrategies.Tunnel, handledEventsToo: true);
         _pointerRoot?.AddHandler(PointerCaptureLostEvent, OnPrimaryCaptureLost, handledEventsToo: true);
         if (_pointerRoot is Window window) window.Deactivated += OnWindowDeactivated;
-        if (_pointerRoot is not null) _pointerRoot.ScalingChanged += OnScalingChanged;
+        if (_pointerRoot is not null) {
+            _pointerRoot.ScalingChanged += OnScalingChanged;
+            _pointerRoot.Classes.CollectionChanged += OnRootClassesChanged;
+        }
+        UpdateModernScrollInsets();
     }
 
     /// The window reuses this view for every session it opens, so the reading position belongs to
@@ -181,8 +247,12 @@ public partial class ChatTabView : UserControl {
         _pointerRoot?.RemoveHandler(PointerReleasedEvent, OnPrimaryReleased);
         _pointerRoot?.RemoveHandler(PointerCaptureLostEvent, OnPrimaryCaptureLost);
         if (_pointerRoot is Window window) window.Deactivated -= OnWindowDeactivated;
-        if (_pointerRoot is not null) _pointerRoot.ScalingChanged -= OnScalingChanged;
+        if (_pointerRoot is not null) {
+            _pointerRoot.ScalingChanged -= OnScalingChanged;
+            _pointerRoot.Classes.CollectionChanged -= OnRootClassesChanged;
+        }
         _pointerRoot = null;
+        UpdateModernScrollInsets();
         base.OnDetachedFromVisualTree(e);
     }
 
@@ -280,7 +350,13 @@ public partial class ChatTabView : UserControl {
     void OnChatWheelChanged(object? sender, PointerWheelEventArgs e) {
         if (e.Handled || e.KeyModifiers != KeyModifiers.None || OriginatesFromTextBox(e)) return;
         EnsureChatScroll();
-        if (_scroll is null || DefersToInnerScroll(e)) return;
+        if (_scroll is null) return;
+        if (InnerScrollUnder(e) is { } inner) {
+            // An inner viewer keeps the wheel even at its end, so a flick's momentum does not carry on into the chat.
+            CancelSmoothScroll();
+            if (!CanScrollToward(inner, e.Delta.Y)) e.Handled = true;
+            return;
+        }
         var delta = -e.Delta.Y * WheelStep;
         if (Math.Abs(delta) < 0.01) return;
         e.Handled = true;
@@ -351,20 +427,21 @@ public partial class ChatTabView : UserControl {
         _lastSmoothFrame = default;
     }
 
-    // A markdown row hosts a ScrollViewer whose scrolling is disabled. Only an inner viewer
-    // that can still move in this direction owns the notch.
-    bool DefersToInnerScroll(PointerWheelEventArgs e) {
-        if (e.Source is not Visual visual) return false;
+    // A markdown row hosts a ScrollViewer whose scrolling is disabled; only one with somewhere to
+    // scroll owns the wheel.
+    ScrollViewer? InnerScrollUnder(PointerWheelEventArgs e) {
+        if (e.Source is not Visual visual) return null;
         foreach (var inner in visual.GetSelfAndVisualAncestors().OfType<ScrollViewer>()) {
-            if (ReferenceEquals(inner, _scroll)) return false;
+            if (ReferenceEquals(inner, _scroll)) return null;
             if (inner.VerticalScrollBarVisibility == ScrollBarVisibility.Disabled) continue;
-            var range = inner.Extent.Height - inner.Viewport.Height;
-            if (range <= 1) continue;
-            var towardStart = e.Delta.Y > 0;
-            if (towardStart ? inner.Offset.Y <= 0.5 : inner.Offset.Y >= range - 0.5) continue;
-            return true;
+            if (inner.Extent.Height - inner.Viewport.Height > 1) return inner;
         }
-        return false;
+        return null;
+    }
+
+    static bool CanScrollToward(ScrollViewer inner, double wheelDeltaY) {
+        var range = inner.Extent.Height - inner.Viewport.Height;
+        return wheelDeltaY > 0 ? inner.Offset.Y > 0.5 : inner.Offset.Y < range - 0.5;
     }
 
     void OnChatThumbDrag(object? sender, RoutedEventArgs e) {
@@ -449,7 +526,10 @@ public partial class ChatTabView : UserControl {
         if (sender is Control { DataContext: ToolCallItem item }) item.CancelOpenFile();
     }
 
-    void OnToolSummaryClick(object? sender, RoutedEventArgs e) {
+    void OnToolSummaryClick(object? sender, RoutedEventArgs e) => KeepToggleInPlace(sender);
+
+    /// Holds a fold or topic toggle under the pointer while the rows above it change.
+    internal void KeepToggleInPlace(object? sender) {
         EnsureChatScroll();
         // A topic unfolding at the bottom of the chat keeps the chat at the bottom, as new rows would.
         if (sender is Control { DataContext: ChatTopicItem } && _scroll is { } scroll
@@ -498,17 +578,24 @@ public partial class ChatTabView : UserControl {
 
     void OnToolRowGotFocus(object? sender, FocusChangedEventArgs e) {
         if (e.NavigationMethod is not (NavigationMethod.Tab or NavigationMethod.Directional)
-            || sender is not Button { DataContext: ToolCallItem { IsExpanded: true } } button
+            || sender is not Button { DataContext: ToolCallItem } button
             || !ReferenceEquals(e.Source, button)) return;
         EnsureChatScroll();
-        if (_scroll is null || button.TranslatePoint(default, _scroll) is not { } point
-            || point.Y >= 0 && point.Y + button.Bounds.Height <= _scroll.Viewport.Height) return;
-        // Chat disables automatic focus scrolling; returning from output must still expose
-        // the row's collapse action without changing pointer-driven reading positions.
+        if (_scroll is null || button.TranslatePoint(default, _scroll) is not { } point) return;
+        var findBottom = FindBar.IsVisible ? FindBar.Bounds.Bottom + 8 : 0;
+        var clearTop = Math.Max(_effectiveTopInset, findBottom);
+        var clearBottom = Math.Max(clearTop + 24, _scroll.Viewport.Height - _effectiveBottomInset);
+        if (point.Y >= clearTop && point.Y + button.Bounds.Height <= clearBottom) return;
+        // Chat disables automatic focus scrolling, and BringIntoView counts the band under a Modern
+        // header or composer as visible, so a keyboard-focused toggle is placed in the clear band here.
         _followTail = false;
         CancelSmoothScroll();
         DropToggleAnchor();
-        button.BringIntoView();
+        var delta = point.Y < clearTop
+            ? point.Y - clearTop - 8
+            : (point.Y + button.Bounds.Height) - clearBottom + 8;
+        var maxOffset = Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height);
+        _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + delta, 0, maxOffset));
     }
 
     void CaptureToggleAnchor(object? source) {
@@ -602,7 +689,10 @@ public partial class ChatTabView : UserControl {
     Button? ToolSummaryFor(object item) {
         if (_anchorSummary is { } cached && ReferenceEquals(cached.DataContext, item)
             && cached.GetVisualAncestors().Any(ancestor => ReferenceEquals(ancestor, ChatItems))) return cached;
-        _anchorSummary = ChatItems.ContainerFromItem(item)?.GetVisualDescendants().OfType<Button>()
+        // A reply's topic toggle marks its first message but sits after its last row.
+        var own = ChatItems.ContainerFromItem(item);
+        _anchorSummary = (own is null ? [] : new[] { own }).Concat(ChatItems.GetRealizedContainers())
+            .SelectMany(container => container.GetVisualDescendants().OfType<Button>())
             .FirstOrDefault(button => KeepsPlace(button) && ReferenceEquals(button.DataContext, item));
         return _anchorSummary;
     }
@@ -699,7 +789,7 @@ public partial class ChatTabView : UserControl {
         const double step = 18;
         var y = _dragInScroll.Y;
         var height = _scroll.Viewport.Height;
-        var delta = y < edge ? -step : y > height - edge ? step : 0.0;
+        var delta = y < _effectiveTopInset + edge ? -step : y > height - _effectiveBottomInset - edge ? step : 0.0;
         if (Math.Abs(delta) < 0.01) return;
         var max = Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height);
         var next = Math.Clamp(_scroll.Offset.Y + delta, 0, max);
@@ -741,6 +831,16 @@ public partial class ChatTabView : UserControl {
 
     internal void RemoveSelection(MarkdownView view) {
         if (_selectedMarkdown.Remove(view)) RefreshSelectionFollowTail();
+    }
+
+    internal Visual? CapturedTranscriptElement => _primaryPointer?.Captured as Visual;
+
+    internal void ReleaseRecycledMarkdown(MarkdownView view) {
+        if (_dragView == view) {
+            _dragView = null;
+            _dragSelecting = false;
+        }
+        if (_currentFindView == view) _currentFindView = null;
     }
 
     bool SelectionHeld() => _selectedMarkdown.Any(static view => view.IsEffectivelyVisible);
@@ -825,8 +925,15 @@ public partial class ChatTabView : UserControl {
         CancelSmoothScroll();
         var wasGesture = _readerGesture;
         _readerGesture = true;
-        if (up) _scroll.PageUp();
-        else _scroll.PageDown();
+        if (_effectiveTopInset <= 0 && _effectiveBottomInset <= 0) {
+            if (up) _scroll.PageUp();
+            else _scroll.PageDown();
+        } else {
+            // A page is what the reader can see between a Modern header and composer, not the whole viewport.
+            var page = Math.Max(24, _scroll.Viewport.Height - _effectiveTopInset - _effectiveBottomInset);
+            var max = Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height);
+            _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + (up ? -page : page), 0, max));
+        }
         if (!wasGesture) Dispatcher.UIThread.Post(() => _readerGesture = false, DispatcherPriority.Background);
         return true;
     }
@@ -882,14 +989,15 @@ public partial class ChatTabView : UserControl {
         ChatItems.UpdateLayout();
         if (ChatItems.ContainerFromIndex(index) is not { } row || row.TranslatePoint(default, _scroll) is not { } top) return;
         var max = Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height);
-        _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + top.Y - RevealGap, 0, max));
+        var clearHeight = Math.Max(1, _scroll.Viewport.Height - _effectiveTopInset - _effectiveBottomInset);
+        _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + top.Y - _effectiveTopInset - RevealGap, 0, max));
         foreach (var held in _selectedMarkdown.ToArray()) held.ClearSelection();
         if (quote is null) return;
         foreach (var text in row.GetVisualDescendants().OfType<MarkdownView>()) {
             if (text.Highlight(quote) is not { } found) continue;
             ChatItems.UpdateLayout();
-            if (text.TranslatePoint(found.Position, _scroll) is { } at && at.Y + found.Height > _scroll.Viewport.Height - RevealGap)
-                _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + at.Y - _scroll.Viewport.Height / 3, 0, max));
+            if (text.TranslatePoint(found.Position, _scroll) is { } at && at.Y + found.Height > _scroll.Viewport.Height - _effectiveBottomInset - RevealGap)
+                _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + at.Y - (_effectiveTopInset + clearHeight / 3), 0, max));
             return;
         }
     }
@@ -957,7 +1065,7 @@ public partial class ChatTabView : UserControl {
         var first = int.MaxValue;
         foreach (var container in ChatItems.GetRealizedContainers()) {
             if (!container.IsVisible || container.TranslatePoint(new Point(0, container.Bounds.Height), _scroll) is not { } bottom) continue;
-            if (bottom.Y <= 0) continue;
+            if (bottom.Y <= _effectiveTopInset) continue;
             var index = ChatItems.IndexFromContainer(container);
             if (index >= 0) first = Math.Min(first, index);
         }
@@ -1006,7 +1114,8 @@ public partial class ChatTabView : UserControl {
         if (Locate(index, match.Ordinal) is not { } target) return;
         Mark(target.View, target.Ordinal);
         if (target.View.TranslatePoint(target.Bounds.Center, _scroll) is not { } center) return;
-        var offset = _scroll.Offset.Y + center.Y - _scroll.Viewport.Height / 2;
+        var visibleMiddle = _effectiveTopInset + Math.Max(0, _scroll.Viewport.Height - _effectiveTopInset - _effectiveBottomInset) / 2;
+        var offset = _scroll.Offset.Y + center.Y - visibleMiddle;
         var max = Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height);
         _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(offset, 0, max));
     }
@@ -1029,7 +1138,7 @@ public partial class ChatTabView : UserControl {
         _scroll is not null
         && view.TranslatePoint(bounds.TopLeft, _scroll) is { } top
         && view.TranslatePoint(bounds.BottomRight, _scroll) is { } bottom
-        && top.Y >= 0 && bottom.Y <= _scroll.Viewport.Height;
+        && top.Y >= _effectiveTopInset && bottom.Y <= _scroll.Viewport.Height - _effectiveBottomInset;
 
     void Mark(MarkdownView view, int ordinal) {
         view.SetCurrentFind(ordinal);

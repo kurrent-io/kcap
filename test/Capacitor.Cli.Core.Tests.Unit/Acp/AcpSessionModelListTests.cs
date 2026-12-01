@@ -144,6 +144,18 @@ public class AcpSessionModelListTests {
             .IsEquivalentTo(new[] { "good" });
     }
 
+    /// <summary>Every launch reads the list, so a null choice must cost only itself, not the launch.</summary>
+    [Test]
+    public async Task ANullModelChoice_IsDroppedAndItsSiblingsKept() {
+        var element = Result("""
+            { "sessionId": "s",
+              "configOptions": [ { "id": "model", "options": [ null, { "value": "good", "name": "g" } ] } ] }
+            """);
+
+        await Assert.That(AcpSessionModelList.Extract(element).Select(m => m.ModelId))
+            .IsEquivalentTo(new[] { "good" });
+    }
+
     /// <summary>
     /// A <c>models</c> entry with no <c>modelId</c> must be dropped, not passed on.
     ///

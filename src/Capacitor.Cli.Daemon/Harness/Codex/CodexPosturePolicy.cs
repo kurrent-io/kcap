@@ -12,9 +12,10 @@ namespace Capacitor.Cli.Daemon.Harness.Codex;
 /// echo can never diverge from the argv).
 ///
 /// Selection applies ONLY to interactive daemon-owned-worktree launches. A borrowed cwd is the
-/// user's real checkout and is always read-only; a review-flow reviewer is unattended and always
-/// runs with approvals off. Those two values are containment guarantees, not preferences, so a
-/// posture supplied for either fails the launch rather than being silently dropped or honoured.
+/// user's real checkout and is always read-only, with approvals off for a borrowed reviewer; a
+/// review launch in an owned worktree always runs on Codex auto-review. Those values are guarantees,
+/// not preferences, so a posture supplied for either fails the launch rather than being silently
+/// dropped or honoured.
 /// </summary>
 internal static class CodexPosturePolicy {
     static readonly HashSet<string> Sandboxes = new(StringComparer.Ordinal) {
@@ -88,6 +89,16 @@ internal static class CodexPosturePolicy {
             ? posture.ApprovalsReviewer
             : null;
 
+    /// <summary>The effective reviewer: the selected one on an interactive launch, Codex's auto-review
+    /// for a PR review or review-flow reviewer in an owned worktree, else null. A borrowed reviewer gets
+    /// none: approvals are off there, and auto-review could approve a write into the user's checkout.</summary>
+    public static string? Reviewer(WorkLocation work, bool isReview, bool isReviewFlow, CodexLaunchPosture? posture) =>
+        posture is not null
+            ? Reviewer(posture)
+            : (isReview || isReviewFlow) && work != WorkLocation.BorrowedCwd
+                ? CodexApprovalsReviewers.AutoReview
+                : null;
+
     /// <summary>The effective sandbox/approval pair: the selected posture when one is present, else
     /// the derived containment defaults. Callers establish eligibility via
     /// <see cref="RejectionReason"/> before passing a non-null posture.</summary>
@@ -95,6 +106,7 @@ internal static class CodexPosturePolicy {
             WorkLocation work, bool isReviewFlow, CodexLaunchPosture? posture) =>
         posture is not null
             ? (posture.Sandbox, posture.Approval)
-            : (work == WorkLocation.BorrowedCwd ? "read-only" : "workspace-write",
-               isReviewFlow ? "never" : "on-request");
+            : work == WorkLocation.BorrowedCwd
+                ? ("read-only", isReviewFlow ? "never" : "on-request")
+                : ("workspace-write", "on-request");
 }

@@ -782,6 +782,9 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// <inheritdoc cref="IAcpTranscriptSource.ResolvedModel"/>
     public string? ResolvedModel { get; private set; }
 
+    /// <summary>The models the vendor offered when this session started; empty when it published none.</summary>
+    public IReadOnlyList<AvailableModelDto> AvailableModels { get; private set; } = [];
+
     readonly HostedAgentCommandsRelay _commandsRelay = new();
 
     /// <inheritdoc/>
@@ -1005,6 +1008,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         // signal EmitModelFallbackNote and registration rely on).
         if (ResolvedModel is null && string.IsNullOrWhiteSpace(requestedModel))
             ResolvedModel = AcpSessionModelList.ExtractCurrentModel(sessionNewResult);
+
+        AvailableModels = AcpSessionModelList.Extract(sessionNewResult);
 
         // Some vendors carry availableCommands on the session/new result; a later
         // available_commands_update supersedes it. Only publish a non-empty handshake snapshot — a

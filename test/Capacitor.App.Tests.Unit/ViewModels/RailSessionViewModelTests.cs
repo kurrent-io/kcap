@@ -3,6 +3,7 @@ using System.Collections.Frozen;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Capacitor.App.Services;
+using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
@@ -225,6 +226,22 @@ public class RailSessionViewModelTests {
 
             await Assert.That(row.HasWakeUp).IsFalse();
             await Assert.That(row.Status.Tip).DoesNotContain("Wake-up");
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_status_tip_labels_a_remote_model_from_its_daemon_catalog_once_it_arrives() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var feeds = new SessionModelFeeds();
+            var remote = RemoteRow("a1") with { Vendor = "cursor", Model = "composer-2.5[fast=true]" };
+            using var row = new RailSessionViewModel(remote, new BehaviorSubject<string?>(null), NoPending, NotStale,
+                _ => { }, _ => { }, TimeProvider.System, models: feeds.Catalog);
+            await Assert.That(row.Status.Tip).Contains("Model\ncomposer-2.5[fast=true]");
+
+            feeds.Registry.OnNext([SessionModelFeeds.Daemon("work-mac", "u1", "cursor", ("composer-2.5", "Composer 2.5"))]);
+
+            await Assert.That(row.Status.Tip).Contains("Model\nComposer 2.5 (fast=true)");
         });
     }
 
@@ -489,18 +506,24 @@ public class RailSessionViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_remote_row_greys_out_while_the_lane_is_stale_and_a_local_row_never_does() {
+    public async Task A_remote_row_says_it_cannot_update_while_the_lane_is_down_and_a_local_row_never_does() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var stale = new BehaviorSubject<bool>(true);
             using var remote = new RailSessionViewModel(RemoteRow("r1"), new BehaviorSubject<string?>(null), NoPending, stale, _ => { }, _ => { }, TimeProvider.System);
             using var local = new RailSessionViewModel(LocalRow("a1"), new BehaviorSubject<string?>(null), NoPending, stale, _ => { }, _ => { }, TimeProvider.System);
-            await Assert.That(remote.IsStale).IsTrue();
-            await Assert.That(local.IsStale).IsFalse();
+            await Assert.That(remote.LaneNote).IsEqualTo(RailSessionViewModel.LaneStaleNote);
+            await Assert.That(remote.RowAccessibleName).EndsWith(", " + RailSessionViewModel.LaneStaleNote);
+            await Assert.That(KcapTip.Session(remote.Status, remote.Primary, remote.MachineBadge, remote.CheckoutPath, remote.LaneNote).Description)
+                .Contains(RailSessionViewModel.LaneStaleNote);
+            await Assert.That(local.LaneNote).IsNull();
+            await Assert.That(local.RowAccessibleName).IsEqualTo(local.SessionAccessibleName);
 
             stale.OnNext(false);
-            await Assert.That(remote.IsStale).IsFalse();
+            await Assert.That(remote.LaneNote).IsNull();
+            await Assert.That(remote.RowAccessibleName).IsEqualTo(remote.SessionAccessibleName);
         });
     }
+
 
     /// A background command keeps a finished turn Working, as a live subagent does, and the row
     /// reads Idle again once the command ends. The count is keyed by lane: an unproven twin on the
@@ -837,7 +860,7 @@ public class RailSessionViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_stale_server_row_greys_out_and_reads_stale() {
+    public async Task A_stale_server_row_reads_stale_and_its_name_says_what_stale_means() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var laneStale = new BehaviorSubject<bool>(false);
             using var fresh = new RailSessionViewModel(ServerRow(status: "active"), new BehaviorSubject<string?>(null), NoPending, laneStale,
@@ -845,13 +868,54 @@ public class RailSessionViewModelTests {
             using var idle = new RailSessionViewModel(ServerRow(status: "active", stale: true), new BehaviorSubject<string?>(null), NoPending, laneStale,
                 _ => { }, _ => { }, At(Started));
 
-            await Assert.That(fresh.IsStale).IsFalse();
-            await Assert.That(idle.IsStale).IsTrue();
             await Assert.That(fresh.Status.Label).IsEqualTo("Running");
+            await Assert.That(fresh.RowAccessibleName).IsEqualTo("Desktop app RAM growth");
             await Assert.That(idle.Status.Label).IsEqualTo("Stale");
+            await Assert.That(idle.RowAccessibleName).IsEqualTo("Desktop app RAM growth, Stale: No activity for over an hour");
             laneStale.OnNext(true);
-            await Assert.That(fresh.IsStale).IsTrue();
             await Assert.That(fresh.Status.Label).IsEqualTo("Running");
+            await Assert.That(fresh.RowAccessibleName).IsEqualTo($"Desktop app RAM growth, {RailSessionViewModel.LaneStaleNote}");
+            await Assert.That(idle.RowAccessibleName)
+                .IsEqualTo($"Desktop app RAM growth, Stale: No activity for over an hour, {RailSessionViewModel.LaneStaleNote}");
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Simplified_row_updates_untitled_launch_stage_inline_pr_compact_age_buckets_and_terminal_notes() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var pending = AgentRow.FromPending(
+                new PendingLaunchDto("p1", "claude", "/repo", null, Started, "session_created"), Repo);
+            using var pendingVm = new RailSessionViewModel(pending, new BehaviorSubject<string?>(null), NoPending, NotStale,
+                _ => { }, _ => { }, At(Started));
+            var stageTitleBefore = pendingVm.DisplayTitle;
+            var notified = new List<string?>();
+            pendingVm.PropertyChanged += (_, e) => notified.Add(e.PropertyName);
+            pendingVm.Update(AgentRow.FromPending(
+                new PendingLaunchDto("p1", "claude", "/repo", null, Started, "spawned"), Repo));
+            await Assert.That(pendingVm.DisplayTitle).IsNotEqualTo(stageTitleBefore);
+            await Assert.That(pendingVm.DisplayTitle).IsEqualTo(LaunchStages.Label("spawned"));
+            await Assert.That(notified).Contains(nameof(RailSessionViewModel.DisplayTitle));
+
+            using var summaries = new BehaviorSubject<IReadOnlyDictionary<string, RailPullRequestSummary>>(
+                new Dictionary<string, RailPullRequestSummary> {
+                    ["s1"] = new([new(PullRequestWire.Subject(FakePullRequestSource.Link(42)), "PR", "Open")]),
+                });
+            using var doneWithPr = new RailSessionViewModel(ServerRow(), new BehaviorSubject<string?>(null), NoPending, NotStale,
+                _ => { }, _ => { }, At(Ended.AddDays(95)), pullRequests: summaries);
+            await Assert.That(doneWithPr.HasSimplifiedSubline).IsFalse();
+            await Assert.That(doneWithPr.ShowsInlinePullRequest).IsTrue();
+            await Assert.That(doneWithPr.CompactAge).IsEqualTo("3mo");
+
+            doneWithPr.Update(ServerRow(status: "active"));
+            await Assert.That(doneWithPr.IsTerminalSession).IsTrue();
+            await Assert.That(doneWithPr.CompactSubtleMeta).Contains("terminal");
+            await Assert.That(doneWithPr.HasSimplifiedSubline).IsTrue();
+            await Assert.That(doneWithPr.ShowsInlinePullRequest).IsFalse();
+
+            using var yearOld = new RailSessionViewModel(ServerRow(), new BehaviorSubject<string?>(null), NoPending, NotStale,
+                _ => { }, _ => { }, At(Ended.AddDays(400)));
+            await Assert.That(yearOld.CompactAge).IsEqualTo("1y");
         });
     }
 }

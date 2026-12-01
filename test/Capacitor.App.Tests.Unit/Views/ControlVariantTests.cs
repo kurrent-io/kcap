@@ -20,7 +20,7 @@ public class ControlVariantTests {
         "onboardingPrimary", "onboardingSecondary", "onboardingQuiet", "onboardingLink",
     }.Select(v => (Func<string>)(() => v));
 
-    readonly record struct Look(Color Background, Color Border, Color Foreground, double Opacity);
+    readonly record struct Look(Color Background, Color Border, Color Foreground, double Opacity, BoxShadows Shadow);
 
     sealed class Rig : IDisposable {
         public Window Window { get; }
@@ -50,12 +50,16 @@ public class ControlVariantTests {
         public void Hover() { Window.MouseMove(Centre); Pump(); }
         public void Press() { Window.MouseMove(Centre); Window.MouseDown(Centre, MouseButton.Left); Pump(); }
         public void Release() { Window.MouseUp(Centre, MouseButton.Left); Window.MouseMove(new Point(1, 1)); Pump(); }
-        public void TabFocus() { Button.Focus(NavigationMethod.Tab); Pump(); }
+        public void TabFocus() {
+            Window.GetVisualDescendants().OfType<TextBox>().First().Focus(NavigationMethod.Pointer);
+            Button.Focus(NavigationMethod.Tab);
+            Pump();
+        }
 
         public Look Read() {
             var presenter = Button.GetVisualDescendants().OfType<ContentPresenter>().First(p => p.Name == "PART_ContentPresenter");
             var background = Over(Solid(presenter.Background), Canvas);
-            return new(background, Over(Solid(presenter.BorderBrush), background), Over(Solid(presenter.Foreground), background), Button.Opacity * presenter.Opacity);
+            return new(background, Over(Solid(presenter.BorderBrush), background), Over(Solid(presenter.Foreground), background), Button.Opacity * presenter.Opacity, presenter.BoxShadow);
         }
 
         public void Dispose() => Window.Close();
@@ -149,16 +153,20 @@ public class ControlVariantTests {
     });
 
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public Task The_preview_keeps_unchecked_choice_controls_distinguishable_from_their_surface(bool light) => AvaloniaSession.RunOnUiAsync(async () => {
+    [Arguments(true, DesktopLookAndFeel.Classic)]
+    [Arguments(false, DesktopLookAndFeel.Classic)]
+    [Arguments(true, DesktopLookAndFeel.Modern)]
+    [Arguments(false, DesktopLookAndFeel.Modern)]
+    public Task Each_theme_keeps_unchecked_choice_controls_distinguishable_from_their_surface(bool light, DesktopLookAndFeel lookAndFeel) => AvaloniaSession.RunOnUiAsync(async () => {
         var app = Application.Current!;
-        var palette = new ClassicPreviewPalette(app);
+        var palette = new DesktopPalette(app);
+        using var chrome = new DesktopModernChrome(app, () => false);
         var radio = new RadioButton { Content = "Branch" };
         var check = new CheckBox { Content = "Include drafts" };
         var window = new Window { Content = new StackPanel { Children = { radio, check } } };
         try {
-            await Assert.That(palette.TryApply(light ? ClassicAppearance.Light : ClassicAppearance.Dark)).IsTrue();
+            await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            chrome.Apply(lookAndFeel, highContrast: false);
             var surface = (ISolidColorBrush)app.FindResource("KcapSurfaceBrush")!;
             window.Background = surface;
             window.Show();
@@ -169,15 +177,18 @@ public class ControlVariantTests {
             await Assert.That(Contrast(Over(Solid(frame.BorderBrush), surface.Color), surface.Color)).IsGreaterThanOrEqualTo(3.0);
         } finally {
             window.Close();
-            palette.TryApply(ClassicAppearance.Original);
+            palette.TryApply(DesktopTheme.Light);
         }
     });
 
     [Test]
-    public async Task Higher_contrast_strengthens_faded_code_and_preserves_hover_readability() =>
+    [Arguments(DesktopLookAndFeel.Classic)]
+    [Arguments(DesktopLookAndFeel.Modern)]
+    public async Task Higher_contrast_strengthens_faded_code_and_preserves_hover_readability(DesktopLookAndFeel lookAndFeel) =>
         await AvaloniaSession.RunOnUiAsync(async () => {
             var app = Application.Current!;
-            var palette = new ClassicPreviewPalette(app);
+            var palette = new DesktopPalette(app);
+            using var chrome = new DesktopModernChrome(app, () => false);
             Color Ink(string key) => ((ISolidColorBrush)app.FindResource(key)!).Color;
             double FadedCodeContrast(string grade) {
                 var fill = Over(Ink($"ProgressiveDisclosure{grade}CodeFadeBrush"), Ink("KcapCanvasBrush"));
@@ -185,12 +196,14 @@ public class ControlVariantTests {
             }
 
             try {
-                foreach (var theme in new[] { ClassicAppearance.Light, ClassicAppearance.Dark }) {
+                foreach (var theme in new[] { DesktopTheme.Light, DesktopTheme.Dark }) {
                     palette.SetHigherContrast(false);
+                    chrome.Apply(lookAndFeel, highContrast: false);
                     await Assert.That(palette.TryApply(theme)).IsTrue();
                     var detail = FadedCodeContrast("Detail");
                     var footnote = FadedCodeContrast("Footnote");
                     palette.SetHigherContrast(true);
+                    chrome.Apply(lookAndFeel, highContrast: true);
 
                     var higherDetail = FadedCodeContrast("Detail");
                     var higherFootnote = FadedCodeContrast("Footnote");
@@ -210,8 +223,218 @@ public class ControlVariantTests {
                     var hover = button.Read();
                     await Assert.That(Contrast(hover.Foreground, hover.Background)).IsGreaterThanOrEqualTo(4.5);
                 }
-            } finally { palette.TryApply(ClassicAppearance.Original); }
+            } finally {
+                palette.SetHigherContrast(false);
+                palette.TryApply(DesktopTheme.Light);
+            }
         });
+
+    /// Selected text, in a field or in selectable prose, stays readable on its highlight and the highlight
+    /// stands out from the field it sits in, in each theme.
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task Each_theme_keeps_selected_text_readable_and_its_highlight_visible(bool light) => AvaloniaSession.RunOnUiAsync(async () => {
+        var app = Application.Current!;
+        var palette = new DesktopPalette(app);
+        var field = new TextBox { Classes = { "kcapField" }, Text = "Rename me" };
+        var prose = new SelectableTextBlock { Text = "Copy me" };
+        var window = new Window { Width = 320, Height = 160, Content = new StackPanel { Margin = new Thickness(20), Children = { field, prose } } };
+        try {
+            await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            var surface = ((ISolidColorBrush)app.FindResource("KcapSurfaceBrush")!).Color;
+            window.Background = new SolidColorBrush(surface);
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var fill = Over(Solid(field.GetVisualDescendants().OfType<Border>().First(b => b.Name == "PART_BorderElement").Background), surface);
+            var presenter = field.GetVisualDescendants().OfType<TextPresenter>().Single();
+
+            foreach (var (highlight, ink, under) in new[] {
+                (Over(Solid(presenter.SelectionBrush), fill), Solid(presenter.SelectionForegroundBrush), fill),
+                (Over(Solid(prose.SelectionBrush), surface), Solid(prose.SelectionForegroundBrush), surface),
+            }) {
+                await Assert.That(Contrast(Over(ink, highlight), highlight)).IsGreaterThanOrEqualTo(4.5);
+                await Assert.That(Contrast(highlight, under)).IsGreaterThanOrEqualTo(1.3);
+            }
+        } finally {
+            window.Close();
+            palette.TryApply(DesktopTheme.Light);
+        }
+    });
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task Modern_variants_keep_label_readability_focus_and_degrade_under_reduced_motion_and_transparency(bool light) =>
+        AvaloniaSession.RunOnUiAsync(async () => {
+            var theme = light ? DesktopTheme.Light : DesktopTheme.Dark;
+            var reducesTransparency = false;
+            var app = Application.Current!;
+            var palette = new DesktopPalette(app);
+            using var chrome = new DesktopModernChrome(app, () => reducesTransparency);
+            try {
+                Capacitor.App.Services.ReducedMotion.OverrideForTesting(false);
+                await Assert.That(palette.TryApply(theme)).IsTrue();
+                chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
+
+                foreach (var variant in new[] { "kcapPrimary", "kcapChip", "kcapGhost", "kcapDanger", "kcapDangerFill", "acpOption" }) {
+                    using var rig = new Rig(variant);
+                    await Assert.That(rig.Window.Classes.Contains(DesktopModernChrome.ModernClass)).IsTrue();
+                    await Assert.That(rig.Window.Classes.Contains(DesktopModernChrome.GlassClass)).IsTrue();
+                    await Assert.That(rig.Window.Classes.Contains(DesktopModernChrome.MotionClass)).IsTrue();
+                    var rest = rig.Read();
+                    await Assert.That(Contrast(rest.Foreground, rest.Background)).IsGreaterThanOrEqualTo(4.5);
+                    rig.Hover();
+                    var hover = rig.Read();
+                    await Assert.That(hover).IsNotEqualTo(rest);
+                    await Assert.That(Contrast(hover.Foreground, hover.Background)).IsGreaterThanOrEqualTo(4.5);
+                    if (variant is "kcapChip" or "kcapGhost") {
+                        await Assert.That(Contrast(hover.Background, rig.Canvas)).IsGreaterThanOrEqualTo(1.22);
+                    }
+                    rig.Press();
+                    await Assert.That(rig.Read()).IsNotEqualTo(rest);
+                    rig.Release();
+                    await Assert.That(rig.Read()).IsEqualTo(rest);
+                    rig.TabFocus();
+                    await Assert.That(rig.Button.IsFocused).IsTrue();
+                    var focused = rig.Read();
+                    var layer = AdornerLayer.GetAdornerLayer(rig.Button);
+                    var adorned = layer?.Children.Any(c => c.IsVisible && ReferenceEquals(AdornerLayer.GetAdornedElement(c), rig.Button)) == true;
+                    await Assert.That(focused != rest || adorned).IsTrue();
+                }
+
+                var backdrop = new Capacitor.App.Views.ModernBackdrop();
+                var blur = new Capacitor.App.Views.BackdropBlur();
+                var window = new Window { Width = 360, Height = 160, Content = new Panel { Children = { backdrop, blur } } };
+                window.Show();
+                try {
+                    window.UpdateLayout();
+                    await Assert.That(backdrop.IsEffectivelyVisible).IsTrue();
+                    await Assert.That(blur.IsEffectivelyVisible).IsTrue();
+
+                    reducesTransparency = true;
+                    chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
+                    window.UpdateLayout();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.ModernClass)).IsTrue();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
+                    await Assert.That(backdrop.IsEffectivelyVisible).IsFalse();
+                    await Assert.That(blur.IsEffectivelyVisible).IsFalse();
+
+                    reducesTransparency = false;
+                    chrome.Apply(DesktopLookAndFeel.Modern, highContrast: true);
+                    window.UpdateLayout();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.GlassClass)).IsFalse();
+                    await Assert.That(blur.IsEffectivelyVisible).IsFalse();
+
+                    chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
+                    Capacitor.App.Services.ReducedMotion.OverrideForTesting(true);
+                    window.UpdateLayout();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.MotionClass)).IsFalse();
+                    await Assert.That(window.Classes.Contains(DesktopModernChrome.ReduceMotionClass)).IsTrue();
+                } finally {
+                    window.Close();
+                }
+
+                var tallStack = new StackPanel();
+                for (var i = 0; i < 20; i++)
+                    tallStack.Children.Add(new Border { Height = 28 });
+                var scroller = new ScrollViewer { Content = tallStack };
+                Capacitor.App.Views.ScrollEdgeFade.SetFadeLength(scroller, 22);
+                var scrollWindow = new Window { Width = 240, Height = 160, Content = scroller };
+                scrollWindow.Show();
+                try {
+                    scrollWindow.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+
+                    // At top (Offset.Y == 0), top edge is completely crisp (alpha 255) and bottom edge fades out (alpha 0).
+                    var topMask = scroller.OpacityMask as LinearGradientBrush;
+                    await Assert.That(topMask).IsNotNull();
+                    await Assert.That(topMask!.GradientStops[0].Color.A).IsEqualTo((byte)255);
+                    await Assert.That(topMask.GradientStops[^1].Color.A).IsEqualTo((byte)0);
+
+                    // Mid-scroll, both top and bottom edges feather out.
+                    scroller.Offset = new Vector(0, 120);
+                    scrollWindow.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                    var midMask = scroller.OpacityMask as LinearGradientBrush;
+                    await Assert.That(midMask).IsNotNull();
+                    await Assert.That(midMask!.GradientStops[0].Color.A).IsEqualTo((byte)0);
+                    await Assert.That(midMask.GradientStops[^1].Color.A).IsEqualTo((byte)0);
+
+                    // Scrolled to bottom, bottom edge becomes completely crisp (alpha 255).
+                    scroller.Offset = new Vector(0, scroller.Extent.Height);
+                    scrollWindow.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                    var endMask = scroller.OpacityMask as LinearGradientBrush;
+                    await Assert.That(endMask).IsNotNull();
+                    await Assert.That(endMask!.GradientStops[0].Color.A).IsEqualTo((byte)0);
+                    await Assert.That(endMask.GradientStops[^1].Color.A).IsEqualTo((byte)255);
+
+                    // Disabling FadeLength clears OpacityMask cleanly.
+                    Capacitor.App.Views.ScrollEdgeFade.SetFadeLength(scroller, 0);
+                    await Assert.That(scroller.OpacityMask).IsNull();
+                } finally {
+                    scrollWindow.Close();
+                }
+
+                var selectedLabel = new TextBlock { Classes = { "kcapLabel" }, Text = "Only me" };
+                var selectedHint = new TextBlock { Classes = { "kcapHint" }, Text = "Nobody else can read them." };
+                var otherLabel = new TextBlock { Classes = { "kcapLabel" }, Text = "Everyone" };
+                var otherHint = new TextBlock { Classes = { "kcapHint" }, Text = "Readable account-wide." };
+                var choices = new ListBox {
+                    Classes = { "settingsChoices" },
+                    ItemsSource = new Control[] {
+                        new StackPanel { Children = { selectedLabel, selectedHint } },
+                        new StackPanel { Children = { otherLabel, otherHint } },
+                    },
+                    SelectedIndex = 0,
+                };
+                var settingsTabs = new TabControl {
+                    Classes = { "settingsSidebar" },
+                    ItemsSource = new[] { new TabItem { Header = "Capture", Content = choices } },
+                    SelectedIndex = 0,
+                };
+                var choiceWindow = new Window { Width = 480, Height = 260, Content = settingsTabs };
+                choiceWindow.Styles.Add(new Avalonia.Markup.Xaml.Styling.StyleInclude(new Uri("avares://kcap-desktop/")) {
+                    Source = new Uri("avares://kcap-desktop/Views/SettingsStyles.axaml"),
+                });
+                choiceWindow.Show();
+                try {
+                    choiceWindow.UpdateLayout();
+                    Dispatcher.UIThread.RunJobs();
+                    await Assert.That(selectedLabel.FontWeight).IsEqualTo(FontWeight.SemiBold);
+                    await Assert.That(selectedHint.FontWeight).IsEqualTo(FontWeight.Normal);
+                    await Assert.That(otherLabel.FontWeight).IsEqualTo(FontWeight.Medium);
+                    await Assert.That(otherHint.FontWeight).IsEqualTo(FontWeight.Normal);
+                } finally {
+                    choiceWindow.Close();
+                }
+            } finally {
+                Capacitor.App.Services.ReducedMotion.OverrideForTesting(null);
+                Capacitor.App.Services.ReducedMotion.SetUserPreference(false);
+                palette.TryApply(DesktopTheme.Light);
+            }
+        });
+
+    [Test]
+    [MethodDataSource(nameof(ButtonVariants))]
+    [Arguments("kcapField")]
+    [Arguments("kcapLink")]
+    public Task A_button_keeps_the_arrow(string variant) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new Rig(variant);
+        rig.Hover();
+        await Assert.That(rig.Button.Cursor?.ToString() ?? "Arrow").IsEqualTo("Arrow");
+    });
+
+    [Test]
+    [MethodDataSource(nameof(ButtonVariants))]
+    [Arguments("kcapLink")]
+    public Task A_button_that_opens_something_shows_the_hand(string variant) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new Rig(variant);
+        rig.Button.Classes.Add("opens");
+        rig.Hover();
+        await Assert.That(rig.Button.Cursor?.ToString()).IsEqualTo("Hand");
+    });
 
     [Test]
     public Task A_field_shows_where_it_begins_and_a_readable_placeholder() => AvaloniaSession.RunOnUiAsync(async () => {

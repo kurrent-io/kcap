@@ -32,16 +32,15 @@ public static class ExperimentalFeatures {
         DesktopAppOnly: true,
         OnByDefault: false);
 
-    public static ExperimentalFeature DesktopAppearance { get; } = new(
-        "desktop-appearance-preview",
-        "Desktop redesign preview",
-        "A new Light theme and a redesigned graphite Dark theme, with automatic system matching and options for density, reading font, and contrast.",
+    public static ExperimentalFeature SimplifiedSidebar { get; } = new(
+        "simplified-sidebar",
+        "Simplified session sidebar",
+        "Consolidate the session sidebar's top bar and filters into a compact toolbar and view menu, with quieter group headers and session rows.",
         AppliesLive: true,
         DesktopAppOnly: true,
-        OnByDefault: true,
-        AppWide: true);
+        OnByDefault: false);
 
-    public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, InAppPages, LauncherNextWork, ChatMarks, DesktopAppearance];
+    public static IReadOnlyList<ExperimentalFeature> All { get; } = [CodexAppServer, InAppPages, LauncherNextWork, ChatMarks, SimplifiedSidebar];
 
     /// <summary>Ids are matched exactly, case included.</summary>
     public static ExperimentalFeature? Find(string id) =>

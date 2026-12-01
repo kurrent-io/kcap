@@ -80,6 +80,15 @@ internal record AgentInstance(
     /// worktree, attachments, MCP config, vendor launcher state, PID record and resume-ledger entry.
     public bool                 ResumePending     { get; set; }
 
+    /// Set when a keep-agents shutdown could not mark this agent for resume and left its entry
+    /// <see cref="ResumeState.Interrupted"/> instead: teardown keeps everything <see cref="ResumePending"/>
+    /// keeps, so `kcap agent resume` can bring it back, but the shutdown still reports it ended.
+    public bool                 KeptInterrupted   { get; set; }
+
+    /// Teardown leaves the agent's worktree, attachments, MCP config, launcher state, PID record and
+    /// resume-ledger entry for a later resume.
+    public bool                 KeepsResumeState  => ResumePending || KeptInterrupted;
+
     /// The interrupted session this agent continues, until its own session id is known and the
     /// takeover of that session's work has started.
     public string?              ContinuedFromSessionId { get; set; }
@@ -727,6 +736,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     readonly SingleFlightRefresh _capabilityRefresh = new();
     int                          _republishRequested;
     int                          _catalogProbeRequested;
+    // Vendors whose catalog alone a pass must re-probe; sticky for the same reason as the flags.
+    readonly ConcurrentDictionary<string, byte> _catalogRetries = new(StringComparer.Ordinal);
     int                          _rediscoveryRequested;
     bool                         _discoveryPublicationPending;
     bool                         _unattendedClassificationPending;
@@ -1232,7 +1243,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// one, such as an older session resumed inside the agent, may carry refusals this daemon never saw.</summary>
     AttributedAgent Attributed(AgentInstance agent, string canonicalSession) =>
         new(agent.Id, agent.PolicySnapshot, agent.ApprovalsReviewer, PersonDeadlineOf(agent),
-            PolicyUnavailable: agent.PolicyUnavailable, BridgedSinceStart: FreshIn(agent, canonicalSession));
+            PolicyUnavailable: agent.PolicyUnavailable, BridgedSinceStart: FreshIn(agent, canonicalSession),
+            Unattended: agent.Kind == LaunchKind.ReviewFlow);
 
     /// <summary>An app-server Codex on auto-review raises its person-lane prompts through the bridge rather
     /// than its own approval bridge, so they keep that bridge's fail-closed deadline.</summary>
@@ -1278,11 +1290,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     /// The bridge's attributed turn-boundary verdict for a PTY-hosted agent, whose runtime cannot
     /// attest its own turns. Lands on the live agent's clock; an id the daemon does not hold
-    /// (torn down since the hook fired) is dropped. Either verdict proves a prompt reached the agent.
-    void HandleInputWait(string agentId, bool waiting) {
+    /// (torn down since the hook fired) is dropped. Either verdict of the agent's own proves a prompt reached it. A child's
+    /// verdict moves the wait alone, as a hint the agent is busy: it is no turn of the agent's, so it confirms no prompt and
+    /// clears no soft session end. It does not track the child: Codex children have no liveness relay.
+    void HandleInputWait(string agentId, bool waiting, bool fromSubagent) {
         if (!_agents.TryGetValue(agentId, out var agent)) return;
 
-        agent.ActivityClock.SetAwaitingInput(waiting);
+        agent.ActivityClock.SetAwaitingInput(waiting, attestsTurn: !fromSubagent);
+
+        if (fromSubagent) return;
 
         var unconfirmed = agent.Runtime.LaunchPromptUnconfirmed;
         agent.Runtime.NoteTurnRelayed();
@@ -1417,15 +1433,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// <see cref="ReviewerParkedResumableReason"/> (which would suppress that end).</summary>
     const string ReviewerParkRejectedReason = "reviewer_park_rejected";
 
-    /// <summary>Resume-capability predicate: true only for an app-server hosted Codex
-    /// reviewer, whose <c>thread/start</c> handshake bound a Codex thread id that a later
-    /// <c>thread/resume</c> can reopen — the one runtime that reports the app-server transport
-    /// (<see cref="Harness.Codex.CodexAppServerHostedAgentRuntime"/>; every other runtime reports the
-    /// "pty" default). A PTY / non-Codex reviewer has no resumable thread and never matches. Read off
-    /// the transport label rather than type-switching the runtime — the same value the server validates
-    /// its launch decision against on registration.</summary>
+    /// <summary>A review-flow agent on the Codex app-server transport, whose thread a later
+    /// <c>thread/resume</c> can reopen, so it parks rather than ends. The kind check matters on its own:
+    /// an interactive app-server agent has a thread too, but parking it ends its session for good.</summary>
     static bool IsResumableReviewer(AgentInstance a) =>
-        a.RuntimeTransport == CodexTransportDecision.AppServer;
+        a is { Kind: LaunchKind.ReviewFlow, RuntimeTransport: CodexTransportDecision.AppServer };
 
     /// <summary>The Running ReviewFlow agents the heartbeat should reap now, the daemon's backstop for a
     /// dead or disconnected server. A zero config value disables its rule.
@@ -1742,6 +1754,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             RefreshAdvertisedCapabilities("agent discovery", probeCatalogs: false, rediscoverVendors: true);
     }
 
+    /// <summary>Re-probes <paramref name="vendor"/>'s catalog alone. Every other vendor is left out, since probing
+    /// one whose own probe is still stuck would turn it away and have it ask for a retry in turn.</summary>
+    internal void RefreshVendorCatalog(string vendor, string reason) {
+        _catalogRetries[vendor] = 0;
+        RefreshAdvertisedCapabilities(reason, probeCatalogs: false);
+    }
+
     /// <summary>Refreshes installed vendors, reviewer capabilities and catalogs through one coalescing lane.</summary>
     /// <param name="republishUnchanged">Re-send even when the local advertisement already
     /// reads the same, for a caller that knows the server's copy differs.</param>
@@ -1799,10 +1818,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 var previousCatalog   = _config.VendorModels;
                 var previousByAccount = _config.VendorModelsByAccount;
                 var supported         = _config.SupportedVendors ?? [];
-                var catalogVendors    = !probeCatalog ? [] : _runtimeFactories.Values
+                var retried           = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var vendor in _catalogRetries.Keys)
+                    if (_catalogRetries.TryRemove(vendor, out _)) retried.Add(vendor);
+                var catalogVendors    = _runtimeFactories.Values
                     .Where(f => supported.Contains(f.Vendor, StringComparer.Ordinal))
-                    .Where(f => f.CatalogFingerprintPaths.Count > 0 || (previousCatalog?.ContainsKey(f.Vendor) ?? false)
-                             || _config.LateCatalogKeys.ContainsKey(f.Vendor))
+                    .Where(f => probeCatalog
+                        ? f.CatalogFingerprintPaths.Count > 0 || (previousCatalog?.ContainsKey(f.Vendor) ?? false)
+                       || _config.LateCatalogKeys.ContainsKey(f.Vendor)
+                        : retried.Contains(f.Vendor))
                     .Select(f => f.Vendor)
                     .ToArray();
                 var accountFactory = probeCatalog ? VendorModelCatalogs.AccountFactory(_runtimeFactories.Values, supported) : null;
@@ -2884,6 +2908,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
+        // A PR review's posture assumes its own worktree; in the user's checkout it could approve writes there.
+        if (isReview && cmd.Borrowed) {
+            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
+                "Borrowed PR reviews are not supported; retry with an owned review worktree.");
+
+            return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
+        }
+
         if (ScratchLaunchRejection(cmd) is { } scratchRejection) {
             await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, scratchRejection);
 
@@ -3264,11 +3296,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                     : null;
                 var reviewerUrl = _permissionBridge.RegisterReviewerToken(
                     reviewerServers, reviewGeneration, activityClock,
+                    new AttributedAgent(agentId, policySnapshot,
+                        codexReviewer ? CodexPosturePolicy.Reviewer(work, isReview, isReviewFlow, null) : null,
+                        PolicyUnavailable: policyUnavailable, Unattended: true),
                     // Only a reviewer that cannot reach its own token store gets a submit forwarder.
                     // Every other reviewer authenticates for itself and must NOT be handed a
                     // daemon-credentialed relay it has no need for. Withholding it also keeps the
                     // endpoint 404 rather than merely unused.
-                    brokeredResultDelivery ? ForwardFlowSubmissionAsync : null);
+                    submitForwarder: brokeredResultDelivery ? ForwardFlowSubmissionAsync : null);
                 reviewerToken = reviewerUrl; // the URL doubles as the revoke handle
                 if (codexReviewer) {
                     daemonBridgeUrl = reviewerUrl;
@@ -3342,7 +3377,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 RequestedTransport: resume?.Entry.Transport,
                 ExpectedRuntimeTransport: cmd.ExpectedRuntimeTransport,
                 PersistenceProbe: () => _agents.TryGetValue(agentId, out var bound) ? bound.AcpForwarder?.Forwarder : null,
-                Account: account
+                Account: account,
+                LaunchDispatchId: cmd.LaunchDispatchId
             );
 
             HostedRuntimeStart start;
@@ -3357,6 +3393,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // The process's first hook can run before anything after the start has, so the claim comes first.
             var knownSession = pinnedSessionId ?? cmd.ResumeSessionId ?? resume?.Entry.VendorSession;
             recording = await ClaimRecordingAsync(agentId, cmd.Vendor, knownSession, isPrivate, worktree, account, skipTitle: knownSession != pinnedSessionId);
+            if (recording is not null) runtimeCtx = runtimeCtx with { InputLog = _recorder!.InputLogForNewProcess(recording) };
 
             // Make this launch describable for the duration of the handshake below: the AgentInstance
             // does not exist until StartAsync returns, so without this the out-of-cycle report each
@@ -3475,7 +3512,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 ScratchWorkspace    = cmd.ScratchWorkspace,
                 SandboxPolicy       = appliedPosture?.Sandbox,
                 ApprovalPolicy      = appliedPosture?.Approval,
-                ApprovalsReviewer   = appliedPosture is null ? null : cmd.CodexPosture?.ApprovalsReviewer,
+                // A review launch reports no posture but still runs on Codex auto-review, which the
+                // permission bridge must know to leave its requests to Codex.
+                ApprovalsReviewer   = string.Equals(cmd.Vendor, "codex", StringComparison.OrdinalIgnoreCase)
+                    ? CodexPosturePolicy.Reviewer(work, isReview, isReviewFlow, appliedPosture is null ? null : cmd.CodexPosture)
+                    : null,
                 // Echoed on AgentRegistered for the dashboard chip; carried verbatim from the command
                 // so a reconnect re-registration reports the same value. Only ever set for an
                 // interactive ACP launch (the policy above rejects any other shape).
@@ -3999,8 +4040,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         agent.CloudSink = cloud;
         var outputActivity = new TerminalOutputActivity();
 
-        // An UNATTENDED reviewer (bypassPermissions, no human present) can wedge forever on a
-        // one-time consent/trust dialog — the original silent failure. Watch its PTY stream for the
+        // An UNATTENDED reviewer (no human present) can wedge forever on a
+        // one-time consent/trust dialog. Watch its PTY stream for the
         // known banners and fail the launch fast with an actionable reason instead of dying at the
         // server's session-id timeout. Only for unattended review-flow agents: an interactive agent's
         // human viewer can dismiss the prompt themselves, so we must not fail-fast for them.
@@ -5243,8 +5284,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// write depends on — the borrowed-snapshot refresh, attachment downloads, and the reap-claim
     /// checks that decide whether a condemned agent may still be written to — happens inside the
     /// agent's own delivery section.</summary>
+    /// <param name="fromOwner">The session's owner sent it from a local surface, which only the owner can reach</param>
     internal async Task<InputDeliveryOutcome> DeliverInputAsync(
-            AgentInstance agent, string text, string[]? attachmentIds, Guid? dispatchId = null, bool onlyIfWaiting = false) {
+            AgentInstance agent, string text, string[]? attachmentIds, Guid? dispatchId = null, bool fromOwner = false, bool onlyIfWaiting = false) {
         // Refused before the section, so nothing is downloaded for a message that was never going to
         // be delivered. The ids are re-validated here whichever lane they arrived on: the local frame
         // checks them too, but a server dispatch reaches this method directly. A borrowed cwd is the
@@ -5407,6 +5449,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                         if (agent.BorrowedSnapshotSource is not null) await written;
                     } else if (agent.BorrowedSnapshotSource is not null)
                         await agent.Runtime.SendUserInputAndWaitForWriteAsync(message);
+                    else if (fromOwner)
+                        await agent.Runtime.SendOwnerInputAsync(message);
                     else
                         await agent.Runtime.SendUserInputAsync(message);
                 } catch (InputNotAdmittedException ex) {
@@ -6889,9 +6933,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // Before the project link goes. Finalization has done this already on every path but a failed launch's.
         if (_recorder is { } recorder) await recorder.FinishAgentAsync(agentId, RecordingDrainBudget);
 
+        // One decision for every step below, read under the ledger lock: a shutdown's mark that took the lock before the
+        // latch has set its flag by now, and one that takes it after sees the latch and keeps nothing.
+        bool keepsResumeState;
+        lock (_ledgerLock) keepsResumeState = agent.KeepsResumeState;
+
         // The launcher's teardown deletes the MCP config and the vendor's project link, which a
         // pending resume still needs.
-        if (!agent.ResumePending && _launchers.TryGetValue(agent.Vendor, out var launcher)) {
+        if (!keepsResumeState && _launchers.TryGetValue(agent.Vendor, out var launcher)) {
             try { launcher.Cleanup(agent); } catch (Exception ex) { LogCleanupStepFailed(ex, "launcher.Cleanup", agentId); }
         }
 
@@ -6901,11 +6950,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // A pending resume keeps everything the successor daemon resumes from.
         bool? worktreeRemoved = null;
 
-        if (agent is { Work: WorkLocation.OwnedWorktree, ResumePending: false }) {
+        if (!keepsResumeState && agent.Work == WorkLocation.OwnedWorktree) {
             try { worktreeRemoved = await RemoveOwnedWorktreeAsync(agent.Worktree, agentId); } catch (Exception ex) { LogCleanupStepFailed(ex, "removing worktree", agentId); }
         }
 
-        if (!agent.ResumePending) {
+        if (!keepsResumeState) {
             try { _attachmentStore.Remove(agentId); } catch (Exception ex) { LogCleanupStepFailed(ex, "removing attachments", agentId); }
         }
 
@@ -6923,7 +6972,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // still matches (true) OR is uncomparable (null — unreadable/foreign token). Delete only on a
         // proven-gone pid: dead, a conclusive recycle (MatchesTri == false), or an agent that was never
         // identified. Collapsing the uncomparable case to "gone" would drop a live child's record.
-        if (agent.ResumePending) {
+        if (keepsResumeState) {
             // The record stays for the successor daemon.
         } else if (agent.StartIdentity is { } startIdentity
             && ProcessIdentity.IsAlive(pid)
@@ -6936,7 +6985,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             DeletePidRecord(agentId); // confirmed dead / conclusively recycled pid / never-identified
         }
 
-        if (!agent.ResumePending) DeleteLedger(agentId);
+        if (!keepsResumeState) DeleteLedger(agentId);
 
         // Now drop the agent from the live registry — after a surviving child is already in quarantine,
         // so a concurrent launch never sees EffectiveCount transiently under-count this agent.

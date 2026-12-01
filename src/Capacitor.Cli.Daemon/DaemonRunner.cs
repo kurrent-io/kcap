@@ -527,17 +527,27 @@ public static partial class DaemonRunner {
         ];
 
         foreach (var descriptor in acpVendors) {
-            builder.Services.AddSingleton<IHostedAgentRuntimeFactory>(sp =>
-                new AcpHostedAgentRuntimeFactory(
+            builder.Services.AddSingleton<IHostedAgentRuntimeFactory>(sp => {
+                var daemonConfig = sp.GetRequiredService<DaemonConfig>();
+                return new AcpHostedAgentRuntimeFactory(
                     descriptor,
-                    sp.GetRequiredService<DaemonConfig>(),
+                    daemonConfig,
                     sp.GetRequiredService<ILoggerFactory>(),
                     sp.GetRequiredService<ServerConnection>(), time,
                     permissionBroker: sp.GetRequiredService<PermissionPromptBroker>(),
                     permissionDecisionLog: sp.GetRequiredService<PermissionDecisionLog>(),
+                    reportedModels: ReportsMachineWideModels(descriptor.Harness)
+                        ? new ReportedModelCatalog(ReportedModelCatalog.DirectoryFor(daemonConfig.Store.StateDirectory(daemonConfig.Name)))
+                        : null,
+                    modelList: CliModelListFor(descriptor.Harness, harnesses),
+                    modelProbe: ModelProbeFor(descriptor.Harness, harnesses, daemonConfig, time,
+                        sp.GetRequiredService<ILoggerFactory>(),
+                        () => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(descriptor.Vendor, "a Mistral Vibe model probe")),
+                    // Resolved per call: the orchestrator is built from the runtime factories.
+                    requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe"),
                     policyJudge: sp.GetRequiredService<PolicyJudgeGateway>()
-                )
-            );
+                );
+            });
         }
 
         // Not an ACP factory: agy speaks NDJSON over one child process PER TURN, so it carries its own
@@ -548,7 +558,10 @@ public static partial class DaemonRunner {
             new AntigravityHostedAgentRuntimeFactory(
                 sp.GetRequiredService<DaemonConfig>(),
                 sp.GetRequiredService<ILoggerFactory>(),
-                time
+                time,
+                modelList: new AntigravityModelList(
+                    sp.GetRequiredService<DaemonConfig>().Home.Path, sp.GetRequiredService<ILoggerFactory>().CreateLogger<AntigravityModelList>()),
+                requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe")
             )
         );
 
@@ -1197,7 +1210,8 @@ public static partial class DaemonRunner {
     }
 
     /// <summary>
-    /// Reads <see cref="BootCarriers.Seed"/>/<see cref="BootCarriers.Expect"/>/<see cref="BootCarriers.Attempt"/>
+    /// Reads <see cref="BootCarriers.Seed"/>/<see cref="BootCarriers.Expect"/>/<see cref="BootCarriers.Attempt"/>,
+    /// and agy's ADC flag (<see cref="AntigravityAdcFlag"/>),
     /// off ambient env into <paramref name="config"/> and immediately clears them via
     /// <paramref name="clear"/> — called from <see cref="RunAsync"/> right after
     /// <c>config.OriginalArgs = args;</c>, BEFORE anything else reads env or the host builder
@@ -1211,6 +1225,8 @@ public static partial class DaemonRunner {
         clear(BootCarriers.Seed);
         clear(BootCarriers.Expect);
         clear(BootCarriers.Attempt);
+
+        AntigravityAdcFlag.Capture(config, get, clear);
     }
 
     /// <summary>
@@ -1650,6 +1666,36 @@ public static partial class DaemonRunner {
 
     static bool IsCodex(string vendor) => HarnessNames.From(vendor) == HarnessId.Codex;
 
+    /// <summary>The model-list command of an ACP vendor whose CLI has one.</summary>
+    internal static ICliModelList? CliModelListFor(HarnessId harness, HarnessRegistry harnesses) => harness switch {
+        HarnessId.Cursor   => new Harness.Cursor.CursorModelList(
+            harnesses.Of<Core.Harness.Cursor.CursorHarness>().Paths, Environment.GetEnvironmentVariable),
+        HarnessId.OpenCode => new OpenCodeModelList(
+            harnesses.Of<Core.Harness.OpenCode.OpenCodeHarness>().Paths, Environment.GetEnvironmentVariable,
+            ProbeCliVersionForLaunch),
+        _                  => null,
+    };
+
+    /// <summary>The probe for a vendor that has no list command and whose sessions cannot report a list for
+    /// every repository.</summary>
+    internal static IVendorModelProbe? ModelProbeFor(
+            HarnessId harness, HarnessRegistry harnesses, DaemonConfig config, TimeProvider time,
+            ILoggerFactory loggerFactory, Action requestRefresh) {
+        if (harness is not HarnessId.MistralVibe) return null;
+
+        var logger = loggerFactory.CreateLogger<Harness.MistralVibe.MistralVibeModelProbe>();
+        return new Harness.MistralVibe.MistralVibeModelProbe(
+            harnesses.Of<Core.Harness.MistralVibe.MistralVibeHarness>().Paths,
+            CliModelListProbe.DirectoryFor(config.Store.StateDirectory(config.Name), harness.VendorId),
+            time, logger,
+            Harness.MistralVibe.MistralVibeModelProbe.RealProcess(config.Binaries, logger, time),
+            requestRefresh);
+    }
+
+    /// <summary>Whether a session's model list holds for every repository. Mistral Vibe builds its list from the
+    /// project's own <c>.vibe/config.toml</c> when the project has one.</summary>
+    internal static bool ReportsMachineWideModels(HarnessId harness) => harness is not HarnessId.MistralVibe;
+
     /// <summary>Fingerprints, then probes, each advertised vendor's catalog and, for the vendor whose
     /// catalog depends on the account, each registered account's catalog under its own directory.</summary>
     internal static async Task ProbeVendorCatalogsAsync(
@@ -1666,7 +1712,10 @@ public static partial class DaemonRunner {
             : VendorModelCatalogs.ProbeByAccountAsync(accountFactory, perAccount, ct, ceiling);
         await Task.WhenAll(vendorProbe, accountProbe);
 
-        config.VendorModels          = await vendorProbe;
+        // A vendor that probes in the background can publish its list while a slower vendor holds startup
+        // here, and that list is newer than the one startup read.
+        config.VendorModels          = VendorModelCatalogs.Merge(await vendorProbe,
+            config.VendorModels ?? new Dictionary<string, VendorModelOption[]>(StringComparer.Ordinal));
         config.VendorModelsByAccount = await accountProbe;
     }
 
@@ -1822,8 +1871,11 @@ public static partial class DaemonRunner {
             var drained = false;
             try { drained = Task.WaitAll([stdout, stderr], DrainGraceMs); }
             catch { /* a faulted drain is a miss, same as a timeout */ }
-            if (!drained) {
+            // A child can close both streams and still not exit; drained pipes say nothing about it.
+            if (!exited || !drained) {
                 try { ProcessTree.Kill(process); } catch { /* ignored */ }
+            }
+            if (!drained) {
                 // Ask the drains to return what they already read. Closing the readers here deadlocks:
                 // a blocked read holds the reader lock that dispose needs.
                 stop.Cancel();

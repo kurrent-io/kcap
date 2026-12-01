@@ -26,6 +26,8 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     internal const string MissingNote = "The transcript is not available";
     /// The chat's read-only line for a live session no daemon hosts.
     public const string TerminalNote = "Running in a terminal · read-only here: answer it where it runs";
+    /// The chat's read-only line for a flow participant parked between rounds.
+    public const string ParkedNote = "Parked between review rounds · the flow resumes it for the next round";
     /// The chat's read-only line for a session the server lists as ended.
     public const string EndedNote = "This session has ended";
 
@@ -330,8 +332,9 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             HandoffOutcomeReader? handoffOutcomes = null, IHeldMessagesApi? heldMessages = null,
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             Func<bool>? inAppPages = null, Func<Task>? retryConnection = null, LocalServerRecoveryViewModel? localServer = null,
-            IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null, PendingWakeUps? wakeUps = null,
-            ChatMarks? chatMarks = null) {
+            IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null,
+            IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null,
+            PromptImageFiles? promptImages = null) {
         _drafts = drafts;
         _localMachine = localMachine;
         _handoffFactory = handoff;
@@ -372,7 +375,8 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             artefacts: Artefacts, isRemote: true, serverLane: lane.Status,
             canSendToAgent: () => Chat is { ShowsComposer: true, CanSendText: true },
             sendToAgent: text => Chat?.SendTextAsync(text) ?? Task.FromResult(false),
-            canDraftForAgent: CanPrefillComposer, draftForAgent: PrefillComposer, layout: workContextLayout);
+            canDraftForAgent: CanPrefillComposer, draftForAgent: PrefillComposer, models: models, modelHost: ModelHost.Of(row),
+            layout: workContextLayout);
         WorkContext.RunOpened += OpenSubagent;
         _disposables.Add(Disposable.Create(() => WorkContext.RunOpened -= OpenSubagent));
         // An open subagent belongs to the session it was opened from.
@@ -427,7 +431,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 .Select(sid => sid is null
                     ? Observable.Empty<IReadOnlyList<QueuedInputItem>>()
                     : lane.PendingInputChanged.Where(u => u.SessionId == sid).Select(u => u.Items))),
-            planActivity: planActivity, openCard: OpenCard, drafts: drafts, chatMarks: chatMarks, senders: senders,
+            planActivity: planActivity, openCard: OpenCard, drafts: drafts, models: models, chatMarks: chatMarks, senders: senders, promptImages: promptImages,
             accountReadings: row.MachineBadge is { } daemon ? readings?.Remote(daemon) : null, usageClock: readings?.Clock,
             signInCompleted: signInCompleted,
             handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(_sessionIds.DistinctUntilChanged()
@@ -652,7 +656,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             Title: _row.Title, WorktreePath: _workAccessDenied ? null : _row.WorktreePath,
             WorkLocation: _workAccessDenied ? null : _row.WorkLocation,
             BorrowedFrom: _workAccessDenied ? null : _row.BorrowedFrom, SessionId: sessionId,
-            Branch: _workAccessDenied ? null : _row.Branch, AwaitingInput: _row.AwaitingInput));
+            Branch: _workAccessDenied ? null : _row.Branch, AwaitingInput: _row.AwaitingInput, AccountId: _row.AccountId));
         if (string.IsNullOrEmpty(sessionId)) PullRequests?.ClearSession();
     }
 
@@ -711,11 +715,12 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         && daemons.FirstOrDefault(d => d.Name == name && d.OwnerUserId == owner) is { } daemon
         && LaunchAttachments.IsCapable(daemon.Version);
 
-    /// A session-only row's chat is never messageable: the notice says why, ended or in a terminal,
-    /// unless the ended session's hand-off composer stands in its place.
+    /// A session-only row's chat is never messageable: the notice says why, ended, parked or in a
+    /// terminal, unless the ended session's hand-off composer stands in its place.
     ChatSessionInfo SessionInfo(AgentRow row, bool ended) =>
         ChatSessionInfo.FromRemote(row, ended,
-            row.Origin != AgentOrigin.Server ? "" : ended ? _handoff is null ? EndedNote : "" : TerminalNote);
+            row.Origin != AgentOrigin.Server ? "" : ended ? _handoff is null ? EndedNote : ""
+            : row.Status == AgentRow.ParkedStatus ? ParkedNote : TerminalNote);
 
     /// An ended session-only row offers a hand-off for as long as it stays ended.
     void SyncHandoff() {

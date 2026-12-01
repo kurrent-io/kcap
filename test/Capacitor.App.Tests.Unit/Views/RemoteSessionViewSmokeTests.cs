@@ -50,6 +50,31 @@ public class RemoteSessionViewSmokeTests {
         });
     }
 
+    /// Nothing scrolls under the header on the Terminal tab, so Modern glass drops its blur there.
+    [Test]
+    public async Task The_header_blur_is_shown_over_chat_and_hidden_over_the_terminal() {
+        await AvaloniaSession.DispatchAsync(async () => {
+            using var chrome = new DesktopModernChrome(Application.Current!, () => false);
+            chrome.Apply(DesktopLookAndFeel.Modern, highContrast: false);
+            using var host = new Host();
+            try {
+                await host.SettleUntilAsync(() => host.Vm.Access == RemoteSessionAccess.Ready, "ready");
+                var blur = host.View.FindControl<Panel>("HeaderOverlay")!.GetVisualChildren().OfType<BackdropBlur>().Single();
+                await Assert.That(host.Window.Classes.Contains(DesktopModernChrome.GlassClass)).IsTrue();
+                await Assert.That(blur.IsEffectivelyVisible).IsTrue();
+
+                await host.Vm.ShowTerminalCommand.Execute();
+                host.Settle();
+                await Assert.That(blur.IsEffectivelyVisible).IsFalse();
+
+                await host.Vm.ShowChatCommand.Execute();
+                host.Settle();
+                await Assert.That(blur.IsEffectivelyVisible).IsTrue();
+            } finally { await host.Vm.TeardownAsync(); }
+            return true;
+        });
+    }
+
     [Test]
     public async Task Connecting_keeps_details_visible_without_competing_chat_waiting_messages() {
         await AvaloniaSession.DispatchAsync(async () => {
@@ -730,18 +755,25 @@ public class RemoteSessionViewSmokeTests {
                     await Assert.That(host.View.GetVisualDescendants().OfType<WorkContextView>().Single().DataContext)
                     .IsSameReferenceAs(host.Vm.WorkContext);
 
-                    // Blank padding needs a hit-testable background; title text must bubble too.
-                    var title = host.View.FindControl<SessionTitleEditor>("RemoteTitle")!.FindControl<TextBlock>("TitleText")!;
-                    var titlePoint = title.TranslatePoint(new Point(4, title.Bounds.Height / 2), host.Window)!.Value;
-                    foreach (var point in new[] { new Point(200, 8), titlePoint }) {
-                        platformWindow.MouseDown(point, MouseButton.Left);
-                        platformWindow.MouseUp(point, MouseButton.Left);
-                    }
-                    await Assert.That(recorder.Moves).IsEqualTo(2);
+                    // Blank padding needs a hit-testable background.
+                    platformWindow.MouseDown(new Point(200, 8), MouseButton.Left);
+                    platformWindow.MouseUp(new Point(200, 8), MouseButton.Left);
+                    await Assert.That(recorder.Moves).IsEqualTo(1);
 
                     platformWindow.MouseDown(new Point(200, 8), MouseButton.Right);
                     platformWindow.MouseUp(new Point(200, 8), MouseButton.Right);
-                    await Assert.That(recorder.Moves).IsEqualTo(2);
+                    await Assert.That(recorder.Moves).IsEqualTo(1);
+
+                    // The owner's title is a rename target, so a press on it opens the field rather than dragging.
+                    var editor = host.View.FindControl<SessionTitleEditor>("RemoteTitle")!;
+                    var title = editor.FindControl<TextBlock>("TitleText")!;
+                    var titlePoint = title.TranslatePoint(new Point(4, title.Bounds.Height / 2), host.Window)!.Value;
+                    platformWindow.MouseDown(titlePoint, MouseButton.Left);
+                    platformWindow.MouseUp(titlePoint, MouseButton.Left);
+                    await Assert.That(recorder.Moves).IsEqualTo(1);
+                    await host.SettleUntilAsync(() => editor.FindControl<TextBox>("TitleInput")!.IsEffectivelyVisible, "the field");
+                    await host.Vm.TitleEditor.CancelCommand.Execute();
+                    host.Settle();
 
                     var terminal = host.View.FindControl<Button>("TerminalTabButton")!;
                     var buttonPoint = terminal.TranslatePoint(new Point(terminal.Bounds.Width / 2, terminal.Bounds.Height / 2), host.Window)!.Value;
@@ -749,7 +781,7 @@ public class RemoteSessionViewSmokeTests {
                     platformWindow.MouseUp(buttonPoint, MouseButton.Left);
                     host.Settle();
                     await Assert.That(host.Vm.IsTerminalActive).IsTrue();
-                    await Assert.That(recorder.Moves).IsEqualTo(2);
+                    await Assert.That(recorder.Moves).IsEqualTo(1);
                 } finally {
                     await host.Vm.TeardownAsync();
                 }
@@ -976,29 +1008,30 @@ public class RemoteSessionViewSmokeTests {
         });
     }
 
-    /// The owner's header offers the pencil; it swaps the title for the field and the ✓ / ✗ pair,
-    /// and a save lands the server's title back in the header.
+    /// The owner's title opens the field and the ✓ / ✗ pair from the keyboard, and a save lands the
+    /// server's title back in the header.
     [Test]
-    public async Task The_pencil_toggles_the_editor_and_a_save_shows_the_new_title() {
+    public async Task The_owners_title_opens_the_editor_and_a_save_shows_the_new_title() {
         await AvaloniaSession.DispatchAsync(async () => {
             using var host = new Host();
             host.Remote.Rename = (_, _, title) => Task.FromResult(new SessionRenameResult(true, title, null));
             var editor = host.View.FindControl<SessionTitleEditor>("RemoteTitle")!;
-            var pencil = editor.FindControl<Button>("RenameButton")!;
+            var title = editor.FindControl<TextBlock>("TitleText")!;
             var input = editor.FindControl<TextBox>("TitleInput")!;
-            await Assert.That(pencil.IsEffectivelyVisible).IsTrue();
+            await Assert.That(title.IsEffectivelyVisible).IsTrue();
+            await Assert.That(title.Focusable).IsTrue();
             await Assert.That(input.IsEffectivelyVisible).IsFalse();
 
-            pencil.Command!.Execute(null);
+            title.RaiseEvent(new KeyEventArgs { RoutedEvent = InputElement.KeyDownEvent, Key = Key.Enter });
             await host.SettleUntilAsync(() => input.IsEffectivelyVisible, "the field");
-            await Assert.That(pencil.IsEffectivelyVisible).IsFalse();
+            await Assert.That(title.IsEffectivelyVisible).IsFalse();
             await Assert.That(editor.FindControl<Button>("SaveRenameButton")!.IsEffectivelyVisible).IsTrue();
             await Assert.That(editor.FindControl<Button>("CancelRenameButton")!.IsEffectivelyVisible).IsTrue();
 
             input.Text = "New name";
             editor.FindControl<Button>("SaveRenameButton")!.Command!.Execute(null);
-            await host.SettleUntilAsync(() => pencil.IsEffectivelyVisible, "the pencil back");
-            await Assert.That(editor.FindControl<TextBlock>("TitleText")!.Text).IsEqualTo("New name");
+            await host.SettleUntilAsync(() => title.IsEffectivelyVisible, "the title back");
+            await Assert.That(title.Text).IsEqualTo("New name");
 
             await host.Vm.TeardownAsync();
             return true;

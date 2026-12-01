@@ -1,11 +1,11 @@
 using System.Globalization;
 using System.Text;
 using System.Text.Json.Nodes;
+using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness.Cursor;
-using Capacitor.Cli.Core.Harness.Muse;
 
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Workspace;
@@ -158,10 +158,11 @@ internal sealed class AgentHookPoster(
     /// as "proceed to spawn the watcher"; never <c>Spooled</c> as delivered.
     /// </summary>
     public Task<HookPostOutcome> PostOrSpoolAsync(
-            string endpoint, string body, string agentTag, HookSpool spool, string sessionId, string route) {
-        // Guard BEFORE the factory closure is constructed, so the injectable core stays untouched and
-        // its existing tests keep exercising the real post logic. An unusable URL is routed into the
-        // same "cannot post now" arm an auth lapse already uses: persist and let the caller continue.
+            string endpoint, string body, string agentTag, HookSpool spool, string sessionId, string route) =>
+        PostOrSpoolAsync(endpoint, body, agentTag, spool, sessionId, route, budget: null);
+
+    public Task<HookPostOutcome> PostOrSpoolAsync(
+            string endpoint, string body, string agentTag, HookSpool spool, string sessionId, string route, HookBudget? budget) {
         if (!HookHttp.IsPostable(Url)) {
             var spooled     = spool.Append(sessionId, route, body);
             var disposition = spooled ? $"{endpoint} spooled, not sent" : $"{endpoint} dropped (spool write failed)";
@@ -171,7 +172,7 @@ internal sealed class AgentHookPoster(
         }
 
         return PostOrSpoolAsync(() => http.ForHookAsync(),
-                                endpoint, body, agentTag, spool, sessionId, route);
+                                endpoint, body, agentTag, spool, sessionId, route, budget: budget);
     }
 
     /// <summary>
@@ -265,8 +266,11 @@ internal sealed class AgentHookPoster(
         lifecycle.DeleteExpired();
         transcript.DeleteExpired();
         SessionCommits.DeleteExpired(config, time);
-        SpoolEnds(AgentSessions.OnThisMachine(config).ReapExited(Url), Url, lifecycle, time);
-        MuseHandedEndSweep.SpoolDue(WatcherPaths.FromEnvironment(config), lifecycle, Url, DaemonStore.FromEnvironment(), time);
+        // A process whose own SessionEnd hook handed its end over has a better end than the exit: its close reason and time.
+        var handoffs = WatcherPaths.FromEnvironment(config);
+        SpoolEnds([..AgentSessions.OnThisMachine(config).ReapExited(Url).Where(e => !HandedSessionEndRequest.Outstanding(handoffs, e.Session.Value))],
+            Url, lifecycle, time);
+        HandedSessionEndSweep.SpoolDue(handoffs, lifecycle, Url, DaemonStore.FromEnvironment(), time, new AgentSessionNotes(config));
         // No record is waited for, and the sweep stops early. The daemon, the Copilot finalizer and the next drain take what
         // is left.
         if (sweepPendingEnds)
@@ -425,8 +429,14 @@ internal sealed class AgentHookPoster(
             string endpoint, string body, string agentTag,
             HookSpool spool, string sessionId, string route,
             TimeSpan? authCap = null, Action? onAuthAbandoned = null, HookBudget? budget = null) {
+        var authLimit = authCap ?? AuthCap;
+        if (budget?.Remaining is { } remaining) {
+            if (remaining <= TimeSpan.Zero) return SpoolOrSkip(spool, sessionId, route, body, agentTag);
+            if (remaining < authLimit) authLimit = remaining;
+        }
+
         var created = await BoundedAuth.CreateClientWithinAsync(
-            clientFactory, authCap ?? AuthCap, time, onAuthAbandoned ?? HandOffRefresh);
+            clientFactory, authLimit, time, onAuthAbandoned ?? HandOffRefresh);
 
         if (created is null) {
             return SpoolOrSkip(spool, sessionId, route, body, agentTag);

@@ -9,9 +9,9 @@ using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Harness.Copilot;
 using Capacitor.Cli.Core.Harness.Grok;
-using Capacitor.Cli.Core.Harness.Muse;
 using Capacitor.Cli.Core.Harness.Titles;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.RepoInstructions;
 using Capacitor.Cli.Core.RepoEvidence;
 using Capacitor.Cli.Core.Workspace;
 using Capacitor.Cli.Recording.Harness.Antigravity;
@@ -23,6 +23,7 @@ using Capacitor.Cli.Recording.Harness.Muse;
 using Capacitor.Cli.Recording.Harness.OpenCode;
 using Capacitor.Cli.Recording.Harness.Titles;
 using Capacitor.Cli.Recording.PrDetection;
+using Capacitor.Cli.Recording.RepoInstructions;
 
 namespace Capacitor.Cli.Recording;
 
@@ -42,6 +43,14 @@ public sealed class RecorderHousekeeping(
     readonly SubagentScanContext _scans = new(host, config, profiles, http, time, RecorderHost.Guarded(unguardedLog));
 
     IHarnessTitleStore? _titleStore;
+
+    // The session's one upload, beside the watch loop: its git reads and retries must never hold up a drain.
+    Task? _repoInstructionsRun;
+
+    /// <summary>Reads the instruction files in place of the checkout, for a test.</summary>
+    internal Func<string, Action, CancellationToken, Task<RepoInstructionsRead>>? ReadRepoInstructions { get; init; }
+
+    internal Task? RepoInstructionsRun => _repoInstructionsRun;
 
     readonly List<MistralVibeSubagent> _vibeSubagents = [];
     readonly GrokSubagentTracker       _grokSubagents = new();
@@ -69,9 +78,9 @@ public sealed class RecorderHousekeeping(
 
     DateTimeOffset _nextWorkspaceDrain = DateTimeOffset.MinValue;
 
-    // The end the Muse SessionEnd hook handed over, posted after the final drain in place of the
+    // The end a Muse or Codex SessionEnd hook handed over, posted after the final drain in place of the
     // parent-exit synthesis.
-    MuseSessionEndRequest? _museEndRequest;
+    HandedSessionEndRequest? _handedEnd;
 
     // Idle grace between a Codex collab child's task_complete and its live subagent-stop post. The
     // agent type is read lazily from the child rollout's own header, once.
@@ -84,8 +93,9 @@ public sealed class RecorderHousekeeping(
     /// <inheritdoc/>
     public IReadOnlyCollection<string> SpawnedChildKeys => _spawnedChildWatcherKeys;
 
-    /// <summary>The end a Muse SessionEnd hook handed over, for the host to post after the final drain.</summary>
-    public MuseSessionEndRequest? HandedMuseEnd => _museEndRequest;
+    /// <summary>The end a SessionEnd hook handed over, for the host to post after the final drain. Only a <c>kcap watch</c>
+    /// host reads it: the daemon's recorder records Claude sessions alone, whose hooks hand no end over.</summary>
+    public HandedSessionEndRequest? HandedEnd => _handedEnd;
 
     /// <summary>Runs each post this makes about its session, for a host that counts them with the session's calls over
     /// its transport, as <see cref="ISilenceableRecorderTransport.CarryAsync"/> does: a refused post throws, and a post
@@ -174,6 +184,9 @@ public sealed class RecorderHousekeeping(
             state.LastRepoDetection = time.GetUtcNow();
         }
 
+        if (agentId is null && _repoInstructionsRun is null && state.Repository is { Owner: not null, RepoName: not null } repository)
+            _repoInstructionsRun = StartRepoInstructionsUpload(sessionId, repository, PrimaryRoot(state, cwd), ct);
+
         if (state.Commits is not CommitObservation.Uncovered && time.GetUtcNow() - state.LastCoverageCheck > TimeSpan.FromSeconds(60)) {
             state.Commits           = state.Commits.Rechecked(await host.CoversCommitsAsync(sessionId, cwd));
             state.LastCoverageCheck = time.GetUtcNow();
@@ -241,12 +254,13 @@ public sealed class RecorderHousekeeping(
         } else if (agentId is null && vendor == "muse") {
             await MuseSubagentScan.ScanMuseSubagents(_scans, sessionId, transcriptPath, _seenSubagents, _museChildren, _spawnedChildWatcherKeys, ct);
             await MuseSubagentScan.StopFinishedMuseChildren(_scans, sessionId, transcriptPath, drained, _museChildren);
+        }
 
-            if (MuseSessionEndRequest.ClaimHandedEnd(_paths, sessionId, Url, time) is { } handed) {
-                _log("Muse SessionEnd hook handed its session-end to this watcher; draining and posting it");
-                _museEndRequest = handed;
-                host.StopRun();
-            }
+        if (agentId is null && HandedSessionEndRequest.HandedOverBy(vendor)
+         && HandedSessionEndRequest.ClaimHandedEnd(_paths, sessionId, Url, time) is { } handed) {
+            _log($"{vendor} SessionEnd hook handed its session-end to this watcher; draining and posting it");
+            _handedEnd = handed;
+            host.StopRun();
         }
 
         // A Codex collab child posts its own subagent-stop once its rollout's last turn completed and the
@@ -328,6 +342,24 @@ public sealed class RecorderHousekeeping(
         if (secondaryRoots.Roots.Count > knownRoots) log($"Probing secondary checkouts for a PR: {string.Join(", ", secondaryRoots.Roots)}");
     }
 
+    Task StartRepoInstructionsUpload(string sessionId, RepositoryPayload repository, string? root, CancellationToken ct) {
+        var uploader = new RepoInstructionsUploader(sessionId, Url, config, () => profiles.Effective, http,
+            RepoInstructionsDigestCache.Default(config), time, _log, carry: post => CarriedAsync(post), read: ReadRepoInstructions);
+
+        return Task.Run(async () => {
+            try {
+                await uploader.RunAsync(repository, root, ct);
+            } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+                // The recorder is stopping; nothing was cached, so the next session tries again.
+            } catch (Exception ex) {
+                _log($"Repo instructions not uploaded: {ex.Message}");
+            }
+        }, CancellationToken.None);
+    }
+
+    internal static string? PrimaryRoot(WatchState state, string? cwd) =>
+        state.RepositoryFromEvidence ? state.EvidenceScanner?.AttributedRoot : cwd is null ? null : GitRepository.FindRoot(cwd);
+
     // An evidence-derived repo (from RepoEvidenceScanner, for a session launched outside any
     // checkout) has no cwd to re-probe, so a periodic cwd-based refresh finding nothing must
     // never be allowed to clear it back to null.
@@ -348,13 +380,13 @@ public sealed class RecorderHousekeeping(
     /// because the caller's heartbeat is otherwise untouched for the whole pass.
     /// </summary>
     internal static async Task LinkSecondaryPullRequestsAsync(
-            WatchState                                          state,
-            Func<string, TimeSpan, Task<RepositoryPayload?>>    detect,
-            Func<RepositoryPayload, CancellationToken, Task<bool>> post,
-            TimeSpan                                            budget,
-            TimeProvider                                        time,
-            CancellationToken                                   ct,
-            Action                                              beat
+            WatchState                                                   state,
+            Func<string, TimeSpan, Task<RepositoryPayload?>>             detect,
+            Func<RepositoryPayload, bool, CancellationToken, Task<bool>> post,
+            TimeSpan                                                     budget,
+            TimeProvider                                                 time,
+            CancellationToken                                            ct,
+            Action                                                       beat
         ) {
         if (state.SecondaryRoots is null || budget <= TimeSpan.Zero) return;
 
@@ -390,8 +422,9 @@ public sealed class RecorderHousekeeping(
             var key = (owner, name, number);
             if (state.LinkedPullRequests.Contains(key)) continue;
 
+            // A checkout says nothing about who opened its PR.
             bool accepted;
-            try { accepted = await post(repo with { Owner = owner, RepoName = name }, linked.Token); } catch (OperationCanceledException) { return; }
+            try { accepted = await post(repo with { Owner = owner, RepoName = name }, false, linked.Token); } catch (OperationCanceledException) { return; }
             if (accepted) state.LinkedPullRequests.Add(key);
         }
     }
@@ -399,26 +432,36 @@ public sealed class RecorderHousekeeping(
     Task LinkSecondaryPullRequestsAsync(WatchState state, string sessionId, TimeSpan budget, CancellationToken ct, Action beat) =>
         LinkSecondaryPullRequestsAsync(state,
             (root, remaining) => RepositoryDetection.DetectRepositoryAsync(router, config, root, time, remaining),
-            (pr, token) => PostLinkedPullRequestAsync(sessionId, pr, "from a secondary checkout", token),
+            (pr, createdInSession, token) => PostLinkedPullRequestAsync(sessionId, pr, createdInSession, token),
             budget, time, ct, beat);
 
     static readonly TimeSpan MaxCreatedPullRequestLookup = TimeSpan.FromSeconds(5);
 
+    // The create runs inside the tool call whose result carries the claim, so it comes first; the window covers a
+    // long foreground shell call, and the slack after it a local clock behind GitHub's.
+    static readonly TimeSpan CreateBeforeClaim = TimeSpan.FromMinutes(15);
+    static readonly TimeSpan ClockSlack        = TimeSpan.FromMinutes(1);
+
+    static bool CreatedJustBefore(DateTimeOffset? created, DateTimeOffset claimed) =>
+        created is { } at && at >= claimed - CreateBeforeClaim && at <= claimed + ClockSlack;
+
     /// <summary>
     /// Posts each created PR the server has not accepted yet, with its title and head from gh. A PR gh cannot
     /// describe waits for a later pass, since the server records a link without a branch as one on main; on the
-    /// <paramref name="lastChance"/> pass it is linked by number and URL alone. The lookup gets at most half
-    /// of what is left, so the post always has time, and a PR that fails moves behind the rest.
+    /// <paramref name="lastChance"/> pass it is linked by number and URL alone, unless its create is unconfirmed:
+    /// that one links only when gh dates it just before the claim, and is dropped when gh dates it otherwise.
+    /// The lookup gets at most half of what is left, so the post always has time, and a PR that fails moves
+    /// behind the rest.
     /// </summary>
     internal static async Task LinkCreatedPullRequestsAsync(
-            WatchState                                             state,
-            Func<CreatedPullRequest, TimeSpan, Task<PrInfo?>>      describe,
-            Func<RepositoryPayload, CancellationToken, Task<bool>> post,
-            TimeSpan                                               budget,
-            TimeProvider                                           time,
-            CancellationToken                                      ct,
-            bool                                                   lastChance,
-            Action                                                 beat
+            WatchState                                                   state,
+            Func<CreatedPullRequest, TimeSpan, Task<PrInfo?>>            describe,
+            Func<RepositoryPayload, bool, CancellationToken, Task<bool>> post,
+            TimeSpan                                                     budget,
+            TimeProvider                                                 time,
+            CancellationToken                                            ct,
+            bool                                                         lastChance,
+            Action                                                       beat
         ) {
         if (state.PendingCreatedPullRequests.Count == 0 || budget <= TimeSpan.Zero) return;
 
@@ -447,8 +490,13 @@ public sealed class RecorderHousekeeping(
                 catch (OperationCanceledException) when (linked.IsCancellationRequested) { MoveToBack(created); return; }
                 catch { info = null; }
 
-                if (info is null && !lastChance) {
+                if (info is null && (!lastChance || created.UnconfirmedAt is not null)) {
                     MoveToBack(created);
+                    continue;
+                }
+
+                if (created.UnconfirmedAt is { } claimed && !CreatedJustBefore(info!.CreatedAt, claimed)) {
+                    state.PendingCreatedPullRequests.Remove(created);
                     continue;
                 }
 
@@ -463,8 +511,9 @@ public sealed class RecorderHousekeeping(
                     PrHeadRef = info?.HeadRef,
                 };
 
+                // A create gets this far only once its output or gh's date confirmed it.
                 bool accepted;
-                try { accepted = await post(payload, linked.Token); } catch (OperationCanceledException) { MoveToBack(created); return; }
+                try { accepted = await post(payload, true, linked.Token); } catch (OperationCanceledException) { MoveToBack(created); return; }
 
                 if (!accepted) {
                     MoveToBack(created);
@@ -481,7 +530,7 @@ public sealed class RecorderHousekeeping(
     Task LinkCreatedPullRequestsAsync(WatchState state, string sessionId, TimeSpan budget, CancellationToken ct, bool lastChance, Action beat) =>
         LinkCreatedPullRequestsAsync(state,
             (pr, lookup) => GitHubPrDetector.DescribeAsync(pr.Url, pr.Number, home.Path, lookup, RepositoryDetection.DefaultRunner(time)),
-            (pr, token) => PostLinkedPullRequestAsync(sessionId, pr, "created in the session", token),
+            (pr, createdInSession, token) => PostLinkedPullRequestAsync(sessionId, pr, createdInSession, token),
             budget, time, ct, lastChance, beat);
 
     // Half of WatcherHeartbeat.Threshold: the heartbeat is touched before each probe, so one
@@ -659,7 +708,7 @@ public sealed class RecorderHousekeeping(
         }
     }
 
-    internal async Task<bool> PostLinkedPullRequestAsync(string sessionId, RepositoryPayload pr, string source, CancellationToken ct) {
+    internal async Task<bool> PostLinkedPullRequestAsync(string sessionId, RepositoryPayload pr, bool createdInSession, CancellationToken ct) {
         try {
             using var client  = await http.ForBackgroundAsync(ct);
             var       payload = new JsonObject {
@@ -671,12 +720,14 @@ public sealed class RecorderHousekeeping(
                 ["pr_head_ref"] = pr.PrHeadRef,
                 ["branch"]      = pr.Branch,
             };
+            if (createdInSession) payload["created_in_session"] = true;
+
             using var content = new StringContent(payload.ToJsonString(), Encoding.UTF8, "application/json");
             // The server dedupes by (owner, repo, number), so retrying a throttled or 5xx status is safe.
             using var resp    = await CarriedAsync(() => client.PostWithRetryAsync(
                 $"{Url}/api/sessions/{Uri.EscapeDataString(sessionId)}/pull-requests", content, time, ct: ct, retryStatuses: true));
 
-            if (resp.IsSuccessStatusCode) _log($"Linked {pr.Owner}/{pr.RepoName}#{pr.PrNumber} {source}");
+            if (resp.IsSuccessStatusCode) _log($"Linked {pr.Owner}/{pr.RepoName}#{pr.PrNumber} {(createdInSession ? "created in the session" : "from a secondary checkout")}");
             else _log($"Linking {pr.Owner}/{pr.RepoName}#{pr.PrNumber} failed: HTTP {(int)resp.StatusCode}");
 
             return resp.IsSuccessStatusCode;

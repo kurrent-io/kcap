@@ -7,6 +7,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Remote.Models;
 using Microsoft.Extensions.Time.Testing;
+using ReactiveUI.Reactive;
 using TUnit.Assertions.Enums;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 using static Capacitor.App.Tests.Unit.WorkspaceFixtures;
@@ -235,7 +236,8 @@ public partial class ChatTabViewModelTests {
                 await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running", TerminalDialog = dialog });
 
                 await Assert.That(h.Chat.HasTerminalMenu).IsTrue();
-                await Assert.That(h.Chat.TerminalMenuChoices.Single().Label).IsEqualTo("Close");
+                await Assert.That(h.Chat.TerminalMenuChoices).IsEmpty();
+                await Assert.That(h.Chat.TerminalMenuClose!.Label).IsEqualTo("Close");
                 await Assert.That(h.Chat.TerminalMenuScreen).IsEqualTo(dialog.Screen);
                 await h.Chat.ShowTerminalCommand.Execute().ToTask();
                 await Assert.That(shown).IsTrue();
@@ -327,7 +329,7 @@ public partial class ChatTabViewModelTests {
             await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with {
                 Status = "Running", TerminalDialog = new TerminalDialogDto("Status", "", [], -1, "Version: 2.1.310")
             });
-            var close = h.Chat.TerminalMenuChoices.Single();
+            var close = h.Chat.TerminalMenuClose!;
             await Assert.That(close.Label).IsEqualTo("Close");
             await close.Choose.Execute().ToTask();
             await Assert.That(input.Writes).IsEquivalentTo(new[] { "\e" }, CollectionOrdering.Matching);
@@ -409,6 +411,69 @@ public partial class ChatTabViewModelTests {
                 await Assert.That(raised).Contains(nameof(ChatTabViewModel.EmptyState));
                 await Assert.That(h.Chat.EmptyState!.HasAction).IsFalse();
                 await Assert.That(h.Chat.EmptyState!.HasDetail).IsFalse();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// A daemon restart that did not resume the agent leaves a row with no process and no transcript
+    /// path, so nothing will ever arrive: the empty chat says why and how to recover instead of
+    /// waiting, offers no terminal to look at, drops the composer band rather than keep its space, and
+    /// goes back to waiting once the agent resumes.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_empty_chat_of_an_agent_not_resumed_after_a_restart_says_so_instead_of_waiting() {
+        await RunOnUiAsync(async () => {
+            var h = new Harness(TranscriptChat.For("claude"));
+            try {
+                h.Chat.ShowTerminal = () => { };
+                var raised = new List<string?>();
+                h.Chat.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Interrupted", Interruption = "worktree_missing" });
+
+                await Assert.That(raised).Contains(nameof(ChatTabViewModel.EmptyState));
+                var notice = h.Chat.EmptyState!;
+                await Assert.That(notice.Title).IsEqualTo("This session wasn’t resumed");
+                await Assert.That(notice.Detail).Contains("Its worktree no longer exists");
+                await Assert.That(notice.Detail).Contains("kcap agent resume");
+                await Assert.That(notice.IsBusy).IsFalse();
+                await Assert.That(notice.HasAction).IsFalse();
+                await Assert.That(h.Chat.ShowsTerminalOffer).IsFalse();
+                await Assert.That(raised).Contains(nameof(ChatTabViewModel.ComposerHint));
+                await Assert.That(h.Chat.ComposerHint).IsEmpty();
+                await Assert.That(raised).Contains(nameof(ChatTabViewModel.ShowsComposerBand));
+                await Assert.That(h.Chat.ShowsComposerBand).IsFalse();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                await Assert.That(h.Chat.ShowsComposerBand).IsTrue();
+                await Assert.That(h.Chat.PhaseNote).IsEqualTo("Waiting for chat…");
+                await Assert.That(h.Chat.EmptyState!.IsBusy).IsTrue();
+                await Assert.That(h.Chat.ShowsTerminalOffer).IsTrue();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// A send the transcript never echoed still waits in the band with its Discard, so an interruption
+    /// that empties the chat does not take the band with it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_message_still_waiting_keeps_the_composer_band_of_a_session_not_resumed() {
+        await RunOnUiAsync(async () => {
+            var input = new EndableInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                h.Chat.ComposerText = "hello";
+                await h.Chat.SendCommand.Execute().ToTask();
+                await Assert.That(h.Chat.HasQueuedMessages).IsTrue();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Interrupted" });
+                input.End();
+                await Assert.That(h.Chat.EmptyState!.Title).IsEqualTo("This session wasn’t resumed");
+                await Assert.That(h.Chat.ShowsComposerBand).IsTrue();
+
+                await h.Chat.DiscardQueuedCommand.Execute(h.Chat.QueuedMessages[0]).ToTask();
+                await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+                await Assert.That(h.Chat.ShowsComposerBand).IsFalse();
             } finally { await h.TeardownAsync(); }
         });
     }
@@ -538,6 +603,59 @@ public partial class ChatTabViewModelTests {
         }
     }
 
+    /// Text and files would both land in the menu, so while one is up the message box leaves and
+    /// staging stops, saying why. Both come back once the menu closes.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_terminal_menu_sets_the_message_box_and_attachments_aside_until_it_closes() => RunOnUiAsync(async () => {
+        var h = new Harness(TranscriptChat.For("claude"), input: new KeyRecordingInput());
+        try {
+            var agent = Agent("a1", "claude", hasTerminal: true) with { Status = "Running" };
+            await h.PushAsync(agent);
+            await Assert.That(h.Chat.ShowsComposerInput).IsTrue();
+            await Assert.That(h.Chat.Attachments.CanAttach).IsTrue();
+
+            await h.PushAsync(agent with { TerminalDialog = new TerminalDialogDto("Status", "", [], -1, "Version: 2.1.310") });
+            await Assert.That(h.Chat.ShowsComposer).IsTrue();
+            await Assert.That(h.Chat.ShowsComposerInput).IsFalse();
+            await Assert.That(h.Chat.Attachments.CanAttach).IsFalse();
+            await Assert.That(h.Chat.Attachments.AttachHint).IsEqualTo(ChatTabViewModel.TerminalMenuAttachHint);
+
+            // A pick that was already reading when the menu appeared lands now, and is not staged.
+            h.Chat.Attachments.Accept(new IntakeResult([new StagedAttachment("a.png", "image/png", new byte[] { 1 })], []));
+            await Assert.That(h.Chat.Tray.Count).IsEqualTo(0);
+            await Assert.That(h.Chat.ComposerHint).IsEqualTo("`a.png` was not attached because a terminal dialog opened. Add it again once it closes");
+
+            await h.PushAsync(agent);
+            await Assert.That(h.Chat.ShowsComposerInput).IsTrue();
+            await Assert.That(h.Chat.Attachments.CanAttach).IsTrue();
+        } finally { await h.TeardownAsync(); }
+    });
+
+    /// A dialog the chat can read offers its own choices and nothing besides.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_readable_terminal_dialog_offers_no_separate_close() => RunOnUiAsync(async () => {
+        var h = new Harness(TranscriptChat.For("claude"), input: new KeyRecordingInput());
+        try {
+            await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with {
+                Status = "Running", TerminalDialog = new TerminalDialogDto("Pick one", "", ["Yes", "No"], 0, "Pick one\n❯ Yes\n  No"),
+            });
+            await Assert.That(h.Chat.TerminalMenuChoices.Select(c => c.Label)).IsEquivalentTo(new[] { "Yes", "No" }, CollectionOrdering.Matching);
+            await Assert.That(h.Chat.TerminalMenuClose).IsNull();
+        } finally { await h.TeardownAsync(); }
+    });
+
+    /// Accepts sends until the session ends, as a terminal input does once its agent is interrupted.
+    sealed class EndableInput : AcceptingChatInput {
+        SendAvailability _availability = SendAvailability.Ready;
+        public override SendAvailability Availability => _availability;
+        public void End() {
+            _availability = SendAvailability.Ended;
+            this.RaisePropertyChanged(nameof(Availability));
+        }
+    }
+
     sealed class KeyRecordingInput : AcceptingChatInput {
         public List<byte> Keys { get; } = [];
         public List<string> Writes { get; } = [];
@@ -580,6 +698,7 @@ public partial class ChatTabViewModelTests {
                 await Assert.That(chat.TerminalMenuTitle).IsEqualTo("Waiting for you in Terminal");
                 await Assert.That(chat.TerminalMenuScreen).IsEqualTo(dto.TerminalDialog.Screen);
                 await Assert.That(chat.TerminalMenuChoices).IsEmpty();
+                await Assert.That(chat.TerminalMenuClose).IsNull();
                 await chat.ShowTerminalCommand.Execute().ToTask();
                 await Assert.That(shown).IsTrue();
 

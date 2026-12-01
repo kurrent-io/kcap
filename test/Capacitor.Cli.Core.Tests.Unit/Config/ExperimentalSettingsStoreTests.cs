@@ -29,23 +29,6 @@ public class ExperimentalSettingsStoreTests {
     }
 
     [Test]
-    public async Task The_desktop_preview_is_shared_while_other_experiments_follow_the_profile() {
-        var preview = ExperimentalFeatures.DesktopAppearance;
-        await Assert.That(Store.LoadAppWide().IsOn(preview)).IsTrue();
-        await Assert.That(await Store.SetAsync("work", ExperimentalFeatures.InAppPages.Id, true, CancellationToken.None)).IsTrue();
-        await Assert.That(await Store.SetAsync("work", preview.Id, false, CancellationToken.None)).IsTrue();
-        await Assert.That(Store.LoadAppWide().IsOn(preview)).IsFalse();
-        await Assert.That(Store.Load("work").IsSet(preview.Id)).IsFalse();
-        await Assert.That(Store.Load("work").IsOn(ExperimentalFeatures.InAppPages)).IsTrue();
-        await Assert.That(Store.Load("personal").IsOn(ExperimentalFeatures.InAppPages)).IsFalse();
-
-        await Assert.That(await Store.SetAsync("personal", preview.Id, true, CancellationToken.None)).IsTrue();
-        await Assert.That(Store.LoadAppWide().IsOn(preview)).IsTrue();
-    }
-
-    /// <summary>The desktop switch saves from the UI thread, so waiting out another writer's lock must
-    /// happen after <c>SetAsync</c> has returned its task.</summary>
-    [Test]
     public async Task Set_waits_for_the_lock_off_the_calling_thread() {
         Task<bool> set;
         using (Config.Root.AcquireLock(ExperimentalSettingsStore.FileName)) {
@@ -99,6 +82,42 @@ public class ExperimentalSettingsStoreTests {
         await Assert.That(read.IsEnabled("codex-app-server")).IsFalse();
         await Assert.That(set).IsFalse();
         await Assert.That(await File.ReadAllBytesAsync(FilePath)).IsEquivalentTo(before);
+    }
+
+    [Test]
+    public async Task Fingerprint_without_a_write_is_stable() {
+        await Store.SetAsync("default", "codex-app-server", true, CancellationToken.None);
+
+        await Assert.That(Store.Fingerprint()).IsEqualTo(Store.Fingerprint());
+    }
+
+    [Test]
+    public async Task Fingerprint_changes_when_the_file_is_created() {
+        var missing = Store.Fingerprint();
+
+        await Store.SetAsync("default", "codex-app-server", true, CancellationToken.None);
+
+        await Assert.That(Store.Fingerprint()).IsNotEqualTo(missing);
+    }
+
+    [Test]
+    public async Task Fingerprint_changes_when_the_file_is_deleted() {
+        await Store.SetAsync("default", "codex-app-server", true, CancellationToken.None);
+        var present = Store.Fingerprint();
+
+        File.Delete(FilePath);
+
+        await Assert.That(Store.Fingerprint()).IsNotEqualTo(present);
+    }
+
+    [Test]
+    public async Task Fingerprint_changes_when_a_save_rewrites_the_file() {
+        await Store.SetAsync("default", "codex-app-server", false, CancellationToken.None);
+        var before = Store.Fingerprint();
+
+        await Store.SetAsync("work", "codex-app-server", true, CancellationToken.None);
+
+        await Assert.That(Store.Fingerprint()).IsNotEqualTo(before);
     }
 
     [Test]

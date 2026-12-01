@@ -331,6 +331,11 @@ public class DaemonConfig {
     /// which is a clean audit signal rather than a silent downgrade.</summary>
     public string? AntigravityModel { get; set; }
 
+    /// <summary><c>AGY_ADC_AUTH</c> as this daemon was started with it, or null when it was not set. Moved
+    /// out of the process environment at boot by <see cref="Harness.Antigravity.AntigravityAdcFlag"/> and
+    /// handed to agy turns only. An empty value is kept: it is the operator refusing ADC.</summary>
+    public string? AntigravityAdcAuth { get; set; }
+
     /// <summary>Whether this daemon may run Antigravity unattended reviews; default true,
     /// <c>KCAP_ANTIGRAVITY_UNATTENDED_REVIEWER=0</c> disables. The minimum build is a daemon-owned record,
     /// not config (<c>ReviewerVersionStore</c>).</summary>

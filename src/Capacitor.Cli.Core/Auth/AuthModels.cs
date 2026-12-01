@@ -35,6 +35,14 @@ public record AuthDiscoveryResponse {
     // and the CLI can't ship a secret. When null, the CLI uses device flow.
     [JsonPropertyName("github_code_exchange_url")]
     public string? GithubCodeExchangeUrl { get; init; }
+
+    /// <summary>WorkOS only: where a machine credential is exchanged. Absent from an older server.</summary>
+    [JsonPropertyName("machine_token_url")]
+    public string? MachineTokenUrl { get; init; }
+
+    /// <summary>The auth proxy this server works through. Absent from an older server, and null when it names none.</summary>
+    [JsonPropertyName("auth_proxy_url")]
+    public string? AuthProxyUrl { get; init; }
 }
 
 // POST {github_code_exchange_url} — CLI → server. Server adds client_id + client_secret

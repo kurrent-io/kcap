@@ -30,6 +30,23 @@ public class ServerSessionHttpTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
     [Test]
+    public async Task Blob_reader_returns_an_image_and_refuses_one_over_the_cap() {
+        using var server = WireMockServer.Start();
+        server.Given(Request.Create().WithPath("/api/blob/Attachment-small").UsingGet())
+              .RespondWith(Response.Create().WithStatusCode(200).WithBody([1, 2, 3]));
+        server.Given(Request.Create().WithPath("/api/blob/Attachment-huge").UsingGet())
+              .RespondWith(Response.Create().WithStatusCode(200).WithBody(new byte[ServerSessionHttp.MaxPromptImageBytes + 1]));
+        server.Given(Request.Create().WithPath("/api/blob/Attachment-gone").UsingGet()).RespondWith(Response.Create().WithStatusCode(404));
+        var (http, profiles, provider) = await WireMockLane.BuildAsync(server, Config.Root);
+        await using var _ = provider;
+        var read = ServerSessionHttp.BlobReader(http, profiles, TimeProvider.System);
+
+        await Assert.That(await read("Attachment-small", CancellationToken.None)).IsEquivalentTo(new byte[] { 1, 2, 3 });
+        await Assert.That(await read("Attachment-huge", CancellationToken.None)).IsNull();
+        await Assert.That(await read("Attachment-gone", CancellationToken.None)).IsNull();
+    }
+
+    [Test]
     public async Task Responder_posts_the_payload_and_maps_status_codes() {
         using var server = WireMockServer.Start();
         server.Given(Request.Create().WithPath("/api/sessions/s1/permission-response/ok").UsingPost().WithBody(b => b!.Contains("\"behavior\":\"allow\"")))

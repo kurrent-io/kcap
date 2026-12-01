@@ -23,8 +23,16 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     public const int PageSize = 20;
     public const int LivePageSize = 100;
     public const int OffsetCap = 500;
-    /// Each Load more re-reads every ended page it shows, so they go out together rather than one round trip each.
-    const int EndedPagesInFlight = 4;
+    /// Each Load more re-reads every ended session it shows, in requests as large as the server allows
+    /// (its listing MaxLimit), so a deep listing spends a fifth of the requests pages of 20 would.
+    internal const int EndedChunkSize = 100;
+    /// The chunks go out together rather than one round trip each — but no more at once than the
+    /// server admits per user for listing reads (ReadAdmissionOptions.Listing.MaxConcurrentPerUser);
+    /// past that it refuses with 429.
+    const int EndedPagesInFlight = 2;
+    /// A refusal is the server saying busy, not no: the requests it answered wait for the retry after
+    /// its Retry-After, this many times in a row, before they are answered with the failure.
+    internal const int RefusalsWaitedOut = 3;
     static readonly TimeSpan DefaultPushDebounce = TimeSpan.FromMilliseconds(250);
     /// The server pushes every live session of the tenant to every client, and a live re-read is
     /// up to six listing pages, so a busy org gets one re-read per window from each open app.
@@ -47,6 +55,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     readonly BehaviorSubject<IReadOnlySet<string>> _viewerIds = new(FrozenSet<string>.Empty);
     readonly BehaviorSubject<string?> _viewerUserId = new(null);
     readonly BehaviorSubject<bool> _current = new(false);
+    readonly BehaviorSubject<bool> _answered = new(false);
     readonly BehaviorSubject<RailScope> _scope = new(RailScope.Mine);
     readonly Func<ServerSessionsQuery, CancellationToken, Task<ServerSessionsFetch>> _fetch;
     readonly Func<CancellationToken, Task<SessionOwnerOptionDto[]?>> _fetchOwners;
@@ -61,12 +70,13 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     // a read's generation check and its publish.
     readonly Lock _lock = new();
     int _generation;
-    string? _lastSubject;
+    readonly LaneAccount _laneAccount = new();
     int _laneEpoch;
     bool _connected;
     int _pages = 1;
     bool _busy;
     bool _rerun;
+    int _refusalsInARow;
     bool _fullRequested;
     bool _ownersBusy;
     /// The owners endpoint answered once this connection; an account with no entry of its own is resolved too.
@@ -132,13 +142,13 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
                     _connected = false;
                     _generation++;
                     _current.OnNext(false);
+                    _answered.OnNext(false);
                     _identity.OnNext(new(_account, _generation, false));
                 }
                 return;
             }
             lock (_lock) {
-                if (status.Subject is not null && _lastSubject is not null && _lastSubject != status.Subject) ClearForNewAccount();
-                if (status.Subject is not null) _lastSubject = status.Subject;
+                if (_laneAccount.SwitchedBy(status)) ClearForNewAccount();
                 _generation++;
                 _laneEpoch = status.Epoch;
                 _connected = true;
@@ -203,6 +213,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     public IObservable<IReadOnlySet<string>> ViewerIds => _viewerIds.AsObservable();
     public IObservable<string?> ViewerUserId => _viewerUserId.AsObservable();
     public IObservable<bool> Current => _current.AsObservable();
+    public IObservable<bool> Answered => _answered.AsObservable();
     public IObservable<RailScope> ScopeChanges => _scope.AsObservable();
     public IObservable<SessionIdentity> Identity => _identity.AsObservable();
     public string? PinnedSessionId { get { lock (_lock) return _pinId; } }
@@ -541,6 +552,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
                     } else {
                         if (snapshot is not null) Publish(snapshot, pages, readSeq, titleSeq);
                         _current.OnNext(snapshot is { EndedPartial: false });
+                        _answered.OnNext(true);
                     }
                     if (unauthorized) notifyUnauthorized = true;
                 }
@@ -551,7 +563,13 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
                     if (full) {
                         _fullRequested = true;
                         _rerun = true;
+                        if (++_refusalsInARow <= RefusalsWaitedOut && !_disposed) {
+                            _waiting.InsertRange(0, _serving);
+                            _serving = [];
+                        }
                     }
+                } else if (full) {
+                    _refusalsInARow = 0;
                 }
                 rerun = _rerun && !_disposed;
                 if (rerun) _rerun = false;
@@ -623,32 +641,36 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         var ended = new List<RepoSessionDto>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
         var total = 0;
-        var count = Math.Min(pages, OffsetCap / PageSize + 1);
-        var inFlight = new Queue<Task<ServerSessionsFetch>>();
+        // The pages shown are the prefix to read; the chunks that read it are the server's business.
+        var wanted = Math.Min(pages, OffsetCap / PageSize + 1) * PageSize;
+        var inFlight = new Queue<(int Limit, Task<ServerSessionsFetch> Read)>();
         using var abandon = new CancellationTokenSource();
         var next = 0;
         void Launch() {
-            for (; inFlight.Count < EndedPagesInFlight && next < count; next++)
-                inFlight.Enqueue(_fetch(new ServerSessionsQuery("ended", owner, PageSize, next * PageSize), abandon.Token));
+            for (; inFlight.Count < EndedPagesInFlight && next < wanted; next += EndedChunkSize) {
+                var limit = Math.Min(EndedChunkSize, wanted - next);
+                inFlight.Enqueue((limit, _fetch(new ServerSessionsQuery("ended", owner, limit, next), abandon.Token)));
+            }
         }
-        // Pages past a short or failed one are dropped unread, exactly as a one-by-one read would never ask.
+        // Chunks past a short or failed one are dropped unread, exactly as a one-by-one read would never ask.
         void Abandon() {
             abandon.Cancel();
             foreach (var pending in inFlight) {
-                _ = pending.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                _ = pending.Read.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
                     TaskContinuationOptions.OnlyOnFaulted, TaskScheduler.Default);
             }
         }
         try {
             Launch();
             while (inFlight.Count > 0) {
-                var result = await inFlight.Dequeue().ConfigureAwait(false);
+                var (asked, read) = inFlight.Dequeue();
+                var result = await read.ConfigureAwait(false);
                 if (result.Unauthorized) return (null, true, null);
                 if (result.Rows is null)
                     return (new Snapshot(all.Rows, owner is null ? null : scoped.Rows, [.. ended], total, liveNotShown, EndedPartial: true), false, result.RetryAfter);
                 total = result.Total;
                 foreach (var row in result.Rows) if (seen.Add(row.SessionId)) ended.Add(row);
-                if (result.Rows.Length < PageSize) break;
+                if (result.Rows.Length < asked) break;
                 Launch();
             }
         } finally {
@@ -724,8 +746,10 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
     /// Nothing listed under the previous account survives into the next one.
     void ClearForNewAccount() {
         _account++;
+        _answered.OnNext(false);
         _overlay.Clear();
         _heldUntil = DateTimeOffset.MinValue;
+        _refusalsInARow = 0;
         _holdWake.Cancel();
         _holdWake.Dispose();
         _holdWake = new();
@@ -813,6 +837,7 @@ public sealed class ServerSessionsService : IServerSessionsService, IDisposable 
         _viewerIds.Dispose();
         _viewerUserId.Dispose();
         _current.Dispose();
+        _answered.Dispose();
         _scope.Dispose();
         _snapshots.Dispose();
         _identity.Dispose();

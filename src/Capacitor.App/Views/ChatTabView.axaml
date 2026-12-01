@@ -19,8 +19,8 @@
                          views|MarkdownView.monospaceReading mv|MarkdownViewer :is(TextBlock).markdown-h6">
             <Setter Property="FontFamily" Value="{DynamicResource KcapReadingFamily}" />
         </Style>
-        <Style Selector="views|MarkdownView:not(.thinking) mv|MarkdownViewer :is(TextBlock).markdown-paragraph,
-                         views|MarkdownView:not(.thinking) mv|MarkdownViewer :is(TextBlock).markdown-list-marker">
+        <Style Selector="views|MarkdownView:not(.thinking):not(.note) mv|MarkdownViewer :is(TextBlock).markdown-paragraph,
+                         views|MarkdownView:not(.thinking):not(.note) mv|MarkdownViewer :is(TextBlock).markdown-list-marker">
             <Setter Property="LineHeight" Value="{DynamicResource KcapProseLineHeight}" />
         </Style>
         <!-- The composer already uses the normal ghost hover fill. Step up one surface
@@ -33,55 +33,50 @@
             <Setter Property="Opacity" Value="0.6" />
         </Style>
         <Style Selector="Border.toolGroup">
-            <Setter Property="Margin" Value="0,4,0,22" />
-        </Style>
-        <Style Selector="Border.findBar">
-            <Setter Property="HorizontalAlignment" Value="Right" />
-            <Setter Property="VerticalAlignment" Value="Top" />
-            <Setter Property="Width" Value="380" />
-            <Setter Property="Margin" Value="0,10,22,0" />
-            <Setter Property="Padding" Value="6,4" />
-            <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="Margin" Value="0,2,0,14" />
         </Style>
         <Style Selector="Button.findAction">
             <Setter Property="Padding" Value="5" />
+            <Setter Property="MinWidth" Value="24" />
+            <Setter Property="MinHeight" Value="24" />
             <Setter Property="Focusable" Value="False" />
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         </Style>
         <Style Selector="Border.toolGroup.folded">
-            <Setter Property="Margin" Value="0,4,0,10" />
+            <Setter Property="Margin" Value="0,2,0,8" />
         </Style>
         <!-- Same specificity as folded: this must stay last so a packed group keeps the 4px gap. -->
         <Style Selector="Border.toolGroup.packsWithCard">
             <Setter Property="Margin" Value="0,4,0,4" />
         </Style>
-        <!-- Send splits off its mode arrow only where topics can be made. -->
-        <Style Selector="Button#SendButton">
+        <!-- Send splits off its mode arrow only where topics can be made. Naming kcapPrimary keeps these
+             ahead of its own corner radius. -->
+        <Style Selector="Button.kcapPrimary#SendButton">
             <Setter Property="CornerRadius" Value="7,0,0,7" />
         </Style>
-        <Style Selector="Button#SendButton.alone">
+        <Style Selector="Button.kcapPrimary#SendButton.alone">
             <Setter Property="CornerRadius" Value="7" />
+        </Style>
+        <Style Selector="Button.kcapPrimary#SendModeButton">
+            <Setter Property="CornerRadius" Value="0,7,7,0" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.kcapPrimary#SendButton">
+            <Setter Property="CornerRadius" Value="8,0,0,8" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.kcapPrimary#SendButton.alone">
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.kcapPrimary#SendModeButton">
+            <Setter Property="CornerRadius" Value="0,8,8,0" />
         </Style>
         <Style Selector="Button.topicHere">
             <Setter Property="Opacity" Value="0" />
-            <Setter Property="Height" Value="18" />
-            <Setter Property="Padding" Value="4,0" />
-            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="ToolTip.Tip" Value="Start a new topic at this message" />
             <Setter Property="AutomationProperties.Name" Value="Change of topic" />
-            <Setter Property="Content">
-                <Template>
-                    <views:AppIcon Kind="Signpost" Size="12" />
-                </Template>
-            </Setter>
         </Style>
         <Style Selector="Button.topicEndRemove">
             <Setter Property="Opacity" Value="0" />
-            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Grid.topicEnd:pointerover Button.topicEndRemove, Button.topicEndRemove:focus-visible">
             <Setter Property="Opacity" Value="1" />
@@ -89,9 +84,6 @@
         <!-- A message's bookmark toggle shows on hover like the topic toggle, and stays once taken. -->
         <Style Selector="Button.bookmarkHere">
             <Setter Property="Opacity" Value="0" />
-            <Setter Property="Height" Value="18" />
-            <Setter Property="Padding" Value="4,0" />
-            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
             <Setter Property="ToolTip.Tip" Value="Bookmark this message" />
             <Setter Property="AutomationProperties.Name" Value="Bookmark message" />
@@ -137,10 +129,26 @@
             <Setter Property="Margin" Value="-8,0" />
             <Setter Property="MinHeight" Value="28" />
             <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="Cursor" Value="Hand" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <!-- A card's header fill sits as far in from the card's sides as from its top. The card's
+             side padding runs 5px wider than its top in both densities, so the header takes back
+             only those 5px; its label stays where the card's padding puts it. -->
+        <Style Selector="Border.chatSystemCard > StackPanel > Button.toolSummary">
+            <Setter Property="Padding" Value="5" />
+            <Setter Property="Margin" Value="-5,0" />
+        </Style>
+        <!-- A card whose header can't fold keeps the same header height as one that can, so its
+             title sits at the same depth and the cards read as one family. -->
+        <Style Selector="Border.chatSystemCard > StackPanel > views|ChatKindHeader">
+            <Setter Property="MinHeight" Value="28" />
+        </Style>
+        <!-- Every system card (tool group, note, shell output) puts its body the same distance under its
+             header, so the cards read as one family. Set here, not on each template, so they can't drift. -->
+        <Style Selector="Border.chatSystemCard > StackPanel">
+            <Setter Property="Spacing" Value="3" />
         </Style>
         <!-- Fluent shrinks a pressed button, which on a row this wide pulls its edge several pixels
              inward, so a click near the edge (a topic's chevron) is released outside it and never fires. -->
@@ -154,6 +162,12 @@
         <!-- A folded topic is a band, so it reads as content tucked away rather than a divider. -->
         <Style Selector="Button.topicHeader.folded /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.topicHeader.folded">
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Button.topicHeader.folded /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
         </Style>
         <Style Selector="Button.toolSummary:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.toolSummary:pressed /template/ ContentPresenter#PART_ContentPresenter">
@@ -183,14 +197,15 @@
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
         </Style>
+        <Style Selector=":is(TopLevel).modern Button.kcapGhost.tasksToggle,
+                         :is(TopLevel).modern Button.taskRow">
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
         <Style Selector="Button.taskRow /template/ ContentPresenter#PART_ContentPresenter,
                          Button.taskRow:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="BorderBrush" Value="Transparent" />
             <Setter Property="Opacity" Value="1" />
-        </Style>
-        <Style Selector="Button.taskRow.openable">
-            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Button.taskRow.openable:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.taskRow.openable:pressed /template/ ContentPresenter#PART_ContentPresenter">
@@ -209,16 +224,20 @@
             <Setter Property="FontFamily" Value="{StaticResource KcapFontFamilyMono}" />
             <Setter Property="TextTrimming" Value="{x:Static views:ChatTrimming.MiddleEllipsis}" />
         </Style>
-        <!-- A card's body is inset from its header on both sides, so a row's status pill reads as
-             part of the body rather than as a second column of card chrome under the chevron. The
-             left edge hangs off the header's label, never its icon: 14px icon box plus the 8px gap
-             ChatKindHeader puts after it. -->
+        <!-- A card's body is inset from its header on both sides. The left edge hangs off the
+             header's label, never its icon: 14px icon box plus the 8px gap ChatKindHeader puts
+             after it. -->
         <Style Selector="Border.toolGroup > StackPanel > ItemsControl,
                          Border.systemNote > StackPanel > views|MarkdownView,
                          Border.shellOutput > StackPanel > SelectableTextBlock">
             <Setter Property="Margin" Value="22,0,22,0" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="ClipToBounds" Value="False" />
+        </Style>
+        <!-- Tool rows run to the card's right edge instead, so a row's chevron sits under the
+             header's and what the row opens ends where its chevron does. Must stay after the rule above. -->
+        <Style Selector="Border.toolGroup > StackPanel > ItemsControl">
+            <Setter Property="Margin" Value="22,0,0,0" />
         </Style>
         <Style Selector="SelectableTextBlock.toolLine,
                          TextBlock.toolLine">
@@ -262,10 +281,16 @@
                          TextBlock.toolLine.labelled">
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         </Style>
+        <Style Selector="Button.toolRow TextBlock.toolLine">
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
+            <Setter Property="LineHeight" Value="16" />
+        </Style>
         <!-- A tool row is the toggle for what its call recorded, so it keeps the row's own height
              rather than a summary header's. -->
         <Style Selector="Button.toolSummary.toolRow">
-            <Setter Property="Padding" Value="8,1" />
+            <!-- The 5px of padding is the header's own, so their hover fills line up. -->
+            <Setter Property="Padding" Value="5,1" />
+            <Setter Property="Margin" Value="-5,0" />
             <Setter Property="MinHeight" Value="20" />
         </Style>
         <Style Selector="Border.toolInspection">
@@ -333,7 +358,7 @@
                 <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                     <TextBlock x:Name="HandoffOutcomeHeader" Text="{Binding Header}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                Foreground="{StaticResource KcapTextBrush}" TextWrapping="Wrap" VerticalAlignment="Center" />
-                    <Button x:Name="HandoffOutcomeDismiss" Grid.Column="1" Classes="kcapGhost" Padding="5" Margin="0,-5,-8,-5"
+                    <Button x:Name="HandoffOutcomeDismiss" Grid.Column="1" Classes="kcapGhost kcapIcon" Width="24" Height="24" MinWidth="24" MinHeight="24" Padding="0" Margin="0,-4,-6,-4"
                             VerticalAlignment="Top" Foreground="{StaticResource KcapMutedBrush}"
                             Command="{Binding DismissCommand}" IsVisible="{Binding CanDismiss}"
                             AutomationProperties.Name="Dismiss" ToolTip.Tip="Dismiss">
@@ -368,7 +393,7 @@
         </Border>
         <!-- The template owns the ScrollViewer: that is the shape Avalonia virtualizes. An
              ItemsControl inside an external ScrollViewer is measured at infinite height. -->
-        <ItemsControl x:Name="ChatItems" Grid.Row="2" ItemsSource="{Binding Items}"
+        <views:ChatItemsControl x:Name="ChatItems" Grid.Row="2" ItemsSource="{Binding Items}"
                       AutomationProperties.Name="Transcript" AutomationProperties.LandmarkType="Main">
             <ItemsControl.Template>
                 <ControlTemplate>
@@ -409,22 +434,11 @@
                                 <views:ChatMessageHeader Orientation="Horizontal" Spacing="8">
                                     <TextBlock Classes="toolKindChip messageAuthor"
                                                Text="{Binding $parent[views:ChatMessageRow].Author}" />
-                                    <Button Classes="kcapGhost topicHere" IsVisible="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).ShowsMarks}" Classes.on="{Binding StartsTopic}" Click="OnToolSummaryClick"
-                                            Command="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).Topics.ToggleChangeCommand}"
-                                            CommandParameter="{Binding}" />
-                                    <Button Classes="kcapGhost bookmarkHere" IsVisible="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).ShowsMarks}" Classes.on="{Binding Bookmark, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                            Command="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).Bookmarks.ToggleMessageCommand}"
-                                            CommandParameter="{Binding}">
-                                        <Panel>
-                                            <views:AppIcon Kind="Bookmark" Size="12" IsVisible="{Binding Bookmark, Converter={x:Static ObjectConverters.IsNull}}" />
-                                            <views:AppIcon Kind="Bookmark" Size="12" IsVisible="{Binding Bookmark, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                                           Foreground="{Binding Bookmark.Color, Converter={x:Static views:BookmarkColorBrushConverter.Instance}, FallbackValue={x:Null}}" />
-                                        </Panel>
-                                    </Button>
                                 </views:ChatMessageHeader>
-                                <StackPanel Classes="messageFooter" Orientation="Horizontal" Spacing="4">
+                                <StackPanel Classes="messageFooter" Orientation="Horizontal" Spacing="2">
                                     <TextBlock Classes="chatTime messageTime" Text="{Binding Time.Label}" AutomationProperties.HelpText="{Binding Time.Tip}"
                                                IsVisible="{Binding Time, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                    <views:MessageMarks ReadsFromRight="True" />
                                     <views:MessageCopyButton Text="{Binding Text}" Flavor="Prompt" IsVisible="{Binding HasText}" />
                                 </StackPanel>
                                 <Border Classes="userMessageBody">
@@ -475,35 +489,12 @@
                     </views:ChatMessageRow>
                 </DataTemplate>
                 <DataTemplate x:DataType="vm:AssistantTextItem">
-                    <views:ChatMessageRow Classes="messageRow" Background="Transparent" Margin="{DynamicResource KcapTranscriptGap}"
+                    <views:ChatMessageRow Background="Transparent" Margin="{DynamicResource KcapTranscriptGap}"
                                           Author="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).AssistantTitle}" Timestamp="{Binding Time}">
-                        <DockPanel Classes="messageLayout">
-                            <views:ChatMessageHeader Orientation="Horizontal" Spacing="8">
-                                <TextBlock Classes="toolKindChip messageAuthor"
-                                           Text="{Binding $parent[views:ChatMessageRow].Author}" />
-                                <Button Classes="kcapGhost topicHere" IsVisible="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).ShowsMarks}" Classes.on="{Binding StartsTopic}" Click="OnToolSummaryClick"
-                                        Command="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).Topics.ToggleChangeCommand}"
-                                        CommandParameter="{Binding}" />
-                                <Button Classes="kcapGhost bookmarkHere" IsVisible="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).ShowsMarks}" Classes.on="{Binding Bookmark, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                        Command="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).Bookmarks.ToggleMessageCommand}"
-                                        CommandParameter="{Binding}">
-                                    <Panel>
-                                        <views:AppIcon Kind="Bookmark" Size="12" IsVisible="{Binding Bookmark, Converter={x:Static ObjectConverters.IsNull}}" />
-                                        <views:AppIcon Kind="Bookmark" Size="12" IsVisible="{Binding Bookmark, Converter={x:Static ObjectConverters.IsNotNull}}"
-                                                       Foreground="{Binding Bookmark.Color, Converter={x:Static views:BookmarkColorBrushConverter.Instance}, FallbackValue={x:Null}}" />
-                                    </Panel>
-                                </Button>
-                            </views:ChatMessageHeader>
-                            <StackPanel Classes="messageFooter" Orientation="Horizontal" Spacing="4">
-                                <TextBlock Classes="chatTime messageTime" Text="{Binding Time.Label}" AutomationProperties.HelpText="{Binding Time.Tip}"
-                                           IsVisible="{Binding Time, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                                <views:MessageCopyButton Text="{Binding ReplyText}" />
-                            </StackPanel>
-                            <views:MarkdownView Text="{Binding Text}"
-                                                FindQuery="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).Find.ActiveQuery}"
-                                                OpenLink="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).OpenLinkCommand}"
-                                                RunCode="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).RunCodeCommand}" />
-                        </DockPanel>
+                        <views:MarkdownView Text="{Binding Text}"
+                                            FindQuery="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).Find.ActiveQuery}"
+                                            OpenLink="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).OpenLinkCommand}"
+                                            RunCode="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).RunCodeCommand}" />
                     </views:ChatMessageRow>
                 </DataTemplate>
                 <DataTemplate x:DataType="vm:AssistantThinkingItem">
@@ -542,7 +533,7 @@
                         <Border Classes="shellOutput chatSystemCard" Margin="0,8,0,0"
                                 MaxWidth="{Binding $parent[views:ChatTabView].LaneWidth}"
                                 IsVisible="{Binding HasOutput}">
-                            <StackPanel Spacing="6">
+                            <StackPanel>
                                 <views:ChatKindHeader Label="Output" IconKind="{x:Static views:ToolCategoryIcons.CommandIcon}" />
                                 <SelectableTextBlock Classes="toolLine prose" Text="{Binding Output}" />
                             </StackPanel>
@@ -552,8 +543,8 @@
                 <DataTemplate x:DataType="vm:SystemNoteItem">
                     <views:ChatCardRow>
                         <Border Classes="systemNote chatSystemCard" Margin="{DynamicResource KcapTranscriptGap}">
-                            <StackPanel Spacing="6">
-                                <views:ChatKindHeader Label="{Binding Label}" IconKind="{Binding IconKind}"
+                            <StackPanel>
+                                <views:ChatKindHeader Label="{Binding HeaderLabel}" IconKind="{Binding IconKind}"
                                                       IsVisible="{Binding !IsCollapsible}" />
                                 <Button Classes="toolSummary" IsVisible="{Binding IsCollapsible}"
                                         Command="{Binding ToggleCommand}" Click="OnToolSummaryClick"
@@ -561,7 +552,7 @@
                                     <views:ChatKindHeader Label="{Binding HeaderLabel}" IconKind="{Binding IconKind}"
                                                           Status="{Binding}" StatusTemplate="{StaticResource ExpandChevron}" />
                                 </Button>
-                                <views:MarkdownView Text="{Binding Text}" IsVisible="{Binding ShowsBody}"
+                                <views:MarkdownView Classes="note" Text="{Binding Text}" IsVisible="{Binding ShowsBody}"
                                                     FindQuery="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).Find.ActiveQuery}"
                                                     OpenLink="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).OpenLinkCommand}"
                                                     RunCode="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).RunCodeCommand}" />
@@ -571,7 +562,7 @@
                 </DataTemplate>
                 <DataTemplate x:DataType="vm:ToolCallItem">
                     <Panel>
-                        <Grid x:Name="ToolCallRow" Margin="0,0,0,4" MinHeight="18" HorizontalAlignment="Stretch" IsVisible="{Binding !HasCard}"
+                        <Grid x:Name="ToolCallRow" Margin="0,0,0,2" MinHeight="18" HorizontalAlignment="Stretch" IsVisible="{Binding !HasCard}"
                               RowDefinitions="Auto,Auto,Auto,Auto">
                             <!-- The whole row opens what the call recorded. Its text is plain, not
                                  selectable: a selectable block takes the press before the button sees it,
@@ -583,14 +574,35 @@
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />
+                                        <ColumnDefinition Width="Auto" />
                                         <ColumnDefinition Width="*" MinWidth="0" />
                                         <ColumnDefinition Width="Auto" />
-                                        <ColumnDefinition Width="Auto" />
                                     </Grid.ColumnDefinitions>
-                                    <TextBlock x:Name="ToolRowLabel" Grid.Column="0" Classes="toolLine" Text="{Binding Label}"
+                                    <!-- The status leads the row, so a column of them reads top to bottom. 14px matches
+                                         the header's icon box. -->
+                                    <Panel Grid.Column="0" Width="14" Margin="0,0,8,0">
+                                        <Border x:Name="ToolStatusPill" Classes="toolStatus" Width="8" Height="8"
+                                                CornerRadius="4" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                IsVisible="{Binding IsSettled}"
+                                                Background="{Binding IsError, Converter={x:Static views:ToolOutcomeBrushConverter.Instance}}" />
+                                        <Border Classes="toolRunning toolStatus" Width="8" Height="8"
+                                                CornerRadius="4" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                IsVisible="{Binding IsRunning}" views:PulseClock.IsActive="{Binding IsRunning}"
+                                                Background="{StaticResource KcapActivityBrush}"
+                                                ToolTip.Tip="Running" AutomationProperties.Name="Running" AutomationProperties.AccessibilityView="Content" />
+                                        <!-- A hollow ring: with work in progress in neutral ink, it differs from the running dot by shape. -->
+                                        <Border x:Name="ToolUnknownStatusPill" Classes="toolStatus" Width="8" Height="8"
+                                                CornerRadius="4" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                IsVisible="{Binding IsOutcomeUnknown}" BorderBrush="{StaticResource KcapMutedBrush}" BorderThickness="1.5"
+                                                ToolTip.Tip="Outcome unknown" AutomationProperties.Name="Outcome unknown" AutomationProperties.AccessibilityView="Content" />
+                                        <views:AppIcon Kind="CircleQuestionMark" Size="14" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                       IsVisible="{Binding IsAwaitingPermission}"
+                                                       Foreground="{Binding IsError, Converter={x:Static views:ToolOutcomeBrushConverter.Instance}}" />
+                                    </Panel>
+                                    <TextBlock x:Name="ToolRowLabel" Grid.Column="1" Classes="toolLine" Text="{Binding Label}"
                                                Foreground="{StaticResource KcapTextBrush}" Margin="0,0,8,0"
                                                IsVisible="{Binding HasLabel}" />
-                                    <TextBlock x:Name="ToolRowDetail" Grid.Column="1" Classes="toolLine"
+                                    <TextBlock x:Name="ToolRowDetail" Grid.Column="2" Classes="toolLine"
                                                Classes.prose="{Binding DetailIsProse}"
                                                Classes.path="{Binding DetailIsPath}"
                                                Classes.labelled="{Binding HasLabel}"
@@ -601,7 +613,7 @@
                                                IsVisible="{Binding HasDetail}" />
                                     <!-- A bare name is fallback chrome only; a label already names the call, so the raw
                                          identifier never shows beside one. -->
-                                    <TextBlock Grid.Column="1" Classes="toolLine" Text="{Binding Name}"
+                                    <TextBlock Grid.Column="2" Classes="toolLine" Text="{Binding Name}"
                                                Foreground="{StaticResource KcapMutedBrush}">
                                         <TextBlock.IsVisible>
                                             <MultiBinding Converter="{x:Static BoolConverters.And}">
@@ -610,24 +622,7 @@
                                             </MultiBinding>
                                         </TextBlock.IsVisible>
                                     </TextBlock>
-                                    <Panel Grid.Column="2">
-                                        <Border x:Name="ToolStatusPill" Classes="toolStatus" Width="8" Height="8"
-                                                CornerRadius="4" Margin="16,0,0,0" VerticalAlignment="Center"
-                                                IsVisible="{Binding IsSettled}"
-                                                Background="{Binding IsError, Converter={x:Static views:ToolOutcomeBrushConverter.Instance}}" />
-                                        <Border Classes="toolRunning toolStatus" Width="8" Height="8"
-                                                CornerRadius="4" Margin="16,0,0,0" VerticalAlignment="Center"
-                                                IsVisible="{Binding IsRunning}" views:PulseClock.IsActive="{Binding IsRunning}"
-                                                Background="{StaticResource KcapPurpleBrush}" />
-                                        <Border x:Name="ToolUnknownStatusPill" Classes="toolStatus" Width="8" Height="8"
-                                                CornerRadius="4" Margin="16,0,0,0" VerticalAlignment="Center"
-                                                IsVisible="{Binding IsOutcomeUnknown}" Background="{StaticResource KcapMutedBrush}"
-                                                ToolTip.Tip="Outcome unknown" AutomationProperties.Name="Outcome unknown" />
-                                        <views:AppIcon Kind="CircleQuestionMark" Size="14" Margin="16,0,0,0" VerticalAlignment="Center"
-                                                       IsVisible="{Binding IsAwaitingPermission}"
-                                                       Foreground="{Binding IsError, Converter={x:Static views:ToolOutcomeBrushConverter.Instance}}" />
-                                    </Panel>
-                                    <Panel Grid.Column="3" Width="12" Height="12" Margin="8,0,0,0" VerticalAlignment="Center">
+                                    <Panel Grid.Column="3" Width="12" Height="12" Margin="16,0,0,0" VerticalAlignment="Center">
                                         <views:AppIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsExpanded}"
                                                        Foreground="{StaticResource KcapMutedBrush}" />
                                         <views:AppIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsExpanded}"
@@ -720,7 +715,7 @@
                                 Classes.folded="{Binding !IsExpanded}"
                                 IsVisible="{Binding !SuppressedForPendingQuestion}"
                                 ClipToBounds="True">
-                            <StackPanel Spacing="6">
+                            <StackPanel>
                                 <views:ChatKindHeader IsVisible="{Binding ShowsKindChip}"
                                                       Label="{Binding KindChip}" IconKind="{Binding HeaderIconKind}" />
                                 <Button Classes="toolSummary" IsVisible="{Binding ShowsSummaryHeader}"
@@ -772,7 +767,7 @@
                 <DataTemplate x:DataType="vm:ChatTopicEndItem">
                     <Grid Classes="topicEnd" ColumnDefinitions="Auto,Auto,*" ColumnSpacing="6" Margin="0,2,0,8" Background="Transparent">
                         <TextBlock Text="End of topic" FontSize="{StaticResource KcapFontSizeSmall}" VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
-                        <Button Grid.Column="1" Classes="kcapGhost topicEndRemove" Padding="3" VerticalAlignment="Center"
+                        <Button Grid.Column="1" Classes="kcapGhost kcapIcon topicEndRemove" Width="24" Height="24" MinWidth="24" MinHeight="24" Padding="0" VerticalAlignment="Center"
                                 Command="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).Topics.RemoveEndCommand}"
                                 CommandParameter="{Binding}"
                                 ToolTip.Tip="Remove this end, so the topic runs on" AutomationProperties.Name="Remove end of topic">
@@ -794,33 +789,36 @@
                     </views:ChatCardRow>
                 </DataTemplate>
             </ItemsControl.DataTemplates>
-        </ItemsControl>
+        </views:ChatItemsControl>
         <!-- Over the list rather than in it, so a handle drag is not read as the scrollbar's. -->
         <Border x:Name="ChatColumnLeftHandle" Grid.Row="2" Classes="chatColumnHandle" ToolTip.Tip="Drag to resize the chat. Double-click to reset" />
         <Border x:Name="ChatColumnRightHandle" Grid.Row="2" Classes="chatColumnHandle" ToolTip.Tip="Drag to resize the chat. Double-click to reset" />
         <views:YieldingHandle x:Name="ChatLaneHandle" Grid.Row="2" Classes="chatColumnHandle" ToolTip.Tip="Drag to resize the agent's messages. Double-click to reset" />
-        <Border x:Name="FindBar" Grid.Row="2" Classes="findBar" DataContext="{Binding Find}" x:DataType="vm:ChatFindViewModel"
+        <Border x:Name="FindBar" Grid.Row="2" ZIndex="6" Classes="findBar" Padding="0" DataContext="{Binding Find}" x:DataType="vm:ChatFindViewModel"
                 IsVisible="{Binding IsOpen}">
-            <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="2">
-                <views:AppIcon Kind="Search" Size="14" Margin="4,0,2,0" Foreground="{StaticResource KcapMutedBrush}" />
-                <TextBox x:Name="FindInput" Grid.Column="1" Classes="kcapEmbedded" VerticalAlignment="Center"
-                         PlaceholderText="Find in session" Text="{Binding Query}"
-                         AutomationProperties.Name="Find in session" />
-                <TextBlock x:Name="FindSummary" Grid.Column="2" Text="{Binding Summary}" FontSize="{StaticResource KcapFontSizeSmall}" Margin="6,0"
-                           VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
-                <Button x:Name="FindPrevious" Grid.Column="3" Classes="kcapGhost findAction" Command="{Binding PreviousCommand}"
-                        IsEnabled="{Binding HasMatches}" AutomationProperties.Name="Previous match" ToolTip.Tip="Previous match (Shift+Enter)">
-                    <views:AppIcon Kind="ChevronUp" Size="14" />
-                </Button>
-                <Button x:Name="FindNext" Grid.Column="4" Classes="kcapGhost findAction" Command="{Binding NextCommand}"
-                        IsEnabled="{Binding HasMatches}" AutomationProperties.Name="Next match" ToolTip.Tip="Next match (Enter)">
-                    <views:AppIcon Kind="ChevronDown" Size="14" />
-                </Button>
-                <Button x:Name="FindClose" Grid.Column="5" Classes="kcapGhost findAction" Command="{Binding CloseCommand}"
-                        AutomationProperties.Name="Close find" ToolTip.Tip="Close (Esc)">
-                    <views:AppIcon Kind="X" Size="14" />
-                </Button>
-            </Grid>
+            <Panel>
+                <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.84" />
+                <Grid ColumnDefinitions="Auto,*,Auto,Auto,Auto,Auto" ColumnSpacing="2" Margin="6,4">
+                    <views:AppIcon Kind="Search" Size="14" Margin="4,0,2,0" Foreground="{StaticResource KcapMutedBrush}" />
+                    <TextBox x:Name="FindInput" Grid.Column="1" Classes="kcapEmbedded" VerticalAlignment="Center"
+                             PlaceholderText="Find in session" Text="{Binding Query}"
+                             AutomationProperties.Name="Find in session" />
+                    <TextBlock x:Name="FindSummary" Grid.Column="2" Text="{Binding Summary}" FontSize="{StaticResource KcapFontSizeSmall}" Margin="6,0"
+                               VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
+                    <Button x:Name="FindPrevious" Grid.Column="3" Classes="kcapGhost kcapIcon findAction" Command="{Binding PreviousCommand}"
+                            IsEnabled="{Binding HasMatches}" AutomationProperties.Name="Previous match" ToolTip.Tip="Previous match (Shift+Enter)">
+                        <views:AppIcon Kind="ChevronUp" Size="14" />
+                    </Button>
+                    <Button x:Name="FindNext" Grid.Column="4" Classes="kcapGhost kcapIcon findAction" Command="{Binding NextCommand}"
+                            IsEnabled="{Binding HasMatches}" AutomationProperties.Name="Next match" ToolTip.Tip="Next match (Enter)">
+                        <views:AppIcon Kind="ChevronDown" Size="14" />
+                    </Button>
+                    <Button x:Name="FindClose" Grid.Column="5" Classes="kcapGhost kcapIcon findAction" Command="{Binding CloseCommand}"
+                            AutomationProperties.Name="Close find" ToolTip.Tip="Close (Esc)">
+                        <views:AppIcon Kind="X" Size="14" />
+                    </Button>
+                </Grid>
+            </Panel>
         </Border>
 
         <views:SessionConnectionNotice x:Name="ChatConnectionBanner" Grid.Row="1" IsCompact="True"
@@ -831,18 +829,21 @@
 
         <!-- Everything about the next turn — runs, queue, in-flight note, composer — shares one band,
              so the transcript's last card never reads as part of the input area. -->
-        <Border x:Name="ComposerBand" Grid.Row="3" Padding="22,15,22,16"
-                Background="{StaticResource KcapSurfaceBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
-                BorderThickness="0,1,0,0">
+        <views:BackdropBlur x:Name="ComposerEdgeBlur" Grid.Row="3" ZIndex="3" Kind="BottomEdge" Margin="0,-28,0,0" TintOpacity="0.74"
+                IsVisible="{Binding ShowsComposerBand}" />
+        <Border x:Name="ComposerBand" Classes="composerBand" Grid.Row="3" ZIndex="4" Padding="22,15,22,16"
+                IsVisible="{Binding ShowsComposerBand}">
             <Grid x:Name="ComposerColumn" RowDefinitions="Auto,Auto,Auto,Auto,Auto,Auto,Auto"
                   AutomationProperties.Name="Message composer" AutomationProperties.ControlTypeOverride="Group"
                   AutomationProperties.LandmarkType="Form">
                 <!-- The subagents and commands that outlive the turn, folded to a count until opened. 5px
                      here plus the toggle's 8px puts the title where the queue banner puts its text. -->
                 <StackPanel Grid.Row="0">
-                <Border x:Name="BackgroundTasksBanner" Margin="0,0,0,8" Padding="5,4"
-                        Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
-                        BorderThickness="1" CornerRadius="8"
+                <Panel>
+                <Panel Margin="0,0,0,8" IsVisible="{Binding Tasks.HasRows}" IsHitTestVisible="False">
+                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
+                </Panel>
+                <Border x:Name="BackgroundTasksBanner" Classes="composerTrayCard" Margin="0,0,0,8" Padding="5,4"
                         DataContext="{Binding Tasks}" x:DataType="vm:BackgroundTasksViewModel"
                         IsVisible="{Binding HasRows}">
                     <StackPanel>
@@ -853,10 +854,10 @@
                                            Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" />
                                 <!-- Only the fill pulses, so the count stays legible. -->
                                 <Panel x:Name="BackgroundTasksCount" Grid.Column="1" VerticalAlignment="Center" ToolTip.Tip="{Binding CountTip}">
-                                    <Border Classes="toolRunning" Background="{StaticResource KcapPurpleDimBrush}" CornerRadius="999"
+                                    <Border Classes="toolRunning" Background="{StaticResource KcapActivityDimBrush}" CornerRadius="999"
                                             views:PulseClock.IsActive="{Binding HasRows}" />
                                     <TextBlock Text="{Binding Count}" Margin="7,1" FontSize="{StaticResource KcapFontSizeSmall}" FontWeight="SemiBold"
-                                               Foreground="{StaticResource KcapPurpleBrush}" VerticalAlignment="Center" />
+                                               Foreground="{StaticResource KcapActivityBrush}" VerticalAlignment="Center" />
                                 </Panel>
                                 <Panel Grid.Column="3" Width="12" Height="12" VerticalAlignment="Center">
                                     <views:AppIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsExpanded}"
@@ -916,11 +917,14 @@
                         </ScrollViewer>
                     </StackPanel>
                 </Border>
+                </Panel>
                 <!-- A hosted agent's scheduled wake-ups, folded to a countdown until opened. Muted, never a status
                      colour: a wake-up is neither an outcome nor running work. -->
-                <Border x:Name="WakeUpsBanner" Margin="0,0,0,8" Padding="5,4"
-                        Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
-                        BorderThickness="1" CornerRadius="8"
+                <Panel>
+                <Panel Margin="0,0,0,8" IsVisible="{Binding WakeUps.HasRows}" IsHitTestVisible="False">
+                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
+                </Panel>
+                <Border x:Name="WakeUpsBanner" Classes="composerTrayCard" Margin="0,0,0,8" Padding="5,4"
                         DataContext="{Binding WakeUps}" x:DataType="vm:WakeUpsBannerViewModel"
                         IsVisible="{Binding HasRows}">
                     <StackPanel>
@@ -965,6 +969,7 @@
                         </ScrollViewer>
                     </StackPanel>
                 </Border>
+                </Panel>
                 </StackPanel>
 
                 <!-- A settled message to an attached agent waits for nothing: it sits apart from the queue with the server's
@@ -1011,9 +1016,11 @@
                     </ItemsControl>
                 </ScrollViewer>
 
-                <Border x:Name="QueuedMessagesBanner" Grid.Row="2" Margin="0,0,0,8" Padding="13,10"
-                        Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
-                        BorderThickness="1" CornerRadius="8" IsVisible="{Binding HasQueuedMessages}">
+                <Panel Grid.Row="2" Margin="0,0,0,8" IsVisible="{Binding HasQueuedMessages}" IsHitTestVisible="False">
+                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
+                </Panel>
+                <Border x:Name="QueuedMessagesBanner" Classes="composerTrayCard" Grid.Row="2" Margin="0,0,0,8" Padding="13,10"
+                        IsVisible="{Binding HasQueuedMessages}">
                     <StackPanel Spacing="6">
                         <TextBlock Text="{Binding QueueSummary}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                    Foreground="{StaticResource KcapTextBrush}" />
@@ -1041,7 +1048,7 @@
                                                         CommandParameter="{Binding}" IsVisible="{Binding CanDiscard}"
                                                         ToolTip.Tip="{Binding DiscardTip}"
                                                         BorderThickness="1" Height="24" Padding="10,0" VerticalContentAlignment="Center"
-                                                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" CornerRadius="7" Cursor="Hand"
+                                                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                                         AutomationProperties.Name="Discard unresolved message" />
                                                 <Button x:Name="SendQueuedButton" Classes="kcapPrimary" Content="Send again"
                                                         ToolTip.Tip="Send this message again. The original message may still arrive."
@@ -1062,9 +1069,11 @@
                 </Border>
 
                 <!-- Messages held for the owner's approval: the owner decides each, a sender may withdraw their own. -->
-                <Border x:Name="HeldMessagesBanner" Grid.Row="3" Margin="0,0,0,8" Padding="13,10"
-                        Background="{StaticResource KcapSurfaceRaisedBrush}" BorderBrush="{StaticResource KcapBorderBrush}"
-                        BorderThickness="1" CornerRadius="8" IsVisible="{Binding Held.HasItems, FallbackValue=False}">
+                <Panel Grid.Row="3" Margin="0,0,0,8" IsVisible="{Binding Held.HasItems, FallbackValue=False}" IsHitTestVisible="False">
+                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
+                </Panel>
+                <Border x:Name="HeldMessagesBanner" Classes="composerTrayCard" Grid.Row="3" Margin="0,0,0,8" Padding="13,10"
+                        IsVisible="{Binding Held.HasItems, FallbackValue=False}">
                     <StackPanel Spacing="6">
                         <TextBlock Text="Held messages" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}" />
                         <TextBlock Text="{Binding Held.ErrorText}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapDangerBrush}" TextWrapping="Wrap"
@@ -1091,12 +1100,12 @@
                                                 <Button x:Name="WithdrawHeldButton" Classes="kcapChip" Content="Withdraw"
                                                         Command="{Binding WithdrawCommand}" IsVisible="{Binding CanWithdraw}"
                                                         BorderThickness="1" Height="24" Padding="10,0" VerticalContentAlignment="Center"
-                                                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" CornerRadius="7" Cursor="Hand"
+                                                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                                         AutomationProperties.Name="Withdraw held message" />
                                                 <Button x:Name="RejectHeldButton" Classes="kcapChip" Content="Reject"
                                                         Command="{Binding RejectCommand}" IsVisible="{Binding CanDecide}"
                                                         BorderThickness="1" Height="24" Padding="10,0" VerticalContentAlignment="Center"
-                                                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" CornerRadius="7" Cursor="Hand"
+                                                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                                         AutomationProperties.Name="Reject held message" />
                                                 <Button x:Name="ApproveHeldButton" Classes="kcapPrimary" Content="Approve"
                                                         Command="{Binding ApproveCommand}" IsVisible="{Binding CanDecide}"
@@ -1132,9 +1141,10 @@
                     </StackPanel>
                 </StackPanel>
 
-                <Border x:Name="ReadOnlyBanner" Grid.Row="5" IsVisible="{Binding ShowsReadOnlyBanner}"
-                        Background="{StaticResource KcapWarningDimBrush}" BorderBrush="{StaticResource KcapWarningBrush}"
-                        BorderThickness="1" CornerRadius="8" Padding="12,7">
+                <Panel Grid.Row="5" IsVisible="{Binding ShowsReadOnlyBanner}" IsHitTestVisible="False">
+                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.68" />
+                </Panel>
+                <Border x:Name="ReadOnlyBanner" Classes="readOnlyComposerBanner" Grid.Row="5" IsVisible="{Binding ShowsReadOnlyBanner}">
                     <TextBlock Text="{Binding ReadOnlyNotice, StringFormat='Read-only: {0}'}"
                                Foreground="{StaticResource KcapWarningBrush}" TextWrapping="Wrap" />
                 </Border>
@@ -1152,9 +1162,11 @@
                 <Panel Grid.Row="5" IsVisible="{Binding Handoff, Converter={x:Static ObjectConverters.IsNotNull}}">
                     <views:HandoffComposerView x:Name="HandoffComposer" DataContext="{Binding Handoff}" />
                 </Panel>
-                <Border x:Name="ComposerCard" Classes="attachTarget" Grid.Row="5" IsVisible="{Binding ShowsComposer}"
-                        Background="{StaticResource KcapSurfaceRaisedBrush}"
-                        BorderThickness="1" CornerRadius="10" Padding="{DynamicResource KcapComposerPadding}">
+                <Panel Grid.Row="5" IsVisible="{Binding ShowsComposer}" IsHitTestVisible="False">
+                    <views:BackdropBlur Kind="Card" CornerRadius="16" TintOpacity="0.82" />
+                </Panel>
+                <Border x:Name="ComposerCard" Classes="composerCard attachTarget" Grid.Row="5" IsVisible="{Binding ShowsComposer}"
+                        Padding="{DynamicResource KcapComposerPadding}">
                     <StackPanel Spacing="6">
                         <TextBlock x:Name="ComposerControlNote" Text="{Binding ControlNote}" FontSize="{StaticResource KcapFontSizeSmall}" TextWrapping="Wrap"
                                    Foreground="{StaticResource KcapMutedBrush}"
@@ -1186,16 +1198,21 @@
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:TerminalMenuChoiceViewModel">
                                             <Button Classes="kcapChip" Command="{Binding Choose}" HorizontalAlignment="Stretch" HorizontalContentAlignment="Left"
-                                                    Padding="12,8" CornerRadius="8" BorderThickness="1" Cursor="Hand">
+                                                    Padding="12,8" BorderThickness="1">
                                                 <TextBlock Text="{Binding Label}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap"
                                                            Foreground="{StaticResource KcapTextBrush}" />
                                             </Button>
                                         </DataTemplate>
                                     </ItemsControl.ItemTemplate>
                                 </ItemsControl>
-                                <Button x:Name="TerminalMenuOpenTerminal" Classes="kcapChip" Content="Open Terminal"
-                                        Command="{Binding ShowTerminalCommand}" HorizontalAlignment="Left"
-                                        IsVisible="{Binding TerminalMenuTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                                <StackPanel Orientation="Horizontal" Spacing="8" HorizontalAlignment="Left"
+                                            IsVisible="{Binding TerminalMenuTitle, Converter={x:Static StringConverters.IsNotNullOrEmpty}}">
+                                    <Button x:Name="TerminalMenuClose" Classes="kcapGhost" Content="{Binding TerminalMenuClose.Label}"
+                                            Command="{Binding TerminalMenuClose.Choose}"
+                                            IsVisible="{Binding TerminalMenuClose, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                    <Button x:Name="TerminalMenuOpenTerminal" Classes="kcapPrimary" Content="Open Terminal"
+                                            Command="{Binding ShowTerminalCommand}" />
+                                </StackPanel>
                                 <TextBlock Text="{Binding TerminalMenuError}" FontSize="{StaticResource KcapFontSizeSmall}" TextWrapping="Wrap"
                                            Foreground="{StaticResource KcapDangerBrush}"
                                            IsVisible="{Binding TerminalMenuError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -1204,7 +1221,7 @@
                         <views:AttachmentChipStrip x:Name="ChipStrip" Tray="{Binding Tray}"
                                                    IsVisible="{Binding Tray.HasAttachments}" />
                         <TextBox x:Name="ComposerInput" Classes="kcapEmbedded" Text="{Binding ComposerText}" AcceptsReturn="True" TextWrapping="Wrap"
-                                 AutomationProperties.Name="Message the agent" MinHeight="44" MaxHeight="160" Padding="0" PlaceholderText="Write a message" IsVisible="{Binding ShowsComposer}"
+                                 AutomationProperties.Name="Message the agent" MinHeight="44" MaxHeight="160" Padding="0" PlaceholderText="Write a message" IsVisible="{Binding ShowsComposerInput}"
                                  IsEnabled="{Binding !HasTerminalMenu}" />
                         <Grid ColumnDefinitions="Auto,*,Auto,Auto">
                             <!-- The hint exists only while the gate is shut, which is exactly when a tooltip
@@ -1212,7 +1229,7 @@
                             <Button x:Name="AttachButton" Classes="kcapGhost kcapIcon" IsVisible="{Binding ShowsComposer}"
                                     IsEnabled="{Binding Attachments.CanAttach}" ToolTip.Tip="{Binding Attachments.AttachHint}"
                                     ToolTip.ShowOnDisabled="True" AutomationProperties.Name="Attach files"
-                                    Width="24" Height="24" Padding="0" FontSize="{StaticResource KcapFontSizeLarge}" Cursor="Hand"
+                                    Width="24" Height="24" Padding="0" FontSize="{StaticResource KcapFontSizeLarge}"
                                     Margin="0,0,10,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                                 <views:AppIcon Kind="Paperclip" Size="16" />
                             </Button>
@@ -1222,12 +1239,12 @@
                                     Command="{Binding InterruptCommand}" IsVisible="{Binding ShowsInterrupt}"
                                     ToolTip.Tip="{Binding InterruptTip}" ToolTip.ShowOnDisabled="True" Margin="12,0,0,0"
                                     BorderThickness="1" Height="24" Padding="10,0" VerticalContentAlignment="Center"
-                                    FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" CornerRadius="7" Cursor="Hand" />
+                                    FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
                             <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="1" Margin="8,0,0,0" IsVisible="{Binding ShowsComposer}">
                                 <Button x:Name="SendButton" Classes="kcapPrimary" Classes.alone="{Binding !ShowsMarks}" Content="{Binding SendLabel}" Command="{Binding SendCommand}"
                                         Height="24" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
-                                <Button x:Name="SendModeButton" Classes="kcapPrimary" IsVisible="{Binding ShowsMarks}" Classes.sendIdle="{Binding !#SendButton.IsEffectivelyEnabled}" Width="{StaticResource KcapMinTargetSize}" Height="24" Padding="0" CornerRadius="0,7,7,0"
-                                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center" Cursor="Hand"
+                                <Button x:Name="SendModeButton" Classes="kcapPrimary" IsVisible="{Binding ShowsMarks}" Classes.sendIdle="{Binding !#SendButton.IsEffectivelyEnabled}" Width="{StaticResource KcapMinTargetSize}" Height="24" Padding="0"
+                                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                         ToolTip.Tip="Send, or start or end a topic with this message"
                                         AutomationProperties.Name="Choose what Send does">
                                     <views:AppIcon Kind="ChevronDown" Size="12" />

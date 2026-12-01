@@ -8,23 +8,24 @@ namespace Capacitor.App.Tests.Unit.Platform.Windows;
 public class WindowsDesktopNotificationSinkTests {
     static DesktopNotification Permission(string id = "request") => new(id, "Permission", "cat a && echo <done>", [new("allow", "Allow"), new("decline", "Decline")]);
 
+    /// Labs escapes toast XML itself; markup escaped here as well would show up as entities.
     [Test]
-    public async Task Payload_escapes_command_markup_and_offers_only_supplied_choices() {
+    public async Task Payload_passes_command_markup_through_and_offers_only_supplied_choices() {
         var manager = new Manager();
         using var sink = new WindowsDesktopNotificationSink(manager, a => a());
         sink.Show(Permission(), _ => { });
         var shown = manager.Created.Single();
-        await Assert.That(shown.Message).IsEqualTo("cat a &amp;&amp; echo &lt;done&gt;");
+        await Assert.That(shown.Message).IsEqualTo("cat a && echo <done>");
         await Assert.That(shown.Actions.Select(a => a.Caption).ToArray()).IsEquivalentTo(["Allow", "Decline"]);
         await Assert.That(shown.Shown).IsTrue();
     }
 
     [Test]
-    public async Task Action_labels_escape_agent_supplied_scope_names() {
+    public async Task Action_labels_pass_agent_supplied_scope_names_through() {
         var manager = new Manager();
         using var sink = new WindowsDesktopNotificationSink(manager, a => a());
         sink.Show(new("scope", "Permission", "Command", [new("always", "Always for user's <project>")]), _ => { });
-        await Assert.That(manager.Created.Single().Actions.Single().Caption).IsEqualTo("Always for user&apos;s &lt;project&gt;");
+        await Assert.That(manager.Created.Single().Actions.Single().Caption).IsEqualTo("Always for user's <project>");
     }
 
     [Test]

@@ -9,7 +9,8 @@ using Capacitor.App.ViewModels;
 
 namespace Capacitor.App.Views;
 
-/// A prompt or assistant message whose time and Copy appear while the pointer or keyboard is on it.
+/// A prompt or assistant message whose time, marks and Copy appear while the pointer or keyboard is on it,
+/// or, for a prompt, on the row they wait in under its bubble.
 public sealed class ChatMessageRow : Panel {
     public static readonly StyledProperty<string?> AuthorProperty =
         AvaloniaProperty.Register<ChatMessageRow, string?>(nameof(Author));
@@ -25,14 +26,11 @@ public sealed class ChatMessageRow : Panel {
     ChatMessageHeader? _header;
     StackPanel? _footer;
     bool _pointerOnMessage;
-    // Focus a click leaves behind does not hold the actions; only keyboard navigation does.
-    bool _keyboardFocusWithin;
+    readonly KeyboardReveal _keyboard;
 
     public ChatMessageRow() {
+        _keyboard = new KeyboardReveal(this, UpdateReveal);
         AddHandler(PointerMovedEvent, OnMessagePointerMoved, RoutingStrategies.Bubble, handledEventsToo: true);
-        AddHandler(GotFocusEvent, OnMessageGotFocus, RoutingStrategies.Bubble, handledEventsToo: true);
-        AddHandler(PointerPressedEvent, OnMessagePointerPressed, RoutingStrategies.Tunnel, handledEventsToo: true);
-        AddHandler(KeyDownEvent, OnMessageKeyDown, RoutingStrategies.Tunnel, handledEventsToo: true);
     }
 
     public string? Author {
@@ -53,7 +51,7 @@ public sealed class ChatMessageRow : Panel {
     internal MessageCopyButton? CopyAction => this.GetVisualDescendants().OfType<MessageCopyButton>()
         .FirstOrDefault(copy => copy is { IsEffectivelyVisible: true, Text.Length: > 0 });
 
-    /// This message alone, even where the visible Copy takes the whole reply.
+    /// This message alone, where the reply's Copy takes every message in it.
     internal (string Text, MarkdownFlavor Flavor)? MessageText => DataContext switch {
         UserTurnItem { HasText: true } prompt => (prompt.Text, MarkdownFlavor.Prompt),
         AssistantTextItem { Text.Length: > 0 } reply => (reply.Text, MarkdownFlavor.Chat),
@@ -74,7 +72,7 @@ public sealed class ChatMessageRow : Panel {
     // Focus spends the menu's lifetime inside it; on closing it returns here or goes on elsewhere.
     internal void SetOpenMenu(FlyoutBase? menu) {
         _openMenu = menu;
-        if (menu is null && !IsKeyboardFocusWithin) _keyboardFocusWithin = false;
+        if (menu is null && !IsKeyboardFocusWithin) _keyboard.FocusLeft();
         UpdateReveal();
     }
 
@@ -106,7 +104,7 @@ public sealed class ChatMessageRow : Panel {
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
         base.OnPropertyChanged(change);
         if (change.Property == IsKeyboardFocusWithinProperty) {
-            if (!IsKeyboardFocusWithin && _openMenu is null) _keyboardFocusWithin = false;
+            if (!IsKeyboardFocusWithin && _openMenu is null) _keyboard.FocusLeft();
             UpdateReveal();
         }
         if (change.Property == AuthorProperty || change.Property == TimestampProperty)
@@ -123,15 +121,16 @@ public sealed class ChatMessageRow : Panel {
         if (_messageBody?.TranslatePoint(default, this) is not { } bodyOrigin) return;
 
         var point = e.GetPosition(this);
-        var body = new Rect(bodyOrigin, _messageBody.Bounds.Size);
+        // The actions' row keeps its place while hidden, so the pointer finds them there before they show.
+        var target = new Rect(bodyOrigin, _messageBody.Bounds.Size);
+        if (PlaceOf(_footer) is { } footer) target = target.Union(footer);
         // Once revealed, the actions stay while the pointer crosses from the body onto them.
-        var message = body;
-        foreach (var part in new Visual?[] { _header, _footer }) {
-            if (part is { IsEffectivelyVisible: true } && part.TranslatePoint(default, this) is { } origin)
-                message = message.Union(new Rect(origin, part.Bounds.Size));
-        }
-        SetPointerOnMessage(body.Contains(point) || (ShowsDetails && message.Contains(point)));
+        var message = PlaceOf(_header) is { } header ? target.Union(header) : target;
+        SetPointerOnMessage(target.Contains(point) || (ShowsDetails && message.Contains(point)));
     }
+
+    Rect? PlaceOf(Visual? part) =>
+        part is { IsEffectivelyVisible: true } && part.TranslatePoint(default, this) is { } origin ? new Rect(origin, part.Bounds.Size) : null;
 
     void SetPointerOnMessage(bool value) {
         if (_pointerOnMessage == value) return;
@@ -139,27 +138,7 @@ public sealed class ChatMessageRow : Panel {
         UpdateReveal();
     }
 
-    // Focus a menu hands back on closing arrives unspecified and keeps the state it found.
-    void OnMessageGotFocus(object? sender, FocusChangedEventArgs e) {
-        if (e.NavigationMethod is NavigationMethod.Tab or NavigationMethod.Directional) _keyboardFocusWithin = true;
-        else if (e.NavigationMethod == NavigationMethod.Pointer) _keyboardFocusWithin = false;
-        UpdateReveal();
-    }
-
-    // Keys on a control a click left focused bring its actions back without any focus change.
-    void OnMessageKeyDown(object? sender, KeyEventArgs e) {
-        if (!IsKeyboardFocusWithin) return;
-        _keyboardFocusWithin = true;
-        UpdateReveal();
-    }
-
-    // A press on a control that already has focus raises no focus change, so it is caught here.
-    void OnMessagePointerPressed(object? sender, PointerPressedEventArgs e) {
-        _keyboardFocusWithin = false;
-        UpdateReveal();
-    }
-
-    bool ShowsDetails => _pointerOnMessage || _keyboardFocusWithin || _openMenu is not null;
+    bool ShowsDetails => _pointerOnMessage || _keyboard.IsOn || _openMenu is not null;
 
     void UpdateReveal() =>
         PseudoClasses.Set(":show-details", ShowsDetails);

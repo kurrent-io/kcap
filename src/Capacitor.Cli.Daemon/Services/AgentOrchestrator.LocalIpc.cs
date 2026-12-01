@@ -576,9 +576,10 @@ internal partial class AgentOrchestrator {
         return await AnswerSendTextCoreAsync(dto.AgentId, dto.Text, dto.AttachmentIds);
     }
 
-    /// <summary>What both composer frames share once decoded. A protected kind and a non-running
-    /// agent are refused BEFORE the delivery core: one is addressed through the flow protocol rather
-    /// than typed at, the other has nothing to accept the text. A quit rides
+    /// <summary>What both composer frames share once decoded. A protected kind and an agent that has
+    /// ended are refused BEFORE the delivery core: one is addressed through the flow protocol rather
+    /// than typed at, the other has nothing to accept the text. A starting agent takes it: its runtime
+    /// holds the text behind the launch prompt and any open dialog, as it does a server message. A quit rides
     /// <see cref="StopAgentCoreAsync"/> rather than the server-origin stop handler, which refuses a
     /// private agent — a composer typing at its own local agent would otherwise be acked for a stop
     /// that never happened.</summary>
@@ -589,7 +590,7 @@ internal partial class AgentOrchestrator {
             return Refuse(SendTextReasons.TooLarge, $"text exceeds {InputWire.MaxTextBytes} bytes");
         if (!_agents.TryGetValue(agentId, out var agent)) return Refuse(SendTextReasons.NoSuchAgent, $"no agent {agentId}");
         if (!AcceptsTypedInput(agent.Kind)) return Refuse(SendTextReasons.ProtectedKind, ProtectionReason(agent));
-        if (agent.Status is "Starting" or "Completed" or "Failed") return Refuse(SendTextReasons.NotRunning, $"agent is {agent.Status}");
+        if (agent.Status is "Completed" or "Failed") return Refuse(SendTextReasons.NotRunning, $"agent is {agent.Status}");
         // A quit becomes a daemon-side stop, which for a review agent would skip the confirmed Stop.
         if (agent.Kind != LaunchKind.Default && !agent.Runtime.EmitsTerminalOutput && IsQuitCommand(text))
             return Refuse(SendTextReasons.ProtectedKind, $"{ProtectionReason(agent)}: use Stop to end it");
@@ -609,7 +610,7 @@ internal partial class AgentOrchestrator {
 
         InputDeliveryOutcome outcome;
 
-        try { outcome = await DeliverInputAsync(agent, text, attachmentIds); }
+        try { outcome = await DeliverInputAsync(agent, text, attachmentIds, fromOwner: true); }
         catch (Exception ex) when (ex is not OperationCanceledException) { return Refuse(SendTextReasons.DeliveryFailed, ex.Message); }
 
         switch (outcome.Kind) {
@@ -717,10 +718,11 @@ internal partial class AgentOrchestrator {
 
             // The process's first hook can run before anything after the spawn has, so the claim comes first.
             recording = await ClaimRecordingAsync(agentId, vendor, built.SessionId, isPrivate, worktree, resolution.Account, skipTitle: false);
+            var inputLog = recording is null ? null : _recorder!.InputLogForNewProcess(recording);
 
             spawnedAtUtc = _time.GetUtcNow().UtcDateTime;
             var pty     = _ptyFactory.Spawn(launcher.CliPath, built.Args, worktree.Path, env, cols, rows, removeEnv);
-            var runtime = new PtyHostedAgentRuntime(vendor, pty, _time, logger: _logger);
+            var runtime = new PtyHostedAgentRuntime(vendor, pty, _time, logger: _logger, inputLog: inputLog, agentId: agentId);
 
             var startedAtUtc = _time.GetUtcNow().UtcDateTime;
 

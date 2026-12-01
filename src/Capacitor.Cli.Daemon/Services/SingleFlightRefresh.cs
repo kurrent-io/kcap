@@ -4,25 +4,19 @@ namespace Capacitor.Cli.Daemon.Services;
 /// Runs a refresh at most once at a time, off the caller's stack, coalescing every request that
 /// arrives while one is in flight into exactly ONE further pass.
 ///
-/// <para>Two defects shaped this, both of them mine, both found in review.</para>
-///
-/// <para><b>Stale completion order.</b> An unsynchronised background refresh reintroduced the very
-/// bug this area exists to remove: refresh A starts on a loaded host and spends ~30s timing out;
-/// refresh B starts later, probes successfully, publishes valid capabilities and re-registers; then
-/// A completes last and overwrites the valid snapshot with its failed-probe result — durably
-/// disabling the reviewer again. Atomic reference assignment prevents a torn pointer, not stale
-/// ordering.</para>
+/// <para><b>Serialised, because completion order is not request order.</b> A slow pass started early
+/// (a probe timing out on a loaded host) would otherwise finish last and overwrite the snapshot a
+/// later, successful pass published.</para>
 ///
 /// <para><b>A discarded task is not an asynchronous boundary.</b> <c>_ = SomethingAsync()</c> still
 /// runs the method's synchronous prefix on the caller's stack, up to its first incomplete await. The
-/// refresh delegate here computes capabilities <em>synchronously</em> (it shells out to probe CLI
-/// versions) before awaiting anything, so a fire-and-forget call still blocked the launch path for
-/// the full probe budget. Hence <see cref="Trigger"/> is deliberately NOT async and schedules the
-/// work itself — the caller cannot accidentally inherit it.</para>
+/// refresh delegate computes capabilities synchronously (it shells out to probe CLI versions) before
+/// awaiting anything, so <see cref="Trigger"/> is deliberately NOT async and schedules the work
+/// itself — the caller cannot inherit it.</para>
 ///
-/// <para>Serialising alone is not enough: a burst of N rejections must not queue N refreshes. A
-/// request arriving mid-flight sets a rerun flag, so the in-flight pass loops exactly once more and
-/// publishes a computation made <em>after</em> that request — the freshest result wins.</para>
+/// <para>A burst of N requests must not queue N refreshes: a request arriving mid-flight sets a rerun
+/// flag, so the in-flight pass loops exactly once more and publishes a computation made after that
+/// request.</para>
 /// </summary>
 internal sealed class SingleFlightRefresh {
     // A flag, not a SemaphoreSlim: the gate is only ever try-entered, never waited on.
@@ -36,14 +30,11 @@ internal sealed class SingleFlightRefresh {
     /// only that it was recorded), and a future caller awaiting it would get a guarantee that does
     /// not hold. Nothing may block on a self-heal.</summary>
     public void Trigger(Func<Task> refresh, Action<Exception>? onError = null) {
-        // The synchronous try-enter: it never blocks, and it either wins the gate or tells us a
-        // pass is already running.
-        if (Interlocked.CompareExchange(ref _passRunning, 1, 0) != 0) {
-            // A pass is mid-flight. It may have started before whatever we are reacting to, so ask
-            // for one more afterwards rather than assuming it covers us.
-            Interlocked.Exchange(ref _rerunRequested, 1);
-            return;
-        }
+        // Recorded before the try-enter. Set only after a failed one, a pass releasing the gate in
+        // between would find no request on its last check and leave this one unserved.
+        Interlocked.Exchange(ref _rerunRequested, 1);
+
+        if (Interlocked.CompareExchange(ref _passRunning, 1, 0) != 0) return;
 
         // Won the gate — hand the work to the pool so the delegate's synchronous prefix never runs
         // on the caller's stack. The gate is released inside the run, not here.
@@ -71,13 +62,14 @@ internal sealed class SingleFlightRefresh {
                     }
                 } while (Interlocked.CompareExchange(ref _rerunRequested, 0, 1) == 1);
             } finally {
-                // Release pairs with Trigger's interlocked acquire.
-                Volatile.Write(ref _passRunning, 0);
+                // A full fence, not a volatile write: the flag read below must not move ahead of the
+                // release, or this pass and a Trigger failing its try-enter could both miss the request.
+                Interlocked.Exchange(ref _passRunning, 0);
             }
 
             // A request that landed between the loop's last check and the release found the gate
-            // held and set the flag with no pass left to consume it. Take the gate back and serve
-            // it; a Trigger that already won the gate clears the flag itself before its work.
+            // held, so it is this pass's to serve. A Trigger that has since won the gate serves it
+            // itself.
             if (Volatile.Read(ref _rerunRequested) == 0) return;
             if (Interlocked.CompareExchange(ref _passRunning, 1, 0) != 0) return;
         }

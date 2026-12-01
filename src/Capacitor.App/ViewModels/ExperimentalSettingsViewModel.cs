@@ -8,7 +8,8 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
 
-/// Settings' Experimental tab shares its store with the CLI and presents the daemon's reported feature state.
+/// Settings' Experimental tab: one switch per experimental feature, saved to the attached profile in the
+/// store the CLI shares, with the daemon's own report of whether each took effect.
 public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable {
     readonly ExperimentalSettingsStore _store;
     readonly Action? _saved;
@@ -18,9 +19,10 @@ public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable 
     AttachStatus _attach = new(AttachState.Connecting, null, null);
     DaemonStatusDto? _snapshot;
     string? _saveProblem;
+    string? _loggedReadProblem;
     readonly HashSet<string> _saving = new(StringComparer.Ordinal);
     readonly Lock _fingerprintLock = new();
-    ((bool Exists, DateTime Written, long Length) Profile, (bool Exists, DateTime Written, long Length) App)? _fingerprint;
+    ExperimentalSettingsFingerprint? _fingerprint;
     long _saveEpoch;
     long _readSequence;
     long _appliedSequence;
@@ -35,8 +37,6 @@ public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable 
         Features = (features ?? ExperimentalFeatures.All)
             .Select(f => new ExperimentalFeatureRowViewModel(f, false, false, SaveAsync))
             .ToList();
-        ProfileWide = Features.Where(row => !row.Feature.AppWide).ToArray();
-        AppWide = Features.Where(row => row.Feature.AppWide).ToArray();
 
         service.Status.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(status => {
             _attach = status;
@@ -62,8 +62,6 @@ public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable 
     internal Task Loaded { get; }
 
     public IReadOnlyList<ExperimentalFeatureRowViewModel> Features { get; }
-    public IReadOnlyList<ExperimentalFeatureRowViewModel> ProfileWide { get; }
-    public IReadOnlyList<ExperimentalFeatureRowViewModel> AppWide { get; }
 
     /// Why the switches cannot change anything, or why the last change was not kept.
     public string? Problem {
@@ -71,34 +69,33 @@ public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable 
         private set => this.RaiseAndSetIfChanged(ref field, value);
     }
 
-    /// Null when both stores match the fingerprints of a readable revision or a read in progress.
-    internal (ExperimentalSettingsRead Settings, ExperimentalSettingsRead AppSettings, long Epoch, long Sequence)? ReadIfChanged() => Read(onlyIfChanged: true);
+    /// Null when the store matches the fingerprint of a readable revision or a read in progress.
+    internal (ExperimentalSettingsRead Settings, long Epoch, long Sequence)? ReadIfChanged() => Read(onlyIfChanged: true);
 
     // The sequence is taken with the fingerprint, so it orders reads by the file state each one recorded.
-    (ExperimentalSettingsRead Settings, ExperimentalSettingsRead AppSettings, long Epoch, long Sequence)? Read(bool onlyIfChanged) {
+    (ExperimentalSettingsRead Settings, long Epoch, long Sequence)? Read(bool onlyIfChanged) {
         var epoch = Interlocked.Read(ref _saveEpoch);
-        var fingerprint = (Fingerprint(_store.Path), Fingerprint(_store.AppWidePath));
+        var fingerprint = _store.Fingerprint();
         long sequence;
         lock (_fingerprintLock) {
             if (onlyIfChanged && fingerprint == _fingerprint) return null;
             _fingerprint = fingerprint;
             sequence = ++_readSequence;
         }
-        var profileSettings = _store.Load(_profile);
-        var appSettings = _store.LoadAppWide();
-        if (!profileSettings.Readable || !appSettings.Readable) {
+        var settings = _store.Load(_profile);
+        if (!settings.Readable) {
             lock (_fingerprintLock) {
                 if (sequence == _readSequence) _fingerprint = null;
             }
         }
-        return (profileSettings, appSettings, epoch, sequence);
+        return (settings, epoch, sequence);
     }
 
     /// A read that a save began or ended after is stale, and a row being saved keeps the value the user
     /// just chose; the next snapshot reads again. A read older than one already applied is dropped: the
     /// fingerprint already matches the newer file, so nothing would read it again.
-    internal void Apply((ExperimentalSettingsRead Settings, ExperimentalSettingsRead AppSettings, long Epoch, long Sequence) next) {
-        var (profileSettings, appSettings, epoch, sequence) = next;
+    internal void Apply((ExperimentalSettingsRead Settings, long Epoch, long Sequence) next) {
+        var (read, epoch, sequence) = next;
         if (sequence <= _appliedSequence) return;
         if (epoch != Interlocked.Read(ref _saveEpoch)) {
             lock (_fingerprintLock) _fingerprint = null;
@@ -107,11 +104,18 @@ public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable 
         _appliedSequence = sequence;
         foreach (var row in Features) {
             if (_saving.Contains(row.Id)) continue;
-            var read = row.Feature.AppWide ? appSettings : profileSettings;
             row.Load(read.Readable && read.IsOn(row.Feature), read.Readable && read.IsSet(row.Id), read.Readable);
         }
-        Problem = profileSettings.Problem ?? appSettings.Problem ?? _saveProblem;
+        // The parser's or file system's own words go to the log, once per distinct problem: an unreadable
+        // file is read again with every snapshot. The page says what it means and how to get out of it.
+        if (read.Problem is { } detail && detail != _loggedReadProblem)
+            Console.Error.WriteLine($"kcap: experimental settings unreadable: {detail} ({_store.Path})");
+        _loggedReadProblem = read.Problem;
+        Problem = read.Problem is null ? _saveProblem : UnreadableProblem(_store.Path);
     }
+
+    internal static string UnreadableProblem(string path) =>
+        $"kcap could not read its experimental settings, so these switches cannot be changed. Fix or delete {path}, then try again.";
 
     // Reads off the UI thread; constructed and saved on it, so each continuation applies back on it. A read that
     // finishes before it is awaited would otherwise apply inside the constructor and unlock the switches early.
@@ -119,11 +123,6 @@ public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable 
         var read = await Task.Run(() => Read(onlyIfChanged: false))
             .ConfigureAwait(ConfigureAwaitOptions.ContinueOnCapturedContext | ConfigureAwaitOptions.ForceYielding);
         Apply(read!.Value);
-    }
-
-    static (bool, DateTime, long) Fingerprint(string path) {
-        var file = new FileInfo(path);
-        return file.Exists ? (true, file.LastWriteTimeUtc, file.Length) : (false, default, 0);
     }
 
     // Connecting, and a connection that has not yet sent a snapshot, say nothing rather than guess.
@@ -143,7 +142,8 @@ public sealed class ExperimentalSettingsViewModel : ReactiveObject, IDisposable 
         } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
             return;
         } catch (Exception ex) {
-            _saveProblem = $"Could not save the setting: {ex.Message}";
+            Console.Error.WriteLine($"kcap: could not save the experimental setting: {ex.Message}");
+            _saveProblem = "Could not save the setting. Try again.";
             row.Revert(!enabled);
         } finally {
             _saving.Remove(row.Id);

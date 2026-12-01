@@ -42,6 +42,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     bool _autoResume;
     readonly SemaphoreSlim _autoResumeSaves = new(1, 1);
     DesktopNotificationAccess _access;
+    bool? _timeSensitive;
     int _accessReads;
     int _accessShown;
 
@@ -157,7 +158,8 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             await _settings.SaveAutoResumeAsync(value, CancellationToken.None);
             message = value == Volatile.Read(ref _autoResume) ? "Saved. The daemon reads this when it starts." : null;
         } catch (Exception ex) {
-            message = $"Could not save the setting: {ex.Message}";
+            Console.Error.WriteLine($"kcap: could not save auto-resume: {ex.Message}");
+            message = SettingsProfileStore.SaveFailureText(ex, "Could not save the setting. Try again.");
         } finally {
             _autoResumeSaves.Release();
         }
@@ -220,6 +222,15 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         DesktopNotificationAccess.NotDetermined =>
             "kcap has not been allowed to send notifications yet.",
         _ => null,
+    };
+
+    /// A Focus mode drops notifications without a trace, so the one place a user looks is told how kcap fares in one.
+    public string? NotificationFocusText => _access != DesktopNotificationAccess.Allowed ? null : _timeSensitive switch {
+        true => "During a Focus, permission requests, questions and usage limits come through if the Focus allows " +
+            "time-sensitive notifications. Waiting-for-you notices appear only if the Focus allows kcap. " +
+            "Both are set in System Settings → Focus.",
+        false => "A Focus holds back kcap's notifications unless it allows kcap, in System Settings → Focus.",
+        null => null,
     };
 
     public string? NotificationAccessAction => _access switch {
@@ -366,7 +377,8 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             if (outcome is MutationOutcome.Succeeded or MutationOutcome.SucceededAfterTimeout) WindowsServiceOffered = false;
         } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
         } catch (Exception ex) {
-            WindowsServiceMessage = $"Could not install the Windows service: {ex.Message}";
+            Console.Error.WriteLine($"kcap: could not install the Windows service: {ex.Message}");
+            WindowsServiceMessage = "Could not install the Windows service. Try again.";
         } finally { IsBusy = false; }
     }
 
@@ -385,15 +397,19 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             } else {
                 try {
                     var ack = await _ops.PutDaemonSettingsAsync(new DaemonSettingsPutDto(capacity), _lifetime.Token);
-                    Message = ack.Ok && ack.MaxAgents == capacity ? "Saved and applied to the running daemon."
-                        : $"Saved. The daemon did not apply the capacity ({ack.Reason ?? "unexpected reply"}).";
+                    Message = ack switch {
+                        { Ok: true } when ack.MaxAgents == capacity => "Saved and applied to the running daemon.",
+                        { Reason: DaemonSettingsReasons.InvalidMaxAgents } => "Saved, but the running daemon rejected this capacity. Choose another value and save again.",
+                        _ => "Saved. The running daemon did not apply the capacity. Restart the daemon to apply it.",
+                    };
                 } catch (Exception ex) when (ex is not OperationCanceledException || !_lifetime.IsCancellationRequested) {
                     Message = "Saved, but could not reach the daemon. The capacity will apply when it restarts.";
                 }
             }
         } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
         } catch (Exception ex) {
-            Message = $"Could not save settings: {ex.Message}";
+            Console.Error.WriteLine($"kcap: could not save daemon settings: {ex.Message}");
+            Message = SettingsProfileStore.SaveFailureText(ex, "Could not save settings. Try again.");
         } finally { IsBusy = false; }
     }
 
@@ -450,7 +466,8 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             if (await _relaunch(_lifetime.Token)) Message = "Daemon renamed. Relaunching the app…";
         } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
         } catch (Exception ex) {
-            Message = $"Could not finish renaming: {ex.Message} Restart the app to reload the saved settings.";
+            Console.Error.WriteLine($"kcap: could not finish renaming the daemon: {ex.Message}");
+            Message = "Could not finish renaming. Restart the app to reload the saved settings.";
         } finally { IsBusy = false; }
     }
 
@@ -479,17 +496,21 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         if (_notificationAccess is null) return;
         var read = ++_accessReads;
         DesktopNotificationAccess access;
+        bool? timeSensitive;
         try {
             access = await _notificationAccess.GetAsync();
+            timeSensitive = await _notificationAccess.TimeSensitiveAsync();
         } catch {
             return;
         }
         if (_lifetime.IsCancellationRequested || read < _accessShown) return;
         _accessShown = read;
-        if (access == _access) return;
+        if (access == _access && timeSensitive == _timeSensitive) return;
         _access = access;
+        _timeSensitive = timeSensitive;
         this.RaisePropertyChanged(nameof(NotificationAccessText));
         this.RaisePropertyChanged(nameof(NotificationAccessAction));
+        this.RaisePropertyChanged(nameof(NotificationFocusText));
     }
 
     void ApplyNotificationPreferences(NotificationPreferences preferences) {

@@ -4,6 +4,7 @@ using Capacitor.App.ViewModels;
 using Capacitor.Remote.Models;
 using DynamicData;
 using Microsoft.Extensions.Time.Testing;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.App.Tests.Unit.Services;
 
@@ -12,7 +13,7 @@ public class ServerSessionsServiceTests {
     [Arguments(true)]
     [Arguments(false)]
     [NotInParallel("AvaloniaSession")]
-    public Task Show_more_expands_only_groups_receiving_new_ended_sessions(bool receivesNewSessions) => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task Show_more_keeps_every_fold_and_names_the_collapsed_group_the_sessions_went_to(bool receivesNewSessions) => AvaloniaSession.RunOnUiAsync(async () => {
         var (lane, listing, time, service) = Build();
         using var serviceLifetime = service;
         var other = Row("other", "active") with { Repo = new() { Hash = "other", Owner = "kurrent-io", Name = "other" } };
@@ -27,8 +28,9 @@ public class ServerSessionsServiceTests {
         using var directory = new AgentDirectory(new FakeDaemonClientService(), remote, lane,
             new RepoIdentityResolver(_ => null), path => path, null, null, time, sessions: service);
         var persisted = new List<RailPreferences>();
+        var notifier = new RecordingNotifier();
         using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time,
-            sessions: service, persistPreferences: persisted.Add);
+            sessions: service, persistPreferences: persisted.Add, notifier: notifier);
         Connect(lane);
         await Eventually(() => rail.Groups.Count == 2 && rail.Groups.Sum(g => g.Sessions.Count) == 21 && rail.ShowsShowMore, "first page in rail");
         var group = rail.Groups.Single(g => g.Label == "kurrent-io/kcap");
@@ -39,26 +41,46 @@ public class ServerSessionsServiceTests {
         await rail.ShowMoreCommand.Execute();
 
         await Assert.That(group.Sessions.Count).IsEqualTo(receivesNewSessions ? 24 : 20);
-        await Assert.That(group.IsExpanded).IsEqualTo(receivesNewSessions);
-        await Assert.That(unrelated.IsExpanded).IsFalse();
-        await Assert.That(persisted[^1].Collapsed.Contains(group.Key)).IsEqualTo(!receivesNewSessions);
-        await Assert.That(persisted[^1].Collapsed.Contains(unrelated.Key)).IsTrue();
-        if (receivesNewSessions) {
-            await Assert.That(rail.ShowsShowMore).IsFalse();
-            await Assert.That(rail.LoadedText).IsEqualTo("");
-            await group.ToggleCommand.Execute();
-        }
-
-        // Background refreshes must still respect a group the user folds again.
-        listing.Answer("ended", "me", 0, 25, [rows[0] with { SessionId = "newer" }, .. rows[..19]]);
-        await service.ReconcileAsync();
-        await Eventually(() => group.Sessions.Any(s => s.Id == "newer"), "background refresh in rail");
         await Assert.That(group.IsExpanded).IsFalse();
         await Assert.That(unrelated.IsExpanded).IsFalse();
+        await Assert.That(persisted[^1].Collapsed.Contains(group.Key)).IsTrue();
+        await Assert.That(persisted[^1].Collapsed.Contains(unrelated.Key)).IsTrue();
+        await Assert.That(notifier.Notified).IsEmpty();
+        await Assert.That(notifier.Succeeded).IsEquivalentTo([receivesNewSessions
+            ? "Loaded 4 more ended sessions: 4 in collapsed group kurrent-io/kcap"
+            : "No more ended sessions to load"]);
+        await Assert.That(rail.LoadedText).IsEqualTo(receivesNewSessions ? "" : "20 of 24 ended sessions");
     });
 
-    /// Answers each (state, owner, offset) from a script and records every query; a gate holds a
-    /// matching query open until the test releases it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Show_more_warns_when_the_next_page_cannot_be_read() => AvaloniaSession.RunOnUiAsync(async () => {
+        var (lane, listing, time, service) = Build();
+        using var serviceLifetime = service;
+        listing.Answer("active", "me", 0, 0);
+        listing.Answer("active", null, 0, 0);
+        var rows = Rows("s", 1, 24);
+        listing.Answer("ended", "me", 0, 24, rows[..20]);
+        listing.Fail("ended", "me", 20);
+        using var remote = new FakeRemoteAgents();
+        using var directory = new AgentDirectory(new FakeDaemonClientService(), remote, lane,
+            new RepoIdentityResolver(_ => null), path => path, null, null, time, sessions: service);
+        var notifier = new RecordingNotifier();
+        using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time, sessions: service, notifier: notifier);
+        Connect(lane);
+        await Eventually(() => rail.Groups.Sum(g => g.Sessions.Count) == 20 && rail.ShowsShowMore, "first page in rail");
+
+        await rail.ShowMoreCommand.Execute();
+
+        await Assert.That(notifier.Succeeded).IsEmpty();
+        await Assert.That(notifier.Notified).IsEquivalentTo(["Couldn't load more ended sessions: Try again in a moment."]);
+        await Assert.That(rail.ShowsShowMore).IsTrue();
+    });
+
+    /// Answers from pages scripted at (state, owner, offset), the way the server answers: one request
+    /// is served from every scripted page its range covers, stopping at a short or missing page, and
+    /// fails whole if any page it covers fails. Records every query; a gate holds a matching query
+    /// open until the test releases it.
     sealed class ScriptedListing {
         readonly Lock _lock = new();
         readonly Dictionary<(string State, string? Owner, int Offset), ServerSessionsFetch> _answers = new();
@@ -83,12 +105,25 @@ public class ServerSessionsServiceTests {
             lock (_lock) _calls.Add(query);
             if (Gate is { } gate) await gate(query);
             lock (_lock) {
-                return _answers.TryGetValue((query.State, query.Owner, query.Offset), out var answer) ? answer : new(null, 0);
+                if (!_answers.TryGetValue((query.State, query.Owner, query.Offset), out var first)) return new(null, 0);
+                if (first.Rows is null) return first;
+                var rows = new List<RepoSessionDto>();
+                int total;
+                for (var (offset, page) = (query.Offset, first); ;) {
+                    rows.AddRange(page.Rows!);
+                    total = page.Total;
+                    if (rows.Count >= query.Limit || page.Rows!.Length < ServerSessionsService.PageSize) break;
+                    offset += page.Rows!.Length;
+                    if (!_answers.TryGetValue((query.State, query.Owner, offset), out page)) break;
+                    if (page.Rows is null) return page;
+                }
+                return new([.. rows.Take(query.Limit)], total);
             }
         }
 
+        /// How many requests have read the page that starts at <paramref name="offset"/>.
         public int Count(string state, string? owner, int offset) =>
-            Calls.Count(q => q.State == state && q.Owner == owner && q.Offset == offset);
+            Calls.Count(q => q.State == state && q.Owner == owner && q.Offset <= offset && offset < q.Offset + q.Limit);
     }
 
     static RepoSessionDto Row(string id, string status = "ended", string owner = "me", DateTimeOffset? lastActivity = null) => new() {
@@ -198,24 +233,20 @@ public class ServerSessionsServiceTests {
             .IsEquivalentTo(fresh[..40].Select(r => r.SessionId).OrderBy(k => k, StringComparer.Ordinal).ToList());
     }
 
-    /// One failed page keeps what the reconcile read before it, and does not take the rows of the
-    /// pages it never reached off the rail.
+    /// One failed chunk keeps what the reconcile read before it, and does not take the rows of the
+    /// chunks it never reached off the rail.
     [Test]
-    public async Task A_reconcile_that_fails_a_page_keeps_the_pages_it_read() {
+    public async Task A_reconcile_that_fails_a_chunk_keeps_the_chunks_it_read() {
         var (lane, listing, _, service) = Build();
         using var _ = service;
-        ScriptDefault(listing);
-        Connect(lane);
-        await Eventually(() => service.Ended.Count == 20, "first page");
-        await service.ShowMoreAsync();
-        await Eventually(() => service.Ended.Count == 40, "second page");
+        await ShowPages(lane, listing, service, 7);
 
         listing.Answer("ended", "me", 0, 213, [Row("n1"), .. Rows("s", 1, 19)]);
-        listing.Fail("ended", "me", 20);
+        listing.Fail("ended", "me", 100);
         await service.ReconcileAsync();
 
         await Assert.That(service.Ended.Lookup("n1").HasValue).IsTrue();
-        await Assert.That(Enumerable.Range(21, 20).All(i => service.Ended.Lookup($"s{i}").HasValue)).IsTrue();
+        await Assert.That(Enumerable.Range(101, 40).All(i => service.Ended.Lookup($"s{i}").HasValue)).IsTrue();
     }
 
     /// The server refuses a read past the user's budget and says when to come back: nothing is
@@ -244,6 +275,53 @@ public class ServerSessionsServiceTests {
         await Eventually(() => service.Ended.Count == 20, "the held reconcile");
         await Task.Delay(100);
         await Assert.That(listing.Count("active", "me", 0)).IsEqualTo(2);
+    }
+
+    /// The server refusing a Load more says busy, not no: the call waits out the hold and answers
+    /// with the page the retry reads, rather than returning on the refusal.
+    [Test]
+    public async Task Show_more_waits_out_a_refusal_and_returns_with_the_page() {
+        var (lane, listing, time, service) = Build();
+        using var _ = service;
+        ScriptDefault(listing, pagesScripted: 1);
+        listing.Gate = async _ => await Task.Yield();
+        Connect(lane);
+        await Eventually(() => service.Ended.Count == 20, "first page");
+        listing.Refuse("ended", "me", 20, TimeSpan.FromSeconds(1));
+        var mark = time.Armed;
+
+        var more = service.ShowMoreAsync();
+        await Eventually(() => time.ArmedSince(mark, TimeSpan.FromSeconds(1)), "the hold after the refusal");
+        await Assert.That(more.IsCompleted).IsFalse();
+
+        listing.Answer("ended", "me", 20, 212, Rows("s", 21, 20));
+        time.Advance(TimeSpan.FromSeconds(1));
+        await more;
+        await Assert.That(service.Ended.Count).IsEqualTo(40);
+        await Assert.That(await service.Current.FirstAsync()).IsTrue();
+    }
+
+    /// A server that keeps refusing is answered after a few holds, so Load more can say it failed.
+    [Test]
+    public async Task Show_more_gives_up_after_refusals_in_a_row() {
+        var (lane, listing, time, service) = Build();
+        using var _ = service;
+        ScriptDefault(listing, pagesScripted: 1);
+        listing.Gate = async _ => await Task.Yield();
+        Connect(lane);
+        await Eventually(() => service.Ended.Count == 20, "first page");
+        listing.Refuse("ended", "me", 20, TimeSpan.FromSeconds(1));
+
+        var mark = time.Armed;
+        var more = service.ShowMoreAsync();
+        for (var refusal = 1; refusal <= ServerSessionsService.RefusalsWaitedOut; refusal++) {
+            await Eventually(() => time.ArmedSince(mark, TimeSpan.FromSeconds(1)), $"the hold after refusal {refusal}");
+            await Assert.That(more.IsCompleted).IsFalse();
+            mark = time.Armed;
+            time.Advance(TimeSpan.FromSeconds(1));
+        }
+        await more;
+        await Assert.That(await service.Current.FirstAsync()).IsFalse();
     }
 
     /// A refused reconcile goes again after its hold, so a zero Retry-After still waits a second
@@ -454,6 +532,47 @@ public class ServerSessionsServiceTests {
         Connect(lane, "u1", 2);
         await Eventually(() => listing.Count("ended", "me", 0) == 2, "second read");
         await Eventually(() => !seen[^1], "stale after a failed read");
+    }
+
+    /// A failed read still answers: the rail stops waiting on it, even though the listing is not current.
+    [Test]
+    public async Task Answered_follows_finished_reads_and_the_lane() {
+        var (lane, listing, _, service) = Build();
+        using var _ = service;
+        ScriptDefault(listing);
+        listing.Fail("ended", "me", 0);
+        var answered = new List<bool>();
+        var current = new List<bool>();
+        using var answeredSub = service.Answered.Subscribe(answered.Add);
+        using var currentSub = service.Current.Subscribe(current.Add);
+        await Assert.That(answered[^1]).IsFalse();
+
+        Connect(lane);
+        await Eventually(() => answered[^1], "answered after a failed read");
+        await Assert.That(current[^1]).IsFalse();
+
+        lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.Retrying));
+        await Assert.That(answered[^1]).IsFalse();
+    }
+
+    /// Another account's empty caches are not its answer: Answered waits for that account's own read.
+    [Test]
+    public async Task Answered_resets_when_the_account_changes() {
+        var (lane, listing, _, service) = Build();
+        using var _ = service;
+        ScriptDefault(listing);
+        var answered = new List<bool>();
+        using var sub = service.Answered.Subscribe(answered.Add);
+        Connect(lane, "u1");
+        await Eventually(() => answered[^1], "the first account's read");
+
+        var release = new TaskCompletionSource();
+        listing.Gate = _ => release.Task;
+        Connect(lane, "u2", epoch: 2);
+
+        await Assert.That(answered[^1]).IsFalse();
+        release.SetResult();
+        await Eventually(() => answered[^1], "the new account's read");
     }
 
     [Test]
@@ -1062,59 +1181,62 @@ public class ServerSessionsServiceTests {
         await Assert.That(parked).IsEquivalentTo([6]);
     }
 
-    static async Task ShowFivePages(FakeServerLane lane, ScriptedListing listing, ServerSessionsService service) {
-        ScriptDefault(listing, pagesScripted: 5);
+    static async Task ShowPages(FakeServerLane lane, ScriptedListing listing, ServerSessionsService service, int pages) {
+        ScriptDefault(listing, pagesScripted: pages);
         Connect(lane);
         await Eventually(() => service.Ended.Count == 20, "first page");
-        for (var shown = 40; shown <= 100; shown += 20) {
+        for (var shown = 40; shown <= pages * 20; shown += 20) {
             await service.ShowMoreAsync();
             await Eventually(() => service.Ended.Count == shown, $"{shown} rows");
         }
     }
 
-    /// A Load more re-reads every page it shows, so they go out together, four at a time, rather than one round
-    /// trip after another; a session on two pages still keeps its copy from the earlier page.
+    /// A Load more re-reads every session it shows in chunks as large as the server allows, two at a
+    /// time — the most listing reads the server admits per user at once; a session in two chunks
+    /// still keeps its copy from the earlier one.
     [Test]
-    public async Task Ended_pages_are_read_four_at_a_time_and_merged_in_page_order() {
+    public async Task Ended_sessions_are_read_in_chunks_two_at_a_time_and_merged_in_order() {
         var (lane, listing, _, service) = Build();
         using var _ = service;
-        await ShowFivePages(lane, listing, service);
-        listing.Answer("ended", "me", 0, 212, [Row("dup") with { Title = "first page" }, .. Rows("s", 1, 19)]);
-        listing.Answer("ended", "me", 20, 212, [Row("dup") with { Title = "second page" }, .. Rows("s", 21, 19)]);
-        var gates = Enumerable.Range(0, 5).ToDictionary(page => page * 20,
+        await ShowPages(lane, listing, service, 15);
+        listing.Answer("ended", "me", 0, 312, [Row("dup") with { Title = "first chunk" }, .. Rows("s", 1, 19)]);
+        listing.Answer("ended", "me", 100, 312, [Row("dup") with { Title = "second chunk" }, .. Rows("s", 101, 19)]);
+        var gates = new[] { 0, 100, 200 }.ToDictionary(offset => offset,
             _ => new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously));
-        int EndedCalls() => listing.Calls.Count(q => q.State == "ended");
-        var before = EndedCalls();
+        List<ServerSessionsQuery> Ended() => [.. listing.Calls.Where(q => q.State == "ended")];
+        var before = Ended().Count;
         listing.Gate = q => q.State == "ended" ? gates[q.Offset].Task : Task.CompletedTask;
 
         var reconcile = service.ReconcileAsync();
-        await Eventually(() => EndedCalls() - before == 4, "four pages in flight");
+        await Eventually(() => Ended().Count - before == 2, "two chunks in flight");
+        gates[100].SetResult();
         await Task.Delay(50);
-        await Assert.That(EndedCalls() - before).IsEqualTo(4);
-
-        foreach (var offset in new[] { 60, 40, 20, 0 }) gates[offset].SetResult();
-        await Eventually(() => EndedCalls() - before == 5, "the fifth page once the first is merged");
-        gates[80].SetResult();
+        await Assert.That(Ended().Count - before).IsEqualTo(2);
+        gates[0].SetResult();
+        await Eventually(() => Ended().Count - before == 3, "the third chunk once the first is merged");
+        gates[200].SetResult();
         await reconcile;
 
-        await Assert.That(service.Ended.Lookup("dup").Value.Title).IsEqualTo("first page");
-        await Assert.That(service.Ended.Lookup("s80").HasValue).IsTrue();
+        await Assert.That(Ended()[before..].Select(q => (q.Offset, q.Limit))).IsEquivalentTo(
+            [(0, 100), (100, 100), (200, 100)], CollectionOrdering.Matching);
+        await Assert.That(service.Ended.Lookup("dup").Value.Title).IsEqualTo("first chunk");
+        await Assert.That(service.Ended.Lookup("s300").HasValue).IsTrue();
     }
 
-    /// A page that answered after a failed one is dropped, as a one-by-one read would never have asked for it.
+    /// A chunk that answered after a failed one is dropped, as a one-by-one read would never have asked for it.
     [Test]
-    public async Task A_failed_page_drops_the_pages_read_after_it() {
+    public async Task A_failed_chunk_drops_the_chunks_read_after_it() {
         var (lane, listing, _, service) = Build();
         using var _ = service;
-        await ShowFivePages(lane, listing, service);
-        listing.Answer("ended", "me", 0, 213, [Row("n1"), .. Rows("s", 1, 19)]);
-        listing.Fail("ended", "me", 40);
-        listing.Answer("ended", "me", 60, 213, [Row("late"), .. Rows("s", 61, 19)]);
+        await ShowPages(lane, listing, service, 15);
+        listing.Answer("ended", "me", 0, 313, [Row("n1"), .. Rows("s", 1, 19)]);
+        listing.Fail("ended", "me", 100);
+        listing.Answer("ended", "me", 200, 313, [Row("late"), .. Rows("s", 201, 19)]);
 
         await service.ReconcileAsync();
 
         await Assert.That(service.Ended.Lookup("n1").HasValue).IsTrue();
         await Assert.That(service.Ended.Lookup("late").HasValue).IsFalse();
-        await Assert.That(Enumerable.Range(21, 80).All(i => service.Ended.Lookup($"s{i}").HasValue)).IsTrue();
+        await Assert.That(Enumerable.Range(101, 200).All(i => service.Ended.Lookup($"s{i}").HasValue)).IsTrue();
     }
 }

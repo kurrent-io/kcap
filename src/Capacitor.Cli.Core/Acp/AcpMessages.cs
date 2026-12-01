@@ -216,7 +216,7 @@ public sealed record AvailableModelDto(
 public sealed record SessionConfigOptionDto(
     [property: JsonPropertyName("id")]           string?                  Id,
     [property: JsonPropertyName("currentValue")] string?                  CurrentValue,
-    [property: JsonPropertyName("options")]      ConfigOptionChoiceDto[]? Options
+    [property: JsonPropertyName("options")]      ConfigOptionChoiceDto?[]? Options
 );
 
 /// <summary>

@@ -143,7 +143,7 @@ public class SessionTitleEditorViewModelTests {
             using var h = new Harness();
             await h.Vm.BeginEditCommand.Execute();
             await Assert.That(h.Vm.Draft).IsEqualTo("Old name");
-            await Assert.That(h.Vm.ShowsPencil).IsFalse();
+            await Assert.That(h.Vm.CanBeginRename).IsFalse();
             h.Vm.Draft = "  New name  ";
             h.Reply.SetResult(new SessionRenameResult(true, "New name", null));
             await h.Vm.SaveCommand.Execute();
@@ -151,7 +151,7 @@ public class SessionTitleEditorViewModelTests {
             await Assert.That(h.Calls).IsEquivalentTo(new[] { "New name" });
             await Assert.That(h.Vm.IsEditing).IsFalse();
             await Assert.That(h.Vm.Title).IsEqualTo("New name");
-            await Assert.That(h.Vm.ShowsPencil).IsTrue();
+            await Assert.That(h.Vm.CanBeginRename).IsTrue();
             await Assert.That(h.Notifier.Notified).IsEmpty();
         });
     }
@@ -220,13 +220,13 @@ public class SessionTitleEditorViewModelTests {
             await Assert.That(h.Vm.IsInputEnabled).IsFalse();
             await Assert.That(Harness.CanExecute(h.Vm.SaveCommand)).IsFalse();
             await Assert.That(Harness.CanExecute(h.Vm.CancelCommand)).IsFalse();
-            await Assert.That(h.Vm.ShowsPencil).IsFalse();
+            await Assert.That(h.Vm.CanBeginRename).IsFalse();
 
             h.Reply.SetResult(new SessionRenameResult(true, null, null));
             await saving;
             await Assert.That(h.Vm.IsSaving).IsFalse();
             await Assert.That(h.Vm.Title).IsEqualTo("New name");
-            await Assert.That(h.Vm.ShowsPencil).IsTrue();
+            await Assert.That(h.Vm.CanBeginRename).IsTrue();
         });
     }
 
@@ -239,7 +239,7 @@ public class SessionTitleEditorViewModelTests {
             h.CanRename.OnNext(false);
 
             await Assert.That(h.Vm.IsEditing).IsFalse();
-            await Assert.That(h.Vm.ShowsPencil).IsFalse();
+            await Assert.That(h.Vm.CanBeginRename).IsFalse();
             await Assert.That(Harness.CanExecute(h.Vm.BeginEditCommand)).IsFalse();
         });
     }

@@ -27,9 +27,6 @@
         <Setter Property="VerticalContentAlignment" Value="Center" />
         <Setter Property="Cursor" Value="Arrow" />
     </Style>
-    <Style Selector="Button.sectionHeader.expandable">
-        <Setter Property="Cursor" Value="Hand" />
-    </Style>
     <Style Selector="Button.sectionHeader /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="Transparent" />

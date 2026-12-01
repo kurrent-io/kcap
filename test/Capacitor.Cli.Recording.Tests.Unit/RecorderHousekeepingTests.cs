@@ -1,9 +1,12 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
+using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Commands;
-using Capacitor.Cli.Core.Harness.Muse;
 using Capacitor.Cli.Core.Harness.Titles;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.RepoInstructions;
 using Capacitor.Cli.Core.Workspace;
 using Capacitor.Cli.Recording.PrDetection;
 using Microsoft.Extensions.Time.Testing;
@@ -66,7 +69,7 @@ public class RecorderHousekeepingTests {
         using var server       = Answering($"/api/sessions/{Session}/pull-requests", 200);
         var       housekeeping = MuseHousekeeping(CreateParentLog(), server.Url!, vendor: "claude", carry: _ => throw new InvalidOperationException("silenced"));
 
-        await Assert.That(await housekeeping.PostLinkedPullRequestAsync(Session, Pr, "created in the session", CancellationToken.None)).IsFalse();
+        await Assert.That(await housekeeping.PostLinkedPullRequestAsync(Session, Pr, createdInSession: true, CancellationToken.None)).IsFalse();
         await Assert.That(server.LogEntries).IsEmpty();
     }
 
@@ -80,8 +83,34 @@ public class RecorderHousekeepingTests {
             sentInside = server.LogEntries.Count;
         });
 
-        await Assert.That(await housekeeping.PostLinkedPullRequestAsync(Session, Pr, "created in the session", CancellationToken.None)).IsTrue();
+        await Assert.That(await housekeeping.PostLinkedPullRequestAsync(Session, Pr, createdInSession: true, CancellationToken.None)).IsTrue();
         await Assert.That(sentInside).IsEqualTo(1);
+    }
+
+    static readonly string[] LinkFields = ["owner", "repo_name", "pr_number", "pr_title", "pr_url", "pr_head_ref", "branch"];
+
+    async Task<JsonObject> PostedLink(bool createdInSession) {
+        using var server       = Answering($"/api/sessions/{Session}/pull-requests", 200);
+        var       housekeeping = MuseHousekeeping(CreateParentLog(), server.Url!, vendor: "claude");
+
+        await housekeeping.PostLinkedPullRequestAsync(Session, Pr, createdInSession, CancellationToken.None);
+
+        return JsonNode.Parse(server.LogEntries.Single().RequestMessage.Body!)!.AsObject();
+    }
+
+    [Test]
+    public async Task A_pull_request_the_session_created_is_linked_as_created_in_the_session() {
+        var body = await PostedLink(createdInSession: true);
+
+        await Assert.That(body.Select(p => p.Key)).IsEquivalentTo([.. LinkFields, "created_in_session"]);
+        await Assert.That(body["created_in_session"]!.GetValueKind()).IsEqualTo(JsonValueKind.True);
+    }
+
+    [Test]
+    public async Task A_pull_request_the_session_did_not_create_is_linked_without_saying_so() {
+        var body = await PostedLink(createdInSession: false);
+
+        await Assert.That(body.Select(p => p.Key)).IsEquivalentTo(LinkFields);
     }
 
     /// <summary>A title post that failed may have reached the server first, so the count hears of it as one that threw.</summary>
@@ -123,13 +152,39 @@ public class RecorderHousekeepingTests {
     public async Task A_handed_Muse_end_stops_the_run_on_the_calling_thread() {
         var transcript   = CreateParentLog();
         var housekeeping = MuseHousekeeping(transcript);
-        MuseSessionEndRequest.Write(WatcherPaths.FromEnvironment(Config.Root), Session, """{"reason":"other"}""");
+        HandedSessionEndRequest.Write(WatcherPaths.FromEnvironment(Config.Root), Session, """{"reason":"other"}""");
 
         var thread = Environment.CurrentManagedThreadId;
         await ScanAsync(housekeeping, transcript, times: 1);
 
         await Assert.That(_host.StopThreads).IsEquivalentTo([thread]);
-        await Assert.That(housekeeping.HandedMuseEnd).IsNotNull();
+        await Assert.That(housekeeping.HandedEnd).IsNotNull();
+    }
+
+    /// <summary>Codex's SessionEnd hook hands its end over the way Muse's does, and the session watcher takes it.</summary>
+    [Test]
+    public async Task A_handed_Codex_end_stops_the_run() {
+        var transcript   = CreateParentLog();
+        var housekeeping = MuseHousekeeping(transcript, vendor: "codex");
+        HandedSessionEndRequest.Write(WatcherPaths.FromEnvironment(Config.Root), Session, """{"reason":"other"}""", vendor: "codex");
+
+        await ScanAsync(housekeeping, transcript, times: 1);
+
+        await Assert.That(_host.StopThreads).IsNotEmpty();
+        await Assert.That(housekeeping.HandedEnd!.Vendor).IsEqualTo("codex");
+    }
+
+    /// <summary>A vendor whose hook hands nothing over leaves a request on disk alone.</summary>
+    [Test]
+    public async Task A_claude_watcher_takes_no_handed_end() {
+        var transcript   = CreateParentLog();
+        var housekeeping = MuseHousekeeping(transcript, vendor: "claude");
+        HandedSessionEndRequest.Write(WatcherPaths.FromEnvironment(Config.Root), Session, """{"reason":"other"}""");
+
+        await ScanAsync(housekeeping, transcript, times: 1);
+
+        await Assert.That(housekeeping.HandedEnd).IsNull();
+        await Assert.That(HandedSessionEndRequest.Exists(WatcherPaths.FromEnvironment(Config.Root), Session)).IsTrue();
     }
 
     /// <summary>A host guards the log in a recorder's context, and this one comes to it separately.</summary>
@@ -137,11 +192,11 @@ public class RecorderHousekeepingTests {
     public async Task A_log_that_throws_does_not_fail_housekeeping() {
         var transcript   = CreateParentLog();
         var housekeeping = MuseHousekeeping(transcript, log: _ => throw new InvalidOperationException("the log is broken"));
-        MuseSessionEndRequest.Write(WatcherPaths.FromEnvironment(Config.Root), Session, """{"reason":"other"}""");
+        HandedSessionEndRequest.Write(WatcherPaths.FromEnvironment(Config.Root), Session, """{"reason":"other"}""");
 
         await ScanAsync(housekeeping, transcript, times: 1);
 
-        await Assert.That(housekeeping.HandedMuseEnd).IsNotNull();
+        await Assert.That(housekeeping.HandedEnd).IsNotNull();
     }
 
     [Test]
@@ -154,6 +209,31 @@ public class RecorderHousekeepingTests {
         await housekeeping.BeforeDrainAsync(state, CancellationToken.None);
 
         await Assert.That(state.LastHarnessTitleProbe).IsNotEqualTo(default(DateTimeOffset));
+    }
+
+    /// <summary>The instruction files are read and uploaded beside the watch loop, so a slow read holds up no drain.</summary>
+    [Test]
+    public async Task A_repo_instructions_read_that_has_not_finished_holds_up_no_drain() {
+        using var server  = Answering("/hooks/harness-title", 400);
+        using var repo    = GitRepo.CreateWithCommit();
+        repo.AddRemote("https://github.com/acme/widgets.git");
+        var       reading = new TaskCompletionSource<RepoInstructionsRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var housekeeping = new RecorderHousekeeping(
+            new RecordingSource(Session, null, CreateParentLog(), "claude", repo.Path), skipTitle: false, parentPid: null, _host,
+            Config.Root, Resolutions.At(server.Url!, Config.Root), TestHarnesses.Under(Home), new FixedCapacitorHttpClient(),
+            new GitProviderRouter(), TimeProvider.System, new AccountStore(Config.PathTo("accounts")), Home, _ => { }, () => { }) {
+            ReadRepoInstructions = (_, _, _) => reading.Task,
+        };
+        var state = new WatchState {
+            Repository = new RepositoryPayload { Host = "github.com", Owner = "acme", RepoName = "widgets" }, LastRepoDetection = DateTimeOffset.UtcNow,
+        };
+
+        await housekeeping.BeforeDrainAsync(state, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(30), TimeProvider.System);
+
+        await Assert.That(housekeeping.RepoInstructionsRun).IsNotNull();
+        await Assert.That(housekeeping.RepoInstructionsRun!.IsCompleted).IsFalse();
+        reading.SetResult(RepoInstructionsRead.Not("done"));
+        await housekeeping.RepoInstructionsRun.WaitAsync(TimeSpan.FromSeconds(30), TimeProvider.System);
     }
 
     [Test]

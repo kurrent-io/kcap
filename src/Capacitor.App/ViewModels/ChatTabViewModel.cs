@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Reactive;
+using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
@@ -45,6 +46,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     readonly ChatInput _input;
     readonly IAttachmentUploader _uploader;
+    readonly PromptImageFiles _promptImages;
     readonly Func<string, IChatTranscriptFeed>? _openFeed;
     readonly string? _unavailableNote;
     readonly string? _missingNote;
@@ -214,6 +216,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         this.RaisePropertyChanged(nameof(HasQueuedMessages));
         this.RaisePropertyChanged(nameof(HasDeliveryNotices));
         this.RaisePropertyChanged(nameof(QueueSummary));
+        this.RaisePropertyChanged(nameof(ShowsComposerBand));
     }
 
     /// Moves rows rather than rebuilding the view, so a bound row keeps its container.
@@ -317,14 +320,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public bool ShowsConnectionBanner => HasWorkspaceNotice && HasMessages;
     public bool ShowsEmptyState => EmptyState is not null;
     public SessionConnectionPresentation? EmptyState => HasMessages ? null : WorkspaceNotice ??
-        (PhaseNote.Length == 0 ? null : new SessionConnectionPresentation(PhaseNote,
+        (ShowsNotResumed ? TerminalNotices.NotResumed(_interruption) :
+         PhaseNote.Length == 0 ? null : new SessionConnectionPresentation(PhaseNote,
             ShowsTerminalOffer ? "The agent may be waiting for input in Terminal." : "",
             Phase is ChatTabPhase.Waiting or ChatTabPhase.Reading && !_launchPromptUnconfirmed,
             "Open Terminal", ShowsTerminalOffer ? ShowTerminalCommand : null));
 
     /// A working agent's chat is never empty for long, so an empty one is still waiting, read or not,
-    /// until the session ends.
+    /// until the session ends — unless a daemon restart left it with no process to wait for.
     public string PhaseNote => HasWorkspaceNotice || _items.Count > 0 ? "" : Phase switch {
+        ChatTabPhase.Waiting or ChatTabPhase.Reading when ShowsNotResumed => TerminalNotices.NotResumed(_interruption).Title,
         ChatTabPhase.Waiting or ChatTabPhase.Reading when !_ended && _launchPromptUnconfirmed => LaunchPromptUnconfirmedNote,
         ChatTabPhase.Waiting or ChatTabPhase.Reading when !_ended => "Waiting for chat…",
         ChatTabPhase.Missing     => _missingNote ?? "The transcript file is missing",
@@ -339,7 +344,20 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     /// Nothing in the chat yet can mean the agent is held at a prompt only its terminal shows, so
     /// the empty chat's note points there, unless the terminal-menu card already does.
-    public bool ShowsTerminalOffer => ShowTerminal is not null && PhaseNote.Length > 0 && !_ended && !ShowsTerminalMenu;
+    public bool ShowsTerminalOffer => ShowTerminal is not null && PhaseNote.Length > 0 && !_ended && !ShowsTerminalMenu && !NotResumed;
+
+    /// The daemon restarted and did not resume this agent. Its row has no process and no transcript
+    /// path, so no feed ever opens and nothing will arrive until a `kcap agent resume`.
+    bool NotResumed => !_ended && _status == InterruptedStatus;
+
+    /// An empty chat stands in for its rows with the not-resumed notice; a failed or missing read
+    /// keeps its own reason.
+    bool ShowsNotResumed => NotResumed && Phase is ChatTabPhase.Waiting or ChatTabPhase.Reading;
+
+    /// The not-resumed notice stands in for the chat's rows, so it is on screen only while there are none.
+    bool ShowsNotResumedNotice => !HasMessages && !HasWorkspaceNotice && ShowsNotResumed;
+
+    const string InterruptedStatus = "Interrupted";
 
     /// The empty-chat offer sits over the messages, so a chat with history has this one beside the
     /// activity row's warning instead.
@@ -355,6 +373,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         this.RaisePropertyChanged(nameof(ShowsConnectionBanner));
         this.RaisePropertyChanged(nameof(EmptyState));
         this.RaisePropertyChanged(nameof(ShowsEmptyState));
+        this.RaisePropertyChanged(nameof(ComposerHint));
+        this.RaisePropertyChanged(nameof(ShowsComposerBand));
     }
 
     /// The chips staged for the next prompt. A send clears the ones it carried, never the tray.
@@ -481,6 +501,25 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         return outcome is ChatSendOutcome.Accepted or ChatSendOutcome.Unconfirmed;
     }
 
+    // Projection can run on the UI thread, so the row shows at once and its preview follows from the disk.
+    IEnumerable<UserAttachment> PromptAttachments(IReadOnlyList<PromptImage>? images) {
+        foreach (var image in images ?? []) {
+            var attachment = new UserAttachment(image.FileName, null);
+            _ = FetchPreviewAsync(attachment, image);
+            yield return attachment;
+        }
+    }
+
+    async Task FetchPreviewAsync(UserAttachment attachment, PromptImage image) {
+        try {
+            if (await _promptImages.FetchAsync(image, _lifetimeToken).ConfigureAwait(false) is { } path)
+                RxSchedulers.MainThreadScheduler.Schedule(() => attachment.PreviewPath = path);
+        } catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested) {
+        } catch (Exception ex) {
+            LogOnce($"prompt image: {ex.Message}");
+        }
+    }
+
     // The opener launches whatever it is handed, so only a resolved image path reaches it: a
     // transcript line naming an executable must not run it.
     void OpenAttachment(UserAttachment attachment) {
@@ -496,7 +535,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     }
 
     readonly ObservableAsPropertyHelper<string> _composerHint;
-    public string ComposerHint => HasWorkspaceNotice && _input.Availability != SendAvailability.Ready ? "" : _composerHint.Value;
+    /// A notice over the chat already says why nothing can be sent, so the composer does not repeat it.
+    public string ComposerHint =>
+        (HasWorkspaceNotice || ShowsNotResumedNotice) && _input.Availability != SendAvailability.Ready ? "" : _composerHint.Value;
+
+    /// A session no restart resumed has no process to message, so while its notice stands in for an
+    /// empty chat the band under it leaves rather than reserving the space, unless it still holds
+    /// messages the user can act on.
+    public bool ShowsComposerBand =>
+        HasQueuedMessages || HasDeliveryNotices || Held is { HasItems: true }
+        || !(ShowsNotResumedNotice && _input.Availability != SendAvailability.Ready);
 
     UsageLimitNoticeDto? _usageLimit;
     TerminalDialogDto? _terminalDialog;
@@ -506,13 +554,17 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     bool _coverReleasing;
     int _coverGeneration;
     IReadOnlyList<TerminalMenuChoiceViewModel> _terminalMenuChoices = [];
+    TerminalMenuChoiceViewModel? _terminalMenuClose;
     bool _terminalMenuChoiceTaken;
 
     /// A vendor menu is on the terminal: a usage-limit question or a select dialog. Text sent now
     /// would be typed into it. Stays set while a pending card hides the card itself.
     public bool HasTerminalMenu {
         get;
-        private set => this.RaiseAndSetIfChanged(ref field, value);
+        private set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(ShowsComposerInput));
+        }
     }
 
     /// The menu card. A pending hook card hides the screen's copy of the dialog it raised.
@@ -582,6 +634,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         private set => this.RaiseAndSetIfChanged(ref _terminalMenuChoices, value);
     }
 
+    /// Escape for a dialog whose choices could not be read. It sits beside Open Terminal rather
+    /// than among the choices, since the terminal is where such a dialog gets answered.
+    public TerminalMenuChoiceViewModel? TerminalMenuClose {
+        get => _terminalMenuClose;
+        private set => this.RaiseAndSetIfChanged(ref _terminalMenuClose, value);
+    }
+
     /// False once a choice has been sent, until the menu changes. A failed send turns it back on.
     public bool TerminalMenuChoicesOpen => !_terminalMenuChoiceTaken;
 
@@ -589,6 +648,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// Input + Send stay in the tree only while messaging is still possible. An ended session
     /// hides them and leaves the hint — a greyed empty box is the wrong affordance.
     public bool ShowsComposer => _showsComposer.Value;
+
+    /// The message box itself. Text typed while a terminal menu is up would land in the menu, so
+    /// the box leaves rather than sitting empty and greyed under the card.
+    public bool ShowsComposerInput => ShowsComposer && !HasTerminalMenu;
 
     /// A terminal session the daemon steers: the server refuses its Escape, so its interrupt shows disabled.
     public bool IsAttached {
@@ -635,6 +698,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public string UserTitle => _origin == AgentOrigin.Local || _isOwnedByCurrentUser ? "You" : "User";
 
     public string ModelLabel { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "default";
+
+    SessionModelCatalog _models = SessionModelCatalog.Empty;
+    ChatSessionInfo? _labelledSession;
+
+    void RefreshModelLabel() {
+        if (_labelledSession is { } info) ModelLabel = _models.LabelFor(info.Host, info.Vendor, info.Model, info.AccountId);
+    }
 
     /// The label and the bars come from one snapshot row, so they are swapped as one value.
     sealed record AccountStripState(string? Label, AccountUsageView? Usage);
@@ -922,13 +992,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<DateTimeOffset>? usageClock = null, IObservable<Unit>? signInCompleted = null,
             IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, Action<string>? openLink = null,
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
-            PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null)
+            IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
+            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
-               findMemory: findMemory, wakeUps: wakeUps, chatMarks: chatMarks) { }
+               findMemory: findMemory, models: models, wakeUps: wakeUps, chatMarks: chatMarks, promptImages: promptImages) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -941,15 +1012,22 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<Unit>? signInCompleted = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null,
             Action<string>? openLink = null, IObservable<AgentViewerAccess>? viewerAccess = null,
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
-            PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null) {
+            IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
+            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null) {
         Topics = new(_items, chatMarks);
+        _promptImages = promptImages ?? PromptImageFiles.Local;
         Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
         ShowsMarks = chatMarks is not null;
         _tracksAccountReadings = accountReadings is not null;
         _drafts = drafts;
         _findMemory = findMemory;
         Held = heldMessages;
-        if (heldMessages is not null) _disposables.Add(heldMessages);
+        if (heldMessages is not null) {
+            _disposables.Add(heldMessages);
+            heldMessages.WhenAnyValue(h => h.HasItems)
+                .Subscribe(_ => this.RaisePropertyChanged(nameof(ShowsComposerBand)))
+                .DisposeWith(_disposables);
+        }
         _origin = origin;
         _agentId = agentId;
         _composerText = drafts?.Get(origin, agentId) ?? "";
@@ -1055,6 +1133,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Subscribe(OnSession)
             .DisposeWith(_disposables);
+        models?.ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(catalog => {
+                _models = catalog;
+                RefreshModelLabel();
+            })
+            .DisposeWith(_disposables);
 
         if (accountReadings is not null)
             _accountSources.DistinctUntilChanged()
@@ -1130,19 +1214,19 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             .ToProperty(this, x => x.ShowsComposer,
                 initialValue: !IsReadOnlyParticipant && _input.Availability != SendAvailability.Ended && Handoff is null)
             .DisposeWith(_disposables);
+        this.WhenAnyValue(x => x.ShowsComposer)
+            .Subscribe(_ => this.RaisePropertyChanged(nameof(ShowsComposerInput)))
+            .DisposeWith(_disposables);
 
-        _controlNote = Observable.CombineLatest(
-                _input.WhenAnyValue(i => i.ControlNote),
-                _input.WhenAnyValue(i => i.WorkingControlNote),
-                this.WhenAnyValue(x => x.AgentStatus, x => x.IsReadOnlyParticipant, x => x.HasTerminalMenu, x => x.ShowsInterrupt,
-                    (status, readOnly, menu, shows) => !shows && !readOnly && !menu
-                        && (status.Kind == AgentStatusKind.Working || status.IsRunningUnknownTurn)),
-                (note, workingNote, working) => note ?? (working ? workingNote : null))
+        _controlNote = _input.WhenAnyValue(i => i.ControlNote)
             .ToProperty(this, x => x.ControlNote, initialValue: _input.ControlNote)
             .DisposeWith(_disposables);
 
         _input.WhenAnyValue(i => i.Availability)
-            .Subscribe(_ => SyncPendingCardItems())
+            .Subscribe(_ => {
+                SyncPendingCardItems();
+                this.RaisePropertyChanged(nameof(ShowsComposerBand));
+            })
             .DisposeWith(_disposables);
 
         // The view reaches the gate through the sink, so its two members are the ones the binding
@@ -1152,7 +1236,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 _input.WhenAnyValue(i => i.AttachHint).Select(_ => Unit.Default),
                 this.WhenAnyValue(x => x.IsReadOnlyParticipant).Select(_ => Unit.Default),
                 this.WhenAnyValue(x => x.TakesAttachments).Select(_ => Unit.Default),
-                this.WhenAnyValue(x => x.IsAttached).Select(_ => Unit.Default))
+                this.WhenAnyValue(x => x.IsAttached).Select(_ => Unit.Default),
+                this.WhenAnyValue(x => x.HasTerminalMenu).Select(_ => Unit.Default))
             .Subscribe(_ => {
                 this.RaisePropertyChanged(nameof(IAttachmentSink.CanAttach));
                 this.RaisePropertyChanged(nameof(IAttachmentSink.AttachHint));
@@ -1403,10 +1488,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _root = info.Root;
         _rootSubject.OnNext(info.Root);
         VendorLabel = HostedHarnessCatalog.LabelFor(_options, info.Vendor);
-        ModelLabel = HostedHarnessCatalog.ModelLabelFor(info.Vendor, info.Model ?? "");
+        _labelledSession = info;
+        RefreshModelLabel();
         ApplyAccount(info);
+        var wasNotResumed = NotResumed;
+        var previousInterruption = _interruption;
         _status = info.Status;
         _interruption = info.Interruption;
+        if (wasNotResumed != NotResumed || NotResumed && previousInterruption != _interruption) RaisePhaseNote();
         var writerDone = info is { Ended: true, WriterDone: true };
         if (writerDone && !_writerDone) _settleEpoch++;
         _writerDone = writerDone;
@@ -1501,6 +1590,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _terminalDialog = dialog;
         _terminalDialogShown = shown;
         foreach (var old in _terminalMenuChoices) old.Choose.Dispose();
+        _terminalMenuClose?.Choose.Dispose();
+        TerminalMenuChoiceViewModel? close = null;
         if (!sameMenu) SetTerminalMenuChoiceTaken(false);
         TerminalMenuError = "";
         List<(string Label, byte[] Keys)> choices = [];
@@ -1509,7 +1600,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         if (question) {
             TerminalMenuSummary = limit!.Summary;
             TerminalMenuPrompt = limit.Prompt;
-            TerminalMenuHint = "Choose how to handle the usage limit. A message here would be typed into that menu.";
+            TerminalMenuHint = "Choose how to handle the usage limit. The chat continues once you do.";
             choices = limit.Options.Where(o => o.Index is >= 1 and <= 9)
                 .Select(o => (o.Label, new[] { (byte)('0' + o.Index) })).ToList();
         } else if (shown && !_input.CanSendKeys) {
@@ -1519,7 +1610,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             TerminalMenuScreen = dialog!.Screen;
         } else if (shown) {
             TerminalMenuTitle = "Waiting for you in Terminal";
-            TerminalMenuHint = "Answer the terminal dialog first. A message here would be typed into it.";
+            TerminalMenuHint = "Answer the terminal dialog first";
             if (dialog!.Options.Count > 0) {
                 TerminalMenuHeading = dialog.Heading;
                 TerminalMenuSummary = dialog.Body;
@@ -1527,18 +1618,19 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     .Select((label, i) => (label, TerminalInputEncoder.ChooseMenuOption(dialog.Selected, i))).ToList();
             } else {
                 TerminalMenuScreen = dialog.Screen;
-                choices = [("Close", new byte[] { 0x1b })];
+                close = TerminalMenuChoice("Close", [0x1b]);
             }
         }
         HasTerminalMenu = question || dialog is not null;
         ShowsTerminalMenu = question || shown;
-        TerminalMenuChoices = choices.Select(choice => new TerminalMenuChoiceViewModel(
-                choice.Label, choice.Keys,
-                ReactiveCommand.CreateFromTask(
-                    () => ChooseTerminalMenuAsync(choice.Keys),
-                    this.WhenAnyValue(x => x.TerminalMenuChoicesOpen))))
-            .ToList();
+        TerminalMenuChoices = choices.Select(choice => TerminalMenuChoice(choice.Label, choice.Keys)).ToList();
+        TerminalMenuClose = close;
     }
+
+    TerminalMenuChoiceViewModel TerminalMenuChoice(string label, byte[] keys) =>
+        new(label, keys, ReactiveCommand.CreateFromTask(
+            () => ChooseTerminalMenuAsync(keys),
+            this.WhenAnyValue(x => x.TerminalMenuChoicesOpen)));
 
     static bool SameDialog(TerminalDialogDto a, TerminalDialogDto b) =>
         a.Heading == b.Heading && a.Options.SequenceEqual(b.Options);
@@ -1816,7 +1908,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
         var draftRevision = ownsDraft ? _drafts?.Revision(_origin, _agentId) ?? 0 : 0;
         var files = includeTray ? Tray.Snapshot() : [];
-        if (files.Count > 0 && !Attachments.CanAttach) { Notice(Attachments.AttachHint); return null; }
+        if (files.Count > 0 && !CanSendAttachments) { Notice(SendAttachmentsHint); return null; }
         IReadOnlyList<string> ids = [];
         if (files.Count > 0) {
             // The bytes have to be on the server before the prompt names them: a prompt that
@@ -1828,15 +1920,15 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             finally { UploadingFiles = 0; }
             if (_lifetimeToken.IsCancellationRequested) return null;
             if (upload.Kind != UploadKind.Uploaded) {
-                Notice(upload.Kind == UploadKind.Unauthorized ? "sign in to attach files" : upload.Reason ?? "the upload failed");
+                Notice(upload.Kind == UploadKind.Unauthorized ? "sign in to attach files" : upload.FailureText);
                 return null;
             }
             ids = upload.Ids;
             // Re-asked after the upload: the window is long enough for the session to end or the
             // daemon to drop the capability, and the channel would otherwise refuse the send with
             // the chips still staged and nothing said about them.
-            if (!Attachments.CanAttach) {
-                Notice(Attachments.AttachHint ?? LocalFrameChatInput.AttachmentsRefused);
+            if (!CanSendAttachments) {
+                Notice(SendAttachmentsHint ?? LocalFrameChatInput.AttachmentsRefused);
                 return null;
             }
         }
@@ -1940,11 +2032,33 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// The one surface every intake source hands its result to.
     public IAttachmentSink Attachments => this;
 
-    bool IAttachmentSink.CanAttach => _input.CanAttach && !IsReadOnlyParticipant && TakesAttachments;
-    string? IAttachmentSink.AttachHint => TakesAttachments ? _input.AttachHint : IsAttached ? AttachedAgentCopy.NoFiles : NoAttachmentsHint;
+    /// Staging stops while a terminal menu is up: the message the files would go with cannot be
+    /// written until the menu closes. Files already staged stay and go with that message.
+    bool IAttachmentSink.CanAttach => CanSendAttachments && !HasTerminalMenu;
+    string? IAttachmentSink.AttachHint => CanSendAttachments && HasTerminalMenu ? TerminalMenuAttachHint : SendAttachmentsHint;
+
+    internal const string TerminalMenuAttachHint = "answer the terminal dialog first";
+
+    string NotAttachedNotice(IReadOnlyList<StagedAttachment> files) {
+        var (what, them) = files.Count == 1 ? ($"`{files[0].FileName}` was not attached", "it") : ($"{files.Count} files were not attached", "them");
+        return CanSendAttachments && HasTerminalMenu
+            ? $"{what} because a terminal dialog opened. Add {them} again once it closes"
+            : $"{what}: {SendAttachmentsHint ?? LocalFrameChatInput.AttachmentsRefused}";
+    }
+
+    bool CanSendAttachments => _input.CanAttach && !IsReadOnlyParticipant && TakesAttachments;
+    string? SendAttachmentsHint => TakesAttachments ? _input.AttachHint : IsAttached ? AttachedAgentCopy.NoFiles : NoAttachmentsHint;
     int IAttachmentSink.FreeSlots => Tray.FreeSlots;
 
     void IAttachmentSink.Accept(IntakeResult result) {
+        // Each source checks the gate when it starts, but a read can outlast it: a picker still open
+        // when a terminal menu appears stages nothing and says so.
+        if (result.Accepted.Count > 0 && !Attachments.CanAttach) {
+            Notice(RefusalNotice.Render(result.Refused) is { } others
+                ? $"{NotAttachedNotice(result.Accepted)}; {others}"
+                : NotAttachedNotice(result.Accepted));
+            return;
+        }
         var refused = Tray.AddAll(result.Accepted).Concat(result.Refused).ToList();
         Notice(RefusalNotice.Render(refused));
     }
@@ -2128,13 +2242,21 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
                         var (typed, files) = AttachmentTrailer.Split(e.Text ?? "");
-                        cursor.Fresh.Add(new UserTurnItem(typed, [.. files.Select(file => UserAttachment.From(file, _origin == AgentOrigin.Local ? _root : null))],
+                        cursor.Fresh.Add(new UserTurnItem(typed,
+                            [.. files.Select(file => UserAttachment.From(file, _origin == AgentOrigin.Local ? _root : null)), .. PromptAttachments(e.Images)],
                             SenderOf(e, offset), TimeOf(e), undelivered: e.ToolKind == ChatDisplayKind.Undelivered) { Key = new(offset, message++) });
+                        break;
+                    // A whitespace-only message, often written beside a tool call, would be a row with nothing in
+                    // it. It still takes its index, so the keys of the messages after it, and their bookmarks, hold.
+                    case AcpEventKind.AssistantText when string.IsNullOrWhiteSpace(e.Text):
+                        cursor.OpenGroup = null;
+                        cursor.OpenShell = null;
+                        message++;
                         break;
                     case AcpEventKind.AssistantText:
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
-                        cursor.Fresh.Add(new AssistantTextItem(e.Text ?? "", TimeOf(e)) { Key = new(offset, message++) });
+                        cursor.Fresh.Add(new AssistantTextItem(e.Text!, TimeOf(e)) { Key = new(offset, message++) });
                         break;
                     case AcpEventKind.AssistantThinking when !string.IsNullOrWhiteSpace(e.Text):
                         cursor.OpenGroup = null;
@@ -2161,10 +2283,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                             ChatDisplayKind.Interrupted      => SystemNoteItem.InterruptedLabel,
                             ChatDisplayKind.Trigger or ChatDisplayKind.PeerSession => e.ToolName is { Length: > 0 } trigger ? trigger : SystemNoteItem.NoteLabel,
                             _                                => SystemNoteItem.NoteLabel,
-                        }, e.ToolKind == ChatDisplayKind.PeerSession ? ToolCategoryIcons.AgentMessageIcon : null) {
-                            StartsTurn = e.ToolKind is ChatDisplayKind.AgentReport or ChatDisplayKind.AgentMessage
-                                or ChatDisplayKind.TaskNotification or ChatDisplayKind.Trigger or ChatDisplayKind.PeerSession,
-                        });
+                        }, e.ToolKind == ChatDisplayKind.PeerSession ? ToolCategoryIcons.AgentMessageIcon : null));
                         break;
                     case AcpEventKind.ToolCall: {
                         cursor.OpenShell = null;
@@ -2572,6 +2691,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         // Ahead of the disposables: the input is one of them, and an in-flight send has to see
         // the cancellation before the channel it is sending through goes away.
         foreach (var choice in _terminalMenuChoices) choice.Choose.Dispose();
+        _terminalMenuClose?.Choose.Dispose();
         try { _lifetime.Cancel(); } catch (ObjectDisposedException) { }
         // The bookmark list outlives the tab, so the tab lets go of it.
         Bookmarks.Reset(null);

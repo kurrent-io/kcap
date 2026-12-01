@@ -14,6 +14,9 @@ namespace Capacitor.Cli.Core.Commands;
 /// daemon the running process is <c>kcap-daemon</c> (no <c>mcp review</c> subcommand).
 /// </summary>
 public static class ReviewLaunchBuilder {
+    /// <summary>The name the review MCP server is registered under, which its tools' names carry.</summary>
+    public const string McpServerName = "kcap-review";
+
     public record ReviewMcpServer(string Command, string[] Args, IReadOnlyDictionary<string, string> Env);
 
     public record ReviewLaunch(string? McpConfigPath, string SystemPrompt, ReviewMcpServer Mcp);
@@ -60,7 +63,7 @@ public static class ReviewLaunchBuilder {
 
         var mcpConfig = new JsonObject {
             ["mcpServers"] = new JsonObject {
-                ["kcap-review"] = new JsonObject {
+                [McpServerName] = new JsonObject {
                     ["command"] = mcp.Command,
                     ["args"]    = argsNode,
                     ["env"]     = envNode

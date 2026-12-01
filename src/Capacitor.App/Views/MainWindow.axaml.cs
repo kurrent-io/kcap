@@ -92,7 +92,9 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     /// How far down from the content pane's top a header pads to clear the window controls; zero while
     /// the rail shows.
-    public double RailClearanceTop => Panes.RailCollapsed ? RailClearance.Top(_scale, _captionTop / _scale) : 0;
+    public double RailClearanceTop => Panes.RailCollapsed
+        ? RailClearance.Top(_scale, Math.Max(_captionTop / _scale, Classes.Contains(DesktopModernChrome.ModernClass) ? 34 : 0))
+        : 0;
 
     public event EventHandler? RailClearanceChanged;
 
@@ -245,6 +247,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
         ShowInstanceTitle();
         BindFullScreenShortcut();
         BindAppMenu();
+        Classes.CollectionChanged += (_, _) => ApplyRailClearance();
         Closing += (_, e) => {
             if (CloseInterceptor?.Invoke() == true) e.Cancel = true;
         };
@@ -525,15 +528,20 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
     // A toast fired before Loaded, or while the window is hidden (Hide() suspends rendering
     // entirely), is invisible to the user — stderr (AppNotifier's own mirroring) is the only
     // channel that survives either case.
-    void ShowToast(string message) =>
-        _notifications?.Show(new Notification(null, message, NotificationType.Warning, ToastDuration(message)));
+    void ShowToast(AppNotice notice) =>
+        _notifications?.Show(new Notification(notice.Title, notice.Message, ToastType(notice.Kind), ToastDuration(notice.Text)));
+
+    internal static NotificationType ToastType(AppNoticeKind kind) =>
+        kind == AppNoticeKind.Success ? NotificationType.Success : NotificationType.Warning;
 
     // About fifteen characters a second to read it, never under four seconds or past twenty.
     internal static TimeSpan ToastDuration(string message) => TimeSpan.FromSeconds(Math.Clamp(message.Length / 15.0, 4, 20));
 
-    // The launcher header strip and the bottom-most drag strip — see WindowChrome.
     void OnChromePointerPressed(object? sender, PointerPressedEventArgs e) =>
         WindowChrome.BeginDrag(this, e);
+
+    void OnHeaderPointerPressed(object? sender, PointerPressedEventArgs e) =>
+        WindowChrome.BeginHeaderDrag(this, e);
 
     // IsVisible is what Show()/Hide() toggle, and hide-to-tray never fires Closed/Opened, so this
     // property is the one signal that tracks on-screen state across a hide/reopen cycle.

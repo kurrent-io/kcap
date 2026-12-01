@@ -107,7 +107,9 @@ function world(on: On, options: { socket?: string; alive?: Record<string, string
 
   on('http.fetch', async (_, e) => {
     const route = new URL(e.url).pathname
-    const body = JSON.parse(e.init?.body ?? '{}') as Body
+    const raw = e.init?.body ?? '{}'
+    if (typeof raw !== 'string') throw new Error(`unexpected binary body for ${route}`)
+    const body = JSON.parse(raw) as Body
     calls.push({ route, body, socketPath: e.init?.socketPath })
 
     const reply = w.down ? 'refused' : await (w.replies[route] ?? (b => daemon(route, b)))(body)
@@ -276,6 +278,20 @@ test('It_stays_inert_with_no_socket', async ($, on) => {
   expect(w.routes()).toEqual([])
   expect(w.submits).toEqual([])
   expect(w.store.has(dead)).toBe(false)
+})
+
+test('A_headless_run_never_attaches', async ($, on) => {
+  const w = world(on)
+  w.handovers.push({ dispatchId: FIRST, text: 'never' })
+
+  await $.session.start({ cwd: '/work', surface: null, isInteractive: false })
+  await w.clock.settle()
+  await w.clock.advance(60_000)
+
+  expect(w.commands).toEqual([])
+  expect(w.routes()).toEqual([])
+  expect(w.submits).toEqual([])
+  expect([...w.store.keys()]).toEqual([])
 })
 
 test('It_asks_for_a_dispatch_only_when_no_turn_is_running', async ($, on) => {

@@ -91,17 +91,19 @@ public class PlanSectionViewModelTests {
             await Assert.That(h.Vm.Tasks.Select(t => t.State)).IsEquivalentTo(
                 new[] { PlanTaskState.Completed, PlanTaskState.InProgress, PlanTaskState.Pending, PlanTaskState.Skipped }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
             await Assert.That(h.Vm.Tasks[1].Note).IsEqualTo("half way");
-            await Assert.That(h.Vm.DoneCount).IsEqualTo(2);
-            await Assert.That(h.Vm.HeaderText).IsEqualTo("2 of 4 done");
+            await Assert.That(h.Vm.SettledCount).IsEqualTo(2);
+            await Assert.That(h.Vm.CompletedCount).IsEqualTo(1);
+            await Assert.That(h.Vm.SkippedCount).IsEqualTo(1);
+            await Assert.That(h.Vm.HeaderText).IsEqualTo("1 of 4 done · 1 skipped");
             await h.Vm.TeardownAsync();
         });
     }
 
-    /// A skipped task counts as done, as it does in the expanded header, and a state nothing is
-    /// in is left out, so the numbers always add up to the list.
+    /// A skipped task is counted apart from the done ones, as it is in the expanded header, and a
+    /// state nothing is in is left out, so the numbers always add up to the list.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task The_collapsed_counts_list_pending_in_progress_and_done_in_order_and_omit_the_empty_ones() {
+    public async Task The_collapsed_counts_list_pending_in_progress_done_and_skipped_in_order_and_omit_the_empty_ones() {
         await RunOnUiAsync(async () => {
             var h = new Harness();
             await Assert.That(h.Vm.Counts).IsEmpty();
@@ -116,15 +118,15 @@ public class PlanSectionViewModelTests {
             await h.SwitchAsync(SessionA);
 
             await Assert.That(h.Vm.Counts).IsEquivalentTo(new PlanTaskCount[] {
-                new(PlanTaskState.Pending, 2), new(PlanTaskState.InProgress, 1, true), new(PlanTaskState.Completed, 2),
+                new(PlanTaskState.Pending, 2), new(PlanTaskState.InProgress, 1, true), new(PlanTaskState.Completed, 1), new(PlanTaskState.Skipped, 1),
             }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
             await Assert.That(h.Vm.Counts.Select(c => c.Label))
-                .IsEquivalentTo(new[] { "2 pending", "1 in progress", "2 done" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+                .IsEquivalentTo(new[] { "2 pending", "1 in progress", "1 done", "1 skipped" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
 
             await h.RefreshAsync();
 
             await Assert.That(h.Vm.Counts).IsEquivalentTo(new PlanTaskCount[] {
-                new(PlanTaskState.Pending, 2), new(PlanTaskState.Completed, 3),
+                new(PlanTaskState.Pending, 2), new(PlanTaskState.Completed, 2), new(PlanTaskState.Skipped, 1),
             }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
             await h.Vm.TeardownAsync();
         });
@@ -224,6 +226,53 @@ public class PlanSectionViewModelTests {
             await Assert.That(h.Vm.HasTasks).IsFalse();
             await Assert.That(h.Vm.HasPlan).IsFalse();
             await Assert.That(h.Vm.ShowsPlan).IsFalse();
+            await h.Vm.TeardownAsync();
+        });
+    }
+
+    /// A blocked task is open but not pending: it has its own state and its own count, and neither
+    /// the done nor the pending number absorbs it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_blocked_task_has_its_own_state_and_is_counted_apart_from_pending_and_done() {
+        await RunOnUiAsync(async () => {
+            var h = new Harness();
+            h.Source.Enqueue(
+                Ready(Plan("p1", tasks: [
+                    Todo("t1", 1, "completed"), Todo("t2", 2, "blocked", "waits on the vendor key"), Todo("t3", 3, "pending"),
+                    Todo("t4", 4, "skipped"), Todo("t5", 5, "blocked"),
+                ])),
+                Ready(Plan("p1", tasks: [
+                    Todo("t1", 1, "completed"), Todo("t2", 2, "in_progress"), Todo("t3", 3, "pending"),
+                    Todo("t4", 4, "skipped"), Todo("t5", 5, "completed"),
+                ])));
+            await h.SwitchAsync(SessionA);
+
+            var blocked = h.Vm.Tasks[1];
+            await Assert.That(blocked.State).IsEqualTo(PlanTaskState.Blocked);
+            await Assert.That(blocked.IsBlocked).IsTrue();
+            await Assert.That(blocked.IsSettled).IsFalse();
+            await Assert.That(blocked.IsActive).IsFalse();
+            await Assert.That(blocked.Note).IsEqualTo("waits on the vendor key");
+            await Assert.That(blocked.StateLabel).IsEqualTo("Blocked");
+            await Assert.That(h.Vm.SettledCount).IsEqualTo(2);
+            await Assert.That(h.Vm.HeaderText).IsEqualTo("1 of 5 done · 2 blocked · 1 skipped");
+            await Assert.That(h.Vm.Counts).IsEquivalentTo(new PlanTaskCount[] {
+                new(PlanTaskState.Pending, 1), new(PlanTaskState.Blocked, 2), new(PlanTaskState.Completed, 1), new(PlanTaskState.Skipped, 1),
+            }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(h.Vm.Counts.Select(c => c.Label))
+                .IsEquivalentTo(new[] { "1 pending", "2 blocked", "1 done", "1 skipped" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+
+            var changed = new List<string?>();
+            h.Vm.PropertyChanged += (_, e) => changed.Add(e.PropertyName);
+            await h.RefreshAsync();
+
+            await Assert.That(blocked.IsBlocked).IsFalse();
+            await Assert.That(h.Vm.HeaderText).IsEqualTo("2 of 5 done · 1 skipped");
+            await Assert.That(changed).Contains(nameof(PlanSectionViewModel.HeaderText));
+            await Assert.That(h.Vm.Counts).IsEquivalentTo(new PlanTaskCount[] {
+                new(PlanTaskState.Pending, 1), new(PlanTaskState.InProgress, 1, true), new(PlanTaskState.Completed, 2), new(PlanTaskState.Skipped, 1),
+            }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
             await h.Vm.TeardownAsync();
         });
     }
@@ -376,7 +425,7 @@ public class PlanSectionViewModelTests {
             await Assert.That(ReferenceEquals(h.Vm.Tasks[1], rows[1])).IsTrue();
             await Assert.That(rows[0].IsCompleted).IsTrue();
             await Assert.That(rows[1].IsInProgress).IsTrue();
-            await Assert.That(h.Vm.DoneCount).IsEqualTo(1);
+            await Assert.That(h.Vm.CompletedCount).IsEqualTo(1);
             await Assert.That(ReferenceEquals(h.Vm.InProgressTasks.Single(), rows[1])).IsTrue();
             await h.Vm.TeardownAsync();
         });
@@ -425,13 +474,20 @@ public class PlanSectionViewModelTests {
             h.Source.Enqueue(Ready(Plan("p1", tasks: Todo("t1", 1, "in_progress"))));
             await h.SwitchAsync(SessionA);
             await Assert.That(h.Vm.Tasks.Single().IsActive).IsTrue();
+            await Assert.That(h.Vm.Tasks.Single().StateLabel).IsEqualTo("In progress");
             await Assert.That(h.Vm.Counts.Single().IsActive).IsTrue();
+            await Assert.That(h.Vm.Counts.Single().IsStarted).IsFalse();
 
             h.Activity.SessionOver = true;
 
             await Assert.That(h.Vm.Tasks.Single().IsInProgress).IsTrue();
             await Assert.That(h.Vm.Tasks.Single().IsActive).IsFalse();
+            await Assert.That(h.Vm.Tasks.Single().IsStarted).IsTrue();
+            await Assert.That(h.Vm.Tasks.Single().StateLabel).IsEqualTo("Started")
+                .Because("a started task must not read as pending once its pulse stops");
             await Assert.That(h.Vm.Counts.Single().IsActive).IsFalse();
+            await Assert.That(h.Vm.Counts.Single().IsStarted).IsTrue();
+            await Assert.That(h.Vm.Counts.Single().Label).IsEqualTo("1 started");
             await h.Vm.TeardownAsync();
         });
     }

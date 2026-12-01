@@ -782,26 +782,27 @@ public class MainWindowSmokeTests {
             var view = window.FindDescendantOfType<SessionRailView>()!;
             var more = view.FindControl<Button>("RailShowMoreButton")!;
             var count = view.FindControl<TextBlock>("RailLoadedText")!;
+            var row = view.FindControl<Grid>("RailPagingRow")!;
             var cap = view.FindControl<TextBlock>("RailCapNote")!;
             await Assert.That(more.IsVisible).IsTrue();
-            await Assert.That(more.Content).IsEqualTo("Load more ended sessions");
-            await Assert.That(count.Text).IsEqualTo("20 of 84 ended sessions loaded");
+            await Assert.That(more.Content).IsEqualTo("Load 20 more");
+            await Assert.That(count.Text).IsEqualTo("20 of 84 ended sessions");
 
             rail.State = RailState.Live;
             Dispatcher.UIThread.RunJobs();
             await Assert.That(more.IsVisible).IsFalse();
-            await Assert.That(count.IsVisible).IsFalse();
+            await Assert.That(row.IsVisible).IsFalse();
             await Assert.That(cap.IsVisible).IsFalse();
 
             rail.State = RailState.Ended;
             Dispatcher.UIThread.RunJobs();
             await Assert.That(more.IsVisible).IsTrue();
-            await Assert.That(count.IsVisible).IsTrue();
+            await Assert.That(row.IsVisible).IsTrue();
 
             sessions.PagingSubject.OnNext(new ServerSessionsPaging(4, 4, 1, false, false));
             Dispatcher.UIThread.RunJobs();
             await Assert.That(more.IsVisible).IsFalse();
-            await Assert.That(count.IsVisible).IsFalse();
+            await Assert.That(row.IsVisible).IsFalse();
             await Assert.That(cap.IsVisible).IsFalse();
         } finally {
             window.Close();
@@ -870,7 +871,7 @@ public class MainWindowSmokeTests {
                 var countLeft = count.TranslatePoint(default, header)!.Value.X;
                 await Assert.That(right).IsLessThan(countLeft);
                 await Assert.That(label.TextTrimming).IsEqualTo(TextTrimming.CharacterEllipsis);
-                await Assert.That(count.Text).IsEqualTo("1 session");
+                await Assert.That(count.Text).IsEqualTo("1 live");
                 await Assert.That(header.Focusable).IsTrue();
                 await Assert.That(row.IsEffectivelyVisible).IsTrue();
                 var centre = header.TranslatePoint(new Point(header.Bounds.Width / 2, header.Bounds.Height / 2), window)!.Value;
@@ -918,7 +919,8 @@ public class MainWindowSmokeTests {
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
             await Assert.That(mark.IsEffectivelyVisible).IsTrue();
-            await Assert.That(mark.FindControl<TextBlock>("StatusWord")!.Text).IsEqualTo("Idle");
+            await Assert.That(mark.FindControl<TextBlock>("StatusWord")!.IsEffectivelyVisible).IsFalse();
+            await Assert.That(AutomationProperties.GetName(mark)).IsEqualTo("1 session idle");
             await Assert.That(ToolTip.GetTip(header) as string).Contains("Waiting session — Idle");
             await Assert.That(AutomationProperties.GetName(header)).Contains("1 session idle");
             pending.OnNext(new HashSet<string> { "a1" });
@@ -926,11 +928,11 @@ public class MainWindowSmokeTests {
             window.UpdateLayout();
             await Assert.That(rail.Groups[0].IsExpanded).IsFalse();
             await Assert.That(RailRow(window, "Waiting session").IsEffectivelyVisible).IsFalse();
-            await Assert.That(mark.FindControl<TextBlock>("StatusWord")!.Text).IsEqualTo("Needs you");
-            await Assert.That(ToolTip.GetTip(header) as string).Contains("Pending response");
+            await Assert.That(AutomationProperties.GetName(mark)).IsEqualTo("1 session needs you");
+            await Assert.That(ToolTip.GetTip(header) as string).Contains("Waiting session — Needs you");
             pending.OnNext(new HashSet<string>());
             Dispatcher.UIThread.RunJobs();
-            await Assert.That(mark.FindControl<TextBlock>("StatusWord")!.Text).IsEqualTo("Idle");
+            await Assert.That(AutomationProperties.GetName(mark)).IsEqualTo("1 session idle");
             header.Command.Execute(null);
             Dispatcher.UIThread.RunJobs();
             await Assert.That(mark.IsEffectivelyVisible).IsFalse();
@@ -1013,85 +1015,85 @@ public class MainWindowSmokeTests {
             new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([single]) });
         var (vm, window) = RailWindow(firstStatus: "Completed", pullRequestSummaries: summaries,
             firstTitle: title, firstPath: checkout);
-        using var preview = new TooltipPreviewScope();
+        using var appearance = new AppearanceScope();
         try {
             vm.Rail!.State = RailState.All;
-            TooltipPreviewScope.Pump(window);
+            AppearanceScope.Pump(window);
             var row = RailRow(window, title);
             var pr = row.GetVisualParent()!.GetVisualChildren().OfType<Button>().Single(button => button.Name == "SessionPullRequestLink");
             pr.Focus(NavigationMethod.Directional);
-            TooltipPreviewScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(TooltipPreviewScope.Text(pr)).Contains("Merged");
-            TooltipPreviewScope.Press(window, PhysicalKey.Escape);
+            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
+            await Assert.That(AppearanceScope.Text(pr)).Contains("Merged");
+            AppearanceScope.Press(window, PhysicalKey.Escape);
 
-            preview.Enable(ClassicAppearance.Dark);
-            TooltipPreviewScope.Pump(window);
+            appearance.Apply(DesktopTheme.Dark);
+            AppearanceScope.Pump(window);
             ToolTip.SetShowDelay(row, 0);
             ToolTip.SetShowDelay(pr, 0);
             window.MouseMove(row.TranslatePoint(new Point(8, 8), window)!.Value);
             await WorkspaceFixtures.WaitUntilAsync(() => ToolTip.GetIsOpen(row), what: "rail session hover tooltip");
-            TooltipPreviewScope.Pump(window);
-            await Assert.That(TooltipPreviewScope.Text(row)).IsEquivalentTo(
+            AppearanceScope.Pump(window);
+            await Assert.That(AppearanceScope.Text(row)).IsEquivalentTo(
                 new[] { title, "Done", "Harness", "Claude Code", "Checkout", checkout },
                 CollectionOrdering.Matching);
 
             window.MouseMove(new Point(window.Bounds.Width - 3, 3));
             window.MouseMove(pr.TranslatePoint(new Point(pr.Bounds.Width / 2, pr.Bounds.Height / 2), window)!.Value);
             await WorkspaceFixtures.WaitUntilAsync(() => ToolTip.GetIsOpen(pr), what: "nested pull request hover tooltip");
-            TooltipPreviewScope.Pump(window);
+            AppearanceScope.Pump(window);
             await Assert.That(ToolTip.GetIsOpen(row)).IsFalse();
-            await Assert.That(TooltipPreviewScope.Text(pr)).IsEquivalentTo(
+            await Assert.That(AppearanceScope.Text(pr)).IsEquivalentTo(
                 new[] { link.Title!, "Merged", "Pull request", "example/repo #142", "Linked session", title },
                 CollectionOrdering.Matching);
             await Assert.That(AutomationProperties.GetHelpText(pr)).Contains("Merged").And.Contains($"Linked session · {title}");
 
             window.MouseMove(new Point(window.Bounds.Width - 3, 3));
             row.Focus(NavigationMethod.Directional);
-            TooltipPreviewScope.Press(window, PhysicalKey.ArrowRight);
+            AppearanceScope.Press(window, PhysicalKey.ArrowRight);
             await Assert.That(pr.IsFocused).IsTrue();
-            TooltipPreviewScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
+            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
             await Assert.That(ToolTip.GetIsOpen(pr)).IsTrue();
-            TooltipPreviewScope.Press(window, PhysicalKey.Escape);
+            AppearanceScope.Press(window, PhysicalKey.Escape);
             await Assert.That(ToolTip.GetIsOpen(pr)).IsFalse();
             await Assert.That(pr.IsFocused).IsTrue();
 
             summaries.OnNext(new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([single with { Title = null }]) });
-            TooltipPreviewScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(TooltipPreviewScope.Text(pr)).IsEquivalentTo(
+            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
+            await Assert.That(AppearanceScope.Text(pr)).IsEquivalentTo(
                 new[] { "Pull request #142", "Merged", "Repository", "example/repo", "Linked session", title },
                 CollectionOrdering.Matching);
-            TooltipPreviewScope.Press(window, PhysicalKey.Escape);
+            AppearanceScope.Press(window, PhysicalKey.Escape);
 
             summaries.OnNext(new Dictionary<string, RailPullRequestSummary> { ["s1"] = new([
                 single, new(PullRequestWire.Subject(FakePullRequestSource.Link(143)), null, "Open"),
             ]) });
-            preview.Enable(ClassicAppearance.Light);
-            TooltipPreviewScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(TooltipPreviewScope.Text(pr)).IsEquivalentTo(
+            appearance.Apply(DesktopTheme.Light);
+            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
+            await Assert.That(AppearanceScope.Text(pr)).IsEquivalentTo(
                 new[] { "2 pull requests", "Linked session", title }, CollectionOrdering.Matching);
-            TooltipPreviewScope.Press(window, PhysicalKey.Escape);
-            TooltipPreviewScope.Press(window, PhysicalKey.Enter);
+            AppearanceScope.Press(window, PhysicalKey.Escape);
+            AppearanceScope.Press(window, PhysicalKey.Enter);
             await Assert.That(window.FocusManager.GetFocusedElement()).IsTypeOf<Button>();
             var choice = (Button)window.FocusManager.GetFocusedElement()!;
             await Assert.That(AutomationProperties.GetName(choice)).Contains("#142");
-            TooltipPreviewScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(TooltipPreviewScope.Text(choice)).Contains("Merged");
-            TooltipPreviewScope.Press(window, PhysicalKey.Escape);
-            TooltipPreviewScope.Press(window, PhysicalKey.Escape);
+            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
+            await Assert.That(AppearanceScope.Text(choice)).Contains("Merged");
+            AppearanceScope.Press(window, PhysicalKey.Escape);
+            AppearanceScope.Press(window, PhysicalKey.Escape);
 
             pr.Focus(NavigationMethod.Directional);
-            TooltipPreviewScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
+            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
             await Assert.That(ToolTip.GetIsOpen(pr)).IsTrue();
-            preview.Disable();
-            TooltipPreviewScope.Pump(window);
+            appearance.Apply(DesktopTheme.Dark);
+            AppearanceScope.Pump(window);
             await Assert.That(pr.IsFocused).IsTrue();
-            TooltipPreviewScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
-            await Assert.That(TooltipPreviewScope.Text(pr)).Contains("2 pull requests");
+            AppearanceScope.Press(window, PhysicalKey.F1, RawInputModifiers.Shift);
+            await Assert.That(AppearanceScope.Text(pr)).Contains("2 pull requests");
             await Assert.That(AutomationProperties.GetHelpText(pr)).Contains($"Linked session · {title}");
-            TooltipPreviewScope.Press(window, PhysicalKey.Escape);
+            AppearanceScope.Press(window, PhysicalKey.Escape);
         } finally {
             window.Close();
-            TooltipPreviewScope.Pump(window);
+            AppearanceScope.Pump(window);
         }
     });
 
@@ -1205,8 +1207,8 @@ public class MainWindowSmokeTests {
             await Assert.That(ToolTip.GetTip(badge) as string).Contains(machine);
             await Assert.That(ToolTip.GetTip(badge) as string).Contains("remote daemon");
             ToolTip.SetIsOpen(row, true);
-            TooltipPreviewScope.Pump(window);
-            await Assert.That(TooltipPreviewScope.Text(row)).Contains("Remote daemon").And.Contains(machine);
+            AppearanceScope.Pump(window);
+            await Assert.That(AppearanceScope.Text(row)).Contains("Remote daemon").And.Contains(machine);
             ToolTip.SetIsOpen(row, false);
             rail.SelectedSessionKey = "remote:r1";
             Dispatcher.UIThread.RunJobs();
@@ -1287,7 +1289,7 @@ public class MainWindowSmokeTests {
                 var result = (
                     Offset: Math.Abs(first.TranslatePoint(default, window)!.Value.X - other.TranslatePoint(default, window)!.Value.X),
                     HasHeader: window.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text is "feature-x" or "x"),
-                    Tip: TooltipPreviewScope.Text(first));
+                    Tip: AppearanceScope.Text(first));
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
                 return result;
@@ -1725,7 +1727,7 @@ public class MainWindowSmokeTests {
 
             var help = window.FindDescendantOfType<SessionRailView>()!.FindControl<Button>("RailHelpButton")!;
             await Assert.That(help.IsEnabled).IsTrue();
-            await Assert.That(Grid.GetColumn(help)).IsEqualTo(1);
+            await Assert.That(Grid.GetColumn(help)).IsEqualTo(2);
             await Assert.That(ToolTip.GetTip(help)).IsEqualTo("Help and support");
             await Assert.That(AutomationProperties.GetName(help)).IsEqualTo("Help and support");
 
@@ -2535,5 +2537,147 @@ public class MainWindowSmokeTests {
         host.Window.KeyPress(Key.Left, RawInputModifiers.Meta, PhysicalKey.ArrowLeft, null);
         host.Settle();
         await Assert.That(host.Vm.History.CanGoBack).IsFalse();
+    });
+
+    /// The switch still is taken with the islands' shadows held back, and they come straight back on the live islands.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Modern_session_switch_keeps_the_island_shadows() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var appearance = new AppearanceScope();
+        FakeDaemonClientService? service = null;
+        using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
+        service = host.Service;
+        appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern);
+        AppearanceScope.Pump(host.Window);
+        var launcher = host.Window.FindControl<Border>("LauncherIslandShadow")!;
+        var shadow = launcher.BoxShadow;
+        await Assert.That(shadow.Count).IsGreaterThan(0);
+
+        const string id = "0123456789abcdef0123456789abcdef";
+        service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id));
+        host.Vm.OpenSession(id);
+
+        await Assert.That(host.Window.FindControl<Border>("SwitchCover")!.IsVisible).IsTrue();
+        await Assert.That(launcher.BoxShadow).IsEqualTo(shadow);
+    });
+
+    /// Modern's whole gap above the islands drags the window, while the window controls in it stay clickable.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Modern_drags_the_window_from_the_gap_above_the_islands() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var appearance = new AppearanceScope();
+        FakeDaemonClientService? service = null;
+        using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
+        service = host.Service;
+        const string id = "0123456789abcdef0123456789abcdef";
+        host.Vm.OpenSession(id);
+        service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id));
+        host.Settle();
+
+        var strip = host.Window.FindControl<Border>("ModernDragStrip")!;
+        var back = host.Window.FindControl<Button>("BackButton")!;
+        var header = host.Window.GetVisualDescendants().OfType<WorkspaceView>().Single().FindControl<Border>("SessionHeader")!;
+        var gap = new Point(host.Window.Bounds.Width * 0.6, 12);
+        var backCentre = back.TranslatePoint(new Point(back.Bounds.Width / 2, back.Bounds.Height / 2), host.Window)!.Value;
+
+        await Assert.That(host.Window.InputHitTest(gap)).IsNotSameReferenceAs(strip);
+
+        appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern);
+        AppearanceScope.Pump(host.Window);
+        host.Settle();
+
+        await Assert.That(host.Window.InputHitTest(gap)).IsSameReferenceAs(strip);
+        await Assert.That((host.Window.InputHitTest(backCentre) as Visual)?.FindAncestorOfType<Button>(includeSelf: true)).IsSameReferenceAs(back);
+        await Assert.That(header.TranslatePoint(default, host.Window)!.Value.Y).IsGreaterThanOrEqualTo(strip.Bounds.Height - 0.5);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Modern_workspace_floats_sidebars_and_scrolls_transcript_under_header_and_composer_without_obscuring_ends() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var tmp = new TempDir();
+        var transcript = tmp.CreateFile("session.jsonl", Enumerable.Range(0, 30).SelectMany(i => new[] {
+            $$$"""{"type":"user","message":{"role":"user","content":"question {{{i}}}"}}""",
+            $$$"""{"type":"assistant","message":{"content":[{"type":"text","text":"answer {{{i}}}"}]}}""",
+        }).ToArray());
+        using var appearance = new AppearanceScope();
+        FakeDaemonClientService? service = null;
+        using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
+        service = host.Service;
+
+        const string id = "0123456789abcdef0123456789abcdef";
+        host.Vm.OpenSession(id);
+        service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id) with {
+            TranscriptPath = transcript,
+        });
+        var workspace = (WorkspaceViewModel)host.Vm.CurrentWorkspace!;
+        await (workspace.Chat.PendingReadForTesting ?? Task.CompletedTask);
+        host.Settle();
+
+        var view = host.Window.GetVisualDescendants().OfType<WorkspaceView>().Single();
+        var header = view.FindControl<Border>("SessionHeader")!;
+        var chat = view.FindControl<ChatTabView>("ChatHost")!;
+        var items = chat.FindControl<ChatItemsControl>("ChatItems")!;
+        var composerBand = chat.FindControl<Border>("ComposerBand")!;
+        var railChrome = host.Window.GetVisualDescendants().OfType<SessionRailView>().Single()
+            .GetVisualDescendants().OfType<Border>().First(b => b.Classes.Contains("railChrome"));
+        var workChrome = view.FindControl<WorkContextView>("WorkContextHost")!
+            .FindControl<Border>("WorkContextChrome")!;
+
+        // Classic starts ChatItems below SessionHeader and ends it above ComposerBand.
+        var classicHeaderBottom = header.TranslatePoint(new Point(0, header.Bounds.Height), host.Window)!.Value.Y;
+        var classicItemsTop = items.TranslatePoint(default, host.Window)!.Value.Y;
+        var classicItemsBottom = items.TranslatePoint(new Point(0, items.Bounds.Height), host.Window)!.Value.Y;
+        var classicComposerTop = composerBand.TranslatePoint(default, host.Window)!.Value.Y;
+        await Assert.That(classicItemsTop).IsGreaterThanOrEqualTo(classicHeaderBottom - 0.5);
+        await Assert.That(classicItemsBottom).IsLessThanOrEqualTo(classicComposerTop + 0.5);
+
+        // Modern detaches sidebars from the window edges and extends ChatItems beneath both bars while keeping ends clear.
+        appearance.Apply(DesktopTheme.Dark, DesktopLookAndFeel.Modern);
+        AppearanceScope.Pump(host.Window);
+        host.Settle();
+
+        var railTopLeft = railChrome.TranslatePoint(default, host.Window)!.Value;
+        var workBottomRight = workChrome.TranslatePoint(new Point(workChrome.Bounds.Width, workChrome.Bounds.Height), host.Window)!.Value;
+        await Assert.That(railTopLeft.X).IsGreaterThan(0);
+        await Assert.That(railTopLeft.Y).IsGreaterThan(0);
+        await Assert.That(workBottomRight.X).IsLessThan(host.Window.Bounds.Width);
+        await Assert.That(workBottomRight.Y).IsLessThan(host.Window.Bounds.Height);
+
+        var modernHeaderTop = header.TranslatePoint(default, host.Window)!.Value.Y;
+        var modernHeaderBottom = header.TranslatePoint(new Point(0, header.Bounds.Height), host.Window)!.Value.Y;
+        var modernItemsTop = items.TranslatePoint(default, host.Window)!.Value.Y;
+        var modernItemsBottom = items.TranslatePoint(new Point(0, items.Bounds.Height), host.Window)!.Value.Y;
+        var modernComposerTop = composerBand.TranslatePoint(default, host.Window)!.Value.Y;
+        var modernComposerBottom = composerBand.TranslatePoint(new Point(0, composerBand.Bounds.Height), host.Window)!.Value.Y;
+
+        await Assert.That(modernItemsTop).IsLessThanOrEqualTo(modernHeaderTop + 0.5);
+        await Assert.That(modernItemsBottom).IsGreaterThanOrEqualTo(modernComposerBottom - 0.5);
+
+        var scroll = items.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "ChatScroll");
+        // A reader's own scroll, so the transcript stops following its tail.
+        var inside = scroll.TranslatePoint(new Point(scroll.Bounds.Width / 2, scroll.Bounds.Height / 2), host.Window)!.Value;
+        for (var i = 0; i < 200 && scroll.Offset.Y > 0; i++) {
+            host.Window.MouseWheel(inside, new Vector(0, 10));
+            host.Settle();
+        }
+        await Assert.That(scroll.Offset.Y).IsEqualTo(0);
+        var firstRow = items.ContainerFromIndex(0)!;
+        var firstRowTop = firstRow.TranslatePoint(default, host.Window)!.Value.Y;
+        await Assert.That(firstRowTop).IsGreaterThanOrEqualTo(modernHeaderBottom - 0.5);
+
+        scroll.ScrollToEnd();
+        host.Settle();
+        await Assert.That(scroll.Offset.Y).IsGreaterThan(0);
+        var lastRow = items.ContainerFromIndex(items.ItemCount - 1)!;
+        var lastRowBottom = lastRow.TranslatePoint(new Point(0, lastRow.Bounds.Height), host.Window)!.Value.Y;
+        await Assert.That(lastRowBottom).IsLessThanOrEqualTo(modernComposerTop + 0.5);
+
+        // Returning to Classic restores the non-overlapping bounds immediately.
+        appearance.Apply(DesktopTheme.Dark, DesktopLookAndFeel.Classic);
+        AppearanceScope.Pump(host.Window);
+        host.Settle();
+        await Assert.That(chat.HeaderOverlap).IsEqualTo(0);
+        await Assert.That(items.TranslatePoint(default, host.Window)!.Value.Y)
+            .IsGreaterThanOrEqualTo(header.TranslatePoint(new Point(0, header.Bounds.Height), host.Window)!.Value.Y - 0.5);
     });
 }

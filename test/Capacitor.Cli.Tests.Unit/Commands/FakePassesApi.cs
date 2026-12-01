@@ -82,16 +82,23 @@ sealed class FakePassesApi : IPassesApi {
         throw new InvalidOperationException("An infinite delay ended without cancellation");
     }
 
-    public Task<PassReadResult> GetAsync(string passId, CancellationToken ct = default) =>
-        Task.FromResult<PassReadResult>(new PassReadResult.NotFound());
+    public PassReadResult ReadResult { get; init; } = new PassReadResult.NotFound();
 
-    public PassCatchUpResult CatchUpResult { get; init; } = new PassCatchUpResult.Answered(new([], []));
+    public Task<PassReadResult> GetAsync(string passId, CancellationToken ct = default) => Task.FromResult(ReadResult);
+
+    public PassCatchUpResult CatchUpResult { get; init; } = new PassCatchUpResult.Answered(new([], null, []));
 
     public PassWhatElseResult WhatElseResult { get; init; } = new PassWhatElseResult.NotFound();
 
     public ConcurrentQueue<string> WhatElseAsked { get; } = new();
 
-    public Task<PassCatchUpResult> CatchUpAsync(CancellationToken ct = default) => Task.FromResult(CatchUpResult);
+    public ConcurrentQueue<string?> CatchUpAsked { get; } = new();
+
+    public Task<PassCatchUpResult> CatchUpAsync(string? cursor = null, CancellationToken ct = default) {
+        CatchUpAsked.Enqueue(cursor);
+
+        return Task.FromResult(CatchUpResult);
+    }
 
     public Task<PassWhatElseResult> WhatElseAsync(string passId, CancellationToken ct = default) {
         WhatElseAsked.Enqueue(passId);

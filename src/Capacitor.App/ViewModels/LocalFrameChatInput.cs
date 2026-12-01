@@ -60,11 +60,6 @@ internal sealed class LocalFrameChatInput : ChatInput {
 
     public override bool CanAcceptText => Availability == SendAvailability.Ready;
 
-    public override string? WorkingControlNote =>
-        !_disposed && _notice is null && Availability is SendAvailability.Ready or SendAvailability.Sending
-            ? "Interrupt isn’t available for this session. Stop ends the session."
-            : null;
-
     public override string Hint => _notice ?? Availability switch {
         SendAvailability.Ready       => "Enter sends · Shift+Enter for a new line",
         SendAvailability.Sending     => "Sending…",
@@ -84,6 +79,10 @@ internal sealed class LocalFrameChatInput : ChatInput {
 
     internal static bool HasAttachCapability(AttachStatus status) =>
         status.Capabilities is { } caps && caps.Contains(AttachCapability);
+
+    /// The connected daemon takes the plain SendText frame
+    internal static bool HasInputCapability(AttachStatus status) =>
+        status.Capabilities is { } caps && caps.Contains(InputCapability);
 
     internal static bool IsOwnedWorktree(AgentPresence presence) =>
         string.Equals(presence.Dto?.WorkLocation, WorkLocationText.Owned, StringComparison.Ordinal);
@@ -152,7 +151,6 @@ internal sealed class LocalFrameChatInput : ChatInput {
         this.RaisePropertyChanged(nameof(Availability));
         this.RaisePropertyChanged(nameof(CanAcceptText));
         this.RaisePropertyChanged(nameof(Hint));
-        this.RaisePropertyChanged(nameof(WorkingControlNote));
         this.RaisePropertyChanged(nameof(CanAttach));
         this.RaisePropertyChanged(nameof(AttachHint));
     }

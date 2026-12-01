@@ -7,7 +7,7 @@ namespace Capacitor.Cli.Daemon.Harness.Claude;
 /// Eligibility and token validation for a caller-selected Claude permission mode, mirrored
 /// textually by the server's <c>ClaudePermissionModeRequestPolicy</c> (different repositories, no
 /// shared type). A mode is valid only for an interactive, non-borrowed Claude launch: a reviewer's
-/// bypass and a borrowed checkout's prompting are containment guarantees, not preferences. Every
+/// auto mode and a borrowed checkout's prompting are fixed by the daemon, not preferences. Every
 /// other shape is a coded rejection, never a silent drop.
 /// </summary>
 internal static class ClaudePermissionModePolicy {

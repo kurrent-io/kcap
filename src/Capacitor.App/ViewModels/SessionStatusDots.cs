@@ -41,7 +41,10 @@ public static class SessionStatusDots {
 
     public static string Label(AgentRow row) => ForRow(row, pending: false).Label;
 
-    public static AgentStatusPresentation ForRow(AgentRow row, bool pending, bool answerExpected = false, RunningWork work = default,
+    /// <paramref name="modelLabel"/> is the row's model as its machine's catalog labels it
+    /// (<see cref="SessionModelCatalog.LabelFor(AgentRow)"/>); without one the curated list labels it.
+    public static AgentStatusPresentation ForRow(
+            AgentRow row, bool pending, bool answerExpected = false, RunningWork work = default, string? modelLabel = null,
             string? wakeUp = null) =>
         Present(
             row.Status, row.AwaitingInput, WaitsOnUser(row), LiveSubagents(row.LiveSubagents, work), pending,
@@ -49,12 +52,18 @@ public static class SessionStatusDots {
             row.Origin == AgentOrigin.Pending ? LaunchStages.Label(row.LaunchStage) : null,
             elapsed: null,
             requester: row.RequesterDisplay, borrowedFrom: row.BorrowedFrom, answerExpected: answerExpected,
-            model: row.Model is { Length: > 0 } known ? HostedHarnessCatalog.ModelLabelFor(row.Vendor, known) : null,
+            model: modelLabel ?? SessionModelCatalog.Empty.LabelFor(row),
             harness: string.IsNullOrEmpty(row.Vendor) ? null : HostedHarnessCatalog.LabelFor(row.Vendor),
             ended: row.IsEndedSession,
             liveCommands: work.Commands,
             terminalDialog: row.TerminalDialog is not null, interruption: row.Interruption, agentId: row.Id,
             wakeUp: wakeUp, stale: row.IsStale);
+
+    /// The server flags only how long the session has been quiet, so the tip claims nothing about
+    /// whether the agent is still running: an agent killed without a session end stays stale.
+    public const string StaleNextStep = "No end has been recorded, so the agent may still be running. You can still open the session.";
+
+    public const string ParkedNextStep = "The flow resumes it for the next round.";
 
     /// First match wins, so two surfaces cannot draw different marks for the same facts.
     /// <paramref name="usageLimitSummary"/> is set only for a question the user must answer.
@@ -78,6 +87,7 @@ public static class SessionStatusDots {
             : status == "Resuming" ? AgentStatusKind.Resuming
             : IsWorking(status, awaitingInput, liveSubagents, liveCommands) ? AgentStatusKind.Working
             : waitsOnUser || status == "Idle" ? AgentStatusKind.Idle
+            : status == AgentRow.ParkedStatus ? AgentStatusKind.Parked
             : stale && status == "Running" ? AgentStatusKind.Stale
             : status == "Completed" ? AgentStatusKind.Done
             : AgentStatusKind.Other;
@@ -91,6 +101,7 @@ public static class SessionStatusDots {
             AgentStatusKind.Resuming    => "Resuming",
             AgentStatusKind.Working     => "Working",
             AgentStatusKind.Idle        => "Idle",
+            AgentStatusKind.Parked      => "Parked",
             AgentStatusKind.Stale       => "Stale",
             AgentStatusKind.Done        => "Done",
             _                           => status,
@@ -107,12 +118,15 @@ public static class SessionStatusDots {
             : kind == AgentStatusKind.Resuming ? "Resuming after a daemon restart"
             : kind == AgentStatusKind.Interrupted ? "Not resumed after a daemon restart"
             : kind == AgentStatusKind.Stale ? "No activity for over an hour"
+            : kind == AgentStatusKind.Parked ? "Parked between review rounds"
             : label;
         var facts = new List<AgentStatusFact> { new(sentence, null) };
         Add(facts, wakeUp);
         Add(facts, harness, "Harness");
         Add(facts, model, "Model");
         Add(facts, usageLimitSummary, "Usage limit");
+        if (kind == AgentStatusKind.Stale) Add(facts, StaleNextStep);
+        if (kind == AgentStatusKind.Parked) Add(facts, ParkedNextStep);
         if (kind == AgentStatusKind.Interrupted) {
             Add(facts, InterruptionReasons.Describe(interruption), "Reason");
             Add(facts, $"Retry with `kcap agent resume{(agentId is null ? "" : " " + agentId)}`, or stop it to discard it.");
@@ -152,7 +166,8 @@ public static class SessionStatusDots {
     }
 
     /// Dominant surfaced status for a collapsed session group. Null when every child is settled or
-    /// only carrying the daemon's own word. The accessible name counts the dominant kind.
+    /// only carrying the daemon's own word. The accessible name counts the dominant kind; the tip
+    /// lists only the sessions that surfaced, one line each, so a busy group's hover stays short.
     public static AgentStatusPresentation? Rollup(
             IEnumerable<AgentRow> rows, IReadOnlySet<string> pending, IReadOnlySet<string>? answering = null,
             IReadOnlyDictionary<string, RunningWork>? work = null, IReadOnlyDictionary<string, string>? wakeUps = null) {
@@ -169,17 +184,16 @@ public static class SessionStatusDots {
         var count = surfaced.Count(item => item.Status.Kind == dominant);
         var name = RollupName(dominant, count);
         var facts = new List<AgentStatusFact> { new(name, null) };
-        foreach (var item in presented) {
+        foreach (var item in surfaced.Take(RollupTipSessions)) {
             var who = string.IsNullOrEmpty(item.Row.Title) ? item.Row.Id : item.Row.Title;
             var sentence = item.Status.Facts.Count > 0 ? item.Status.Facts[0].Text : item.Status.Label;
-            string? detail = null;
-            if (item.Status.Facts.Count > 1)
-                detail = string.Join('\n', item.Status.Facts.Skip(1).Select(fact =>
-                    fact.HasCaption ? $"{fact.Caption}\n{fact.Text}" : fact.Text));
-            facts.Add(new($"{who} — {sentence}", null, detail));
+            facts.Add(new($"{who} — {sentence}", null));
         }
-        return surfaced[0].Status with { Tip = FormatTip(facts), Facts = facts };
+        if (surfaced.Count > RollupTipSessions) facts.Add(new($"and {surfaced.Count - RollupTipSessions} more", null));
+        return surfaced[0].Status with { Tip = string.Join('\n', facts.Select(fact => fact.Text)), Facts = facts };
     }
+
+    const int RollupTipSessions = 4;
 
     static string RollupName(AgentStatusKind kind, int count) {
         var sessions = count == 1 ? "session" : "sessions";

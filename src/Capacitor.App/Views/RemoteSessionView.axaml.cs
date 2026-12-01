@@ -11,15 +11,15 @@ namespace Capacitor.App.Views;
 public partial class RemoteSessionView : UserControl {
     IDisposable? _tabFocus;
 
-    // The session header carries window chrome beside the work-context pane.
     void OnHeaderPointerPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e) =>
-        WindowChrome.BeginDrag(this, e);
+        WindowChrome.BeginHeaderDrag(this, e);
 
     public RemoteSessionView() {
         InitializeComponent();
         ContextPaneSizing.Attach(this, SplitGrid.ColumnDefinitions[1], ContextColumn, WorkContextHost, ContextSplitter,
             ContextShowButton);
         RailClearance.Attach(this, SessionHeader);
+        ModernHeaderOverlap.Attach(this, HeaderOverlay, AccessBanner, ChatHost);
         TerminalClipboard.Attach(this, TerminalHost);
         TerminalHost.ViewportChanged += (cols, rows) => {
             if (DataContext is RemoteSessionViewModel model) model.Terminal?.SetViewport(cols, rows);

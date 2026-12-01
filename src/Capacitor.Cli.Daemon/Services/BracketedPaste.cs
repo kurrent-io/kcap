@@ -11,5 +11,8 @@ internal static class BracketedPaste {
     const string Start = "\e[200~";
     const string End   = "\e[201~";
 
-    internal static string Frame(string text) => Start + text.Replace("\e", "", StringComparison.Ordinal) + End;
+    internal static string Frame(string text) => Start + Content(text) + End;
+
+    /// <summary><paramref name="text"/> as the paste carries it, which is what its transcript row holds</summary>
+    internal static string Content(string text) => text.Replace("\e", "", StringComparison.Ordinal);
 }

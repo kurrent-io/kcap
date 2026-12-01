@@ -1,0 +1,135 @@
+using Avalonia;
+using Avalonia.Controls;
+using Capacitor.App.Platform.Mac;
+using Capacitor.App.Services;
+
+namespace Capacitor.App;
+
+/// Applies the Modern look-and-feel classes (<c>modern</c>, <c>modernGlass</c>, <c>modernMotion</c>)
+/// to every open window and popup root, degrading glass to opaque surfaces under higher contrast or
+/// OS reduced-transparency and dropping transitions when reduced motion is active.
+internal sealed class DesktopModernChrome : IDisposable {
+    public const string ModernClass = "modern";
+    public const string GlassClass = "modernGlass";
+    public const string MotionClass = "modernMotion";
+    public const string ReduceMotionClass = "reduceMotion";
+    internal const string LookAndFeelResource = "KcapLookAndFeel";
+
+    static readonly HashSet<WindowBase> Roots = [];
+    static DesktopModernChrome? _active;
+    static bool _hooked;
+
+    readonly Application _application;
+    readonly Func<bool>? _systemReducesTransparency;
+    DesktopLookAndFeel _lookAndFeel;
+    bool _highContrast;
+    bool _disposed;
+
+    public DesktopModernChrome(Application application, Func<bool>? systemReducesTransparency = null) {
+        _application = application;
+        _systemReducesTransparency = systemReducesTransparency;
+        EnsureHooked();
+        _active = this;
+        ReducedMotion.Changed += OnMotionChanged;
+    }
+
+    static void EnsureHooked() {
+        if (_hooked) return;
+        _hooked = true;
+        Visual.IsVisibleProperty.Changed.AddClassHandler<WindowBase>((root, e) => {
+            if (e.NewValue is true) {
+                if (Roots.Add(root)) root.Closed += OnRootClosed;
+                _active?.Sync(root);
+            }
+        });
+        WindowBase.IsActiveProperty.Changed.AddClassHandler<WindowBase>((window, _) => {
+            if (window.IsActive) _active?.SyncAll();
+        });
+    }
+
+    static void OnRootClosed(object? sender, EventArgs e) {
+        if (sender is not WindowBase root) return;
+        root.Closed -= OnRootClosed;
+        Roots.Remove(root);
+        Clear(root);
+    }
+
+    public void Apply(DesktopLookAndFeel lookAndFeel, bool highContrast) {
+        if (_disposed) return;
+        _lookAndFeel = lookAndFeel;
+        _highContrast = highContrast;
+        if (lookAndFeel == DesktopLookAndFeel.Modern) _application.Resources[LookAndFeelResource] = DesktopLookAndFeel.Modern;
+        else _application.Resources.Remove(LookAndFeelResource);
+        SyncAll();
+    }
+
+    internal void Reset() => Apply(DesktopLookAndFeel.Classic, highContrast: false);
+
+    void OnMotionChanged() {
+        if (!_disposed) SyncAll();
+    }
+
+    void SyncAll() {
+        var modern = _lookAndFeel == DesktopLookAndFeel.Modern;
+        var glass = modern && !_highContrast && !ReducesTransparency();
+        var reduceMotion = ReducedMotion.IsOn;
+        var motion = modern && !reduceMotion;
+        foreach (var root in Roots) ApplyClasses(root, modern, glass, motion, reduceMotion);
+    }
+
+    void Sync(WindowBase root) {
+        var modern = _lookAndFeel == DesktopLookAndFeel.Modern;
+        var glass = modern && !_highContrast && !ReducesTransparency();
+        var reduceMotion = ReducedMotion.IsOn;
+        var motion = modern && !reduceMotion;
+        ApplyClasses(root, modern, glass, motion, reduceMotion);
+    }
+
+    bool ReducesTransparency() => _systemReducesTransparency?.Invoke() ?? OsReducesTransparency();
+
+    static bool OsReducesTransparency() {
+        if (OperatingSystem.IsWindows()) {
+            try {
+                return Microsoft.Win32.Registry.GetValue(
+                    @"HKEY_CURRENT_USER\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize",
+                    "EnableTransparency", 1) is 0;
+            } catch {
+                return false;
+            }
+        }
+        if (!OperatingSystem.IsMacOS()) return false;
+        try {
+            var workspace = AppKitInterop.Send(AppKitInterop.GetClass("NSWorkspace"), AppKitInterop.Selector("sharedWorkspace"));
+            return IsEnabled(workspace, "accessibilityDisplayShouldReduceTransparency")
+                || IsEnabled(workspace, "accessibilityDisplayShouldIncreaseContrast");
+        } catch (Exception ex) when (ex is DllNotFoundException or EntryPointNotFoundException) {
+            return false;
+        }
+    }
+
+    static bool IsEnabled(nint target, string preference) {
+        var selector = AppKitInterop.Selector(preference);
+        return (AppKitInterop.Send(target, AppKitInterop.Selector("respondsToSelector:"), selector) & 0xFF) != 0
+            && (AppKitInterop.Send(target, selector) & 0xFF) != 0;
+    }
+
+    static void ApplyClasses(WindowBase root, bool modern, bool glass, bool motion, bool reduceMotion) {
+        root.Classes.Set(ModernClass, modern);
+        root.Classes.Set(GlassClass, glass);
+        root.Classes.Set(MotionClass, motion);
+        root.Classes.Set(ReduceMotionClass, reduceMotion);
+    }
+
+    static void Clear(WindowBase root) => ApplyClasses(root, false, false, false, false);
+
+    public void Dispose() {
+        if (_disposed) return;
+        _disposed = true;
+        ReducedMotion.Changed -= OnMotionChanged;
+        if (ReferenceEquals(_active, this)) {
+            _active = null;
+            _application.Resources.Remove(LookAndFeelResource);
+            foreach (var root in Roots) Clear(root);
+        }
+    }
+}
