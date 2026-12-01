@@ -87,6 +87,19 @@ sealed class CaptureServerConnection : ServerConnection {
                 $"Failed to invoke '{UpdateCapabilitiesMethod}' due to an error on the server. HubException: Method does not exist."));
     }
 
+    int _contextSeedReads;
+
+    /// <summary>Seed pages requested; each read fails as from a server without the method.</summary>
+    public int ContextSeedReads => Volatile.Read(ref _contextSeedReads);
+
+    internal override Task<Core.ContextLog.ContextSeedPage> InvokeReadContextSeedRawAsync(
+            Core.ContextLog.ContextSeedReadRequest request, CancellationToken ct) {
+        Interlocked.Increment(ref _contextSeedReads);
+
+        return Task.FromException<Core.ContextLog.ContextSeedPage>(new Microsoft.AspNetCore.SignalR.HubException(
+            "Failed to invoke 'ReadContextSeed' due to an error on the server. HubException: Method does not exist."));
+    }
+
     /// <summary>The server's answer to each takeover begin, which may throw as the hub would; unset, the server
     /// lacks the method.</summary>
     public Func<string, string, HandoffTakeoverAdmission?>? BeginHandoff { get; set; }

@@ -2986,6 +2986,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
+        if (ContextSeeding.ForLaunch(cmd.Vendor, cmd.ContextSeed) is ContextSeedOutcome.Unavailable seedUnavailable) {
+            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, ContextSeeding.FailureReason(seedUnavailable));
+
+            return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
+        }
+
         if (cmd is { SharedWorkspace: not null, Borrowed: true }) {
             await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
                 $"{SharedWorkspaceLaunchFailureCodes.Borrowed}: a shared workspace launch runs in the held tree, never a borrowed one");
@@ -3416,6 +3422,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 contextBridge = MintContextBridge(agentId, activityClock);
                 if (contextBridge is not null)
                     contextServer = ContextServerLaunch.For(_pidRecordRoot, contextBridge.File, contextTools);
+            } else if (cmd.ContextTools is { Length: > 0 } && !isReview && !isReviewFlow) {
+                LogContextToolsIgnored(agentId, cmd.Vendor);
             }
 
             journal = TranscriptJournal.ForAgent(_pidRecordRoot, agentId, _logger, _time);
@@ -7492,6 +7500,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Vendor '{Vendor}' cannot apply a requested model; launching with its default and reporting no model instead of '{RequestedModel}', so the dashboard and analytics are not told a model is live that isn't.")]
     partial void LogModelSelectionUnsupported(string vendor, string requestedModel);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Launch {AgentId}: '{Vendor}' does not take the reserved context server; its context tools are ignored")]
+    partial void LogContextToolsIgnored(string agentId, string vendor);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Agent {AgentId} spawned (PID={Pid}, worktree={Worktree}, vendor={Vendor})")]
     partial void LogAgentSpawned(string agentId, int pid, string worktree, string vendor);
