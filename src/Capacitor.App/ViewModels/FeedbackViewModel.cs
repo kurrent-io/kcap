@@ -36,7 +36,7 @@ public sealed class FeedbackViewModel : ReactiveObject, IDisposable {
 
     public FeedbackViewModel(IFeedbackApi api, FeedbackCategory initial, IObservable<string> trailer,
             string osDescription, Action? signIn, CancellationToken appLifetime = default,
-            Func<FeedbackSubmission, FeedbackMailOutcome>? mail = null) {
+            Func<FeedbackSubmission, FeedbackMailOutcome>? mail = null, string? initialMessage = null) {
         _api      = api;
         _mail     = mail;
         _os       = osDescription;
@@ -45,6 +45,7 @@ public sealed class FeedbackViewModel : ReactiveObject, IDisposable {
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(appLifetime);
 
         trailer.Subscribe(t => { _liveTrailer = t; RaiseDerived(); }).DisposeWith(_subscriptions);
+        if (initialMessage is not null) _message = FeedbackMessageComposer.Prefill(initialMessage, _liveTrailer);
 
         SendCommand        = ReactiveCommand.CreateFromTask(SendAsync, this.WhenAnyValue(x => x.CanSend));
         SendAnotherCommand = ReactiveCommand.Create(() => StartNewReport(_category));
@@ -121,11 +122,13 @@ public sealed class FeedbackViewModel : ReactiveObject, IDisposable {
     public ReactiveCommand<Unit, Unit> SignInCommand { get; }
     internal Guid CurrentId => _id;
 
-    /// <summary>A second entry-point click. Ignored mid-send; a sent window starts over.</summary>
-    public void Reopen(FeedbackCategory category) {
+    /// <summary>A second entry-point click. Ignored mid-send; a sent window starts over. A text given
+    /// replaces what the form holds.</summary>
+    public void Reopen(FeedbackCategory category, string? initialMessage = null) {
         if (IsBusy) return;
-        if (IsSent) { StartNewReport(category); return; }
-        Category = category;
+        if (IsSent) StartNewReport(category);
+        else Category = category;
+        if (initialMessage is not null) Message = FeedbackMessageComposer.Prefill(initialMessage, EffectiveTrailer);
     }
 
     string EffectiveTrailer => _boundTrailer ?? _liveTrailer;
