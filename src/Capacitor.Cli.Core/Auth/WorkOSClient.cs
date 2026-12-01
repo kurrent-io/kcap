@@ -94,13 +94,15 @@ public sealed class WorkOSClient(
         using var timeout  = new CancellationTokenSource(_refreshTimeout, time);
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
 
+        // Returned at the headers: the status alone decides a refusal, and buffering the body first
+        // would throw for a caller that cancels after the reply arrived, leaving the refused token on disk.
         HttpResponseMessage response;
         try {
             response = await PostFormAsync(AuthenticateUrl(apiBase), new() {
                 ["grant_type"]    = "refresh_token",
                 ["client_id"]     = clientId,
                 ["refresh_token"] = refreshToken
-            }, deadline.Token);
+            }, deadline.Token, HttpCompletionOption.ResponseHeadersRead);
         } catch when (!ct.IsCancellationRequested) {
             return (Attempt.Transient, null);
         }
@@ -206,7 +208,8 @@ public sealed class WorkOSClient(
     // Accept rides on the request rather than the client, so a caller's own client cannot decide what
     // WorkOS answers with.
     async Task<HttpResponseMessage> PostFormAsync(
-            string url, Dictionary<string, string> form, CancellationToken ct) {
+            string url, Dictionary<string, string> form, CancellationToken ct,
+            HttpCompletionOption completion = HttpCompletionOption.ResponseContentRead) {
         using var http    = httpFactory.CreateClient(CapacitorClients.WorkOS);
         using var request = new HttpRequestMessage(HttpMethod.Post, url) {
             Content = new FormUrlEncodedContent(form)
@@ -214,7 +217,7 @@ public sealed class WorkOSClient(
 
         request.Headers.Accept.Add(new("application/json"));
 
-        return await http.SendAsync(request, ct);
+        return await http.SendAsync(request, completion, ct);
     }
 
     // A token URL reaches stderr in three Problem strings. It must never carry userinfo there — a
