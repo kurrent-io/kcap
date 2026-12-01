@@ -33,10 +33,14 @@ sealed class PostureRig : IAsyncDisposable {
         AgentId: Id, Prompt: "work", Model: "default", Effort: null,
         RepoPath: repoPath, Tools: null, AttachmentIds: null, Vendor: "antigravity", Posture: posture);
 
-    public static async Task<PostureRig> Agent(string? posture, bool appliesLive, bool enforces = true) {
+    public static Task<PostureRig> Agent(string? posture, bool appliesLive, bool enforces = true) =>
+        Agent(posture, appliesLive, new AgentPostureEnforcement(enforces, appliesLive));
+
+    /// <summary>An agent whose runtime cannot change posture live, under <paramref name="enforcement"/>.</summary>
+    public static async Task<PostureRig> Agent(string? posture, bool appliesLive, AgentPostureEnforcement enforcement) {
         var repo    = GitRepo.CreateWithCommit();
         var factory = new SpyHostedAgentRuntimeFactory("antigravity") {
-            SupportsUnattended = true, AppliesPostureLive = appliesLive, PostureEnforcement = new(enforces, appliesLive),
+            SupportsUnattended = true, AppliesPostureLive = appliesLive, PostureEnforcement = enforcement,
         };
         var orch = AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),

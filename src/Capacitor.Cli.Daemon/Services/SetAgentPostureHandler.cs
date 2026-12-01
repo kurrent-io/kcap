@@ -62,7 +62,7 @@ internal sealed class SetAgentPostureHandler(
     }
 
     /// <summary>The runtime's answer, as the server should hear it under the vendor's <paramref name="enforcement"/>.</summary>
-    internal static string Settle(string outcome, AgentPostureEnforcement enforcement) =>
+    static string Settle(string outcome, AgentPostureEnforcement enforcement) =>
         outcome == AgentPostureOutcomes.RelaunchRequired && !enforcement.EnforcesReadOnly ? AgentPostureOutcomes.Applied : outcome;
 
     AgentPostureResponse? Answered(string commandId) {
