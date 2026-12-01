@@ -1219,6 +1219,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             || entries.Any(e => KeepsItsDirectory(e) && !IsEnding(e.AgentId) && Names(e.Launch.WorktreePath));
     }
 
+    public bool MayStillRun(string agentId) =>
+        LiveWorktreeOf(agentId) is not null
+     || !IsEnding(agentId) && (TryReadLedgers() is not { } entries
+                            || entries.Any(e => e.AgentId == agentId && e.EndCommittedAt is null && !IsTombstone(e)));
+
     /// <summary>Both ledgers' entries, or null when either could not be read.</summary>
     IReadOnlyList<ResumeLedgerEntry>? TryReadLedgers() {
         try {
