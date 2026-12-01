@@ -26,6 +26,14 @@ public class GroupChatCopyTests {
         await Assert.That(GroupChatCopy.Refusal(code, "Codex", "box")).IsEqualTo(expected);
 
     [Test]
+    [Arguments("recipient_is_main", "Codex is the main agent now. Remove @Codex and send again.")]
+    [Arguments("asks_unavailable", "Codex has left this conversation. Ask another agent.")]
+    [Arguments("pointed_message_unknown", "The message you asked about isn't in this conversation. Clear it and ask again.")]
+    [Arguments("turn_not_retryable", "That turn has already moved on, so it can't be retried.")]
+    public async Task A_guest_refusal_maps_to_its_sentence(string code, string expected) =>
+        await Assert.That(GroupChatCopy.Refusal(code, "Claude", "box", recipientLabel: "Codex")).IsEqualTo(expected);
+
+    [Test]
     public async Task The_divider_names_the_new_main_agent() =>
         await Assert.That(GroupChatCopy.Divider("Codex")).IsEqualTo("Codex is now the main agent");
 

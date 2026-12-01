@@ -3,6 +3,7 @@ using Avalonia.Collections;
 using Capacitor.App.Services;
 using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
+using Capacitor.App.ViewModels.GroupChats;
 
 namespace Capacitor.App.ViewModels;
 
@@ -104,7 +105,9 @@ public sealed class ChatBookmarks : ReactiveObject {
             All.Remove(taken);
             return;
         }
-        var text = Tidy(source switch { UserTurnItem user => user.Text, AssistantTextItem reply => reply.Text, _ => "" });
+        var text = Tidy(source switch {
+            UserTurnItem user => user.Text, AssistantTextItem reply => reply.Text, GuestAskItem ask => ask.Text, GuestAnswerItem answer => answer.Text, _ => "",
+        });
         var bookmark = new ChatBookmark(text.Length > 0 ? text : "Message", source.Key, anchor: ChatTopics.AnchorOf(source));
         _sources[bookmark] = source;
         All.Add(bookmark);

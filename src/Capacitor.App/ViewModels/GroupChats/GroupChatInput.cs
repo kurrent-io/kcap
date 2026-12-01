@@ -234,7 +234,7 @@ public sealed class GroupChatInput : ChatInput {
         }
         return call.Kind switch {
             GroupChatCallKind.Ok => Settle(ChatSendOutcome.Accepted, null),
-            GroupChatCallKind.Refused => Settle(ChatSendOutcome.Rejected, RefusalOf(call.Code)),
+            GroupChatCallKind.Refused => Settle(ChatSendOutcome.Rejected, RefusalOf(call.Code, Recipient?.Display)),
             GroupChatCallKind.Unknown => Settle(ChatSendOutcome.Unconfirmed, Unconfirmed),
             GroupChatCallKind.NotFound => NotReadable(groupId),
             GroupChatCallKind.Unauthorized => Settle(ChatSendOutcome.Rejected, SignedOut),
@@ -264,8 +264,9 @@ public sealed class GroupChatInput : ChatInput {
 
     string MainLabel(GroupChatState state) => state.Main is { } main ? _agentLabel(main.Vendor) : UnreadMain;
 
-    string? RefusalOf(string? code) {
-        var sentence = GroupChatCopy.Refusal(code, Read is { } state ? MainLabel(state) : UnreadMain, Read?.Detail.DaemonName is { Length: > 0 } daemon ? daemon : UnreadDaemon);
+    string? RefusalOf(string? code, string? recipient) {
+        var sentence = GroupChatCopy.Refusal(code, Read is { } state ? MainLabel(state) : UnreadMain,
+            Read?.Detail.DaemonName is { Length: > 0 } daemon ? daemon : UnreadDaemon, recipient);
         return sentence.Length == 0 ? null : char.ToUpperInvariant(sentence[0]) + sentence[1..];
     }
 

@@ -6,6 +6,7 @@ using Capacitor.App.GitHubHtml;
 using Capacitor.App.Services;
 using Markdig;
 using ReactiveUI.Reactive;
+using Capacitor.App.ViewModels.GroupChats;
 
 namespace Capacitor.App.ViewModels;
 
@@ -207,6 +208,8 @@ public sealed class ChatFindViewModel : ReactiveObject {
     static (string Text, MarkdownPipeline Pipeline)? Source(ChatItemViewModel item) => item switch {
         UserTurnItem { HasText: true } user => (user.Text, ChatPipeline.Prompt),
         AssistantTextItem assistant => (assistant.Text, ChatPipeline.Instance),
+        GuestAskItem ask => (ask.Text, ChatPipeline.Prompt),
+        GuestAnswerItem answer => (answer.Text, ChatPipeline.Instance),
         AssistantThinkingItem thinking => (thinking.Text, ChatPipeline.Instance),
         SystemNoteItem note => (note.Text, ChatPipeline.Instance),
         _ => null,

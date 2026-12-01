@@ -1,8 +1,9 @@
 using System.Collections.Specialized;
+using Capacitor.App.ViewModels.GroupChats;
 
 namespace Capacitor.App.ViewModels;
 
-/// Groups the agent's rows between one prompt (or main agent switch, or reply author header) and the next into a reply. Its tool calls, thinking and
+/// Groups the agent's rows between one prompt (or main agent switch, reply author header or guest's answer) and the next into a reply. Its tool calls, thinking and
 /// notes belong to it, including notes the agent answers on its own, such as a finished background
 /// task, but only its messages are copied. A folded topic's rows still belong to their replies, so folding
 /// never changes what a reply copies, though the reply then ends at its last row still shown.
@@ -50,7 +51,8 @@ static class AssistantReplies {
         }
     }
 
-    static bool StartsReply(ChatItemViewModel row) => row is UserTurnItem or MainSwitchItem or ReplyAuthorItem;
+    /// A guest's answer is a reply of its own, so the main's rows on either side of it are two replies.
+    static bool StartsReply(ChatItemViewModel row) => row is UserTurnItem or GuestAskItem or GuestAnswerItem or MainSwitchItem or ReplyAuthorItem;
 
     // Its time and Copy follow a row that reads as part of the turn, not a question waiting on the user
     // or a topic's header or end.

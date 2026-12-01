@@ -118,4 +118,22 @@ public class GroupChatInputRecipientTests {
         await Assert.That(post.Text).IsEqualTo("@Codex is this right?");
         await Assert.That(input.Recipient).IsNull();
     });
+
+    /// A refused question says why in terms of the guest it was for.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(GroupChatRefusalCodes.RecipientIsMain, "Codex is the main agent now. Remove @Codex and send again.")]
+    [Arguments(GroupChatRefusalCodes.AsksUnavailable, "Codex has left this conversation. Ask another agent.")]
+    [Arguments(GroupChatRefusalCodes.PointedMessageUnknown, "The message you asked about isn't in this conversation. Clear it and ask again.")]
+    public Task A_refused_ask_says_why(string code, string expected) => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
+            new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, code)));
+        using var input = await Grouped(rig);
+        input.Pick(Codex, start: 0, length: 6);
+
+        await Assert.That(await input.SendAsync("@Codex is this right?", [], default)).IsEqualTo(ChatSendOutcome.Rejected);
+
+        await Assert.That(input.Hint).IsEqualTo(expected);
+    });
 }
