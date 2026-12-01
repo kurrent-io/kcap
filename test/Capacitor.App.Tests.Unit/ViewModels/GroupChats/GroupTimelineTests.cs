@@ -21,8 +21,8 @@ public class GroupTimelineTests {
         ]);
 
         await Assert.That(Texts(built)).IsEquivalentTo(new[] { "fix it", "done", "this too" }, CollectionOrdering.Matching);
-        await Assert.That(built[2].Key).IsEqualTo("h:4");
-        await Assert.That(built[2].Line.Offset).IsGreaterThan(int.MaxValue);
+        await Assert.That(built[^1].Key).IsEqualTo("h:4");
+        await Assert.That(built[^1].Line.Offset).IsGreaterThan(int.MaxValue);
     }
 
     [Test]
@@ -111,7 +111,7 @@ public class GroupTimelineTests {
         await Assert.That(Texts(built)).IsEquivalentTo(new[] {
             "one more", "Codex is now the main agent", "Claude answered a message sent before the switch", "answered",
         }, CollectionOrdering.Matching);
-        await Assert.That(built[2].Key).IsEqualTo("late:h:3");
+        await Assert.That(built.Skip(2).Take(2).Select(l => l.Key)).IsEquivalentTo(new[] { "author:h:3", "late:h:3" }, CollectionOrdering.Matching);
     }
 
     /// The guest is made main and handed "go on". The server's boundary hides its introduction however that ended: through
@@ -206,7 +206,7 @@ public class GroupTimelineTests {
             host: [Prompt(3, T0.AddSeconds(10), "<envelope>…a"), Text(4, T0.AddSeconds(10), "from host")],
             codex: [Prompt(1, T0.AddSeconds(10), "<envelope>…b"), Text(2, T0.AddSeconds(10), "from codex")]);
 
-        await Assert.That(built.Select(l => l.Key).Where(k => !k.StartsWith("late:", StringComparison.Ordinal)))
+        await Assert.That(built.Where(l => !IsAuthor(l)).Select(l => l.Key).Where(k => !k.StartsWith("late:", StringComparison.Ordinal)))
             .IsEquivalentTo(new[] { "c:2", "h:4" }, CollectionOrdering.Matching);
     }
 
@@ -224,6 +224,53 @@ public class GroupTimelineTests {
         await Assert.That(Texts(built)).IsEquivalentTo(new[] {
             "Codex is now the main agent", "earlier session", "Claude is now the main agent",
             "Codex answered a message sent before the switch", "after the switch back",
+        }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_run_opens_with_its_authors_header() {
+        var built = Build(entries: [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on")],
+            codex: CodexTurn());
+
+        var keys = built.Select(l => l.Key).ToList();
+        await Assert.That(keys.IndexOf("author:c:1")).IsEqualTo(keys.IndexOf("c:2") - 1);
+        var envelope = built.Single(l => l.Key == "author:c:1").Line.Projection.Envelopes.Single();
+        await Assert.That(envelope.Kind).IsEqualTo(AcpEventKind.SystemNote);
+        await Assert.That(envelope.ToolKind).IsEqualTo(ChatDisplayKind.ReplyAuthor);
+        await Assert.That(envelope.ToolName).IsEqualTo("codex");
+        await Assert.That(envelope.Text).IsEqualTo("Codex");
+    }
+
+    [Test]
+    public async Task A_run_right_after_the_same_agents_run_repeats_no_header() {
+        var built = Build(entries: [MainChanged(1, T0.AddSeconds(5), "codex")],
+            codex: [Prompt(1, T0.AddSeconds(8), "<envelope>…a"), Text(2, T0.AddSeconds(9), "first"),
+                Prompt(3, T0.AddSeconds(10), "<envelope>…b"), Text(4, T0.AddSeconds(11), "second")]);
+
+        await Assert.That(Shown(built)).IsEquivalentTo(new[] {
+            "Codex is now the main agent", "Codex", "first", "second",
+        }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_message_between_runs_brings_the_header_back() {
+        var built = Build(entries: [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(10), "and b")],
+            codex: [Prompt(1, T0.AddSeconds(8), "<envelope>…a"), Text(2, T0.AddSeconds(9), "first"),
+                Prompt(3, T0.AddSeconds(10), "<envelope>…and b"), Text(4, T0.AddSeconds(11), "second")]);
+
+        await Assert.That(Shown(built)).IsEquivalentTo(new[] {
+            "Codex is now the main agent", "Codex", "first", "and b", "Codex", "second",
+        }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Another_agents_run_shows_its_own_author() {
+        var built = Build(
+            host: [Prompt(3, T0.AddSeconds(10), "<envelope>…a"), Text(4, T0.AddSeconds(11), "from host")],
+            codex: [Prompt(1, T0.AddSeconds(12), "<envelope>…b"), Text(2, T0.AddSeconds(13), "from codex")]);
+
+        await Assert.That(Shown(built)).IsEquivalentTo(new[] {
+            "Claude", "from host", "Codex", "Codex answered a message sent before the switch", "from codex",
         }, CollectionOrdering.Matching);
     }
 
@@ -345,8 +392,14 @@ public class GroupTimelineTests {
 
     static string Label(string vendor) => vendor switch { "claude" => "Claude", "codex" => "Codex", _ => vendor };
 
+    /// Every line's text, author headers left out.
     static List<string> Texts(IReadOnlyList<TimelineLine> built) =>
+        [.. built.Where(l => !IsAuthor(l)).Select(l => l.Line.Projection.Envelopes[0].Text ?? "")];
+
+    static List<string> Shown(IReadOnlyList<TimelineLine> built) =>
         [.. built.Select(l => l.Line.Projection.Envelopes[0].Text ?? "")];
+
+    static bool IsAuthor(TimelineLine line) => line.Line.Projection.Envelopes[0].ToolKind == ChatDisplayKind.ReplyAuthor;
 
     static ProjectedLine Line(long offset, DateTimeOffset at, string kind, string text) =>
         new(new ChatProjectionResult([new AcpEventEnvelope(Kind: kind, Text: text, TimestampIso: at.ToString("O"))],

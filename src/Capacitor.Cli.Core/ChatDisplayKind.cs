@@ -33,4 +33,8 @@ public static class ChatDisplayKind {
     /// The divider where a group chat's main agent changes; the new main's vendor rides in ToolName.
     /// Display-only: never sent on a wire.
     public const string MainSwitch = "main_switch";
+
+    /// The header naming which agent wrote a group chat reply; its label is the Text, its vendor rides in ToolName.
+    /// Display-only: never sent on a wire.
+    public const string ReplyAuthor = "reply_author";
 }

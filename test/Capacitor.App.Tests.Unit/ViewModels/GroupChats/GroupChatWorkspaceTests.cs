@@ -1,8 +1,13 @@
 using System.Collections.Frozen;
 using System.Reactive.Linq;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.GroupChats;
+using Capacitor.App.Views;
 using Capacitor.Cli.Core;
 using Capacitor.Client.GroupChats;
 using Capacitor.Remote.Models;
@@ -82,6 +87,37 @@ public class GroupChatWorkspaceTests {
             await Assert.That(rig.Group.Lane.GroupChatSubscribes).IsEmpty();
             await Assert.That(vm.WorkContext.Participants!.IsGroup).IsFalse();
         } finally { await vm.TeardownAsync(); }
+    });
+
+    /// The host's reply after the group's cutoff is the group's, so only there does it carry a header naming its agent.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("g1", true)]
+    [Arguments(null, false)]
+    public Task Only_a_group_chat_names_the_agent_above_its_reply(string? group, bool named) => RunOnUiAsync(async () => {
+        using var rig = new Rig(listedGroup: group);
+        rig.Events["s-host"] = [
+            Event(0, CanonicalEventTypes.UserMessageReceived, Hello), Event(1, CanonicalEventTypes.AssistantTextGenerated, HiThere),
+            Event(2, CanonicalEventTypes.AssistantTextGenerated, """{"content":"settled"}"""),
+            Event(3, CanonicalEventTypes.UserMessageReceived, """{"content":"go on"}"""),
+            Event(4, CanonicalEventTypes.AssistantTextGenerated, """{"content":"on it"}"""),
+        ];
+        rig.Group.Connect();
+        var vm = rig.Remote(rig.Group.Row.Value);
+        var window = new Window { Content = new ChatTabView { DataContext = vm.Chat }, Width = 800, Height = 600 };
+        try {
+            window.Show();
+            await rig.UntilAsync(() => vm.Chat.Items.OfType<AssistantTextItem>().Any(i => i.Text == "on it"), "the reply");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            var names = window.GetVisualDescendants().OfType<Control>().Select(AutomationProperties.GetName).ToList();
+            await Assert.That(names.Contains("Reply from Claude Code")).IsEqualTo(named);
+            await Assert.That(vm.Chat.Items.OfType<ReplyAuthorItem>().Count()).IsEqualTo(named ? 1 : 0);
+        } finally {
+            window.Close();
+            await vm.TeardownAsync();
+        }
     });
 
     [Test]

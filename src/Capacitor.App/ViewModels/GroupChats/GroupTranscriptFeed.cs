@@ -238,7 +238,7 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         Changed?.Invoke();
     }
 
-    /// Delivery stops at the first line of a held prompt's run, or its late-answer note.
+    /// Delivery stops at the first line of a held prompt's run, or its author header or late-answer note.
     int Cut(List<(string Key, ProjectedLine Line, DateTimeOffset At)> visible) {
         if (_holds.Count == 0) return visible.Count;
         for (var i = 0; i < visible.Count; i++) {
@@ -248,17 +248,20 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         return visible.Count;
     }
 
-    /// The session and offset a timeline key names: "{session}:{offset}" or "late:{session}:{offset}".
+    /// The session and offset a timeline key names: "{session}:{offset}", or that prefixed by "late:" or "author:".
     static (string SessionId, long Offset)? Owner(string key) {
         if (key.StartsWith("entry:", StringComparison.Ordinal)) return null;
-        var body = key.StartsWith("late:", StringComparison.Ordinal) ? key["late:".Length..] : key;
+        var body = IsRunNote(key) ? key[(key.IndexOf(':') + 1)..] : key;
         var colon = body.LastIndexOf(':');
         return colon > 0 && long.TryParse(body.AsSpan(colon + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var offset)
             ? (body[..colon], offset) : null;
     }
 
     static bool IsOpening(string key, ProjectedLine line) =>
-        !key.StartsWith("late:", StringComparison.Ordinal) && Owner(key) is var (_, offset) && offset == line.Offset;
+        !IsRunNote(key) && Owner(key) is var (_, offset) && offset == line.Offset;
+
+    static bool IsRunNote(string key) =>
+        key.StartsWith("late:", StringComparison.Ordinal) || key.StartsWith("author:", StringComparison.Ordinal);
 
     /// The timeline at or above the floor, each line with its time.
     List<(string Key, ProjectedLine Line, DateTimeOffset At)> Visible(GroupChatState state) {
@@ -267,7 +270,8 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         var floor = Floor();
         var visible = new List<(string, ProjectedLine, DateTimeOffset)>();
         DateTimeOffset? previous = null;
-        foreach (var line in GroupTimeline.Build(input, _agentLabel)) {
+        var shown = _delivered is null ? null : new HashSet<string>(_delivered, StringComparer.Ordinal);
+        foreach (var line in GroupTimeline.Build(input, _agentLabel, shown)) {
             var at = TimeOf(line.Line) ?? previous ?? state.Detail.CreatedAt;
             previous = at;
             if (floor is null || at >= floor) visible.Add((line.Key, line.Line, at));

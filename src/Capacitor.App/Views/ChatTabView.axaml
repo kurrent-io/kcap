@@ -540,6 +540,14 @@
                         <Border Grid.Column="2" Height="1" VerticalAlignment="Center" Background="{StaticResource KcapBorderBrush}" />
                     </Grid>
                 </DataTemplate>
+                <DataTemplate x:DataType="vm:ReplyAuthorItem">
+                    <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,8,0,0" HorizontalAlignment="Left"
+                                AutomationProperties.Name="{Binding AccessibleName}">
+                        <ContentControl VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                                        Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
+                        <TextBlock Classes="toolKindChip" Text="{Binding Label}" VerticalAlignment="Center" />
+                    </StackPanel>
+                </DataTemplate>
                 <DataTemplate x:DataType="vm:SystemNoteItem">
                     <views:ChatCardRow>
                         <Border Classes="systemNote chatSystemCard" Margin="{DynamicResource KcapTranscriptGap}">

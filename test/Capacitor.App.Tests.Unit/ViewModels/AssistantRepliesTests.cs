@@ -37,6 +37,20 @@ public class AssistantRepliesTests {
         await Assert.That(answer.Reply!.Text).IsEqualTo("Answer.");
     }
 
+    /// In a group, one agent's reply can follow another's with no prompt between; the second's author header starts its own.
+    [Test]
+    public async Task A_reply_author_header_starts_a_new_reply() {
+        var items = Feed();
+        var claude = new AssistantTextItem("From Claude.");
+        var header = new ReplyAuthorItem("Codex", "codex");
+        var codex = new AssistantTextItem("From Codex.");
+        items.AddRange([new UserTurnItem("go"), new ReplyAuthorItem("Claude Code", "claude"), claude, header, codex]);
+
+        await Assert.That(Ends(items)).IsEquivalentTo(new ChatItemViewModel[] { claude, codex }, CollectionOrdering.Matching);
+        await Assert.That(codex.Reply!.Text).IsEqualTo("From Codex.");
+        await Assert.That(header.Reply).IsNull();
+    }
+
     [Test]
     public async Task A_turn_of_tool_calls_alone_has_nothing_to_copy() {
         var items = Feed();
