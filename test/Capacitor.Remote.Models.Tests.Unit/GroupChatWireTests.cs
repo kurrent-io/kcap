@@ -280,6 +280,7 @@ public class GroupChatWireTests {
     [Arguments(typeof(GroupChatRefusalCodes), nameof(GroupChatRefusalCodes.AlreadyMain), "already_main")]
     [Arguments(typeof(GroupChatRefusalCodes), nameof(GroupChatRefusalCodes.MessageIdConflict), "message_id_conflict")]
     [Arguments(typeof(GroupChatRefusalCodes), nameof(GroupChatRefusalCodes.TurnNotCancellable), "turn_not_cancellable")]
+    [Arguments(typeof(GroupChatRefusalCodes), nameof(GroupChatRefusalCodes.HostCannotLeave), "host_cannot_leave")]
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.LaunchFailed), "launch_failed")]
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.NotDelivered), "not_delivered")]
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.AgentStopped), "agent_stopped")]

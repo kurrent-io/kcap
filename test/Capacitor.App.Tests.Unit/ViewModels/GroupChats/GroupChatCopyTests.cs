@@ -13,6 +13,7 @@ public class GroupChatCopyTests {
     [Arguments("group_closed", "This conversation is closed.")]
     [Arguments("participant_unknown", "Codex has left this conversation.")]
     [Arguments("turn_not_cancellable", "That message has already finished.")]
+    [Arguments("host_cannot_leave", "The agent this conversation started with can't leave it.")]
     [Arguments("already_grouped", "")]
     [Arguments("already_main", "")]
     [Arguments("invalid_request", "Couldn't continue with Codex. Try again.")]
