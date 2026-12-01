@@ -104,6 +104,7 @@ public partial class ComposerPickerPopup : UserControl {
         var (text, caret) = ComposerPicker.Insert(row, _input.Text ?? "", _input.CaretIndex);
         _input.Text = text;
         _input.CaretIndex = caret;
+        _picker()?.Picked(row, caret);
         _input.Focus();
     }
 }

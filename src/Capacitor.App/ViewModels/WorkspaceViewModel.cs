@@ -12,6 +12,7 @@ using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
 using Capacitor.Cli.Core.Resume;
+using Capacitor.Remote.Models;
 using DynamicData;
 using ReactiveUI.Reactive;
 
@@ -521,7 +522,10 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                 ChatInput input = hasTerminal
                     ? new TerminalChatInput(Terminal, agentId, daemon, ops, presence)
                     : new LocalFrameChatInput(agentId, daemon, ops, presence);
-                if (group is not null && groupChat is not null) input = new GroupChatInput(input, group, groupChat.Client, HostedHarnessCatalog.LabelFor);
+                var groupInput = group is null || groupChat is null ? null
+                    : new GroupChatInput(input, group, groupChat.Client, HostedHarnessCatalog.LabelFor,
+                        PinnedDaemon(daemon, groupChat).Select(d => (IReadOnlyDictionary<string, string[]>?)d?.HostedVendorCapabilities));
+                if (groupInput is not null) input = groupInput;
                 Chat = new ChatTabViewModel(
                     agentId, daemon, input, uploader, projection, opener, time, permissions, runs, note, seam?.SessionIds(sessionIds) ?? sessionIds,
                     localDaemonOnAppServer, planActivity, OpenCard, drafts, transcripts,
@@ -540,7 +544,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                     Picker = pickers?.Create(presence.Select(p =>
                             p.Dto is { } dto && (CheckoutLabel.CheckoutPathFor(dto) ?? dto.RepoPath) is { Length: > 0 } checkout
                                 ? new ComposerContext(checkout, HarnessId.From(dto.Vendor), agentId)
-                                : null))
+                                : null), groupInput?.Participants, groupInput is null ? null : groupInput.Pick)
                         .DisposeWith(_disposables),
                     ContinueWith = group is null || groupChat is null ? null : ContinueWithFor(daemon, group, groupChat).DisposeWith(_disposables),
                     GroupTurns = group is null || groupChat is null ? null
@@ -669,11 +673,15 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     ContinueWithViewModel ContinueWithFor(IDaemonClientService daemon, GroupChatSession group, GroupChatServices groupChat) {
         var info = daemon.Snapshots.Select(s => s.Daemon);
         return new ContinueWithViewModel(AgentId, group, groupChat.Client, info.Select(d => d.SupportedVendors),
-            info.CombineLatest(groupChat.RemoteAgents.Daemons, (own, listed) => listed.FirstOrDefault(d => d.Name == own.Name
-                && (own.UserSubject is null || d.OwnerUserId == own.UserSubject))?.Capabilities),
+            PinnedDaemon(daemon, groupChat).Select(d => d?.Capabilities),
             info.Select(d => d.Name), groupChat.ModelCatalog, () => Chat?.ComposerText ?? "",
             () => { if (Chat is { } chat) chat.ComposerText = ""; });
     }
+
+    /// This machine's daemon as the server lists it; null until listed.
+    static IObservable<DaemonInfo?> PinnedDaemon(IDaemonClientService daemon, GroupChatServices groupChat) =>
+        daemon.Snapshots.Select(s => s.Daemon).CombineLatest(groupChat.RemoteAgents.Daemons, (own, listed) => listed.FirstOrDefault(d => d.Name == own.Name
+            && (own.UserSubject is null || d.OwnerUserId == own.UserSubject)));
 
     static void LogGroupChat(string note) => Console.Error.WriteLine($"kcap: group chat: {note}");
 

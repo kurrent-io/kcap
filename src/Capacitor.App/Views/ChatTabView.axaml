@@ -1184,6 +1184,12 @@
                         </Border>
                         <views:AttachmentChipStrip x:Name="ChipStrip" Tray="{Binding Tray}"
                                                    IsVisible="{Binding Tray.HasAttachments}" />
+                        <StackPanel x:Name="RecipientChip" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left"
+                                    AutomationProperties.Name="{Binding GroupInput.RecipientLabel, FallbackValue=''}"
+                                    IsVisible="{Binding GroupInput.RecipientLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}">
+                            <views:AppIcon Kind="AtSign" Size="12" Foreground="{StaticResource KcapMutedBrush}" />
+                            <TextBlock Classes="toolKindChip" Text="{Binding GroupInput.RecipientLabel, FallbackValue=''}" VerticalAlignment="Center" />
+                        </StackPanel>
                         <TextBox x:Name="ComposerInput" Classes="kcapEmbedded" Text="{Binding ComposerText}" AcceptsReturn="True" TextWrapping="Wrap"
                                  AutomationProperties.Name="Message the agent" MinHeight="44" MaxHeight="160" Padding="0" PlaceholderText="Write a message" IsVisible="{Binding ShowsComposerInput}"
                                  IsEnabled="{Binding !HasTerminalMenu}" />
