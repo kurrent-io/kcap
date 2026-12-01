@@ -789,7 +789,7 @@
                                     <Button.ContextFlyout>
                                         <Flyout FlyoutPresenterClasses="kcapPanel" Opening="OnPageMenuOpening">
                                             <StackPanel Spacing="2" Margin="6" MinWidth="160">
-                                                <Button Classes="kcapGhost pageCopyLink" Click="OnPageCopyLinkClick" Content="Copy link"
+                                                <Button x:Name="PageCopyLink" Classes="kcapGhost" Click="OnPageCopyLinkClick" Content="Copy link"
                                                         HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" FontSize="{StaticResource KcapFontSizeBody}" />
                                             </StackPanel>
                                         </Flyout>

@@ -137,11 +137,15 @@ public class WorkContextViewSmokeTests {
             host.Window.MouseUp(at, MouseButton.Right);
             Dispatcher.UIThread.RunJobs();
             host.Window.UpdateLayout();
-            var copy = host.Window.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("pageCopyLink"));
+            var copy = host.Window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "PageCopyLink");
             copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             await Assert.That(await host.Window.Clipboard!.TryGetTextAsync()).IsEqualTo("https://kcap.test/pages/p1");
             await Assert.That(host.Opener.Opened).Count().IsEqualTo(1);
+            await Assert.That(ToolTip.GetTip(row)).IsEqualTo("Copied");
+            await Task.Delay(TimeSpan.FromSeconds(2));
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(ToolTip.GetTip(row)).IsEqualTo("https://kcap.test/pages/p1");
 
             // The pane is always on screen, so a tick re-reads the page list with the tab hidden.
             var reads = host.Artefacts.RequestedPages.Count;
