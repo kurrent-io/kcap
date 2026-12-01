@@ -40,6 +40,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         _client = client;
         _lane = lane;
         _log = log;
+        Row = row;
         _nudge = time.CreateTimer(_ => OnNudgeElapsed(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         GroupIds = _groupIds.DistinctUntilChanged().Replay(1).RefCount();
         State = _state.DistinctUntilChanged().ObserveOn(RxSchedulers.MainThreadScheduler);
@@ -64,6 +65,9 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
     }
 
     public IObservable<string?> GroupIds { get; }
+
+    /// The host's own row, as the workspace passed it in.
+    public IObservable<AgentRow> Row { get; }
 
     /// Replays the latest state on subscribe and delivers on the UI thread.
     public IObservable<GroupChatState?> State { get; }
