@@ -74,16 +74,27 @@ public sealed class McpContextServerTests : IDisposable {
     }
 
     [Test]
-    public async Task A_call_posts_only_from_to_and_filter() {
+    public async Task A_call_posts_from_to_and_filter() {
         AnswerOk();
 
-        await CallTool("read_log", """{"from":"5","filter":{"kinds":["agent_message"]},"agent_id":"spoof"}""");
+        await CallTool("read_log", """{"from":"5","to":"9","filter":{"kinds":["agent_message"]}}""");
 
         await Assert.That(Bridge.LogEntries[^1].RequestMessage.AbsolutePath).IsEqualTo($"/{Token}{ContextServerWire.ReadLogLeaf}");
         using var body = JsonDocument.Parse(LastBody);
-        await Assert.That(body.RootElement.TryGetProperty("agent_id", out _)).IsFalse();
         await Assert.That(body.RootElement.GetProperty("from").GetString()).IsEqualTo("5");
+        await Assert.That(body.RootElement.GetProperty("to").GetString()).IsEqualTo("9");
         await Assert.That(body.RootElement.GetProperty("filter").GetProperty("kinds")[0].GetString()).IsEqualTo("agent_message");
+    }
+
+    [Test]
+    public async Task A_stray_argument_is_refused_and_nothing_is_posted() {
+        AnswerOk();
+
+        var (isError, text) = await CallTool("read_log", """{"from":"5","agent_id":"spoof"}""");
+
+        await Assert.That(isError).IsTrue();
+        await Assert.That(text).Contains("agent_id");
+        await Assert.That(Bridge.LogEntries).IsEmpty();
     }
 
     [Test]
