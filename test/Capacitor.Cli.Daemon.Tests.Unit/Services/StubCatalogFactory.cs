@@ -34,6 +34,10 @@ internal sealed class StubCatalogFactory(string vendor, IReadOnlyList<VendorMode
         return UnattendedProbe?.Invoke() ?? new(false, null);
     }
 
+    public IReadOnlyList<string> ContextClaims { get; init; } = [];
+
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => ContextClaims;
+
     public bool IsAvailable() => true;
 
     public Task<IReadOnlyList<VendorModelOption>?> ProbeModelsAsync(CancellationToken ct) {

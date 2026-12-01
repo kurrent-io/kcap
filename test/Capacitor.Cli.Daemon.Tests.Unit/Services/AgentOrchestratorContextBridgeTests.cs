@@ -68,6 +68,33 @@ public class AgentOrchestratorContextBridgeTests {
     }
 
     [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task A_vendor_not_claiming_the_reserved_server_launches_without_it_and_says_so() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var factory = new SpyHostedAgentRuntimeFactory("antigravity") { SupportsUnattended = true };
+        var logger  = new CapturingLogger<AgentOrchestrator>();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory], logger: logger);
+        var bridge = orch.PermissionBridgeForTest;
+        await bridge.StartAsync(CancellationToken.None);
+
+        try {
+            await orch.HandleLaunchAgentForTest(Launch("ctx-ignored", repoPath, ["read_log"]));
+
+            await Assert.That(factory.StartCalls).IsEqualTo(1);
+            await Assert.That(factory.LastContext!.ContextServer).IsNull();
+            await Assert.That(bridge.ContextTokenCountForTest).IsEqualTo(0);
+            await Assert.That(logger.Entries.Any(e => e.Level == Microsoft.Extensions.Logging.LogLevel.Information
+                                                   && e.Message.Contains("ctx-ignored")
+                                                   && e.Message.Contains("antigravity")
+                                                   && e.Message.Contains("context tools are ignored"))).IsTrue();
+        } finally {
+            await bridge.DisposeAsync();
+        }
+    }
+
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
     public async Task A_launch_without_context_tools_mints_nothing() {
         using var repoPath = GitRepo.CreateWithCommit();
         var factory = Claiming();
