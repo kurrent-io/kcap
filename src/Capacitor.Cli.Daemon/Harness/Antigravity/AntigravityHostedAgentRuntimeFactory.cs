@@ -350,7 +350,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     /// <para>Fails closed rather than launching a reviewer with a missing or partial channel: such a
     /// reviewer starts, runs and can never report, so the flow waits for a verdict that cannot
     /// arrive.</para></summary>
-    static IReadOnlyList<AcpMcpServerSpec> BuildReviewFlowMcp(RuntimeStartContext ctx) {
+    internal static IReadOnlyList<AcpMcpServerSpec> BuildReviewFlowMcp(RuntimeStartContext ctx) {
         // A blank agent id would still yield a non-empty server list and slip past a count-only guard,
         // so all three result-channel inputs are checked — a dead channel wedges the round.
         if (string.IsNullOrWhiteSpace(ctx.ServerUrl) || string.IsNullOrWhiteSpace(ctx.CapacitorPath)

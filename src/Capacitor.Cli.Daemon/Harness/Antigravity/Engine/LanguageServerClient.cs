@@ -119,6 +119,17 @@ internal static class LanguageServerCalls {
         return models;
     }
 
+    /// <summary>The model the engine picks when none is requested, or null when it names none.</summary>
+    public static async Task<string?> GetDefaultModelIdAsync(this ILanguageServerClient client, CancellationToken ct) {
+        var reply = await client.CallAsync("GetCascadeModelConfigData", Empty, ct);
+
+        return reply.TryGetProperty("defaultOverrideModelConfig", out var config)
+         && config.ValueKind == JsonValueKind.Object
+         && config.TryGetProperty("modelOrAlias", out var alias)
+            ? StringAt(alias, "model")
+            : null;
+    }
+
     /// <summary>A server counts only once its tools are listed: a registered server with none is still connecting.</summary>
     public static async Task<IReadOnlySet<string>> GetMcpServersWithToolsAsync(
             this ILanguageServerClient client,
