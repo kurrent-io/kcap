@@ -1,0 +1,229 @@
+using Capacitor.App.ViewModels;
+using Capacitor.App.ViewModels.GroupChats;
+using Capacitor.Cli.Core;
+using Capacitor.Remote.Models;
+
+using TUnit.Assertions.Enums;
+
+namespace Capacitor.App.Tests.Unit.ViewModels.GroupChats;
+
+/// What a group's chat shows, from its linked sessions and its own log.
+public class GroupTimelineTests {
+    static readonly DateTimeOffset T0 = new(2026, 11, 30, 12, 0, 0, TimeSpan.Zero);
+    const string HostSession = "h";
+    const string CodexSession = "c";
+
+    [Test]
+    public async Task The_opening_ends_at_the_host_cutoff() {
+        var built = Build(host: [
+            Prompt(1, T0.AddSeconds(-60), "fix it"), Text(2, T0.AddSeconds(-59), "done"),
+            Prompt(3, T0.AddSeconds(-10), "and this"), Text(4, T0.AddSeconds(-9), "this too"),
+        ]);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "fix it", "done", "this too" }, CollectionOrdering.Matching);
+        await Assert.That(built[2].Key).IsEqualTo("h:4");
+        await Assert.That(built[2].Line.Offset).IsGreaterThan(int.MaxValue);
+    }
+
+    [Test]
+    public async Task The_opening_keeps_the_hosts_history_verbatim() {
+        var built = Build(host: [Prompt(1, T0.AddSeconds(-60), "fix it"), Text(2, T0.AddSeconds(-59), "done")]);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "fix it", "done" }, CollectionOrdering.Matching);
+        await Assert.That(built.Select(l => l.Line.Offset)).IsEquivalentTo(new[] { 1L, 2L }, CollectionOrdering.Matching);
+        await Assert.That(built[0].Line.Projection.Envelopes[0].Kind).IsEqualTo(AcpEventKind.UserMessage);
+    }
+
+    [Test]
+    public async Task Lines_before_a_participants_first_prompt_are_dropped() {
+        var built = Build(entries: [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on")],
+            codex: CodexTurn());
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "go on", "on it" }, CollectionOrdering.Matching);
+        var divider = built[0].Line.Projection.Envelopes.Single();
+        await Assert.That(divider.Kind).IsEqualTo(AcpEventKind.SystemNote);
+        await Assert.That(divider.ToolKind).IsEqualTo(ChatDisplayKind.MainSwitch);
+        await Assert.That(divider.ToolName).IsEqualTo("codex");
+    }
+
+    [Test]
+    public async Task A_group_prompt_shows_the_posted_text_not_the_native_row() {
+        var built = Build(entries: [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on")],
+            codex: CodexTurn());
+
+        await Assert.That(Texts(built)).DoesNotContain("<envelope>…go on");
+        await Assert.That(Texts(built).Count(t => t == "go on")).IsEqualTo(1);
+        var prompt = built.Single(l => l.Key == "entry:2").Line.Projection;
+        await Assert.That(prompt.Envelopes.Single().Kind).IsEqualTo(AcpEventKind.UserMessage);
+        await Assert.That(prompt.SubmittedInputs).IsEquivalentTo(new[] { "go on" }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_terminal_message_renders_like_a_posted_one() {
+        var typed = Message(1, T0.AddSeconds(4), "typed here") with { SourceSessionId = HostSession };
+        var built = Build(entries: [typed], host: [Prompt(3, T0.AddSeconds(4), "typed here"), Text(4, T0.AddSeconds(5), "ok")]);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "typed here", "ok" }, CollectionOrdering.Matching);
+        await Assert.That(built[0].Key).IsEqualTo("entry:1");
+    }
+
+    [Test]
+    public async Task A_dropped_prompt_is_not_restored() {
+        var native = new AcpEventEnvelope(Kind: AcpEventKind.UserMessage, Text: "<envelope>…go on", TimestampIso: T0.AddSeconds(8).ToString("O"));
+        var ack = new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "reading", TimestampIso: T0.AddSeconds(8).ToString("O"));
+        var prompt = new ProjectedLine(new ChatProjectionResult([native, ack], ["<envelope>…go on"], []) {
+            OriginalInput = native, LiteralInputs = ["go on"],
+        }, 1);
+        var built = Build(entries: [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on")],
+            codex: [prompt]);
+
+        var run = built.Single(l => l.Key == "c:1").Line.Projection;
+        await Assert.That(run.Envelopes.Select(e => e.Kind)).IsEquivalentTo(new[] { AcpEventKind.AssistantText }, CollectionOrdering.Matching);
+        await Assert.That(run.SubmittedInputs).IsEmpty();
+        await Assert.That(run.RestoreSubmittedInputs(_ => true).Envelopes.Any(e => e.Kind == AcpEventKind.UserMessage)).IsFalse();
+    }
+
+    [Test]
+    public async Task Switching_back_continues_the_hosts_session_under_a_new_divider() {
+        var built = Build(
+            entries: [
+                MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"),
+                MainChanged(3, T0.AddSeconds(30), "host"), Message(4, T0.AddSeconds(31), "back to you"),
+            ],
+            host: [
+                Prompt(1, T0.AddSeconds(-60), "fix it"), Text(2, T0.AddSeconds(-59), "done"),
+                Prompt(5, T0.AddSeconds(31), "<envelope>…back to you"), Text(6, T0.AddSeconds(32), "ok"),
+            ],
+            codex: CodexTurn());
+
+        var texts = Texts(built);
+        await Assert.That(texts).IsEquivalentTo(new[] {
+            "fix it", "done", "Codex is now the main agent", "go on", "on it", "Claude is now the main agent", "back to you", "ok",
+        }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_run_queued_for_the_old_main_reads_as_a_late_answer() {
+        var built = Build(
+            entries: [Message(1, T0.AddSeconds(4), "one more"), MainChanged(2, T0.AddSeconds(5), "codex")],
+            host: [Prompt(3, T0.AddSeconds(6), "<envelope>…one more"), Text(4, T0.AddSeconds(7), "answered")]);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] {
+            "one more", "Codex is now the main agent", "Claude answered a message sent before the switch", "answered",
+        }, CollectionOrdering.Matching);
+        await Assert.That(built[2].Key).IsEqualTo("late:h:3");
+    }
+
+    [Test]
+    public async Task A_join_reads_as_one_line() {
+        var built = Build(entries: [Joined(1, T0.AddSeconds(3), "codex"), MainChanged(2, T0.AddSeconds(3), "codex")]);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex joined", "Codex is now the main agent" }, CollectionOrdering.Matching);
+        await Assert.That(built[0].Line.Projection.Envelopes.Single().Kind).IsEqualTo(AcpEventKind.SystemNote);
+    }
+
+    [Test]
+    public async Task Offsets_rise_in_delivery_order() {
+        var built = Build(
+            entries: [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"), MainChanged(3, T0.AddSeconds(6), "host")],
+            host: [Prompt(1, T0.AddSeconds(-60), "fix it"), Text(2, T0.AddSeconds(-59), "done")],
+            codex: CodexTurn());
+
+        var timed = built.Skip(2).Select(l => l.Line.Offset).ToList();
+        for (var i = 1; i < timed.Count; i++) await Assert.That(timed[i]).IsGreaterThan(timed[i - 1]);
+        await Assert.That(timed[0]).IsGreaterThan(int.MaxValue);
+    }
+
+    [Test]
+    public async Task Keys_are_stable_across_rebuilds() {
+        IReadOnlyList<GroupChatEntryDto> entries = [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on")];
+        var first = Build(entries: entries, codex: CodexTurn());
+        var second = Build(entries: entries, codex: [.. CodexTurn(), Text(3, T0.AddSeconds(10), "and done")]);
+
+        await Assert.That(second.Take(first.Count).Select(l => l.Key)).IsEquivalentTo(first.Select(l => l.Key), CollectionOrdering.Matching);
+        await Assert.That(second.Take(first.Count).Select(l => l.Line.Offset)).IsEquivalentTo(first.Select(l => l.Line.Offset), CollectionOrdering.Matching);
+        await Assert.That(second[^1].Key).IsEqualTo("c:3");
+    }
+
+    [Test]
+    public async Task Segments_follow_main_changes() {
+        var segments = GroupTimeline.Segments(Detail(),
+            [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"), MainChanged(3, T0.AddSeconds(30), "host")]);
+
+        await Assert.That(segments).IsEquivalentTo(new[] {
+            new GroupSegment("host", HostSession, "claude", null),
+            new GroupSegment("codex", CodexSession, "codex", T0.AddSeconds(5)),
+            new GroupSegment("host", HostSession, "claude", T0.AddSeconds(30)),
+        }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_deleted_host_session_has_no_opening() {
+        var detail = Detail() with { HostSessionId = null, HostCutoffEventNumber = null };
+        var built = GroupTimeline.Build(new(detail, [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on")],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> { [CodexSession] = CodexTurn() }), Label);
+
+        await Assert.That(GroupTimeline.Segments(detail, [])[0].SessionId).IsNull();
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "go on", "on it" }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Feed_offsets_bump_past_their_neighbour() {
+        var at = T0;
+        var timed = at.ToUnixTimeMilliseconds() * 1024;
+
+        await Assert.That(GroupFeedOffsets.After(5, at)).IsEqualTo(timed);
+        await Assert.That(GroupFeedOffsets.After(timed, at)).IsEqualTo(timed + 1);
+        await Assert.That(GroupFeedOffsets.Before(timed + 10, at)).IsEqualTo(timed);
+        await Assert.That(GroupFeedOffsets.Before(timed, at)).IsEqualTo(timed - 1);
+    }
+
+    static IReadOnlyList<ProjectedLine> CodexTurn() => [
+        Text(0, T0.AddSeconds(7), "INJECTED fix it"),
+        Prompt(1, T0.AddSeconds(8), "<envelope>…go on"),
+        Text(2, T0.AddSeconds(9), "on it"),
+    ];
+
+    static IReadOnlyList<TimelineLine> Build(
+            IReadOnlyList<GroupChatEntryDto>? entries = null, IReadOnlyList<ProjectedLine>? host = null,
+            IReadOnlyList<ProjectedLine>? codex = null) =>
+        GroupTimeline.Build(new(Detail(), entries ?? [], new Dictionary<string, IReadOnlyList<ProjectedLine>> {
+            [HostSession] = host ?? [],
+            [CodexSession] = codex ?? [],
+        }), Label);
+
+    static string Label(string vendor) => vendor switch { "claude" => "Claude", "codex" => "Codex", _ => vendor };
+
+    static List<string> Texts(IReadOnlyList<TimelineLine> built) =>
+        [.. built.Select(l => l.Line.Projection.Envelopes[0].Text ?? "")];
+
+    static ProjectedLine Line(long offset, DateTimeOffset at, string kind, string text) =>
+        new(new ChatProjectionResult([new AcpEventEnvelope(Kind: kind, Text: text, TimestampIso: at.ToString("O"))],
+            kind == AcpEventKind.UserMessage ? [text] : [], []), offset);
+
+    static ProjectedLine Prompt(long offset, DateTimeOffset at, string text) => Line(offset, at, AcpEventKind.UserMessage, text);
+
+    static ProjectedLine Text(long offset, DateTimeOffset at, string text) => Line(offset, at, AcpEventKind.AssistantText, text);
+
+    static GroupChatDetailDto Detail() => new() {
+        GroupId = "g1", HostSessionId = HostSession, HostCutoffEventNumber = 2, State = GroupChatStates.Open,
+        MainParticipantId = "host", DaemonName = "mac", CreatedAt = T0, Turns = [],
+        Participants = [
+            new() { ParticipantId = "host", Vendor = "claude", Model = "", IsHost = true, State = "live", SessionId = HostSession },
+            new() { ParticipantId = "codex", Vendor = "codex", Model = "", State = "live", SessionId = CodexSession },
+        ],
+    };
+
+    static GroupChatEntryDto Message(long cursor, DateTimeOffset at, string text) => new() {
+        Cursor = cursor.ToString(System.Globalization.CultureInfo.InvariantCulture), Kind = GroupChatEntryKinds.Message, At = at, Text = text,
+        Author = new() { Kind = "user", Id = "u1", Display = "Roman" }, MessageId = Guid.NewGuid(),
+    };
+
+    static GroupChatEntryDto MainChanged(long cursor, DateTimeOffset at, string participantId) => Note(cursor, at, GroupChatEntryKinds.MainChanged, participantId);
+
+    static GroupChatEntryDto Joined(long cursor, DateTimeOffset at, string participantId) => Note(cursor, at, GroupChatEntryKinds.ParticipantJoined, participantId);
+
+    static GroupChatEntryDto Note(long cursor, DateTimeOffset at, string kind, string participantId) => new() {
+        Cursor = cursor.ToString(System.Globalization.CultureInfo.InvariantCulture), Kind = kind, At = at, ParticipantId = participantId,
+    };
+}

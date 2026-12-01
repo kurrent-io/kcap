@@ -29,4 +29,8 @@ public static class ChatDisplayKind {
 
     /// A user message the server recorded from a queued input the agent never received.
     public const string Undelivered = "undelivered";
+
+    /// The divider where a group chat's main agent changes; the new main's vendor rides in ToolName.
+    /// Display-only: never sent on a wire.
+    public const string MainSwitch = "main_switch";
 }
