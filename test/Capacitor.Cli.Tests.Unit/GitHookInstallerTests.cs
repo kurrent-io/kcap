@@ -220,6 +220,21 @@ public class GitHookInstallerTests {
         await Assert.That(Entry("hook.kcap.enabled")).IsEqualTo("false");
     }
 
+    /// <summary>The hook file is kcap's own, and a refresh writes it even when nothing includes it, so a link at its
+    /// path is replaced rather than written through to whatever it names.</summary>
+    [Test, ExcludeOn(OS.Windows)]
+    public async Task An_install_replaces_a_link_at_the_hook_path_instead_of_writing_through_it() {
+        var target = Home.CreateFile("elsewhere", "keep");
+        Home.CreateDir(".config", "kcap");
+        File.CreateSymbolicLink(HookFile, target);
+
+        await Assert.That(Installer.Install()).IsTrue();
+
+        await Assert.That(File.ReadAllText(target)).IsEqualTo("keep");
+        await Assert.That(new FileInfo(HookFile).LinkTarget).IsNull();
+        await Assert.That(Hook("hook.kcap.command")).IsEqualTo(Command);
+    }
+
     [Test]
     public async Task An_install_into_a_git_config_git_cannot_read_fails() {
         Home.CreateFile(".gitconfig", "[hook ");

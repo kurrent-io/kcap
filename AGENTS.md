@@ -116,8 +116,10 @@ running notes file that every PR edits.
   entry prints an error on every commit and pull on the machine. A section in `~/.gitconfig` itself
   takes several git calls to write, and a hook removing it between them leaves events without a
   command, which stops every `git add` and `git commit`; the file is replaced whole instead. The
-  include line is the user's opt-in: refresh rewrites the file only while it is there, because an
-  upgrade swapping the binary deletes the file too.
+  include line is the user's opt-in: refresh puts back a file the hook deleted only while that line
+  is there, because an upgrade swapping the binary deletes the file too, and adds the line only when
+  moving an entry older kcap wrote. A file nothing includes is still repointed, never deleted: one
+  naming an old binary holds an install the desktop app is taking over.
 - **A hosted agent's launch prompt never goes on its command line.** Any local user can read a
   command line through `ps`, and a `pkill -f` from any session matches every agent whose prompt
   contains its pattern. The PTY launch spawns the agent without its prompt and pastes it into the

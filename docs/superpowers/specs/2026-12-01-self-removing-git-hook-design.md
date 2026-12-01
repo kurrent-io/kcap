@@ -62,7 +62,9 @@ The hook must go away however kcap was removed.
 ## Design
 
 - The hook file is `~/.config/kcap/git-hook.gitconfig`, anchored to the home rather than `KCAP_CONFIG_DIR`,
-  because the global git config belongs to the home. kcap writes it whole (temporary file, then rename):
+  because the global git config belongs to the home. kcap writes it whole (temporary file, then rename), and
+  replaces a link at that path rather than writing through it, because a refresh writes it even when nothing
+  includes it:
 
   ```
   # kcap's git hook, rewritten by kcap. Off: git config --global hook.kcap.enabled false

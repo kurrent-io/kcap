@@ -124,7 +124,8 @@ sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinar
     bool WriteHookFile() {
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(HookFilePath)!);
-            AtomicFile.Replace(HookFilePath, Content());
+            // kcap's own path, written even when nothing includes it, so a link there is replaced, not followed.
+            AtomicFile.Replace(HookFilePath, Content(), followLink: false);
 
             return true;
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
