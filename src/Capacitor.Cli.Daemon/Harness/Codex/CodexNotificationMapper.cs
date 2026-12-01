@@ -68,6 +68,7 @@ internal sealed partial class CodexNotificationMapper {
             case "item/started":              return MapItemStarted(p);
             case "turn/plan/updated":         return MapPlanUpdated(p);
             case "thread/tokenUsage/updated": return MapTokenUsage(p);
+            case "turn/completed":            return MapTurnFailure(p);
 
             // Ephemeral live lane — incremental deltas accumulate into content-so-far.
             case "item/agentMessage/delta":           return EphemeralText(AcpEventKind.AssistantText, p);
@@ -80,10 +81,22 @@ internal sealed partial class CodexNotificationMapper {
             // never accumulate.
             case "item/fileChange/patchUpdated":      return EphemeralPatchSnapshot(p);
 
-            // Everything else (thread/*, turn/started, turn/completed — dispatcher-owned — turn/diff,
-            // approval reviews, realtime audio, …) is not transcript content: dropped, not drift.
+            // Everything else (thread/*, turn/started, turn/diff, approval reviews, realtime audio, …) is
+            // not transcript content: dropped, not drift.
             default: return None;
         }
+    }
+
+    // A turn that fails before producing an item (an unsupported model, a refused account) leaves nothing
+    // else in the session, and Codex fires no Stop hook for it.
+    static IReadOnlyList<AcpEventEnvelope> MapTurnFailure(JsonElement p) {
+        if (p.Obj("turn") is not { } turn || turn.Str("status") != "failed") return None;
+
+        var text = turn.Obj("error")?.Str("message") is { Length: > 0 } message
+            ? $"Codex could not finish the turn: {(message.Length > 500 ? message[..500] + "…" : message)}"
+            : "Codex could not finish the turn (no error detail from Codex).";
+
+        return One(new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: text));
     }
 
     // ── Canonical: completed items are the one authoritative event per item ─────────────────────

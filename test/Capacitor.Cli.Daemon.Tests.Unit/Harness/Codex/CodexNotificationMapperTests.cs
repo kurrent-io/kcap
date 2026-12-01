@@ -301,6 +301,28 @@ public class CodexNotificationMapperTests {
         await Assert.That(m.UnmappedKindCount).IsEqualTo(1);
     }
 
+    /// A failed turn usually carries no item at all, so its error is the only trace the session gets.
+    [Test]
+    public async Task A_failed_turn_records_its_error_as_a_system_note() {
+        var e = Single(Run(NewMapper(), "turn/completed",
+            """{"threadId":"t","turn":{"id":"u","status":"failed","items":[],"error":{"message":"The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account."}}}"""));
+        await Assert.That(e.Kind).IsEqualTo(AcpEventKind.SystemNote);
+        await Assert.That(e.Text).IsEqualTo("Codex could not finish the turn: The 'gpt-5.5' model is not supported when using Codex with a ChatGPT account.");
+        await Assert.That(e.Ephemeral).IsFalse();
+    }
+
+    [Test]
+    public async Task A_failed_turn_without_an_error_message_still_records_a_note() {
+        var e = Single(Run(NewMapper(), "turn/completed", """{"turn":{"id":"u","status":"failed"}}"""));
+        await Assert.That(e.Text).IsEqualTo("Codex could not finish the turn (no error detail from Codex).");
+    }
+
+    [Test]
+    [Arguments("completed")]
+    [Arguments("interrupted")]
+    public async Task A_turn_that_did_not_fail_records_nothing(string status) =>
+        await Assert.That(Run(NewMapper(), "turn/completed", $$$"""{"turn":{"id":"u","status":"{{{status}}}"}}""")).IsEmpty();
+
     [Test]
     public async Task Unmapped_methods_and_malformed_params_yield_nothing() {
         var m = NewMapper();
