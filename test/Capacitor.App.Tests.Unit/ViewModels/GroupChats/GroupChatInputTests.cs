@@ -109,6 +109,18 @@ public class GroupChatInputTests {
         await Assert.That(input.Hint).IsEqualTo("This conversation is closed.");
     });
 
+    /// A rejected sign-in says to sign in again, not that this conversation refuses the viewer.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_send_while_signed_out_says_to_sign_in() => Run(async () => {
+        using var rig = new GroupChatRig();
+        Answer(rig, GroupChatCallKind.Unauthorized);
+        using var input = await Grouped(rig);
+
+        await Assert.That(await input.SendAsync("go on", [], default)).IsEqualTo(ChatSendOutcome.Rejected);
+        await Assert.That(input.Hint).IsEqualTo(GroupChatInput.SignedOut);
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_hidden_group_is_rejected() => Run(async () => {

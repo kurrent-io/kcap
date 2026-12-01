@@ -18,6 +18,7 @@ public sealed class GroupChatInput : ChatInput {
     public const string AttachUnavailable = "Attachments aren't available in a conversation with more than one agent yet";
     public const string Unconfirmed = "delivery unconfirmed — check the chat before sending again";
     public const string NotPermitted = "You can't send to this conversation";
+    public const string SignedOut = "You're signed out of kcap. Sign in, then send again.";
     /// Names the main in a refusal before the group's detail is read.
     public const string UnreadMain = "the main agent";
     /// Names the daemon in a refusal before the group's detail is read.
@@ -222,6 +223,7 @@ public sealed class GroupChatInput : ChatInput {
             GroupChatCallKind.Refused => Settle(ChatSendOutcome.Rejected, RefusalOf(call.Code)),
             GroupChatCallKind.Unknown => Settle(ChatSendOutcome.Unconfirmed, Unconfirmed),
             GroupChatCallKind.NotFound => NotReadable(groupId),
+            GroupChatCallKind.Unauthorized => Settle(ChatSendOutcome.Rejected, SignedOut),
             _ => Settle(ChatSendOutcome.Rejected, NotPermitted),
         };
     }
