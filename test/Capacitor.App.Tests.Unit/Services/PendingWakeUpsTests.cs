@@ -277,6 +277,90 @@ public class PendingWakeUpsTests {
         await Assert.That(rig.Source.Reads.Count).IsEqualTo(3);
     }
 
+    /// A held overdue wake-up would otherwise read every minute through an outage.
+    [Test]
+    public async Task Failed_reads_back_off_while_an_overdue_wake_up_is_held() {
+        using var rig = Build();
+        var fireAt = rig.In(TimeSpan.FromMinutes(1));
+        rig.Source.Answer(FakeWakeUpSource.Listing(("pending", fireAt, "Read CI")));
+        rig.Directory.Rows.AddOrUpdate(Row("a1", "s1"));
+        await WaitUntilAsync(() => rig.Store.Current.ContainsKey("s1"), "the listing");
+        rig.Time.Advance(TimeSpan.FromMinutes(1));
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 2, "the fire-time read");
+        rig.Time.Advance(PendingWakeUps.SettleDelay);
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 3, "the settle read");
+
+        rig.Source.Answer(SessionWakeUpsRead.Of(SessionWakeUpsReadKind.Unreachable));
+        rig.Time.Advance(PendingWakeUps.OverdueEvery);
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 4, "the first failed read");
+        rig.Time.Advance(TimeSpan.FromMinutes(1));
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 5, "the first retry");
+
+        rig.Time.Advance(TimeSpan.FromMinutes(1));
+        await Quiet();
+        await Assert.That(rig.Source.Reads.Count).IsEqualTo(5);
+        rig.Time.Advance(TimeSpan.FromMinutes(1));
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 6, "the retry after the back-off");
+    }
+
+    /// Minting the read's token can throw, and an idle session has no other trigger to read it again.
+    [Test]
+    public async Task A_read_that_throws_is_retried() {
+        using var rig = Build();
+        rig.Source.Respond = (_, _) => Task.FromException<SessionWakeUpsRead>(new IOException("no token"));
+        rig.Directory.Rows.AddOrUpdate(Row("a1", "s1"));
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 1, "the failed first read");
+
+        rig.Source.Answer(FakeWakeUpSource.Listing(("pending", rig.In(TimeSpan.FromMinutes(30)), "Read CI")));
+        rig.Time.Advance(PendingWakeUps.OverdueEvery);
+        await WaitUntilAsync(() => rig.Store.Current.ContainsKey("s1"), "the retry");
+    }
+
+    /// The server answered at some point after the read went out, so only a read sent after the expiry confirms the
+    /// wake-up past it.
+    [Test]
+    public async Task A_listing_requested_before_the_expiry_does_not_confirm_past_it() {
+        using var rig = Build();
+        var fireAt = rig.In(TimeSpan.FromMinutes(1));
+        var expires = fireAt + PendingWakeUps.UnconfirmedExpiry;
+        rig.Source.Answer(FakeWakeUpSource.Listing(("pending", fireAt, "Read CI")));
+        rig.Directory.Rows.AddOrUpdate(Row("a1", "s1"));
+        await WaitUntilAsync(() => rig.Store.Current.ContainsKey("s1"), "the listing");
+        rig.Time.Advance(TimeSpan.FromMinutes(1));
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 2, "the fire-time read");
+        rig.Time.Advance(PendingWakeUps.SettleDelay);
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 3, "the settle read");
+
+        var gate = new TaskCompletionSource<SessionWakeUpsRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Source.Respond = (_, ct) => gate.Task.WaitAsync(ct);
+        rig.Time.Advance(expires - TimeSpan.FromSeconds(10) - rig.Time.GetUtcNow());
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 4, "the read sent before the expiry");
+        rig.Time.Advance(TimeSpan.FromSeconds(20));
+        rig.Source.Answer(SessionWakeUpsRead.Of(SessionWakeUpsReadKind.Unreachable));
+        gate.SetResult(FakeWakeUpSource.Listing(("pending", fireAt, "Read CI")));
+
+        await WaitUntilAsync(() => !rig.Store.Current.ContainsKey("s1"), "the wake-up gone after the next attempt");
+    }
+
+    /// The store reads nothing more once halted, so a listing restored then would stay until a sign-in.
+    [Test]
+    public async Task A_read_in_flight_when_reads_halt_restores_nothing() {
+        using var rig = Build();
+        var gate = new TaskCompletionSource<SessionWakeUpsRead>(TaskCreationOptions.RunContinuationsAsynchronously);
+        rig.Source.Respond = (session, ct) => session == "s2"
+            ? gate.Task.WaitAsync(ct)
+            : Task.FromResult(SessionWakeUpsRead.Of(SessionWakeUpsReadKind.Unsupported));
+        rig.Directory.Rows.AddOrUpdate(Row("a2", "s2"));
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 1, "the read in flight");
+        rig.Directory.Rows.AddOrUpdate(Row("a1", "s1"));
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 2, "the unsupported read");
+
+        gate.SetResult(FakeWakeUpSource.Listing(("pending", rig.In(TimeSpan.FromMinutes(5)), "Read CI")));
+        await Quiet();
+
+        await Assert.That(rig.Store.Current.Count).IsEqualTo(0);
+    }
+
     /// A system timer counts no time the machine spends asleep, so the store never waits on one for hours: a wait
     /// armed for a fire time two hours out would fire two hours late after a sleep.
     [Test]

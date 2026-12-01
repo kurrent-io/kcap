@@ -138,16 +138,20 @@ public sealed class PendingWakeUps : IDisposable {
         Tick();
     }
 
-    /// The moments a session asks to be read again: a failed read's retry, and for each pending wake-up its fire time,
-    /// then its settle delay, then every overdue interval, with one read at the point the server would have dropped it.
+    /// The moments a session asks to be read again: for each pending wake-up its fire time, then its settle delay, then
+    /// every overdue interval, with one read at the point the server would have dropped it. While reads keep failing,
+    /// the backed-off retry stands in for all but that last read.
     static IEnumerable<DateTimeOffset> ReadMoments(Entry entry) {
         var attempted = entry.AttemptedAt;
-        if (entry.Failures > 0 && attempted is { } failedAt) yield return failedAt + RetryAfter(entry.Failures);
+        var retrying = entry.Failures > 0 && attempted is not null;
+        if (retrying) yield return attempted!.Value + RetryAfter(entry.Failures);
         if (entry.Value is not { } value) yield break;
         foreach (var item in value.Items) {
             var settled = item.FireAt + SettleDelay;
             var expires = item.FireAt + UnconfirmedExpiry;
-            if (attempted is not { } at || at < item.FireAt) yield return item.FireAt;
+            if (retrying) {
+                if (attempted < expires) yield return expires;
+            } else if (attempted is not { } at || at < item.FireAt) yield return item.FireAt;
             else if (at < settled) yield return settled;
             else if (at < expires && at + OverdueEvery > expires) yield return expires;
             else yield return at + OverdueEvery;
@@ -185,7 +189,7 @@ public sealed class PendingWakeUps : IDisposable {
     }
 
     void Drain() {
-        List<(string Session, long Version)> due = [];
+        List<(string Session, long Version, DateTimeOffset Requested)> due = [];
         CancellationToken ct;
         lock (_lock) {
             if (_disposed) return;
@@ -199,11 +203,11 @@ public sealed class PendingWakeUps : IDisposable {
                     entry.Due = false;
                     entry.AttemptedAt = now;
                     _inFlight.Add(session);
-                    due.Add((session, entry.Version));
+                    due.Add((session, entry.Version, now));
                 }
             ScheduleNext(now);
         }
-        foreach (var (session, version) in due) _ = ReadAsync(session, version, ct);
+        foreach (var (session, version, requested) in due) _ = ReadAsync(session, version, requested, ct);
     }
 
     /// Under the lock. A wake-up is dropped once the server would have dropped it, when no read has listed it since that
@@ -241,20 +245,21 @@ public sealed class PendingWakeUps : IDisposable {
         _timer.Change(wait, Timeout.InfiniteTimeSpan);
     }
 
-    async Task ReadAsync(string session, long version, CancellationToken ct) {
+    async Task ReadAsync(string session, long version, DateTimeOffset requested, CancellationToken ct) {
         try {
             var read = await _source.ReadAsync(session, ct).ConfigureAwait(false);
-            Apply(session, version, read);
+            Apply(session, version, requested, read);
         } catch (OperationCanceledException) {
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: wake-ups: {ex.Message}");
+            Apply(session, version, requested, SessionWakeUpsRead.Of(SessionWakeUpsReadKind.Unreachable));
         } finally {
             lock (_lock) _inFlight.Remove(session);
             Tick();
         }
     }
 
-    void Apply(string session, long version, SessionWakeUpsRead read) {
+    void Apply(string session, long version, DateTimeOffset requested, SessionWakeUpsRead read) {
         lock (_lock) {
             if (_disposed || !_entries.TryGetValue(session, out var entry) || entry.Version != version) return;
             switch (read.Kind) {
@@ -265,15 +270,17 @@ public sealed class PendingWakeUps : IDisposable {
                         .Select(w => new PendingWakeUp(w.WakeUpId, w.FireAt, w.Prompt, w.State == "claimed"))
                         .ToList();
                     entry.Failures = 0;
-                    entry.Value = items.Count == 0 ? null : new SessionWakeUps(items, _time.GetUtcNow());
+                    entry.Value = items.Count == 0 ? null : new SessionWakeUps(items, requested);
                     break;
                 case SessionWakeUpsReadKind.Refused:
                     entry.Failures = 0;
                     entry.Value = null;
                     break;
+                // Reads still in flight answer under a version that no longer matches, so none restores a wake-up.
                 case SessionWakeUpsReadKind.Unsupported:
                     _halted = true;
                     foreach (var each in _entries.Values) {
+                        each.Version = ++_nextVersion;
                         each.Value = null;
                         each.Failures = 0;
                     }
