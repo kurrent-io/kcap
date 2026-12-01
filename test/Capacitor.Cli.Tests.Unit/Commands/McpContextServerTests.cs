@@ -74,13 +74,13 @@ public sealed class McpContextServerTests : IDisposable {
 
     [Test]
     [NotInParallel]
-    public async Task The_bridge_file_is_read_once_and_deleted() {
+    public async Task A_respawned_server_reads_the_same_bridge_file() {
         var path = WriteBridgeFile(BridgeUrl);
 
-        var exit = await McpContextServer.RunAsync(path, "read_log", new StringReader(ListRequest), new StringWriter());
+        var first  = await McpContextServer.RunAsync(path, "read_log", new StringReader(ListRequest), new StringWriter());
+        var second = await McpContextServer.RunAsync(path, "read_log", new StringReader(ListRequest), new StringWriter());
 
-        await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(File.Exists(path)).IsFalse();
+        await Assert.That((first, second)).IsEqualTo((0, 0));
         var environment = Environment.GetEnvironmentVariables().Cast<DictionaryEntry>().Select(e => e.Value as string);
         await Assert.That(environment.Any(v => v is not null && v.Contains(Token, StringComparison.Ordinal))).IsFalse();
     }

@@ -10,13 +10,18 @@ public class ContextBridgeFilesTests {
 
     [TempDir] public required TempDir Tmp { get; init; }
 
+    /// A harness that restarts its MCP servers, or an ACP reconnect, respawns the context server on the same file; only the
+    /// daemon's retire of the agent removes it.
     [Test]
-    public async Task The_bridge_file_is_gone_once_the_server_has_read_it() {
+    public async Task The_bridge_file_stays_readable_until_the_daemon_deletes_it() {
         var path = ContextBridgeFiles.Write(Tmp.Path, Url);
 
-        await Assert.That(ContextBridgeFile.ReadOnce(path)).IsEqualTo(Url);
-        await Assert.That(File.Exists(path)).IsFalse();
-        await Assert.That(ContextBridgeFile.ReadOnce(path)).IsNull();
+        await Assert.That(ContextBridgeFile.Read(path)).IsEqualTo(Url);
+        await Assert.That(ContextBridgeFile.Read(path)).IsEqualTo(Url);
+
+        ContextBridgeFiles.Delete(path);
+
+        await Assert.That(ContextBridgeFile.Read(path)).IsNull();
     }
 
     [Test, ExcludeOn(OS.Windows)]

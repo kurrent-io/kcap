@@ -2,10 +2,10 @@ using System.Security.Cryptography;
 
 namespace Capacitor.Cli.Daemon.Services.ContextLog;
 
-/// <summary>The writing half of the one-shot file that hands a context bridge URL to <c>kcap mcp context</c>,
-/// which reads it once and deletes it. The URL is never put in argv, an environment value or a config file; only this
-/// file's path is. The owner-only directory keeps out other OS users, not sibling agents: they run as the same user
-/// and can read a file whose server has not yet consumed it.</summary>
+/// <summary>The writing half of the file that hands a context bridge URL to <c>kcap mcp context</c>, which may read it
+/// again on a respawn; the daemon deletes it when the agent stops. The URL is never put in argv, an environment value or
+/// a config file; only this file's path is. The owner-only directory keeps out other OS users, not sibling agents: they
+/// run as the same user and can read it while the agent runs.</summary>
 internal static class ContextBridgeFiles {
     const string DirectoryName = "context-bridge";
 
@@ -33,7 +33,7 @@ internal static class ContextBridgeFiles {
         return path;
     }
 
-    /// <summary>Removes the file if the server has not already; never throws.</summary>
+    /// <summary>Removes the file; never throws.</summary>
     public static void Delete(string path) {
         try {
             File.Delete(path);
