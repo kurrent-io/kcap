@@ -36,6 +36,7 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
     readonly StrongBox<WireMockServer?>   _attachmentsApi = new();
     readonly StrongBox<FakeTimeProvider?> _clock          = new();
     UserHome?                             _home;
+    DaemonConfig?                         _config;
 
     // Worktrees under a resolved root, so a host's own path and the hold's spell the tree alike, as Codex's cwd does.
     AgentOrchestrator Orch => field ??= AgentOrchestratorHarness.BuildOrchestrator(
@@ -43,6 +44,7 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         allowedRepoPath: _repo.Path, extraRuntimeFactories: [_factory, _failing, _codex],
         configure: c => {
             _home          = c.Home;
+            _config        = c;
             c.WorktreeRoot = CanonicalPath.Resolve(c.WorktreeRoot);
         },
         httpClientFactory: _attachmentsApi.Value is { } api ? new UrlHttpClientFactory(api.Url!) : null,
@@ -232,6 +234,45 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
 
         await Assert.That(r.Reason).IsEqualTo(SharedWorkspaceLaunchFailureCodes.PathAlreadyShared);
         await Assert.That(Holds.Find("g1")!.FinalOutcome).IsNull();
+    }
+
+    /// <summary>Reads the holds file as lost, as a daemon restarting on an unreadable one would.</summary>
+    void LoseTheHoldsFile() {
+        File.WriteAllText(Path.Combine(_config!.Store.StateDirectory(_config.Name), SharedWorkspaceHolds.FileName), "{not json");
+        Holds.Load();
+    }
+
+    /// <summary>With the holds unknown, nothing proves the tree unheld, so a host's exit keeps it while a guest runs
+    /// there or its ledger would resume there.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Host_exit_under_unknown_holds_keeps_a_tree_a_guest_names(bool guestLedgeredOnly) {
+        var host  = await AdoptedHost();
+        var guest = await Launch(Cmd("guest") with { SharedWorkspace = new("g1", HeldPath) });
+        if (guestLedgeredOnly) {
+            guest.ResumePending = true;
+            await Exit(guest);
+        }
+        LoseTheHoldsFile();
+
+        await Exit(host);
+
+        await Assert.That(Directory.Exists(host.Worktree.Path)).IsTrue();
+    }
+
+    /// <summary>A stopped resume entry discarded while the holds are unknown leaves a tree a guest still runs in.</summary>
+    [Test]
+    public async Task A_discarded_host_entry_under_unknown_holds_keeps_a_tree_a_guest_names() {
+        var host = await AdoptedHost();
+        await Launch(Cmd("guest") with { SharedWorkspace = new("g1", HeldPath) });
+        host.ResumePending = true;
+        await Exit(host);
+        LoseTheHoldsFile();
+
+        await Orch.HandleStopAgent("host");
+
+        await Assert.That(Directory.Exists(host.Worktree.Path)).IsTrue();
     }
 
     [Test]

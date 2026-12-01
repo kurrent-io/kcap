@@ -7,7 +7,8 @@ namespace Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 /// <summary>Which shared worktrees are held and by whom, in one owner-only file written through on every
 /// change. A file that exists but cannot be read makes the holds <em>unknown</em>, and stays unknown
 /// through later writes: a sweep deletes what is not held, so an empty reading would delete what the
-/// lost file held. Paths are stored resolved, and only the path recorded here is ever launched into.</summary>
+/// lost file held. A teardown therefore also asks which agents name a tree before removing it. Paths are
+/// stored resolved, and only the path recorded here is ever launched into.</summary>
 internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimeProvider time) {
     public const string FileName = "shared-workspaces.json";
 
