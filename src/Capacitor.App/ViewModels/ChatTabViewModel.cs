@@ -550,6 +550,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public Func<string, Action>? InputSending { get; init; }
     public ComposerPicker? Picker { get; init; }
     public HeapReclaimer? Reclaimer { get; init; }
+    /// The composer's "Continue with…" chip; null where the session cannot take another agent.
+    public ContinueWithViewModel? ContinueWith { get; init; }
     /// Raised once a turn has gone to the channel and was not refused.
     public event Action? TurnSubmitted;
     volatile string? _sessionId;

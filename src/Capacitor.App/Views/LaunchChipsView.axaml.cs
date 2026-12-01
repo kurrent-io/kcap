@@ -25,6 +25,15 @@ public partial class LaunchChipsView : UserControl {
         set => SetValue(LeadingProperty, value);
     }
 
+    public static readonly StyledProperty<bool> ShowsAgentPolicyProperty =
+        AvaloniaProperty.Register<LaunchChipsView, bool>(nameof(ShowsAgentPolicy), defaultValue: true);
+
+    /// False hides the permission and Codex posture chips, for a launch whose policy is not chosen here.
+    public bool ShowsAgentPolicy {
+        get => GetValue(ShowsAgentPolicyProperty);
+        set => SetValue(ShowsAgentPolicyProperty, value);
+    }
+
     static LaunchChipsView() {
         LeadingProperty.Changed.AddClassHandler<LaunchChipsView>((view, e) => view.ReplaceLeading(e.OldValue as Control, e.NewValue as Control));
     }

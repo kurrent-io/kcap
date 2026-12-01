@@ -71,7 +71,7 @@ sealed class GroupChatRig : IDisposable {
         Key: "remote:a1", Origin: AgentOrigin.Remote, Id: "a1", SessionId: "s-host", Kind: "agent", Vendor: "claude", Status: "Running",
         CreatedAt: DateTime.UnixEpoch, RepoPath: null, Title: null, Model: null, RequesterDisplay: null,
         WorktreePath: null, WorkLocation: null, BorrowedFrom: null, MachineBadge: "mac-mini",
-        RepoGroupKey: "", RepoGroupLabel: "", CheckoutKey: "", CheckoutLabel: "") {
+        RepoGroupKey: "", RepoGroupLabel: "", CheckoutKey: "", CheckoutLabel: "", OwnerIsViewer: true) {
         GroupChat = groupId is null ? null : new() { GroupId = groupId, Role = GroupChatRoles.Host, IsMain = true },
     };
 

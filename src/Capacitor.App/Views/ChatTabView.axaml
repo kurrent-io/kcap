@@ -1154,7 +1154,7 @@
                         <TextBox x:Name="ComposerInput" Classes="kcapEmbedded" Text="{Binding ComposerText}" AcceptsReturn="True" TextWrapping="Wrap"
                                  AutomationProperties.Name="Message the agent" MinHeight="44" MaxHeight="160" Padding="0" PlaceholderText="Write a message" IsVisible="{Binding ShowsComposerInput}"
                                  IsEnabled="{Binding !HasTerminalMenu}" />
-                        <Grid ColumnDefinitions="Auto,*,Auto,Auto">
+                        <Grid ColumnDefinitions="Auto,Auto,*,Auto,Auto">
                             <!-- The hint exists only while the gate is shut, which is exactly when a tooltip
                                  is suppressed by default. -->
                             <Button x:Name="AttachButton" Classes="kcapGhost kcapIcon" IsVisible="{Binding ShowsComposer}"
@@ -1164,14 +1164,28 @@
                                     Margin="0,0,10,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                                 <views:AppIcon Kind="Paperclip" Size="16" />
                             </Button>
-                            <TextBlock Grid.Column="1" Text="{Binding ComposerHint}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapFaintBrush}"
+                            <Button x:Name="ContinueWithChip" Grid.Column="1" Classes="kcapChip" Margin="0,0,10,0"
+                                    IsVisible="{Binding ContinueWith.IsOffered, FallbackValue=False}"
+                                    AutomationProperties.Name="Continue with another agent"
+                                    Height="24" Padding="10,0" VerticalContentAlignment="Center" CornerRadius="7" Cursor="Hand">
+                                <StackPanel Orientation="Horizontal" Spacing="6">
+                                    <views:AppIcon Kind="ArrowLeftRight" Size="14" VerticalAlignment="Center" />
+                                    <TextBlock Text="Continue with…" FontSize="{StaticResource KcapFontSizeBody}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <Button.Flyout>
+                                    <Flyout Placement="TopEdgeAlignedLeft" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel">
+                                        <views:ContinueWithFlyout DataContext="{Binding ContinueWith}" />
+                                    </Flyout>
+                                </Button.Flyout>
+                            </Button>
+                            <TextBlock Grid.Column="2" Text="{Binding ComposerHint}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapFaintBrush}"
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
-                            <Button x:Name="InterruptButton" Grid.Column="2" Classes="kcapChip" Content="{Binding InterruptLabel}"
+                            <Button x:Name="InterruptButton" Grid.Column="3" Classes="kcapChip" Content="{Binding InterruptLabel}"
                                     Command="{Binding InterruptCommand}" IsVisible="{Binding ShowsInterrupt}"
                                     ToolTip.Tip="{Binding InterruptTip}" ToolTip.ShowOnDisabled="True" Margin="12,0,0,0"
                                     BorderThickness="1" Height="24" Padding="10,0" VerticalContentAlignment="Center"
                                     FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" CornerRadius="7" Cursor="Hand" />
-                            <StackPanel Grid.Column="3" Orientation="Horizontal" Spacing="1" Margin="8,0,0,0" IsVisible="{Binding ShowsComposer}">
+                            <StackPanel Grid.Column="4" Orientation="Horizontal" Spacing="1" Margin="8,0,0,0" IsVisible="{Binding ShowsComposer}">
                                 <Button x:Name="SendButton" Classes="kcapPrimary" Classes.alone="{Binding !ShowsMarks}" Content="{Binding SendLabel}" Command="{Binding SendCommand}"
                                         Height="24" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
                                 <Button x:Name="SendModeButton" Classes="kcapPrimary" IsVisible="{Binding ShowsMarks}" Classes.sendIdle="{Binding !#SendButton.IsEffectivelyEnabled}" Width="{StaticResource KcapMinTargetSize}" Height="24" Padding="0" CornerRadius="0,7,7,0"
