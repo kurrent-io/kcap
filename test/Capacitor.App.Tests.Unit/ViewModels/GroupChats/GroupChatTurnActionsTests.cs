@@ -62,6 +62,18 @@ public class GroupChatTurnActionsTests {
         await Assert.That(vm.Rows.Single().Text).IsEqualTo(text);
     });
 
+    /// The server refuses a retry of an ask whose guest was made main, so the line offers none.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task An_ask_whose_guest_became_main_says_so_and_offers_no_retry() => Run(async (rig, vm) => {
+        await ShowAsync(rig, "host", Turn(GroupChatStates.Failed, kind: GroupChatTurnKinds.Ask, reason: GroupChatTurnFailureCodes.RecipientBecameMain, messageId: Sent));
+
+        var row = vm.Rows.Single();
+        await Assert.That(row.Text).IsEqualTo("Codex became the main agent, so this question wasn't asked. Send it as a message instead.");
+        await Assert.That(row.ActionLabel).IsNull();
+        await Assert.That(row.FallbackLabel).IsNull();
+    });
+
     /// A guest's question runs beside the main's work: it neither queues behind it nor queues it.
     [Test]
     [NotInParallel("AvaloniaSession")]

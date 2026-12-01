@@ -11,4 +11,5 @@ public static class GroupChatTurnFailureCodes {
     public const string MessageTooLargeForTransport = "message_too_large_for_transport";
     public const string SliceUnavailable = "slice_unavailable";
     public const string HostNotResumable = "host_not_resumable";
+    public const string RecipientBecameMain = "recipient_became_main";
 }

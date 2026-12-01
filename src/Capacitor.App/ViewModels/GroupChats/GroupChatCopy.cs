@@ -78,6 +78,9 @@ public static class GroupChatCopy {
 
     public static string AskNotResumable(string agentLabel) => $"{agentLabel}'s session couldn't be resumed to answer. Retry once it can.";
 
+    public static string AskRecipientBecameMain(string agentLabel) =>
+        $"{agentLabel} became the main agent, so this question wasn't asked. Send it as a message instead.";
+
     public static string Divider(string agentLabel) => $"{agentLabel} is now the main agent";
 
     public static string Joined(string agentLabel) => $"{agentLabel} joined";
