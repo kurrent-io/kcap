@@ -372,6 +372,20 @@ public class GroupTranscriptFeedTests {
         await Assert.That(rig.Feeds["c"].OlderRequests).IsEqualTo(0);
     }
 
+    /// A session whose window holds no timed line sets no floor, yet still has older lines to bring in.
+    [Test]
+    public async Task Requesting_older_pages_a_session_with_no_timed_line() {
+        using var rig = new Rig();
+        rig.CompleteRefresh();
+        var untimed = new ProjectedLine(new ChatProjectionResult([new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: "untimed")], [], []), 10);
+        rig.Feeds["h"].Seed(true, untimed);
+        rig.Feeds["c"].Seed(false, Prompt(1, T0.AddSeconds(6), "<envelope>…a"), Text(2, T0.AddSeconds(7), "codex seven"));
+        rig.Feed.ReadAppended();
+
+        await Assert.That(rig.Feed.RequestOlder()).IsTrue();
+        await Assert.That(rig.Feeds["h"].OlderRequests).IsEqualTo(1);
+    }
+
     [Test]
     public async Task An_older_page_prepends_without_a_reset() {
         using var rig = new Rig(null, MainChanged(1, T0.AddSeconds(5), "codex"));
