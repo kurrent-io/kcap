@@ -913,13 +913,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<DateTimeOffset>? usageClock = null, IObservable<Unit>? signInCompleted = null,
             IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, Action<string>? openLink = null,
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
-            ChatMarks? chatMarks = null)
+            ChatMarks? chatMarks = null, IObservable<string>? cardAgentIds = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
-               findMemory: findMemory, chatMarks: chatMarks) { }
+               findMemory: findMemory, chatMarks: chatMarks, cardAgentIds: cardAgentIds) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -932,7 +932,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<Unit>? signInCompleted = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null,
             Action<string>? openLink = null, IObservable<AgentViewerAccess>? viewerAccess = null,
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
-            ChatMarks? chatMarks = null) {
+            ChatMarks? chatMarks = null, IObservable<string>? cardAgentIds = null) {
         Topics = new(_items, chatMarks);
         Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
         ShowsMarks = chatMarks is not null;
@@ -980,7 +980,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 .Subscribe(_ => lookup.Restart(SenderLabels(Topics.Everything()))).DisposeWith(_disposables);
         }
         Cards = new PendingCardsViewModel(
-            agentId, origin, sessionId ?? Observable.Return<string?>(null), permissions, _rootSubject,
+            cardAgentIds ?? Observable.Return(agentId), origin, sessionId ?? Observable.Return<string?>(null), permissions, _rootSubject,
             localDaemonOnAppServer, viewerAccess);
         _hasPendingCards = Cards.WhenAnyValue(c => c.HasPendingCards)
             .ToProperty(this, x => x.HasPendingCards, initialValue: Cards.HasPendingCards)
