@@ -41,6 +41,7 @@ public static class GroupTimeline {
             var rank = entry.Kind == GroupChatEntryKinds.Message ? PromptRank : NoteRank;
             blocks.Add((entry.At, rank, null, null, [($"entry:{entry.Cursor}", line, entry.At)]));
         }
+        var entryTimes = blocks.Select(b => b.At).ToArray();
 
         foreach (var (sessionId, lines) in input.Sessions.OrderBy(s => s.Key, StringComparer.Ordinal)) {
             var isHost = sessionId == detail.HostSessionId;
@@ -53,17 +54,24 @@ public static class GroupTimeline {
             List<(string Key, ProjectedLine Line, DateTimeOffset At)>? run = null;
             var runAt = default(DateTimeOffset);
             var runStart = 0L;
+            // A run continues as a new part below each entry recorded while it streams, so its later lines append.
+            var partAt = default(DateTimeOffset);
+            var partStart = 0L;
+            var continued = false;
             DateTimeOffset? previous = null;
 
             void Close() {
                 if (run is not { Count: > 0 }) return;
-                var main = segments.LastOrDefault(s => s.StartsAt is not { } starts || starts <= runAt);
-                // A turn queued for the old main can run after the switch; its rows must not read as the new main's.
-                if (owner is not null && main is not null && main.ParticipantId != owner.ParticipantId)
-                    run.Insert(0, ($"late:{sessionId}:{runStart}", Note(GroupChatCopy.LateAnswer(agentLabel(owner.Vendor)), runAt), runAt));
+                if (!continued) {
+                    var main = segments.LastOrDefault(s => s.StartsAt is not { } starts || starts <= runAt);
+                    // A turn queued for the old main can run after the switch; its rows must not read as the new main's.
+                    if (owner is not null && main is not null && main.ParticipantId != owner.ParticipantId)
+                        run.Insert(0, ($"late:{sessionId}:{runStart}", Note(GroupChatCopy.LateAnswer(agentLabel(owner.Vendor)), runAt), runAt));
+                }
                 var header = owner is null ? default((string, ProjectedLine)?)
-                    : ($"author:{sessionId}:{runStart}", Author(owner.Vendor, agentLabel(owner.Vendor), runAt));
-                blocks.Add((runAt, RunRank, owner?.ParticipantId, header, run));
+                    : ($"author:{sessionId}:{partStart}", Author(owner.Vendor, agentLabel(owner.Vendor), partAt));
+                blocks.Add((partAt, RunRank, owner?.ParticipantId, header, run));
+                continued = true;
             }
 
             foreach (var line in lines) {
@@ -79,8 +87,14 @@ public static class GroupTimeline {
                 if (isPrompt || (run is null && isHost)) {
                     Close();
                     run = [];
-                    runAt = at;
-                    runStart = line.Offset;
+                    runAt = partAt = at;
+                    runStart = partStart = line.Offset;
+                    continued = false;
+                } else if (run is not null && entryTimes.Any(e => e > partAt && e <= at)) {
+                    Close();
+                    run = [];
+                    partAt = at;
+                    partStart = line.Offset;
                 }
                 // Before its first prompt a participant's session holds only launch output and injected history.
                 if (run is null) continue;

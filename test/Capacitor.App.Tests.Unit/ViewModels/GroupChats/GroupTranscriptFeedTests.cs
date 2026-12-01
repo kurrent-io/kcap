@@ -203,6 +203,31 @@ public class GroupTranscriptFeedTests {
         await Assert.That(texts.IndexOf("late host")).IsLessThan(texts.IndexOf("on it"));
     }
 
+    /// An entry recorded while the main's run streams sits at its own time; the run's later lines then append below it.
+    [Test]
+    [Arguments(GroupChatEntryKinds.Message)]
+    [Arguments(GroupChatEntryKinds.MainChanged)]
+    [Arguments(GroupChatEntryKinds.ParticipantJoined)]
+    public async Task An_entry_recorded_mid_run_keeps_the_runs_later_lines_appending(string kind) {
+        using var rig = new Rig(null, MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"));
+        rig.Ready(codex: [Prompt(1, T0.AddSeconds(8), "<envelope>…go on"), Text(2, T0.AddSeconds(9), "on it")]);
+        var entry = kind switch {
+            GroupChatEntryKinds.Message => Message(3, T0.AddSeconds(10), "and this"),
+            GroupChatEntryKinds.MainChanged => MainChanged(3, T0.AddSeconds(10), "host"),
+            _ => MainChanged(3, T0.AddSeconds(10), "codex") with { Kind = GroupChatEntryKinds.ParticipantJoined },
+        };
+        rig.Add(entry);
+        await Assert.That(rig.Feed.ReadAppended().Status).IsEqualTo(FeedStatus.Ok);
+
+        foreach (var (offset, text) in new[] { (3L, "still going"), (4L, "and done") }) {
+            rig.Feeds["c"].Append(Text(offset, T0.AddSeconds(10 + offset), text));
+            var read = rig.Feed.ReadAppended();
+
+            await Assert.That(read.Status).IsEqualTo(FeedStatus.Ok);
+            await Assert.That(Texts(read.Lines)[^1]).IsEqualTo(text);
+        }
+    }
+
     [Test]
     public async Task A_newly_linked_session_is_opened() {
         using var rig = new Rig();
