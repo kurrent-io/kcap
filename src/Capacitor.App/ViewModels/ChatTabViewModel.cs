@@ -11,6 +11,7 @@ using Avalonia.Threading;
 using Capacitor.App.ProgressiveDisclosure;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels.Composer;
+using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
@@ -1570,8 +1571,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     void SwitchFeed(string key, Func<string, IChatTranscriptFeed> open) {
         // A released tab's runs belong to the monitor that took its feed; this tab reads nothing more.
         if (_feedReleased) return;
-        Topics.Reset(key);
-        Bookmarks.Reset(key);
+        Topics.Reset(GroupFeedKey.MarksKeyOf(key));
+        Bookmarks.Reset(GroupFeedKey.MarksKeyOf(key));
         HasProgressiveDisclosureMarks = false;
         _items.Clear();
         // A recall on screen gives way to the draft it replaced, or that draft would be stranded.
@@ -2061,8 +2062,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 // Skip everything the new source replays: it may be history, not receipts. The feed
                 // names where that history ends — anything past it arrived after and can acknowledge.
                 RebaseQueuedMessages(read.SnapshotOffset ?? CurrentOffset ?? 0);
-                Topics.Reset(_feedKey);
-                Bookmarks.Reset(_feedKey);
+                Topics.Reset(_feedKey is { } marks ? GroupFeedKey.MarksKeyOf(marks) : null);
+                Bookmarks.Reset(_feedKey is { } bookmarks ? GroupFeedKey.MarksKeyOf(bookmarks) : null);
                 _items.Clear();
                 _history.ClearForReplay();
                 _pendingTools.Clear();
