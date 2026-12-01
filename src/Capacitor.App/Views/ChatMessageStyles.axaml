@@ -71,6 +71,7 @@
     </Style>
     <Style Selector="views|ChatMessageRow views|MessageCopyButton Button.kcapIcon,
                      views|ReplyFooter views|MessageCopyButton Button.kcapIcon,
+                     views|ReplyFooter Button.askAbout,
                      views|MessageMarks Button.kcapIcon">
         <Setter Property="Padding" Value="4" />
         <Setter Property="MinWidth" Value="24" />
@@ -87,12 +88,14 @@
     <Style Selector="views|ChatMessageRow TextBlock.messageTime,
                      views|ChatMessageRow views|MessageCopyButton,
                      views|ReplyFooter TextBlock.messageTime,
-                     views|ReplyFooter views|MessageCopyButton">
+                     views|ReplyFooter views|MessageCopyButton,
+                     views|ReplyFooter Button.askAbout">
         <Setter Property="Opacity" Value="0" />
         <Setter Property="IsHitTestVisible" Value="False" />
     </Style>
     <Style Selector="views|ReplyFooter.revealed TextBlock.messageTime,
                      views|ReplyFooter.revealed views|MessageCopyButton,
+                     views|ReplyFooter.revealed Button.askAbout,
                      views|ReplyFooter.revealed Button.topicHere,
                      views|ReplyFooter.revealed Button.bookmarkHere">
         <Setter Property="Opacity" Value="1" />

@@ -13,7 +13,7 @@ namespace Capacitor.App.ViewModels.GroupChats;
 /// The workspace's own input while no group takes sends; the group's messages route while one does, read or not. A grouped send
 /// carries a client-made message id, kept across a retry after an unknown outcome so the server records it once.
 /// The server holds a message posted while a guest joins, so it reads as accepted and its turn shows it waiting.
-/// A send goes to the main unless a guest was picked with @.
+/// A send goes to the main unless a guest was picked with @; only then does it carry the message it is about.
 public sealed class GroupChatInput : ChatInput {
     public const string AttachUnavailable = "Attachments aren't available in a conversation with more than one agent yet";
     public const string Unconfirmed = "delivery unconfirmed — check the chat before sending again";
@@ -34,7 +34,7 @@ public sealed class GroupChatInput : ChatInput {
     bool _sending;
     string? _notice;
     /// The last send whose outcome is unknown; sending the same text to the same recipient again repeats its id.
-    (string Text, string? Recipient, Guid Id)? _unconfirmed;
+    (string Text, string? Recipient, Guid? Pointed, Guid Id)? _unconfirmed;
     bool _disposed;
 
     /// <param name="vendorCapabilities">The pinned daemon's per-vendor capabilities, which say whose asks run read-only.</param>
@@ -53,6 +53,7 @@ public sealed class GroupChatInput : ChatInput {
                 if (groupId is not null || _notice != NotPermitted) _notice = null;
                 _unconfirmed = null;
                 Recipient = null;
+                Pointed = null;
                 RaiseAsk();
             }
             _groupId = groupId;
@@ -93,7 +94,16 @@ public sealed class GroupChatInput : ChatInput {
     /// Set by <see cref="Pick"/>; dropped once its token's text is edited or removed.
     public ComposerRecipient? Recipient { get; private set; }
 
+    public PointedMessage? Pointed { get; private set; }
+
+    public Guid? PointedMessageId => Pointed?.MessageId;
+
     public string? RecipientLabel => Recipient is { } recipient ? $"Asking {recipient.Display}" : null;
+
+    public string? PointedLabel => Pointed is { } pointed ? $"Asking about {pointed.AuthorDisplay}: {pointed.Excerpt}" : null;
+
+    /// Asks the composer to open the participant picker at its caret.
+    public event Action? MentionRequested;
 
     public void Pick(ParticipantMention row, int start, int length) {
         Recipient = new(row.ParticipantId, row.Display, start, length);
@@ -108,6 +118,31 @@ public sealed class GroupChatInput : ChatInput {
         Recipient = null;
         RaiseAsk();
     }
+
+    public void PointAt(PointedMessage message) {
+        Pointed = message;
+        RaiseAsk();
+        MentionRequested?.Invoke();
+    }
+
+    public void ClearPointer() {
+        if (Pointed is null) return;
+        Pointed = null;
+        RaiseAsk();
+    }
+
+    /// The group message a chat line at <paramref name="offset"/> is about: the latest one at or before it.
+    /// Null before the group's first message, which covers the host's own history.
+    public PointedMessage? PointerAt(long offset) {
+        if (Read is not { } state) return null;
+        var entry = state.Entries.LastOrDefault(e => e is { Kind: GroupChatEntryKinds.Message, MessageId: not null, Text: not null }
+            && GroupFeedOffsets.IsAtOrAfter(offset, e.At));
+        if (entry is null) return null;
+        var author = entry.Author?.Vendor is { Length: > 0 } vendor ? _agentLabel(vendor) : entry.Author?.Display ?? "";
+        return new(entry.MessageId!.Value, author, PointedMessage.ExcerptOf(entry.Text!));
+    }
+
+    public bool CanAskAbout(long offset) => Guests().Count > 0 && PointerAt(offset) is not null;
 
     IReadOnlyList<ParticipantMention> Guests() {
         if (Read is not { IsOpen: true } state) return [];
@@ -156,8 +191,10 @@ public sealed class GroupChatInput : ChatInput {
         if (!CanAcceptText || ct.IsCancellationRequested) return ChatSendOutcome.Rejected;
         if (attachmentIds.Count > 0) return Settle(ChatSendOutcome.Rejected, AttachUnavailable);
         var recipient = Recipient?.ParticipantId;
-        var id = _unconfirmed is { } last && (last.Text, last.Recipient) == (text, recipient) ? last.Id : Guid.NewGuid();
-        var request = new PostGroupChatMessageRequestDto { MessageId = id, Text = text, RecipientParticipantId = recipient };
+        if (recipient is null) ClearPointer();
+        var pointed = PointedMessageId;
+        var id = _unconfirmed is { } last && (last.Text, last.Recipient, last.Pointed) == (text, recipient, pointed) ? last.Id : Guid.NewGuid();
+        var request = new PostGroupChatMessageRequestDto { MessageId = id, Text = text, RecipientParticipantId = recipient, PointedMessageId = pointed };
         _sending = true;
         _notice = null;
         Raise();
@@ -166,12 +203,13 @@ public sealed class GroupChatInput : ChatInput {
             call = await _client.PostAsync(groupId, request, ct);
             if (call.Kind == GroupChatCallKind.Unknown) call = await _client.PostAsync(groupId, request, ct);
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
-            _unconfirmed = (text, recipient, id);
+            _unconfirmed = (text, recipient, pointed, id);
             return Settle(ChatSendOutcome.Unconfirmed, Unconfirmed);
         }
-        _unconfirmed = call.Kind == GroupChatCallKind.Unknown ? (text, recipient, id) : null;
+        _unconfirmed = call.Kind == GroupChatCallKind.Unknown ? (text, recipient, pointed, id) : null;
         if (call.Kind == GroupChatCallKind.Ok) {
             Recipient = null;
+            Pointed = null;
             RaiseAsk();
         }
         return call.Kind switch {
@@ -241,6 +279,9 @@ public sealed class GroupChatInput : ChatInput {
         if (_disposed) return;
         this.RaisePropertyChanged(nameof(Recipient));
         this.RaisePropertyChanged(nameof(RecipientLabel));
+        this.RaisePropertyChanged(nameof(Pointed));
+        this.RaisePropertyChanged(nameof(PointedMessageId));
+        this.RaisePropertyChanged(nameof(PointedLabel));
         this.RaisePropertyChanged(nameof(Hint));
     }
 

@@ -1184,6 +1184,17 @@
                         </Border>
                         <views:AttachmentChipStrip x:Name="ChipStrip" Tray="{Binding Tray}"
                                                    IsVisible="{Binding Tray.HasAttachments}" />
+                        <Grid x:Name="PointedHeader" ColumnDefinitions="Auto,*,Auto" ColumnSpacing="6"
+                              IsVisible="{Binding GroupInput.PointedLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}">
+                            <views:AppIcon Kind="MessageCircleQuestionMark" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                            <TextBlock Grid.Column="1" Text="{Binding GroupInput.PointedLabel, FallbackValue=''}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                       Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                            <Button x:Name="ClearPointerButton" Grid.Column="2" Classes="kcapGhost kcapIcon" Click="OnClearPointerClick"
+                                    AutomationProperties.Name="Stop asking about this message" ToolTip.Tip="Stop asking about this message"
+                                    Width="20" Height="20" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                <views:AppIcon Kind="X" Size="12" />
+                            </Button>
+                        </Grid>
                         <StackPanel x:Name="RecipientChip" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Left"
                                     AutomationProperties.Name="{Binding GroupInput.RecipientLabel, FallbackValue=''}"
                                     IsVisible="{Binding GroupInput.RecipientLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}">

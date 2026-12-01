@@ -191,8 +191,26 @@ public partial class ChatTabView : UserControl {
         _sendSubscription = DataContext is ChatTabViewModel vm
             ? new CompositeDisposable(
                 Observable.FromEvent(h => vm.TurnSubmitted += h, h => vm.TurnSubmitted -= h).Subscribe(_ => ResumeFollowing()),
-                Observable.FromEvent(h => vm.Drafted += h, h => vm.Drafted -= h).Subscribe(_ => FocusDraft()))
+                Observable.FromEvent(h => vm.Drafted += h, h => vm.Drafted -= h).Subscribe(_ => FocusDraft()),
+                vm.GroupInput is { } group
+                    ? Observable.FromEvent(h => group.MentionRequested += h, h => group.MentionRequested -= h).Subscribe(_ => OpenMention())
+                    : Disposable.Empty)
             : null;
+    }
+
+    /// Types an "@" at the caret, which opens the participant picker there. Posted like a draft, after the menu hands focus back.
+    void OpenMention() => Dispatcher.UIThread.Post(() => {
+        ComposerInput.Focus();
+        var text = ComposerInput.Text ?? "";
+        var caret = Math.Clamp(ComposerInput.CaretIndex, 0, text.Length);
+        var mention = caret > 0 && !char.IsWhiteSpace(text[caret - 1]) ? " @" : "@";
+        ComposerInput.Text = text[..caret] + mention + text[caret..];
+        ComposerInput.CaretIndex = caret + mention.Length;
+    }, DispatcherPriority.Input);
+
+    void OnClearPointerClick(object? sender, RoutedEventArgs e) {
+        (DataContext as ChatTabViewModel)?.GroupInput?.ClearPointer();
+        ComposerInput.Focus();
     }
 
     // Posted, so a draft made from a menu is focused after the menu hands focus back.

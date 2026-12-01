@@ -31,7 +31,7 @@ public enum ChatTabPhase { Waiting, Reading, Missing, Unavailable, Failed }
 /// Feed identity is part of the read generation: a distinct feed key clears the rows and installs a
 /// fresh feed in one UI-thread step, and any read still in flight for the old source completes
 /// under a stale generation and is discarded.
-public sealed class ChatTabViewModel : ReactiveObject, IComposer {
+public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis {
     internal static readonly TimeSpan PollInterval = TimeSpan.FromMilliseconds(500);
     /// How long a send may go unechoed while the agent is not working before Enter is pressed once
     /// more, and again before the row says the agent has not picked it up. Outlasts the echo of a
@@ -559,6 +559,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     /// The group composer, while this chat's sends can go to a group.
     public GroupChatInput? GroupInput => _input as GroupChatInput;
+
+    public bool CanAskAbout(ChatItemViewModel item) => item.Key is { } key && GroupInput?.CanAskAbout(key.Line) == true;
+
+    public void AskAbout(ChatItemViewModel item) {
+        if (item.Key is { } key && GroupInput is { } group && group.PointerAt(key.Line) is { } pointed) group.PointAt(pointed);
+    }
     /// Raised once a turn has gone to the channel and was not refused.
     public event Action? TurnSubmitted;
     volatile string? _sessionId;
