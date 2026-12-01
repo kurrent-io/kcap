@@ -260,7 +260,21 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         await Exit(host);
 
         await Assert.That(Directory.Exists(host.Worktree.Path)).IsTrue();
-        await Assert.That((_launcher.KeepingTreeLinkCleanups, _launcher.CleanupCalls)).IsEqualTo((1, 0));
+        await Assert.That(_launcher.Unlinked(host.Worktree.Path)).IsFalse();
+    }
+
+    /// <summary>The link a host kept for a guest goes with the last agent that names the tree, although a shared guest
+    /// never links or unlinks a tree itself.</summary>
+    [Test]
+    public async Task The_last_agent_naming_a_kept_tree_removes_its_link() {
+        var host  = await AdoptedHost();
+        var guest = await Launch(Cmd("guest") with { SharedWorkspace = new("g1", HeldPath) });
+        LoseTheHoldsFile();
+        await Exit(host);
+
+        await Exit(guest);
+
+        await Assert.That(_launcher.Unlinked(host.Worktree.Path)).IsTrue();
     }
 
     /// <summary>A stopped resume entry discarded while the holds are unknown leaves a tree a guest still runs in.</summary>
