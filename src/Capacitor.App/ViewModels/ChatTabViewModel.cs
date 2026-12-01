@@ -15,6 +15,7 @@ using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Remote.Models;
@@ -2148,6 +2149,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
                         cursor.OpenShell = new ShellCommandItem(e.Text ?? "", SenderOf(e, offset));
                         cursor.Fresh.Add(cursor.OpenShell);
                         break;
+                    case AcpEventKind.UserMessage when e.ToolKind == ChatDisplayKind.GuestAsk:
+                        cursor.OpenGroup = null;
+                        cursor.OpenShell = null;
+                        cursor.Fresh.Add(new GuestAskItem(e.Text ?? "", SenderOf(e, offset), e.ToolResult ?? "", e.ToolName ?? "", TimeOf(e)) {
+                            Key = new(offset, message++),
+                        });
+                        break;
                     case AcpEventKind.UserMessage:
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
@@ -2157,6 +2165,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
                         break;
                     // A whitespace-only message, often written beside a tool call, would be a row with nothing in
                     // it. It still takes its index, so the keys of the messages after it, and their bookmarks, hold.
+                    case AcpEventKind.AssistantText when e.ToolKind == ChatDisplayKind.GuestAnswer:
+                        cursor.OpenGroup = null;
+                        cursor.OpenShell = null;
+                        cursor.Fresh.Add(new GuestAnswerItem(Guid.TryParse(e.ToolCallId, out var answered) ? answered : Guid.Empty, e.Text ?? "",
+                            e.ToolResult ?? "", e.ToolName ?? "", e.SessionMode == AgentPostures.ReadOnly, TimeOf(e)) { Key = new(offset, message++) });
+                        break;
                     case AcpEventKind.AssistantText when string.IsNullOrWhiteSpace(e.Text):
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
@@ -2386,6 +2400,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     IEnumerable<SenderLabel> SenderLabels(IEnumerable<ChatItemViewModel> items, ReceiptCandidates? candidates = null) {
         foreach (var item in items) {
             var label = item is UserTurnItem turn ? turn.Sender
+                : item is GuestAskItem ask ? ask.Sender
                 : item is ShellCommandItem { HasCommand: true } shell ? shell.Sender : null;
             if (label is null) continue;
             if (!_observedReceipts.ContainsKey(label))

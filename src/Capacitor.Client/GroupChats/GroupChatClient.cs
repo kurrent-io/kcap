@@ -31,6 +31,12 @@ public sealed class GroupChatClient(ICapacitorHttpClient http, Func<string?> ser
     public Task<GroupChatCall<GroupChatWriteResponseDto>> CancelTurnAsync(string groupId, Guid turnId, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, ApiRoutes.GroupChatTurnCancel(groupId, turnId), null, Json.GroupChatWriteResponseDto, ct);
 
+    public Task<GroupChatCall<GroupChatWriteResponseDto>> AcceptOutputAsync(string groupId, Guid turnId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, ApiRoutes.GroupChatTurnAcceptOutput(groupId, turnId), null, Json.GroupChatWriteResponseDto, ct);
+
+    public Task<GroupChatCall<GroupChatWriteResponseDto>> RetryAsync(string groupId, Guid turnId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, ApiRoutes.GroupChatTurnRetry(groupId, turnId), null, Json.GroupChatWriteResponseDto, ct);
+
     public Task<GroupChatCall<GroupChatDetailDto>> GetAsync(string groupId, CancellationToken ct) =>
         SendAsync(HttpMethod.Get, ApiRoutes.GroupChat(groupId), null, Json.GroupChatDetailDto, ct);
 

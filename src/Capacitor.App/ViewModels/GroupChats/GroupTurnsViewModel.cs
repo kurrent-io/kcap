@@ -8,14 +8,18 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.GroupChats;
 
-/// The group's open and unresolved turns as lines above the composer. A guest's introduction is never a line of its
-/// own: while it runs the guest reads as joining, and a failed join reads as such. "Edit and resend" only drafts the
-/// message back into the composer. A guest's failed main turn may be handed to a live or resumable host, once and only on
-/// the user's word. A line the user acted on stays hidden until the group's detail changes.
+/// The group's open and unresolved turns as lines above the composer, questions to guests among them. A guest's
+/// introduction is never a line of its own: while it runs the guest reads as joining, and a failed join reads as such.
+/// An unclear turn offers its latest output or a retry, a failed one a retry; "Edit and resend" only drafts the message
+/// back into the composer, for a refused turn or one whose agent is no longer main. A guest's failed main turn may be
+/// handed to a live or resumable host, once and only on the user's word. A line the user acted on stays hidden until the
+/// group's detail changes; an action the server refused says why on its line.
 public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
     public const string CancelAction = "Cancel";
     public const string StopAction = "Stop";
     public const string ResendAction = "Edit and resend";
+    public const string RetryAction = "Retry";
+    public const string UseLatestAction = "Use latest output";
 
     readonly IGroupChatClient _client;
     readonly Func<string, string> _agentLabel;
@@ -30,6 +34,10 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
     readonly Dictionary<string, string> _switchFailures = new(StringComparer.Ordinal);
     /// Why the post after a switch failed; the host is main by then, so the offer is gone.
     readonly Dictionary<string, string> _postFailures = new(StringComparer.Ordinal);
+    /// Why a Retry or Use latest output did nothing; the line stays.
+    readonly Dictionary<string, string> _actionFailures = new(StringComparer.Ordinal);
+    /// Turns whose Retry or Use latest output is out.
+    readonly HashSet<string> _acting = new(StringComparer.Ordinal);
     /// Turns whose agent was seen working; an idle agent only reads as finished after that, never from a stale prompt wait.
     readonly HashSet<Guid> _sawWorking = [];
     readonly GroupChatSeam? _seam;
@@ -46,7 +54,10 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
         _draft = draft;
         group.State.ObserveOn(RxSchedulers.MainThreadScheduler)
             .Subscribe(state => {
-                if (Signature(state) != Signature(_state)) _dismissed.Clear();
+                if (Signature(state) != Signature(_state)) {
+                    _dismissed.Clear();
+                    _actionFailures.Clear();
+                }
                 _state = state;
                 Observe();
                 Rebuild();
@@ -95,7 +106,8 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
                 if (!participant.IsHost && participant.State == GroupChatStates.Failed)
                     rows.Add(new($"join:{participant.ParticipantId}", GroupChatCopy.JoinFailed(_agentLabel(participant.Vendor)), null, false,
                         () => Task.CompletedTask));
-            var anotherRunning = detail.Turns.Any(t => t.State == GroupChatStates.Running && t.Kind != GroupChatTurnKinds.Introduce);
+            // A guest's question runs beside the main's work, so it neither queues a turn nor waits behind one.
+            var anotherRunning = detail.Turns.Any(t => t.State == GroupChatStates.Running && t.Kind is not (GroupChatTurnKinds.Introduce or GroupChatTurnKinds.Ask));
             foreach (var turn in detail.Turns.OrderBy(t => t.RequestedAt)) {
                 if (RowOf(state, turn, anotherRunning) is { } row && !_dismissed.Contains(row.Key) && !_handedOff.Contains(row.Key)) rows.Add(row);
             }
@@ -111,38 +123,85 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
         if (turn.Kind == GroupChatTurnKinds.Introduce)
             return GroupTimeline.IsOpen(turn.State) ? new($"joining:{key}", $"{agent} is joining", null, false, () => Task.CompletedTask) : null;
 
+        var isAsk = turn.Kind == GroupChatTurnKinds.Ask;
+        var daemon = string.IsNullOrEmpty(state.Detail.DaemonName) ? GroupChatInput.UnreadDaemon : state.Detail.DaemonName;
+
         GroupTurnRow Cancel(string text, string action = CancelAction, bool running = false) =>
             new(key, text, action, running, () => CancelAsync(state.Detail.GroupId, turn.TurnId, key), actionName: $"{action} {agent}'s turn");
-        GroupTurnRow Resend(string text, bool hostMayContinue = true) {
+        GroupTurnRow Resend(string text) =>
+            new(key, text, ResendAction, false, () => ResendAsync(state, turn.MessageId, key), actionName: $"Edit and resend your message to {agent}");
+        GroupTurnRow Unclear(string text) =>
+            new(key, _actionFailures.GetValueOrDefault(key) ?? text, UseLatestAction, false,
+                () => ActAsync(key, ct => _client.AcceptOutputAsync(state.Detail.GroupId, turn.TurnId, ct), daemon),
+                RetryAction, () => ActAsync(key, ct => _client.RetryAsync(state.Detail.GroupId, turn.TurnId, ct), daemon),
+                actionName: $"Use {agent}'s latest output", fallbackName: $"Retry {agent}'s turn");
+        GroupTurnRow Failed(string text, bool hostMayContinue = true) {
+            // The server retries a main turn only on a participant that is still main; after a switch the message is drafted.
+            if (!isAsk && participant is { IsMain: false }) return Resend(text);
             var host = hostMayContinue && !_handingOff.Contains(key) && !_postFailures.ContainsKey(key) ? HostToContinue(state, turn) : null;
             var continueWith = host is null ? null : $"Continue with {_agentLabel(host.Vendor)}";
-            return new(key, _postFailures.GetValueOrDefault(key) ?? _switchFailures.GetValueOrDefault(key) ?? text, ResendAction, false, () => ResendAsync(state, turn.MessageId, key),
+            return new(key, _postFailures.GetValueOrDefault(key) ?? _switchFailures.GetValueOrDefault(key) ?? _actionFailures.GetValueOrDefault(key) ?? text,
+                RetryAction, false, () => ActAsync(key, ct => _client.RetryAsync(state.Detail.GroupId, turn.TurnId, ct), daemon),
                 continueWith, host is null ? null : () => ContinueWithHostAsync(state, turn.MessageId, host, key),
-                actionName: $"Edit and resend your message to {agent}", fallbackName: continueWith is null ? null : $"{continueWith} in place of {agent}");
+                actionName: $"Retry {agent}'s turn", fallbackName: continueWith is null ? null : $"{continueWith} in place of {agent}");
         }
 
-        if (turn.State is GroupChatStates.Running || (turn.State == GroupChatStates.Waiting && !anotherRunning)) {
+        if (turn.State is GroupChatStates.Running || (turn.State == GroupChatStates.Waiting && (isAsk || !anotherRunning))) {
             if (Answered(state, turn)) return null;
         }
+
+        if (isAsk)
+            return turn.State switch {
+                GroupChatStates.Waiting => Cancel($"Waiting for {agent} to answer"),
+                GroupChatStates.Running => Cancel($"{agent} is answering", StopAction, running: true),
+                GroupChatStates.Held => Cancel("Waiting for approval"),
+                GroupChatStates.Unclear => Unclear($"{agent} stopped without a clear answer"),
+                GroupChatStates.Refused => Resend($"{agent} can't take questions right now"),
+                GroupChatStates.Failed => turn.Reason switch {
+                    GroupChatTurnFailureCodes.LaunchFailed => Failed($"{agent} couldn't start"),
+                    GroupChatTurnFailureCodes.NotDelivered => Failed($"Your question didn't reach {agent}"),
+                    GroupChatTurnFailureCodes.AgentStopped => Failed($"{agent} stopped before answering"),
+                    GroupChatTurnFailureCodes.SessionMoved => Failed($"{agent} moved to another session before answering"),
+                    GroupChatTurnFailureCodes.TurnFailed => Failed(GroupChatCopy.AskFailed(agent, FailureOf(state, turn.TurnId))),
+                    GroupChatTurnFailureCodes.HostNotResumable => Failed(GroupChatCopy.AskNotResumable(agent)),
+                    GroupChatTurnFailureCodes.GroupClosed => new(key, $"The conversation closed before {agent} answered", null, false, () => Task.CompletedTask),
+                    _ => Failed($"{agent} didn't answer"),
+                },
+                _ => null,
+            };
 
         return turn.State switch {
             GroupChatStates.Waiting => Cancel(anotherRunning ? $"Queued for {agent}" : $"Waiting for {agent}"),
             GroupChatStates.Running => Cancel($"{agent} is working", StopAction, running: true),
             GroupChatStates.Held => Cancel("Waiting for approval"),
-            GroupChatStates.Unclear => Resend($"{agent} stopped without a clear finish"),
-            GroupChatStates.Refused => Resend($"{agent} can't take messages right now", hostMayContinue: false),
+            GroupChatStates.Unclear => Unclear($"{agent} stopped without a clear finish"),
+            GroupChatStates.Refused => Resend($"{agent} can't take messages right now"),
             GroupChatStates.Failed => turn.Reason switch {
-                GroupChatTurnFailureCodes.LaunchFailed => Resend($"{agent} couldn't start"),
-                GroupChatTurnFailureCodes.NotDelivered => Resend($"Your message didn't reach {agent}"),
-                GroupChatTurnFailureCodes.AgentStopped => Resend($"{agent} stopped before answering"),
-                GroupChatTurnFailureCodes.SessionMoved => Resend($"{agent} moved to another session before answering", hostMayContinue: false),
-                GroupChatTurnFailureCodes.TurnFailed => Resend(GroupChatCopy.TurnFailed(agent, FailureOf(state, turn.TurnId))),
-                GroupChatTurnFailureCodes.HostNotResumable => Resend(GroupChatCopy.NotResumable(agent), hostMayContinue: false),
+                GroupChatTurnFailureCodes.LaunchFailed => Failed($"{agent} couldn't start"),
+                GroupChatTurnFailureCodes.NotDelivered => Failed($"Your message didn't reach {agent}"),
+                GroupChatTurnFailureCodes.AgentStopped => Failed($"{agent} stopped before answering"),
+                GroupChatTurnFailureCodes.SessionMoved => Failed($"{agent} moved to another session before answering", hostMayContinue: false),
+                GroupChatTurnFailureCodes.TurnFailed => Failed(GroupChatCopy.TurnFailed(agent, FailureOf(state, turn.TurnId))),
+                GroupChatTurnFailureCodes.HostNotResumable => Failed(GroupChatCopy.NotResumable(agent), hostMayContinue: false),
                 GroupChatTurnFailureCodes.GroupClosed => new(key, $"The conversation closed before {agent} answered", null, false, () => Task.CompletedTask),
-                _ => Resend($"{agent} didn't answer", hostMayContinue: false),
+                _ => Failed($"{agent} didn't answer", hostMayContinue: false),
             },
             _ => null,
         };
+    }
+
+    /// Sends a turn action once; success hides the line until the turn changes, a refusal says why on it.
+    async Task ActAsync(string key, Func<CancellationToken, Task<GroupChatCall<GroupChatWriteResponseDto>>> act, string daemon) {
+        if (!_acting.Add(key)) return;
+        _actionFailures.Remove(key);
+        try {
+            var call = await act(CancellationToken.None);
+            if (call.Kind == GroupChatCallKind.Ok) _dismissed.Add(key);
+            else _actionFailures[key] = GroupChatCopy.TurnActionFailure(call.Kind, call.Code, daemon);
+        } finally {
+            _acting.Remove(key);
+            Rebuild();
+        }
     }
 
     /// The host, when a guest's main turn on a user's message failed and the host can take it: running, or stopped and

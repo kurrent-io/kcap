@@ -37,4 +37,13 @@ public static class ChatDisplayKind {
     /// The header naming which agent wrote a group chat reply; its label is the Text, its vendor rides in ToolName.
     /// Display-only: never sent on a wire.
     public const string ReplyAuthor = "reply_author";
+
+    /// A group chat question to a guest, on a user message: the guest's label is in ToolResult, its vendor in ToolName.
+    /// Display-only: never sent on a wire.
+    public const string GuestAsk = "guest_ask";
+
+    /// A guest's answer to a question, on an assistant message: the guest's label is in ToolResult, its vendor in ToolName,
+    /// the turn it answers in ToolCallId, and SessionMode is read_only when the guest's vendor enforces a read-only answer.
+    /// Display-only: never sent on a wire.
+    public const string GuestAnswer = "guest_answer";
 }

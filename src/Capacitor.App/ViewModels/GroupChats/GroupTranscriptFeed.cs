@@ -1,6 +1,7 @@
 using System.Globalization;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.ContextLog;
 
 namespace Capacitor.App.ViewModels.GroupChats;
 
@@ -32,6 +33,8 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
     readonly List<(int Seq, string SessionId, long Offset, ITimer Timer)> _holds = [];
     readonly CancellationTokenSource _lifetime = new();
     readonly IDisposable _stateSubscription;
+    readonly IDisposable? _capabilitySubscription;
+    IReadOnlyDictionary<string, string[]>? _capabilities;
     readonly ITimer _wake;
     bool _wakeArmed;
     DateTimeOffset? _lastRead;
@@ -49,8 +52,11 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
 
     /// <param name="openSession">Opens a windowed sub-feed (<see cref="OpenSession"/>) and holds its access lease until disposed.</param>
     /// <param name="agentLabel">A vendor token's display name.</param>
+    /// <param name="vendorCapabilities">The pinned daemon's capabilities per vendor; a guest's answer reads as read-only only
+    /// where its vendor advertises that it enforces it.</param>
     public GroupTranscriptFeed(IGroupChatFeedSource group, Func<string, IPagedTranscriptFeed> openSession,
-            Func<string, string> agentLabel, TimeProvider time, Action<string> log) {
+            Func<string, string> agentLabel, TimeProvider time, Action<string> log,
+            IObservable<IReadOnlyDictionary<string, string[]>?>? vendorCapabilities = null) {
         _group = group;
         _openSession = openSession;
         _agentLabel = agentLabel;
@@ -58,6 +64,9 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         _log = log;
         _wake = time.CreateTimer(_ => OnWakeElapsed(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         _stateSubscription = group.State.Subscribe(OnState);
+        _capabilitySubscription = vendorCapabilities?.Subscribe(capabilities => {
+            lock (_lock) _capabilities = capabilities;
+        });
     }
 
     /// A session's feed as a group reads it: its latest window, without injected history, under its own access lease.
@@ -292,7 +301,9 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         var visible = new List<(string, ProjectedLine, DateTimeOffset)>();
         DateTimeOffset? previous = null;
         var shown = _delivered is null ? null : new HashSet<string>(_delivered, StringComparer.Ordinal);
-        foreach (var line in GroupTimeline.Build(input, _agentLabel, shown)) {
+        var capabilities = _capabilities;
+        foreach (var line in GroupTimeline.Build(input, _agentLabel, shown,
+                     vendor => capabilities?.GetValueOrDefault(vendor)?.Contains(HostedVendorCapabilities.AskReadOnly) == true)) {
             var at = TimeOf(line.Line) ?? previous ?? state.Detail.CreatedAt;
             previous = at;
             if (floor is null || at >= floor) visible.Add((line.Key, line.Line, at));
@@ -386,6 +397,7 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         }
         _wake.Dispose();
         _stateSubscription.Dispose();
+        _capabilitySubscription?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
         foreach (var feed in feeds) {

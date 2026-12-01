@@ -7,7 +7,9 @@ namespace Capacitor.App.ViewModels.GroupChats;
 
 /// Wraps a workspace's own session info, feed opener, session ids and card agent ids. While no group is
 /// known every wrapper passes its input through unchanged.
-public sealed class GroupChatSeam(GroupChatSession group, IAgentDirectory directory) {
+/// <param name="vendorCapabilities">The pinned daemon's capabilities per vendor, which say whose answers are read-only.</param>
+public sealed class GroupChatSeam(GroupChatSession group, IAgentDirectory directory,
+        IObservable<IReadOnlyDictionary<string, string[]>?>? vendorCapabilities = null) {
     public const string StartingStatus = "Starting";
 
     /// The feed key names the host's own key and the group, never the main, so a main change never switches the feed.
@@ -21,7 +23,7 @@ public sealed class GroupChatSeam(GroupChatSession group, IAgentDirectory direct
             Func<string, string> agentLabel, TimeProvider time, Action<string> log) =>
         own is null ? null
         : key => GroupFeedKey.TryParse(key, out _, out _)
-            ? new GroupTranscriptFeed(group, openSession, agentLabel, time, log)
+            ? new GroupTranscriptFeed(group, openSession, agentLabel, time, log, vendorCapabilities)
             : own(key);
 
     /// The main's session id while an open group is followed; the own one until the main has a session.

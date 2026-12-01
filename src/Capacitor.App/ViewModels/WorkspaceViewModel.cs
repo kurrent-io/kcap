@@ -382,7 +382,8 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                 .Filter(r => r.Key == $"local:{agentId}")
                 .SelectMany(changes => changes.Where(c => c.Reason != ChangeReason.Remove).Select(c => c.Current));
             group = new GroupChatSession(row, groupChat.Client, groupChat.Lane, groupChat.Availability, time, LogGroupChat).DisposeWith(_disposables);
-            seam = new GroupChatSeam(group, groupChat.Directory);
+            seam = new GroupChatSeam(group, groupChat.Directory,
+                PinnedDaemon(daemon, groupChat).Select(d => (IReadOnlyDictionary<string, string[]>?)d?.HostedVendorCapabilities));
             participants = new GroupParticipantsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor).DisposeWith(_disposables);
             WorkContext.Participants = participants;
             _linkedFeeds = (sessionId, vendor) => groupChat.OpenSession(sessionId, vendor, time, LogGroupChat);

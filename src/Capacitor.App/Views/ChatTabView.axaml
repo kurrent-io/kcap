@@ -548,6 +548,68 @@
                         <TextBlock Classes="toolKindChip" Text="{Binding Label}" VerticalAlignment="Center" />
                     </StackPanel>
                 </DataTemplate>
+                <DataTemplate x:DataType="gc:GuestAskItem">
+                    <views:ChatMessageRow Classes="askRow" Background="Transparent" Margin="{DynamicResource KcapTranscriptGap}" Timestamp="{Binding Time}">
+                        <views:ChatMessageRow.Author>
+                            <MultiBinding Converter="{x:Static views:FirstTextConverter.Instance}">
+                                <Binding Path="Sender.Title" />
+                                <Binding Path="$parent[ItemsControl].((vm:ChatTabViewModel)DataContext).UserTitle" />
+                            </MultiBinding>
+                        </views:ChatMessageRow.Author>
+                        <Border Classes="userTurn" HorizontalAlignment="Right">
+                            <DockPanel Classes="messageLayout">
+                                <StackPanel x:Name="AskRecipient" DockPanel.Dock="Top" Orientation="Horizontal" Spacing="6" HorizontalAlignment="Right"
+                                            Margin="0,0,0,4" AutomationProperties.Name="{Binding RecipientLabel}">
+                                    <ContentControl VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                                                    Content="{Binding RecipientVendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
+                                    <TextBlock Classes="toolKindChip" Text="{Binding RecipientLabel}" VerticalAlignment="Center" />
+                                </StackPanel>
+                                <StackPanel Classes="messageFooter" Orientation="Horizontal" Spacing="2">
+                                    <TextBlock Classes="chatTime messageTime" Text="{Binding Time.Label}" AutomationProperties.HelpText="{Binding Time.Tip}"
+                                               IsVisible="{Binding Time, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                    <views:MessageMarks ReadsFromRight="True" />
+                                    <views:MessageCopyButton Text="{Binding Text}" Flavor="Prompt" />
+                                </StackPanel>
+                                <Border Classes="userMessageBody">
+                                    <views:MarkdownView Text="{Binding Text}" Flavor="Prompt"
+                                                        FindQuery="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).Find.ActiveQuery}"
+                                                        OpenLink="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).OpenLinkCommand}"
+                                                        RunCode="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).RunCodeCommand}" />
+                                </Border>
+                            </DockPanel>
+                        </Border>
+                    </views:ChatMessageRow>
+                </DataTemplate>
+                <DataTemplate x:DataType="gc:GuestAnswerItem">
+                    <views:ChatMessageRow Background="Transparent" Margin="{DynamicResource KcapTranscriptGap}"
+                                          Author="{Binding AuthorDisplay}" Timestamp="{Binding Time}">
+                        <StackPanel Spacing="6">
+                            <StackPanel Orientation="Horizontal" Spacing="6" Margin="0,8,0,0" HorizontalAlignment="Left"
+                                        AutomationProperties.Name="{Binding AccessibleName}">
+                                <ContentControl VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                                                Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
+                                <TextBlock Classes="toolKindChip" Text="{Binding AuthorDisplay}" VerticalAlignment="Center" />
+                                <Border x:Name="AnswerReadOnlyTag" Classes="kcapBadge neutral" IsVisible="{Binding HasReadOnlyTag}"
+                                        AutomationProperties.Name="{Binding ReadOnlyTag}">
+                                    <StackPanel Orientation="Horizontal" Spacing="4">
+                                        <views:AppIcon Kind="Lock" Size="12" />
+                                        <TextBlock Classes="kcapStatusWord" Text="{Binding ReadOnlyTag}" />
+                                    </StackPanel>
+                                </Border>
+                            </StackPanel>
+                            <views:MarkdownView Text="{Binding Text}"
+                                                FindQuery="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).Find.ActiveQuery}"
+                                                OpenLink="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).OpenLinkCommand}"
+                                                RunCode="{Binding $parent[ItemsControl].((vm:ChatTabViewModel)DataContext).RunCodeCommand}" />
+                            <StackPanel Orientation="Horizontal" Spacing="2" HorizontalAlignment="Left">
+                                <TextBlock Classes="chatTime messageTime" Text="{Binding Time.Label}" AutomationProperties.HelpText="{Binding Time.Tip}"
+                                           IsVisible="{Binding Time, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                                <views:MessageMarks />
+                                <views:MessageCopyButton Text="{Binding Text}" Flavor="Chat" />
+                            </StackPanel>
+                        </StackPanel>
+                    </views:ChatMessageRow>
+                </DataTemplate>
                 <DataTemplate x:DataType="vm:SystemNoteItem">
                     <views:ChatCardRow>
                         <Border Classes="systemNote chatSystemCard" Margin="{DynamicResource KcapTranscriptGap}">

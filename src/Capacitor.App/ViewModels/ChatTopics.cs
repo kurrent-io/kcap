@@ -1,6 +1,7 @@
 using System.Reactive;
 using Avalonia.Collections;
 using ReactiveUI.Reactive;
+using Capacitor.App.ViewModels.GroupChats;
 
 namespace Capacitor.App.ViewModels;
 
@@ -391,13 +392,15 @@ public sealed class ChatTopics : ReactiveObject {
         _store.SetTopics(_feed, marks);
     }
 
-    static bool IsMessage(ChatItemViewModel row) => row is UserTurnItem or AssistantTextItem;
+    static bool IsMessage(ChatItemViewModel row) => row is UserTurnItem or AssistantTextItem or GuestAskItem or GuestAnswerItem;
 
     const int AnchorLength = 32;
 
     /// The start of a message's text, whitespace collapsed: what a saved mark checks its message by.
     public static string AnchorOf(ChatItemViewModel row) {
-        var text = row switch { UserTurnItem turn => turn.Text, AssistantTextItem reply => reply.Text, _ => "" };
+        var text = row switch {
+            UserTurnItem turn => turn.Text, AssistantTextItem reply => reply.Text, GuestAskItem ask => ask.Text, GuestAnswerItem answer => answer.Text, _ => "",
+        };
         var words = string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
         return words.Length <= AnchorLength ? words : words[..AnchorLength];
     }
@@ -437,6 +440,8 @@ public sealed class ChatTopics : ReactiveObject {
         var text = rows.Select(static row => row switch {
             UserTurnItem { HasText: true } turn => turn.Text,
             AssistantTextItem reply => reply.Text,
+            GuestAskItem { Text.Length: > 0 } ask => ask.Text,
+            GuestAnswerItem answer => answer.Text,
             _ => null,
         }).FirstOrDefault(static t => t is not null);
         var line = text?.Split('\n').Select(static l => l.Trim()).FirstOrDefault(static l => l.Length > 0);

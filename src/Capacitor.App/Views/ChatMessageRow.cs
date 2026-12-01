@@ -6,6 +6,7 @@ using Avalonia.Interactivity;
 using Avalonia.VisualTree;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
+using Capacitor.App.ViewModels.GroupChats;
 
 namespace Capacitor.App.Views;
 
@@ -55,6 +56,8 @@ public sealed class ChatMessageRow : Panel {
     internal (string Text, MarkdownFlavor Flavor)? MessageText => DataContext switch {
         UserTurnItem { HasText: true } prompt => (prompt.Text, MarkdownFlavor.Prompt),
         AssistantTextItem { Text.Length: > 0 } reply => (reply.Text, MarkdownFlavor.Chat),
+        GuestAskItem { Text.Length: > 0 } ask => (ask.Text, MarkdownFlavor.Prompt),
+        GuestAnswerItem { Text.Length: > 0 } answer => (answer.Text, MarkdownFlavor.Chat),
         _ => null,
     };
 

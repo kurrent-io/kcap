@@ -1,5 +1,6 @@
 using Avalonia.Collections;
 using Capacitor.App.ViewModels;
+using Capacitor.App.ViewModels.GroupChats;
 using TUnit.Assertions.Enums;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 
@@ -49,6 +50,22 @@ public class AssistantRepliesTests {
         await Assert.That(Ends(items)).IsEquivalentTo(new ChatItemViewModel[] { claude, codex }, CollectionOrdering.Matching);
         await Assert.That(codex.Reply!.Text).IsEqualTo("From Codex.");
         await Assert.That(header.Reply).IsNull();
+    }
+
+    /// A guest's answer can land between the main's rows; it is the guest's, so it splits the main's reply and joins neither half.
+    [Test]
+    public async Task A_guest_answer_never_joins_the_mains_reply() {
+        var items = Feed();
+        var before = new AssistantTextItem("Before.");
+        var answer = new GuestAnswerItem(Guid.NewGuid(), "No.", "Codex", "codex", false, null);
+        var after = new AssistantTextItem("After.");
+        items.AddRange([new UserTurnItem("go"), before, answer, after]);
+
+        await Assert.That(before.Reply!.Text).IsEqualTo("Before.");
+        await Assert.That(after.Reply!.Text).IsEqualTo("After.");
+        await Assert.That(before.Reply).IsNotSameReferenceAs(after.Reply);
+        await Assert.That(answer.Reply).IsNull();
+        await Assert.That(answer.EndsReply).IsFalse();
     }
 
     [Test]

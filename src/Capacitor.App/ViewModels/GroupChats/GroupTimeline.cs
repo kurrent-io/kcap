@@ -1,5 +1,6 @@
 using System.Globalization;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Remote.Models;
 
 namespace Capacitor.App.ViewModels.GroupChats;
@@ -27,7 +28,9 @@ public static class GroupTimeline {
     /// <param name="agentLabel">A vendor token's display name.</param>
     /// <param name="shown">Keys the chat already shows: a header among them stays, though an older page may since have put
     /// the same agent's run right before it.</param>
-    public static IReadOnlyList<TimelineLine> Build(GroupTimelineInput input, Func<string, string> agentLabel, IReadOnlySet<string>? shown = null) {
+    /// <param name="enforcesReadOnly">Whether a vendor enforces a read-only answer to a question; unknown reads as false.</param>
+    public static IReadOnlyList<TimelineLine> Build(GroupTimelineInput input, Func<string, string> agentLabel, IReadOnlySet<string>? shown = null,
+            Func<string, bool>? enforcesReadOnly = null) {
         var detail = input.Detail;
         var segments = Segments(detail, input.Entries);
         var owners = Owners(detail);
@@ -38,14 +41,20 @@ public static class GroupTimeline {
         var blocks = new List<(DateTimeOffset At, int Rank, string? Author, (string Key, ProjectedLine Line)? Header,
             List<(string Key, ProjectedLine Line, DateTimeOffset At)> Lines)>();
 
+        var askTimes = input.Entries.Where(e => e is { Kind: GroupChatEntryKinds.Message, RecipientParticipantId: not null, MessageId: not null })
+            .GroupBy(e => e.MessageId!.Value).ToDictionary(g => g.Key, g => g.First().At);
         foreach (var entry in input.Entries) {
-            if (IsRecordedIntroduction(entry, introduced) || EntryLine(entry, detail, agentLabel) is not { } line) continue;
+            if (IsRecordedIntroduction(entry, introduced) || EntryLine(entry, detail, agentLabel, enforcesReadOnly) is not { } line) continue;
             var rank = entry.Kind == GroupChatEntryKinds.Message ? PromptRank : NoteRank;
-            blocks.Add((entry.At, rank, null, null, [($"entry:{entry.Cursor}", line, entry.At)]));
+            // An answer sits right under its question, whatever the main did meanwhile.
+            var at = entry.AnswersTurnId is { } answered && detail.Turns.FirstOrDefault(t => t.TurnId == answered) is { } turn
+                && askTimes.TryGetValue(turn.MessageId, out var asked) ? asked : entry.At;
+            blocks.Add((at, rank, null, null, [($"entry:{entry.Cursor}", line, entry.At)]));
         }
         var entryTimes = blocks.Select(b => b.At).ToArray();
-        var asked = input.Entries.Where(e => e is { Kind: GroupChatEntryKinds.Message, Text.Length: > 0 }).ToList();
+        var messages = input.Entries.Where(e => e is { Kind: GroupChatEntryKinds.Message, Text.Length: > 0, AnswersTurnId: null }).ToList();
         var claimed = new HashSet<string>(StringComparer.Ordinal);
+        var runs = new List<Run>();
 
         foreach (var (sessionId, lines) in input.Sessions.OrderBy(s => s.Key, StringComparer.Ordinal)) {
             var isHost = sessionId == detail.HostSessionId;
@@ -55,28 +64,8 @@ public static class GroupTimeline {
                 introducedThrough = through.Value;
             }
             var owner = owners.GetValueOrDefault(sessionId);
-            List<(string Key, ProjectedLine Line, DateTimeOffset At)>? run = null;
-            var runAt = default(DateTimeOffset);
-            var runStart = 0L;
-            // A run continues as a new part below each entry recorded while it streams, so its later lines append.
-            var partAt = default(DateTimeOffset);
-            var partStart = 0L;
-            var continued = false;
+            Run? run = null;
             DateTimeOffset? previous = null;
-
-            void Close() {
-                if (run is not { Count: > 0 }) return;
-                if (!continued) {
-                    var main = segments.LastOrDefault(s => s.StartsAt is not { } starts || starts <= runAt);
-                    // A turn queued for the old main can run after the switch; its rows must not read as the new main's.
-                    if (owner is not null && main is not null && main.ParticipantId != owner.ParticipantId)
-                        run.Insert(0, ($"late:{sessionId}:{runStart}", Note(GroupChatCopy.LateAnswer(agentLabel(owner.Vendor)), runAt), runAt));
-                }
-                var header = owner is null ? default((string, ProjectedLine)?)
-                    : ($"author:{sessionId}:{partStart}", Author(owner.Vendor, agentLabel(owner.Vendor), partAt));
-                blocks.Add((partAt, RunRank, owner?.ParticipantId, header, run));
-                continued = true;
-            }
 
             foreach (var line in lines) {
                 // Dropped before runs form, so an introduction made before the switch never reads as a late answer.
@@ -89,36 +78,74 @@ public static class GroupTimeline {
                 }
                 var isPrompt = line.Projection.Envelopes.Any(e => e.Kind == AcpEventKind.UserMessage);
                 if (isPrompt || (run is null && isHost)) {
-                    Close();
-                    run = [];
-                    if (isPrompt && Answered(line, at, sessionId, owner) is { } message) {
+                    var message = isPrompt ? Answered(line, at, sessionId, owner) : null;
+                    if (message is not null) {
                         claimed.Add(message.Cursor);
                         if (message.At > at) at = message.At;
                     }
-                    runAt = partAt = at;
-                    runStart = partStart = line.Offset;
-                    continued = false;
-                } else if (run is not null && entryTimes.Any(e => e > partAt && e <= at)) {
-                    Close();
-                    run = [];
-                    partAt = at;
-                    partStart = line.Offset;
+                    run = new(sessionId, owner, at, line.Offset, isPrompt && IsAsk(message, at, owner));
+                    runs.Add(run);
                 }
                 // Before its first prompt a participant's session holds only launch output and injected history.
                 if (run is null) continue;
-                if ((isPrompt ? WithoutPrompt(line) : line) is { } kept) run.Add(($"{sessionId}:{line.Offset}", kept, at));
+                if ((isPrompt ? WithoutPrompt(line) : line) is { } kept) run.Lines.Add(($"{sessionId}:{line.Offset}", kept, at));
             }
-            Close();
         }
 
         // The message a run's prompt carries: the agent's clock can run behind the server's, so a run is ordered after it.
         GroupChatEntryDto? Answered(ProjectedLine prompt, DateTimeOffset at, string sessionId, GroupChatParticipantDto? owner) {
             var text = string.Concat(prompt.Projection.Envelopes.Where(e => e.Kind == AcpEventKind.UserMessage).Select(e => e.Text));
-            return asked
+            return messages
                 .Where(e => !claimed.Contains(e.Cursor) && (e.At - at).Duration() <= MaxSkew && text.Contains(e.Text!, StringComparison.Ordinal)
                     && (e.SourceSessionId == sessionId
                         || owner is not null && detail.Turns.Any(t => t.MessageId == e.MessageId && t.ParticipantId == owner.ParticipantId)))
                 .MinBy(e => (e.At - at).Duration());
+        }
+
+        // A guest's work on a question stays in its session: its answer speaks for it. Without the question's text in the
+        // prompt, the participant's turn requested nearest the run's start says what the run is.
+        bool IsAsk(GroupChatEntryDto? message, DateTimeOffset at, GroupChatParticipantDto? owner) {
+            if (message is not null) return message.RecipientParticipantId is not null;
+            if (owner is null) return false;
+            return detail.Turns.Where(t => t.ParticipantId == owner.ParticipantId && t.Kind != GroupChatTurnKinds.Introduce
+                    && (t.RequestedAt - at).Duration() <= MaxSkew)
+                .MinBy(t => (t.RequestedAt - at).Duration())?.Kind == GroupChatTurnKinds.Ask;
+        }
+
+        // A run continues as a new part below each entry, and each other session's line, that falls while it streams, so
+        // two sessions streaming at once only ever append.
+        var shownTimes = runs.Where(r => !r.IsAsk).SelectMany(r => r.Lines.Select(l => (r.SessionId, l.At))).ToList();
+        foreach (var run in runs.Where(r => !r.IsAsk)) {
+            var foreign = entryTimes.Concat(shownTimes.Where(t => t.SessionId != run.SessionId).Select(t => t.At)).Order().ToArray();
+            var part = new List<(string Key, ProjectedLine Line, DateTimeOffset At)>();
+            var partAt = run.At;
+            var partStart = run.Start;
+            var first = true;
+
+            void Close() {
+                if (part.Count == 0) return;
+                if (first) {
+                    var main = segments.LastOrDefault(s => s.StartsAt is not { } starts || starts <= run.At);
+                    // A turn queued for the old main can run after the switch; its rows must not read as the new main's.
+                    if (run.Owner is { } owner && main is not null && main.ParticipantId != owner.ParticipantId)
+                        part.Insert(0, ($"late:{run.SessionId}:{run.Start}", Note(GroupChatCopy.LateAnswer(agentLabel(owner.Vendor)), run.At), run.At));
+                    first = false;
+                }
+                var header = run.Owner is not { } author ? default((string, ProjectedLine)?)
+                    : ($"author:{run.SessionId}:{partStart}", Author(author.Vendor, agentLabel(author.Vendor), partAt));
+                blocks.Add((partAt, RunRank, run.Owner?.ParticipantId, header, part));
+                part = [];
+            }
+
+            foreach (var line in run.Lines) {
+                if (Between(foreign, partAt, line.At)) {
+                    Close();
+                    partAt = line.At;
+                    partStart = OffsetOf(line.Key);
+                }
+                part.Add(line);
+            }
+            Close();
         }
 
         var built = new List<TimelineLine>(opening);
@@ -139,12 +166,42 @@ public static class GroupTimeline {
         return built;
     }
 
+    /// Whether a sorted time list holds one after <paramref name="from"/> and at or before <paramref name="to"/>.
+    static bool Between(DateTimeOffset[] sorted, DateTimeOffset from, DateTimeOffset to) {
+        var index = Array.BinarySearch(sorted, from);
+        index = index < 0 ? ~index : index + 1;
+        while (index < sorted.Length && sorted[index] == from) index++;
+        return index < sorted.Length && sorted[index] <= to;
+    }
+
+    /// The offset a run line's key "{session}:{offset}" names.
+    static long OffsetOf(string key) => long.Parse(key.AsSpan(key.LastIndexOf(':') + 1), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture);
+
+    /// One prompt's run in one session; an ask's run is never shown.
+    sealed record Run(string SessionId, GroupChatParticipantDto? Owner, DateTimeOffset At, long Start, bool IsAsk) {
+        public List<(string Key, ProjectedLine Line, DateTimeOffset At)> Lines { get; } = [];
+    }
+
     static ProjectedLine Author(string vendor, string label, DateTimeOffset at) =>
         new(new ChatProjectionResult([new AcpEventEnvelope(
             Kind: AcpEventKind.SystemNote, Text: label, ToolKind: ChatDisplayKind.ReplyAuthor, ToolName: vendor, TimestampIso: Iso(at))], [], []), 0);
 
-    static ProjectedLine? EntryLine(GroupChatEntryDto entry, GroupChatDetailDto detail, Func<string, string> agentLabel) {
+    static ProjectedLine? EntryLine(GroupChatEntryDto entry, GroupChatDetailDto detail, Func<string, string> agentLabel,
+            Func<string, bool>? enforcesReadOnly) {
         switch (entry.Kind) {
+            case GroupChatEntryKinds.Message when entry is { AnswersTurnId: { } turnId, Text: { } answer }:
+                var guest = Find(detail, entry.ParticipantId)
+                    ?? Find(detail, detail.Turns.FirstOrDefault(t => t.TurnId == turnId)?.ParticipantId);
+                var vendor = guest?.Vendor ?? entry.Author?.Vendor ?? "";
+                return new(new ChatProjectionResult([new AcpEventEnvelope(
+                    Kind: AcpEventKind.AssistantText, Text: answer, ToolKind: ChatDisplayKind.GuestAnswer, ToolName: vendor,
+                    ToolResult: agentLabel(vendor), ToolCallId: turnId.ToString(),
+                    SessionMode: enforcesReadOnly?.Invoke(vendor) == true ? AgentPostures.ReadOnly : null, TimestampIso: Iso(entry.At))], [], []), 0);
+            case GroupChatEntryKinds.Message when entry is { RecipientParticipantId: { } recipientId, Text: { } question }:
+                var recipient = Find(detail, recipientId)?.Vendor ?? "";
+                return new(new ChatProjectionResult([new AcpEventEnvelope(
+                    Kind: AcpEventKind.UserMessage, Text: question, ToolKind: ChatDisplayKind.GuestAsk, ToolName: recipient,
+                    ToolResult: agentLabel(recipient), TimestampIso: Iso(entry.At))], [question], []), 0);
             case GroupChatEntryKinds.Message when entry.Text is { } text:
                 return new(new ChatProjectionResult(
                     [new AcpEventEnvelope(Kind: AcpEventKind.UserMessage, Text: text, TimestampIso: Iso(entry.At))], [text], []), 0);
