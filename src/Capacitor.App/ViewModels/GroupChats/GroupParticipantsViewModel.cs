@@ -18,9 +18,12 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
     GroupChatState? _state;
 
     /// <param name="agentLabel">A vendor token's display name.</param>
-    public GroupParticipantsViewModel(GroupChatSession group, IGroupChatClient client, Func<string, string> agentLabel) {
+    /// <param name="invite">Null where this view cannot bring agents in.</param>
+    public GroupParticipantsViewModel(GroupChatSession group, IGroupChatClient client, Func<string, string> agentLabel,
+            InviteChoicesViewModel? invite = null) {
         _client = client;
         _agentLabel = agentLabel;
+        Invite = invite;
         group.State.ObserveOn(RxSchedulers.MainThreadScheduler)
             .Subscribe(state => {
                 _state = state;
@@ -28,6 +31,8 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
             })
             .DisposeWith(_disposables);
     }
+
+    public InviteChoicesViewModel? Invite { get; }
 
     /// The section shows only in a group.
     public bool IsGroup => _state is not null;
@@ -50,7 +55,7 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
             var ordered = state.Detail.Participants.OrderBy(p => p.IsHost ? 0 : 1).ToList();
             foreach (var participant in ordered) {
                 if (!_rows.TryGetValue(participant.ParticipantId, out var row))
-                    _rows[participant.ParticipantId] = row = new GroupParticipantRow(participant.ParticipantId, MakeMainAsync,
+                    _rows[participant.ParticipantId] = row = new GroupParticipantRow(participant.ParticipantId, MakeMainAsync, LeaveAsync,
                         (sessionId, title) => LinkedSessionOpened?.Invoke(sessionId, title));
                 row.Update(participant, _agentLabel(participant.Vendor), Joining(state, participant), state.IsOpen);
             }
@@ -74,6 +79,13 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
         }
         var sentence = made.Kind == GroupChatCallKind.Refused ? GroupChatCopy.Refusal(made.Code, row.AgentLabel, detail.DaemonName) : "";
         row.Refusal = sentence.Length > 0 ? sentence : GroupChatCopy.Refusal(null, row.AgentLabel, detail.DaemonName);
+    }
+
+    async Task LeaveAsync(GroupParticipantRow row) {
+        if (_state?.Detail is not { } detail) return;
+        var left = await _client.LeaveAsync(detail.GroupId, row.ParticipantId, CancellationToken.None);
+        row.Refusal = left.Kind == GroupChatCallKind.Ok ? null
+            : GroupChatCopy.LeaveRefusal(left.Kind == GroupChatCallKind.Refused ? left.Code : null, row.AgentLabel, detail.DaemonName);
     }
 
     public void Dispose() => _disposables.Dispose();

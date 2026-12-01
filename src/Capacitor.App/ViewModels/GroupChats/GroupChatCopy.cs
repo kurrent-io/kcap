@@ -39,6 +39,27 @@ public static class GroupChatCopy {
 
     const string AnotherAgent = "That agent";
 
+    /// Why an invite brought no guest in.
+    public static string InviteRefusal(string? code, string agentLabel, string daemonName) => code switch {
+        GroupChatRefusalCodes.DaemonOffline => InviteOffline(daemonName),
+        GroupChatRefusalCodes.VendorNotAdvertised or GroupChatRefusalCodes.GroupClosed or GroupChatRefusalCodes.SharedWorkspaceUnsupported =>
+            Refusal(code, agentLabel, daemonName),
+        _ => $"Couldn't invite {agentLabel}. Try again.",
+    };
+
+    public static string InviteOffline(string daemonName) => $"{daemonName} is offline. Invite once it reconnects.";
+
+    /// Why a guest is still in the conversation; null when it is already gone.
+    public static string? LeaveRefusal(string? code, string agentLabel, string daemonName) => code switch {
+        GroupChatRefusalCodes.ParticipantUnknown => null,
+        GroupChatRefusalCodes.HostCannotLeave or GroupChatRefusalCodes.GroupClosed => Refusal(code, agentLabel, daemonName),
+        GroupChatRefusalCodes.DaemonOffline => $"{daemonName} is offline. Try again once it reconnects.",
+        _ => $"Couldn't remove {agentLabel}. Try again.",
+    };
+
+    public static string PostureUnenforced(string agentLabel) =>
+        $"{agentLabel} can't be held read-only on this machine. Its answers follow instructions only.";
+
     /// Why a turn's Retry or Use latest output did nothing; the line stays so the user can try again.
     public static string TurnActionFailure(GroupChatCallKind kind, string? code, string daemonName) => kind switch {
         GroupChatCallKind.Refused => code switch {
@@ -60,6 +81,8 @@ public static class GroupChatCopy {
     public static string Divider(string agentLabel) => $"{agentLabel} is now the main agent";
 
     public static string Joined(string agentLabel) => $"{agentLabel} joined";
+
+    public static string Left(string agentLabel) => $"{agentLabel} left";
 
     public static string JoinFailed(string agentLabel) => $"{agentLabel} couldn't join";
 

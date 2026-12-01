@@ -24,6 +24,9 @@ public sealed class GroupChatClient(ICapacitorHttpClient http, Func<string?> ser
             JsonContent.Create(new MakeGroupChatMainRequestDto { ParticipantId = participantId }, Json.MakeGroupChatMainRequestDto),
             Json.GroupChatWriteResponseDto, ct);
 
+    public Task<GroupChatCall<GroupChatWriteResponseDto>> LeaveAsync(string groupId, string participantId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Delete, ApiRoutes.GroupChatParticipant(groupId, participantId), null, Json.GroupChatWriteResponseDto, ct);
+
     public Task<GroupChatCall<GroupChatWriteResponseDto>> PostAsync(string groupId, PostGroupChatMessageRequestDto request, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, ApiRoutes.GroupChatMessages(groupId),
             JsonContent.Create(request, Json.PostGroupChatMessageRequestDto), Json.GroupChatWriteResponseDto, ct);
