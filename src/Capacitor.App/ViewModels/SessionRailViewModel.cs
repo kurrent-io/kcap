@@ -11,6 +11,7 @@ using System.Reactive.Subjects;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.PullRequests;
+using Capacitor.Remote.Models;
 using DynamicData;
 using DynamicData.Binding;
 using ReactiveUI.Reactive;
@@ -434,7 +435,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .DisposeWith(_disposables);
         directory.Rows.Connect()
             .Filter(_stateChanges.Select(state => (Func<AgentRow, bool>)(row => StateMatches(state, row))))
-            .QueryWhenChanged(rows => rows.Items.CountBy(row => row.Vendor, StringComparer.OrdinalIgnoreCase)
+            .QueryWhenChanged(rows => rows.Items.Where(row => !IsParticipant(row)).SelectMany(VendorsOf)
+                .CountBy(vendor => vendor, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(StringComparer.OrdinalIgnoreCase))
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Subscribe(counts => {
@@ -531,8 +533,17 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
 
     /// A row the workspace is on is always shown, whatever the filters say. A null harness set shows
     /// every vendor, one this build has never heard of included; a narrowed one shows only its own.
+    /// A group chat participant never shows, selected or not: its conversation is the host's row.
     internal static bool Admits(RailState state, IReadOnlySet<string>? shownHarnesses, AgentRow row, string? selectedKey) =>
-        row.Key == selectedKey || (StateMatches(state, row) && (shownHarnesses is null || shownHarnesses.Contains(row.Vendor)));
+        !IsParticipant(row)
+        && (row.Key == selectedKey || (StateMatches(state, row) && (shownHarnesses is null || HarnessShown(shownHarnesses, row))));
+
+    static bool IsParticipant(AgentRow row) => row.GroupChat is { Role: GroupChatRoles.Participant };
+
+    static bool HarnessShown(IReadOnlySet<string> shownHarnesses, AgentRow row) => VendorsOf(row).Any(shownHarnesses.Contains);
+
+    /// A host row holds its own vendor and every participant's.
+    static IEnumerable<string> VendorsOf(AgentRow row) => [row.Vendor, .. RailSessionViewModel.ParticipantVendorsOf(row)];
 
     static bool StateMatches(RailState state, AgentRow row) => state switch {
         RailState.Live => !row.IsEndedSession,
