@@ -16,7 +16,7 @@ using TUnit.Core.Enums;
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services.ContextLog;
 
 /// Each harness that claims the reserved context server receives it through its own channel, named afresh per launch,
-/// with only the one-shot bridge file's path in argv, environment and config, and every config outside the worktree.
+/// with only the bridge file's path in argv, environment and config, and every config outside the worktree.
 public partial class ContextServerInjectionTests {
     [TempHome] public required TempHome Home { get; init; }
 

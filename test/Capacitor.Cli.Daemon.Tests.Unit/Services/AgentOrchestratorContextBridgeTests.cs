@@ -6,7 +6,7 @@ using Capacitor.Cli.Daemon.Services.ContextLog;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
-/// A launch asking for context tools, on a runtime claiming the reserved server, gets its own context token, one-shot
+/// A launch asking for context tools, on a runtime claiming the reserved server, gets its own context token,
 /// bridge file and server id; the agent's cleanup and every failed launch revoke the token and delete both files.
 public class AgentOrchestratorContextBridgeTests {
     static LaunchAgentCommand Launch(string agentId, string repoPath, string[]? contextTools) => new(

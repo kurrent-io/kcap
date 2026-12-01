@@ -11,7 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 namespace Capacitor.Cli.Commands;
 
 /// <summary>The reserved <c>kcap-context</c> MCP server a hosted agent reads its group log and answers questions through. Its one
-/// authority is the daemon's loopback bridge URL, read from a one-shot file: no backend URL, credential or telemetry.</summary>
+/// authority is the daemon's loopback bridge URL, read from the file the daemon names: no backend URL, credential or telemetry.</summary>
 static class McpContextServer {
     const string ServerName = "kcap-context";
 
@@ -34,7 +34,7 @@ static class McpContextServer {
     }
 
     internal static async Task<int> RunAsync(string? bridgeFile, string? toolsEnv, TextReader reader, TextWriter writer) {
-        if (!TryValidateBridgeUrl(ContextBridgeFile.ReadOnce(bridgeFile), out var bridge)) {
+        if (!TryValidateBridgeUrl(ContextBridgeFile.Read(bridgeFile), out var bridge)) {
             await Console.Error.WriteLineAsync(
                 $"kcap mcp context: {ContextServerWire.BridgeFileEnvVar} must name a file holding the daemon's 127.0.0.1 context bridge URL. This server is launched by the kcap daemon; it is not meant to be run manually.");
             return 2;

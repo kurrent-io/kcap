@@ -10,7 +10,7 @@ public static class ContextServerWire {
     public const string Command    = "mcp";
     public const string Subcommand = "context";
 
-    /// <summary>Path of a one-shot 0600 file holding the bridge URL; the server reads it once, then deletes it.</summary>
+    /// <summary>Path of a 0600 file holding the bridge URL; the daemon deletes it when the agent stops.</summary>
     public const string BridgeFileEnvVar = "KCAP_CONTEXT_BRIDGE_FILE";
 
     /// <summary>Comma-separated tool names the launch exposes.</summary>

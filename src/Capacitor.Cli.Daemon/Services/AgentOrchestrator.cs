@@ -349,7 +349,7 @@ internal record AgentInstance(
     /// launch (null otherwise). Revoked on cleanup so the auto-approve path dies with the reviewer.</summary>
     public string? ReviewerBridgeToken { get; init; }
 
-    /// <summary>The context bridge minted for this launch: the URL is its revoke handle, the file the one-shot copy
+    /// <summary>The context bridge minted for this launch: the URL is its revoke handle, the file the copy
     /// <c>kcap mcp context</c> reads. Both are retired on cleanup.</summary>
     public ContextBridge? ContextBridge { get; init; }
 
