@@ -1,7 +1,9 @@
 using System.Runtime.Versioning;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
+using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -261,6 +263,25 @@ public class DaemonRunnerAntigravityFloorTests {
             .IsEqualTo("2.0.0");
         await Assert.That(new ReviewerVersionStore(stateDir, AcpVendorDescriptors.Gemini.Vendor).Affirmed)
             .IsEqualTo("3.0.0");
+    }
+
+    /// <summary>A Mac with the Antigravity app and no <c>agy</c> offers the vendor, as a hosted host and, with consent,
+    /// as a reviewer.</summary>
+    [Test]
+    public async Task Advertised_vendors_include_antigravity_with_app_only() {
+        var config = Config();
+
+        var router = new AntigravityRuntimeRouter(
+            new AntigravityHostedAgentRuntimeFactory(config, NullLoggerFactory.Instance, TimeProvider.System),
+            new AntigravityEngineRuntimeFactory(
+                config, NullLoggerFactory.Instance, TimeProvider.System,
+                findEngine: () => new AntigravityAppEngine("/Applications/Antigravity.app/Contents/Resources/bin/language_server", "2.0.1"),
+                macHost: false));
+
+        IHostedAgentRuntimeFactory[] factories = [router, new FakeFactory("claude", advertised: true)];
+
+        await Assert.That(DaemonRunner.AdvertisedVendors(factories)).IsEquivalentTo(new[] { "antigravity", "claude" });
+        await Assert.That(DaemonRunner.ComputeUnattendedVendors(factories, config)).IsEquivalentTo(new[] { "antigravity", "claude" });
     }
 
     RuntimeStartContext HostedCtx() => new(
