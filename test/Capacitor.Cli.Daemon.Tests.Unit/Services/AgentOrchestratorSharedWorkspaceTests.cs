@@ -211,6 +211,34 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         await Assert.That(_launcher.TreeLinkCleanups).IsEqualTo(0);
     }
 
+    /// <summary>A ledger that cannot be read may hold a guest's resume, so its hold is not handed to the host's next group.</summary>
+    [Test]
+    [ExcludeOn(OS.Windows)] // the read is failed through the file's mode
+    [UnsupportedOSPlatform("windows")]
+    public async Task An_unreadable_ledger_keeps_a_released_hold_from_a_takeover() {
+        await AdoptedHost();
+        Holds.AddHolder("g1", "gone-guest");
+        await Orch.SharedWorkspaces.ReleaseAsync(new("g1", "c2"));
+        var unreadable = Orch.ResumeLedger!.EntryPath("gone-guest");
+        File.WriteAllText(unreadable, "{}");
+        File.SetUnixFileMode(unreadable, UnixFileMode.None);
+
+        SharedWorkspaceResponse r;
+        try {
+            r = await Orch.SharedWorkspaces.AdoptAsync(new("g2", "host", "c3"));
+        } finally {
+            File.SetUnixFileMode(unreadable, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        await Assert.That(r.Reason).IsEqualTo(SharedWorkspaceLaunchFailureCodes.PathAlreadyShared);
+        await Assert.That(Holds.Find("g1")!.FinalOutcome).IsNull();
+    }
+
+    [Test]
+    public async Task A_guest_the_readable_ledger_does_not_name_has_ended() {
+        await Assert.That(Orch.MayStillRun("gone-guest")).IsFalse();
+    }
+
     /// <summary>A host being torn down is neither live nor resumable, so an adopt racing its exit cannot hold the
     /// tree its teardown is removing.</summary>
     [Test]

@@ -141,10 +141,12 @@ public class SharedWorkspaceCommandsTests : IDisposable {
     }
 
     [Test]
-    public async Task A_released_hold_another_live_agent_still_holds_is_not_taken_over() {
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_released_hold_a_live_or_resumable_guest_still_holds_is_not_taken_over(bool live) {
         await AdoptLiveHost();
         Holds.AddHolder("g1", "guest");
-        _agents.Live["guest"] = (HostTree, WorkLocation.Shared);
+        (live ? _agents.Live : _agents.Ledger)["guest"] = (HostTree, WorkLocation.Shared);
         await Commands.ReleaseAsync(new("g1", "c2"));
 
         var r = await Commands.AdoptAsync(new("g2", "host", "c3"));
@@ -269,6 +271,8 @@ public class SharedWorkspaceCommandsTests : IDisposable {
         public HashSet<string>                                      Naming { get; } = [];
 
         public bool NamesWorktree(string path) => Naming.Contains(path);
+
+        public bool MayStillRun(string agentId) => Live.ContainsKey(agentId) || Ledger.ContainsKey(agentId);
 
         public (string Path, WorkLocation Work)? LiveWorktreeOf(string agentId) =>
             Live.TryGetValue(agentId, out var w) ? w : null;

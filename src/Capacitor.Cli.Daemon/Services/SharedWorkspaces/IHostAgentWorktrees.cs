@@ -11,4 +11,7 @@ internal interface IHostAgentWorktrees {
 
     /// <summary>Whether an agent that is not ending runs in <paramref name="path"/>, or has a ledger entry that would resume there.</summary>
     bool NamesWorktree(string path);
+
+    /// <summary>Whether the agent runs or may resume; true while a ledger cannot be read.</summary>
+    bool MayStillRun(string agentId);
 }

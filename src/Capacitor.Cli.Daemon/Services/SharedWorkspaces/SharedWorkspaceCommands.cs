@@ -97,7 +97,7 @@ internal sealed partial class SharedWorkspaceCommands(
 
         if (holds.FindByPath(tree.Path) is { } other && other.WorkspaceId != cmd.WorkspaceId) {
             // A closed group's release leaves the tree held by its host; that host's next group takes it over.
-            if (other.WorkspaceHeld || other.Agents.Any(a => a != cmd.HostAgentId && !HasEnded(a))
+            if (other.WorkspaceHeld || other.Agents.Any(a => a != cmd.HostAgentId && agents.MayStillRun(a))
              || holds.TakeOver(other.WorkspaceId, cmd.WorkspaceId, cmd.HostAgentId) is not { } taken)
                 return Refused(SharedWorkspaceLaunchFailureCodes.PathAlreadyShared);
 
@@ -111,8 +111,6 @@ internal sealed partial class SharedWorkspaceCommands(
 
         return Held(hold);
     }
-
-    bool HasEnded(string agentId) => agents.LiveWorktreeOf(agentId) is null && agents.LedgerWorktreeOf(agentId) is null;
 
     async Task<SharedWorkspaceResponse> ReleaseAsync(string workspaceId) {
         if (holds.ReleaseWorkspace(workspaceId) is not { } hold) return new(SharedWorkspaceOutcomes.Unknown, null, null);
