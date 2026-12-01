@@ -38,16 +38,6 @@ public class TrajectoryApiTests : IDisposable {
     }
 
     [Test]
-    public async Task Legacy_dashed_subagent_stream_is_read_through_same_gate() {
-        const string id = "123456781234123412341234567890ab";
-        _server.Given(Request.Create().WithPath($"/api/streams/AgentSubsession-{id}-child/events").UsingGet())
-            .RespondWith(Response.Create().WithStatusCode(404));
-        _server.Given(Request.Create().WithPath("/api/streams/AgentSubsession-12345678-1234-1234-1234-1234567890ab-child/events").UsingGet())
-            .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"last_event_number":0,"next_from":null,"events":[{"event_number":0}]}"""));
-        await Assert.That((await Api().GetEventsAsync(id, "child")).Count).IsEqualTo(1);
-    }
-
-    [Test]
     public async Task Truncated_page_without_cursor_is_rejected() {
         Page("0", """{"last_event_number":10,"events":[{"event_number":0}]}""");
         await Assert.That(async () => await Api().GetEventsAsync("s")).Throws<JsonException>();
@@ -61,8 +51,8 @@ public class TrajectoryApiTests : IDisposable {
     }
 
     [Test]
-    public async Task Child_uses_separately_gated_stream_route() {
-        _server.Given(Request.Create().WithPath("/api/streams/AgentSubsession-s-child/events").UsingGet())
+    public async Task Child_is_read_through_the_session_agent_events_route() {
+        _server.Given(Request.Create().WithPath("/api/sessions/s/agents/child/events").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"last_event_number":0,"next_from":null,"events":[{"event_number":0}]}"""));
         var events = await Api().GetEventsAsync("s", "child");
         await Assert.That(events.Count).IsEqualTo(1);

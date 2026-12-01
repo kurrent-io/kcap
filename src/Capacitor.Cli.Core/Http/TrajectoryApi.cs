@@ -10,20 +10,13 @@ internal sealed class TrajectoryApi(ICapacitorHttpClient http, CapacitorServer s
     public async Task<JsonArray> GetEventsAsync(string sessionId, string? agentId = null, CancellationToken ct = default) {
         var path = agentId is null
             ? $"/api/sessions/{Uri.EscapeDataString(sessionId)}/events"
-            : $"/api/streams/{Uri.EscapeDataString($"AgentSubsession-{sessionId}-{agentId}")}/events";
+            : $"/api/sessions/{Uri.EscapeDataString(sessionId)}/agents/{Uri.EscapeDataString(agentId)}/events";
         var events = new JsonArray();
         var from = 0;
         long? tail = null;
         long previous = -1;
         while (true) {
-            JsonObject page;
-            try {
-                page = await ReadAsync($"{path}?from={from}&limit=500", ct);
-            } catch (CapacitorApiException ex) when (ex.Status == 404 && from == 0 && agentId is not null && Guid.TryParse(sessionId, out _)) {
-                // Older subagent streams can retain the dashed parent GUID.
-                path = $"/api/streams/{Uri.EscapeDataString($"AgentSubsession-{Guid.Parse(sessionId):D}-{agentId}")}/events";
-                page = await ReadAsync($"{path}?from=0&limit=500", ct);
-            }
+            var page = await ReadAsync($"{path}?from={from}&limit=500", ct);
             tail ??= page["last_event_number"]?.GetValue<long>()
                 ?? throw new JsonException("Event page has no tail revision.");
             if (page["events"] is not JsonArray batch) throw new JsonException("Event page has no events.");
