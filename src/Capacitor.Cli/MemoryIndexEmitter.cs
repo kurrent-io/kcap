@@ -163,7 +163,7 @@ static class MemoryIndexEmitter {
             if (Rune.GetUnicodeCategory(rune) == System.Globalization.UnicodeCategory.Control) continue;
             if (count++ >= maxScalars) break;
             if (whitespace) { sb.Append(' '); whitespace = false; }
-            sb.Append(rune.ToString());
+            sb.Append(rune);
         }
         return sb.ToString().Trim();
     }

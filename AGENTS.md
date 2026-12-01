@@ -167,7 +167,7 @@ running notes file that every PR edits.
 
 ## Tech stack
 
-- .NET 10, NativeAOT compiled
+- .NET 11, NativeAOT compiled
 - SignalR client for real-time server communication
 - TUnit for testing, WireMock.Net for HTTP mocking
 

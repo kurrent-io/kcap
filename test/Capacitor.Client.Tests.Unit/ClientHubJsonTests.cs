@@ -42,7 +42,7 @@ public class ClientHubJsonTests {
         ServerConnectionService.ConfigureHubPayload(options);
         const string wire = """{"event_id":"eec4b9d3-0178-5f89-8c98-46d56ff494d4","stream":"AgentSession-abc","event_type":"RepositoryDetected","stream_position":1,"global_position":34318975935,"timestamp":"2026-11-13T15:35:25.8451009Z","json_payload":"{}"}""";
 
-        var envelope = (StreamEventEnvelope)JsonSerializer.Deserialize(wire, options.GetTypeInfo(typeof(StreamEventEnvelope)))!;
+        var envelope = JsonSerializer.Deserialize(wire, options.GetTypeInfo<StreamEventEnvelope>())!;
 
         await Assert.That(envelope.Stream).IsEqualTo("AgentSession-abc");
         await Assert.That(envelope.StreamPosition).IsEqualTo(1UL);

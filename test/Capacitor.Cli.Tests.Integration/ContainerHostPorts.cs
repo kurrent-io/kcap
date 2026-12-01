@@ -55,7 +55,7 @@ public static class ContainerHostPorts {
 
                 return container;
             } catch (Exception ex) when (IsClash(ex) && attempt < MaxAttempts) {
-                await Console.Error.WriteLineAsync($"{container.Image.FullName}: start attempt {attempt} hit a host-port clash, retrying: {ex.Message}");
+                await Console.Error.WriteLineAsync($"{container.Image.FullName}: start attempt {attempt} hit a host-port clash, retrying: {ex.Message}", CancellationToken.None);
                 await container.DisposeAsync();
                 await Task.Delay(TimeSpan.FromSeconds(1), ct);
             } catch {

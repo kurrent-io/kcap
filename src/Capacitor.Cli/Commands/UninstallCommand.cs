@@ -229,14 +229,14 @@ sealed class UninstallCommand(
                         .RunAsync(lease, state, purge: !keepConfig, force, config.Directory, ct);
                     switch (outcome) {
                         case LocalUninstallOutcome.Purged:
-                            await console.Out.WriteLineAsync($"Purged the local server in {local.Root.Directory}.");
+                            await console.Out.WriteLineAsync($"Purged the local server in {local.Root.Directory}.", CancellationToken.None);
                             break;
                         case LocalUninstallOutcome.Uninstalled:
-                            await console.Out.WriteLineAsync($"Uninstalled the local server. Its data in {local.Root.Directory} is kept.");
+                            await console.Out.WriteLineAsync($"Uninstalled the local server. Its data in {local.Root.Directory} is kept.", CancellationToken.None);
                             break;
                     }
                 } catch (Exception ex) when (ex is LocalLifecycleException or LocalInstallFailure or LocalUpgradeFailure or IOException or UnauthorizedAccessException) {
-                    await console.Error.WriteLineAsync($"Could not remove the local server: {ex.Message}");
+                    await console.Error.WriteLineAsync($"Could not remove the local server: {ex.Message}", CancellationToken.None);
                     removalFailed = true;
                 }
                 cleanupStarted = true;

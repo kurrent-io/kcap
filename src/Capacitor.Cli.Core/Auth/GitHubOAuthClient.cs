@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using Capacitor.Cli.Core.Http;
 
 namespace Capacitor.Cli.Core.Auth;
