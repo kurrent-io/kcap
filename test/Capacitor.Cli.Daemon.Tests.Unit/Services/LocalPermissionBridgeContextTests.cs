@@ -5,6 +5,8 @@ using System.Text.Json;
 using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Daemon.Services;
+using Microsoft.AspNetCore.SignalR;
+using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -203,6 +205,26 @@ public class LocalPermissionBridgeContextTests {
 
         await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
         await Assert.That(logger.Entries.Where(e => e.Level >= LogLevel.Warning)).IsEmpty();
+    }
+
+    /// A hub failure on a live connection, or a server that never answers within the budget, is the server's problem, not
+    /// the bridge's: the read answers 503 and the agent hears the log is unavailable before its own tool timeout.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeContextTests))]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_read_the_connected_server_fails_or_holds_answers_503(bool hubFails) {
+        await using var h = await StartedAsync();
+        h.Server.State          = HubConnectionState.Connected;
+        h.Bridge.ReadLogBudget  = TimeSpan.FromMilliseconds(200);
+        var url = h.Bridge.RegisterContextToken("agent-a",
+            hubFails
+                ? (_, _) => Task.FromException<ContextLogReadResponse>(new HubException("Failed to invoke 'ReadContextLog'."))
+                : async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return Ok; },
+            clock: null, Harness.Reply);
+
+        using var response = await h.Post($"{url}{ContextServerWire.ReadLogLeaf}", """{"from":"1"}""");
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
     }
 
     const string ServerId = "kcap-context-0123456789abcdef0123456789abcdef";
