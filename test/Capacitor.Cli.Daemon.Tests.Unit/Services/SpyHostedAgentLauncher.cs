@@ -49,4 +49,11 @@ sealed class SpyHostedAgentLauncher(string vendor, string cliPath) : IHostedAgen
     public void Cleanup(AgentInstance agent) {
         CleanupCalls++;
     }
+
+    public int KeepingTreeLinkCleanups { get; private set; }
+    public int TreeLinkCleanups        { get; private set; }
+
+    public void CleanupKeepingTreeLinks(AgentInstance agent) => KeepingTreeLinkCleanups++;
+
+    public void CleanupTreeLinks(AgentInstance agent) => TreeLinkCleanups++;
 }

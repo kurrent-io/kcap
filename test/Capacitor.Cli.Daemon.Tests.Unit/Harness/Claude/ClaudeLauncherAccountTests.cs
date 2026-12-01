@@ -124,6 +124,40 @@ public class ClaudeLauncherAccountTests {
         await Assert.That(Directory.Exists(account.ProjectDir(source))).IsTrue();
     }
 
+    /// <summary>A host whose tree a shared workspace still holds leaves the project link for the guests running there
+    /// and drops only its own MCP config; the link goes once the tree does.</summary>
+    [Test]
+    public async Task A_held_tree_keeps_its_project_link_until_the_tree_goes() {
+        var source     = Home.CreateDir("repo");
+        var worktree   = Home.CreateDir("wt");
+        var accountDir = Home.CreateDir("claude-work");
+        var account    = AccountLayouts.Claude(Home, accountDir);
+        var resolved   = new ResolvedAccount(accountDir, "acct-1", "Work");
+        var mcpConfig  = Home.CreateFile("host-mcp.json", "{}");
+        Stage(account, source, "account-server");
+        IHostedAgentLauncher launcher = NewLauncher(configHome: true);
+        launcher.Prepare(Ctx(source, worktree, resolved));
+        var host = new AgentInstance(
+            "a-1", "build it", null, null, source, "claude",
+            new PtyHostedAgentRuntime("claude", new StubPtyProcess(), TimeProvider.System),
+            new WorktreeInfo(worktree, "wt-branch", source), new CancellationTokenSource(), resolved
+        ) {
+            ActivityClock = new AgentActivityClock(TimeProvider.System),
+            CreatedAt     = DateTime.UtcNow,
+            LastOutputAt  = DateTime.UtcNow,
+            McpConfigPath = mcpConfig,
+        };
+
+        launcher.CleanupKeepingTreeLinks(host);
+        var linkWhileHeld = new DirectoryInfo(account.ProjectDir(worktree)).LinkTarget;
+        var configWhileHeld = File.Exists(mcpConfig);
+        launcher.CleanupTreeLinks(host);
+
+        await Assert.That(linkWhileHeld).IsNotNull();
+        await Assert.That(configWhileHeld).IsFalse();
+        await Assert.That(Path.Exists(account.ProjectDir(worktree))).IsFalse();
+    }
+
     /// <summary>A launch in a directory it does not own linked nothing, so a link there is not its to remove.</summary>
     [Test]
     [Arguments(WorkLocation.InPlace)]

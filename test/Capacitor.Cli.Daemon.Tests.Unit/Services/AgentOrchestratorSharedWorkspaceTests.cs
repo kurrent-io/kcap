@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.SharedWorkspaces;
@@ -5,6 +6,7 @@ using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Microsoft.Extensions.Logging.Abstractions;
+using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
@@ -18,9 +20,10 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
     readonly CaptureServerConnection      _server  = new();
     readonly SpyHostedAgentRuntimeFactory _factory = new("cursor");
     readonly SpyHostedAgentRuntimeFactory _failing = new("kiro") { StartThrow = new InvalidOperationException("the agent died at start") };
+    readonly SpyHostedAgentLauncher       _launcher = new("cursor", "spy-cursor");
 
     AgentOrchestrator Orch => field ??= AgentOrchestratorHarness.BuildOrchestrator(
-        _server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+        _server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher> { ["cursor"] = _launcher },
         allowedRepoPath: _repo.Path, extraRuntimeFactories: [_factory, _failing]);
 
     SharedWorkspaceHolds Holds => Orch.SharedWorkspaceHolds;
@@ -67,6 +70,7 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         await Assert.That(Directory.Exists(host.Worktree.Path)).IsTrue();
         await Assert.That(Holds.IsHeld(host.Worktree.Path)).IsTrue();
         await Assert.That(Holds.Find("g1")!.Agents).IsEmpty();
+        await Assert.That((_launcher.KeepingTreeLinkCleanups, _launcher.TreeLinkCleanups, _launcher.CleanupCalls)).IsEqualTo((1, 0, 0));
     }
 
     [Test]
@@ -157,6 +161,29 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         await Assert.That(afterGuest).IsTrue();
         await Assert.That(Directory.Exists(host.Worktree.Path)).IsFalse();
         await Assert.That(Holds.Find("g1")!.FinalOutcome).IsEqualTo(SharedWorkspaceOutcomes.Released);
+        await Assert.That(_launcher.TreeLinkCleanups).IsEqualTo(1);
+    }
+
+    /// <summary>A ledger that cannot be read may name the tree for a resume, so the last holder leaving keeps it.</summary>
+    [Test]
+    [ExcludeOn(OS.Windows)] // the read is failed through the file's mode
+    [UnsupportedOSPlatform("windows")]
+    public async Task An_unreadable_ledger_keeps_a_released_tree() {
+        var host = await AdoptedHost();
+        await Orch.SharedWorkspaces.ReleaseAsync(new("g1", "c2"));
+        var unreadable = Orch.ResumeLedger!.EntryPath("someone-else");
+        File.WriteAllText(unreadable, "{}");
+        File.SetUnixFileMode(unreadable, UnixFileMode.None);
+
+        try {
+            await Exit(host);
+        } finally {
+            File.SetUnixFileMode(unreadable, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+
+        await Assert.That(Directory.Exists(host.Worktree.Path)).IsTrue();
+        await Assert.That(Holds.Find("g1")!.FinalOutcome).IsNull();
+        await Assert.That(_launcher.TreeLinkCleanups).IsEqualTo(0);
     }
 
     /// <summary>A host being torn down is neither live nor resumable, so an adopt racing its exit cannot hold the
