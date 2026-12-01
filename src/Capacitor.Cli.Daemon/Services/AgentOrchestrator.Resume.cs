@@ -2009,8 +2009,8 @@ internal partial class AgentOrchestrator {
         _server.ReportAgentEndedForShutdownAsync(entry.AgentId, entry.SessionId, "Failed", $"resume_failed:{reason}", exitCode, runInstanceId: null, ct);
 
     /// <summary>A private agent's launch reports nothing to the server, failures included.</summary>
-    Task LaunchFailedUnlessPrivateAsync(bool isPrivate, string agentId, string reason) =>
-        isPrivate ? Task.CompletedTask : _server.LaunchFailedAsync(agentId, reason);
+    internal Task LaunchFailedUnlessPrivateAsync(bool isPrivate, string agentId, string reason, string? details = null) =>
+        isPrivate ? Task.CompletedTask : _server.LaunchFailedAsync(agentId, reason, details);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Continue: the summary of previous session {SessionId} is unavailable")]
     partial void LogContinueSummaryUnavailable(Exception ex, string sessionId);

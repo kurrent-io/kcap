@@ -3791,7 +3791,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // a shutdown, not by failing.
             if (resume is null || ex is not OperationCanceledException)
                 await LaunchFailedUnlessPrivateAsync(isPrivate, agentId,
-                    cancel.IsCancellationRequested ? LaunchCancelledReason : AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
+                    cancel.IsCancellationRequested ? LaunchCancelledReason : AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex),
+                    LaunchFailureDetails.From(ex));
 
             // A pre-insert failure: the worktree, if any, was torn down and no agent was registered;
             // terminal for the sequenced lane.
