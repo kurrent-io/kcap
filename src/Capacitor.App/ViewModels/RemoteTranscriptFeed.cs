@@ -12,7 +12,7 @@ namespace Capacitor.App.ViewModels;
 /// only until one lands, so a reconnect resumes rather than replays. Changes wake the pane to drain rows.
 /// Facts that span the whole session hold only for what is loaded: an older page that would reclassify a
 /// loaded line as a scheduled prompt re-reads everything loaded as a fresh seed.
-internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
+internal sealed class RemoteTranscriptFeed : IPagedTranscriptFeed {
     /// Gaps between tails that ended while access still stood; each further one is the next entry.
     internal static readonly TimeSpan[] Retry = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(10)];
     /// Events in the seed and in each older page.
@@ -110,11 +110,11 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     volatile bool _waitingToRetry;
     bool _disposed;
 
-    internal event Action? Changed;
-    internal bool HasPendingChanges { get { lock (_lock) return _pending.Count > 0 || _older.Count > 0 || _pendingStatus == FeedStatus.Reset || _verdict is not null && !_verdictRead; } }
+    public event Action? Changed;
+    public bool HasPendingChanges { get { lock (_lock) return _pending.Count > 0 || _older.Count > 0 || _pendingStatus == FeedStatus.Reset || _verdict is not null && !_verdictRead; } }
 
     /// Whether events before the oldest loaded one remain on the server.
-    internal bool HasOlder { get { lock (_lock) return _earliest > 0 && !_olderRefused; } }
+    public bool HasOlder { get { lock (_lock) return _earliest > 0 && !_olderRefused; } }
     internal bool IsLoadingOlder { get { lock (_lock) return _olderRun is not null; } }
 
     /// Whether the oldest event loaded is the session's first; a refused older page leaves it false.
@@ -459,10 +459,12 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
 
     static ScheduledPrompts NewScheduled() => new() { Declined = new HashSet<string>(StringComparer.Ordinal) };
 
+    public bool RequestOlder() => RequestOlder(far: false);
+
     /// Starts reading the page before the oldest loaded event, unless one is already on its way or none
     /// remains. Its lines arrive as the next read's Older. A <paramref name="far"/> reader, well above what
     /// is loaded, takes the server's largest page.
-    internal bool RequestOlder(bool far = false) {
+    internal bool RequestOlder(bool far) {
         lock (_lock) {
             if (_disposed || _olderRun is not null || _olderRefused || _accessRefused || _earliest is not (> 0 and var earliest)) return false;
             var token = _lifetime.Token;

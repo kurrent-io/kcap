@@ -120,11 +120,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             Feed = feed;
             Generation = generation;
             _changed = () => changed(this);
-            if (feed is RemoteTranscriptFeed remote) remote.Changed += _changed;
+            if (feed is IPagedTranscriptFeed paged) paged.Changed += _changed;
         }
 
         public void Dispose() {
-            if (Feed is RemoteTranscriptFeed remote) remote.Changed -= _changed;
+            if (Feed is IPagedTranscriptFeed paged) paged.Changed -= _changed;
             Feed.Dispose();
         }
     }
@@ -1799,13 +1799,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     }
 
     /// The tick drives the elapsed-time note, the pickup check, the runs' clocks and a polled feed's
-    /// reads; only the reads can still change once the session has ended. A remote session's feed
+    /// reads; only the reads can still change once the session has ended. A paged feed
     /// signals its own reads. A feed whose writer is never reported done, such as a subagent's,
     /// keeps its cadence.
     void UpdateTicking() {
         if (_timer is not { } timer) return;
         var wanted = !_ended
-            || _lease is { Feed: not RemoteTranscriptFeed }
+            || _lease is { Feed: not IPagedTranscriptFeed }
                 && (!_writerDone || Volatile.Read(ref _settledEpoch) != _settleEpoch);
         if (wanted == _ticking) return;
         _ticking = wanted;
@@ -1984,7 +1984,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         var previous = _lease;
         _lease = new FeedLease(open(key), Interlocked.Increment(ref _generation), SignalFeedRead);
         ReadingRowsReady?.Invoke();
-        _runs.KeepsHistory = _lease.Feed is RemoteTranscriptFeed;
+        _runs.KeepsHistory = _lease.Feed is IPagedTranscriptFeed { KeepsHistory: true };
         HasSeed = false;
         previous?.Dispose();
         Reclaimer?.Released(_feedLines);
@@ -2378,7 +2378,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _runs.Tick();
         if (_lease is not { } lease) return;
         // A settled poll reads nothing new, and a failure there would stand with no tick left to retry it.
-        if ((lease.Feed is RemoteTranscriptFeed || !_ticking) && Volatile.Read(ref lease.Pending) == 0) return;
+        if ((lease.Feed is IPagedTranscriptFeed || !_ticking) && Volatile.Read(ref lease.Pending) == 0) return;
         if (Interlocked.CompareExchange(ref _readInFlight, 1, 0) != 0) return;
         Interlocked.Exchange(ref lease.Pending, 0);
         _pendingRead = ReadAndApplyAsync(lease, _settleEpoch);
@@ -2392,7 +2392,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             && Tracked.All(queued => queued.IsForeign || queued.HasBaseline)
             && (_runs.Seeded || lease.Feed is not RemoteTranscriptFeed);
         try {
-            var read = lease.Feed is RemoteTranscriptFeed
+            var read = lease.Feed is IPagedTranscriptFeed
                 ? lease.Feed.ReadAppended()
                 : await Task.Run(lease.Feed.ReadAppended).ConfigureAwait(false);
             if (read.Older.Count > 0) Volatile.Write(ref _preparingOlder, true);
@@ -2414,7 +2414,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             Volatile.Write(ref _preparingOlder, false);
             Volatile.Write(ref _readInFlight, 0);
             if (_lease is { } current && (Volatile.Read(ref current.Pending) != 0
-                || current.Feed is RemoteTranscriptFeed { HasPendingChanges: true }))
+                || current.Feed is IPagedTranscriptFeed { HasPendingChanges: true }))
                 SignalFeedRead(current);
         }
     }
@@ -2682,15 +2682,19 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     /// Asks the feed for the lines before the oldest one shown; false when it has none or cannot page.
     /// A <paramref name="far"/> reader, well above the rows shown, takes larger pages.
-    public bool RequestOlder(bool far = false) => _lease?.Feed is RemoteTranscriptFeed remote && remote.RequestOlder(far);
+    public bool RequestOlder(bool far = false) => _lease?.Feed switch {
+        RemoteTranscriptFeed remote => remote.RequestOlder(far),
+        IPagedTranscriptFeed paged  => paged.RequestOlder(),
+        _                           => false,
+    };
 
     // A page already on its way counts as asked for, fetched but not yet shown included: its rows come back
     // through the bookmarks' outline.
     bool LoadOlderForBookmark() {
-        if (_lease?.Feed is not RemoteTranscriptFeed remote) return false;
+        if (_lease?.Feed is not IPagedTranscriptFeed paged) return false;
         if (Volatile.Read(ref _preparingOlder)) return true;
-        if (!remote.HasOlder) return remote.HasUndrainedOlder;
-        remote.RequestOlder();
+        if (!paged.HasOlder) return paged is RemoteTranscriptFeed { HasUndrainedOlder: true };
+        paged.RequestOlder();
         return true;
     }
 
@@ -2713,7 +2717,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         // Kept until the feed changes or resets: the feed can reach the stream's start while a page this
         // read has not applied yet still holds the calls these results settle.
         foreach (var (id, result) in older.Orphans) _orphanResults.TryAdd(id, result);
-        var hasOlder = _lease?.Feed is RemoteTranscriptFeed { HasOlder: true };
+        var hasOlder = _lease?.Feed is IPagedTranscriptFeed { HasOlder: true };
         _settledTools.UnionWith(older.Settled);
         _questionAsks.InsertRange(0, older.Questions);
         var earlier = older.Restored.Append(new ChatProjectionResult(matched, [], [])).ToList();
@@ -2800,7 +2804,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             _questionAsks.Clear();
             _questionAsks.AddRange(cursor.Questions);
             // Not gated on HasOlder: the last page can be fetched, ending it, before the pane applies that page.
-            if (_lease?.Feed is RemoteTranscriptFeed)
+            if (_lease?.Feed is IPagedTranscriptFeed)
                 foreach (var (id, result) in cursor.Orphans) _orphanResults[id] = result;
             _planActivity?.Apply(read.Lines.Select(line => line.Projection));
             NoteWakeUpCalls(read.Lines.Select(line => line.Projection));
