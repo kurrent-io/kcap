@@ -1,6 +1,7 @@
 using System.Reactive;
 using System.Reactive.Linq;
 using Capacitor.Remote.Models;
+using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.GroupChats;
 
@@ -12,7 +13,8 @@ public sealed class GroupChatSeam(GroupChatSession group, IAgentDirectory direct
     /// The feed key names the host's own key and the group, never the main, so a main change never switches the feed.
     /// While another participant is main, its row speaks for the session's status; before that row exists it is starting.
     public IObservable<ChatSessionInfo> Session(IObservable<ChatSessionInfo> own) =>
-        own.CombineLatest(group.State, MainRowChanges(), (info, state, _) => Apply(info, state)).DistinctUntilChanged();
+        own.CombineLatest(group.State, MainRowChanges(), (info, state, _) => Apply(info, state)).DistinctUntilChanged()
+            .ObserveOn(RxSchedulers.MainThreadScheduler);
 
     /// Null when the workspace has no feed of its own, which keeps its chat unavailable.
     public Func<string, IChatTranscriptFeed>? Feeds(Func<string, IChatTranscriptFeed>? own, Func<string, IPagedTranscriptFeed> openSession,

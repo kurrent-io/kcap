@@ -14,6 +14,7 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
     readonly IGroupChatClient _client;
     readonly Func<string, string> _agentLabel;
     readonly CompositeDisposable _disposables = new();
+    readonly Dictionary<string, GroupParticipantRow> _rows = new(StringComparer.Ordinal);
     GroupChatState? _state;
 
     /// <param name="agentLabel">A vendor token's display name.</param>
@@ -42,10 +43,21 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
     public string? VendorOf(string sessionId) => _state?.VendorOf(sessionId);
 
     void Rebuild() {
-        Rows = _state is not { } state ? [] : [.. state.Detail.Participants
-            .OrderBy(p => p.IsHost ? 0 : 1)
-            .Select(p => new GroupParticipantRow(p, _agentLabel(p.Vendor), Joining(state, p), state.IsOpen, MakeMainAsync,
-                (sessionId, title) => LinkedSessionOpened?.Invoke(sessionId, title)))];
+        if (_state is not { } state) {
+            _rows.Clear();
+            Rows = [];
+        } else {
+            var ordered = state.Detail.Participants.OrderBy(p => p.IsHost ? 0 : 1).ToList();
+            foreach (var participant in ordered) {
+                if (!_rows.TryGetValue(participant.ParticipantId, out var row))
+                    _rows[participant.ParticipantId] = row = new GroupParticipantRow(participant.ParticipantId, MakeMainAsync,
+                        (sessionId, title) => LinkedSessionOpened?.Invoke(sessionId, title));
+                row.Update(participant, _agentLabel(participant.Vendor), Joining(state, participant), state.IsOpen);
+            }
+            foreach (var gone in _rows.Keys.Except(ordered.Select(p => p.ParticipantId)).ToList()) _rows.Remove(gone);
+            if (!Rows.Select(r => r.ParticipantId).SequenceEqual(ordered.Select(p => p.ParticipantId)))
+                Rows = [.. ordered.Select(p => _rows[p.ParticipantId])];
+        }
         this.RaisePropertyChanged(nameof(IsGroup));
     }
 

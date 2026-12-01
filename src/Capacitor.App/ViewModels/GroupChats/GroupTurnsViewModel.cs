@@ -97,9 +97,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
 
     async Task CancelAsync(string groupId, Guid turnId, string key) {
         Dismiss(key);
-        var call = await _client.CancelTurnAsync(groupId, turnId, CancellationToken.None);
-        if (call.Kind is not (GroupChatCallKind.Ok or GroupChatCallKind.Refused))
-            Console.Error.WriteLine($"kcap: group turn cancel {turnId}: {call.Kind}");
+        await _client.CancelTurnAsync(groupId, turnId, CancellationToken.None);
     }
 
     Task ResendAsync(GroupChatState state, Guid messageId, string key) {

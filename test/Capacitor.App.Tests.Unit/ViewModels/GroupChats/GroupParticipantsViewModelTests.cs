@@ -1,8 +1,10 @@
 using System.Reactive.Linq;
+using System.Reactive.Threading.Tasks;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.Client.GroupChats;
 using Capacitor.Remote.Models;
+using DynamicData;
 using NSubstitute;
 using TUnit.Assertions.Enums;
 using static Capacitor.App.Tests.Unit.ViewModels.GroupChats.GroupChatRig;
@@ -107,6 +109,33 @@ public class GroupParticipantsViewModelTests {
         await Assert.That(vm.Rows[0].Refusal).IsNull();
     });
 
+    /// A re-read that lands while Make main is in flight keeps the row: its button stays disabled and the refusal lands on it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_reread_during_make_main_keeps_the_row_and_its_refusal() => Run(async () => {
+        using var rig = new GroupChatRig();
+        var made = new TaskCompletionSource<GroupChatCall<GroupChatWriteResponseDto>>();
+        rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(made.Task);
+        using var vm = await ReadyAsync(rig);
+        var row = vm.Rows[1];
+
+        var call = row.MakeMainCommand.Execute().ToTask();
+        var reads = rig.Client.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.GetAsync));
+        rig.Nudge();
+        await Until(() => rig.Client.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.GetAsync)) > reads);
+        await Task.Delay(20);
+        await Assert.That(vm.Rows[1]).IsSameReferenceAs(row);
+        await Assert.That(await vm.Rows[1].MakeMainCommand.CanExecute.FirstAsync()).IsFalse();
+
+        made.SetResult(new(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.DaemonOffline));
+        await call;
+        rig.Nudge();
+        await Task.Delay(20);
+
+        await Assert.That(vm.Rows[1]).IsSameReferenceAs(row);
+        await Assert.That(vm.Rows[1].Refusal).IsEqualTo(GroupChatCopy.Refusal(GroupChatRefusalCodes.DaemonOffline, "Codex", "mac-mini"));
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Earlier_sessions_are_listed_after_the_current_one() => Run(async () => {
@@ -147,6 +176,11 @@ public class GroupParticipantsViewModelTests {
 
             await pane.BackCommand.Execute();
             await Assert.That(workspace.LinkedSession).IsNull();
+
+            await workspace.WorkContext.Participants.Rows[1].OpenSessionCommand.Execute("s-codex");
+            var row = host.Directory.Rows.Lookup("remote:a1").Value;
+            host.Directory.Rows.AddOrUpdate(row with { SessionId = "s-next" });
+            await GroupChatRig.Until(() => workspace.LinkedSession is null);
         } finally {
             workspace.WorkContext.Participants?.Dispose();
             await workspace.TeardownAsync();
