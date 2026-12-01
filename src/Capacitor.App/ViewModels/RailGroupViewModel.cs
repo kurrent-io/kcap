@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Reactive;
 using System.Reactive.Disposables;
@@ -71,6 +72,7 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
             Action<string>? openServer, IObservable<RailGrouping> grouping,
             IObservable<IComparer<RailSessionViewModel>> rowComparer, IObservable<RailSort> sort,
             IRailSessionActions? sessionActions = null,
+            IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
             IObservable<bool>? endedListPartial = null) {
         Key = group.Key;
         Kind = kind;
@@ -94,9 +96,14 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
                 rows.Items.Where(row => work.ContainsKey(row.Key))
                     .ToDictionary(row => row.Key, row => work[row.Key], StringComparer.Ordinal))
             .DistinctUntilChanged(EqualityComparer<Dictionary<string, RunningWork>>.Create((a, b) => a!.Count == b!.Count && a.All(item => b.GetValueOrDefault(item.Key) == item.Value)));
-        var header = query.CombineLatest(pendingHere, answeringHere, workHere, _expanded,
-                (rows, pending, answering, work, visible) => visible ? null
-                    : SessionStatusDots.Rollup(rows.Items, pending, answering, work))
+        var wakeUpMap = wakeUps ?? Observable.Return<IReadOnlyDictionary<string, SessionWakeUps>>(FrozenDictionary<string, SessionWakeUps>.Empty);
+        var wakeUpsHere = query.CombineLatest(wakeUpMap, (ageTicks ?? Observable.Empty<Unit>()).StartWith(Unit.Default), (rows, map, _) =>
+                rows.Items.Where(row => row.SessionId is { Length: > 0 } sid && map.ContainsKey(sid))
+                    .ToDictionary(row => row.Key, row => WakeUpText.Fact(map[row.SessionId!], time)!, StringComparer.Ordinal))
+            .DistinctUntilChanged(EqualityComparer<Dictionary<string, string>>.Create((a, b) => a!.Count == b!.Count && a.All(item => b.GetValueOrDefault(item.Key) == item.Value)));
+        var header = query.CombineLatest(pendingHere, answeringHere, workHere, wakeUpsHere, _expanded,
+                (rows, pending, answering, work, wakeUpFacts, visible) => visible ? null
+                    : SessionStatusDots.Rollup(rows.Items, pending, answering, work, wakeUpFacts))
             .Replay(1).RefCount();
         _headerStatus = header.ToProperty(this, x => x.HeaderStatus, initialValue: null).DisposeWith(_disposables);
         _showsHeaderBadge = header.Select(status => status is not null)
@@ -122,7 +129,7 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         group.Cache.Connect()
             .TransformWithInlineUpdate(row => new RailSessionViewModel(row, selectedSessionKey, agentsWithPending, remoteStale,
                 openLocal, openRemote, time, agentsAwaitingAnswer, agentsRunningWork,
-                pullRequests, localOnAppServer, openPullRequest, ageTicks, openServer, grouping, sessionActions, sort), (vm, row) => vm.Update(row))
+                pullRequests, localOnAppServer, openPullRequest, ageTicks, openServer, grouping, sessionActions, wakeUps, sort), (vm, row) => vm.Update(row))
             .DisposeMany()
             .SortAndBind(_sessionsSource, rowComparer)
             .Subscribe()

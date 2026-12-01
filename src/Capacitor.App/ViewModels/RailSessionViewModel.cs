@@ -91,6 +91,13 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     readonly ObservableAsPropertyHelper<AgentStatusPresentation> _status;
     public AgentStatusPresentation Status => _status.Value;
 
+    readonly ObservableAsPropertyHelper<string?> _wakeUpTip;
+    /// The pending wake-up's line, as the status tooltip also carries it; null without one.
+    public string? WakeUpTip => _wakeUpTip.Value;
+
+    readonly ObservableAsPropertyHelper<bool> _hasWakeUp;
+    public bool HasWakeUp => _hasWakeUp.Value;
+
     readonly ObservableAsPropertyHelper<bool> _isStale;
     /// A remote or server row greys out while the lane is stale, a server row also on the server's
     /// own idle flag; a local row is never stale.
@@ -113,6 +120,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             IObservable<Unit>? ageTicks = null,
             Action<string>? openServer = null, IObservable<RailGrouping>? grouping = null,
             IRailSessionActions? sessionActions = null,
+            IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
             IObservable<RailSort>? sort = null) {
         _time = time;
         _row = new BehaviorSubject<AgentRow>(row).DisposeWith(_disposables);
@@ -154,10 +162,19 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
                 _work = next;
                 RefreshMeta();
             }).DisposeWith(_disposables);
-        _status = _row.CombineLatest(agentsWithPending, answering, work,
-                (current, pending, asked, running) => (Row: current, Pending: pending.Contains(current.Id), Asked: asked.Contains(current.Id), Work: running.GetValueOrDefault(current.Key)))
+        // The age ticks move "in 4m" along; the fact changes at most once a minute.
+        var wakeUpFact = _row.CombineLatest(
+                wakeUps ?? Observable.Return<IReadOnlyDictionary<string, SessionWakeUps>>(FrozenDictionary<string, SessionWakeUps>.Empty),
+                (ageTicks ?? Observable.Empty<Unit>()).StartWith(Unit.Default),
+                (current, map, _) => current.SessionId is { Length: > 0 } sid ? WakeUpText.Fact(map.GetValueOrDefault(sid), time) : null)
             .DistinctUntilChanged()
-            .Select(state => SessionStatusDots.ForRow(state.Row, state.Pending, state.Asked, state.Work))
+            .Replay(1).RefCount();
+        _wakeUpTip = wakeUpFact.ToProperty(this, x => x.WakeUpTip, initialValue: null).DisposeWith(_disposables);
+        _hasWakeUp = wakeUpFact.Select(fact => fact is not null).ToProperty(this, x => x.HasWakeUp, initialValue: false).DisposeWith(_disposables);
+        _status = _row.CombineLatest(agentsWithPending, answering, work, wakeUpFact,
+                (current, pending, asked, running, fact) => (Row: current, Pending: pending.Contains(current.Id), Asked: asked.Contains(current.Id), Work: running.GetValueOrDefault(current.Key), WakeUp: fact))
+            .DistinctUntilChanged()
+            .Select(state => SessionStatusDots.ForRow(state.Row, state.Pending, state.Asked, state.Work, state.WakeUp))
             .ToProperty(this, x => x.Status, initialValue: SessionStatusDots.ForRow(row, pending: false))
             .DisposeWith(_disposables);
 

@@ -41,7 +41,8 @@ public static class SessionStatusDots {
 
     public static string Label(AgentRow row) => ForRow(row, pending: false).Label;
 
-    public static AgentStatusPresentation ForRow(AgentRow row, bool pending, bool answerExpected = false, RunningWork work = default) =>
+    public static AgentStatusPresentation ForRow(AgentRow row, bool pending, bool answerExpected = false, RunningWork work = default,
+            string? wakeUp = null) =>
         Present(
             row.Status, row.AwaitingInput, WaitsOnUser(row), LiveSubagents(row.LiveSubagents, work), pending,
             UsageLimitSummary(row.UsageLimit),
@@ -53,7 +54,7 @@ public static class SessionStatusDots {
             ended: row.IsEndedSession,
             liveCommands: work.Commands,
             terminalDialog: row.TerminalDialog is not null, interruption: row.Interruption, agentId: row.Id,
-            stale: row.IsStale);
+            wakeUp: wakeUp, stale: row.IsStale);
 
     /// First match wins, so two surfaces cannot draw different marks for the same facts.
     /// <paramref name="usageLimitSummary"/> is set only for a question the user must answer.
@@ -154,10 +155,10 @@ public static class SessionStatusDots {
     /// only carrying the daemon's own word. The accessible name counts the dominant kind.
     public static AgentStatusPresentation? Rollup(
             IEnumerable<AgentRow> rows, IReadOnlySet<string> pending, IReadOnlySet<string>? answering = null,
-            IReadOnlyDictionary<string, RunningWork>? work = null) {
+            IReadOnlyDictionary<string, RunningWork>? work = null, IReadOnlyDictionary<string, string>? wakeUps = null) {
         var presented = rows
             .Select(row => (Row: row, Status: ForRow(row, pending.Contains(row.Id), answering?.Contains(row.Id) ?? false,
-                work?.GetValueOrDefault(row.Key) ?? default)))
+                work?.GetValueOrDefault(row.Key) ?? default, wakeUps?.GetValueOrDefault(row.Key))))
             .Where(item => item.Status.HasLabel)
             .OrderBy(item => (int)item.Status.Kind)
             .ThenBy(item => item.Row.Id, StringComparer.Ordinal)

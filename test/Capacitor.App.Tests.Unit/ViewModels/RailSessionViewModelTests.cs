@@ -7,6 +7,7 @@ using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
 using Capacitor.Remote.Models;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
 
@@ -146,6 +147,84 @@ public class RailSessionViewModelTests {
 
             row.Update(Row(status: "Completed") with { SessionId = "s1" });
             await Assert.That(Can(row.TerminateCommand)).IsFalse();
+        });
+    }
+
+    static FakeTimeProvider WakeClock() {
+        var time = new FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 13, 55, 0, TimeSpan.Zero));
+        time.SetLocalTimeZone(TimeZoneInfo.Utc);
+        return time;
+    }
+
+    static IReadOnlyDictionary<string, SessionWakeUps> WakeUpAt(FakeTimeProvider time, string sessionId, TimeSpan delay) =>
+        new Dictionary<string, SessionWakeUps> {
+            [sessionId] = new([new PendingWakeUp(Guid.NewGuid(), time.GetUtcNow() + delay, "Read CI", Claimed: false)], time.GetUtcNow()),
+        };
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_pending_wake_up_shows_the_bell_and_the_tooltip_fact() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var time = WakeClock();
+            using var wakeUps = new BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>>(WakeUpAt(time, "s1", TimeSpan.FromSeconds(270)));
+            using var row = new RailSessionViewModel(Row(awaitingInput: true) with { SessionId = "s1" },
+                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, time, wakeUps: wakeUps);
+
+            await Assert.That(row.HasWakeUp).IsTrue();
+            await Assert.That(row.WakeUpTip).IsEqualTo("Wake-up at 13:59 (in 4m)");
+            await Assert.That(row.Tooltip).Contains("Wake-up at 13:59 (in 4m)");
+        });
+    }
+
+    /// The bell adds the wake-up; the word still says what the agent is doing now.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_status_word_stays_idle() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var time = WakeClock();
+            using var wakeUps = new BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>>(WakeUpAt(time, "s1", TimeSpan.FromMinutes(5)));
+            using var row = new RailSessionViewModel(Row(awaitingInput: true) with { SessionId = "s1" },
+                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, time, wakeUps: wakeUps);
+
+            await Assert.That(row.Status.Label).IsEqualTo("Idle");
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_age_tick_refreshes_the_relative_time() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var time = WakeClock();
+            using var ticks = new Subject<System.Reactive.Unit>();
+            using var wakeUps = new BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>>(WakeUpAt(time, "s1", TimeSpan.FromSeconds(270)));
+            using var row = new RailSessionViewModel(Row(awaitingInput: true) with { SessionId = "s1" },
+                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, time, ageTicks: ticks, wakeUps: wakeUps);
+
+            time.Advance(TimeSpan.FromMinutes(1));
+            ticks.OnNext(System.Reactive.Unit.Default);
+
+            await Assert.That(row.WakeUpTip).IsEqualTo("Wake-up at 13:59 (in 3m)");
+            await Assert.That(row.Status.Tip).Contains("(in 3m)");
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task No_wake_up_hides_the_bell() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var time = WakeClock();
+            using var wakeUps = new BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>>(new Dictionary<string, SessionWakeUps>());
+            using var row = new RailSessionViewModel(Row(awaitingInput: true) with { SessionId = "s1" },
+                new BehaviorSubject<string?>(null), NoPending, NotStale, _ => { }, _ => { }, time, wakeUps: wakeUps);
+            await Assert.That(row.HasWakeUp).IsFalse();
+            await Assert.That(row.WakeUpTip).IsNull();
+
+            wakeUps.OnNext(WakeUpAt(time, "s1", TimeSpan.FromMinutes(5)));
+            await Assert.That(row.HasWakeUp).IsTrue();
+            wakeUps.OnNext(WakeUpAt(time, "other", TimeSpan.FromMinutes(5)));
+
+            await Assert.That(row.HasWakeUp).IsFalse();
+            await Assert.That(row.Status.Tip).DoesNotContain("Wake-up");
         });
     }
 

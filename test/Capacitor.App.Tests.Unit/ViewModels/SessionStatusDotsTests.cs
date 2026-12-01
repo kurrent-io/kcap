@@ -333,4 +333,14 @@ public class SessionStatusDotsTests {
         await Assert.That(status.Facts[1].Text).IsEqualTo("Wake-up at 13:59 (in 4m)");
         await Assert.That(status.Facts[2].Caption).IsEqualTo("Harness");
     }
+
+    [Test]
+    public async Task A_rollup_carries_each_rows_wake_up_fact() {
+        var row = Local("a", awaiting: true, title: "Waiting");
+
+        var rollup = SessionStatusDots.Rollup([row], new HashSet<string>(),
+            wakeUps: new Dictionary<string, string> { [row.Key] = "Wake-up at 13:59 (in 4m)" });
+
+        await Assert.That(rollup!.Tip).Contains("Wake-up at 13:59 (in 4m)");
+    }
 }

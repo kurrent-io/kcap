@@ -304,6 +304,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             bool scopeLocked = false,
             IObserver<Func<AgentRow, bool>>? shownRows = null,
             IRailSessionActions? sessionActions = null,
+            IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
             Func<string, Task<RailPreferences>>? bindUserPreferences = null) {
         _directory = directory;
         _sessions = sessions;
@@ -378,6 +379,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         var localOnAppServer = directory.LocalDaemonOnAppServer.ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
         var work = (agentsRunningWork ?? Observable.Return<IReadOnlyDictionary<string, RunningWork>>(
                 FrozenDictionary<string, RunningWork>.Empty)).ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
+        var wakeUpMap = (wakeUps ?? Observable.Return<IReadOnlyDictionary<string, SessionWakeUps>>(
+                FrozenDictionary<string, SessionWakeUps>.Empty)).ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
 
         var paging = (sessions?.Paging ?? Observable.Return(new ServerSessionsPaging(0, 0, 1, false, false)))
             .ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
@@ -426,7 +429,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                     if (expanded) _collapsed.Remove(g.Key);
                     else _collapsed.Add(g.Key);
                     Persist();
-                }, ageTicks, openServerSession, _groupingChanges, _rowComparer, _sortChanges, sessionActions, endedListPartial))
+                }, ageTicks, openServerSession, _groupingChanges, _rowComparer, _sortChanges, sessionActions, wakeUpMap, endedListPartial))
             .DisposeMany()
             .SortAndBind(_groupsSource, _groupComparer)
             .Subscribe()
