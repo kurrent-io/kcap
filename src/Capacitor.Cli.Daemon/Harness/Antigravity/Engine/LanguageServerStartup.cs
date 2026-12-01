@@ -81,7 +81,7 @@ internal static class LanguageServerStartup {
                 : new AppEngineLaunchException(
                     "antigravity_app_engine_auth_unavailable",
                     "Antigravity is installed but not signed in on this machine. Open the Antigravity app and sign in, then start the agent again",
-                    "GetAuthStatus reported no valid auth."
+                    $"App version: {appVersion}; method=GetAuthStatus; the engine reported no valid sign-in.{Environment.NewLine}{proc.LogTail(LogTailBytes)}"
                 ),
             end,
             () => NoAnswer("GetAuthStatus")

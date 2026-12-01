@@ -98,11 +98,12 @@ public class LanguageServerStartupTests {
     public async Task No_auth_throws_auth_unavailable() {
         var time = new FakeTimeProvider();
         var ex   = await Failure(
-            LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Version, Healthy(auth: false), [], time, Deadline, CancellationToken.None),
+            LanguageServerStartup.WaitReadyAsync(new FakeProcess { Log = "tail" }, Version, Healthy(auth: false), [], time, Deadline, CancellationToken.None),
             time
         );
 
         await Assert.That(ex.Code).IsEqualTo("antigravity_app_engine_auth_unavailable");
+        await Assert.That(ex.Details).Contains("App version: 1.2.3").And.Contains("method=GetAuthStatus").And.Contains("tail");
     }
 
     [Test]
