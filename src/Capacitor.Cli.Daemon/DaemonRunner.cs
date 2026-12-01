@@ -913,6 +913,7 @@ public static partial class DaemonRunner {
 
                 startupWatch.Entering("sweeping transcripts, attachments and worktrees");
                 await host.Services.GetRequiredService<TranscriptJournalSweep>().RunOnceAsync(lifetime.ApplicationStopping);
+                orchestrator.SweepContextLeftovers();
 
                 if (ledgerReadable) orchestrator.AttachmentStore.SweepOrphans(orchestrator.IsLiveAttachmentStem, logger);
 

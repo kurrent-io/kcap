@@ -1249,7 +1249,17 @@ internal sealed partial class LocalPermissionBridge(
             return;
         }
 
-        var answer = await grant.ReadLog(new ContextLogReadRequest(grant.AgentId, read.From, read.To, read.Filter), ct);
+        ContextLogReadResponse answer;
+
+        try {
+            answer = await grant.ReadLog(new ContextLogReadRequest(grant.AgentId, read.From, read.To, read.Filter), ct);
+        } catch (Exception) when (!server.IsConnected) {
+            LogContextReadUnavailable(logger, grant.AgentId);
+            Close(context, 503);
+
+            return;
+        }
+
         await WriteResponseAsync(context, JsonSerializer.Serialize(answer, CapacitorJsonContext.Default.ContextLogReadResponse), time);
     }
 
@@ -1426,8 +1436,11 @@ internal sealed partial class LocalPermissionBridge(
     [LoggerMessage(Level = LogLevel.Warning, Message = "Permission bridge shutdown failed; continuing teardown")]
     static partial void LogDisposeFailed(ILogger logger, Exception exception);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Local permission bridge has {PrefixCount} listener prefixes; revoked reviewer prefixes are retained until the daemon stops")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Local permission bridge has {PrefixCount} listener prefixes; revoked token prefixes are retained until the daemon stops")]
     static partial void LogReviewerPrefixHighWater(ILogger logger, int prefixCount);
+
+    [LoggerMessage(Level = LogLevel.Debug, Message = "Context read for agent {AgentId} answered 503: the server is not connected")]
+    static partial void LogContextReadUnavailable(ILogger logger, string agentId);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Permission request for session {SessionId} was attributed but exceeds the pending bounds; server-only path")]
     static partial void LogPendingOutOfBounds(ILogger logger, string sessionId);

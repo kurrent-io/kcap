@@ -2077,22 +2077,22 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     const string ReadContextLogMethod  = "ReadContextLog";
     const string ReadContextSeedMethod = "ReadContextSeed";
 
-    /// <summary>Forwards an agent's <c>read_log</c> call. A server that refuses with a <c>HubException</c>,
-    /// an older one lacking the method included, answers <see cref="ContextLogReadOutcomes.NoGrant"/>.</summary>
+    /// <summary>Forwards an agent's <c>read_log</c> call. An older server lacking the method answers
+    /// <see cref="ContextLogReadOutcomes.NoGrant"/>; every other failure propagates.</summary>
     public async Task<ContextLogReadResponse> ReadContextLogAsync(ContextLogReadRequest request, CancellationToken ct) {
         try {
             return await InvokeReadContextLogRawAsync(request, ct);
-        } catch (Microsoft.AspNetCore.SignalR.HubException) {
+        } catch (Exception ex) when (IsUnknownHubMethod(ex, ReadContextLogMethod)) {
             return new(ContextLogReadOutcomes.NoGrant, "", null, LogCursor.Format(0), false);
         }
     }
 
-    /// <summary>Reads a page of an agent's seed history; a <c>HubException</c> answers
+    /// <summary>Reads a page of an agent's seed history; an older server answers
     /// <see cref="ContextLogReadOutcomes.NoGrant"/> as <see cref="ReadContextLogAsync"/> does.</summary>
     public async Task<ContextSeedPage> ReadContextSeedAsync(ContextSeedReadRequest request, CancellationToken ct) {
         try {
             return await InvokeReadContextSeedRawAsync(request, ct);
-        } catch (Microsoft.AspNetCore.SignalR.HubException) {
+        } catch (Exception ex) when (IsUnknownHubMethod(ex, ReadContextSeedMethod)) {
             return new([], null, LogCursor.Format(0), ContextLogReadOutcomes.NoGrant);
         }
     }

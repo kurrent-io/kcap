@@ -62,4 +62,25 @@ public class ContextBridgeFilesTests {
 
         await Assert.That(File.Exists(path)).IsFalse();
     }
+
+    [Test]
+    public async Task Leftovers_from_an_earlier_run_are_swept_at_start() {
+        var leftover = ContextBridgeFiles.Write(Tmp.Path, Url);
+        var config   = ContextServerConfigFiles.WriteClaude(
+            ContextServerLaunch.For(Tmp.Path, "agent-old", leftover, [ContextServerWire.ReadLog]), "kcap");
+
+        ContextBridgeFiles.DeleteLeftovers(Tmp.Path);
+        ContextServerConfigFiles.DeleteLeftovers(Tmp.Path);
+
+        await Assert.That(File.Exists(leftover)).IsFalse();
+        await Assert.That(File.Exists(config)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_sweep_with_nothing_left_over_is_a_no_op() {
+        ContextBridgeFiles.DeleteLeftovers(Tmp.Path);
+        ContextServerConfigFiles.DeleteLeftovers(Tmp.Path);
+
+        await Assert.That(Directory.Exists(Path.Combine(Tmp.Path, "context-bridge"))).IsFalse();
+    }
 }

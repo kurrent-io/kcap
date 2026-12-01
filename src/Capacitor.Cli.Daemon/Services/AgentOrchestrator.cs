@@ -7032,6 +7032,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         }
     }
 
+    /// <summary>Deletes the context bridge files and server configs an earlier run left; their tokens died with it.</summary>
+    internal void SweepContextLeftovers() {
+        ContextBridgeFiles.DeleteLeftovers(_pidRecordRoot);
+        ContextServerConfigFiles.DeleteLeftovers(_pidRecordRoot);
+    }
+
     void RetireContextBridge(ContextBridge? bridge, ContextServerLaunch? server) {
         if (server is not null) ContextServerConfigFiles.Delete(server);
         if (bridge is null) return;

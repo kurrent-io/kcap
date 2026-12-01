@@ -40,4 +40,14 @@ internal static class ContextBridgeFiles {
             // A leftover file holds only a revoked URL.
         }
     }
+
+    /// <summary>Removes every file an earlier run left: its tokens died with it, so none can still be read.</summary>
+    public static void DeleteLeftovers(string stateDirectory) =>
+        DeleteFilesIn(Path.Combine(stateDirectory, DirectoryName));
+
+    internal static void DeleteFilesIn(string directory) {
+        if (!Directory.Exists(directory)) return;
+
+        foreach (var file in Directory.EnumerateFiles(directory)) Delete(file);
+    }
 }

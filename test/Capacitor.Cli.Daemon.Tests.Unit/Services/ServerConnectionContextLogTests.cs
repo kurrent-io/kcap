@@ -5,12 +5,13 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
-/// The context-log forwards answer a refusing or older server with no_grant, and pass every other answer and failure through.
+/// The context-log forwards answer an older server, one without the hub method, with no_grant, and pass every other answer
+/// and failure through.
 public class ServerConnectionContextLogTests {
     static readonly ContextLogReadRequest LogRequest  = new("agent-a", "1", null, null);
     static readonly ContextSeedReadRequest SeedRequest = new("agent-a", "g1", null, 10);
 
-    sealed class TestServerConnection(Exception? fails = null) : ServerConnection(
+    sealed class TestServerConnection(Exception? fails = null, Exception? seedFails = null) : ServerConnection(
         new DaemonConfig { Name = "test", ServerUrl = "http://127.0.0.1:1" },
         new FixedCredentialSource(),
         NullLoggerFactory.Instance,
@@ -23,11 +24,11 @@ public class ServerConnectionContextLogTests {
             fails is null ? Task.FromResult(Log) : Task.FromException<ContextLogReadResponse>(fails);
 
         internal override Task<ContextSeedPage> InvokeReadContextSeedRawAsync(ContextSeedReadRequest request, CancellationToken ct) =>
-            fails is null ? Task.FromResult(Seed) : Task.FromException<ContextSeedPage>(fails);
+            (seedFails ?? fails) is { } ex ? Task.FromException<ContextSeedPage>(ex) : Task.FromResult(Seed);
     }
 
-    static readonly HubException MissingMethod =
-        new("Failed to invoke 'ReadContextLog' due to an error on the server. HubException: Method does not exist.");
+    static HubException MissingMethod(string method) =>
+        new($"Failed to invoke '{method}' due to an error on the server. HubException: Method does not exist.");
 
     [Test]
     public async Task A_hub_answer_is_returned_as_is() {
@@ -38,8 +39,8 @@ public class ServerConnectionContextLogTests {
     }
 
     [Test]
-    public async Task A_hub_exception_reads_as_no_grant() {
-        var conn = new TestServerConnection(MissingMethod);
+    public async Task A_server_without_the_method_reads_as_no_grant() {
+        var conn = new TestServerConnection(MissingMethod("ReadContextLog"), MissingMethod("ReadContextSeed"));
 
         var log  = await conn.ReadContextLogAsync(LogRequest, CancellationToken.None);
         var seed = await conn.ReadContextSeedAsync(SeedRequest, CancellationToken.None);
@@ -48,6 +49,14 @@ public class ServerConnectionContextLogTests {
         await Assert.That(log.Text).IsEqualTo("");
         await Assert.That(seed.Outcome).IsEqualTo(ContextLogReadOutcomes.NoGrant);
         await Assert.That(seed.Items).IsEmpty();
+    }
+
+    [Test]
+    public async Task Any_other_hub_exception_propagates() {
+        var conn = new TestServerConnection(new HubException("An unexpected error occurred invoking 'ReadContextLog' on the server."));
+
+        await Assert.That(async () => await conn.ReadContextLogAsync(LogRequest, CancellationToken.None)).Throws<HubException>();
+        await Assert.That(async () => await conn.ReadContextSeedAsync(SeedRequest, CancellationToken.None)).Throws<HubException>();
     }
 
     [Test]
