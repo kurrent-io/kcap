@@ -101,6 +101,35 @@ public class AgentPostureTests {
         await Assert.That(r).IsEqualTo(new AgentPostureResponse(AgentPostureOutcomes.Refused, "unknown_agent"));
     }
 
+    /// An agent in teardown is about to exit, so a turn sent to it would be lost even at its current posture.
+    [Test]
+    public async Task An_agent_being_torn_down_is_refused() {
+        await using var rig = await PostureRig.Agent(posture: AgentPostures.ReadOnly, appliesLive: true);
+        Volatile.Write(ref rig.Orch.GetAgentForTest(rig.AgentId)!.CleanupStarted, 1);
+
+        var r = await rig.Handler.HandleAsync(new(rig.AgentId, AgentPostures.ReadOnly, "c1"), default);
+
+        await Assert.That(r).IsEqualTo(new AgentPostureResponse(AgentPostureOutcomes.Refused, SetAgentPostureHandler.AgentEnding));
+    }
+
+    /// The server retries under the same command id, so a cached refusal would outlive the condition behind it: here an
+    /// agent whose launch had not registered it yet.
+    [Test]
+    public async Task A_refusal_is_not_replayed_to_a_retry() {
+        using var repo   = GitRepo.CreateWithCommit();
+        var factory      = new SpyHostedAgentRuntimeFactory("antigravity") { SupportsUnattended = true, AppliesPostureLive = true };
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repo, extraRuntimeFactories: [factory]);
+        await orch.Postures.HandleAsync(new(PostureRig.Id, AgentPostures.ReadOnly, "c1"), default);
+        await orch.HandleLaunchAgentForTest(PostureRig.Launch(repo, AgentPostures.Write));
+
+        var retry = await orch.Postures.HandleAsync(new(PostureRig.Id, AgentPostures.ReadOnly, "c1"), default);
+
+        await Assert.That(retry.Outcome).IsEqualTo(AgentPostureOutcomes.Applied);
+        await Assert.That(orch.GetAgentForTest(PostureRig.Id)!.Posture.Current).IsEqualTo(AgentPostures.ReadOnly);
+    }
+
     [Test]
     public async Task An_unknown_posture_is_refused_and_changes_nothing() {
         await using var rig = await PostureRig.Agent(posture: null, appliesLive: true);
