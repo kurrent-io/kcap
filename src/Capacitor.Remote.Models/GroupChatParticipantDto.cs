@@ -13,8 +13,9 @@ public sealed record GroupChatParticipantDto {
     [JsonPropertyName("agent_id")]            public string? AgentId { get; init; }
     [JsonPropertyName("session_id")]          public string? SessionId { get; init; }
     [JsonPropertyName("earlier_session_ids")] public string[] EarlierSessionIds { get; init; } = [];
-    /// The session holding the guest's hidden introduction; null when none was answered or that session was deleted.
+    /// The session holding the guest's hidden introduction; null when the guest was never introduced or that session was deleted.
     [JsonPropertyName("introduced_session_id")] public string? IntroducedSessionId { get; init; }
-    /// The event number of <see cref="IntroducedSessionId"/> through which the introduction and its acknowledgement run.
+    /// The event number of <see cref="IntroducedSessionId"/> through which the introduction and its acknowledgement run;
+    /// null while the server has not bounded it, which hides that whole session.
     [JsonPropertyName("introduced_through")]    public long? IntroducedThrough { get; init; }
 }

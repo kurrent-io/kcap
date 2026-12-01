@@ -28,25 +28,24 @@ public static class GroupTimeline {
         var segments = Segments(detail, input.Entries);
         var owners = Owners(detail);
         var introduced = Introductions(detail);
-        var guests = Guests(detail);
         var cutoff = detail.HostCutoffEventNumber ?? -1;
         var opening = new List<TimelineLine>();
         var blocks = new List<(DateTimeOffset At, int Rank, List<(string Key, ProjectedLine Line, DateTimeOffset At)> Lines)>();
 
         foreach (var entry in input.Entries) {
-            if (IsRecordedIntroduction(entry, owners, guests) || EntryLine(entry, detail, agentLabel) is not { } line) continue;
+            if (IsRecordedIntroduction(entry, introduced) || EntryLine(entry, detail, agentLabel) is not { } line) continue;
             var rank = entry.Kind == GroupChatEntryKinds.Message ? PromptRank : NoteRank;
             blocks.Add((entry.At, rank, [($"entry:{entry.Cursor}", line, entry.At)]));
         }
 
         foreach (var (sessionId, lines) in input.Sessions.OrderBy(s => s.Key, StringComparer.Ordinal)) {
             var isHost = sessionId == detail.HostSessionId;
-            var introducedThrough = introduced.GetValueOrDefault(sessionId, long.MinValue);
+            var introducedThrough = long.MinValue;
+            if (introduced.TryGetValue(sessionId, out var through)) {
+                if (through is null) continue;
+                introducedThrough = through.Value;
+            }
             var owner = owners.GetValueOrDefault(sessionId);
-            var isGuest = guests.TryGetValue(owner?.ParticipantId ?? "", out var guest);
-            if (isGuest && guest.Open && sessionId == owner!.SessionId) continue;
-            // An introduction the server never named the end of runs until the guest's first group-dispatched prompt.
-            DateTimeOffset? introducedUntil = isGuest && owner!.IntroducedSessionId is null ? guest.FirstTurnAt ?? DateTimeOffset.MaxValue : null;
             List<(string Key, ProjectedLine Line, DateTimeOffset At)>? run = null;
             var runAt = default(DateTimeOffset);
             var runStart = 0L;
@@ -66,15 +65,11 @@ public static class GroupTimeline {
                 if (line.Offset <= introducedThrough) continue;
                 var at = TimeOf(line) ?? previous ?? detail.CreatedAt;
                 previous = at;
-                var isPrompt = line.Projection.Envelopes.Any(e => e.Kind == AcpEventKind.UserMessage);
-                if (introducedUntil is { } until) {
-                    if (!isPrompt || at < until) continue;
-                    introducedUntil = null;
-                }
                 if (isHost && line.Offset <= cutoff) {
                     opening.Add(new($"{sessionId}:{line.Offset}", line));
                     continue;
                 }
+                var isPrompt = line.Projection.Envelopes.Any(e => e.Kind == AcpEventKind.UserMessage);
                 if (isPrompt || (run is null && isHost)) {
                     Close();
                     run = [];
@@ -139,38 +134,20 @@ public static class GroupTimeline {
     static string? SessionOf(GroupChatDetailDto detail, GroupChatParticipantDto participant) =>
         participant.IsHost ? detail.HostSessionId : participant.SessionId;
 
-    /// A guest's introduction and its acknowledgement are hidden: the named session's lines through the named event.
-    static Dictionary<string, long> Introductions(GroupChatDetailDto detail) {
-        var introduced = new Dictionary<string, long>(StringComparer.Ordinal);
+    /// The server's boundary of each guest's introduction, by the session it names: rows through the event number are
+    /// the introduction and its acknowledgement; a null end hides the whole session until the server bounds it.
+    static Dictionary<string, long?> Introductions(GroupChatDetailDto detail) {
+        var introduced = new Dictionary<string, long?>(StringComparer.Ordinal);
         foreach (var participant in detail.Participants)
-            if (participant is { IntroducedSessionId: { } session, IntroducedThrough: { } through }) introduced[session] = through;
+            if (participant.IntroducedSessionId is { } session) introduced[session] = participant.IntroducedThrough;
         return introduced;
     }
 
-    /// Guests with an introduction, by participant: whether it is still open, and when their first group-dispatched turn
-    /// was requested. An open introduction's end is named only once it settles, so until then the guest's current session
-    /// is hidden; otherwise the introduction would show and then vanish with a reset.
-    static Dictionary<string, (bool Open, DateTimeOffset? FirstTurnAt)> Guests(GroupChatDetailDto detail) {
-        var guests = new Dictionary<string, (bool Open, DateTimeOffset? FirstTurnAt)>(StringComparer.Ordinal);
-        foreach (var turn in detail.Turns) {
-            if (turn.Kind != GroupChatTurnKinds.Introduce || Find(detail, turn.ParticipantId) is not { IsHost: false } guest) continue;
-            var firstTurnAt = detail.Turns
-                .Where(t => t.ParticipantId == guest.ParticipantId && t.Kind != GroupChatTurnKinds.Introduce)
-                .Select(t => (DateTimeOffset?)t.RequestedAt).Min();
-            var open = IsOpen(turn.State) || (guests.TryGetValue(guest.ParticipantId, out var known) && known.Open);
-            guests[guest.ParticipantId] = (open, firstTurnAt);
-        }
-        return guests;
-    }
-
-    /// The server can record an introduction it could not attribute to its dispatch as typed in the guest's terminal.
-    /// Nothing typed there before the guest's first group-dispatched turn, or while its introduction is open, shows.
-    static bool IsRecordedIntroduction(GroupChatEntryDto entry, Dictionary<string, GroupChatParticipantDto> owners,
-            Dictionary<string, (bool Open, DateTimeOffset? FirstTurnAt)> guests) =>
+    /// A message recorded from an introduced session carries no event number, so it waits for the boundary like the
+    /// session's rows; once bounded, the server records nothing of the introduction.
+    static bool IsRecordedIntroduction(GroupChatEntryDto entry, Dictionary<string, long?> introduced) =>
         entry is { Kind: GroupChatEntryKinds.Message, SourceSessionId: { } source }
-        && owners.GetValueOrDefault(source) is { } owner
-        && guests.TryGetValue(owner.ParticipantId, out var guest)
-        && (guest.Open || guest.FirstTurnAt is not { } first || entry.At < first);
+        && introduced.TryGetValue(source, out var through) && through is null;
 
     /// Waiting, running or held: not yet settled, unclear, failed, refused or cancelled.
     public static bool IsOpen(string turnState) =>
