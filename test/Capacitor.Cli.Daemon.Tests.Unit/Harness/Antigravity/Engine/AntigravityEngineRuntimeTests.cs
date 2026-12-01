@@ -170,6 +170,93 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That(proc.Terminations).IsEqualTo(1);
     }
 
+    static async Task<AcpEventEnvelope> NextOf(AntigravityEngineRuntime rt, string kind) {
+        while (true) {
+            var env = await Next(rt);
+            if (env.Kind == kind) return env;
+        }
+    }
+
+    [Test]
+    public async Task Escape_mid_turn_cancels_the_cascade_and_the_turn_ends_with_its_open_call_interrupted() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("sleep 120");
+
+        stream.TryWrite(EngineFrames.CommandCall(1, "call-1"));
+        await Assert.That((await NextOf(rt, AcpEventKind.ToolCall)).ToolCallId).IsEqualTo("call-1");
+        var idle = rt.WaitForTurnIdleAsync(CancellationToken.None);
+
+        await rt.SendSpecialKeyAsync("Escape");
+
+        var cancel = await client.NextCall("CancelCascadeInvocation");
+        await Assert.That(cancel.GetProperty("cascadeId").GetString()).IsEqualTo("cascade-1");
+        await Assert.That(idle.IsCompleted).IsFalse();
+
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        var settled = await NextOf(rt, AcpEventKind.ToolResult);
+        await Assert.That((settled.ToolCallId, settled.ToolResult, settled.ToolIsError))
+            .IsEqualTo(("call-1", "[Request interrupted by user for tool use]", true));
+        await Idle(rt);
+        await Assert.That(rt.HasExited).IsFalse();
+
+        await rt.SendUserInputAndWaitForWriteAsync("next");
+        await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(2);
+    }
+
+    /// <summary>The subscription's snapshot can report IDLE before RUNNING; once the engine acknowledged the cancel,
+    /// an IDLE is the cancel landing and must end the turn.</summary>
+    [Test]
+    public async Task An_acknowledged_cancel_ends_the_turn_on_idle_even_before_running_was_seen() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("work");
+
+        await rt.SendSpecialKeyAsync("escape");
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+
+        await Idle(rt);
+        await Assert.That(rt.HasExited).IsFalse();
+    }
+
+    [Test]
+    public async Task Escape_while_idle_calls_nothing() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        await client.NextSubscription();
+
+        await rt.SendSpecialKeyAsync("Escape");
+
+        await Assert.That(client.CallCount("CancelCascadeInvocation")).IsEqualTo(0);
+        await Assert.That(rt.HasExited).IsFalse();
+    }
+
+    [Test]
+    public async Task A_failed_interrupt_leaves_the_turn_running_and_the_agent_alive() {
+        var client = new FakeEngineClient {
+            Handler = (method, _, _) => method == "CancelCascadeInvocation"
+                ? Task.FromException<JsonElement>(new IOException("reset"))
+                : FakeEngineClient.Default(method),
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("work");
+        stream.TryWrite(EngineFrames.Status("RUNNING"));
+
+        await rt.SendSpecialKeyAsync("Escape");
+
+        var idle = rt.WaitForTurnIdleAsync(CancellationToken.None);
+        await Assert.That(client.CallCount("CancelCascadeInvocation")).IsEqualTo(1);
+        await Assert.That(idle.IsCompleted).IsFalse();
+        await Assert.That(rt.HasExited).IsFalse();
+
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        await Idle(rt);
+        await Assert.That(rt.HasExited).IsFalse();
+    }
+
     /// <summary>An engine holding a prompt sends no further frames, so the retry cannot wait for one.</summary>
     [Test]
     public async Task A_failed_permission_answer_is_retried_without_another_frame() {

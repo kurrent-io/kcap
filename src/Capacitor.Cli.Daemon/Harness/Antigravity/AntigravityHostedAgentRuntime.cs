@@ -111,6 +111,10 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// write side.</summary>
     volatile IAgyTurnProcess? _current;
 
+    /// <summary>Cancels the in-flight turn as a user interrupt; null between turns. Guarded by <see cref="_stateLock"/>
+    /// and published with <see cref="_current"/>.</summary>
+    CancellationTokenSource? _interrupt;
+
     /// <summary>Injected turn spawner — the seam that keeps this runtime testable without ever
     /// spawning a real process. Takes the prompt text and the currently-known conversation id
     /// (<see langword="null"/> for turn 1), and returns the fresh <see cref="IAgyTurnProcess"/> for
@@ -621,10 +625,15 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             // shared with this publish, the capture could read null — this turn's process not yet
             // published — while this method's later cancellation-observation also finds ownerCt already
             // cancelled and does nothing, and the child would never be reaped by either side.)
+            using var interrupt = new CancellationTokenSource();
+
             bool alreadyTerminal;
             lock (_stateLock) {
                 alreadyTerminal = Phase == RuntimePhase.Terminal;
-                if (!alreadyTerminal) _current = process;
+                if (!alreadyTerminal) {
+                    _current   = process;
+                    _interrupt = interrupt;
+                }
             }
 
             if (alreadyTerminal) {
@@ -651,8 +660,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 ? new CancellationTokenSource(turnDeadline, _time)
                 : null;
             using var turnCts = turnCap is null
-                ? CancellationTokenSource.CreateLinkedTokenSource(ownerCt)
-                : CancellationTokenSource.CreateLinkedTokenSource(ownerCt, turnCap.Token);
+                ? CancellationTokenSource.CreateLinkedTokenSource(ownerCt, interrupt.Token)
+                : CancellationTokenSource.CreateLinkedTokenSource(ownerCt, turnCap.Token, interrupt.Token);
 
             try {
                 await foreach (var line in process.ReadLinesAsync(turnCts.Token).ConfigureAwait(false)) {
@@ -680,9 +689,12 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                     if (conversationChanged) break; // stop reading — this turn's outcome is already decided.
                 }
             } catch (OperationCanceledException) {
-                // Distinguished below via ownerCt/turnCts — both are legitimate reasons this can throw.
+                // Distinguished below: an owner cancel, an interrupt or the turn deadline.
             } finally {
-                _current = null;
+                lock (_stateLock) {
+                    _current   = null;
+                    _interrupt = null;
+                }
             }
 
             if (ownerCt.IsCancellationRequested) return; // stop/dispose — Terminal already entered by TerminateAsync.
@@ -700,7 +712,22 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 return;
             }
 
-            if (turnCts.IsCancellationRequested) {
+            // An interrupt that lost the race with the turn's own result leaves an ordinary finished turn.
+            if (interrupt.IsCancellationRequested && !sawTerminalResult) {
+                try {
+                    await process.TerminateAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                } catch (Exception ex) {
+                    _logger.LogDebug(ex, "Antigravity: failed to terminate an interrupted turn.");
+                }
+
+                foreach (var env in accumulator.SettleOpenCalls()) EmitEnvelope(env);
+
+                FaultConversationIdBarrierIfUnresolved(
+                    "Antigravity: the first turn was interrupted before the runtime resolved a conversation id.");
+                return;
+            }
+
+            if (turnCap is { IsCancellationRequested: true }) {
                 // The per-turn deadline fired, not an owner cancel — reap this turn's child and go Terminal.
                 try {
                     await process.TerminateAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -989,12 +1016,27 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             TaskScheduler.Default);
     }
 
-    public Task SendSpecialKeyAsync(string key) {
-        // agy has no special-key channel (there is no live protocol connection between turns to send
-        // one over) — best-effort no-op, mirroring AcpHostedAgentRuntime's own no-op for the same
-        // reason.
-        _logger.LogDebug("Antigravity runtime ignoring SendSpecialKeyAsync({Key}) — no special-key surface.", key);
-        return Task.CompletedTask;
+    /// <summary>Escape interrupts the turn in flight by killing its process; the agent stays alive and the next input
+    /// resumes the same conversation. Every other key is ignored.</summary>
+    public async Task SendSpecialKeyAsync(string key) {
+        if (!string.Equals(key, "escape", StringComparison.OrdinalIgnoreCase)) {
+            _logger.LogDebug("Antigravity runtime ignoring SendSpecialKeyAsync({Key}).", key);
+            return;
+        }
+
+        CancellationTokenSource? interrupt;
+        lock (_stateLock) interrupt = _interrupt;
+
+        if (interrupt is null) {
+            _logger.LogDebug("Antigravity: no turn in flight to interrupt (agentId={AgentId}).", _agentId);
+            return;
+        }
+
+        try {
+            await interrupt.CancelAsync().ConfigureAwait(false);
+        } catch (ObjectDisposedException) {
+            // The turn ended between the read and the cancel.
+        }
     }
 
     public Task SendRawInputAsync(byte[] data) =>
@@ -1005,13 +1047,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         // No terminal capability — agy's stdout is NDJSON protocol traffic, not a terminal. No-op.
     }
 
-    /// <summary>
-    /// agy has no in-band cancel RPC (unlike ACP's <c>session/cancel</c>) — there is no live connection
-    /// to send one over between turns, and interrupting an IN-FLIGHT turn's process is exactly what
-    /// <see cref="TerminateAsync"/> already does. Best-effort no-op, matching
-    /// <see cref="IHostedAgentRuntime.RequestGracefulStopAsync"/>'s documented contract ("the
-    /// orchestrator falls through to terminate").
-    /// </summary>
+    /// <summary>agy has no in-band cancel and nothing runs between turns, so the orchestrator falls through to
+    /// terminate.</summary>
     public Task RequestGracefulStopAsync() {
         _logger.LogDebug("Antigravity runtime: no graceful-stop channel between turns; falling through to terminate.");
         return Task.CompletedTask;

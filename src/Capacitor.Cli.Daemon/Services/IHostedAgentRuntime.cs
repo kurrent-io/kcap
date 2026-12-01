@@ -142,7 +142,8 @@ internal interface IHostedAgentRuntime : IAsyncDisposable {
 
     /// <summary>
     /// Hosted-UI special key (server <c>SendSpecialKey</c>). PTY runtimes translate via
-    /// <see cref="SpecialKeyMap"/> and write the bytes; the ACP runtime maps or ignores.
+    /// <see cref="SpecialKeyMap"/> and write the bytes; a structured runtime maps Escape to interrupting
+    /// its turn in flight where it can, and ignores the rest.
     /// </summary>
     Task SendSpecialKeyAsync(string key);
 

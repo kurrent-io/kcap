@@ -17,6 +17,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
 
     readonly HashSet<uint>                   _emitted   = [];
     readonly HashSet<string>                 _usageSeen = [];
+    readonly List<string>                    _openCalls = [];
     readonly SortedDictionary<uint, PendingPermission> _pending = [];
 
     public IReadOnlyList<PendingPermission> PendingPermissions => [.. _pending.Values];
@@ -24,6 +25,25 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
     public string? RunStatus { get; private set; }
 
     bool _reportedShape;
+    volatile bool _interrupting;
+
+    /// <summary>While set, a cancelled tool step settles as interrupted by the user rather than as an ordinary
+    /// result: the engine reports both a user's interrupt and a denied permission as a cancelled step.</summary>
+    public bool Interrupting {
+        get => _interrupting;
+        set => _interrupting = value;
+    }
+
+    /// <summary>Settles every call that has no result yet as interrupted, so none reads as still running.</summary>
+    public IReadOnlyList<AcpEventEnvelope> SettleOpenCalls() {
+        var settled = _openCalls.Select(Interrupted).ToList();
+        _openCalls.Clear();
+
+        return settled;
+    }
+
+    static AcpEventEnvelope Interrupted(string id) =>
+        new(Kind: AcpEventKind.ToolResult, ToolCallId: id, ToolResult: AntigravityStepAccumulator.InterruptedResult, ToolIsError: true);
 
     public IReadOnlyList<AcpEventEnvelope> Apply(JsonElement update) {
         if (update.ValueKind != JsonValueKind.Object) {
@@ -80,7 +100,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         if (_emitted.Contains(index)) return;
 
         var before = envelopes.Count;
-        Emit(step, status == Prefix + "STATUS_ERROR", envelopes);
+        Emit(step, status == Prefix + "STATUS_ERROR", status == Prefix + "STATUS_CANCELED" && Interrupting, envelopes);
         if (envelopes.Count > before) _emitted.Add(index);
     }
 
@@ -97,7 +117,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         _pending[index] = new PendingPermission(index, Str(resource, "action") ?? "", Str(resource, "target") ?? "");
     }
 
-    void Emit(JsonElement step, bool errored, List<AcpEventEnvelope> envelopes) {
+    void Emit(JsonElement step, bool errored, bool interrupted, List<AcpEventEnvelope> envelopes) {
         var type = Str(step, "type")?.Replace(Prefix + "TYPE_", "");
         switch (type) {
             case "PLANNER_RESPONSE":
@@ -111,12 +131,12 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
             case null or "USER_INPUT":
                 break;
             default:
-                ToolResult(step, type, errored, envelopes);
+                ToolResult(step, type, errored, interrupted, envelopes);
                 break;
         }
     }
 
-    static void Planner(JsonElement step, List<AcpEventEnvelope> envelopes) {
+    void Planner(JsonElement step, List<AcpEventEnvelope> envelopes) {
         if (Obj(step, "plannerResponse") is not { } planner) return;
 
         if (Str(planner, "response") is { Length: > 0 } text)
@@ -128,16 +148,26 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
             if (Str(call, "name") is not { } name) continue;
 
             var (translated, input) = AntigravityToolNames.Translate(name, Str(call, "argumentsJson"));
+            var id = Str(call, "id");
+            if (id is not null && !_openCalls.Contains(id)) _openCalls.Add(id);
+
             envelopes.Add(new AcpEventEnvelope(
                 Kind: AcpEventKind.ToolCall,
-                ToolCallId: Str(call, "id"),
+                ToolCallId: id,
                 ToolName: translated,
                 ToolInputJson: input));
         }
     }
 
-    void ToolResult(JsonElement step, string type, bool errored, List<AcpEventEnvelope> envelopes) {
+    void ToolResult(JsonElement step, string type, bool errored, bool interrupted, List<AcpEventEnvelope> envelopes) {
         if (Obj(step, "metadata", "toolCall") is not { } call || Str(call, "id") is not { } id) return;
+
+        _openCalls.Remove(id);
+
+        if (interrupted) {
+            envelopes.Add(Interrupted(id));
+            return;
+        }
 
         var text = NonEmpty(ResultText(step, type))
                 ?? ErrorText(step)

@@ -21,6 +21,9 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     sealed class TurnState {
         public readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool SawRunning;
+        public bool Accepted;
+        public bool Interrupted;
+        public bool CancelLanded;
     }
 
     const string RunningStatus        = "CASCADE_RUN_STATUS_RUNNING";
@@ -258,6 +261,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 return;
             }
 
+            lock (_stateLock) turn.Accepted = true;
+
             pending.Written?.TrySetResult();
             await turn.Done.Task.WaitAsync(ct).ConfigureAwait(false);
         } finally {
@@ -387,6 +392,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         }
     }
 
+    /// <summary>A turn whose cancel the engine acknowledged ends on the next IDLE even if no RUNNING was seen: that
+    /// IDLE is the cancel landing, not the subscription's stale snapshot.</summary>
     void NoteRunStatus(string? status) {
         TurnState? finished = null;
 
@@ -395,13 +402,20 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
             if (status == RunningStatus) {
                 turn.SawRunning = true;
-            } else if (status == IdleStatus && turn.SawRunning) {
+            } else if (status == IdleStatus && (turn.SawRunning || turn.CancelLanded)) {
                 finished = turn;
                 _turn    = null;
             }
         }
 
-        finished?.Done.TrySetResult();
+        if (finished is null) return;
+
+        if (finished.Interrupted) {
+            foreach (var envelope in _translator.SettleOpenCalls()) EmitEnvelope(envelope);
+            _translator.Interrupting = false;
+        }
+
+        finished.Done.TrySetResult();
     }
 
     string NowIso() => _time.GetUtcNow().ToString("o");
@@ -455,9 +469,37 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         return true;
     }
 
-    public Task SendSpecialKeyAsync(string key) {
-        _logger.LogDebug("Antigravity engine runtime ignoring SendSpecialKeyAsync({Key}).", key);
-        return Task.CompletedTask;
+    /// <summary>Escape cancels the turn in flight, which then ends like any other; every other key is ignored.</summary>
+    public async Task SendSpecialKeyAsync(string key) {
+        if (!string.Equals(key, "escape", StringComparison.OrdinalIgnoreCase)) {
+            _logger.LogDebug("Antigravity engine runtime ignoring SendSpecialKeyAsync({Key}).", key);
+            return;
+        }
+
+        TurnState? turn;
+
+        lock (_stateLock) {
+            turn = _terminal || _turn is not { Accepted: true } accepted ? null : accepted;
+            if (turn is not null) turn.Interrupted = true;
+        }
+
+        if (turn is null) {
+            _logger.LogDebug("Antigravity engine: no turn in flight to interrupt (cascade={CascadeId}).", _cascadeId);
+            return;
+        }
+
+        _translator.Interrupting = true;
+
+        try {
+            using var bound = new CancellationTokenSource(CancelBound, _time);
+            await _client.CancelAsync(_cascadeId, bound.Token).WaitAsync(CancelBound, _time).ConfigureAwait(false);
+
+            lock (_stateLock) turn.CancelLanded = true;
+        } catch (Exception ex) {
+            lock (_stateLock) turn.Interrupted = false;
+            _translator.Interrupting = false;
+            _logger.LogDebug(ex, "Antigravity engine: interrupting the turn failed or timed out (cascade={CascadeId}).", _cascadeId);
+        }
     }
 
     public Task SendRawInputAsync(byte[] data) =>

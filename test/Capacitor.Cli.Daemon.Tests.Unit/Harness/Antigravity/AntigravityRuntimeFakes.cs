@@ -38,6 +38,10 @@ internal enum FakeTurn {
     /// <c>WaitForConversationIdAsync</c> fault call site (the clean-success tail of
     /// <c>ProcessTurnAsync</c>, not <c>EnterTerminal</c>), the path easiest to miss.</summary>
     NormalWithoutConversationId,
+
+    /// <summary>Emits <c>init</c> and a running <c>run_command</c> tool step (index 3), then blocks until its
+    /// cancellation token fires: a turn cut off mid-command.</summary>
+    ToolCallNeverEnds,
 }
 
 /// <summary><see cref="IAgyTurnProcess"/> fake for ONE turn. A fresh instance is handed out by
@@ -75,6 +79,11 @@ internal sealed class FakeAgyTurnProcess(FakeTurn turn, string conversationId, i
                 // not read this EOF as "turn complete".
                 HasExited = true;
                 ExitCode  = 1;
+                break;
+
+            case FakeTurn.ToolCallNeverEnds:
+                yield return """{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"sleep 120"}}}}""";
+                await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
                 break;
 
             case FakeTurn.NeverEnds:

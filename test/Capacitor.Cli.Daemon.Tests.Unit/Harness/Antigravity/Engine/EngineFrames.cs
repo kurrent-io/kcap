@@ -17,6 +17,10 @@ internal static class EngineFrames {
             """{"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"permission":{"resource":"""
           + $$"""{"action":"{{action}}","target":"{{target}}"}""" + "}}}");
 
+    public static JsonElement CommandCall(uint index, string callId) =>
+        Steps("RUNNING", index,
+            $$$"""{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"toolCalls":[{"id":"{{{callId}}}","name":"run_command","argumentsJson":"{}"}]}}""");
+
     public static JsonElement Canceled(uint index) =>
         Steps("RUNNING", index, """{"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_CANCELED"}""");
 

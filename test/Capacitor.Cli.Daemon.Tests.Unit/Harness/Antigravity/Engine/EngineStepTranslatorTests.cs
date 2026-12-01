@@ -78,6 +78,37 @@ public class EngineStepTranslatorTests {
         await Assert.That(done[0].ToolResult).StartsWith("Command exited with code 1.");
     }
 
+    /// <summary>The engine cancels a step both for a user's interrupt and for a denied permission, so only a cancel
+    /// during an interrupt may read as one.</summary>
+    [Test]
+    [Arguments(true, "[Request interrupted by user for tool use]", true)]
+    [Arguments(false, "partial", false)]
+    public async Task Canceled_command_reads_as_interrupted_only_while_interrupting(bool interrupting, string result, bool isError) {
+        var translator = new EngineStepTranslator(null) { Interrupting = interrupting };
+
+        var envelopes = translator.Apply(StepFrame("CORTEX_STEP_STATUS_CANCELED", "CORTEX_STEP_TYPE_RUN_COMMAND",
+            "'metadata':{'toolCall':{'id':'c5','name':'run_command','argumentsJson':'{}'}},'runCommand':{'combinedOutput':{'full':'partial'}}"));
+
+        await Assert.That(envelopes.Count).IsEqualTo(1);
+        await Assert.That((envelopes[0].ToolCallId, envelopes[0].ToolResult, envelopes[0].ToolIsError)).IsEqualTo(("c5", result, isError));
+    }
+
+    [Test]
+    public async Task Settling_open_calls_interrupts_only_the_calls_without_a_result() {
+        var translator = new EngineStepTranslator(null);
+        translator.Apply(Update("{'mainTrajectoryUpdate':{'stepsUpdate':{'indices':[1],'steps':[{'type':'CORTEX_STEP_TYPE_PLANNER_RESPONSE',"
+                              + "'status':'CORTEX_STEP_STATUS_DONE','plannerResponse':{'toolCalls':[{'id':'a','name':'run_command','argumentsJson':'{}'},"
+                              + "{'id':'b','name':'run_command','argumentsJson':'{}'}]}}]}}}"));
+        translator.Apply(StepFrame("CORTEX_STEP_STATUS_DONE", "CORTEX_STEP_TYPE_RUN_COMMAND",
+            "'metadata':{'toolCall':{'id':'a','name':'run_command'}},'runCommand':{'exitCode':0}", index: 2));
+
+        var settled = translator.SettleOpenCalls();
+
+        await Assert.That(settled.Select(e => (e.Kind, e.ToolCallId, e.ToolResult, e.ToolIsError)))
+            .IsEquivalentTo([(AcpEventKind.ToolResult, (string?)"b", (string?)"[Request interrupted by user for tool use]", true)]);
+        await Assert.That(translator.SettleOpenCalls().Count).IsEqualTo(0);
+    }
+
     [Test]
     public async Task Unlisted_tool_type_still_settles_its_call() {
         var translator = new EngineStepTranslator(null);
