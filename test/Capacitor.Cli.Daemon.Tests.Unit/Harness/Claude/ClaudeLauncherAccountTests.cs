@@ -84,6 +84,27 @@ public class ClaudeLauncherAccountTests {
         await Assert.That(File.Exists(EnvironmentLayout.UserSettings)).IsFalse();
     }
 
+    /// <summary>A guest's tree was trusted, if at all, in its host's account, and an untrusted one opens on a dialog no
+    /// hosted launch can answer. So the guest's own account trusts it, and the tree is otherwise left as its host set it.</summary>
+    [Test]
+    public async Task A_shared_guest_trusts_the_tree_in_its_own_account_and_writes_nothing_into_it() {
+        var source     = Home.CreateDir("repo");
+        var worktree   = Home.CreateDir("wt");
+        var accountDir = Home.CreateDir("claude-work");
+        var account    = AccountLayouts.Claude(Home, accountDir);
+        Stage(account, source, "account-server");
+        Directory.CreateDirectory(Path.Combine(source, ".claude"));
+        File.WriteAllText(Path.Combine(source, ".claude", "settings.local.json"), "{}");
+
+        NewLauncher(configHome: true).Prepare(
+            Ctx(source, worktree, new ResolvedAccount(accountDir, "acct-1", "Work")) with { Work = WorkLocation.Shared, Tools = ["Bash"] });
+
+        await Assert.That(Trusted(account, worktree)).IsTrue();
+        await Assert.That(Path.Exists(Path.Combine(worktree, ".mcp.json"))).IsFalse();
+        await Assert.That(Path.Exists(Path.Combine(worktree, ".claude"))).IsFalse();
+        await Assert.That(Path.Exists(account.ProjectDir(worktree))).IsFalse();
+    }
+
     /// The config carries no home: a launch without an account must not need one.
     [Test]
     public async Task Prepare_with_no_account_uses_the_environment_layout() {
