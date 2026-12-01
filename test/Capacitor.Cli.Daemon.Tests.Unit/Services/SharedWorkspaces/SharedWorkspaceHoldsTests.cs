@@ -117,6 +117,46 @@ public class SharedWorkspaceHoldsTests {
     }
 
     [Test]
+    public async Task Finishing_a_finished_workspace_keeps_its_first_outcome() {
+        var holds = Loaded();
+        holds.Adopt("g1", Tmp.CreateDir("w"), "host");
+        holds.Finish("g1", SharedWorkspaceOutcomes.KeptUnsaved);
+        var first = holds.Find("g1")!;
+        Time.Advance(TimeSpan.FromMinutes(1));
+
+        holds.Finish("g1", SharedWorkspaceOutcomes.Released);
+
+        await Assert.That(holds.Find("g1")).IsEqualTo(first);
+    }
+
+    [Test]
+    public async Task Adopting_a_finished_workspace_re_arms_it() {
+        var holds = Loaded();
+        holds.Adopt("g1", Tmp.CreateDir("w"), "host");
+        holds.Finish("g1", SharedWorkspaceOutcomes.KeptUnsaved);
+
+        var hold = holds.Adopt("g1", Tmp.PathTo("w"), "host");
+
+        await Assert.That(hold.FinalOutcome).IsNull();
+        await Assert.That(hold.Agents).IsEquivalentTo(["host"]);
+        await Assert.That(new SharedWorkspaceHolds(Tmp.Path, Time).IsHeld(Tmp.PathTo("w"))).IsTrue();
+    }
+
+    [Test]
+    public async Task Adopting_a_released_workspace_its_guests_still_hold_re_arms_it() {
+        var holds = Loaded();
+        holds.Adopt("g1", Tmp.CreateDir("w"), "host");
+        holds.AddHolder("g1", "guest");
+        holds.RemoveHolder("host");
+        holds.ReleaseWorkspace("g1");
+
+        var hold = holds.Adopt("g1", Tmp.PathTo("w"), "host");
+
+        await Assert.That(hold.WorkspaceHeld).IsTrue();
+        await Assert.That(hold.Agents).IsEquivalentTo(["guest", "host"]);
+    }
+
+    [Test]
     public async Task Tombstones_are_capped_oldest_first() {
         var holds = Loaded();
         var w     = Tmp.CreateDir("w");

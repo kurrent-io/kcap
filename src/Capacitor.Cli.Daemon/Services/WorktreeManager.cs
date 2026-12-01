@@ -1932,6 +1932,16 @@ public partial class WorktreeManager(
         }
     }
 
+    /// <summary>Removes a worktree known only by its path, keeping it, as at teardown, when it holds work that
+    /// exists nowhere else or its git state cannot be read. A path already gone counts as removed.</summary>
+    internal async Task<WorktreeRemoval> RemoveByPathAsync(string dir) {
+        if (!Directory.Exists(dir)) return WorktreeRemoval.Removed;
+
+        return await LeftWorktreeAsync(dir) is { } worktree
+            ? await RemoveAsync(worktree, time)
+            : WorktreeRemoval.Keep("its git dir could not be read");
+    }
+
     /// <summary>The git worktree a left-behind directory is; its source is read from the worktree's own
     /// common git dir. Null when that cannot be read: the directory itself is no source to compare against.</summary>
     async Task<WorktreeInfo?> LeftWorktreeAsync(string dir) {

@@ -7,6 +7,7 @@ using Capacitor.Cli.Daemon.Pty;
 using Capacitor.Cli.Daemon.Pty.Unix;
 using Capacitor.Cli.Daemon.Pty.Windows;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
@@ -467,6 +468,10 @@ public static partial class DaemonRunner {
 
         builder.Services.AddSingleton<ISnapshotBarrier>(NoSnapshotBarrier.Instance);
         builder.Services.AddSingleton<WorktreeManager>();
+        builder.Services.AddSingleton(new SharedWorkspaceHolds(coverageStateDir, time));
+        builder.Services.AddSingleton(sp => new SharedWorkspaceCommands(
+            sp.GetRequiredService<SharedWorkspaceHolds>(), sp.GetRequiredService<AgentOrchestrator>(),
+            sp.GetRequiredService<WorktreeManager>(), sp.GetRequiredService<ILogger<SharedWorkspaceCommands>>()));
         builder.Services.AddSingleton<RepoMatcher>();
 
         builder.Services.AddHttpClient("Attachments", client => client.BaseAddress = new Uri(config.ServerUrl));
@@ -918,6 +923,14 @@ public static partial class DaemonRunner {
                 // the sweep does not know is live.
                 var worktreeManager = host.Services.GetRequiredService<WorktreeManager>();
                 if (ledgerReadable) await worktreeManager.CleanupOrphanedAsync(orchestrator.LedgerWorktreePaths());
+
+                var holds = host.Services.GetRequiredService<SharedWorkspaceHolds>();
+                if (!holds.Load()) LogSharedWorkspacesUnknown(logger, Path.Combine(coverageStateDir, SharedWorkspaceHolds.FileName));
+
+                // Before connecting: the first DaemonConnect claims shared-workspace/1 only once both handlers are wired.
+                var sharedWorkspaces = host.Services.GetRequiredService<SharedWorkspaceCommands>();
+                connection.AdoptSharedWorkspaceHandler   = sharedWorkspaces.AdoptAsync;
+                connection.ReleaseSharedWorkspaceHandler = sharedWorkspaces.ReleaseAsync;
 
                 // Before connecting: the first DaemonConnect advertises HeadlessVendors only once the handler is wired.
                 var headless = host.Services.GetRequiredService<HeadlessPromptRunner>();
@@ -2128,6 +2141,9 @@ public static partial class DaemonRunner {
             // Same posture as DeathRattle: a redirected/closed stderr must not fault the boot.
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The shared workspace holds in {Path} could not be read, so no shared worktree is swept. Delete the file to reset the holds")]
+    static partial void LogSharedWorkspacesUnknown(ILogger logger, string path);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "startup phase: {Phase}")]
     static partial void LogStartupPhase(ILogger logger, string phase);
