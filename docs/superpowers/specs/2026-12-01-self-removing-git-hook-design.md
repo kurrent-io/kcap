@@ -30,7 +30,9 @@ The hook must go away however kcap was removed.
 
 ## Non-goals
 
-- Guarding against hand edits that leave half a section. That check is git's own.
+- Guarding against hand edits that leave half a section. That check is git's own. That includes an event the
+  user adds under kcap's hook name in their own config: it leans on kcap's command, and when the hook deletes its
+  file that event is left without one. `kcap uninstall` takes such events out.
 - The desktop app on macOS and Linux runs no refresh after an in-app update, so an app install keeps an older
   entry until `kcap setup` or a plugin install moves it.
 - Cleaning up entries left by kcap installs already removed. None of our code runs there any more.
@@ -90,15 +92,18 @@ The hook must go away however kcap was removed.
     git's `\n` escape, and include lines are read NUL-separated.
 - An install can be in either global file git reads (`~/.config/git/config` and `~/.gitconfig`), so every step
   looks in both; a new include goes where `git config --global` would write it.
-- **Install** adds the include line if no global file has it, writes the file if its content differs, and moves
-  an entry older kcap wrote into a global file itself into the hook file. The include goes first, because git
-  skips an include whose file is not there yet. An older entry is recognised by its exact command form,
-  `'<path>' git-hook`; any other `hook.kcap` key in a global file is the user's own and stays. Its events are
-  unset first, and the command only once no event is left.
+- **Install** writes the file if its content differs, adds the include line if no global file has it, and moves
+  an entry older kcap wrote into a global file itself into the hook file. The file goes first, so the include
+  never names one that is missing or not valid. An older entry is recognised by its exact command form,
+  `'<path to kcap or kcap.exe>' git-hook`; any other `hook.kcap` key in a global file is the user's own and
+  stays. Its events are unset first, and the command only once git reports no event is left.
 - **Refresh** (`kcap plugin install --if-installed`, after every upgrade and app update) does the same, but adds
-  the include line only when moving an older entry. With neither an include nor an older entry it deletes the
-  hook file, which would otherwise name an old binary forever and hold an install the desktop app is taking over.
-- **Remove** unsets the include line (matched exactly) and any older entry in both files, and deletes the file.
+  the include line only when moving an older entry. It also rewrites a hook file nothing includes, because one
+  naming an old binary would hold an install the desktop app is taking over; it never deletes one, since a
+  refresh deciding a file is unused can race an install or miss an include the user wrote differently. With no
+  git on PATH, as in the desktop app's refresh, it changes nothing; a global file git cannot read fails it.
+- **Remove** unsets the include line (matched exactly) and any older entry in both files, then any event left
+  there without a command, which would lean on the command it just took away, and deletes the file.
 - **Probe:** the entry counts only when its command is exactly the one kcap writes for this binary and file, or
   the bare `'<bin>' git-hook` older kcap wrote, which stays until a refresh moves it. The CLI and the daemon
   both know the binary and the home, so they compute the same command.

@@ -102,17 +102,39 @@ public class GitHookInstallerTests {
         await Assert.That(Hook("hook.kcap.event")).IsEqualTo("post-commit\npost-merge");
     }
 
-    /// <summary>The include line is the user's opt-in, so a refresh after they take it out puts nothing back, and
-    /// deletes the file, which would otherwise name an old binary forever.</summary>
+    /// <summary>The include line is the user's opt-in, so a refresh after they take it out adds none. The file stays
+    /// current all the same, because one naming an old binary holds an install the desktop app is taking over.</summary>
     [Test]
-    public async Task A_refresh_leaves_out_a_hook_the_user_removed_from_the_git_config() {
+    public async Task A_refresh_adds_back_no_include_the_user_removed_and_keeps_the_file_current() {
         Installer.Install();
         GitRepo.At(Home.Path).Do("config", "--file", Home.PathTo(".gitconfig"), "--unset", "include.path");
+        File.WriteAllText(HookFile, "[hook \"kcap\"]\n\tcommand = \"'/old/kcap' git-hook\"\n\tevent = post-commit\n");
 
         await Assert.That(Installer.Refresh()).IsTrue();
 
-        await Assert.That(File.Exists(HookFile)).IsFalse();
         await Assert.That(Entry("include.path")).IsNull();
+        await Assert.That(Hook("hook.kcap.command")).IsEqualTo(Command);
+    }
+
+    /// <summary>The desktop app refreshes with a PATH that may hold no git; that says nothing about the install.</summary>
+    [Test, NotInParallel]
+    public async Task A_refresh_with_no_git_to_run_changes_nothing() {
+        Installer.Install();
+        var empty = Home.CreateDir("empty-path").Path;
+
+        using (EnvScope.Exclusive("PATH", empty))
+            await Assert.That(Installer.Refresh()).IsTrue();
+
+        await Assert.That(Hook("hook.kcap.command")).IsEqualTo(Command);
+    }
+
+    [Test]
+    public async Task A_refresh_that_cannot_read_the_git_config_fails() {
+        Installer.Install();
+        File.AppendAllText(Home.PathTo(".gitconfig"), "[hook ");
+
+        await Assert.That(Installer.Refresh()).IsFalse();
+        await Assert.That(File.Exists(HookFile)).IsTrue();
     }
 
     /// <summary>git reads the XDG file as well as ~/.gitconfig, so an install there still counts once the user
@@ -132,17 +154,30 @@ public class GitHookInstallerTests {
     }
 
     /// <summary>With the include there, hook keys in the git config are the user's own: an extra event, or a
-    /// command of theirs.</summary>
+    /// command of theirs, even one shaped like the command older kcap wrote.</summary>
     [Test]
-    public async Task A_refresh_keeps_the_users_own_hook_keys_beside_the_include() {
+    [Arguments("/usr/local/bin/my-kcap-wrapper")]
+    [Arguments("'/usr/local/bin/my-kcap-wrapper' git-hook")]
+    public async Task A_refresh_keeps_the_users_own_hook_keys_beside_the_include(string command) {
         Installer.Install();
         GitRepo.At(Home.Path).Do("config", "--file", Home.PathTo(".gitconfig"), "--add", "hook.kcap.event", "pre-push");
-        GitRepo.At(Home.Path).Do("config", "--file", Home.PathTo(".gitconfig"), "hook.kcap.command", "/usr/local/bin/my-kcap-wrapper");
+        GitRepo.At(Home.Path).Do("config", "--file", Home.PathTo(".gitconfig"), "hook.kcap.command", command);
 
         await Assert.That(Installer.Refresh()).IsTrue();
 
         await Assert.That(Entry("hook.kcap.event")).IsEqualTo("pre-push");
-        await Assert.That(Entry("hook.kcap.command")).IsEqualTo("/usr/local/bin/my-kcap-wrapper");
+        await Assert.That(Entry("hook.kcap.command")).IsEqualTo(command);
+    }
+
+    /// <summary>An event the user added leans on kcap's command, so taking that away must take the event too.</summary>
+    [Test]
+    public async Task Remove_leaves_no_event_without_a_command() {
+        Installer.Install();
+        GitRepo.At(Home.Path).Do("config", "--file", Home.PathTo(".gitconfig"), "--add", "hook.kcap.event", "pre-push");
+
+        await Assert.That(Installer.Remove()).IsTrue();
+
+        await Assert.That(Entry("hook.kcap.event")).IsNull();
     }
 
     /// <summary>A newline is legal in a Unix path, and a bare one in the included file stops git reading any config.</summary>
@@ -155,8 +190,8 @@ public class GitHookInstallerTests {
         await Assert.That(Hook("hook.kcap.command")).IsEqualTo(GitHookProbe.CommandFor("/opt/new\nline/kcap", HookFile));
     }
 
-    /// <summary>A config lock another git holds can fail the events' removal; the command must stay until they are
-    /// gone, or git refuses every add and commit.</summary>
+    /// <summary>A config lock another git holds can fail the events' removal, and the read that checks it can fail
+    /// too; the command must stay until they are known gone, or git refuses every add and commit.</summary>
     [Test, NotInParallel, ExcludeOn(OS.Windows)]
     public async Task An_older_entry_whose_events_cannot_be_removed_keeps_its_command() {
         Home.CreateFile(".gitconfig", "[hook \"kcap\"]\n\tcommand = '/old/kcap' git-hook\n\tevent = post-commit\n");
@@ -164,7 +199,7 @@ public class GitHookInstallerTests {
         var bin = Home.CreateDir("bin");
         bin.CreateExecutable("git", $$"""
             #!/bin/sh
-            case "$*" in *"--unset-all hook.kcap.event"*) echo "error: could not lock config file" >&2; exit 255;; esac
+            case "$*" in *"--unset-all hook.kcap.event"*|*"--get-all hook.kcap.event"*) echo "error: could not lock config file" >&2; exit 255;; esac
             exec '{{git}}' "$@"
             """);
 

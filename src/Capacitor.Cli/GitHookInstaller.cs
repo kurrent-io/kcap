@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Globalization;
+using System.Text.RegularExpressions;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Core.Skills;
@@ -18,7 +19,7 @@ namespace Capacitor.Cli;
 /// whole, and the hook deletes it once kcap's binary is gone.
 /// </remarks>
 /// <param name="gitTimeout">Caps each git call; a test on a loaded runner passes a longer one.</param>
-sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = null, TimeSpan? gitTimeout = null) {
+sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = null, TimeSpan? gitTimeout = null) {
     // Not reference-transaction: when that hook fails, git refuses the commit. post-commit also fires
     // for amend, rebase and cherry-pick, and a merge commit fires only post-merge.
     static readonly string[] Events = ["post-commit", "post-merge"];
@@ -40,30 +41,40 @@ sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = 
     /// </summary>
     public bool Refresh() => Apply(optIn: false, out _);
 
-    public bool IsInstalled() => GlobalFiles().Any(file => Includes(file) || HasOlderEntry(file));
+    public bool IsInstalled() => GlobalFiles().Any(file => Includes(file) == true || HasOlderEntry(file) == true);
 
     bool Apply(bool optIn, out bool changed) {
         changed = false;
 
+        // With no git on PATH, as in the desktop app's refresh, nothing here can be read or written.
+        if (!optIn && InstalledGitVersion(gitTimeout) is null) return true;
+
         var files    = GlobalFiles().ToList();
-        var included = files.Any(Includes);
-        var older    = files.Where(HasOlderEntry).ToList();
+        var included = files.Select(Includes).ToList();
+        var older    = files.Select(HasOlderEntry).ToList();
 
-        // A file nothing includes names a binary nothing runs, which holds an install the app is taking over.
-        if (!optIn && !included && older.Count == 0) return DeleteHookFile();
+        // A config git could not read says nothing either way.
+        if (included.Contains(null) || older.Contains(null)) return false;
 
-        // The include goes first: git skips one whose file is not there yet.
-        if (!included) {
-            if (Git(ConfigFile(), "--add", "include.path", HookFilePath) is null) return false;
-            changed = true;
-        }
+        var olderFiles = files.Where((_, i) => older[i] == true).ToList();
+        var isIncluded = included.Contains(true);
 
+        // A file nothing includes is kept current all the same: one naming an old binary holds an install the
+        // desktop app is taking over.
+        if (!optIn && !isIncluded && olderFiles.Count == 0 && !File.Exists(HookFilePath)) return true;
+
+        // The file goes first, so the include never names one that is missing or not valid.
         if (ReadHookFile() != Content()) {
             if (!WriteHookFile()) return false;
             changed = true;
         }
 
-        foreach (var file in older) {
+        if (!isIncluded && (optIn || olderFiles.Count > 0)) {
+            if (Git(ConfigFile(), "--add", "include.path", HookFilePath) is null) return false;
+            changed = true;
+        }
+
+        foreach (var file in olderFiles) {
             if (!RemoveOlderEntry(file)) return false;
             changed = true;
         }
@@ -78,8 +89,9 @@ sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = 
 
         foreach (var file in GlobalFiles()) {
             if (Git(file, "--list") is null) return false;
-            if (Includes(file) && Git(file, "--unset-all", "include.path", Exactly(HookFilePath)) is null) return false;
-            if (HasOlderEntry(file) && !RemoveOlderEntry(file)) return false;
+            if (Includes(file) == true && Git(file, "--unset-all", "include.path", Exactly(HookFilePath)) is null) return false;
+            if (HasOlderEntry(file) == true && !RemoveOlderEntry(file)) return false;
+            if (!RemoveEventsWithoutCommand(file)) return false;
         }
 
         return DeleteHookFile();
@@ -128,20 +140,37 @@ sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = 
     static string Exactly(string value) =>
         $"^{string.Concat(value.Select(c => @"\.[]()*+?{}|^$".Contains(c) ? $@"\{c}" : c.ToString()))}$";
 
-    // NUL-separated, because a path can hold a newline.
-    bool Includes(string file) => Git(file, "--null", "--get-all", "include.path")?.Split('\0').Contains(HookFilePath) == true;
+    // NUL-separated, because a path can hold a newline. Null when git could not read the file.
+    bool? Includes(string file) => Read(file, "--null", "--get-all", "include.path") switch {
+        (0, var paths) => paths.Split('\0').Contains(HookFilePath),
+        (1, _)         => false,
+        _              => null,
+    };
 
-    // Older kcap wrote its whole entry into the global config, with exactly this command; any other hook key there
-    // is the user's own.
-    bool HasOlderEntry(string file) =>
-        Git(file, "--get", $"{Section}.command") is { } command && command.StartsWith('\'') && command.EndsWith("' git-hook", StringComparison.Ordinal);
+    // Older kcap wrote its whole entry into the global config, with a command of exactly this form; any other hook
+    // key there is the user's own.
+    bool? HasOlderEntry(string file) => Read(file, "--get", $"{Section}.command") switch {
+        (0, var command) => OlderCommand().Match(command) is { Success: true } match
+                         && Path.GetFileName(match.Groups[1].Value.Replace("'\\''", "'")) is "kcap" or "kcap.exe",
+        (1, _)           => false,
+        _                => null,
+    };
 
-    // The command only once the events are gone: events left without one stop every git add and commit.
+    [GeneratedRegex(@"^'((?:[^']|'\\'')*)' git-hook$")]
+    private static partial Regex OlderCommand();
+
+    // The command only once the events are known gone: events left without one stop every git add and commit.
     bool RemoveOlderEntry(string file) {
         Git(file, "--unset-all", $"{Section}.event");
 
-        return Git(file, "--get-all", $"{Section}.event") is null && Git(file, "--unset-all", $"{Section}.command") is not null;
+        return Read(file, "--get-all", $"{Section}.event") is (1, _) && Git(file, "--unset-all", $"{Section}.command") is not null;
     }
+
+    // An event the user added leans on kcap's command, and is left without one once that goes.
+    bool RemoveEventsWithoutCommand(string file) =>
+        Read(file, "--get", $"{Section}.command") is not (1, _)
+     || Read(file, "--get-all", $"{Section}.event") is (1, _)
+     || Git(file, "--unset-all", $"{Section}.event") is not null;
 
     // Both files git reads as the global config; an install can be in either.
     IEnumerable<string> GlobalFiles() =>
@@ -184,9 +213,15 @@ sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = 
 
     // By name, since --global follows $HOME rather than the home kcap was given. Under GIT_CONFIG_GLOBAL
     // git never reads it, and then no watcher relies on the hook.
-    string? Git(string file, params string[] arguments) => RunGit(["config", "--file", file, ..arguments], gitTimeout);
+    string? Git(string file, params string[] arguments) => Read(file, arguments) is (0, var output) ? output : null;
 
-    static string? RunGit(string[] arguments, TimeSpan? timeout = null) {
+    // Null when git did not start or ran past its cap; otherwise its exit code, where 1 means a key is not set.
+    (int Exit, string Output)? Read(string file, params string[] arguments) => RunGitForExit(["config", "--file", file, ..arguments], gitTimeout);
+
+    static string? RunGit(string[] arguments, TimeSpan? timeout = null) =>
+        RunGitForExit(arguments, timeout) is (0, var output) ? output : null;
+
+    static (int Exit, string Output)? RunGitForExit(string[] arguments, TimeSpan? timeout = null) {
         try {
             var start = new ProcessStartInfo("git") {
                 UseShellExecute = false, CreateNoWindow = true, RedirectStandardOutput = true, RedirectStandardError = true,
@@ -205,7 +240,7 @@ sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = 
                 return null;
             }
 
-            return git.ExitCode == 0 ? git.StandardOutput.ReadToEnd().TrimEnd() : null;
+            return (git.ExitCode, git.StandardOutput.ReadToEnd().TrimEnd());
         } catch {
             return null;
         }
