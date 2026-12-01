@@ -197,4 +197,47 @@ public class EngineStepTranslatorTests {
         await Assert.That(envelopes[0].ToolResult).IsEqualTo(expected);
         await Assert.That(envelopes[0].ToolIsError).IsFalse();
     }
+
+    const string Good = "{'type':'CORTEX_STEP_TYPE_PLANNER_RESPONSE','status':'CORTEX_STEP_STATUS_DONE','plannerResponse':{'response':'ok'}}";
+    const string Done = "'status':'CORTEX_STEP_STATUS_DONE','metadata':{'toolCall':{'id':'c1'}}";
+    const string Main = "{'status':'CASCADE_RUN_STATUS_RUNNING','mainTrajectoryUpdate':";
+
+    /// <summary>The app updates itself with no version floor, so a shape this code never saw costs at most the step
+    /// or usage entry it is in: a well-formed step beside it still comes through, and nothing throws.</summary>
+    [Test]
+    [Arguments(Main + "{'stepsUpdate':{'indices':[1,2],'steps':[{'type':'CORTEX_STEP_TYPE_FOO__BAR'," + Done + "}," + Good + "]}}}", 2)]
+    [Arguments(Main + "{'stepsUpdate':{'indices':[1,2],'steps':[{'type':'CORTEX_STEP_TYPE_FOO_'," + Done + "}," + Good + "]}}}", 2)]
+    [Arguments(Main + "{'stepsUpdate':{'indices':[1,2],'steps':[{'type':'CORTEX_STEP_TYPE_CODE_ACTION'," + Done
+             + ",'codeAction':{'actionResult':{'edit':{'absoluteUri':'file:///work/a.cs'}},'diffStats':{'additions':{},'deletions':1.5}}}," + Good + "]}}}", 2)]
+    [Arguments(Main + "{'stepsUpdate':{'indices':[1,2],'steps':[{'type':'CORTEX_STEP_TYPE_RUN_COMMAND'," + Done + ",'runCommand':{'exitCode':1.5}}," + Good + "]}}}", 2)]
+    [Arguments(Main + "{'stepsUpdate':{'indices':[1,2],'steps':[{'type':'CORTEX_STEP_TYPE_PLANNER_RESPONSE','status':'CORTEX_STEP_STATUS_DONE','plannerResponse':'x'}," + Good + "]}}}", 1)]
+    [Arguments(Main + "{'stepsUpdate':{'indices':[1,2],'steps':['oops'," + Good + "]}}}", 1)]
+    [Arguments(Main + "{'stepsUpdate':{'indices':5,'steps':[" + Good + "]}}}", 0)]
+    [Arguments(Main + "{'stepsUpdate':{'indices':[1],'steps':{}}}}", 0)]
+    [Arguments(Main + "{'stepsUpdate':'x'}}", 0)]
+    [Arguments(Main + "'x'}", 0)]
+    [Arguments(Main + "{'generatorMetadatasUpdate':{'generatorMetadatas':7}}}", 0)]
+    [Arguments(Main + "{'generatorMetadatasUpdate':{'generatorMetadatas':['x',{'chatModel':{'usage':{'responseId':'r1','inputTokens':{}}}}]}}}", 1)]
+    [Arguments(Main + "{'generatorMetadatasUpdate':{'generatorMetadatas':[{'chatModel':{'usage':{'responseId':'r2','inputTokens':true}}}]}}}", 1)]
+    [Arguments("5", 0)]
+    public async Task An_unexpected_shape_skips_only_what_it_is_in(string frame, int expected) {
+        var translator = new EngineStepTranslator(null, cwd: "/work");
+
+        var envelopes = translator.Apply(Update(frame));
+
+        await Assert.That(envelopes.Count).IsEqualTo(expected);
+    }
+
+    [Test]
+    public async Task An_unexpected_shape_is_logged_once_and_later_frames_still_translate() {
+        var logger     = new CapturingLogger();
+        var translator = new EngineStepTranslator(null, logger: logger);
+
+        translator.Apply(Update(Main + "{'stepsUpdate':{'indices':5,'steps':[]}}}"));
+        translator.Apply(Update(Main + "{'stepsUpdate':{'indices':5,'steps':[]}}}"));
+        var later = translator.Apply(Update(Main + "{'stepsUpdate':{'indices':[1],'steps':[" + Good + "]}}}"));
+
+        await Assert.That(logger.Warnings.Count).IsEqualTo(1);
+        await Assert.That(later.Single().Text).IsEqualTo("ok");
+    }
 }

@@ -27,13 +27,19 @@ internal static class LanguageServerStartup {
         ) {
         var end = time.GetUtcNow() + deadline;
 
-        async Task<T> Poll<T>(Func<ILanguageServerClient, Task<T>> call, Func<T, bool> done, Func<T, Exception?> fail, DateTimeOffset limit, Func<Exception> timedOut) {
+        // Each call is bounded by the poll's own limit: an engine that accepts a connection and never answers
+        // would otherwise hold the launch past its deadline.
+        async Task<T> Poll<T>(
+                string method, Func<ILanguageServerClient, CancellationToken, Task<T>> call, Func<T, bool> done,
+                Func<T, Exception?> fail, DateTimeOffset limit, Func<Exception> timedOut) {
             while (true) {
                 ct.ThrowIfCancellationRequested();
                 ThrowIfExited(proc, appVersion);
 
                 try {
-                    var value = await call(client);
+                    using var bound  = new CancellationTokenSource(Remaining(limit), time);
+                    using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+                    var value = await call(client, linked.Token);
 
                     if (fail(value) is { } failure) throw failure;
                     if (done(value)) return value;
@@ -41,6 +47,9 @@ internal static class LanguageServerStartup {
                     throw Rpc(ex, proc, appVersion);
                 } catch (HttpRequestException) {
                     // Port not listening yet.
+                } catch (OperationCanceledException) when (!ct.IsCancellationRequested) {
+                    ThrowIfExited(proc, appVersion);
+                    throw NoAnswer(method);
                 }
 
                 if (time.GetUtcNow() >= limit) throw timedOut();
@@ -49,15 +58,21 @@ internal static class LanguageServerStartup {
             }
         }
 
+        TimeSpan Remaining(DateTimeOffset limit) {
+            var left = limit - time.GetUtcNow();
+
+            return left > TimeSpan.Zero ? left : TimeSpan.Zero;
+        }
+
         Exception NoAnswer(string method) => new AppEngineLaunchException(
             Unsupported,
             "The Antigravity app's engine did not become ready",
             $"App version: {appVersion}; method={method}; the engine never answered before the deadline.{Environment.NewLine}{proc.LogTail(LogTailBytes)}"
         );
 
-        await Poll(c => c.CallAsync("GetStatus", Empty, ct), _ => true, _ => null, end, () => NoAnswer("GetStatus"));
+        await Poll("GetStatus", (c, t) => c.CallAsync("GetStatus", Empty, t), _ => true, _ => null, end, () => NoAnswer("GetStatus"));
 
-        await Poll(c => c.GetAuthStatusAsync(ct),
+        await Poll("GetAuthStatus", (c, t) => c.GetAuthStatusAsync(t),
             valid => valid,
             valid => valid
                 ? null
@@ -70,7 +85,7 @@ internal static class LanguageServerStartup {
             () => NoAnswer("GetAuthStatus")
         );
 
-        await Poll(c => c.GetModelCatalogAsync(ct),
+        await Poll("GetCascadeModelConfigData", (c, t) => c.GetModelCatalogAsync(t),
             models => models.Count > 0,
             _ => null,
             end,
@@ -91,7 +106,7 @@ internal static class LanguageServerStartup {
         var wanted = mcpServers.ToHashSet(StringComparer.Ordinal);
         IReadOnlySet<string> present = new HashSet<string>();
 
-        await Poll(async c => present = await c.GetMcpServersWithToolsAsync(ct),
+        await Poll("GetMcpServerStates", async (c, t) => present = await c.GetMcpServersWithToolsAsync(t),
             listed => wanted.All(listed.Contains),
             _ => null,
             mcpEnd,

@@ -248,6 +248,108 @@ public class AntigravityEngineRuntimeTests {
         await Idle(rt);
     }
 
+    /// <summary>Only a stream that delivered nothing since the last drop spends the budget, so an idle agent
+    /// whose stream closes now and then stays up with no turn to refill it.</summary>
+    /// <summary>The engine answers a message as soon as it accepts it, however long the turn then runs, so a send
+    /// still unanswered after the bound is a wedged engine: the user is told and the agent stays up.</summary>
+    [Test]
+    public async Task A_send_the_engine_never_answers_fails_that_message_at_its_bound() {
+        var time   = new FakeTimeProvider();
+        var client = new FakeEngineClient {
+            Handler = async (method, _, ct) => {
+                if (method == "SendUserCascadeMessage") await Task.Delay(Timeout.Infinite, ct);
+
+                return await FakeEngineClient.Default(method);
+            }
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client, time: time);
+        await client.NextSubscription();
+
+        var written = rt.SendUserInputAndWaitForWriteAsync("go");
+        await client.NextCall("SendUserCascadeMessage");
+        time.Advance(AntigravityEngineRuntime.SendBound - TimeSpan.FromSeconds(1));
+        await Task.Yield();
+        await Assert.That(written.IsCompleted).IsFalse();
+
+        await Drive(time, () => written.IsCompleted);
+
+        await Assert.That(written.IsFaulted).IsTrue();
+        await Assert.That(rt.HasExited).IsFalse();
+        await Idle(rt);
+    }
+
+    [Test]
+    public async Task An_idle_agent_survives_drops_separated_by_a_frame() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var first = await client.NextSubscription();
+        await Next(rt);
+
+        first.TryComplete();
+        var second = await client.NextSubscription();
+        second.TryWrite(EngineFrames.Planner(1, "still here", status: "IDLE"));
+        await Assert.That((await Next(rt)).Text).IsEqualTo("still here");
+
+        second.TryComplete(new IOException("connection reset"));
+        await client.NextSubscription();
+
+        await Assert.That(rt.HasExited).IsFalse();
+        await Assert.That(client.SubscriptionCount).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task Two_drops_with_no_frame_between_go_terminal() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var first = await client.NextSubscription();
+
+        first.TryComplete();
+        var second = await client.NextSubscription();
+        second.TryComplete();
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await rt.WaitForExitAsync().WaitAsync(guard.Token);
+
+        await Assert.That(rt.ExitCode).IsEqualTo(1);
+        await Assert.That(client.SubscriptionCount).IsEqualTo(2);
+    }
+
+    /// <summary>A frame the runtime cannot handle is skipped, not taken for a dropped stream.</summary>
+    [Test]
+    public async Task A_frame_that_fails_to_handle_does_not_drop_the_stream() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var stream = await client.NextSubscription();
+        await Next(rt);
+
+        stream.TryWrite(EngineFrames.Json("5"));
+        stream.TryWrite(EngineFrames.Json("[]"));
+        stream.TryWrite(EngineFrames.Planner(1, "after", status: "IDLE"));
+
+        await Assert.That((await Next(rt)).Text).IsEqualTo("after");
+        await Assert.That(client.SubscriptionCount).IsEqualTo(1);
+        await Assert.That(rt.HasExited).IsFalse();
+    }
+
+    [Test]
+    public async Task A_malformed_step_mid_turn_does_not_end_the_agent() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("go");
+
+        for (var i = 0; i < 3; i++) {
+            stream.TryWrite(EngineFrames.Json(
+                """{"update":{"status":"CASCADE_RUN_STATUS_RUNNING","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[1],"steps":[{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":"x"}]}}}}"""));
+        }
+
+        stream.TryWrite(EngineFrames.Planner(2, "done"));
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        await Idle(rt);
+
+        await Assert.That(rt.HasExited).IsFalse();
+        await Assert.That(client.SubscriptionCount).IsEqualTo(1);
+    }
+
     [Test]
     public async Task Stream_end_after_the_process_exited_marks_the_runtime_exited() {
         var proc   = new FakeEngineProcess();

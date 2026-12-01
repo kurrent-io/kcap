@@ -332,6 +332,30 @@ public class AntigravityEngineLaunchTests {
         await Assert.That(rig.Starts.Single().Home)
             .StartsWith(CliModelListProbe.DirectoryFor(AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(Config()), "antigravity"));
         await Assert.That(rig.Proc.Terminations).IsEqualTo(1);
+
+        if (!OperatingSystem.IsWindows())
+            await Assert.That(File.GetUnixFileMode(rig.Starts.Single().Home))
+                .IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+    }
+
+    [Test]
+    public async Task A_probe_home_that_cannot_be_created_reports_no_models() {
+        await using var rig = new Rig();
+        var config = Config();
+        config.Name = "probe-io-daemon";
+        var probeDir = CliModelListProbe.DirectoryFor(AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(config), "antigravity");
+        Directory.CreateDirectory(probeDir);
+        var blocker = Path.Combine(probeDir, "engine-home");
+        await File.WriteAllTextAsync(blocker, "a file where the probe home goes");
+
+        try {
+            var models = await Drive(rig.Time, rig.Factory(config).ProbeModelsAsync(CancellationToken.None));
+
+            await Assert.That(models).IsNull();
+            await Assert.That(rig.Starts).IsEmpty();
+        } finally {
+            File.Delete(blocker);
+        }
     }
 
     [Test]

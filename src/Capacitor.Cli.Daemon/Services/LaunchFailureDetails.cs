@@ -4,13 +4,30 @@ internal static class LaunchFailureDetails {
     /// <summary>The server's own cap; the daemon never sends more.</summary>
     public const int MaxLength = 6000;
 
+    const int    HeadBudget = 1500;
+    const string Elision    = "\n[… cut to fit …]\n";
+
     /// <summary>The details of the first <see cref="ILaunchFailureDetails"/> in the exception, its inner exceptions or an aggregate's, capped; null when none carries any.</summary>
     public static string? From(Exception? ex) {
         var details = Find(ex)?.Details;
 
-        return string.IsNullOrWhiteSpace(details) ? null
-            : details.Length <= MaxLength ? details
-            : details[..MaxLength];
+        return string.IsNullOrWhiteSpace(details) ? null : Cap(details);
+    }
+
+    /// <summary>Keeps the first lines, which say what failed, and the end, where a log tail's fatal line is; the
+    /// middle goes. Neither cut splits a surrogate pair.</summary>
+    static string Cap(string details) {
+        if (details.Length <= MaxLength) return details;
+
+        var headEnd = HeadBudget;
+        var newline = details.LastIndexOf('\n', headEnd - 1);
+        if (newline > 0) headEnd = newline + 1;
+        if (char.IsHighSurrogate(details[headEnd - 1])) headEnd--;
+
+        var tailStart = details.Length - (MaxLength - headEnd - Elision.Length);
+        if (char.IsLowSurrogate(details[tailStart])) tailStart++;
+
+        return string.Concat(details.AsSpan(0, headEnd), Elision, details.AsSpan(tailStart));
     }
 
     static ILaunchFailureDetails? Find(Exception? ex) {

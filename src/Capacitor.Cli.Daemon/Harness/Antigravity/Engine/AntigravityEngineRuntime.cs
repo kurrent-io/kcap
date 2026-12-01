@@ -33,6 +33,10 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     static readonly TimeSpan JoinBound   = TimeSpan.FromSeconds(5);
     static readonly TimeSpan AnswerBound = TimeSpan.FromSeconds(10);
 
+    /// <summary>The engine answers <c>SendUserCascadeMessage</c> when it accepts the message (well under a second,
+    /// even for a turn that then runs for minutes), so this bounds only a wedged engine.</summary>
+    internal static readonly TimeSpan SendBound = TimeSpan.FromSeconds(30);
+
     // Delays before each retry of a failed permission answer.
     static readonly TimeSpan[] AnswerBackoff = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
 
@@ -93,7 +97,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         _time          = time;
         _onDisposed    = onDisposed;
         _journal       = journal;
-        _translator    = new EngineStepTranslator(model, cwd);
+        _translator    = new EngineStepTranslator(model, cwd, logger);
         _subscribeBody = SubscribeBody(cascadeId);
 
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
@@ -224,8 +228,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 return;
             }
 
-            _turn       = turn;
-            _reconnects = 1;
+            _turn = turn;
         }
 
         Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), pending.Text) with { DispatchId = pending.DispatchId }, agentActivity: false);
@@ -234,12 +237,16 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             ActivityClock?.SetTurnInFlight(true);
 
             try {
-                await _client.SendAsync(_cascadeId, pending.Text, _modelId, ct).ConfigureAwait(false);
+                using var bound  = new CancellationTokenSource(SendBound, _time);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+                await _client.SendAsync(_cascadeId, pending.Text, _modelId, linked.Token).ConfigureAwait(false);
             } catch (Exception ex) when (!ct.IsCancellationRequested) {
                 _logger.LogWarning(ex, "Antigravity engine: the engine refused a message (cascade={CascadeId}).", _cascadeId);
                 EmitDaemonNotice(new AcpEventEnvelope(
                     Kind: AcpEventKind.SystemNote,
-                    Text: $"Your message did not reach the agent: {ex.Message}"));
+                    Text: ex is OperationCanceledException
+                        ? $"Your message did not reach the agent: the engine did not accept it within {SendBound.TotalSeconds:F0} seconds."
+                        : $"Your message did not reach the agent: {ex.Message}"));
                 pending.Written?.TrySetException(ex);
 
                 return;
@@ -259,8 +266,9 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
     /// <summary>
     /// One subscription at a time. The stream can end without an end frame, so an end is treated like an error:
-    /// the runtime resubscribes once per turn while the engine is alive, and goes terminal otherwise — a runtime
-    /// with no subscription would never see its turn finish.
+    /// while the engine is alive the runtime resubscribes, once per stream that delivered a frame, and goes terminal
+    /// when a stream drops before delivering any — a runtime with no subscription would never see its turn finish.
+    /// A frame that fails to handle is skipped, never taken for a drop.
     /// </summary>
     async Task RunStreamAsync() {
         var ct = _ownerCts.Token;
@@ -272,7 +280,13 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 await foreach (var frame in _client.StreamAsync("StreamAgentStateUpdates", _subscribeBody, ct).ConfigureAwait(false)) {
                     if (IsTerminal) return;
 
-                    await HandleFrameAsync(frame, ct).ConfigureAwait(false);
+                    Volatile.Write(ref _reconnects, 1);
+
+                    try {
+                        await HandleFrameAsync(frame, ct).ConfigureAwait(false);
+                    } catch (Exception ex) when (!ct.IsCancellationRequested) {
+                        _logger.LogWarning(ex, "Antigravity engine: skipped an update it could not handle (cascade={CascadeId}).", _cascadeId);
+                    }
                 }
             } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 return;
@@ -445,8 +459,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         }
     }
 
-    /// <summary>Idempotent. Kills the engine's tree even when the engine itself already exited, since its
-    /// children can outlive it.</summary>
+    /// <summary>Idempotent. Kills the engine's process tree while the engine is alive; children an engine that
+    /// already exited left behind are not reached.</summary>
     public Task TerminateAsync(TimeSpan? timeout = null) {
         var mine     = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var existing = Interlocked.CompareExchange(ref _termination, mine, null);

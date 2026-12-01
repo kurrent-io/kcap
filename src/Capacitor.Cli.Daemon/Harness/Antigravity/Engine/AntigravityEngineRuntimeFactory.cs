@@ -43,8 +43,13 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
     // Keyed by probe home: an abandoned probe still owns its engine until it ends, and two engines on one data folder collide.
     static readonly ConcurrentDictionary<string, byte> ProbesInFlight = new(StringComparer.Ordinal);
 
-    // One loopback client for the daemon's life; a proxy would see the engine's CSRF token.
-    static readonly Lazy<HttpClient> Http = new(() => new HttpClient(new SocketsHttpHandler { UseProxy = false }));
+    /// <summary>Bounds each launch call made after the engine is ready.</summary>
+    internal static readonly TimeSpan CallBound = TimeSpan.FromSeconds(30);
+
+    // One loopback client for the daemon's life; a proxy would see the engine's CSRF token. No client-wide timeout:
+    // the update stream lives as long as the agent, so every unary call carries its own bound instead.
+    static readonly Lazy<HttpClient> Http = new(() =>
+        new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan });
 
     readonly ILogger _logger  = loggers.CreateLogger<AntigravityEngineRuntimeFactory>();
     readonly bool    _macHost = macHost ?? OperatingSystem.IsMacOS();
@@ -94,20 +99,23 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
     }
 
     async Task<IReadOnlyList<VendorModelOption>?> ProbeInAsync(AntigravityAppEngine engine, string home, CancellationToken ct) {
-        foreach (var dir in AntigravityHostedAgentRuntimeFactory.LaunchDirectoriesIn(home, windowsHost: false)) Directory.CreateDirectory(dir);
-        if (_macHost && !Path.Exists(Path.Combine(home, "Library", "Keychains")))
-            AntigravityHomeKeychain.Apply(config.Home.Path, home, _logger);
-
-        var env = new ProcessStartInfo().Environment;
-        AntigravityHostedAgentRuntimeFactory.RedirectUserDirectories(env, home, windowsHost: false);
-        env.Remove("GEMINI_CLI_HOME");
-
-        var (port, csrf) = (FreeLoopbackPort(), NewCsrf());
         ILanguageServerProcess? proc = null;
         using var cap     = new CancellationTokenSource(ProbeDeadline, time);
         using var limited = CancellationTokenSource.CreateLinkedTokenSource(ct, cap.Token);
 
         try {
+            // The engine writes its credentials and conversations here.
+            OwnerOnlyDirectory.Ensure(home);
+            OwnerOnlyDirectory.CreateVerified(home);
+            foreach (var dir in AntigravityHostedAgentRuntimeFactory.LaunchDirectoriesIn(home, windowsHost: false)) Directory.CreateDirectory(dir);
+            if (_macHost && !Path.Exists(Path.Combine(home, "Library", "Keychains")))
+                AntigravityHomeKeychain.Apply(config.Home.Path, home, _logger);
+
+            var env = new ProcessStartInfo().Environment;
+            AntigravityHostedAgentRuntimeFactory.RedirectUserDirectories(env, home, windowsHost: false);
+            env.Remove("GEMINI_CLI_HOME");
+
+            var (port, csrf) = (FreeLoopbackPort(), NewCsrf());
             proc = _startProcess(engine, home, port, csrf, Overlay(env));
             var client = _clientFor(port, csrf);
 
@@ -175,7 +183,7 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
             var (modelId, model) = await ResolveModelAsync(proc, client, ctx, engine.AppVersion, ct).ConfigureAwait(false);
 
             var cascadeId = await Call(proc, engine.AppVersion, "StartCascade",
-                () => client.StartCascadeAsync(new Uri(ctx.Worktree.Path).AbsoluteUri, ct)).ConfigureAwait(false);
+                t => client.StartCascadeAsync(new Uri(ctx.Worktree.Path).AbsoluteUri, t), time, ct).ConfigureAwait(false);
 
             ctx.Journal?.Open(ctx.Worktree.Path, model);
 
@@ -212,13 +220,13 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
             ILanguageServerProcess proc, ILanguageServerClient client, RuntimeStartContext ctx, string appVersion, CancellationToken ct) {
         const string catalogMethod = "GetCascadeModelConfigData";
 
-        var catalog = await Call(proc, appVersion, catalogMethod, () => client.GetModelCatalogAsync(ct)).ConfigureAwait(false);
+        var catalog = await Call(proc, appVersion, catalogMethod, client.GetModelCatalogAsync, time, ct).ConfigureAwait(false);
         if (catalog.Count == 0) throw Unsupported(proc, appVersion, catalogMethod, "the model catalog was empty after startup");
 
         var slug = AntigravityHostedAgentRuntimeFactory.ResolveModel(config, ctx);
 
         if (string.IsNullOrEmpty(slug)) {
-            var defaultId = await Call(proc, appVersion, catalogMethod, () => client.GetDefaultModelIdAsync(ct)).ConfigureAwait(false);
+            var defaultId = await Call(proc, appVersion, catalogMethod, client.GetDefaultModelIdAsync, time, ct).ConfigureAwait(false);
             var label     = catalog.Where(m => m.ModelId == defaultId).Select(m => m.Label).FirstOrDefault() ?? catalog[0].Label;
             slug = EngineModelCatalog.SlugFor(label);
         }
@@ -235,13 +243,20 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
     }
 
     /// <summary>An engine that misbehaves after it is ready fails the launch with what support needs, as a startup failure does.</summary>
-    static async Task<T> Call<T>(ILanguageServerProcess proc, string appVersion, string method, Func<Task<T>> call) {
+    static async Task<T> Call<T>(
+            ILanguageServerProcess proc, string appVersion, string method, Func<CancellationToken, Task<T>> call, TimeProvider time,
+            CancellationToken ct) {
+        using var bound  = new CancellationTokenSource(CallBound, time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+
         try {
-            return await call().ConfigureAwait(false);
+            return await call(linked.Token).ConfigureAwait(false);
         } catch (LanguageServerRpcException ex) {
             throw Unsupported(proc, appVersion, ex.Method, $"status={ex.Status}; body={ex.Body}");
-        } catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException { InnerException: TimeoutException }) {
+        } catch (Exception ex) when (ex is HttpRequestException or JsonException) {
             throw Unsupported(proc, appVersion, method, $"{ex.GetType().Name}: {ex.Message}");
+        } catch (OperationCanceledException) when (!ct.IsCancellationRequested) {
+            throw Unsupported(proc, appVersion, method, $"no answer within {CallBound.TotalSeconds:F0}s");
         }
     }
 

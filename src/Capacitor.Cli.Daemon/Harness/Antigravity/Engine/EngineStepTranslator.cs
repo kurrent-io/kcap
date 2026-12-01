@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Models.Transcripts.Harness.Antigravity;
+using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 
@@ -8,8 +9,10 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 /// Folds the engine's <c>StreamAgentStateUpdates</c> frames into the transcript envelopes the <c>agy</c> runtime
 /// emits. A step is emitted once, when it first reaches a terminal status, under the type it ends with: a command
 /// that is still running reads as a generic step and only becomes <c>RUN_COMMAND</c> when it finishes.
+/// <para>Total over any JSON: the app updates itself with no version floor, so a shape this code never saw costs only
+/// the step or usage entry it is in, and is logged once per translator.</para>
 /// </summary>
-internal sealed class EngineStepTranslator(string? model, string? cwd = null) {
+internal sealed class EngineStepTranslator(string? model, string? cwd = null, ILogger? logger = null) {
     const string Prefix = "CORTEX_STEP_";
 
     readonly HashSet<uint>                   _emitted   = [];
@@ -20,11 +23,21 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null) {
 
     public string? RunStatus { get; private set; }
 
+    bool _reportedShape;
+
     public IReadOnlyList<AcpEventEnvelope> Apply(JsonElement update) {
-        if (update.TryGetProperty("status", out var status) && status.ValueKind == JsonValueKind.String)
-            RunStatus = status.GetString();
+        if (update.ValueKind != JsonValueKind.Object) {
+            ReportShape("update", null);
+            return [];
+        }
+
+        if (Str(update, "status") is { } status) RunStatus = status;
 
         if (!update.TryGetProperty("mainTrajectoryUpdate", out var main)) return [];
+        if (main.ValueKind != JsonValueKind.Object) {
+            ReportShape("mainTrajectoryUpdate", null);
+            return [];
+        }
 
         var envelopes = new List<AcpEventEnvelope>();
         if (main.TryGetProperty("stepsUpdate", out var steps)) ApplySteps(steps, envelopes);
@@ -34,27 +47,48 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null) {
     }
 
     void ApplySteps(JsonElement stepsUpdate, List<AcpEventEnvelope> envelopes) {
-        if (!stepsUpdate.TryGetProperty("indices", out var indices) || !stepsUpdate.TryGetProperty("steps", out var steps)) return;
+        if (Arr(stepsUpdate, "indices") is not { } indices || Arr(stepsUpdate, "steps") is not { } steps) {
+            ReportShape("stepsUpdate", null);
+            return;
+        }
 
         var step = steps.EnumerateArray().GetEnumerator();
         foreach (var indexElement in indices.EnumerateArray()) {
             if (!step.MoveNext()) return;
-            if (!indexElement.TryGetUInt32(out var index)) continue;
-
-            var status = Str(step.Current, "status");
-            if (status == Prefix + "STATUS_WAITING") {
-                TrackPermission(index, step.Current);
-                continue;
-            }
-
-            _pending.Remove(index);
-            if (status is not (Prefix + "STATUS_DONE" or Prefix + "STATUS_ERROR" or Prefix + "STATUS_CANCELED")) continue;
-            if (_emitted.Contains(index)) continue;
+            if (indexElement.ValueKind != JsonValueKind.Number || !indexElement.TryGetUInt32(out var index)) continue;
 
             var before = envelopes.Count;
-            Emit(step.Current, status == Prefix + "STATUS_ERROR", envelopes);
-            if (envelopes.Count > before) _emitted.Add(index);
+
+            try {
+                ApplyStep(index, step.Current, envelopes);
+            } catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or IndexOutOfRangeException) {
+                envelopes.RemoveRange(before, envelopes.Count - before);
+                ReportShape($"step {index}", ex);
+            }
         }
+    }
+
+    void ApplyStep(uint index, JsonElement step, List<AcpEventEnvelope> envelopes) {
+        var status = Str(step, "status");
+        if (status == Prefix + "STATUS_WAITING") {
+            TrackPermission(index, step);
+            return;
+        }
+
+        _pending.Remove(index);
+        if (status is not (Prefix + "STATUS_DONE" or Prefix + "STATUS_ERROR" or Prefix + "STATUS_CANCELED")) return;
+        if (_emitted.Contains(index)) return;
+
+        var before = envelopes.Count;
+        Emit(step, status == Prefix + "STATUS_ERROR", envelopes);
+        if (envelopes.Count > before) _emitted.Add(index);
+    }
+
+    void ReportShape(string where, Exception? ex) {
+        if (_reportedShape) return;
+
+        _reportedShape = true;
+        logger?.LogWarning(ex, "Antigravity engine: skipped an update part of an unexpected shape ({Where}); later ones are skipped silently.", where);
     }
 
     void TrackPermission(uint index, JsonElement step) {
@@ -83,12 +117,12 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null) {
     }
 
     static void Planner(JsonElement step, List<AcpEventEnvelope> envelopes) {
-        if (!step.TryGetProperty("plannerResponse", out var planner)) return;
+        if (Obj(step, "plannerResponse") is not { } planner) return;
 
         if (Str(planner, "response") is { Length: > 0 } text)
             envelopes.Add(new AcpEventEnvelope(Kind: AcpEventKind.AssistantText, Text: text));
 
-        if (!planner.TryGetProperty("toolCalls", out var calls) || calls.ValueKind != JsonValueKind.Array) return;
+        if (Arr(planner, "toolCalls") is not { } calls) return;
 
         foreach (var call in calls.EnumerateArray()) {
             if (Str(call, "name") is not { } name) continue;
@@ -110,8 +144,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null) {
                 ?? (!errored && type == "CODE_ACTION" ? CodeActionSummary(Obj(step, "codeAction")) : null);
         text = WithoutTimestampHeader(text ?? "");
 
-        var failed = errored || (type == "RUN_COMMAND" && Obj(step, "runCommand") is { } run
-                              && run.TryGetProperty("exitCode", out var code) && code.ValueKind == JsonValueKind.Number && code.GetInt64() != 0);
+        var failed = errored || (type == "RUN_COMMAND" && Obj(step, "runCommand") is { } run && Count(run, "exitCode") != 0);
 
         envelopes.Add(new AcpEventEnvelope(Kind: AcpEventKind.ToolResult, ToolCallId: id, ToolResult: text, ToolIsError: failed));
     }
@@ -162,9 +195,9 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null) {
     static string? NonEmpty(string? s) => string.IsNullOrEmpty(s) ? null : s;
 
     static string ToCamel(string type) {
-        var words = type.ToLowerInvariant().Split('_');
+        var words = type.ToLowerInvariant().Split('_', StringSplitOptions.RemoveEmptyEntries);
 
-        return words[0] + string.Concat(words.Skip(1).Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
+        return words.Length == 0 ? "" : words[0] + string.Concat(words.Skip(1).Select(w => char.ToUpperInvariant(w[0]) + w[1..]));
     }
 
     static string? FirstText(JsonElement? payload) {
@@ -188,7 +221,12 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null) {
     }
 
     void ApplyUsage(JsonElement generatorsUpdate, List<AcpEventEnvelope> envelopes) {
-        if (!generatorsUpdate.TryGetProperty("generatorMetadatas", out var generators)) return;
+        if (generatorsUpdate.ValueKind != JsonValueKind.Object || !generatorsUpdate.TryGetProperty("generatorMetadatas", out _)) return;
+
+        if (Arr(generatorsUpdate, "generatorMetadatas") is not { } generators) {
+            ReportShape("generatorMetadatas", null);
+            return;
+        }
 
         foreach (var generator in generators.EnumerateArray()) {
             if (Obj(generator, "chatModel") is not { } chat || Obj(chat, "usage") is not { } usage) continue;
@@ -202,10 +240,18 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null) {
     }
 
     // The engine serializes 64-bit counters as strings.
-    static long Count(JsonElement o, string key) =>
-        o.TryGetProperty(key, out var v)
-            ? v.ValueKind == JsonValueKind.Number ? v.GetInt64() : long.TryParse(v.GetString(), out var n) ? n : 0
-            : 0;
+    static long Count(JsonElement o, string key) {
+        if (o.ValueKind != JsonValueKind.Object || !o.TryGetProperty(key, out var v)) return 0;
+
+        return v.ValueKind switch {
+            JsonValueKind.Number => v.TryGetInt64(out var n) ? n : 0,
+            JsonValueKind.String => long.TryParse(v.GetString(), out var parsed) ? parsed : 0,
+            _                    => 0,
+        };
+    }
+
+    static JsonElement? Arr(JsonElement o, string key) =>
+        o.ValueKind == JsonValueKind.Object && o.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.Array ? v : null;
 
     static string? Str(JsonElement? o, string key) =>
         o is { ValueKind: JsonValueKind.Object } e && e.TryGetProperty(key, out var v) && v.ValueKind == JsonValueKind.String ? v.GetString() : null;

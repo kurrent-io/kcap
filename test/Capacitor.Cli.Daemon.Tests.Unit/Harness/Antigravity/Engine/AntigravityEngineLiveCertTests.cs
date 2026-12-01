@@ -30,6 +30,7 @@ public partial class AntigravityEngineLiveCertTests {
     // Bounded so a wedged turn fails the case instead of blocking the run.
     static readonly TimeSpan LaunchBudget = TimeSpan.FromSeconds(180);
     static readonly TimeSpan TurnBudget   = TimeSpan.FromSeconds(180);
+    static readonly TimeSpan LongTurnBudget = TimeSpan.FromSeconds(240);
 
     static void Gate() =>
         Skip.Unless(Environment.GetEnvironmentVariable(GateEnvVar) == "1",
@@ -155,6 +156,39 @@ public partial class AntigravityEngineLiveCertTests {
         await rig.TerminateAndAssertNothingSurvivesAsync();
     }
 
+    /// <summary>Whether <c>SendUserCascadeMessage</c> answers when the turn is accepted or only when it ends decides
+    /// how tightly the runtime may bound it; a turn longer than the HTTP client's old 100-second default tells them apart.</summary>
+    [Test]
+    public async Task A_turn_longer_than_100_seconds_completes_and_shows_when_the_send_answers() {
+        Gate();
+        await using var rig = Rig.Create("long-turn");
+
+        var started = Stopwatch.StartNew();
+        // The engine sends a long command to the background and ends the turn, so the turn is made long from many
+        // short blocking commands.
+        await rig.LaunchAsync(
+            "Run the shell command `sleep 8` twelve times in the workspace, one after another, each as its own command "
+          + "with WaitMsBeforeAsync set to 10000 so that it finishes before the tool returns. Start each only after the "
+          + "previous one has finished, and do not stop or reply until all twelve have run. Then reply with the single word DONE.");
+        await rig.AwaitTurnAsync(1, LongTurnBudget);
+        var turn = started.Elapsed;
+
+        var send = rig.Client.Sends.Single();
+        rig.Log($"turn completed in {turn.TotalSeconds:F1}s; SendUserCascadeMessage started at {send.Start.TotalSeconds:F1}s "
+              + $"and answered after {send.Duration.TotalSeconds:F1}s (failed={send.Failed})");
+        rig.LogStatuses();
+        rig.LogEnvelopes(rig.Envelopes());
+
+        await Assert.That(send.Failed).IsFalse();
+        await Assert.That(send.Duration).IsLessThan(AntigravityEngineRuntime.SendBound)
+            .Because("the engine answers a message when it accepts it, not when the turn ends");
+        await Assert.That(turn).IsGreaterThan(TimeSpan.FromSeconds(100));
+        await Assert.That(rig.Envelopes().Any(e => e.Kind == AcpEventKind.AssistantText && e.Text!.Contains("DONE"))).IsTrue();
+        await Assert.That(rig.Runtime.HasExited).IsFalse();
+
+        await rig.TerminateAndAssertNothingSurvivesAsync();
+    }
+
     [Test]
     public async Task An_unknown_model_fails_the_launch_with_its_code() {
         Gate();
@@ -194,6 +228,8 @@ public partial class AntigravityEngineLiveCertTests {
 
     readonly record struct Answer(uint Step, bool Allow, bool Answered);
 
+    readonly record struct Send(TimeSpan Start, TimeSpan Duration, bool Failed);
+
     /// <summary>Observes the real client: the permission prompts in the update stream, the answers sent, and each
     /// finished non-planner step's payload.</summary>
     sealed class SpyClient(ILanguageServerClient inner, Action<string> log) : ILanguageServerClient {
@@ -203,6 +239,7 @@ public partial class AntigravityEngineLiveCertTests {
         public List<Prompt>                         Prompts  { get; } = [];
         public List<Answer>                         Answers  { get; } = [];
         public List<(TimeSpan At, string Status)> Statuses { get; } = [];
+        public List<Send>                          Sends    { get; } = [];
 
         readonly Stopwatch _clock = Stopwatch.StartNew();
 
@@ -215,7 +252,21 @@ public partial class AntigravityEngineLiveCertTests {
                 log($"answer step={step} allow={allow} body={body.GetRawText()}");
             }
 
-            return await inner.CallAsync(method, body, ct);
+            if (method != "SendUserCascadeMessage") return await inner.CallAsync(method, body, ct);
+
+            var start  = _clock.Elapsed;
+            var failed = true;
+
+            try {
+                var reply = await inner.CallAsync(method, body, ct);
+                failed = false;
+
+                return reply;
+            } finally {
+                var send = new Send(start, _clock.Elapsed - start, failed);
+                lock (_gate) Sends.Add(send);
+                log($"SendUserCascadeMessage answered after {send.Duration.TotalSeconds:F1}s failed={failed}");
+            }
         }
 
         public async IAsyncEnumerable<JsonElement> StreamAsync(string method, JsonElement body, [EnumeratorCancellation] CancellationToken ct) {
@@ -333,7 +384,7 @@ public partial class AntigravityEngineLiveCertTests {
              ?? throw new InvalidOperationException("No Antigravity app engine on this Mac.");
             Log($"engine {engine.BinaryPath} appVersion={engine.AppVersion}");
 
-            var http = new HttpClient(new SocketsHttpHandler { UseProxy = false });
+            var http = new HttpClient(new SocketsHttpHandler { UseProxy = false }) { Timeout = Timeout.InfiniteTimeSpan };
 
             var factory = new AntigravityEngineRuntimeFactory(
                 _config, NullLoggerFactory.Instance, TimeProvider.System,
@@ -386,7 +437,7 @@ public partial class AntigravityEngineLiveCertTests {
 
         /// <summary>The turn's user message is written once the worker holds the gate, so waiting for it first keeps
         /// <c>WaitForTurnIdleAsync</c> from returning against a gate the worker has not taken yet.</summary>
-        public async Task AwaitTurnAsync(int turns) {
+        public async Task AwaitTurnAsync(int turns, TimeSpan? budget = null) {
             var deadline = Stopwatch.StartNew();
 
             while (Envelopes().Count(e => e.Kind == AcpEventKind.UserMessage) < turns) {
@@ -394,7 +445,7 @@ public partial class AntigravityEngineLiveCertTests {
                 await Task.Delay(50);
             }
 
-            using var cts = new CancellationTokenSource(TurnBudget);
+            using var cts = new CancellationTokenSource(budget ?? TurnBudget);
             await Runtime.WaitForTurnIdleAsync(cts.Token);
         }
 

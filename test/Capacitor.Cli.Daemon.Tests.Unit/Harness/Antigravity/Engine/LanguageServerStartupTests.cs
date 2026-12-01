@@ -40,6 +40,20 @@ public class LanguageServerStartupTests {
             throw new NotSupportedException();
     }
 
+    /// <summary>Answers like a healthy engine except that <paramref name="hangOn"/> never answers until its token is cancelled.</summary>
+    sealed class HangingClient(string hangOn) : ILanguageServerClient {
+        readonly FakeClient _healthy = Healthy();
+
+        public async Task<JsonElement> CallAsync(string method, JsonElement body, CancellationToken ct) {
+            if (method == hangOn) await Task.Delay(Timeout.Infinite, ct);
+
+            return await _healthy.CallAsync(method, body, ct);
+        }
+
+        public IAsyncEnumerable<JsonElement> StreamAsync(string method, JsonElement body, CancellationToken ct) =>
+            throw new NotSupportedException();
+    }
+
     static async Task Drive(FakeTimeProvider time, Task task) {
         for (var i = 0; i < 2000 && !task.IsCompleted; i++) {
             time.Advance(TimeSpan.FromMilliseconds(250));
@@ -170,5 +184,31 @@ public class LanguageServerStartupTests {
 
         await Assert.That(ex.Code).IsEqualTo("antigravity_app_engine_mcp_timeout");
         await Assert.That(ex.Details).Contains("b");
+    }
+
+    [Test]
+    [Arguments("GetStatus")]
+    [Arguments("GetAuthStatus")]
+    [Arguments("GetCascadeModelConfigData")]
+    public async Task A_call_that_never_answers_fails_at_the_deadline(string method) {
+        var time = new FakeTimeProvider();
+        var ex   = await Failure(
+            LanguageServerStartup.WaitReadyAsync(new FakeProcess { Log = "tail" }, Version, new HangingClient(method), [], time, Deadline, CancellationToken.None),
+            time
+        );
+
+        await Assert.That(ex.Code).IsEqualTo("antigravity_app_engine_unsupported");
+        await Assert.That(ex.Details).Contains($"method={method}").And.Contains("tail");
+    }
+
+    [Test]
+    public async Task Caller_cancellation_during_a_hung_call_propagates() {
+        var time = new FakeTimeProvider();
+        using var cts = new CancellationTokenSource();
+        var task = LanguageServerStartup.WaitReadyAsync(new FakeProcess(), Version, new HangingClient("GetStatus"), [], time, Deadline, cts.Token);
+
+        await cts.CancelAsync();
+
+        await Assert.ThrowsAsync<OperationCanceledException>(async () => await task);
     }
 }

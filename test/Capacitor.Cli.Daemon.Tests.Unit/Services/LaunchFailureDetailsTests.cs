@@ -39,6 +39,33 @@ public class LaunchFailureDetailsTests {
         await Assert.That(server.LaunchFailedDetails.Single().Details!.Length).IsEqualTo(6000);
     }
 
+    /// <summary>An engine's details end in its log tail, where the fatal line is, so the cut comes out of the middle.</summary>
+    [Test]
+    public async Task Over_long_details_keep_their_first_lines_and_their_last_line() {
+        var details = "App version: 1.2.3; method=GetStatus\n"
+                    + string.Join("\n", Enumerable.Range(0, 2000).Select(i => $"log line {i}"))
+                    + "\nFATAL: the engine gave up";
+
+        var capped = LaunchFailureDetails.From(EngineFailure(details))!;
+
+        await Assert.That(capped.Length).IsLessThanOrEqualTo(LaunchFailureDetails.MaxLength);
+        await Assert.That(capped).StartsWith("App version: 1.2.3; method=GetStatus\nlog line 0\n");
+        await Assert.That(capped).EndsWith("\nFATAL: the engine gave up");
+    }
+
+    [Test]
+    [Arguments(0)]
+    [Arguments(1)]
+    public async Task The_cap_never_splits_a_surrogate_pair(int offset) {
+        var details = new string('a', offset) + string.Concat(Enumerable.Repeat("\U0001F600", 5000));
+
+        var capped = LaunchFailureDetails.From(EngineFailure(details))!;
+
+        await Assert.That(capped.Length).IsLessThanOrEqualTo(LaunchFailureDetails.MaxLength);
+        await Assert.That(Enumerable.Range(0, capped.Length).All(i =>
+            !char.IsSurrogate(capped[i]) || char.IsSurrogatePair(capped, i) || (i > 0 && char.IsSurrogatePair(capped, i - 1)))).IsTrue();
+    }
+
     [Test]
     public async Task Details_are_found_through_aggregate_and_inner_wrapping() {
         var inner      = EngineFailure("log line");
