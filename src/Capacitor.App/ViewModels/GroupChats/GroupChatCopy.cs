@@ -1,0 +1,29 @@
+using Capacitor.Remote.Models;
+
+namespace Capacitor.App.ViewModels.GroupChats;
+
+/// App-owned group chat copy; a refusal code never reaches the user as is.
+public static class GroupChatCopy {
+    /// Empty for a refusal that means the change already happened: the caller re-reads and treats it as done.
+    public static string Refusal(string? code, string agentLabel, string daemonName) => code switch {
+        GroupChatRefusalCodes.SharedWorkspaceUnsupported =>
+            $"{daemonName} can't share this session's worktree with another agent. Update kcap on {daemonName}, then try again.",
+        GroupChatRefusalCodes.VendorNotAdvertised => $"{daemonName} doesn't offer {agentLabel}. Choose another agent.",
+        GroupChatRefusalCodes.DaemonOffline       => $"{daemonName} is offline. Continue once it reconnects.",
+        GroupChatRefusalCodes.AgentNotEligible =>
+            "Another agent can't join this session: it's in a review flow, attached to a terminal, or shared.",
+        GroupChatRefusalCodes.HostNotResumable =>
+            "This session's agent has stopped and can't be resumed here, so another agent can't join it.",
+        GroupChatRefusalCodes.HostNotOwned =>
+            "This session works directly in your own checkout. Another agent can only join a session kcap started in its own worktree.",
+        GroupChatRefusalCodes.GroupClosed        => "This conversation is closed.",
+        GroupChatRefusalCodes.ParticipantUnknown => $"{agentLabel} has left this conversation.",
+        GroupChatRefusalCodes.TurnNotCancellable => "That message has already finished.",
+        GroupChatRefusalCodes.AlreadyGrouped or GroupChatRefusalCodes.AlreadyMain => "",
+        _ => $"Couldn't continue with {agentLabel}. Try again.",
+    };
+
+    public static string Divider(string agentLabel) => $"{agentLabel} is now the main agent";
+
+    public static string LateAnswer(string agentLabel) => $"{agentLabel} answered a message sent before the switch";
+}

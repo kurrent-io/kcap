@@ -20,6 +20,8 @@ public class ClientHubJsonTests {
             typeof(DiscardQueuedInputRequest), typeof(SendTerminalInputRequest), typeof(LaunchAgentRequestV2Payload),
             typeof(StreamEventEnvelope), typeof(StreamSubscriptionError), typeof(ulong), typeof(ulong?),
             typeof(JsonElement), typeof(JsonElement?), typeof(string), typeof(int), typeof(bool), typeof(object),
+            typeof(GroupChatSubscribeRequestDto), typeof(GroupChatUnsubscribeRequestDto), typeof(GroupChatDetailDto),
+            typeof(GroupChatChangedArgsDto),
         })
             await Assert.That(options.TryGetTypeInfo(type, out _)).IsTrue();
     }

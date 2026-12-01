@@ -270,10 +270,12 @@ public class GroupChatWireTests {
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.SessionMoved), "session_moved")]
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.GroupClosed), "group_closed")]
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.MessageTooLargeForTransport), "message_too_large_for_transport")]
+    [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.SliceUnavailable), "slice_unavailable")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.Inactivity), "inactivity")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.Ceiling), "ceiling")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.ForeignTurn), "foreign_turn")]
     [Arguments(typeof(GroupChatLaunchFeatures), nameof(GroupChatLaunchFeatures.GroupChat), "group-chat/1")]
+    [Arguments(typeof(WireTokens), nameof(WireTokens.GroupChatNotFound), "Group chat not found.")]
     public async Task A_token_pins_its_server_literal(Type owner, string name, string literal) {
         var field = owner.GetField(name)!;
         await Assert.That((string)field.GetRawConstantValue()!).IsEqualTo(literal);
