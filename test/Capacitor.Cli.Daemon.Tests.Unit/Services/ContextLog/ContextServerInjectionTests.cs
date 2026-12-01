@@ -21,6 +21,7 @@ public partial class ContextServerInjectionTests {
     [TempHome] public required TempHome Home { get; init; }
 
     const string BridgeUrl = "http://127.0.0.1:47011/ctx-secret-token";
+    const string OwnKcap   = "/opt/kcap/bin/kcap";
 
     string StateDir => Home.CreateDir("state");
     string Worktree => Home.CreateDir("wt");
@@ -36,10 +37,10 @@ public partial class ContextServerInjectionTests {
         Worktree: new WorktreeInfo(Worktree, "wt", Worktree),
         Prompt: null, Model: null, Effort: null, Tools: null,
         IsReview: false, IsReviewFlow: false, Review: null,
-        Cols: 120, Rows: 40, ServerUrl: "", DaemonBridgeUrl: null, CapacitorPath: "kcap",
+        Cols: 120, Rows: 40, ServerUrl: "", DaemonBridgeUrl: null, CapacitorPath: OwnKcap,
         ResumeSessionId: resumeSessionId, ContextServer: server);
 
-    static DaemonConfig Config => new() { ClaudePath = "claude", CodexPath = "codex", CapacitorPath = "kcap" };
+    static DaemonConfig Config => new() { ClaudePath = "claude", CodexPath = "codex", CapacitorPath = OwnKcap };
 
     async Task<(string[] Args, IReadOnlyDictionary<string, string> Env)> BuildPtyLaunch(string vendor, RuntimeStartContext ctx) {
         var harnesses = TestHarnesses.Under(Home);
@@ -177,6 +178,21 @@ public partial class ContextServerInjectionTests {
         await Assert.That(appEnv[ContextServerWire.BridgeFileEnvVar]).IsEqualTo(Launch.BridgeFile);
     }
 
+    /// <summary>PATH may hold an older kcap without <c>mcp context</c>, so every channel names the daemon's own binary.</summary>
+    [Test]
+    public async Task Every_pty_channel_launches_the_server_from_the_daemons_own_kcap() {
+        await BuildPtyLaunch("claude", Context("claude", Launch));
+        using (var doc = JsonDocument.Parse(await File.ReadAllTextAsync(Launch.ConfigPath)))
+            await Assert.That(doc.RootElement.GetProperty("mcpServers").GetProperty(Launch.ServerId).GetProperty("command").GetString())
+                .IsEqualTo(OwnKcap);
+
+        var command = $"mcp_servers.{Launch.ServerId}.command=\"{OwnKcap}\"";
+        var (ptyArgs, _) = await BuildPtyLaunch("codex", Context("codex", Launch));
+        await Assert.That(ptyArgs).Contains(command);
+        var (appArgs, _) = BuildCodexAppServerLaunch(Context("codex", Launch));
+        await Assert.That(appArgs).Contains(command);
+    }
+
     [Test]
     public async Task Codex_resume_rebuilds_the_server() {
         var (args, _) = await BuildPtyLaunch("codex", Context("codex", Launch, resumeSessionId: Guid.NewGuid().ToString()));
@@ -214,6 +230,7 @@ public partial class ContextServerInjectionTests {
         var load    = fake.ReceivedCalls.Single(c => c.Method == "session/load").Params!.Value;
         var servers = load.GetProperty("mcpServers").EnumerateArray().ToArray();
         var reserved = servers.Single(s => s.GetProperty("name").GetString() == Launch.ServerId);
+        await Assert.That(reserved.GetProperty("command").GetString()).IsEqualTo(OwnKcap);
         await Assert.That(reserved.GetProperty("args").EnumerateArray().Select(a => a.GetString()!).ToArray())
             .IsEquivalentTo(["mcp", "context"]);
         await Assert.That(reserved.GetProperty("env").EnumerateArray()
