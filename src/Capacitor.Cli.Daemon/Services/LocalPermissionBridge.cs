@@ -799,6 +799,9 @@ internal sealed partial class LocalPermissionBridge(
                 if (!keepForPerson && attributed is { ContextServerId: { } contextServerId } launchedWith
                  && ContextServerTool.IsReserved(toolName, contextServerId)) {
                     LogContextToolAutoApproved(logger, toolName!, launchedWith.AgentId, vendor);
+                    _decisionLog?.Record(new PermissionDecisionRecord(
+                        time.GetUtcNow().ToString("O"), launchedWith.AgentId, canonicalSessionId!, vendor,
+                        toolName!, PermissionSettlements.Allow, PermissionSettlements.SourceReservedContext));
                     if (pending is not null) _broker.OweCall(pending, SubagentIdOf(node));
                     await WriteResponseAsync(context, BuildHookResponseJson(new PermissionDecision("allow", null, null), vendor, suggestions, toolName), time);
 

@@ -15,7 +15,15 @@ public class LocalPermissionBridgeContextTests {
 
     sealed class Harness : IAsyncDisposable {
         public Harness(ILogger<LocalPermissionBridge>? logger = null) =>
-            Bridge = new(Server, logger ?? NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance, TimeProvider.System);
+            Bridge = new(Server, logger ?? NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance, TimeProvider.System,
+                decisionLog: new PermissionDecisionLog(Tmp.Path, NullLogger.Instance));
+
+        public TempDir Tmp { get; } = new();
+
+        public string[] DecisionLines() {
+            var path = Tmp.PathTo("permission-decisions.jsonl");
+            return File.Exists(path) ? File.ReadAllLines(path) : [];
+        }
 
         public FakeServerConnection Server { get; } = new(respond: null);
         public LocalPermissionBridge Bridge { get; }
@@ -32,7 +40,7 @@ public class LocalPermissionBridgeContextTests {
         public Task<HttpResponseMessage> Post(string url, string body) =>
             Client.PostAsync(url, new StringContent(body, Encoding.UTF8, "application/json"));
 
-        public async ValueTask DisposeAsync() { await Bridge.DisposeAsync(); Client.Dispose(); }
+        public async ValueTask DisposeAsync() { await Bridge.DisposeAsync(); Client.Dispose(); Tmp.Dispose(); }
     }
 
     static async Task<Harness> StartedAsync(ILogger<LocalPermissionBridge>? logger = null) {
@@ -214,6 +222,7 @@ public class LocalPermissionBridgeContextTests {
 
         await Assert.That(behavior).IsEqualTo("allow");
         await Assert.That(h.Server.Calls).IsEmpty();
+        await Assert.That(h.DecisionLines().Single()).Contains($"\"source\":\"{PermissionSettlements.SourceReservedContext}\"");
     }
 
     /// A prompt here reaches the server leg, whose fake answers allow; the call it records is what tells it from an approval.

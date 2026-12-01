@@ -146,6 +146,11 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         HostedVendorCapabilities.TurnAttest,
     ];
 
+    /// <summary>The reserved server id a permission frame may be approved by: only the interactive <c>session/new</c>
+    /// list carries the server.</summary>
+    internal static string? PermissionContextServerId(AcpVendorDescriptor descriptor, RuntimeStartContext ctx) =>
+        !ctx.IsReviewFlow && descriptor.SupportsMcpServers ? ctx.ContextServer?.ServerId : null;
+
     /// <summary>Delegated to the descriptor's selector, which is the single source of truth for model
     /// selection. Deliberately NOT a type test for <c>NoOpModelSelector</c>: a vendor's own selector
     /// implementation, or a test double, is equally valid and would defeat one.</summary>
@@ -354,8 +359,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 subagentReader: descriptor.SubagentReader,
                 completesPermissionToolCall: descriptor.CompletesPermissionToolCall,
                 questionProtocol: descriptor.QuestionProtocol,
-                // Only the interactive session/new list carries the reserved server.
-                contextServerId: !ctx.IsReviewFlow && descriptor.SupportsMcpServers ? ctx.ContextServer?.ServerId : null,
+                contextServerId: PermissionContextServerId(descriptor, ctx),
                 contextToolName: descriptor.ToolAdmitter?.QualifiedToolName
             );
 

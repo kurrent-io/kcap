@@ -452,6 +452,7 @@ internal sealed partial class AcpInteractionBridge(
         if (unattendedPolicy == AcpUnattendedInteractionPolicy.Disabled
          && !policyForcedAsk
          && contextServerId is not null
+         && TryGetToolKind(parsed.ToolCall) is not (AcpToolKind.Execute or AcpToolKind.Edit or AcpToolKind.Delete or AcpToolKind.Move)
          && contextToolName?.Invoke(parsed.ToolCall) is { } qualified
          && ContextServerTool.IsReserved(qualified, contextServerId)
          && TrySelectSingleAllowOnce(options) is { } contextChoice) {

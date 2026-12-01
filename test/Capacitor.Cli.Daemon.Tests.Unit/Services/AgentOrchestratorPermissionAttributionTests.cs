@@ -1,3 +1,5 @@
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
@@ -129,4 +131,38 @@ public class AgentOrchestratorPermissionAttributionTests {
         new FixedCredentialSource(),
         Microsoft.Extensions.Logging.Abstractions.NullLoggerFactory.Instance,
         Microsoft.Extensions.Logging.Abstractions.NullLogger<ServerConnection>.Instance, TimeProvider.System);
+
+    /// The permission seam approves a reserved call by the id the agent's own launch was given, so attribution carries
+    /// that launch's id and a relaunch's new one.
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task Attribution_carries_the_launchs_context_server_id() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var factory = new SpyHostedAgentRuntimeFactory("antigravity") {
+            SupportsUnattended = true, ContextClaims = [HostedVendorCapabilities.ReservedServer],
+        };
+        await using var orch = BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        var bridge = orch.PermissionBridgeForTest;
+        await bridge.StartAsync(CancellationToken.None);
+        LaunchAgentCommand launch = new(
+            AgentId: "ctx-attr", Prompt: "work", Model: "default", Effort: null, RepoPath: repoPath, Tools: null,
+            AttachmentIds: null, Vendor: "antigravity", ContextTools: [ContextServerWire.ReadLog]);
+
+        try {
+            await orch.HandleLaunchAgentForTest(launch);
+            var first = orch.GetAgentForTest("ctx-attr")!.ContextServer!.ServerId;
+            var firstAttributed = orch.HandleAttributePermission(new("ctx-attr", S1, null))!.Value.ContextServerId;
+            await orch.CleanupAgentForTest("ctx-attr");
+
+            await orch.HandleLaunchAgentForTest(launch);
+            var second = orch.GetAgentForTest("ctx-attr")!.ContextServer!.ServerId;
+
+            await Assert.That(firstAttributed).IsEqualTo(first);
+            await Assert.That(orch.HandleAttributePermission(new("ctx-attr", S1, null))!.Value.ContextServerId).IsEqualTo(second);
+            await Assert.That(second).IsNotEqualTo(first);
+        } finally {
+            await bridge.DisposeAsync();
+        }
+    }
 }

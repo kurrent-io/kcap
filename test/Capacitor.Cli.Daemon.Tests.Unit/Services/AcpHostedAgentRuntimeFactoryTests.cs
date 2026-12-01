@@ -3348,6 +3348,24 @@ public partial class AcpHostedAgentRuntimeFactoryTests : IDisposable {
         await Assert.That(fromFactory).IsEqualTo($"launch_failed:{nameof(InvalidOperationException)} — see daemon log");
     }
 
+    /// The reserved server rides only the interactive session/new list, so only there may its id approve a call.
+    [Test]
+    [Arguments("kiro", false, true)]
+    [Arguments("kiro", true, false)]
+    [Arguments("copilot", false, false)]
+    public async Task The_context_server_id_reaches_the_permission_seam_only_where_the_server_rides_session_new(
+            string vendor, bool reviewFlow, bool carried) {
+        var descriptor = vendor == "kiro" ? AcpVendorDescriptors.Kiro : AcpVendorDescriptors.Copilot;
+        var server     = Daemon.Services.ContextLog.ContextServerLaunch.For("/state", "/state/context-bridge/f", ["read_log"]);
+        var ctx = new RuntimeStartContext(
+            AgentId: "agent-ctx", Vendor: vendor, SourceRepoPath: "/wt", Worktree: new WorktreeInfo("/wt", "wt", "/wt"),
+            Prompt: null, Model: null, Effort: null, Tools: null, IsReview: false, IsReviewFlow: reviewFlow, Review: null,
+            Cols: 120, Rows: 40, ServerUrl: "", DaemonBridgeUrl: null, CapacitorPath: "kcap", ContextServer: server);
+
+        await Assert.That(AcpHostedAgentRuntimeFactory.PermissionContextServerId(descriptor, ctx))
+            .IsEqualTo(carried ? server.ServerId : null);
+    }
+
     [GeneratedRegex(@"servers=\[([^\]]*)\]")]
     private static partial Regex LoggedServers();
 }
