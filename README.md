@@ -136,7 +136,7 @@ Full guides and reference documentation live at **[kurrent.io/docs/kcap](https:/
 
 ## Building from Source
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) (10.0.403 or later, matching `global.json`):
+Requires the [.NET 11 SDK](https://dotnet.microsoft.com/download) (11.0.100 or later, matching `global.json`) and, to run the tests, the .NET 10 ASP.NET Core runtime:
 
 ```bash
 dotnet build src/Capacitor.Cli/Capacitor.Cli.csproj
