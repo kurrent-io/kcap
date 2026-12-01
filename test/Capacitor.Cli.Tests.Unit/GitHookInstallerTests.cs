@@ -7,7 +7,7 @@ public class GitHookInstallerTests {
     [TempHome] public required TempHome Home { get; init; }
 
     string Command(string config = ".gitconfig") =>
-        GitHookProbe.CommandFor("/opt/kcap's/kcap", Path.Combine(Home.Path, config), Path.Combine(Home.Path, ".config", "kcap", "git-hook-removed"));
+        GitHookProbe.CommandFor("/opt/kcap's/kcap", Path.Combine(Home.Path, config), Installer.RemovedMarkerPath);
 
     // The production cap is shorter than a loaded Windows runner can take to start git.
     GitHookInstaller Installer => field ??= new(Home.Home, () => "/opt/kcap's/kcap", gitTimeout: TimeSpan.FromMinutes(1));
@@ -17,6 +17,8 @@ public class GitHookInstallerTests {
 
         return git.ExitCode == 0 ? git.Text : null;
     }
+
+    string Marker() => Home.CreateFile([".config", "kcap", "git-hook-removed"]);
 
     /// <summary>The vendor suffixes Apple and Git for Windows append must not hide the version setup
     /// compares against the config-hook minimum.</summary>
@@ -52,7 +54,7 @@ public class GitHookInstallerTests {
 
     [Test]
     public async Task A_refresh_adds_no_entry_and_an_install_adds_one_for_every_event() {
-        await Assert.That(Installer.Refresh()).IsFalse();
+        await Assert.That(Installer.Refresh()).IsTrue();
         await Assert.That(Entry("hook.kcap.command")).IsNull();
 
         await Assert.That(Installer.Install()).IsTrue();
@@ -72,6 +74,49 @@ public class GitHookInstallerTests {
         await Assert.That(Entry("hook.kcap.command")).IsEqualTo(Command());
         await Assert.That(Entry("hook.kcap.event")).IsEqualTo("post-commit\npost-merge");
         await Assert.That(Entry("hook.kcap.enabled")).IsEqualTo("false");
+    }
+
+    [Test]
+    public async Task A_refresh_puts_back_an_entry_its_hook_removed() {
+        var marker = Marker();
+
+        await Assert.That(Installer.Refresh()).IsTrue();
+
+        await Assert.That(Entry("hook.kcap.command")).IsEqualTo(Command());
+        await Assert.That(Entry("hook.kcap.event")).IsEqualTo("post-commit\npost-merge");
+        await Assert.That(File.Exists(marker)).IsFalse();
+    }
+
+    [Test]
+    public async Task A_refresh_keeps_a_disabled_hook_disabled_when_it_puts_it_back() {
+        Home.CreateFile(".gitconfig", "[hook \"kcap\"]\n\tenabled = false\n");
+        Marker();
+
+        Installer.Refresh();
+
+        await Assert.That(Entry("hook.kcap.command")).IsEqualTo(Command());
+        await Assert.That(Entry("hook.kcap.enabled")).IsEqualTo("false");
+    }
+
+    /// <summary>The marker is what the next refresh retries from.</summary>
+    [Test]
+    public async Task A_refresh_that_cannot_write_keeps_the_marker() {
+        Home.CreateFile(".gitconfig", "[hook ");
+        var marker = Marker();
+
+        await Assert.That(Installer.Refresh()).IsFalse();
+        await Assert.That(File.Exists(marker)).IsTrue();
+    }
+
+    [Test]
+    public async Task Install_and_remove_forget_a_removal() {
+        var marker = Marker();
+        Installer.Install();
+        await Assert.That(File.Exists(marker)).IsFalse();
+
+        Marker();
+        Installer.Remove();
+        await Assert.That(File.Exists(marker)).IsFalse();
     }
 
     [Test]

@@ -111,6 +111,10 @@ running notes file that every PR edits.
   on either side deletes metadata for worktrees that are fine. The SessionStart nudge asks the user
   to switch the repository to relative links instead; it never converts on its own, because git
   older than 2.48 then refuses to open the repository at all.
+- **kcap's git hook removes itself once its binary is gone**, because `npm uninstall` and deleting the
+  app run no kcap code, and a stale entry prints an error on every commit and pull on the machine.
+  Refresh puts back only a hook that left `~/.config/kcap/git-hook-removed`: an upgrade swapping the
+  binary looks the same for a moment, and a section the user deleted by hand must stay deleted.
 - **A hosted agent's launch prompt never goes on its command line.** Any local user can read a
   command line through `ps`, and a `pkill -f` from any session matches every agent whose prompt
   contains its pattern. The PTY launch spawns the agent without its prompt and pastes it into the

@@ -119,6 +119,22 @@ public class PluginCommandClaudeTests {
     }
 
     [Test]
+    public async Task If_installed_refresh_puts_back_a_git_hook_that_removed_itself() {
+        using var home = new TempDir();
+        using var plugin = new TempDir();
+        SetupCommand.InstallPlugin(home.PathTo(".claude", "settings.json"), "/old/marketplace");
+        var marker = home.CreateFile([".config", "kcap", "git-hook-removed"]);
+        var env = TestEnv(home.Path, plugin.Path) with { ResolveMcpBinaryPath = () => "/Applications/kcap.app/Contents/MacOS/kcap" };
+
+        var exit = await new PluginCommand(env, new WorkingDirectory(home.Path)).HandleAsync(["plugin", "install", "--if-installed"]);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(File.ReadAllText(home.PathTo(".gitconfig"))).Contains("[hook \"kcap\"]");
+        await Assert.That(File.ReadAllText(home.PathTo(".gitconfig"))).Contains("/Applications/kcap.app/Contents/MacOS/kcap");
+        await Assert.That(File.Exists(marker)).IsFalse();
+    }
+
+    [Test]
     public async Task Strict_refresh_reports_an_unresolvable_marketplace() {
         using var home = new TempDir();
         SetupCommand.InstallPlugin(home.PathTo(".claude", "settings.json"), "/old/marketplace");

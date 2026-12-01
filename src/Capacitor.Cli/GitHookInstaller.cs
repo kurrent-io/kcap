@@ -8,7 +8,9 @@ namespace Capacitor.Cli;
 
 /// <summary>
 /// kcap's config hook (git 2.54+) in the global git config, which an older git ignores. Leaves
-/// <c>hook.kcap.enabled</c>, the user's off switch, as it finds it.
+/// <c>hook.kcap.enabled</c>, the user's off switch, as it finds it. Once its binary is gone the hook
+/// takes its own entry out and leaves <see cref="RemovedMarkerPath"/>, so that a refresh puts back only
+/// what the hook removed, never what the user did.
 /// </summary>
 /// <param name="gitTimeout">Caps each git call; a test on a loaded runner passes a longer one.</param>
 sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = null, TimeSpan? gitTimeout = null) {
@@ -26,28 +28,44 @@ sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = 
     public bool Install(out bool changed) {
         changed = Entry() != Expected();
 
-        return !changed || Write();
+        return ForgetRemovalIf(!changed || Write());
     }
 
     /// <summary>
-    /// Repoints an entry already there at this binary, and adds none.
+    /// Repoints an entry already there at this binary, or puts back one the hook removed, and adds none otherwise.
     /// </summary>
-    public bool Refresh() => Entry() is { } entry && (entry == Expected() || Write());
+    /// <returns>False only when a write failed, which keeps the marker for the next refresh.</returns>
+    public bool Refresh() =>
+        ForgetRemovalIf(Entry() is { } entry ? entry == Expected() || Write() : !File.Exists(RemovedMarkerPath) || Write());
 
     public bool Remove() {
         // No git reads an entry when none runs, so there is nothing to remove. With a working git, a
         // config it cannot read is a failure: --remove-section on a missing section fails the same way.
-        if (!File.Exists(ConfigFile()) || InstalledGitVersion(gitTimeout) is null) return true;
+        if (!File.Exists(ConfigFile()) || InstalledGitVersion(gitTimeout) is null) return ForgetRemovalIf(true);
         if (Git("--list") is null) return false;
-        return Entry() is null || Git("--remove-section", Section) is not null;
+        return ForgetRemovalIf(Entry() is null || Git("--remove-section", Section) is not null);
+    }
+
+    bool ForgetRemovalIf(bool succeeded) {
+        if (succeeded) {
+            try { File.Delete(RemovedMarkerPath); }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        }
+
+        return succeeded;
     }
 
     public bool IsInstalled() => Entry() is not null;
 
     // The native binary rather than the npm launcher on PATH, which adds half a second to every commit
     // on the machine.
-    string Command() =>
-        GitHookProbe.CommandFor(KcapBinaryCommand.Resolve(resolveBinaryPath), ConfigFile(), Path.Combine(home.Path, ".config", "kcap", "git-hook-removed"));
+    string Command() => GitHookProbe.CommandFor(KcapBinaryCommand.Resolve(resolveBinaryPath), ConfigFile(), RemovedMarkerPath);
+
+    /// <summary>
+    /// Left by the hook when it took its own entry out. Beside the global git config's home, not under
+    /// <c>KCAP_CONFIG_DIR</c>, because that config belongs to the home.
+    /// </summary>
+    public string RemovedMarkerPath => Path.Combine(home.Path, ".config", "kcap", "git-hook-removed");
 
     string Expected() =>
         string.Join('\n', [$"{Section}.command {Command()}", ..Events.Select(hookEvent => $"{Section}.event {hookEvent}")]);
