@@ -38,7 +38,8 @@ internal sealed class SetAgentPostureHandler(
         if (Answered(command.CommandId) is { } earlier) return earlier;
 
         var response = await DecideAsync(command, ct).ConfigureAwait(false);
-        // A refusal is transient (the agent not yet registered, or on its way out) and the server retries under the same id.
+        // Not cached: a refusal can be transient (the agent not yet registered, or on its way out), and the server retries
+        // under the same id.
         if (response.Outcome != AgentPostureOutcomes.Refused) Remember(command.CommandId, response);
 
         return response;
