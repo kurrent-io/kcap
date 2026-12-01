@@ -57,4 +57,8 @@ internal static class ContextServerConfigFiles {
             // A leftover config names only a deleted file.
         }
     }
+
+    /// <summary>Removes every config an earlier run left; each names a bridge file that run's tokens no longer open.</summary>
+    public static void DeleteLeftovers(string stateDirectory) =>
+        ContextBridgeFiles.DeleteFilesIn(Path.Combine(stateDirectory, DirectoryName));
 }

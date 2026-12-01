@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Daemon.Services;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -11,9 +12,9 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 public class LocalPermissionBridgeContextTests {
     static readonly ContextLogReadResponse Ok = new(ContextLogReadOutcomes.Ok, "", null, "0", false);
 
-    sealed class Harness : IAsyncDisposable {
+    sealed class Harness(ILogger<LocalPermissionBridge>? logger = null) : IAsyncDisposable {
         public LocalPermissionBridge Bridge { get; } = new(
-            new FakeServerConnection(respond: null), NullLogger<LocalPermissionBridge>.Instance,
+            new FakeServerConnection(respond: null), logger ?? NullLogger<LocalPermissionBridge>.Instance,
             EphemeralLoopbackPortSource.Instance, TimeProvider.System);
 
         public HttpClient Client { get; } = new() { Timeout = TimeSpan.FromSeconds(5) };
@@ -31,8 +32,8 @@ public class LocalPermissionBridgeContextTests {
         public async ValueTask DisposeAsync() { await Bridge.DisposeAsync(); Client.Dispose(); }
     }
 
-    static async Task<Harness> StartedAsync() {
-        var h = new Harness();
+    static async Task<Harness> StartedAsync(ILogger<LocalPermissionBridge>? logger = null) {
+        var h = new Harness(logger);
         await h.Bridge.StartAsync(CancellationToken.None);
         return h;
     }
@@ -171,5 +172,21 @@ public class LocalPermissionBridgeContextTests {
         using var response = await h.Post($"{url}{ContextServerWire.ReadLogLeaf}", "{}");
 
         await Assert.That(clock.ActivitySeq).IsGreaterThan(before);
+    }
+
+    /// The server being unreachable is a dead dependency, not a bug: the read answers 503, which the tool shows as
+    /// unavailable, and nothing is logged as an error.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeContextTests))]
+    public async Task A_read_while_the_server_is_disconnected_answers_503_without_an_error() {
+        var logger = new CapturingLogger<LocalPermissionBridge>();
+        await using var h = await StartedAsync(logger);
+        var url = h.Bridge.RegisterContextToken(
+            "agent-a", (_, _) => Task.FromException<ContextLogReadResponse>(new InvalidOperationException("The connection is not active")),
+            clock: null);
+
+        using var response = await h.Post($"{url}{ContextServerWire.ReadLogLeaf}", """{"from":"1"}""");
+
+        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.ServiceUnavailable);
+        await Assert.That(logger.Entries.Where(e => e.Level >= LogLevel.Warning)).IsEmpty();
     }
 }
