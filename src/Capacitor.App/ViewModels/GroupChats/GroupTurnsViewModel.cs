@@ -9,7 +9,8 @@ namespace Capacitor.App.ViewModels.GroupChats;
 
 /// The group's open and unresolved turns as lines above the composer. A guest's introduction is never a line of its
 /// own: while it runs the guest reads as joining, and a failed join reads as such. "Edit and resend" only drafts the
-/// message back into the composer. A line the user acted on stays hidden until the group's detail changes.
+/// message back into the composer. A guest's failed main turn may be handed to a live or resumable host, once and only on
+/// the user's word. A line the user acted on stays hidden until the group's detail changes.
 public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
     public const string CancelAction = "Cancel";
     public const string StopAction = "Stop";
@@ -20,6 +21,8 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
     readonly Action<string> _draft;
     readonly CompositeDisposable _disposables = new();
     readonly HashSet<string> _dismissed = new(StringComparer.Ordinal);
+    /// Turns already handed to the host, with the sentence a refused hand-off left on the line.
+    readonly Dictionary<string, string?> _continued = new(StringComparer.Ordinal);
     GroupChatState? _state;
 
     /// <param name="agentLabel">A vendor token's display name.</param>
@@ -75,25 +78,68 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
 
         GroupTurnRow Cancel(string text, string action = CancelAction, bool running = false) =>
             new(key, text, action, running, () => CancelAsync(state.Detail.GroupId, turn.TurnId, key));
-        GroupTurnRow Resend(string text) => new(key, text, ResendAction, false, () => ResendAsync(state, turn.MessageId, key));
+        GroupTurnRow Resend(string text, bool hostMayContinue = true) {
+            var host = hostMayContinue && !_continued.ContainsKey(key) ? HostToContinue(state, turn) : null;
+            return new(key, _continued.GetValueOrDefault(key) ?? text, ResendAction, false, () => ResendAsync(state, turn.MessageId, key),
+                host is null ? null : $"Continue with {_agentLabel(host.Vendor)}",
+                host is null ? null : () => ContinueWithHostAsync(state, turn.MessageId, host, key));
+        }
 
         return turn.State switch {
             GroupChatStates.Waiting => Cancel(anotherRunning ? $"Queued for {agent}" : $"Waiting for {agent}"),
             GroupChatStates.Running => Cancel($"{agent} is working", StopAction, running: true),
             GroupChatStates.Held => Cancel("Waiting for approval"),
             GroupChatStates.Unclear => Resend($"{agent} stopped without a clear finish"),
-            GroupChatStates.Refused => Resend($"{agent} can't take messages right now"),
+            GroupChatStates.Refused => Resend($"{agent} can't take messages right now", hostMayContinue: false),
             GroupChatStates.Failed => turn.Reason switch {
                 GroupChatTurnFailureCodes.LaunchFailed => Resend($"{agent} couldn't start"),
                 GroupChatTurnFailureCodes.NotDelivered => Resend($"Your message didn't reach {agent}"),
                 GroupChatTurnFailureCodes.AgentStopped => Resend($"{agent} stopped before answering"),
-                GroupChatTurnFailureCodes.SessionMoved => Resend($"{agent} moved to another session before answering"),
+                GroupChatTurnFailureCodes.SessionMoved => Resend($"{agent} moved to another session before answering", hostMayContinue: false),
                 GroupChatTurnFailureCodes.TurnFailed => Resend(GroupChatCopy.TurnFailed(agent, FailureOf(state, turn.TurnId))),
                 GroupChatTurnFailureCodes.GroupClosed => new(key, $"The conversation closed before {agent} answered", null, false, () => Task.CompletedTask),
-                _ => Resend($"{agent} didn't answer"),
+                _ => Resend($"{agent} didn't answer", hostMayContinue: false),
             },
             _ => null,
         };
+    }
+
+    /// The host, when a guest's main turn failed and the host can take the message: running, or stopped and resumable
+    /// on the server's say when it is made main.
+    static GroupChatParticipantDto? HostToContinue(GroupChatState state, GroupChatTurnDto turn) =>
+        state.IsOpen && turn.Kind == GroupChatTurnKinds.Main && MessageText(state, turn.MessageId) is not null
+        && state.Detail.Participants.FirstOrDefault(p => p.IsHost) is { State: GroupChatStates.Live or GroupChatStates.Stopped } host
+        && host.ParticipantId != turn.ParticipantId
+            ? host
+            : null;
+
+    static string? MessageText(GroupChatState state, Guid messageId) =>
+        state.Entries.LastOrDefault(e => e.MessageId == messageId && e.Kind == GroupChatEntryKinds.Message)?.Text;
+
+    async Task ContinueWithHostAsync(GroupChatState state, Guid messageId, GroupChatParticipantDto host, string key) {
+        if (_continued.ContainsKey(key) || MessageText(state, messageId) is not { } text) return;
+        _continued[key] = null;
+        Rebuild();
+        var groupId = state.Detail.GroupId;
+        var label = _agentLabel(host.Vendor);
+        var made = await _client.MakeMainAsync(groupId, host.ParticipantId, CancellationToken.None);
+        if (made.Kind != GroupChatCallKind.Ok && made.Code != GroupChatRefusalCodes.AlreadyMain) {
+            Refused(key, made.Code, label, state.Detail.DaemonName);
+            return;
+        }
+        var request = new PostGroupChatMessageRequestDto { MessageId = Guid.NewGuid(), Text = text };
+        var posted = await _client.PostAsync(groupId, request, CancellationToken.None);
+        if (posted.Kind == GroupChatCallKind.Unknown) posted = await _client.PostAsync(groupId, request, CancellationToken.None);
+        if (posted.Kind == GroupChatCallKind.Ok) Dismiss(key);
+        else if (posted.Kind == GroupChatCallKind.Unknown) {
+            _continued[key] = $"Sent to {label}, delivery unconfirmed — check the chat before sending again";
+            Rebuild();
+        } else Refused(key, posted.Code, label, state.Detail.DaemonName);
+    }
+
+    void Refused(string key, string? code, string label, string daemonName) {
+        _continued[key] = GroupChatCopy.Refusal(code, label, daemonName) is { Length: > 0 } sentence ? sentence : null;
+        Rebuild();
     }
 
     static string? FailureOf(GroupChatState state, Guid turnId) =>
@@ -105,8 +151,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
     }
 
     Task ResendAsync(GroupChatState state, Guid messageId, string key) {
-        if (state.Entries.LastOrDefault(e => e.MessageId == messageId && e.Kind == GroupChatEntryKinds.Message) is { Text: { } text })
-            _draft(text);
+        if (MessageText(state, messageId) is { } text) _draft(text);
         Dismiss(key);
         return Task.CompletedTask;
     }
