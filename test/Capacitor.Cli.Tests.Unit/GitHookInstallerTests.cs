@@ -1,4 +1,6 @@
+using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Recording;
+using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Tests.Unit;
 
@@ -100,17 +102,77 @@ public class GitHookInstallerTests {
         await Assert.That(Hook("hook.kcap.event")).IsEqualTo("post-commit\npost-merge");
     }
 
-    /// <summary>The include line is the user's opt-in, so a refresh after they take it out puts nothing back.</summary>
+    /// <summary>The include line is the user's opt-in, so a refresh after they take it out puts nothing back, and
+    /// deletes the file, which would otherwise name an old binary forever.</summary>
     [Test]
     public async Task A_refresh_leaves_out_a_hook_the_user_removed_from_the_git_config() {
         Installer.Install();
         GitRepo.At(Home.Path).Do("config", "--file", Home.PathTo(".gitconfig"), "--unset", "include.path");
-        File.Delete(HookFile);
 
         await Assert.That(Installer.Refresh()).IsTrue();
 
         await Assert.That(File.Exists(HookFile)).IsFalse();
         await Assert.That(Entry("include.path")).IsNull();
+    }
+
+    /// <summary>git reads the XDG file as well as ~/.gitconfig, so an install there still counts once the user
+    /// creates ~/.gitconfig.</summary>
+    [Test]
+    public async Task A_refresh_and_a_remove_find_an_include_in_the_xdg_config_beside_a_gitconfig() {
+        Home.CreateFile([".config", "git", "config"], "[user]\n\tname = t\n");
+        Installer.Install();
+        Home.CreateFile(".gitconfig", "[user]\n\temail = t@t\n");
+        File.Delete(HookFile);
+
+        await Assert.That(Installer.Refresh()).IsTrue();
+        await Assert.That(Hook("hook.kcap.command")).IsEqualTo(Command);
+
+        await Assert.That(Installer.Remove()).IsTrue();
+        await Assert.That(Entry("include.path", Path.Combine(".config", "git", "config"))).IsNull();
+    }
+
+    /// <summary>With the include there, hook keys in the git config are the user's own: an extra event, or a
+    /// command of theirs.</summary>
+    [Test]
+    public async Task A_refresh_keeps_the_users_own_hook_keys_beside_the_include() {
+        Installer.Install();
+        GitRepo.At(Home.Path).Do("config", "--file", Home.PathTo(".gitconfig"), "--add", "hook.kcap.event", "pre-push");
+        GitRepo.At(Home.Path).Do("config", "--file", Home.PathTo(".gitconfig"), "hook.kcap.command", "/usr/local/bin/my-kcap-wrapper");
+
+        await Assert.That(Installer.Refresh()).IsTrue();
+
+        await Assert.That(Entry("hook.kcap.event")).IsEqualTo("pre-push");
+        await Assert.That(Entry("hook.kcap.command")).IsEqualTo("/usr/local/bin/my-kcap-wrapper");
+    }
+
+    /// <summary>A newline is legal in a Unix path, and a bare one in the included file stops git reading any config.</summary>
+    [Test]
+    public async Task A_newline_in_the_binary_path_comes_back_as_the_command() {
+        var installer = new GitHookInstaller(Home.Home, () => "/opt/new\nline/kcap", gitTimeout: TimeSpan.FromMinutes(1));
+
+        await Assert.That(installer.Install()).IsTrue();
+
+        await Assert.That(Hook("hook.kcap.command")).IsEqualTo(GitHookProbe.CommandFor("/opt/new\nline/kcap", HookFile));
+    }
+
+    /// <summary>A config lock another git holds can fail the events' removal; the command must stay until they are
+    /// gone, or git refuses every add and commit.</summary>
+    [Test, NotInParallel, ExcludeOn(OS.Windows)]
+    public async Task An_older_entry_whose_events_cannot_be_removed_keeps_its_command() {
+        Home.CreateFile(".gitconfig", "[hook \"kcap\"]\n\tcommand = '/old/kcap' git-hook\n\tevent = post-commit\n");
+        var git = BinaryProbe.FromEnvironment().Resolve("git")!;
+        var bin = Home.CreateDir("bin");
+        bin.CreateExecutable("git", $$"""
+            #!/bin/sh
+            case "$*" in *"--unset-all hook.kcap.event"*) echo "error: could not lock config file" >&2; exit 255;; esac
+            exec '{{git}}' "$@"
+            """);
+
+        using (EnvScope.Exclusive("PATH", $"{bin.Path}{Path.PathSeparator}{Environment.GetEnvironmentVariable("PATH")}"))
+            await Assert.That(Installer.Remove()).IsFalse();
+
+        await Assert.That(Entry("hook.kcap.command")).IsEqualTo("'/old/kcap' git-hook");
+        await Assert.That(Entry("hook.kcap.event")).IsEqualTo("post-commit");
     }
 
     /// <summary>An entry older kcap wrote into the git config itself moves into the hook file, and the user's off

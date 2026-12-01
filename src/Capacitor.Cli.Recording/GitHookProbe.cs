@@ -30,13 +30,14 @@ public static class GitHookProbe {
     /// <remarks>
     /// It must end in the invocation, because git appends <c>"$@"</c> to a shell command. It deletes the file only
     /// while that still runs the missing binary, because a git that read the config before an upgrade moved kcap
-    /// still runs the old command.
+    /// still runs the old command, and looks for the binary again first, because an upgrade that keeps the path
+    /// puts it back.
     /// </remarks>
     public static string CommandFor(string binary, string hookFile) {
         var file = PathArgument(hookFile);
 
         return $"{GuardFor(binary)} || {{ case $(git config --file {file} --get hook.{Name}.command) in *{Quoted(InvocationFor(binary))}) "
-             + $"rm -f {file};; esac; exit 0; }} 2>/dev/null; exec {InvocationFor(binary)}";
+             + $"{GuardFor(binary)} || rm -f {file};; esac; exit 0; }} 2>/dev/null; exec {InvocationFor(binary)}";
     }
 
     /// <summary>

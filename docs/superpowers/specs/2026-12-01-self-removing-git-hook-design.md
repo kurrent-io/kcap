@@ -71,26 +71,34 @@ The hook must go away however kcap was removed.
   ```
 
   The value is double-quoted, because the command holds `;` and `#`, which otherwise start a comment.
-- The global config (`~/.gitconfig`, or the XDG file when only that exists) gets `include.path = <hook file>`,
-  one git call. The user's `hook.kcap.enabled` stays there, untouched.
+- The global config gets `include.path = <hook file>`, one git call. The user's `hook.kcap.enabled` stays
+  there, untouched.
 - The command:
 
   ```
-  [ -f '<bin>' ] || { case $(git config --file '<hook file>' --get hook.kcap.command) in *''\''<bin>'\'' git-hook') rm -f '<hook file>';; esac; exit 0; } 2>/dev/null; exec '<bin>' git-hook
+  [ -f '<bin>' ] || { case $(git config --file '<hook file>' --get hook.kcap.command) in *''\''<bin>'\'' git-hook') [ -f '<bin>' ] || rm -f '<hook file>';; esac; exit 0; } 2>/dev/null; exec '<bin>' git-hook
   ```
 
   - It ends in the kcap invocation, because git appends `"$@"` to a shell command, and post-merge passes its
     squash flag that way.
-  - It deletes the file only while the file still runs the missing binary. A git process that read the config
-    before an upgrade moved kcap (a long rebase or cherry-pick) runs the old command for every commit it makes,
-    and must leave the rewritten file alone.
+  - It deletes the file only while the file still runs the missing binary, and looks for the binary once more
+    first. A git process that read the config before an upgrade moved kcap (a long rebase or cherry-pick) runs
+    the old command for every commit it makes, and must leave the rewritten file alone; an upgrade that keeps
+    the path puts the binary back while the hook runs.
   - A bare `kcap`, written when kcap cannot find its own path, is checked with `command -v`, as `exec` resolves it.
-  - Paths are single-quoted for sh; backslashes become slashes only on Windows.
-- **Install** writes the file if its content differs, adds the include line if it is missing, and moves an
-  entry older kcap wrote into `~/.gitconfig` itself into the file, unsetting its events before its command.
-- **Refresh** (`kcap plugin install --if-installed`, after every upgrade and app update) does the same, but only
-  when the global config includes the file or still holds an older entry.
-- **Remove** unsets the include line (matched exactly), removes an older entry, and deletes the file.
+  - Paths are single-quoted for sh; backslashes become slashes only on Windows. A newline in a path is written as
+    git's `\n` escape, and include lines are read NUL-separated.
+- An install can be in either global file git reads (`~/.config/git/config` and `~/.gitconfig`), so every step
+  looks in both; a new include goes where `git config --global` would write it.
+- **Install** adds the include line if no global file has it, writes the file if its content differs, and moves
+  an entry older kcap wrote into a global file itself into the hook file. The include goes first, because git
+  skips an include whose file is not there yet. An older entry is recognised by its exact command form,
+  `'<path>' git-hook`; any other `hook.kcap` key in a global file is the user's own and stays. Its events are
+  unset first, and the command only once no event is left.
+- **Refresh** (`kcap plugin install --if-installed`, after every upgrade and app update) does the same, but adds
+  the include line only when moving an older entry. With neither an include nor an older entry it deletes the
+  hook file, which would otherwise name an old binary forever and hold an install the desktop app is taking over.
+- **Remove** unsets the include line (matched exactly) and any older entry in both files, and deletes the file.
 - **Probe:** the entry counts only when its command is exactly the one kcap writes for this binary and file, or
   the bare `'<bin>' git-hook` older kcap wrote, which stays until a refresh moves it. The CLI and the daemon
   both know the binary and the home, so they compute the same command.
