@@ -10,8 +10,9 @@ using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Acp;
 
-/// A read-only ACP agent's request to edit, move or delete, or one naming no kind, is refused before any layer could
-/// approve it; a command always reaches a person. A vendor claims the posture only when its launch asks for every
+/// A read-only ACP agent's request to edit, move, delete, fetch or call an unnamed tool (<c>other</c>), or one naming no
+/// kind, is refused before any layer could approve it, its own reserved context tools excepted; a command always reaches
+/// a person. A vendor claims the posture only when its launch asks for every
 /// write, loads no MCP server of its own and names the server in each frame, and no vendor has proven all three.
 public class AcpReadOnlyPostureTests {
     const string Session  = "fc2e09cf-f4b0-4463-9dc1-bda11268896b";
@@ -100,6 +101,8 @@ public class AcpReadOnlyPostureTests {
     [Arguments("delete", "reject_once")]
     [Arguments("move", "reject_once")]
     [Arguments(null, "reject_once")]
+    [Arguments("other", "reject_once")]
+    [Arguments("fetch", "reject_once")]
     [Arguments("read", "approved")]
     [Arguments("execute", "human_card")]
     [Arguments("switch_mode", "human_card")]
@@ -134,15 +137,17 @@ public class AcpReadOnlyPostureTests {
         await Assert.That(await write.RequestPermissionAsync("execute")).IsEqualTo("approved");
     }
 
-    /// Kiro names no kind on any frame, its reserved server's included; refusing those would leave a guest unable to read
-    /// or answer.
+    /// Kiro names no kind on any frame, its reserved server's included, and other vendors file an MCP call as <c>other</c>;
+    /// refusing those would leave a guest unable to read or answer.
     [Test]
-    [Arguments("read_log")]
-    [Arguments("post_reply")]
-    public async Task The_reserved_server_stays_reachable_under_read_only(string tool) {
+    [Arguments(null, "read_log")]
+    [Arguments(null, "post_reply")]
+    [Arguments("other", "read_log")]
+    [Arguments("other", "post_reply")]
+    public async Task The_reserved_server_stays_reachable_under_read_only(string? kind, string tool) {
         var rig = Rig.Interactive(AgentPostures.ReadOnly, preset: null);
 
-        await Assert.That(await rig.RequestPermissionAsync(null, title: $"Running: @{ServerId}/{tool}")).IsEqualTo("approved");
+        await Assert.That(await rig.RequestPermissionAsync(kind, title: $"Running: @{ServerId}/{tool}")).IsEqualTo("approved");
     }
 
     [Test]
