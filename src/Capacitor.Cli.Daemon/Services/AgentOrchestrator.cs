@@ -28,6 +28,7 @@ using Capacitor.Cli.Daemon.Harness.Muse;
 using Capacitor.Models.Transcripts.Harness.Claude;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -592,7 +593,7 @@ public class TerminalOutputBuffer {
     }
 }
 
-internal partial class AgentOrchestrator : IAsyncDisposable {
+internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees {
     readonly ConcurrentDictionary<string, AgentInstance>       _agents = new();
 
     // The change-generation counter behind the DaemonStatus push. Optional ctor param so the
@@ -1209,6 +1210,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// predecessor is not kept for it.
     internal bool IsResumableAgentStem(string stem) =>
         _agents.Keys.Concat(_ledgerOwnIds).Any(id => AgentFileNames.For(id) == stem);
+    // A borrowed snapshot mirrors the user's checkout, so it answers as the checkout it mirrors.
+    public (string Path, WorkLocation Work)? LiveWorktreeOf(string agentId) =>
+        _agents.TryGetValue(agentId, out var agent) && agent.Status is not ("Completed" or "Failed")
+            ? (agent.Worktree.Path, agent.BorrowedSnapshotSource is null ? agent.Work : WorkLocation.BorrowedCwd)
+            : null;
+
+    public (string Path, WorkLocation Work)? LedgerWorktreeOf(string agentId) =>
+        StoreFor(agentId)?.TryRead(agentId) is { EndCommittedAt: null } entry && !IsTombstone(entry)
+            ? (entry.Launch.WorktreePath, entry.Launch.Work)
+            : null;
 
     /// Mutation FIRST, Pulse() second — always (a pulse published before its mutation lets a
     /// subscriber read the new version, snapshot the OLD state, and wait forever). These

@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
+using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.AspNetCore.SignalR.Client;
@@ -255,6 +256,21 @@ public class ServerConnectionAdvertisementTests {
             NullLogger<ServerConnection>.Instance, TimeProvider.System);
 
         await Assert.That(conn.BuildDaemonConnect("mac", [], [], null, config.Advertisement).Capabilities).IsNull();
+    }
+
+    [Test]
+    public async Task Shared_workspace_is_claimed_only_with_both_handlers() {
+        var config = new DaemonConfig { Name = "test", ServerUrl = "http://127.0.0.1:1", ConfigRoot = Config.Root };
+        await using var conn = new ServerConnection(config, new FixedCredentialSource(), NullLoggerFactory.Instance,
+            NullLogger<ServerConnection>.Instance, TimeProvider.System);
+        conn.AdoptSharedWorkspaceHandler = _ => Task.FromResult(default(SharedWorkspaceResponse));
+
+        var adoptOnly = conn.BuildDaemonConnect("mac", [], [], null, config.Advertisement).Capabilities ?? [];
+        conn.ReleaseSharedWorkspaceHandler = _ => Task.FromResult(default(SharedWorkspaceResponse));
+        var both = conn.BuildDaemonConnect("mac", [], [], null, config.Advertisement).Capabilities ?? [];
+
+        await Assert.That(adoptOnly).DoesNotContain(DaemonCapabilities.SharedWorkspace);
+        await Assert.That(both).Contains(DaemonCapabilities.SharedWorkspace);
     }
 
     [Test]

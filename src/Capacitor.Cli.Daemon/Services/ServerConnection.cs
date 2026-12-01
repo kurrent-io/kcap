@@ -10,6 +10,7 @@ using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Core.SharedWorkspaces;
 using Microsoft.AspNetCore.SignalR.Client;
 using Microsoft.Extensions.Logging;
 
@@ -98,6 +99,10 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     public Func<RunHeadlessPromptArgs, Task<HeadlessPromptResponse>>? RunHeadlessPromptHandler    { get; set; }
     public Func<CancelHeadlessPromptArgs, Task>?                      CancelHeadlessPromptHandler { get; set; }
     public Func<string[]>?                                            GetHeadlessVendors          { get; set; }
+
+    // A group's shared worktree. DaemonCapabilities.SharedWorkspace is claimed only while both are wired.
+    public Func<AdoptSharedWorkspaceCommand, Task<SharedWorkspaceResponse>>?   AdoptSharedWorkspaceHandler   { get; set; }
+    public Func<ReleaseSharedWorkspaceCommand, Task<SharedWorkspaceResponse>>? ReleaseSharedWorkspaceHandler { get; set; }
 
     /// <summary>What this daemon advertises it can run headless, to the server and on the local status alike.</summary>
     public string[] AdvertisedHeadlessVendors() => RunHeadlessPromptHandler is null ? [] : GetHeadlessVendors?.Invoke() ?? [];
@@ -188,6 +193,8 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
             string[] advertised = [
                 .. AdvertisesSteering ? [DaemonCapabilities.Steering] : Array.Empty<string>(),
                 .. OnCompactAgent is not null ? [DaemonCapabilities.Compaction] : Array.Empty<string>(),
+                .. AdoptSharedWorkspaceHandler is not null && ReleaseSharedWorkspaceHandler is not null
+                    ? [DaemonCapabilities.SharedWorkspace] : Array.Empty<string>(),
             ];
 
             return advertised.Length == 0 ? null : advertised;
@@ -380,6 +387,14 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
 
         _hub.On<CancelHeadlessPromptArgs>("CancelHeadlessPrompt",
             args => CancelHeadlessPromptHandler?.Invoke(args) ?? Task.CompletedTask);
+
+        _hub.On<AdoptSharedWorkspaceCommand, SharedWorkspaceResponse>("AdoptSharedWorkspace",
+            cmd => AdoptSharedWorkspaceHandler?.Invoke(cmd)
+                ?? Task.FromResult(new SharedWorkspaceResponse(SharedWorkspaceOutcomes.Refused, null, "no handler")));
+
+        _hub.On<ReleaseSharedWorkspaceCommand, SharedWorkspaceResponse>("ReleaseSharedWorkspace",
+            cmd => ReleaseSharedWorkspaceHandler?.Invoke(cmd)
+                ?? Task.FromResult(new SharedWorkspaceResponse(SharedWorkspaceOutcomes.Refused, null, "no handler")));
 
         // Eval protocol 2.
         _hub.On<RunQuestionCommand, QuestionResultV2>("RunQuestionV2",

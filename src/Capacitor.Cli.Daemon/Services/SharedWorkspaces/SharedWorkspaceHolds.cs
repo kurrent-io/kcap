@@ -40,13 +40,22 @@ internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimePr
         lock (_lock) return [.. Entries().Where(e => e.IsHeld).Select(e => e.Path)];
     }
 
-    /// <summary>Idempotent per id: adopting a known id answers its existing hold unchanged.</summary>
+    /// <summary>Idempotent per id: adopting a held id answers its hold unchanged. Adopting a released one re-arms
+    /// it, keeping its path while agents still hold it; a finished one starts over at <paramref name="path"/>.</summary>
     public SharedWorkspaceHold Adopt(string workspaceId, string path, string hostAgentId) {
         lock (_lock) {
-            if (Entries().Find(e => e.WorkspaceId == workspaceId) is { } existing) return existing;
+            var index = Entries().FindIndex(e => e.WorkspaceId == workspaceId);
+            if (index >= 0 && _entries![index] is { FinalOutcome: null, WorkspaceHeld: true } held) return held;
 
-            var hold = new SharedWorkspaceHold(workspaceId, CanonicalPath.Resolve(path), [hostAgentId], true, null, time.GetUtcNow());
-            Entries().Add(hold);
+            var hold = index >= 0 && _entries![index] is { FinalOutcome: null } released
+                ? released with {
+                    Agents = released.Agents.Contains(hostAgentId) ? released.Agents : [.. released.Agents, hostAgentId],
+                    WorkspaceHeld = true, UpdatedAt = time.GetUtcNow(),
+                }
+                : new SharedWorkspaceHold(workspaceId, CanonicalPath.Resolve(path), [hostAgentId], true, null, time.GetUtcNow());
+
+            if (index >= 0) _entries![index] = hold;
+            else _entries!.Add(hold);
             Save();
 
             return hold;
@@ -92,14 +101,15 @@ internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimePr
         }
     }
 
-    /// <summary>Turns the hold into a tombstone carrying <paramref name="outcome"/>; the oldest tombstones
+    /// <summary>Turns the hold into a tombstone carrying <paramref name="outcome"/>; a tombstone keeps its first
+    /// outcome, and only <see cref="Adopt"/> brings it back. The oldest tombstones
     /// beyond <see cref="TombstoneCapacity"/> are dropped.</summary>
     public void Finish(string workspaceId, string outcome) {
         lock (_lock) {
             var index = Entries().FindIndex(e => e.WorkspaceId == workspaceId);
-            if (index < 0) return;
+            if (index < 0 || _entries![index].FinalOutcome is not null) return;
 
-            _entries![index] = _entries[index] with { Agents = [], WorkspaceHeld = false, FinalOutcome = outcome, UpdatedAt = time.GetUtcNow() };
+            _entries[index] = _entries[index] with { Agents = [], WorkspaceHeld = false, FinalOutcome = outcome, UpdatedAt = time.GetUtcNow() };
 
             var tombstones = _entries.Where(e => e.FinalOutcome is not null).ToList();
             foreach (var old in tombstones.OrderBy(e => e.UpdatedAt).Take(tombstones.Count - TombstoneCapacity))

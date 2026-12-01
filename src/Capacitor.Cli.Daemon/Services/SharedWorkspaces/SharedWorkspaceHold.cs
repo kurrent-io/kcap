@@ -7,5 +7,5 @@ namespace Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 internal sealed record SharedWorkspaceHold(
     string WorkspaceId, string Path, string[] Agents, bool WorkspaceHeld, string? FinalOutcome, DateTimeOffset UpdatedAt) {
     [JsonIgnore]
-    public bool IsHeld =>FinalOutcome is null && (WorkspaceHeld || Agents.Length > 0);
+    public bool IsHeld => FinalOutcome is null && (WorkspaceHeld || Agents.Length > 0);
 }
