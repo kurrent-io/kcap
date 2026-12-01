@@ -113,6 +113,47 @@ public class SharedWorkspaceCommandsTests : IDisposable {
         await Assert.That(Holds.Find("g2")).IsNull();
     }
 
+    /// <summary>A closed group's release answers held while its host still runs in the tree; the host's next group
+    /// takes the tree over, on disk, and the closed group's retried release then answers released.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_new_workspace_takes_over_a_released_hold_only_its_host_and_ended_agents_hold(bool withEndedGuest) {
+        await AdoptLiveHost();
+        if (withEndedGuest) Holds.AddHolder("g1", "ended-guest");
+        await Commands.ReleaseAsync(new("g1", "c2"));
+
+        var r = await Commands.AdoptAsync(new("g2", "host", "c3"));
+
+        await Assert.That(r.Outcome).IsEqualTo(SharedWorkspaceOutcomes.Held);
+        await Assert.That(r.Path).IsEqualTo(Holds.Find("g1")!.Path);
+
+        var reloaded = new SharedWorkspaceHolds(Tmp.PathTo("state"), TimeProvider.System);
+        await Assert.That(reloaded.Load()).IsTrue();
+        await Assert.That(reloaded.Find("g1")!.FinalOutcome).IsEqualTo(SharedWorkspaceOutcomes.Released);
+        await Assert.That(reloaded.FindByPath(HostTree)?.WorkspaceId).IsEqualTo("g2");
+        await Assert.That(reloaded.Find("g2")!.Agents).IsEquivalentTo(["host"]);
+        await Assert.That(reloaded.Find("g2")!.WorkspaceHeld).IsTrue();
+
+        var retried = await Commands.ReleaseAsync(new("g1", "c4"));
+        await Assert.That(retried.Outcome).IsEqualTo(SharedWorkspaceOutcomes.Released);
+        await Assert.That(Directory.Exists(HostTree)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_released_hold_another_live_agent_still_holds_is_not_taken_over() {
+        await AdoptLiveHost();
+        Holds.AddHolder("g1", "guest");
+        _agents.Live["guest"] = (HostTree, WorkLocation.Shared);
+        await Commands.ReleaseAsync(new("g1", "c2"));
+
+        var r = await Commands.AdoptAsync(new("g2", "host", "c3"));
+
+        await Assert.That(r.Reason).IsEqualTo(SharedWorkspaceLaunchFailureCodes.PathAlreadyShared);
+        await Assert.That(Holds.FindByPath(HostTree)?.WorkspaceId).IsEqualTo("g1");
+        await Assert.That(Holds.Find("g2")).IsNull();
+    }
+
     [Test]
     public async Task Release_with_a_live_guest_keeps_the_tree() {
         await AdoptLiveHost();

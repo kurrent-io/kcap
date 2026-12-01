@@ -95,14 +95,24 @@ internal sealed partial class SharedWorkspaceCommands(
         if (tree.Work is not (WorkLocation.OwnedWorktree or WorkLocation.Shared))
             return Refused(SharedWorkspaceLaunchFailureCodes.HostNotOwned);
 
-        if (holds.FindByPath(tree.Path) is { } other && other.WorkspaceId != cmd.WorkspaceId)
-            return Refused(SharedWorkspaceLaunchFailureCodes.PathAlreadyShared);
+        if (holds.FindByPath(tree.Path) is { } other && other.WorkspaceId != cmd.WorkspaceId) {
+            // A closed group's release leaves the tree held by its host; that host's next group takes it over.
+            if (other.WorkspaceHeld || other.Agents.Any(a => a != cmd.HostAgentId && !HasEnded(a))
+             || holds.TakeOver(other.WorkspaceId, cmd.WorkspaceId, cmd.HostAgentId) is not { } taken)
+                return Refused(SharedWorkspaceLaunchFailureCodes.PathAlreadyShared);
+
+            LogTakenOver(logger, cmd.WorkspaceId, other.WorkspaceId, taken.Path);
+
+            return Held(taken);
+        }
 
         var hold = holds.Adopt(cmd.WorkspaceId, tree.Path, cmd.HostAgentId);
         LogAdopted(logger, cmd.WorkspaceId, hold.Path);
 
         return Held(hold);
     }
+
+    bool HasEnded(string agentId) => agents.LiveWorktreeOf(agentId) is null && agents.LedgerWorktreeOf(agentId) is null;
 
     async Task<SharedWorkspaceResponse> ReleaseAsync(string workspaceId) {
         if (holds.ReleaseWorkspace(workspaceId) is not { } hold) return new(SharedWorkspaceOutcomes.Unknown, null, null);
@@ -151,6 +161,9 @@ internal sealed partial class SharedWorkspaceCommands(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Adopted {Path} as shared workspace {WorkspaceId}")]
     static partial void LogAdopted(ILogger logger, string workspaceId, string path);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Shared workspace {WorkspaceId} took over {Path} from released workspace {ReleasedId}")]
+    static partial void LogTakenOver(ILogger logger, string workspaceId, string releasedId, string path);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Released shared workspace {WorkspaceId} but kept {Path}: it holds {Reason}")]
     static partial void LogKept(ILogger logger, string workspaceId, string path, string reason);
