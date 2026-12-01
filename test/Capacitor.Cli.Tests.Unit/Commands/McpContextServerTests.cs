@@ -44,7 +44,7 @@ public sealed class McpContextServerTests : IDisposable {
 
     [Test]
     public async Task An_unknown_tool_name_in_the_env_is_skipped() {
-        var tools = await ListTools("read_log,post_reply");
+        var tools = await ListTools("read_log,write_log");
         await Assert.That(tools.Select(t => t.GetProperty("name").GetString()!)).IsEquivalentTo(new[] { "read_log" });
     }
 
@@ -157,7 +157,7 @@ public sealed class McpContextServerTests : IDisposable {
     public async Task A_tool_missing_from_the_env_is_not_served() {
         AnswerOk();
 
-        var (isError, _) = await CallTool("read_log", "{}", tools: "post_reply");
+        var (isError, _) = await CallTool("read_log", "{}", tools: "write_log");
 
         await Assert.That(isError).IsTrue();
         await Assert.That(Bridge.LogEntries).IsEmpty();

@@ -7091,7 +7091,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     ContextBridge? MintContextBridge(string agentId, AgentActivityClock clock) {
         if (_permissionBridge.BaseUrl is null) return null;
 
-        var url = _permissionBridge.RegisterContextToken(agentId, _server.ReadContextLogAsync, clock);
+        var url = _permissionBridge.RegisterContextToken(agentId, _server.ReadContextLogAsync, clock, _server.PostGroupChatReplyAsync);
         try {
             return new ContextBridge(url, ContextBridgeFiles.Write(_pidRecordRoot, url));
         } catch {

@@ -6,11 +6,13 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.ContextLog;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Harness.Codex;
+using Microsoft.AspNetCore.SignalR;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -139,6 +141,13 @@ internal sealed partial class LocalPermissionBridge(
 
     /// <summary>Cap on a <c>read_log</c> body: two cursors and a filter.</summary>
     internal const int MaxContextReadBodyBytes = 16 * 1024;
+
+    /// <summary>A 65,536-character answer, every character JSON-escaped to six bytes, plus the turn id and keys.</summary>
+    internal const int MaxContextReplyBodyBytes = 400 * 1024;
+
+    /// <summary>How long a reply waits for the server before the agent is told its transcript carries the answer. Below
+    /// <c>kcap mcp context</c>'s own 30 s request timeout, so the agent hears that rather than a timeout.</summary>
+    internal TimeSpan PostReplyBudget { get; set; } = TimeSpan.FromSeconds(20);
 
     static readonly object       PortClaimsLock = new();
     static readonly HashSet<int>  ClaimedPorts   = [];
@@ -352,19 +361,21 @@ internal sealed partial class LocalPermissionBridge(
         }
     }
 
-    /// <summary>Mints a token that reaches only <c>POST /{token}/context/read-log</c>, forwarding each read to
-    /// <paramref name="readLog"/> as <paramref name="agentId"/>. Returns the bridge URL; revoke it with
+    /// <summary>Mints a token that reaches only <c>POST /{token}/context/read-log</c> and <c>/context/post-reply</c>,
+    /// forwarding each read to <paramref name="readLog"/> and each reply to <paramref name="postReply"/> as
+    /// <paramref name="agentId"/>, never as an id the body names. Returns the bridge URL; revoke it with
     /// <see cref="RevokeContextToken"/> when the agent stops or its launch fails.</summary>
     public string RegisterContextToken(
             string agentId,
             Func<ContextLogReadRequest, CancellationToken, Task<ContextLogReadResponse>> readLog,
-            AgentActivityClock? clock) {
+            AgentActivityClock? clock,
+            Func<GroupChatReplyRequest, CancellationToken, Task<GroupChatReplyResponse>> postReply) {
         if (_listener is null || _sharedToken is null)
             throw new InvalidOperationException("LocalPermissionBridge not started");
 
         lock (_prefixLock) {
             var token = NewUnusedTokenLocked(_listener);
-            _contextTokens[token] = new ContextGrant(agentId, readLog, clock);
+            _contextTokens[token] = new ContextGrant(agentId, readLog, postReply, clock);
 
             return $"http://127.0.0.1:{_port}/{token}";
         }
@@ -522,6 +533,13 @@ internal sealed partial class LocalPermissionBridge(
             if (context.Request.HttpMethod == "POST" && rawUrl is not null
              && rawUrl.EndsWith(ContextServerWire.ReadLogLeaf, StringComparison.Ordinal)) {
                 await HandleContextReadLogAsync(context, rawUrl, ct);
+
+                return;
+            }
+
+            if (context.Request.HttpMethod == "POST" && rawUrl is not null
+             && rawUrl.EndsWith(ContextServerWire.PostReplyLeaf, StringComparison.Ordinal)) {
+                await HandleContextPostReplyAsync(context, rawUrl, ct);
 
                 return;
             }
@@ -1231,11 +1249,7 @@ internal sealed partial class LocalPermissionBridge(
     /// <c>POST /{token}/context/read-log</c> on a live context grant: the body's cursors and filter, read as the
     /// grant's agent. Anything else on this leaf 404s.
     async Task HandleContextReadLogAsync(HttpListenerContext context, string rawUrl, CancellationToken ct) {
-        var token = rawUrl.Length > ContextServerWire.ReadLogLeaf.Length + 1 && rawUrl[0] == '/'
-            ? rawUrl[1..^ContextServerWire.ReadLogLeaf.Length]
-            : "";
-
-        if (token.Length == 0 || token.Contains('/') || !_contextTokens.TryGetValue(token, out var grant)) {
+        if (ContextGrantFor(rawUrl, ContextServerWire.ReadLogLeaf) is not { } grant) {
             Close(context, 404);
 
             return;
@@ -1275,6 +1289,68 @@ internal sealed partial class LocalPermissionBridge(
         }
 
         await WriteResponseAsync(context, JsonSerializer.Serialize(answer, CapacitorJsonContext.Default.ContextLogReadResponse), time);
+    }
+
+    ContextGrant? ContextGrantFor(string rawUrl, string leaf) {
+        var token = rawUrl.Length > leaf.Length + 1 && rawUrl[0] == '/' ? rawUrl[1..^leaf.Length] : "";
+
+        return token.Length > 0 && !token.Contains('/') && _contextTokens.TryGetValue(token, out var grant) ? grant : null;
+    }
+
+    /// <c>POST /{token}/context/post-reply</c> on a live context grant: the body's turn id and text, sent as the grant's
+    /// agent. A reply the server does not answer within <see cref="PostReplyBudget"/>, or one the hub fails (a server
+    /// without the method included), answers 503; the agent's transcript then carries the answer.
+    async Task HandleContextPostReplyAsync(HttpListenerContext context, string rawUrl, CancellationToken ct) {
+        if (ContextGrantFor(rawUrl, ContextServerWire.PostReplyLeaf) is not { } grant) {
+            Close(context, 404);
+
+            return;
+        }
+
+        grant.Clock?.Advance();
+
+        string? body;
+        using (var readCts = new CancellationTokenSource(RequestReadTimeout, time))
+            body = await ReadCappedBodyAsync(context.Request.InputStream, MaxContextReplyBodyBytes, readCts.Token);
+
+        if (body is null) {
+            Close(context, 413);
+
+            return;
+        }
+
+        ContextPostReplyBody reply;
+
+        try {
+            reply = JsonSerializer.Deserialize(body, CapacitorJsonContext.Default.ContextPostReplyBody);
+        } catch (JsonException) {
+            Close(context, 400);
+
+            return;
+        }
+
+        if (reply is not { TurnId: { } turnId, Text: { } text }) {
+            Close(context, 400);
+
+            return;
+        }
+
+        GroupChatReplyResponse answer;
+
+        using (var timeout = new CancellationTokenSource(PostReplyBudget, time))
+        using (var budget = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token)) {
+            try {
+                answer = await grant.PostReply(new GroupChatReplyRequest(grant.AgentId, turnId, text), budget.Token);
+            } catch (Exception ex) when (!ct.IsCancellationRequested
+                                      && (ex is OperationCanceledException or HubException || !server.IsConnected)) {
+                LogContextReplyUndelivered(logger, grant.AgentId, ex.GetType().Name);
+                Close(context, 503);
+
+                return;
+            }
+        }
+
+        await WriteResponseAsync(context, JsonSerializer.Serialize(answer, CapacitorJsonContext.Default.GroupChatReplyResponse), time);
     }
 
     /// The prologue the hook relays share: the shared token (or a live reviewer token, where the
@@ -1374,6 +1450,7 @@ internal sealed partial class LocalPermissionBridge(
     sealed record ContextGrant(
         string AgentId,
         Func<ContextLogReadRequest, CancellationToken, Task<ContextLogReadResponse>> ReadLog,
+        Func<GroupChatReplyRequest, CancellationToken, Task<GroupChatReplyResponse>> PostReply,
         AgentActivityClock? Clock);
 
     static string BuildHookResponseJson(PermissionDecision decision, string vendor, JsonElement? suggestions, string? toolName) =>
@@ -1458,6 +1535,9 @@ internal sealed partial class LocalPermissionBridge(
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Context read for agent {AgentId} answered 503: the server is not connected")]
     static partial void LogContextReadUnavailable(ILogger logger, string agentId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "post_reply for agent {AgentId} answered 503 ({Reason}); its transcript carries the answer")]
+    static partial void LogContextReplyUndelivered(ILogger logger, string agentId, string reason);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Permission request for session {SessionId} was attributed but exceeds the pending bounds; server-only path")]
     static partial void LogPendingOutOfBounds(ILogger logger, string sessionId);

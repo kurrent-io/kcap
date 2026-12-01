@@ -87,6 +87,16 @@ sealed class CaptureServerConnection : ServerConnection {
                 $"Failed to invoke '{UpdateCapabilitiesMethod}' due to an error on the server. HubException: Method does not exist."));
     }
 
+    /// <summary>Every reply forwarded to the hub's <c>PostGroupChatReply</c>; each is accepted.</summary>
+    public ConcurrentQueue<Core.GroupChats.GroupChatReplyRequest> GroupChatReplies { get; } = new();
+
+    internal override Task<Core.GroupChats.GroupChatReplyResponse> InvokePostGroupChatReplyRawAsync(
+            Core.GroupChats.GroupChatReplyRequest request, CancellationToken ct) {
+        GroupChatReplies.Enqueue(request);
+
+        return Task.FromResult(new Core.GroupChats.GroupChatReplyResponse(Core.GroupChats.GroupChatReplyOutcomes.Accepted, null));
+    }
+
     int _contextSeedReads;
 
     /// <summary>Seed pages requested; each read fails as from a server without the method.</summary>

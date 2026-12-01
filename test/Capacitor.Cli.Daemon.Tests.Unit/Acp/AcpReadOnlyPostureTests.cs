@@ -134,12 +134,15 @@ public class AcpReadOnlyPostureTests {
         await Assert.That(await write.RequestPermissionAsync("execute")).IsEqualTo("approved");
     }
 
-    /// Kiro names no kind on any frame, its reserved server's included; refusing those would leave a guest unable to read.
+    /// Kiro names no kind on any frame, its reserved server's included; refusing those would leave a guest unable to read
+    /// or answer.
     [Test]
-    public async Task The_reserved_server_stays_reachable_under_read_only() {
+    [Arguments("read_log")]
+    [Arguments("post_reply")]
+    public async Task The_reserved_server_stays_reachable_under_read_only(string tool) {
         var rig = Rig.Interactive(AgentPostures.ReadOnly, preset: null);
 
-        await Assert.That(await rig.RequestPermissionAsync(null, title: $"Running: @{ServerId}/read_log")).IsEqualTo("approved");
+        await Assert.That(await rig.RequestPermissionAsync(null, title: $"Running: @{ServerId}/{tool}")).IsEqualTo("approved");
     }
 
     [Test]

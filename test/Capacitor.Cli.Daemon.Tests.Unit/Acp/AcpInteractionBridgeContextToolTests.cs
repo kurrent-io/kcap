@@ -22,7 +22,8 @@ public class AcpInteractionBridgeContextToolTests {
     [Arguments("mcp__kcap-context__read_log", false)]
     [Arguments("mcp__kcap-context-ffffffffffffffffffffffffffffffff__read_log", false)]
     [Arguments("mcp__evil_kcap-context-0123456789abcdef0123456789abcdef__read_log", false)]
-    [Arguments("mcp__kcap-context-0123456789abcdef0123456789abcdef__post_reply", false)]
+    [Arguments("mcp__kcap-context-0123456789abcdef0123456789abcdef__post_reply", true)]
+    [Arguments("mcp__kcap-context-0123456789abcdef0123456789abcdef__write_log", false)]
     [Arguments("read_log", false)]
     [Arguments(null, false)]
     public async Task Reserved_names_match_this_launchs_id_exactly(string? name, bool expected) =>

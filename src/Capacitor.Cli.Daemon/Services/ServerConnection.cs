@@ -62,6 +62,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     static readonly TimeSpan EndSessionRetryPollInterval  = TimeSpan.FromMilliseconds(500);
     static readonly TimeSpan AcpRetryPollInterval         = TimeSpan.FromMilliseconds(500);
     static readonly TimeSpan ParkRetryPollInterval        = TimeSpan.FromMilliseconds(500);
+    static readonly TimeSpan GroupChatReplyRetryPollInterval = TimeSpan.FromMilliseconds(500);
 
     /// <summary>An upper bound on the WHOLE park report (readiness gate + retries).
     /// <c>ParkReviewerAsync</c> holds the reap claim across this call, so — unlike the other
@@ -2150,6 +2151,22 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     internal virtual Task<ContextSeedPage> InvokeReadContextSeedRawAsync(ContextSeedReadRequest request, CancellationToken ct) =>
         _hub.InvokeAsync<ContextSeedPage>(ReadContextSeedMethod, request, ct);
 
+    internal const string PostGroupChatReplyMethod = "PostGroupChatReply";
+
+    /// <summary>Forwards an agent's <c>post_reply</c>, retried across connection drops until <paramref name="ct"/>; a hub
+    /// failure, a server without the method included, propagates.</summary>
+    public virtual Task<GroupChatReplyResponse> PostGroupChatReplyAsync(GroupChatReplyRequest request, CancellationToken ct) =>
+        ConnectionRetry.InvokeWithConnectionRetryAsync(
+            () => InvokePostGroupChatReplyRawAsync(request, ct),
+            () => IsReady,
+            GroupChatReplyRetryPollInterval,
+            _time,
+            attempt => LogGroupChatReplyRetry(request.AgentId, attempt),
+            ct);
+
+    internal virtual Task<GroupChatReplyResponse> InvokePostGroupChatReplyRawAsync(GroupChatReplyRequest request, CancellationToken ct) =>
+        _hub.InvokeAsync<GroupChatReplyResponse>(PostGroupChatReplyMethod, request, ct);
+
     /// <summary>
     /// One terminal chunk, straight to the hub. Throws when the send fails and honours
     /// <paramref name="ct"/> while a write is blocked in the transport; the caller owns ordering
@@ -2280,6 +2297,9 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
 
     [LoggerMessage(Level = LogLevel.Information, Message = "AcpSessionStarted for agent {AgentId} interrupted by a connection drop (retry {Attempt}); waiting for the daemon connection to recover before retrying")]
     partial void LogAcpSessionStartedRetry(string agentId, int attempt);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "PostGroupChatReply for agent {AgentId} interrupted by a connection drop (retry {Attempt}); waiting for the daemon connection to recover before retrying")]
+    partial void LogGroupChatReplyRetry(string agentId, int attempt);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "AcpSessionEvents for agent {AgentId} interrupted by a connection drop (retry {Attempt}); waiting for the daemon connection to recover before retrying")]
     partial void LogAcpEventsRetry(string agentId, int attempt);

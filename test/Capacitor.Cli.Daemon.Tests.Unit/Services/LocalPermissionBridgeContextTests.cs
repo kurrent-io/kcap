@@ -3,6 +3,7 @@ using System.Net.Http.Json;
 using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core.ContextLog;
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -37,6 +38,9 @@ public class LocalPermissionBridgeContextTests {
             return Task.FromResult(Answer);
         }
 
+        public static Task<GroupChatReplyResponse> Reply(GroupChatReplyRequest request, CancellationToken ct) =>
+            Task.FromResult(new GroupChatReplyResponse(GroupChatReplyOutcomes.Accepted, null));
+
         public Task<HttpResponseMessage> Post(string url, string body) =>
             Client.PostAsync(url, new StringContent(body, Encoding.UTF8, "application/json"));
 
@@ -52,7 +56,7 @@ public class LocalPermissionBridgeContextTests {
     [Test, NotInParallel(nameof(LocalPermissionBridgeContextTests))]
     public async Task The_body_agent_id_is_overwritten_by_the_tokens() {
         await using var h = await StartedAsync();
-        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null);
+        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null, Harness.Reply);
 
         using var response = await h.Post($"{url}{ContextServerWire.ReadLogLeaf}", """{"agent_id":"agent-b","from":"1"}""");
 
@@ -64,7 +68,7 @@ public class LocalPermissionBridgeContextTests {
     [Test, NotInParallel(nameof(LocalPermissionBridgeContextTests))]
     public async Task The_body_is_forwarded_whole() {
         await using var h = await StartedAsync();
-        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null);
+        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null, Harness.Reply);
 
         using var response = await h.Post($"{url}{ContextServerWire.ReadLogLeaf}",
             """{"from":"3","to":"9","filter":{"authors":["ann"],"kinds":["message"],"text":"deploy"}}""");
@@ -79,7 +83,7 @@ public class LocalPermissionBridgeContextTests {
     [Test, NotInParallel(nameof(LocalPermissionBridgeContextTests))]
     public async Task A_revoked_token_404s() {
         await using var h = await StartedAsync();
-        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null);
+        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null, Harness.Reply);
         h.Bridge.RevokeContextToken(url);
 
         using var response = await h.Post($"{url}{ContextServerWire.ReadLogLeaf}", """{"from":"1"}""");
@@ -91,8 +95,8 @@ public class LocalPermissionBridgeContextTests {
     [Test, NotInParallel(nameof(LocalPermissionBridgeContextTests))]
     public async Task Another_agents_token_reads_as_that_agent_only() {
         await using var h = await StartedAsync();
-        var a = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null);
-        var b = h.Bridge.RegisterContextToken("agent-b", h.Capture, clock: null);
+        var a = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null, Harness.Reply);
+        var b = h.Bridge.RegisterContextToken("agent-b", h.Capture, clock: null, Harness.Reply);
 
         using var fromB = await h.Post($"{b}{ContextServerWire.ReadLogLeaf}", """{"agent_id":"agent-a"}""");
         using var fromA = await h.Post($"{a}{ContextServerWire.ReadLogLeaf}", """{"agent_id":"agent-b"}""");
@@ -104,7 +108,7 @@ public class LocalPermissionBridgeContextTests {
     [Test, NotInParallel(nameof(LocalPermissionBridgeContextTests))]
     public async Task A_context_token_cannot_reach_the_flow_result_relay() {
         await using var h = await StartedAsync();
-        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null);
+        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null, Harness.Reply);
 
         using var flowResult  = await h.Post($"{url}/flow-result", "{}");
         using var permission  = await h.Post($"{url}/claude/permission-request", """{"session_id":"abc","tool_name":"Bash"}""");
@@ -118,7 +122,7 @@ public class LocalPermissionBridgeContextTests {
     [Test, NotInParallel(nameof(LocalPermissionBridgeContextTests))]
     public async Task Neither_the_shared_nor_a_reviewer_token_reaches_the_read_log_route() {
         await using var h = await StartedAsync();
-        h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null);
+        h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null, Harness.Reply);
         var reviewer = h.Bridge.RegisterReviewerToken(["kcap-review"]);
 
         using var shared     = await h.Post($"{h.Bridge.BaseUrl}{ContextServerWire.ReadLogLeaf}", "{}");
@@ -132,7 +136,7 @@ public class LocalPermissionBridgeContextTests {
     [Test, NotInParallel(nameof(LocalPermissionBridgeContextTests))]
     public async Task An_oversized_body_is_refused() {
         await using var h = await StartedAsync();
-        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null);
+        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null, Harness.Reply);
         var oversized = "{\"from\":\"1\",\"filter\":{\"text\":\"" + new string('x', 17 * 1024) + "\"}}";
 
         using var response = await h.Post($"{url}{ContextServerWire.ReadLogLeaf}", oversized);
@@ -147,7 +151,7 @@ public class LocalPermissionBridgeContextTests {
     [Arguments("null")]
     public async Task A_malformed_body_is_refused(string body) {
         await using var h = await StartedAsync();
-        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null);
+        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null, Harness.Reply);
 
         using var response = await h.Post($"{url}{ContextServerWire.ReadLogLeaf}", body);
 
@@ -159,7 +163,7 @@ public class LocalPermissionBridgeContextTests {
     public async Task The_answer_is_the_hub_response_verbatim() {
         await using var h = await StartedAsync();
         h.Answer = new ContextLogReadResponse(ContextLogReadOutcomes.Ok, "text", "9", "12", true);
-        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null);
+        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock: null, Harness.Reply);
 
         using var response = await h.Post($"{url}{ContextServerWire.ReadLogLeaf}", "{}");
         using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
@@ -178,7 +182,7 @@ public class LocalPermissionBridgeContextTests {
         await using var h = await StartedAsync();
         var clock = new AgentActivityClock(TimeProvider.System);
         var before = clock.ActivitySeq;
-        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock);
+        var url = h.Bridge.RegisterContextToken("agent-a", h.Capture, clock, Harness.Reply);
 
         using var response = await h.Post($"{url}{ContextServerWire.ReadLogLeaf}", "{}");
 
@@ -193,7 +197,7 @@ public class LocalPermissionBridgeContextTests {
         await using var h = await StartedAsync(logger);
         var url = h.Bridge.RegisterContextToken(
             "agent-a", (_, _) => Task.FromException<ContextLogReadResponse>(new InvalidOperationException("The connection is not active")),
-            clock: null);
+            clock: null, Harness.Reply);
 
         using var response = await h.Post($"{url}{ContextServerWire.ReadLogLeaf}", """{"from":"1"}""");
 
