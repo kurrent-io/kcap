@@ -117,7 +117,7 @@ public class GroupTimelineTests {
     /// The guest's introduction runs before the switch that makes it main; dropping it first means no late-answer note survives it.
     [Test]
     public async Task An_introduced_guest_made_main_shows_nothing_of_its_introduction() {
-        var detail = Detail() with { Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedThrough = 2 }] };
+        var detail = Detail() with { Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedSessionId = CodexSession, IntroducedThrough = 2 }] };
         var built = GroupTimeline.Build(new(detail, [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on")],
             new Dictionary<string, IReadOnlyList<ProjectedLine>> {
                 [HostSession] = [],
@@ -128,6 +128,20 @@ public class GroupTimelineTests {
             }), Label);
 
         await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "go on", "on it" }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task An_introduction_drops_only_the_session_it_names() {
+        var detail = Detail() with {
+            Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedSessionId = "c0", IntroducedThrough = 2, EarlierSessionIds = ["c0"] }],
+        };
+        var built = GroupTimeline.Build(new(detail, [MainChanged(1, T0.AddSeconds(5), "codex")],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> {
+                ["c0"] = [Prompt(1, T0.AddSeconds(3), "<intro>"), Text(2, T0.AddSeconds(4), "understood"), Prompt(3, T0.AddSeconds(6), "<envelope>…a"), Text(4, T0.AddSeconds(7), "in c0")],
+                [CodexSession] = [Prompt(1, T0.AddSeconds(8), "<envelope>…b"), Text(2, T0.AddSeconds(9), "in c")],
+            }), Label);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "in c0", "in c" }, CollectionOrdering.Matching);
     }
 
     [Test]
