@@ -786,6 +786,14 @@
                                         Command="{Binding $parent[views:WorkContextView].((vm:WorkContextViewModel)DataContext).Artefacts.OpenPageCommand}"
                                         CommandParameter="{Binding}" ToolTip.Tip="{Binding Url}" AutomationProperties.Name="{Binding Title}"
                                         HorizontalAlignment="Stretch">
+                                    <Button.ContextFlyout>
+                                        <Flyout FlyoutPresenterClasses="kcapPanel" Opening="OnPageMenuOpening">
+                                            <StackPanel Spacing="2" Margin="6" MinWidth="160">
+                                                <Button Classes="kcapGhost pageCopyLink" Click="OnPageCopyLinkClick" Content="Copy link"
+                                                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" FontSize="{StaticResource KcapFontSizeBody}" />
+                                            </StackPanel>
+                                        </Flyout>
+                                    </Button.ContextFlyout>
                                     <StackPanel Spacing="4">
                                         <TextBlock Text="{Binding Title}" FontSize="{StaticResource KcapFontSizeBody}" LineHeight="16" FontWeight="SemiBold"
                                                    TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"

@@ -72,6 +72,16 @@ public partial class WorkContextView : UserControl {
             pane.FileLooseEnds(section);
     }
 
+    Flyout? _pageMenu;
+
+    void OnPageMenuOpening(object? sender, EventArgs e) => _pageMenu = sender as Flyout;
+
+    async void OnPageCopyLinkClick(object? sender, RoutedEventArgs e) {
+        var row = _pageMenu?.Target;
+        _pageMenu?.Hide();
+        if (row?.DataContext is PageRow page) await CopyTextAsync(row, page.Url);
+    }
+
     void OnBookmarkColorsOpening(object? sender, EventArgs e) {
         _colours = sender as FlyoutBase;
         _colouring = _colours?.Target?.DataContext as ChatBookmark;
