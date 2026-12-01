@@ -173,7 +173,7 @@ public static class SessionStatusDots {
             IReadOnlyDictionary<string, RunningWork>? work = null, IReadOnlyDictionary<string, string>? wakeUps = null) {
         var presented = rows
             .Select(row => (Row: row, Status: ForRow(row, pending.Contains(row.Id), answering?.Contains(row.Id) ?? false,
-                work?.GetValueOrDefault(row.Key) ?? default, wakeUps?.GetValueOrDefault(row.Key))))
+                work?.GetValueOrDefault(row.Key) ?? default)))
             .Where(item => item.Status.HasLabel)
             .OrderBy(item => (int)item.Status.Kind)
             .ThenBy(item => item.Row.Id, StringComparer.Ordinal)
@@ -187,7 +187,8 @@ public static class SessionStatusDots {
         foreach (var item in surfaced.Take(RollupTipSessions)) {
             var who = string.IsNullOrEmpty(item.Row.Title) ? item.Row.Id : item.Row.Title;
             var sentence = item.Status.Facts.Count > 0 ? item.Status.Facts[0].Text : item.Status.Label;
-            facts.Add(new($"{who} — {sentence}", null));
+            var wakeUp = wakeUps?.GetValueOrDefault(item.Row.Key) is { } fact ? $" · {fact}" : "";
+            facts.Add(new($"{who} — {sentence}{wakeUp}", null));
         }
         if (surfaced.Count > RollupTipSessions) facts.Add(new($"and {surfaced.Count - RollupTipSessions} more", null));
         return surfaced[0].Status with { Tip = string.Join('\n', facts.Select(fact => fact.Text)), Facts = facts };
