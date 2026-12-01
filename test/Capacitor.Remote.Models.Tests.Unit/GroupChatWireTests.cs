@@ -254,6 +254,7 @@ public class GroupChatWireTests {
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.AgentStopped), "agent_stopped")]
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.SessionMoved), "session_moved")]
     [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.GroupClosed), "group_closed")]
+    [Arguments(typeof(GroupChatTurnFailureCodes), nameof(GroupChatTurnFailureCodes.MessageTooLargeForTransport), "message_too_large_for_transport")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.Inactivity), "inactivity")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.Ceiling), "ceiling")]
     [Arguments(typeof(GroupChatUnclearReasons), nameof(GroupChatUnclearReasons.ForeignTurn), "foreign_turn")]
