@@ -159,7 +159,7 @@ public sealed class GroupChatInput : ChatInput {
     string MainLabel(GroupChatState state) => _agentLabel(state.Main.Vendor);
 
     string? RefusalOf(string? code) {
-        var sentence = GroupChatCopy.Refusal(code, Read is { } state ? MainLabel(state) : UnreadMain, Read?.Detail.DaemonName ?? UnreadDaemon);
+        var sentence = GroupChatCopy.Refusal(code, Read is { } state ? MainLabel(state) : UnreadMain, Read?.Detail.DaemonName is { Length: > 0 } daemon ? daemon : UnreadDaemon);
         return sentence.Length == 0 ? null : char.ToUpperInvariant(sentence[0]) + sentence[1..];
     }
 

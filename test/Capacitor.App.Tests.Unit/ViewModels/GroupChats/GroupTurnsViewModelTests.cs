@@ -1,4 +1,5 @@
 using System.Reactive.Linq;
+using System.Reactive.Threading.Tasks;
 using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.Client.GroupChats;
 using Capacitor.Remote.Models;
@@ -21,6 +22,7 @@ public class GroupTurnsViewModelTests {
             Rig.Pages.Enqueue(new() {
                 Entries = [new() {
                     Cursor = "1", Kind = GroupChatEntryKinds.Message, At = T0, MessageId = Sent, Text = "please fix the build",
+                    Author = new() { Kind = "user", Id = "u1", Display = "Roman" },
                 }],
             });
             Vm = new GroupTurnsViewModel(Rig.Session, Rig.Client, Label, Drafts.Add);
@@ -155,12 +157,24 @@ public class GroupTurnsViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Continuing_with_the_host_makes_it_main_then_sends_the_message_once() => Run(async f => {
+    public Task A_message_another_agent_wrote_is_not_offered_to_the_host() => Run(async f => {
+        var page = f.Rig.Pages.Dequeue();
+        f.Rig.Pages.Enqueue(page with {
+            Entries = [page.Entries[0] with { Author = new() { Kind = "agent", Id = "a1", Display = "Claude" } }],
+        });
         await f.ShowAsync(Turn(GroupChatStates.Failed, reason: GroupChatTurnFailureCodes.TurnFailed, messageId: Sent));
-        var row = f.Vm.Rows.Single();
 
-        await row.FallbackCommand.Execute();
-        await row.FallbackCommand.Execute();
+        await Assert.That(f.Vm.Rows.Single().HasFallback).IsFalse();
+    });
+
+    /// Once handed to the host, the failed line stays gone through the detail changes the hand-off itself causes.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Continuing_with_the_host_makes_it_main_then_sends_the_message_once() => Run(async f => {
+        var failed = Turn(GroupChatStates.Failed, reason: GroupChatTurnFailureCodes.TurnFailed, messageId: Sent);
+        await f.ShowAsync(failed);
+
+        await f.Vm.Rows.Single().FallbackCommand!.Execute();
 
         var calls = f.Rig.Client.ReceivedCalls().Select(c => c.GetMethodInfo().Name)
             .Where(n => n is nameof(IGroupChatClient.MakeMainAsync) or nameof(IGroupChatClient.PostAsync)).ToList();
@@ -169,22 +183,86 @@ public class GroupTurnsViewModelTests {
         await f.Rig.Client.Received(1).PostAsync("g1",
             Arg.Is<PostGroupChatMessageRequestDto>(r => r.Text == "please fix the build" && r.MessageId != Sent), Arg.Any<CancellationToken>());
         await Assert.That(f.Vm.Rows).IsEmpty();
+
+        f.Rig.Detail = DetailWith("host", GroupChatStates.Open, failed, Turn(GroupChatStates.Waiting, participant: "host"));
+        f.Rig.Nudge();
+        await Until(() => f.Vm.Rows.Count == 1);
+        await Assert.That(f.Vm.Rows.Single().Text).IsEqualTo("Waiting for Claude");
     });
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task A_refused_switch_sends_nothing_and_says_why() => Run(async f => {
+    public Task A_double_click_hands_the_message_over_once() => Run(async f => {
+        var gate = new TaskCompletionSource<GroupChatCall<GroupChatWriteResponseDto>>();
+        f.Rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(gate.Task);
+        await f.ShowAsync(Turn(GroupChatStates.Failed, reason: GroupChatTurnFailureCodes.TurnFailed, messageId: Sent));
+        var command = f.Vm.Rows.Single().FallbackCommand!;
+
+        var both = Task.WhenAll(command.Execute().ToTask(), command.Execute().ToTask());
+        gate.SetResult(Written());
+        await both;
+
+        await f.Rig.Client.ReceivedWithAnyArgs(1).MakeMainAsync(default!, default!, default);
+        await f.Rig.Client.ReceivedWithAnyArgs(1).PostAsync(default!, default!, default);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task An_unknown_post_is_retried_with_the_same_id() => Run(async f => {
+        var answers = new Queue<GroupChatCallKind>([GroupChatCallKind.Unknown, GroupChatCallKind.Ok]);
+        f.Rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(_ =>
+            Task.FromResult(new GroupChatCall<GroupChatWriteResponseDto>(answers.Dequeue(), new() { GroupId = "g1" })));
+        await f.ShowAsync(Turn(GroupChatStates.Failed, reason: GroupChatTurnFailureCodes.TurnFailed, messageId: Sent));
+
+        await f.Vm.Rows.Single().FallbackCommand!.Execute();
+
+        var ids = f.Rig.Client.ReceivedCalls().Where(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.PostAsync))
+            .Select(c => ((PostGroupChatMessageRequestDto)c.GetArguments()[1]!).MessageId).ToList();
+        await Assert.That(ids.Count).IsEqualTo(2);
+        await Assert.That(ids.Distinct().Count()).IsEqualTo(1);
+        await Assert.That(f.Vm.Rows).IsEmpty();
+    });
+
+    /// A switch that did not happen keeps the offer so the user can try again; its line says why.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(GroupChatCallKind.Refused, GroupChatRefusalCodes.HostNotResumable, "Couldn't continue with Claude: its session has stopped and can't be resumed.")]
+    [Arguments(GroupChatCallKind.Refused, GroupChatRefusalCodes.DaemonOffline, "mac-mini is offline. Try again once it reconnects.")]
+    [Arguments(GroupChatCallKind.Refused, GroupChatRefusalCodes.AgentNotEligible, "Couldn't continue with Claude. Try again.")]
+    [Arguments(GroupChatCallKind.Refused, GroupChatRefusalCodes.VendorNotAdvertised, "Couldn't continue with Claude. Try again.")]
+    [Arguments(GroupChatCallKind.Unknown, null, "Couldn't continue with Claude. Try again.")]
+    public Task A_failed_switch_sends_nothing_says_why_and_keeps_the_offer(GroupChatCallKind kind, string? code, string expected) => Run(async f => {
         f.Rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
-            new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.HostNotResumable)));
+            new GroupChatCall<GroupChatWriteResponseDto>(kind, null, code)));
         await f.ShowAsync(Turn(GroupChatStates.Failed, reason: GroupChatTurnFailureCodes.AgentStopped, messageId: Sent));
 
-        await f.Vm.Rows.Single().FallbackCommand.Execute();
+        await f.Vm.Rows.Single().FallbackCommand!.Execute();
 
         await f.Rig.Client.DidNotReceiveWithAnyArgs().PostAsync(default!, default!, default);
         var row = f.Vm.Rows.Single();
-        await Assert.That(row.Text).IsEqualTo(GroupChatCopy.Refusal(GroupChatRefusalCodes.HostNotResumable, "Claude", "mac-mini"));
-        await Assert.That(row.HasFallback).IsFalse();
+        await Assert.That(row.Text).IsEqualTo(expected);
+        await Assert.That(row.HasFallback).IsTrue();
         await Assert.That(row.ActionLabel).IsEqualTo("Edit and resend");
+
+        f.Rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
+        await row.FallbackCommand!.Execute();
+        await f.Rig.Client.ReceivedWithAnyArgs(1).PostAsync(default!, default!, default);
+    });
+
+    /// After the switch, a refused post leaves the reason and no second offer: the host is already main.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_refused_post_after_the_switch_says_why_and_offers_nothing_more() => Run(async f => {
+        f.Rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
+            new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.GroupClosed)));
+        await f.ShowAsync(Turn(GroupChatStates.Failed, reason: GroupChatTurnFailureCodes.TurnFailed, messageId: Sent));
+
+        await f.Vm.Rows.Single().FallbackCommand!.Execute();
+
+        var row = f.Vm.Rows.Single();
+        await Assert.That(row.Text).IsEqualTo("This conversation is closed.");
+        await Assert.That(row.HasFallback).IsFalse();
+        await Assert.That(row.FallbackCommand).IsNull();
     });
 
     [Test]
