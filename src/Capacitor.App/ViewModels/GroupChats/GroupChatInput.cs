@@ -48,40 +48,45 @@ public sealed class GroupChatInput : ChatInput {
         if (vendorCapabilities is not null)
             _subscriptions.Add(vendorCapabilities.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(caps => _vendorCapabilities = caps));
         _subscriptions.Add(group.SendsTo.Subscribe(groupId => {
-            if (groupId != _groupId) {
-                // Only the notice saying why sends stopped going to the group outlives it.
-                if (groupId is not null || _notice != NotPermitted) _notice = null;
-                _unconfirmed = null;
-                Recipient = null;
-                Pointed = null;
-                RaiseAsk();
-            }
+            var was = Routed;
             _groupId = groupId;
-            Raise();
+            Rerouted(was);
         }));
         _subscriptions.Add(group.State.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(state => {
+            var was = Routed;
             _state = state;
-            Raise();
+            Rerouted(was);
         }));
         _subscriptions.Add(own.Changed.Subscribe(_ => { if (Routed is null || Read is null) Raise(); }));
     }
 
-    /// The group sends go to; null routes everything to the own input.
-    string? Routed => _disposed ? null : _groupId;
+    void Rerouted(string? was) {
+        if (Routed != was) {
+            // Only the notice saying why sends stopped going to the group outlives it.
+            if (Routed is not null || _notice != NotPermitted) _notice = null;
+            _unconfirmed = null;
+            Recipient = null;
+            Pointed = null;
+            RaiseAsk();
+        }
+        Raise();
+    }
+
+    /// The group sends go to; null routes everything to the own input, as a closed group does: the host outlives it.
+    string? Routed => _disposed || _groupId is not { } groupId || _state is { IsOpen: false } closed && closed.Detail.GroupId == groupId
+        ? null : _groupId;
 
     /// The routed group's detail once read; until then hint and interrupt fall back to the own input.
     GroupChatState? Read => Routed is { } groupId && _state?.Detail.GroupId == groupId ? _state : null;
 
     public override SendAvailability Availability => Routed is null ? _own.Availability
-        : Read is { IsOpen: false } ? SendAvailability.Ended
         : _sending ? SendAvailability.Sending
         : SendAvailability.Ready;
 
-    public override bool CanAcceptText => Routed is null ? _own.CanAcceptText : Read is not { IsOpen: false } && !_sending;
+    public override bool CanAcceptText => Routed is null ? _own.CanAcceptText : !_sending;
 
     public override string Hint => Routed is null ? _notice ?? _own.Hint
         : _notice ?? (Availability switch {
-            SendAvailability.Ended => GroupChatCopy.Refusal(GroupChatRefusalCodes.GroupClosed, "", Read!.Detail.DaemonName),
             SendAvailability.Sending => "Sending…",
             _ when Recipient is { } recipient => $"Enter asks {recipient.Display} · Shift+Enter for a new line",
             _ when Read is { } state => $"Enter sends to {MainLabel(state)} · Shift+Enter for a new line",

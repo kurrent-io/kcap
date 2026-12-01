@@ -24,13 +24,13 @@ public sealed class GroupChatSeam(GroupChatSession group, IAgentDirectory direct
             ? new GroupTranscriptFeed(group, openSession, agentLabel, time, log)
             : own(key);
 
-    /// The main's session id while grouped; the own one until the main has a session.
+    /// The main's session id while an open group is followed; the own one until the main has a session.
     public IObservable<string?> SessionIds(IObservable<string?> own) =>
-        own.CombineLatest(group.State, (id, state) => state is null ? id : state.Main.SessionId ?? id).DistinctUntilChanged();
+        own.CombineLatest(group.State, (id, state) => state is { IsOpen: true } ? state.Main.SessionId ?? id : id).DistinctUntilChanged();
 
-    /// The main's agent id while grouped.
+    /// The main's agent id while an open group is followed.
     public IObservable<string> CardAgentIds(string ownAgentId) =>
-        group.State.Select(state => state?.Main.AgentId ?? ownAgentId).DistinctUntilChanged();
+        group.State.Select(state => state is { IsOpen: true } ? state.Main.AgentId ?? ownAgentId : ownAgentId).DistinctUntilChanged();
 
     /// Whether the participant's agent sits at its prompt: true idle, false working, null unknown (no row, or no verdict yet).
     public bool? IsIdle(GroupChatParticipantDto participant) {
@@ -47,7 +47,7 @@ public sealed class GroupChatSeam(GroupChatSession group, IAgentDirectory direct
         if (state is null || own.FeedKey is not { } ownKey) return own;
         var grouped = own with { FeedKey = GroupFeedKey.For(ownKey, state.Detail.GroupId) };
         var main = state.Main;
-        if (main.IsHost) return grouped;
+        if (main.IsHost || !state.IsOpen) return grouped;
         if (RowOf(main) is not { } row)
             return grouped with {
                 Vendor = main.Vendor, Model = main.Model is { Length: > 0 } model ? model : null,

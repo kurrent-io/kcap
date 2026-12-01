@@ -228,6 +228,27 @@ public class GroupChatSeamTests {
         await Assert.That(rig.Lane.GroupChatUnsubscribes).IsEquivalentTo(["g1"]);
     });
 
+    /// A closed group gives way to a newer open one the row lists, and the session follows that one instead.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_closed_group_gives_way_to_a_newer_one() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Detail = DetailWith("host", GroupChatStates.Closed);
+        await rig.ReadyAsync();
+        await Assert.That(rig.Session.GroupId).IsNull();
+
+        rig.Detail = DetailWith("host") with { GroupId = "g2" };
+        GroupChatState? latest = null;
+        using var _ = rig.Session.State.Subscribe(s => latest = s);
+        rig.Row.OnNext(HostRow("g2"));
+        await Until(() => latest?.Detail.GroupId == "g2");
+
+        await Assert.That(rig.Session.GroupId).IsEqualTo("g2");
+        await Assert.That(rig.Lane.GroupChatSubscribes).IsEquivalentTo(["g1", "g2"], CollectionOrdering.Matching);
+        await Until(() => rig.Lane.GroupChatUnsubscribes.Count == 1);
+        await Assert.That(rig.Lane.GroupChatUnsubscribes).IsEquivalentTo(["g1"]);
+    });
+
     [Test]
     public async Task Marks_file_under_the_hosts_own_key() {
         await Assert.That(GroupFeedKey.MarksKeyOf("s-host#group:g1")).IsEqualTo("s-host");
