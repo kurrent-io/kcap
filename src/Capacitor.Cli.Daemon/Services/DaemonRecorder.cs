@@ -134,10 +134,9 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     public static DaemonRecorder Compose(
             DaemonConfig config, CapacitorServer server, ServerConnection connection, ICapacitorHttpClient http,
             HarnessRegistry harnesses, ILoggerFactory loggers, TimeProvider time) {
-        var logger         = loggers.CreateLogger<DaemonRecorder>();
-        var router         = new GitProviderRouter(time);
-        var accounts       = config.Accounts ?? Core.Accounts.AccountStore.Beside(config.Store);
-        var hookInvocation = config.KcapCliPath is { } cli ? GitHookProbe.InvocationFor(cli) : null;
+        var logger   = loggers.CreateLogger<DaemonRecorder>();
+        var router   = new GitProviderRouter(time);
+        var accounts = config.Accounts ?? Core.Accounts.AccountStore.Beside(config.Store);
 
         DaemonRecorder? recorder = null;
 
@@ -157,7 +156,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
             },
             (source, log, stop, beat) => new RecorderHousekeeping(
                 source.Recording, source.SkipTitle || !TitlesAllowed(config, logger, source.Recording), parentPid: null,
-                new DaemonRecorderHost(config.ConfigRoot, hookInvocation, time, stop, (session, vendor, path) => HandOffTitle(config, logger, session, vendor, path), log),
+                new DaemonRecorderHost(config.ConfigRoot, config.KcapCliPath, time, stop, (session, vendor, path) => HandOffTitle(config, logger, session, vendor, path), log),
                 config.ConfigRoot, config.Profiles, harnesses, http, router, time, accounts, config.Home, log, beat) {
                 Carry = post => recorder!.CarryAsync(source.SessionId, post),
             },

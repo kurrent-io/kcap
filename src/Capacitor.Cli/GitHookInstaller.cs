@@ -25,34 +25,61 @@ sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = 
     public bool Install() => Install(out _);
 
     /// <param name="changed">Whether this call wrote the config, as opposed to finding it current.</param>
-    public bool Install(out bool changed) {
-        changed = Entry() != Expected();
-
-        return ForgetRemovalIf(!changed || Write());
-    }
+    public bool Install(out bool changed) => Apply(install: true, out changed);
 
     /// <summary>
     /// Repoints an entry already there at this binary, or puts back one the hook removed, and adds none otherwise.
     /// </summary>
     /// <returns>False only when a write failed, which keeps the marker for the next refresh.</returns>
-    public bool Refresh() =>
-        ForgetRemovalIf(Entry() is { } entry ? entry == Expected() || Write() : !File.Exists(RemovedMarkerPath) || Write());
+    public bool Refresh() => Apply(install: false, out _);
+
+    // The marker goes before the entry is read: a hook removing the entry after that leaves a new one.
+    bool Apply(bool install, out bool changed) {
+        var removed = TakeRemovalMarker();
+        var entry   = Entry();
+
+        changed = entry != Expected() && (install || removed || entry is not null);
+
+        if (!changed || Write()) return true;
+
+        if (removed) LeaveRemovalMarker();
+
+        return false;
+    }
 
     public bool Remove() {
         // No git reads an entry when none runs, so there is nothing to remove. With a working git, a
         // config it cannot read is a failure: --remove-section on a missing section fails the same way.
-        if (!File.Exists(ConfigFile()) || InstalledGitVersion(gitTimeout) is null) return ForgetRemovalIf(true);
+        if (!File.Exists(ConfigFile()) || InstalledGitVersion(gitTimeout) is null) return ForgetRemoval();
         if (Git("--list") is null) return false;
-        return ForgetRemovalIf(Entry() is null || Git("--remove-section", Section) is not null);
+
+        return (Entry() is null || Git("--remove-section", Section) is not null) && ForgetRemoval();
     }
 
-    bool ForgetRemovalIf(bool succeeded) {
-        if (succeeded) {
-            try { File.Delete(RemovedMarkerPath); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        }
+    // A move, so that a marker the hook leaves between looking and deleting is never deleted unseen.
+    bool TakeRemovalMarker() {
+        var taken = $"{RemovedMarkerPath}.{Environment.ProcessId}";
 
-        return succeeded;
+        try {
+            File.Move(RemovedMarkerPath, taken, overwrite: true);
+            File.Delete(taken);
+
+            return true;
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            return false;
+        }
+    }
+
+    void LeaveRemovalMarker() {
+        try { File.WriteAllBytes(RemovedMarkerPath, []); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+    }
+
+    bool ForgetRemoval() {
+        try { File.Delete(RemovedMarkerPath); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+
+        return true;
     }
 
     public bool IsInstalled() => Entry() is not null;
@@ -72,14 +99,23 @@ sealed class GitHookInstaller(UserHome home, Func<string?>? resolveBinaryPath = 
 
     string? Entry() => Git("--get-regexp", $@"^hook\.{GitHookProbe.Name}\.(command|event)$");
 
+    // Several calls, and a hook whose binary an upgrade is replacing can take the section out between them. Events
+    // left without a command stop every git add and commit on the machine, so the result is checked, and a write
+    // that never comes out whole leaves no events at all.
     bool Write() {
         const string events = $"{Section}.event";
 
-        // Fails on a first install, when there is nothing to unset yet.
+        for (var attempt = 0; attempt < 3; attempt++) {
+            // Fails on a first install, when there is nothing to unset yet.
+            Git("--unset-all", events);
+
+            if (Git($"{Section}.command", Command()) is null || !Events.All(hookEvent => Git("--add", events, hookEvent) is not null)) break;
+            if (Entry() == Expected()) return true;
+        }
+
         Git("--unset-all", events);
 
-        return Git($"{Section}.command", Command()) is not null
-            && Events.All(hookEvent => Git("--add", events, hookEvent) is not null);
+        return false;
     }
 
     public string ConfigFilePath => ConfigFile();

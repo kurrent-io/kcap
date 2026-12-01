@@ -1,4 +1,6 @@
+using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Recording;
+using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Tests.Unit;
 
@@ -90,12 +92,35 @@ public class GitHookInstallerTests {
     [Test]
     public async Task A_refresh_keeps_a_disabled_hook_disabled_when_it_puts_it_back() {
         Home.CreateFile(".gitconfig", "[hook \"kcap\"]\n\tenabled = false\n");
-        Marker();
+        var marker = Marker();
 
-        Installer.Refresh();
+        await Assert.That(Installer.Refresh()).IsTrue();
 
         await Assert.That(Entry("hook.kcap.command")).IsEqualTo(Command());
         await Assert.That(Entry("hook.kcap.enabled")).IsEqualTo("false");
+        await Assert.That(File.Exists(marker)).IsFalse();
+    }
+
+    /// <summary>A hook running for a binary an upgrade is replacing can take the section out between the writes.
+    /// Events left without a command stop every git add and commit on the machine.</summary>
+    [Test, NotInParallel, ExcludeOn(OS.Windows)]
+    public async Task A_hook_removing_the_entry_mid_write_still_leaves_a_whole_one() {
+        var git    = BinaryProbe.FromEnvironment().Resolve("git")!;
+        var config = Path.Combine(Home.Path, ".gitconfig");
+        var cut    = Home.PathTo("cut");
+        var bin    = Home.CreateDir("bin");
+        bin.CreateExecutable("git", $$"""
+            #!/bin/sh
+            case "$*" in *"--add hook.kcap.event"*) [ -e '{{cut}}' ] || { : > '{{cut}}'; '{{git}}' config --file '{{config}}' --remove-section hook.kcap; };; esac
+            exec '{{git}}' "$@"
+            """);
+
+        using (EnvScope.Exclusive("PATH", $"{bin.Path}{Path.PathSeparator}{Environment.GetEnvironmentVariable("PATH")}"))
+            await Assert.That(Installer.Install()).IsTrue();
+
+        await Assert.That(File.Exists(cut)).IsTrue();
+        await Assert.That(Entry("hook.kcap.command")).IsEqualTo(Command());
+        await Assert.That(Entry("hook.kcap.event")).IsEqualTo("post-commit\npost-merge");
     }
 
     /// <summary>The marker is what the next refresh retries from.</summary>

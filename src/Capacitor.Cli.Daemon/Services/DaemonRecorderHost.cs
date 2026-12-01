@@ -7,13 +7,13 @@ namespace Capacitor.Cli.Daemon.Services;
 
 /// <summary>What one recorder asks of the daemon. A Claude session, hosted or in a terminal, has a transcript, no child
 /// scan and no SQLite store, so the members for those answer in kind. SQLite's native bundle must never reach this binary.</summary>
-/// <param name="hookInvocation">How kcap's git hook runs the CLI beside this binary; null when there is
-/// none, so no commit counts as covered.</param>
+/// <param name="kcapCli">The CLI beside this binary, which kcap's git hook runs; null when there is none, so no
+/// commit counts as covered.</param>
 /// <param name="stop">Finishes this recorder's source.</param>
 /// <param name="handOffTitle">Starts the <c>kcap</c> command that finishes a title, given the session, the vendor and
 /// the transcript's path.</param>
 internal sealed class DaemonRecorderHost(
-        ConfigRoot config, string? hookInvocation, TimeProvider time, Action stop, Action<string, string, string> handOffTitle, Action<string> log,
+        ConfigRoot config, string? kcapCli, TimeProvider time, Action stop, Action<string, string, string> handOffTitle, Action<string> log,
         CommandRunner? run = null) : IRecorderHost {
     // The daemon hears of its agent's exit through the runtime, and watches a terminal session's process itself; the
     // recorder's stop comes from there.
@@ -38,12 +38,12 @@ internal sealed class DaemonRecorderHost(
     public IReadOnlyList<(long Idx, string Line)> ReadAntigravityUsage(string dbPath, long afterIdx, string? createdAt) => [];
 
     public Task<CommitObservation> ObserveCommitsAsync(string sessionId, string? agentId, string? cwd) =>
-        hookInvocation is null
+        kcapCli is null
             ? Task.FromResult<CommitObservation>(new CommitObservation.Uncovered())
-            : GitHookProbe.ObservationAsync(config, sessionId, agentId, cwd, Claimed, hookInvocation, time, run);
+            : GitHookProbe.ObservationAsync(config, sessionId, agentId, cwd, Claimed, kcapCli, time, run);
 
     public Task<bool> CoversCommitsAsync(string sessionId, string? cwd) =>
-        hookInvocation is null ? Task.FromResult(false) : GitHookProbe.CoversAsync(sessionId, cwd, Claimed, hookInvocation, time, run);
+        kcapCli is null ? Task.FromResult(false) : GitHookProbe.CoversAsync(sessionId, cwd, Claimed, kcapCli, time, run);
 
     // The daemon's spool drain loop delivers the workspace spool on its own cadence.
     public Task DrainWorkspaceAsync() => Task.CompletedTask;
