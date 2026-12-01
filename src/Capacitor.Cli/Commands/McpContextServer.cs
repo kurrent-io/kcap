@@ -75,7 +75,7 @@ static class McpContextServer {
         return true;
     }
 
-    static McpTool Declaration(string name) => name switch {
+    internal static McpTool Declaration(string name) => name switch {
         ContextServerWire.ReadLog => new(name, ContextServerToolSchemas.ReadLogDescription,
             new McpInputSchema("object", new() {
                 ["from"]   = new("string", "Log cursor to read after."),

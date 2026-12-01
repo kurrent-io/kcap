@@ -312,6 +312,18 @@ public class CodexSessionRolloutLocatorTests {
         await Assert.That(CodexSessionRolloutLocator.MatchOpening(lines, Intro).ToString()).IsEqualTo(expected);
     }
 
+    /// <summary>A name that merely extends the prompt's, or a prompt buried mid-message, is another launch's opening.</summary>
+    [Test]
+    [Arguments("You join the group as Alice.", "You join the group as Alice2.", "No")]
+    [Arguments("You join the group as Alice2.", "You join the group as Alice.", "No")]
+    [Arguments("You join the group as Alice.", "Note: You join the group as Alice.", "No")]
+    [Arguments("You join the group as Alice.", "You join the group as Alice.\n\n[Attached files: /x/f.png]", "Yes")]
+    public async Task The_opening_message_must_begin_with_the_prompt(string prompt, string typed, string expected) {
+        var lines = new List<string> { Meta(Cwd), UserItem(typed) };
+
+        await Assert.That(CodexSessionRolloutLocator.MatchOpening(lines, prompt).ToString()).IsEqualTo(expected);
+    }
+
     /// <summary>The rollout whose first message is this launch's prompt wins, however much closer to the spawn another is.</summary>
     [Test]
     public async Task TryLocateWinner_with_a_prompt_takes_the_rollout_it_opens() {

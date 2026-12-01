@@ -30,6 +30,18 @@ public sealed class McpContextServerTests : IDisposable {
         await Assert.That(tool.GetProperty("inputSchema").GetRawText()).IsEqualTo(JsonMin(ContextServerToolSchemas.ReadLogInput));
     }
 
+    /// <summary>The loop refuses an argument the declaration lacks, so a property published in tools/list but missing
+    /// there would be refused as stray.</summary>
+    [Test]
+    public async Task The_refusal_declaration_names_the_properties_tools_list_publishes() {
+        var published = (await ListTools("read_log")).Single().GetProperty("inputSchema").GetProperty("properties")
+            .EnumerateObject().Select(p => p.Name);
+        var declared = McpContextServer.Declaration("read_log").InputSchema.Properties.Keys;
+
+        await Assert.That(declared).IsEquivalentTo(published);
+        await Assert.That(declared).IsEquivalentTo(new[] { "from", "to", "filter" });
+    }
+
     [Test]
     public async Task An_unknown_tool_name_in_the_env_is_skipped() {
         var tools = await ListTools("read_log,post_reply");
@@ -84,6 +96,20 @@ public sealed class McpContextServerTests : IDisposable {
         await Assert.That(body.RootElement.GetProperty("from").GetString()).IsEqualTo("5");
         await Assert.That(body.RootElement.GetProperty("to").GetString()).IsEqualTo("9");
         await Assert.That(body.RootElement.GetProperty("filter").GetProperty("kinds")[0].GetString()).IsEqualTo("agent_message");
+    }
+
+    [Test]
+    public async Task A_stray_key_inside_filter_is_dropped_not_refused() {
+        AnswerOk();
+
+        var (isError, _) = await CallTool("read_log", """{"filter":{"kinds":["agent_message"],"agent_id":"spoof"}}""");
+
+        await Assert.That(isError).IsFalse();
+        using var body = JsonDocument.Parse(LastBody);
+        var filter = body.RootElement.GetProperty("filter");
+        await Assert.That(filter.GetProperty("kinds")[0].GetString()).IsEqualTo("agent_message");
+        await Assert.That(filter.TryGetProperty("agent_id", out _)).IsFalse();
+        await Assert.That(LastBody).DoesNotContain("spoof");
     }
 
     [Test]

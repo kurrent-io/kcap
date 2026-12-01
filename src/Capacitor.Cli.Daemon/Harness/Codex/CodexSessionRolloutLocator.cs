@@ -59,8 +59,8 @@ internal static class CodexSessionRolloutLocator {
 
     /// <summary>
     /// Finds the rollout's first typed message — the first <c>user_message</c> event or user <c>message</c> item that is
-    /// not Codex's own injected context — and answers whether it contains <paramref name="prompt"/>, both compared with
-    /// whitespace collapsed. Reads at most <see cref="MaxOpeningLinesToInspect"/> non-blank lines.
+    /// not Codex's own injected context — and answers whether it opens with <paramref name="prompt"/>'s first
+    /// <see cref="OpeningPromptChars"/> characters, both with whitespace collapsed (attachment notes may follow it). Reads at most <see cref="MaxOpeningLinesToInspect"/> non-blank lines.
     /// </summary>
     internal static OpeningMatch MatchOpening(IEnumerable<string> lines, string prompt) {
         var needle = Collapse(prompt);
@@ -72,7 +72,7 @@ internal static class CodexSessionRolloutLocator {
             if (string.IsNullOrWhiteSpace(line)) continue;
 
             inspected++;
-            if (TypedMessage(line) is { } typed) return Collapse(typed).Contains(needle, StringComparison.Ordinal) ? OpeningMatch.Yes : OpeningMatch.No;
+            if (TypedMessage(line) is { } typed) return Collapse(typed).StartsWith(needle, StringComparison.Ordinal) ? OpeningMatch.Yes : OpeningMatch.No;
         }
 
         return OpeningMatch.Unknown;

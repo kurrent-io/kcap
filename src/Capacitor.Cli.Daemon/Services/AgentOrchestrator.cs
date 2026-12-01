@@ -1927,7 +1927,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                                    || !VendorModelCatalogs.Equal(previousByAccount, mergedByAccount);
                 var unacknowledged = _config.AcknowledgedCodexResolution.Generation != codex.Generation;
 
-                if (!vendorsChanged && !republish && !catalogChanged && !unacknowledged && current is not null && current.SequenceEqual(fresh)) return;
+                var hostedChanged  = _server.HostedVendorCapabilitiesChanged(new UnattendedAdvertisement(fresh, codex));
+
+                if (!vendorsChanged && !republish && !catalogChanged && !unacknowledged && !hostedChanged && current is not null && current.SequenceEqual(fresh)) return;
 
                 _config.Advertise(fresh, codex);
                 // One reference swap: status serializers on other threads may be enumerating the old one.

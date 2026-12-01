@@ -376,6 +376,33 @@ public class AgentOrchestratorCapabilityRefreshTests {
         await Assert.That(server.RegisterDaemonCalls).IsEqualTo(0);
     }
 
+    /// <summary>The hosted vendor matrix follows whether the context server is ready, which no vendor or version change
+    /// signals, so a refresh must compare it too.</summary>
+    [Test]
+    public async Task A_change_in_the_hosted_vendor_matrix_alone_is_re_advertised() {
+        var factory = new StubCatalogFactory("pi", models: null) { ContextClaims = [HostedVendorCapabilities.ReservedServer] };
+        var (orch, server, _) = BuildWithCatalog(factory, initial: null, capabilityUpdate: _ => new(true));
+        await using var __ = orch;
+        var ready = false;
+        server.ContextServerReady = () => ready;
+
+        orch.RepublishRegistration("start");
+        await orch.CapabilityRefreshForTest;
+        await Assert.That(server.CapabilityUpdates.Count).IsEqualTo(1);
+        await Assert.That(server.CapabilityUpdates.Last().HostedVendorCapabilities).IsNull();
+
+        orch.RefreshAdvertisedCapabilities("unchanged");
+        await orch.CapabilityRefreshForTest;
+        await Assert.That(server.CapabilityUpdates.Count).IsEqualTo(1);
+
+        ready = true;
+        orch.RefreshAdvertisedCapabilities("context server ready");
+        await orch.CapabilityRefreshForTest;
+
+        await Assert.That(server.CapabilityUpdates.Count).IsEqualTo(2);
+        await Assert.That(server.CapabilityUpdates.Last().HostedVendorCapabilities!["pi"]).IsEquivalentTo(new[] { HostedVendorCapabilities.ReservedServer });
+    }
+
     [Test]
     public async Task An_equal_content_reprobe_neither_republishes_nor_swaps() {
         var (orch, server, config) = BuildWithCatalog(new StubCatalogFactory("pi", [new("p/a", "A · p")]), Catalog(new VendorModelOption("p/a", "A · p")));

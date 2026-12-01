@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Muse;
 using Capacitor.Cli.Core.LocalIpc;
@@ -99,7 +100,7 @@ internal sealed partial class MuseHostedAgentRuntimeFactory : IHostedAgentRuntim
     public string Vendor => DaemonRunner.MuseVendor;
 
     /// <summary>No reserved server: a resumed session drops it.</summary>
-    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [Core.ContextLog.HostedVendorCapabilities.TurnAttest];
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [HostedVendorCapabilities.TurnAttest];
 
     public string CliPath => _config.MusePath;
 

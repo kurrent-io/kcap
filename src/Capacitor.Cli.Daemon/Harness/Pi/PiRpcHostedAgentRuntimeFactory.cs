@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Pi;
 using Capacitor.Cli.Core.LocalIpc;
@@ -61,7 +62,7 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
     public string Vendor => "pi";
 
     /// <summary>No MCP channel, so no reserved server.</summary>
-    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [Core.ContextLog.HostedVendorCapabilities.TurnAttest];
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [HostedVendorCapabilities.TurnAttest];
 
     public string CliPath => config.PiPath;
 

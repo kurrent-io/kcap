@@ -198,7 +198,24 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// <summary>The runtime factories by vendor, whose context claims are advertised for each installed vendor.</summary>
     internal IReadOnlyDictionary<string, IHostedAgentRuntimeFactory>? HostedRuntimeFactories { get; set; }
 
+    string _sentHostedMatrix = "";
+
+    static string Fingerprint(Dictionary<string, string[]>? matrix) =>
+        matrix is null ? "" : string.Join(';', matrix.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={string.Join(',', p.Value)}"));
+
+    /// <summary>True when the hosted vendor matrix <paramref name="advertised"/> would produce now differs from the one
+    /// last built into a registration or update.</summary>
+    internal bool HostedVendorCapabilitiesChanged(UnattendedAdvertisement advertised) =>
+        !string.Equals(Fingerprint(HostedVendorMatrix(advertised)), Volatile.Read(ref _sentHostedMatrix), StringComparison.Ordinal);
+
     Dictionary<string, string[]>? AdvertisedHostedVendorCapabilities(UnattendedAdvertisement advertised) {
+        var matrix = HostedVendorMatrix(advertised);
+        Volatile.Write(ref _sentHostedMatrix, Fingerprint(matrix));
+
+        return matrix;
+    }
+
+    Dictionary<string, string[]>? HostedVendorMatrix(UnattendedAdvertisement advertised) {
         if (HostedRuntimeFactories is not { } factories) return null;
 
         var installed = (_config.SupportedVendors ?? []).ToHashSet(StringComparer.Ordinal);
