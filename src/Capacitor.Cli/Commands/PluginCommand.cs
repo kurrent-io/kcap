@@ -75,9 +75,9 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         if (exit == 0 && !args.Contains(ToolsOnlyFlag)) {
             var gitHook = new GitHookInstaller(env.Home, env.ResolveMcpBinaryPath);
 
-            // Refresh may repair a recording hook, but cannot opt into one.
+            // Refresh repairs a recording hook, or puts back one that removed itself, but never opts into one.
             if (args.Contains("--if-installed")) {
-                if (gitHook.IsInstalled() && !gitHook.Refresh()) {
+                if (!gitHook.Refresh()) {
                     _refreshFailed = true;
                     await env.Stderr.WriteLineAsync("Could not refresh the installed git hook.");
                 }
