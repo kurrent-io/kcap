@@ -8,11 +8,12 @@ using Capacitor.Cli.Export;
 namespace Capacitor.Cli.Commands;
 
 internal sealed class ExportCommand(ITrajectoryApi api) {
-    internal const string Usage = "Usage: kcap export <session-id> --format atif --output <new-file.json> [--redact-values <file>]";
+    internal const string Usage = "Usage: kcap export <session-id> --format atif --output <new-file.json> [--scope tree|root] [--redact-values <file>]";
 
     public async Task<int> Handle(string[] args) {
         if (args.Length < 2 || SessionIds.Canonical(args[1]) is not { } id || id.StartsWith('-')) return Invalid();
         string? output = null, format = null, redactFile = null;
+        var scope = "tree";
         var seen = new HashSet<string>(StringComparer.Ordinal);
         for (var i = 2; i < args.Length; i += 2) {
             if (i + 1 >= args.Length || !seen.Add(args[i])) return Invalid();
@@ -20,16 +21,17 @@ internal sealed class ExportCommand(ITrajectoryApi api) {
                 case "--format": format = args[i + 1]; break;
                 case "--output": output = args[i + 1]; break;
                 case "--redact-values": redactFile = args[i + 1]; break;
+                case "--scope": scope = args[i + 1]; break;
                 default: return Invalid();
             }
         }
-        if (format != "atif" || string.IsNullOrWhiteSpace(output)) return Invalid();
+        if (format != "atif" || string.IsNullOrWhiteSpace(output) || scope is not ("tree" or "root")) return Invalid();
         string? temporary = null;
         try {
             var destination = Path.GetFullPath(output);
             if (File.Exists(destination)) throw new IOException("Output already exists; choose a new file.");
             var values = redactFile is null ? [] : (await File.ReadAllLinesAsync(redactFile)).Where(v => v.Length > 0).OrderByDescending(v => v.Length).ToArray();
-            var trajectory = await new TrajectoryExport(api).ReadAsync(id);
+            var trajectory = await new TrajectoryExport(api).ReadAsync(id, includeSubagents: scope == "tree");
             TrajectoryExport.Redact(trajectory, values);
             AtifIntegrity.Validate(trajectory);
             temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".kcap-export-{Guid.NewGuid():N}.tmp");

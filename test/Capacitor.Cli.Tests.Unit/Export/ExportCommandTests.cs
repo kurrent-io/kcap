@@ -6,6 +6,21 @@ namespace Capacitor.Cli.Tests.Unit.Export;
 
 public class ExportCommandTests {
     [Test]
+    public async Task Root_scope_is_written_and_invalid_scope_never_reads() {
+        using var temp = new TempDir();
+        var destination = temp.PathTo("root.json");
+        var api = new FakeApi();
+        var code = await new ExportCommand(api).Handle(["export", "s", "--format", "atif", "--output", destination, "--scope", "root"]);
+        await Assert.That(code).IsEqualTo(0);
+        var document = JsonNode.Parse(await File.ReadAllTextAsync(destination))!;
+        await Assert.That(document["extra"]!["kcap"]!["export_scope"]!.GetValue<string>()).IsEqualTo("root");
+        var invalidApi = new FakeApi();
+        var invalid = await new ExportCommand(invalidApi).Handle(["export", "s", "--format", "atif", "--output", destination, "--scope", "partial"]);
+        await Assert.That(invalid).IsEqualTo(1);
+        await Assert.That(invalidApi.Reads).IsEqualTo(0);
+    }
+
+    [Test]
     public async Task Writes_complete_redacted_document_for_opaque_vendor_id() {
         using var temp = new TempDir();
         var destination = temp.PathTo("trajectory.json");

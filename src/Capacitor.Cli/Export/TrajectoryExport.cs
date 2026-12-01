@@ -6,7 +6,7 @@ using Capacitor.Cli.Recording;
 namespace Capacitor.Cli.Export;
 
 internal sealed class TrajectoryExport(ITrajectoryApi api) {
-    public async Task<JsonObject> ReadAsync(string sessionId, CancellationToken ct = default) {
+    public async Task<JsonObject> ReadAsync(string sessionId, CancellationToken ct = default, bool includeSubagents = true) {
         var metadata = await api.GetSessionAsync(sessionId, ct);
         var canonicalId = AtifExporter.Text(metadata, "session_id") ?? sessionId;
         var seen = new HashSet<string>(StringComparer.Ordinal);
@@ -17,14 +17,21 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             var events = await api.GetEventsAsync(canonicalId, agentId, ct);
             var ownMetadata = agentId is null ? metadata : new JsonObject { ["vendor"] = metadata["vendor"]?.DeepClone() };
             var result = AtifExporter.Convert(canonicalId, ownMetadata, events, agentId);
+            result["extra"]!["kcap"]!["export_scope"] = includeSubagents ? "tree" : "root";
             var children = new JsonArray();
+            var excluded = new JsonArray();
             foreach (var evt in events.OfType<JsonObject>()) {
                 if (AtifExporter.Text(evt, "event_type") is not ("SubagentStarted" or "SubagentCompleted")) continue;
                 if ((evt["payload"] ?? evt["data"]) is not JsonObject body) continue;
                 if (AtifExporter.Text(body, "agent_id") is not { Length: > 0 } id || !seen.Add(id)) continue;
+                if (!includeSubagents) {
+                    excluded.Add((JsonNode)JsonValue.Create(id)!);
+                    continue;
+                }
                 children.Add((JsonNode)await ReadTrajectory(id, depth + 1));
             }
             if (children.Count > 0) result["subagent_trajectories"] = children;
+            if (!includeSubagents) result["extra"]!["kcap"]!["excluded_subagent_ids"] = excluded;
             return result;
         }
     }

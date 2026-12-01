@@ -1,9 +1,11 @@
 Export a recorded session as an ATIF-v1.7 trajectory.
 
-Usage: kcap export <session-id> --format atif --output <new-file.json> [--redact-values <file>]
+Usage: kcap export <session-id> --format atif --output <new-file.json> [--scope tree|root] [--redact-values <file>]
 
 Reads canonical events through the server's existing access checks, follows event pages,
 and embeds recorded subagent streams. The destination must not already exist.
+--scope root reads only the parent stream and records excluded child ids in extra.kcap.
+The default scope is tree; unreadable children still fail a full-tree export.
 Secret redaction runs again on export. --redact-values supplies a UTF-8 file containing
 one exact customer-sensitive value per line; empty lines are ignored. This is literal,
 case-sensitive replacement, not automatic personal-data detection.
@@ -11,3 +13,10 @@ case-sensitive replacement, not automatic personal-data detection.
 Unknown harness versions and repository starting snapshots are not inferred. Non-chat
 event counts are recorded in extra.kcap. Missing tool calls or unreadable child streams
 fail the export. The export contains recorded text, not downloadable image attachments.
+
+A tool call gains extra.kcap.action when the event stored a tool kind, a shell command,
+a path, or a working directory. A result gains extra.kcap.status when the event stored
+an error flag or an exit code, and a stored error flag is repeated at extra.is_error.
+The vendor tool name, arguments, and result text are left as recorded. A flag the event
+did not store, or stored as null, is left absent. Any ATIF reader can use these fields;
+they are not tied to one task builder.

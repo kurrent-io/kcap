@@ -116,5 +116,149 @@ public class AtifExporterTests {
         await Assert.That(JsonNode.Parse(json)).IsNotNull();
     }
 
+    [Test]
+    public async Task Recorded_error_flag_is_status_and_observation_without_changing_the_result() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Bash","tool_kind":"execute","arguments":{"command":"pytest","cwd":"C:\\src"}}]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"FAILED","extensions":{"claude_code":{"is_error":true}}}}
+            ]
+            """);
+        var call = result["steps"]![0]!["tool_calls"]![0]!;
+        var observation = result["steps"]![0]!["observation"]!["results"]![0]!;
+        await Assert.That(call["function_name"]!.GetValue<string>()).IsEqualTo("Bash");
+        await Assert.That(call["arguments"]!["command"]!.GetValue<string>()).IsEqualTo("pytest");
+        await Assert.That(call["extra"]!["kcap"]!["action"]!["kind"]!.GetValue<string>()).IsEqualTo("execute");
+        await Assert.That(call["extra"]!["kcap"]!["action"]!["command"]!.GetValue<string>()).IsEqualTo("pytest");
+        await Assert.That(call["extra"]!["kcap"]!["action"]!["cwd"]!["shape"]!.GetValue<string>()).IsEqualTo("windows");
+        await Assert.That(call["extra"]!["kcap"]!["action"]!["cwd"]!["drive"]!.GetValue<string>()).IsEqualTo("C");
+        await Assert.That(call["extra"]!["kcap"]!["action"]!["cwd"]!["segments"]![0]!.GetValue<string>()).IsEqualTo("src");
+        await Assert.That(observation["content"]!.GetValue<string>()).IsEqualTo("FAILED");
+        await Assert.That(observation["extra"]!["is_error"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(observation["extra"]!["kcap"]!["status"]!["is_error"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(observation["extra"]!["kcap"]!["status"]!["exit_code"]).IsNull();
+    }
+
+    [Test]
+    public async Task Error_flag_on_the_event_is_read_when_the_payload_has_none() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Bash","arguments":{"command":"pytest"}}]}},
+              {"event_type":"ToolResultReceived","extensions":{"claude_code":{"is_error":false}},"payload":{"call_id":"a","result":"ok"}}
+            ]
+            """);
+        var extra = result["steps"]![0]!["observation"]!["results"]![0]!["extra"]!;
+        await Assert.That(extra["is_error"]!.GetValue<bool>()).IsFalse();
+        await Assert.That(extra["kcap"]!["status"]!["is_error"]!.GetValue<bool>()).IsFalse();
+    }
+
+    [Test]
+    public async Task Recorded_error_flag_on_another_extension_is_the_same_status() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"shell","tool_kind":"execute","arguments":{"command":"pytest"}}]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"failed","extensions":{"claude_code":{"is_error":null},"acp":{"is_error":true}}}}
+            ]
+            """);
+        var extra = result["steps"]![0]!["observation"]!["results"]![0]!["extra"]!;
+        await Assert.That(extra["is_error"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(extra["kcap"]!["status"]!["is_error"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(extra["kcap"]!["status"]!["exit_code"]).IsNull();
+        await Assert.That(result["steps"]![0]!["observation"]!["results"]![0]!["content"]!.GetValue<string>()).IsEqualTo("failed");
+    }
+
+    [Test]
+    public async Task Null_error_flag_stays_missing() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Bash","arguments":{"command":"pytest"}}]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"ok","extensions":{"claude_code":{"is_error":null}}}}
+            ]
+            """);
+        var extra = result["steps"]![0]!["observation"]!["results"]![0]!["extra"]!;
+        await Assert.That(extra["is_error"]).IsNull();
+        await Assert.That(extra["kcap"]!["status"]).IsNull();
+    }
+
+    [Test]
+    public async Task Missing_status_stays_missing_even_when_the_result_text_names_an_exit_code() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Bash","arguments":{"command":"pytest"}}]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"Exit code: 1"}}
+            ]
+            """);
+        var extra = result["steps"]![0]!["observation"]!["results"]![0]!["extra"]!;
+        await Assert.That(extra["is_error"]).IsNull();
+        await Assert.That(extra["kcap"]!["status"]).IsNull();
+    }
+
+    [Test]
+    public async Task Recorded_exit_code_is_status_and_the_result_text_is_unchanged() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"exec_command","tool_kind":"execute","arguments":{"cmd":"pytest -q"}}]}},
+              {"event_type":"ToolResultReceived","payload":{"call_id":"a","result":"failed","extensions":{"codex":{"exec":{"exit_code":1}}}}}
+            ]
+            """);
+        var call = result["steps"]![0]!["tool_calls"]![0]!;
+        var observation = result["steps"]![0]!["observation"]!["results"]![0]!;
+        await Assert.That(call["arguments"]!["cmd"]!.GetValue<string>()).IsEqualTo("pytest -q");
+        await Assert.That(call["extra"]!["kcap"]!["action"]!["command"]!.GetValue<string>()).IsEqualTo("pytest -q");
+        await Assert.That(observation["content"]!.GetValue<string>()).IsEqualTo("failed");
+        await Assert.That(observation["extra"]!["kcap"]!["status"]!["exit_code"]!.GetValue<int>()).IsEqualTo(1);
+        await Assert.That(observation["extra"]!["is_error"]).IsNull();
+    }
+
+    [Test]
+    public async Task Paths_keep_their_recorded_text_and_record_windows_and_posix_shapes() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Edit","arguments":{"file_path":"C:\\Users\\a\\b.cs","path":"src/a.cs","edits":[{"path":"src\\leaf.cs"}]}}]}}
+            ]
+            """);
+        var call = result["steps"]![0]!["tool_calls"]![0]!;
+        var paths = call["extra"]!["kcap"]!["action"]!["paths"]!;
+        await Assert.That(call["arguments"]!["file_path"]!.GetValue<string>()).IsEqualTo("""C:\Users\a\b.cs""");
+        await Assert.That(call["arguments"]!["path"]!.GetValue<string>()).IsEqualTo("src/a.cs");
+        await Assert.That(paths[0]!["text"]!.GetValue<string>()).IsEqualTo("""C:\Users\a\b.cs""");
+        await Assert.That(paths[0]!["shape"]!.GetValue<string>()).IsEqualTo("windows");
+        await Assert.That(paths[0]!["drive"]!.GetValue<string>()).IsEqualTo("C");
+        await Assert.That(paths[0]!["segments"]![0]!.GetValue<string>()).IsEqualTo("Users");
+        await Assert.That(paths[0]!["segments"]![2]!.GetValue<string>()).IsEqualTo("b.cs");
+        await Assert.That(paths[1]!["shape"]!.GetValue<string>()).IsEqualTo("posix");
+        await Assert.That(paths[1]!["text"]!.GetValue<string>()).IsEqualTo("src/a.cs");
+        await Assert.That(paths[2]!["shape"]!.GetValue<string>()).IsEqualTo("windows");
+        await Assert.That(paths[2]!["drive"]).IsNull();
+        await Assert.That(paths[2]!["segments"]![1]!.GetValue<string>()).IsEqualTo("leaf.cs");
+        await Assert.That(call["extra"]!["kcap"]!["action"]!["kind"]).IsNull();
+    }
+
+    [Test]
+    public async Task Stored_other_kind_is_kept_and_an_unclassified_call_omits_kind() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Widget","tool_kind":"other","arguments":{}}]}},
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"b","tool_name":"Widget","arguments":{}}]}}
+            ]
+            """);
+        await Assert.That(result["steps"]![0]!["tool_calls"]![0]!["extra"]!["kcap"]!["action"]!["kind"]!.GetValue<string>()).IsEqualTo("other");
+        await Assert.That(result["steps"]![1]!["tool_calls"]![0]!["extra"]!["kcap"]!["action"]).IsNull();
+    }
+
+    [Test]
+    public async Task Action_text_is_redacted_with_the_rest_of_the_trajectory() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Bash","tool_kind":"execute","arguments":{"command":"echo Alice Example","path":"C:\\Alice Example\\note.txt"}}]}}
+            ]
+            """);
+        TrajectoryExport.Redact(result, ["Alice Example"]);
+        var action = result["steps"]![0]!["tool_calls"]![0]!["extra"]!["kcap"]!["action"]!;
+        await Assert.That(action["command"]!.GetValue<string>()).IsEqualTo("echo [REDACTED]");
+        await Assert.That(action["paths"]![0]!["text"]!.GetValue<string>()).IsEqualTo("""C:\[REDACTED]\note.txt""");
+        await Assert.That(result.ToJsonString().Contains("Alice Example", StringComparison.Ordinal)).IsFalse();
+    }
+
     static JsonObject Export(string events) => AtifExporter.Convert("session", new JsonObject { ["vendor"] = "claude" }, (JsonArray)JsonNode.Parse(events)!);
 }

@@ -47,11 +47,17 @@ internal static class AtifExporter {
                 if (!calls.TryGetValue(id, out var callStep)) throw new JsonException($"Tool result has no preceding call: {id}.");
                 var observation = callStep["observation"] as JsonObject;
                 if (observation is null) callStep["observation"] = observation = new JsonObject { ["results"] = new JsonArray() };
-                ((JsonArray)observation["results"]!).Add((JsonNode)new JsonObject {
+                var result = new JsonObject {
                     ["source_call_id"] = id,
                     ["content"] = Text(body, "result") ?? "",
                     ["extra"] = new JsonObject { ["kcap"] = body.DeepClone() }
-                });
+                };
+                if (AtifAction.Status(evt, body) is { } status) {
+                    result["extra"]!["kcap"]!["status"] = status;
+                    // The same recorded boolean, where an observation reader looks, not only under kcap.
+                    if (status["is_error"] is JsonValue) result["extra"]!["is_error"] = status["is_error"]!.DeepClone();
+                }
+                ((JsonArray)observation["results"]!).Add((JsonNode)result);
                 continue;
             }
             string? source = type switch {
@@ -99,6 +105,7 @@ internal static class AtifExporter {
                         ["extra"] = new JsonObject { ["kcap"] = call.DeepClone() }
                     });
                     if (mapped[^1]!["arguments"] is not JsonObject) throw new JsonException("Tool arguments must be an object.");
+                    if (AtifAction.ForCall(call) is { } action) mapped[^1]!["extra"]!["kcap"]!["action"] = action;
                 }
                 step["tool_calls"] = mapped;
             }

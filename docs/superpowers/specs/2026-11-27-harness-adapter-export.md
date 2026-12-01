@@ -17,6 +17,16 @@ their boundaries and does not invent inference counts. Echoed usage is excluded.
 Tool outputs attach to their call's step. Unknown non-conversation events are counted
 in metadata. Multimodal attachment downloading is outside this first text exporter.
 
+Each tool call may carry `extra.kcap.action` and each result `extra.kcap.status`.
+These repeat facts the canonical event already stored: the tool kind, the shell
+command, path text with a `posix`, `windows`, or `other` shape, a recorded working
+directory, a recorded error flag, and a recorded exit code. A Windows path is split
+into its drive and segments and is not rewritten to a POSIX prefix. The vendor's
+function name, arguments, and result text are unchanged. A missing or null flag stays missing.
+A stored error flag is also copied to `observation.results[].extra.is_error`. The
+record is for any ATIF reader. It does not decide which commands are checks, and it
+does not build a task image.
+
 Repository metadata must come from recorded evidence. Codex session-start extensions
 already carry the recorded commit and harness version. Never probe the current checkout
 to fill historical start/end fields. Start/end dirty-state capture for other harnesses,
