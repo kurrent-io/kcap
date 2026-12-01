@@ -223,7 +223,7 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
             Fail(posted, label);
             return;
         }
-        _clearComposer();
+        if (_composerText() == text) _clearComposer();
         Finish();
     }
 
