@@ -19,6 +19,7 @@ public static class GroupChatCopy {
         GroupChatRefusalCodes.GroupClosed        => "This conversation is closed.",
         GroupChatRefusalCodes.ParticipantUnknown => $"{agentLabel} has left this conversation.",
         GroupChatRefusalCodes.TurnNotCancellable => "That message has already finished.",
+        GroupChatRefusalCodes.HostCannotLeave    => "The agent this conversation started with can't leave it.",
         GroupChatRefusalCodes.AlreadyGrouped or GroupChatRefusalCodes.AlreadyMain => "",
         _ => $"Couldn't continue with {agentLabel}. Try again.",
     };
