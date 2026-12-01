@@ -7251,7 +7251,6 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         return result?.Result;
     }
 
-    /// <summary>Null while the bridge is not running: no context server can reach it then.</summary>
     /// <summary>The bridge is up and the kcap handed to agents is this daemon's own, so it has <c>mcp context</c>.</summary>
     bool ContextServerReady() => _permissionBridge.BaseUrl is not null && _config.OwnCliKnown;
 
