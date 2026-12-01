@@ -196,15 +196,22 @@ public class GroupChatInputTests {
         await Assert.That(notice).IsNotEqualTo(own.Hint);
     });
 
+    /// The host outlives its closed group, so its composer is its own again.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task A_closed_group_takes_no_text() => Run(async () => {
+    public Task A_closed_group_hands_the_composer_back_to_the_host() => Run(async () => {
         using var rig = new GroupChatRig();
         rig.Detail = DetailWith("host", GroupChatStates.Closed);
-        using var input = await Grouped(rig);
+        var own = Own(rig);
+        using var input = new GroupChatInput(own, rig.Session, rig.Client, HostedHarnessCatalog.LabelFor);
+        await rig.ReadyAsync();
 
-        await Assert.That(input.Availability).IsEqualTo(SendAvailability.Ended);
-        await Assert.That(input.CanAcceptText).IsFalse();
+        await Assert.That(input.Availability).IsEqualTo(own.Availability);
+        await Assert.That(input.Hint).IsEqualTo(own.Hint);
+        await input.SendAsync("go on", [], default);
+
+        await Assert.That(rig.Lane.UserInputs.Select(u => u.Text)).IsEquivalentTo(["go on"]);
+        await rig.Client.DidNotReceiveWithAnyArgs().PostAsync(default!, default!, default);
     });
 
     [Test]

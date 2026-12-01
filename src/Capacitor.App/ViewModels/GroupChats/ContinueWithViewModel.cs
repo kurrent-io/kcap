@@ -80,14 +80,14 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
         Revalidate();
     }
 
-    /// The server offers group chat, the pinned daemon shares worktrees, the host is hosted, owned and not ended, and any
-    /// group it has is open.
+    /// The server offers group chat, the pinned daemon shares worktrees, and the host is hosted, owned and not ended. A
+    /// closed group starts a new one.
     public bool IsOffered {
         get;
         private set => this.RaiseAndSetIfChanged(ref field, value);
     }
 
-    /// Every non-main participant that has not left.
+    /// Every non-main participant of an open group that has not left.
     public IReadOnlyList<ContinueWithParticipant> Participants {
         get;
         private set => this.RaiseAndSetIfChanged(ref field, value);
@@ -257,8 +257,8 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
         var owned = row is { Origin: AgentOrigin.Local } or { OwnerIsViewer: true };
         var live = row is not null && !AgentRow.IsTerminalStatus(row.Status) && !row.IsEndedSession;
         var shared = _capabilities is null || _capabilities.Contains(DaemonCapabilities.SharedWorkspace, StringComparer.Ordinal);
-        IsOffered = _group.IsAvailable && shared && hosted && owned && live && (_state is null || _state.IsOpen);
-        Participants = _state is { } state
+        IsOffered = _group.IsAvailable && shared && hosted && owned && live;
+        Participants = _state is { IsOpen: true } state
             ? [.. state.Detail.Participants
                 .Where(p => !p.IsMain && p.State != GroupChatStates.Left)
                 .Select(p => new ContinueWithParticipant(p.ParticipantId, p.Vendor, LabelOf(p.Vendor), p.Model is { Length: > 0 } m ? m : null))]

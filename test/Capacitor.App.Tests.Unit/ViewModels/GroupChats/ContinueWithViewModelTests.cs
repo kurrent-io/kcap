@@ -30,9 +30,9 @@ public class ContinueWithViewModelTests {
                 () => Composer, () => { Cleared++; Composer = ""; });
         }
 
-        public void Creates(GroupChatCallKind kind = GroupChatCallKind.Ok, string? code = null, string participant = "p2") =>
+        public void Creates(GroupChatCallKind kind = GroupChatCallKind.Ok, string? code = null, string participant = "p2", string groupId = "g1") =>
             Rig.Client.CreateAsync(default!, default).ReturnsForAnyArgs(Task.FromResult(new GroupChatCall<GroupChatWriteResponseDto>(
-                kind, kind == GroupChatCallKind.Ok ? new() { GroupId = "g1", ParticipantId = participant } : null, code)));
+                kind, kind == GroupChatCallKind.Ok ? new() { GroupId = groupId, ParticipantId = participant } : null, code)));
 
         public List<T> Requests<T>(string method) =>
             [.. Rig.Client.ReceivedCalls().Where(c => c.GetMethodInfo().Name == method).Select(c => c.GetArguments().OfType<T>().Single())];
@@ -112,6 +112,25 @@ public class ContinueWithViewModelTests {
         await Assert.That(f.Calls()).IsEquivalentTo([nameof(IGroupChatClient.InviteAsync), nameof(IGroupChatClient.MakeMainAsync)], CollectionOrdering.Matching);
         await f.Rig.Client.Received(1).MakeMainAsync("g1", "p3", Arg.Any<CancellationToken>());
     }, listedGroup: "g1");
+
+    /// A closed group leaves the host on its own: Continue with starts a new group rather than inviting into the closed one.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_closed_group_offers_a_new_one() => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        using var f = new Fixture(listedGroup: "g1");
+        f.Rig.Detail = DetailWith("codex", GroupChatStates.Closed);
+        await f.Rig.ReadyAsync();
+        await Until(() => f.Vm.IsOffered);
+        await Assert.That(f.Vm.Participants).IsEmpty();
+        f.Rig.Detail = DetailWith("codex") with { GroupId = "g2" };
+        f.Creates(groupId: "g2");
+        await f.Vm.ChooseHarnessAsync("codex");
+
+        await f.Vm.ContinueCommand.Execute();
+
+        await Assert.That(f.Calls()).IsEquivalentTo([nameof(IGroupChatClient.CreateAsync), nameof(IGroupChatClient.MakeMainAsync)], CollectionOrdering.Matching);
+        await Assert.That(f.Rig.Session.GroupId).IsEqualTo("g2");
+    });
 
     [Test]
     [NotInParallel("AvaloniaSession")]

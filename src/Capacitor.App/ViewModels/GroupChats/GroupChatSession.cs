@@ -30,6 +30,8 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
     readonly ITimer _nudge;
     /// The group being followed: set while the server offers group chat and a group is known.
     string? _followed;
+    /// A group a read found closed: it gives way to any other group the row lists or a create adopts.
+    string? _closed;
     string? _subscribed;
     GroupChatDetailDto? _detail;
     List<GroupChatEntryDto> _entries = [];
@@ -89,13 +91,17 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
     /// cleared only when a read or a write says the viewer may not see it.
     public IObservable<string?> SendsTo { get; }
 
-    /// The group id the session follows, or null; read off any thread.
-    public string? GroupId => _groupIds.Value;
+    /// The open group the session follows; null without one or while the followed group is closed. Read off any thread.
+    public string? GroupId {
+        get {
+            lock (_lock) return _groupIds.Value is { } id && id != _closed ? id : null;
+        }
+    }
 
-    /// After this app's own create; idempotent, and a group already known stays.
+    /// From the row's listing or this app's own create; an open group already known stays, a closed one gives way.
     public void Adopt(string groupId) {
         lock (_lock) {
-            if (_disposed || _groupIds.Value is not null) return;
+            if (_disposed || groupId == _closed || (_groupIds.Value is { } known && known != _closed)) return;
             _groupIds.OnNext(groupId);
         }
     }
@@ -124,6 +130,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         lock (_lock) {
             previous = _subscribed is { } subscribed && subscribed != groupId ? subscribed : null;
             if (previous is not null) _subscribed = null;
+            if (_followed is not null && groupId is not null && _followed != groupId) Forget();
             _followed = groupId;
         }
         if (previous is not null) Unsubscribe(previous);
@@ -156,6 +163,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
                     lock (_lock) {
                         if (_followed != groupId) return;
                         _detail = detail;
+                        if (detail.State == GroupChatStates.Closed) _closed = groupId;
                     }
                     break;
                 case GroupChatCallKind.NotFound or GroupChatCallKind.Forbidden:
@@ -212,13 +220,17 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
     void Clear(string? groupId) {
         lock (_lock) {
             if (_disposed || (groupId is not null && _followed != groupId)) return;
-            _detail = null;
-            _entries = [];
-            _cursors.Clear();
-            _after = null;
+            Forget();
             _state.OnNext(null);
             _sendsTo.OnNext(null);
         }
+    }
+
+    void Forget() {
+        _detail = null;
+        _entries = [];
+        _cursors.Clear();
+        _after = null;
     }
 
     /// A write answered that the viewer may not see this group: it takes no sends and its state is forgotten.
