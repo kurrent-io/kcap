@@ -20,7 +20,7 @@
                        AutomationProperties.LiveSetting="Polite" />
         </Grid>
 
-        <Button x:Name="InviteConfirmButton" Classes="kcapPrimary" HorizontalAlignment="Left" Content="Invite"
+        <Button x:Name="InviteConfirmButton" Classes="kcapPrimary" HorizontalAlignment="Left" Content="{Binding ConfirmLabel}"
                 Command="{Binding InviteCommand}" Height="28" Padding="14,0" VerticalContentAlignment="Center"
                 FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
 

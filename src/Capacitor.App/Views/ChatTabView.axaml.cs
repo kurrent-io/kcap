@@ -11,6 +11,8 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels;
+using Capacitor.App.ViewModels.Composer;
+using Capacitor.App.ViewModels.GroupChats;
 
 namespace Capacitor.App.Views;
 
@@ -194,9 +196,24 @@ public partial class ChatTabView : UserControl {
                 Observable.FromEvent(h => vm.Drafted += h, h => vm.Drafted -= h).Subscribe(_ => FocusDraft()),
                 vm.GroupInput is { } group
                     ? Observable.FromEvent(h => group.MentionRequested += h, h => group.MentionRequested -= h).Subscribe(_ => OpenMention())
+                    : Disposable.Empty,
+                vm.GroupInput is { Invite: { } invite } inviting
+                    ? Observable.FromEvent<InviteMention>(h => inviting.InviteRequested += h, h => inviting.InviteRequested -= h)
+                        .Subscribe(row => OpenInvite(vm, invite, row))
                     : Disposable.Empty)
             : null;
     }
+
+    /// The Invite panel over the composer, for the harness an @ named; the composer's text is its ask once confirmed.
+    /// Posted, after the picker hands focus back.
+    void OpenInvite(ChatTabViewModel vm, InviteChoicesViewModel invite, InviteMention row) => Dispatcher.UIThread.Post(() => {
+        invite.PrepareAsk(row.Vendor, () => vm.ComposerText, sent => {
+            if (vm.ComposerText == sent) vm.ComposerText = "";
+        });
+        var flyout = new Flyout { Content = new InviteGuestView { DataContext = invite }, Placement = PlacementMode.TopEdgeAlignedLeft };
+        flyout.FlyoutPresenterClasses.Add("kcapPanel");
+        flyout.ShowAt(ComposerInput);
+    }, DispatcherPriority.Input);
 
     /// Types an "@" at the caret, which opens the participant picker there. Posted like a draft, after the menu hands focus back.
     void OpenMention() => Dispatcher.UIThread.Post(() => {

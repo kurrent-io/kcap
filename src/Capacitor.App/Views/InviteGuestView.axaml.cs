@@ -6,7 +6,8 @@ using Capacitor.App.ViewModels.GroupChats;
 
 namespace Capacitor.App.Views;
 
-/// The Invite panel. It closes once the server accepts an invite; a refused one stays open with its reason.
+/// The Invite panel. It closes once the server accepts an invite; a refused one stays open with its reason. Closing it
+/// drops an @ ask not yet confirmed.
 public partial class InviteGuestView : UserControl {
     InviteChoicesViewModel? _attached;
     bool _onScreen;
@@ -23,6 +24,7 @@ public partial class InviteGuestView : UserControl {
 
     protected override void OnDetachedFromVisualTree(VisualTreeAttachmentEventArgs e) {
         _onScreen = false;
+        _attached?.Closed();
         Detach();
         base.OnDetachedFromVisualTree(e);
     }

@@ -46,6 +46,21 @@
                         </Grid>
                     </Button>
                 </DataTemplate>
+                <DataTemplate DataType="vm:InviteMention">
+                    <Button Classes="kcapGhost pickerRow" Focusable="False" Click="OnRowClick"
+                            AutomationProperties.Name="{Binding Display, StringFormat='Invite {0} and ask'}">
+                        <Grid ColumnDefinitions="220,*">
+                            <StackPanel Orientation="Horizontal" Spacing="6">
+                                <ContentControl VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                                                Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=14}" />
+                                <TextBlock Text="{Binding Display}" TextWrapping="NoWrap" TextTrimming="CharacterEllipsis" VerticalAlignment="Center"
+                                           Foreground="{StaticResource KcapTextBrush}" />
+                            </StackPanel>
+                            <TextBlock Grid.Column="1" Text="Invite and ask" Margin="12,0,0,0" TextWrapping="NoWrap" VerticalAlignment="Center"
+                                       Foreground="{StaticResource KcapMutedBrush}" />
+                        </Grid>
+                    </Button>
+                </DataTemplate>
                 <DataTemplate DataType="vm:FileMention">
                     <Button Classes="kcapGhost pickerRow" Focusable="False" Click="OnRowClick">
                         <Grid ColumnDefinitions="220,*">

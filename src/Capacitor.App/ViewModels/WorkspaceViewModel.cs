@@ -378,6 +378,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         GroupChatSeam? seam = null;
         GroupParticipantsViewModel? participants = null;
         ContinueWithViewModel? continueWith = null;
+        InviteChoicesViewModel? invite = null;
         if (groupChat is not null) {
             var row = groupChat.Directory.Rows.Connect()
                 .Filter(r => r.Key == $"local:{agentId}")
@@ -387,7 +388,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             seam = new GroupChatSeam(group, groupChat.Directory,
                 PinnedDaemon(daemon, groupChat).Select(d => (IReadOnlyDictionary<string, string[]>?)d?.HostedVendorCapabilities));
             continueWith = ContinueWithFor(daemon, group, groupChat).DisposeWith(_disposables);
-            var invite = new InviteChoicesViewModel(group, groupChat.Client, groupChat.RemoteAgents.Daemons,
+            invite = new InviteChoicesViewModel(group, groupChat.Client, groupChat.RemoteAgents.Daemons,
                 daemon.Snapshots.Select(s => s.Daemon.UserSubject), groupChat.ModelCatalog,
                 new PlainSessionInvite(agentId, continueWith.WhenAnyValue(c => c.IsOffered), daemon.Snapshots.Select(s => s.Daemon.Name)))
                 .DisposeWith(_disposables);
@@ -532,7 +533,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                     : new LocalFrameChatInput(agentId, daemon, ops, presence);
                 var groupInput = group is null || groupChat is null ? null
                     : new GroupChatInput(input, group, groupChat.Client, HostedHarnessCatalog.LabelFor,
-                        PinnedDaemon(daemon, groupChat).Select(d => (IReadOnlyDictionary<string, string[]>?)d?.HostedVendorCapabilities));
+                        PinnedDaemon(daemon, groupChat).Select(d => (IReadOnlyDictionary<string, string[]>?)d?.HostedVendorCapabilities), invite);
                 if (groupInput is not null) input = groupInput;
                 Chat = new ChatTabViewModel(
                     agentId, daemon, input, uploader, projection, opener, time, permissions, runs, note, seam?.SessionIds(sessionIds) ?? sessionIds,
