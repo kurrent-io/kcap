@@ -39,8 +39,11 @@ public class AntigravityEngineLaunchTests {
         public string                Models   = Catalog;
         public HomeSnapshot?         AtStart;
 
+        /// <summary>Answers a call in place of the healthy engine when it returns non-null.</summary>
+        public Func<string, Task<JsonElement>?>? Override;
+
         public Rig() =>
-            Client.Handler = (method, _, _) => Task.FromResult(method switch {
+            Client.Handler = (method, _, _) => Override?.Invoke(method) ?? Task.FromResult(method switch {
                 "GetAuthStatus"             => EngineFrames.Json(SignedIn ? """{"authResult":{"hasValidAuth":true}}""" : """{"authResult":{}}"""),
                 "GetCascadeModelConfigData" => EngineFrames.Json(Models),
                 "GetMcpServerStates"        => EngineFrames.Json("""{"states":[{"spec":{"serverName":"kcap-flow-result"},"tools":[{}]}]}"""),
@@ -241,15 +244,68 @@ public class AntigravityEngineLaunchTests {
         await Assert.That(rig.Proc.Terminations).IsEqualTo(0);
     }
 
+    /// <summary>The engine keeps a conversation under the launch's own data folder, which a restarted daemon never has.</summary>
     [Test]
-    public async Task Resume_reuses_the_conversation_id() {
+    public async Task Restart_resume_is_not_offered_and_a_resume_id_starts_a_new_cascade() {
         await using var rig = new Rig();
-        await using var rt = await Launch(rig, Config(), Ctx(resume: "cascade-old"));
+        var factory = rig.Factory(Config());
+
+        await Assert.That(factory.SupportsRestartResume(null)).IsFalse();
+
+        await using var rt = (AntigravityEngineRuntime)(await Drive(rig.Time, factory.StartAsync(Ctx(resume: "cascade-old"), CancellationToken.None))).Runtime;
 
         var sent = await rig.Client.NextCall("SendUserCascadeMessage");
-        await Assert.That(sent.GetProperty("cascadeId").GetString()).IsEqualTo("cascade-old");
-        await Assert.That(rt.AcpSessionId).IsEqualTo("cascade-old");
-        await Assert.That(rig.Client.CallCount("StartCascade")).IsEqualTo(0);
+        await Assert.That(sent.GetProperty("cascadeId").GetString()).IsEqualTo("cascade-new");
+        await Assert.That(rig.Client.CallCount("StartCascade")).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_cascade_the_engine_refuses_fails_as_unsupported_with_details() {
+        await using var rig = new Rig {
+            Override = method => method == "StartCascade"
+                ? Task.FromException<JsonElement>(new LanguageServerRpcException("StartCascade", 404, "trajectory not found"))
+                : null
+        };
+
+        var failure = await Assert.ThrowsAsync<AppEngineLaunchException>(async () => await Launch(rig, Config(), Ctx()));
+
+        await Assert.That(failure!.Code).IsEqualTo("antigravity_app_engine_unsupported");
+        await Assert.That(failure.Details).Contains("App version: 2.0.1; method=StartCascade; status=404; body=trajectory not found");
+        await Assert.That(rig.Proc.Terminations).IsEqualTo(1);
+        await Assert.That(Directory.Exists(rig.Starts.Single().Home)).IsFalse();
+    }
+
+    /// <summary>Ready means the catalog was non-empty once; a later empty read must not surface as an index fault.</summary>
+    [Test]
+    public async Task A_catalog_emptied_after_startup_fails_as_unsupported() {
+        var reads = 0;
+        await using var rig = new Rig {
+            Override = method => method == "GetCascadeModelConfigData" && ++reads > 1
+                ? Task.FromResult(EngineFrames.Json("{}"))
+                : null
+        };
+
+        var failure = await Assert.ThrowsAsync<AppEngineLaunchException>(async () => await Launch(rig, Config(), Ctx()));
+
+        await Assert.That(failure!.Code).IsEqualTo("antigravity_app_engine_unsupported");
+        await Assert.That(failure.Details).Contains("method=GetCascadeModelConfigData; the model catalog was empty");
+        await Assert.That(rig.Proc.Terminations).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Launch_waits_for_the_configured_timeout() {
+        await using var rig = new Rig {
+            Override = method => method == "GetStatus" ? Task.FromException<JsonElement>(new HttpRequestException("refused")) : null
+        };
+        var config = Config();
+        config.AntigravityReviewerLaunchTimeoutSeconds = 5;
+        var t0 = rig.Time.GetUtcNow();
+
+        var failure = await Assert.ThrowsAsync<AppEngineLaunchException>(async () => await Launch(rig, config, Ctx()));
+
+        var waited = rig.Time.GetUtcNow() - t0;
+        await Assert.That(failure!.Details).Contains("method=GetStatus");
+        await Assert.That(waited >= TimeSpan.FromSeconds(5) && waited < TimeSpan.FromSeconds(10)).IsTrue();
     }
 
     [Test]
@@ -276,6 +332,22 @@ public class AntigravityEngineLaunchTests {
         await Assert.That(rig.Starts.Single().Home)
             .StartsWith(CliModelListProbe.DirectoryFor(AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(Config()), "antigravity"));
         await Assert.That(rig.Proc.Terminations).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_probe_in_flight_turns_a_second_probe_away() {
+        await using var rig = new Rig();
+        var factory = rig.Factory(Config());
+
+        var first  = factory.ProbeModelsAsync(CancellationToken.None);
+        var second = await Drive(rig.Time, factory.ProbeModelsAsync(CancellationToken.None));
+
+        await Assert.That(second).IsNull();
+        await Assert.That(rig.Starts.Count).IsEqualTo(1);
+        await Assert.That(await Drive(rig.Time, first)).IsNotNull();
+
+        await Drive(rig.Time, factory.ProbeModelsAsync(CancellationToken.None));
+        await Assert.That(rig.Starts.Count).IsEqualTo(2);
     }
 
     [Test]

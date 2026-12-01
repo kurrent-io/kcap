@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Net;
 using System.Net.Sockets;
@@ -31,10 +32,16 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
         Func<int, string, ILanguageServerClient>?                                                       clientFor    = null,
         bool?                                                                                           macHost      = null
     ) : IHostedAgentRuntimeFactory {
-    internal static readonly TimeSpan StartupDeadline = TimeSpan.FromSeconds(60);
+    /// <summary>Under the daemon's 30-second catalog ceiling, which abandons a probe without cancelling it.</summary>
+    internal static readonly TimeSpan ProbeDeadline = TimeSpan.FromSeconds(25);
+
+    const int LogTailBytes = 8192;
 
     const string TurboPreset         = "AGENT_PERMISSION_PRESET_TURBO";
     const string RequestReviewPreset = "AGENT_PERMISSION_PRESET_REQUEST_REVIEW";
+
+    // Keyed by probe home: an abandoned probe still owns its engine until it ends, and two engines on one data folder collide.
+    static readonly ConcurrentDictionary<string, byte> ProbesInFlight = new(StringComparer.Ordinal);
 
     // One loopback client for the daemon's life; a proxy would see the engine's CSRF token.
     static readonly Lazy<HttpClient> Http = new(() => new HttpClient(new SocketsHttpHandler { UseProxy = false }));
@@ -58,7 +65,9 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
     public bool ReviewFlowRedirectsHome => true;
 
-    public bool SupportsRestartResume(string? runtimeTransport) => true;
+    /// <summary>The engine keeps conversations under its data folder, and every launch gets a fresh one, so a
+    /// restarted daemon's engine cannot find the old conversation.</summary>
+    public bool SupportsRestartResume(string? runtimeTransport) => false;
 
     /// <summary>Consent alone: the engine has no build floor, so nothing else withholds the reviewer.</summary>
     public UnattendedSupport DescribeUnattendedSupport() =>
@@ -72,6 +81,16 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
         var home = Path.Combine(
             CliModelListProbe.DirectoryFor(AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(config), Vendor), "engine-home");
 
+        if (!ProbesInFlight.TryAdd(home, 0)) return null;
+
+        try {
+            return await ProbeInAsync(engine, home, ct).ConfigureAwait(false);
+        } finally {
+            ProbesInFlight.TryRemove(home, out _);
+        }
+    }
+
+    async Task<IReadOnlyList<VendorModelOption>?> ProbeInAsync(AntigravityAppEngine engine, string home, CancellationToken ct) {
         foreach (var dir in AntigravityHostedAgentRuntimeFactory.LaunchDirectoriesIn(home, windowsHost: false)) Directory.CreateDirectory(dir);
         if (_macHost && !Path.Exists(Path.Combine(home, "Library", "Keychains")))
             AntigravityHomeKeychain.Apply(config.Home.Path, home, _logger);
@@ -82,14 +101,16 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
         var (port, csrf) = (FreeLoopbackPort(), NewCsrf());
         ILanguageServerProcess? proc = null;
+        using var cap     = new CancellationTokenSource(ProbeDeadline, time);
+        using var limited = CancellationTokenSource.CreateLinkedTokenSource(ct, cap.Token);
 
         try {
             proc = _startProcess(engine, home, port, csrf, Overlay(env));
             var client = _clientFor(port, csrf);
 
-            await LanguageServerStartup.WaitReadyAsync(proc, engine.AppVersion, client, [], time, StartupDeadline, ct).ConfigureAwait(false);
+            await LanguageServerStartup.WaitReadyAsync(proc, engine.AppVersion, client, [], time, ProbeDeadline, limited.Token).ConfigureAwait(false);
 
-            var catalog = await client.GetModelCatalogAsync(ct).ConfigureAwait(false);
+            var catalog = await client.GetModelCatalogAsync(limited.Token).ConfigureAwait(false);
 
             return catalog.Select(m => new VendorModelOption(EngineModelCatalog.SlugFor(m.Label), m.Label)).ToList();
         } catch (Exception ex) when (!(ex is OperationCanceledException && ct.IsCancellationRequested)) {
@@ -145,13 +166,13 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
             var client = _clientFor(port, csrf);
 
             await LanguageServerStartup.WaitReadyAsync(
-                proc, engine.AppVersion, client, injected.Select(s => s.Name).ToList(), time, StartupDeadline, ct).ConfigureAwait(false);
+                proc, engine.AppVersion, client, injected.Select(s => s.Name).ToList(), time,
+                TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerLaunchTimeoutSeconds)), ct).ConfigureAwait(false);
 
-            var (modelId, model) = await ResolveModelAsync(client, ctx, engine.AppVersion, ct).ConfigureAwait(false);
+            var (modelId, model) = await ResolveModelAsync(proc, client, ctx, engine.AppVersion, ct).ConfigureAwait(false);
 
-            var cascadeId = !string.IsNullOrEmpty(ctx.ResumeSessionId)
-                ? ctx.ResumeSessionId
-                : await client.StartCascadeAsync(new Uri(ctx.Worktree.Path).AbsoluteUri, ct).ConfigureAwait(false);
+            var cascadeId = await Call(proc, engine.AppVersion, "StartCascade",
+                () => client.StartCascadeAsync(new Uri(ctx.Worktree.Path).AbsoluteUri, ct)).ConfigureAwait(false);
 
             ctx.Journal?.Open(ctx.Worktree.Path, model);
 
@@ -183,12 +204,16 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
     /// <summary>The requested slug, else the engine's own default, narrowed by the requested effort.</summary>
     async Task<(string ModelId, string Model)> ResolveModelAsync(
-            ILanguageServerClient client, RuntimeStartContext ctx, string appVersion, CancellationToken ct) {
-        var catalog = await client.GetModelCatalogAsync(ct).ConfigureAwait(false);
-        var slug    = AntigravityHostedAgentRuntimeFactory.ResolveModel(config, ctx);
+            ILanguageServerProcess proc, ILanguageServerClient client, RuntimeStartContext ctx, string appVersion, CancellationToken ct) {
+        const string catalogMethod = "GetCascadeModelConfigData";
+
+        var catalog = await Call(proc, appVersion, catalogMethod, () => client.GetModelCatalogAsync(ct)).ConfigureAwait(false);
+        if (catalog.Count == 0) throw Unsupported(proc, appVersion, catalogMethod, "the model catalog was empty after startup");
+
+        var slug = AntigravityHostedAgentRuntimeFactory.ResolveModel(config, ctx);
 
         if (string.IsNullOrEmpty(slug)) {
-            var defaultId = await client.GetDefaultModelIdAsync(ct).ConfigureAwait(false);
+            var defaultId = await Call(proc, appVersion, catalogMethod, () => client.GetDefaultModelIdAsync(ct)).ConfigureAwait(false);
             var label     = catalog.Where(m => m.ModelId == defaultId).Select(m => m.Label).FirstOrDefault() ?? catalog[0].Label;
             slug = EngineModelCatalog.SlugFor(label);
         }
@@ -203,6 +228,22 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
             $"Antigravity has no model '{slug}'. Choose one of: {valid}",
             $"App version: {appVersion}; requested model: {slug}; effort: {ctx.Effort ?? "none"}; catalog: {valid}");
     }
+
+    /// <summary>An engine that misbehaves after it is ready fails the launch with what support needs, as a startup failure does.</summary>
+    static async Task<T> Call<T>(ILanguageServerProcess proc, string appVersion, string method, Func<Task<T>> call) {
+        try {
+            return await call().ConfigureAwait(false);
+        } catch (LanguageServerRpcException ex) {
+            throw Unsupported(proc, appVersion, ex.Method, $"status={ex.Status}; body={ex.Body}");
+        } catch (Exception ex) when (ex is HttpRequestException or JsonException or TaskCanceledException { InnerException: TimeoutException }) {
+            throw Unsupported(proc, appVersion, method, $"{ex.GetType().Name}: {ex.Message}");
+        }
+    }
+
+    static AppEngineLaunchException Unsupported(ILanguageServerProcess proc, string appVersion, string method, string detail) => new(
+        "antigravity_app_engine_unsupported",
+        "The Antigravity app's engine failed after it became ready",
+        $"App version: {appVersion}; method={method}; {detail}{Environment.NewLine}{proc.LogTail(LogTailBytes)}");
 
     /// <summary>The engine reads its permission preset from here. A reviewer asks before every action and the runtime
     /// answers from <paramref name="allowRules"/>, so a tool it was not granted is denied rather than run.</summary>
