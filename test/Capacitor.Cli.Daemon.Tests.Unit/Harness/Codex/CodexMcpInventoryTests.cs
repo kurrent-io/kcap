@@ -11,6 +11,8 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Codex;
 /// silently dropping servers.
 /// </summary>
 public class CodexMcpInventoryTests {
+    [TempDir] public required TempDir Tmp { get; init; }
+
     // A representative `codex mcp list --json` payload: a config.toml server, a plugin-provided
     // server (no config transport), a DOTTED-name server, and a url-based (streamable_http) server
     // — the four shapes the hardened enumeration must surface so every one gets disabled for the
@@ -85,5 +87,20 @@ public class CodexMcpInventoryTests {
         // fail-closed launch-rejection path filters on the exception type.
         await Assert.That(() => CodexMcpInventory.ParseServers(payload))
             .Throws<CodexReviewerMcpIsolationException>();
+    }
+
+    /// The listing runs where the launch runs and under its CODEX_HOME: a project's own config adds servers only there.
+    [Test]
+    [ParallelLimiter<SubprocessLimit>]
+    public async Task The_listing_runs_in_the_launch_directory_under_its_account() {
+        Skip.Unless(!OperatingSystem.IsWindows(), "The stub Codex is a POSIX shell script.");
+        var codex = Tmp.CreateExecutable("codex",
+            "#!/bin/sh\nprintf '[{\"name\":\"%s\"},{\"name\":\"%s\"}]' \"$(basename \"$PWD\")\" \"$(basename \"$CODEX_HOME\")\"\n");
+        var worktree = Tmp.CreateDir("guest-tree");
+
+        var servers = CodexMcpInventory.ListInheritedServers(
+            codex, worktree, new Dictionary<string, string> { ["CODEX_HOME"] = Tmp.PathTo("work-account") }, []);
+
+        await Assert.That(servers.Select(s => s.Name)).IsEquivalentTo(["guest-tree", "work-account"]);
     }
 }

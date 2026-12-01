@@ -37,7 +37,7 @@ public class AttachmentPlacementTests {
         var launcher = new CodexLauncher(
             new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" },
             TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static () => [],
+            ReadInheritedMcpServers = static _ => [],
         };
         return new CodexHostedAgentRuntimeFactory(
             launcher, new UnusedPtyDelegate(), new DaemonConfig(), NullLoggerFactory.Instance, TimeProvider.System);

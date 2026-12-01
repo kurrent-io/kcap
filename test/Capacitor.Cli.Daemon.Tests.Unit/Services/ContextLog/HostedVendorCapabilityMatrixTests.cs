@@ -54,7 +54,7 @@ public class HostedVendorCapabilityMatrixTests {
 
     public static IEnumerable<Func<(string Vendor, string[] Claims)>> Rows() => [
         () => ("claude", [Reserved]),
-        () => ("codex", [Reserved]),
+        () => ("codex", [Reserved, HostedVendorCapabilities.AskReadOnly]),
         () => ("kiro", [Reserved, Attest]),
         () => ("grok", [Reserved, Attest]),
         () => ("cursor", [Attest]),

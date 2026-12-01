@@ -15,8 +15,8 @@ public class AgentPostureTests {
     [TempDir]  public required TempDir  Tmp  { get; init; }
 
     [Test]
-    [Arguments("codex-app-server", true,  true,  Skip = "enforced in Tasks 10–11")]
-    [Arguments("codex-pty",        true,  false, Skip = "enforced in Tasks 10–11")]
+    [Arguments("codex-app-server", true,  false)]
+    [Arguments("codex-pty",        true,  false)]
     [Arguments("claude",           true,  false, Skip = "enforced in Tasks 10–11")]
     [Arguments("pi",               false, false)]
     public async Task Vendor_tokens_follow_enforcement(string factory, bool askReadOnly, bool live) {
