@@ -18,7 +18,6 @@ sealed class FakePagedFeed(string key = "") : IPagedTranscriptFeed {
     public int Disposals { get; private set; }
 
     public bool HasOlder { get { lock (_lock) return _hasOlder; } }
-    public bool PrefetchesOlder => false;
     public bool HasPendingChanges { get { lock (_lock) return _lines.Count > 0 || _older.Count > 0 || _status != FeedStatus.Ok && !_verdictRead; } }
     public long? CurrentOffset { get { lock (_lock) return _offset; } }
 
