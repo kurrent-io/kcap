@@ -15,6 +15,7 @@ using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core;
 using Microsoft.Extensions.Time.Testing;
+using NSubstitute;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 using static Capacitor.App.Tests.Unit.WorkspaceFixtures;
 
@@ -111,5 +112,22 @@ public class ContinueWithFlyoutSmokeTests {
         await Assert.That(chips.FindControl<Button>("CodexSandboxChip")!.IsVisible).IsFalse();
         await Assert.That(chips.FindControl<Button>("CodexApprovalChip")!.IsVisible).IsFalse();
         await Assert.That(chips.FindControl<Button>("AgentChip")!.IsVisible).IsTrue();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Continue_closes_the_flyout_once_the_request_is_accepted() => RunOnUiAsync(async () => {
+        using var host = new Host();
+        host.Rig.Client.InviteAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(GroupChatRig.Written("p2")));
+        await host.ShowAsync();
+        host.Click(host.Chip);
+        await Assert.That(host.Flyout.IsOpen).IsTrue();
+
+        var panel = (ContinueWithFlyout)host.Flyout.Content!;
+        host.Click(panel.FindControl<Button>("ContinueButton")!);
+        await WaitUntilAsync(() => host.Rig.Client.ReceivedCalls().Any(c => c.GetMethodInfo().Name == "MakeMainAsync"), what: "the switch");
+        host.Settle();
+
+        await Assert.That(host.Flyout.IsOpen).IsFalse();
     });
 }
