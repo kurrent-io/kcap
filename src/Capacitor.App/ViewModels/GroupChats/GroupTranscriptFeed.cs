@@ -97,12 +97,13 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         get { lock (_lock) return _delivered is null ? null : _lastOffset + 1; }
     }
 
-    /// Pages the sessions whose oldest loaded line defines the floor.
+    /// Pages the sessions whose oldest loaded line defines the floor, and any whose loaded lines carry no time to set one.
     public bool RequestOlder() {
         List<IPagedTranscriptFeed> floor;
         lock (_lock) {
-            if (_disposed || Floor() is not { } at) return false;
-            floor = [.. _feeds.Where(f => f.Value.HasOlder && OldestAt(f.Key) == at).Select(f => f.Value)];
+            if (_disposed) return false;
+            var at = Floor();
+            floor = [.. _feeds.Where(f => f.Value.HasOlder && OldestAt(f.Key) is var oldest && (oldest is null || oldest == at)).Select(f => f.Value)];
         }
         var asked = false;
         foreach (var feed in floor) asked |= feed.RequestOlder();
