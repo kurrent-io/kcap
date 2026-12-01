@@ -114,20 +114,30 @@ public class GroupTimelineTests {
         await Assert.That(built[2].Key).IsEqualTo("late:h:3");
     }
 
-    /// The guest's introduction runs before the switch that makes it main; dropping it first means no late-answer note survives it.
+    /// The guest is made main and handed "go on". The server's boundary hides its introduction however that ended: through
+    /// names the last introduction row, and an unnamed one hides the whole introduced session until the server bounds it.
+    /// An introduction cancelled before delivery leaves no rows; the server bounds it just before the hand-off's row.
     [Test]
-    public async Task An_introduced_guest_made_main_shows_nothing_of_its_introduction() {
-        var detail = Detail() with { Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedSessionId = CodexSession, IntroducedThrough = 2 }] };
+    [Arguments("answered", true, 2L, true)]
+    [Arguments("failed, bounded by the hand-off", true, 2L, true)]
+    [Arguments("unclear, bounded by the hand-off", true, 2L, true)]
+    [Arguments("failed or unclear, not yet bounded", true, null, false)]
+    [Arguments("cancelled before delivery, bounded by the hand-off", false, 0L, true)]
+    [Arguments("cancelled before delivery, not yet bounded", false, null, false)]
+    public async Task A_guests_introduction_is_hidden_by_the_servers_boundary(string ending, bool delivered, long? through, bool workShown) {
+        var detail = Detail() with {
+            Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedSessionId = CodexSession, IntroducedThrough = through }],
+        };
+        IReadOnlyList<ProjectedLine> rows = delivered
+            ? [Prompt(1, T0.AddSeconds(3), "<intro>"), Text(2, T0.AddSeconds(4), "understood"), Prompt(3, T0.AddSeconds(8), "<envelope>…go on"), Text(4, T0.AddSeconds(9), "on it")]
+            : [Prompt(1, T0.AddSeconds(8), "<envelope>…go on"), Text(2, T0.AddSeconds(9), "on it")];
         var built = GroupTimeline.Build(new(detail, [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on")],
-            new Dictionary<string, IReadOnlyList<ProjectedLine>> {
-                [HostSession] = [],
-                [CodexSession] = [
-                    Prompt(1, T0.AddSeconds(3), "<intro>"), Text(2, T0.AddSeconds(4), "understood"),
-                    Prompt(3, T0.AddSeconds(8), "<envelope>…go on"), Text(4, T0.AddSeconds(9), "on it"),
-                ],
-            }), Label);
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> { [HostSession] = [], [CodexSession] = rows }), Label);
 
-        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "go on", "on it" }, CollectionOrdering.Matching);
+        var expected = workShown
+            ? new[] { "Codex is now the main agent", "go on", "on it" }
+            : new[] { "Codex is now the main agent", "go on" };
+        await Assert.That(Texts(built)).IsEquivalentTo(expected, CollectionOrdering.Matching);
     }
 
     [Test]
@@ -144,60 +154,42 @@ public class GroupTimelineTests {
         await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "in c0", "in c" }, CollectionOrdering.Matching);
     }
 
-    /// Whatever the introduction's state and whether the server named its end, neither its prompt (as a session row or as
-    /// a terminal message the server recorded from the guest's session) nor its acknowledgement shows; an open one hides the
-    /// guest's whole session, and a closed one leaves the guest's first group-dispatched turn and what follows.
+    /// A relaunched guest's unbounded introduction hides only the session it names, and its terminal messages only there.
     [Test]
-    [Arguments(GroupChatStates.Waiting, false, false)]
-    [Arguments(GroupChatStates.Running, false, false)]
-    [Arguments(GroupChatStates.Held, false, false)]
-    [Arguments(GroupChatStates.Settled, true, true)]
-    [Arguments(GroupChatStates.Settled, false, true)]
-    [Arguments(GroupChatStates.Cancelled, false, true)]
-    [Arguments(GroupChatStates.Failed, false, true)]
-    [Arguments(GroupChatStates.Unclear, false, true)]
-    public async Task A_guests_introduction_never_shows(string state, bool named, bool answerShown) {
-        var codex = Detail().Participants[1];
+    [Arguments("c0", new[] { "Codex is now the main agent", "typed into c", "in c" })]
+    [Arguments(CodexSession, new[] { "Codex is now the main agent", "typed into c0", "in c0" })]
+    public async Task An_unbounded_introduction_hides_only_the_session_it_names(string introduced, string[] expected) {
         var detail = Detail() with {
-            Participants = [Detail().Participants[0], named ? codex with { IntroducedSessionId = CodexSession, IntroducedThrough = 2 } : codex],
-            Turns = [
-                new() { TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Introduce, MessageId = Guid.Empty, State = state, RequestedAt = T0 },
-                new() { TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Handoff, MessageId = Guid.NewGuid(),
-                    State = GroupChatStates.Waiting, RequestedAt = T0.AddSeconds(6) },
-            ],
+            Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedSessionId = introduced, EarlierSessionIds = ["c0"] }],
         };
-        var recorded = Message(1, T0.AddSeconds(3), "<intro>") with { SourceSessionId = CodexSession };
-        var built = GroupTimeline.Build(new(detail, [recorded, MainChanged(2, T0.AddSeconds(5), "codex"), Message(3, T0.AddSeconds(6), "go on")],
+        var built = GroupTimeline.Build(new(detail, [
+                MainChanged(1, T0.AddSeconds(5), "codex"),
+                Message(2, T0.AddSeconds(6), "typed into c0") with { SourceSessionId = "c0" },
+                Message(3, T0.AddSeconds(8), "typed into c") with { SourceSessionId = CodexSession },
+            ],
             new Dictionary<string, IReadOnlyList<ProjectedLine>> {
-                [HostSession] = [],
-                [CodexSession] = [
-                    Prompt(1, T0.AddSeconds(3), "<intro>"), Text(2, T0.AddSeconds(4), "understood"), Text(3, T0.AddSeconds(5), "still introducing"),
-                    Prompt(4, T0.AddSeconds(8), "<envelope>…go on"), Text(5, T0.AddSeconds(9), "on it"),
-                ],
+                ["c0"] = [Prompt(1, T0.AddSeconds(6), "typed into c0"), Text(2, T0.AddSeconds(7), "in c0")],
+                [CodexSession] = [Prompt(1, T0.AddSeconds(8), "typed into c"), Text(2, T0.AddSeconds(9), "in c")],
             }), Label);
 
-        var expected = answerShown
-            ? new[] { "Codex is now the main agent", "go on", "on it" }
-            : new[] { "Codex is now the main agent", "go on" };
         await Assert.That(Texts(built)).IsEquivalentTo(expected, CollectionOrdering.Matching);
     }
 
-    /// A message typed into a guest's terminal after its first group turn is the person's, and shows.
+    /// A message the server recorded from the introduced session waits for the boundary: the server records nothing of the
+    /// introduction once it is bounded, so after that it is the person's own.
     [Test]
-    public async Task A_terminal_message_after_a_guests_first_turn_shows() {
+    [Arguments(null, false)]
+    [Arguments(2L, true)]
+    public async Task A_terminal_message_from_the_introduced_session_shows_once_bounded(long? through, bool shown) {
         var detail = Detail() with {
-            Turns = [
-                new() { TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Introduce, MessageId = Guid.Empty,
-                    State = GroupChatStates.Cancelled, RequestedAt = T0 },
-                new() { TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Main, MessageId = Guid.NewGuid(),
-                    State = GroupChatStates.Settled, RequestedAt = T0.AddSeconds(6) },
-            ],
+            Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedSessionId = CodexSession, IntroducedThrough = through }],
         };
         var typed = Message(2, T0.AddSeconds(20), "typed into codex") with { SourceSessionId = CodexSession };
         var built = GroupTimeline.Build(new(detail, [Message(1, T0.AddSeconds(6), "go on"), typed],
             new Dictionary<string, IReadOnlyList<ProjectedLine>> { [HostSession] = [], [CodexSession] = [] }), Label);
 
-        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "go on", "typed into codex" }, CollectionOrdering.Matching);
+        var expected = shown ? new[] { "go on", "typed into codex" } : new[] { "go on" };
+        await Assert.That(Texts(built)).IsEquivalentTo(expected, CollectionOrdering.Matching);
     }
 
     [Test]
