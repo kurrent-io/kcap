@@ -21,20 +21,27 @@ public class GitHookCommandTests {
 
     bool HasEntry() => Repo.Try("config", "--get-regexp", @"^hook\.kcap\.").ExitCode == 0;
 
-    /// <summary>A rebase replays several commits; the runs that find the section already gone must be silent too.</summary>
+    /// <summary>One cherry-pick runs the hook once per commit from the config it read at the start, so every run
+    /// after the first finds the section already gone, and must be silent too.</summary>
     [Test]
-    public async Task A_commit_with_the_binary_gone_is_silent_removes_the_entry_and_leaves_the_marker() {
+    public async Task Commits_replayed_with_the_binary_gone_are_silent_and_remove_the_entry() {
         SkipWithoutConfigHooks();
         var marker = Tmp.PathTo("marker");
+        Repo.CreateFile("a.txt", "x");
+        Repo.CommitAll("base");
+        var main = Repo.CurrentBranch;
+        Repo.Checkout("topic", create: true);
+        foreach (var file in new[] { "b.txt", "c.txt", "d.txt" }) {
+            Repo.CreateFile(file, file);
+            Repo.CommitAll(file);
+        }
+        Repo.Checkout(main);
         Install(Tmp.PathTo("gone", "kcap"), marker);
 
-        Repo.CreateFile("a.txt", "x");
-        var first = Repo.CommitAll("first");
-        Repo.CreateFile("b.txt", "y");
-        var second = Repo.CommitAll("second");
+        var replay = Repo.Do("cherry-pick", $"{main}..topic");
 
-        await Assert.That(first.StdErr).IsEmpty();
-        await Assert.That(second.StdErr).IsEmpty();
+        await Assert.That(replay.StdErr).IsEmpty();
+        await Assert.That(Repo.Do("rev-list", "--count", $"topic..{main}").Text).IsEqualTo("3");
         await Assert.That(HasEntry()).IsFalse();
         await Assert.That(File.Exists(marker)).IsTrue();
     }
