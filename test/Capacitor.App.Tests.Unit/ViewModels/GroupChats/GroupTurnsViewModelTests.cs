@@ -76,6 +76,11 @@ public class GroupTurnsViewModelTests {
             var row = f.Vm.Rows[^1];
             await Assert.That(row.Text).IsEqualTo(expectedText);
             await Assert.That(row.ActionLabel).IsEqualTo(expectedAction);
+            await Assert.That(row.ActionName).IsEqualTo(expectedAction switch {
+                null => null,
+                GroupTurnsViewModel.ResendAction => "Edit and resend your message to Codex",
+                _ => $"{expectedAction} Codex's turn",
+            });
             await Assert.That(row.IsRunning).IsEqualTo(state == GroupChatStates.Running);
         });
 
@@ -156,6 +161,7 @@ public class GroupTurnsViewModelTests {
             var row = f.Vm.Rows.Single();
             await Assert.That(row.HasFallback).IsEqualTo(offered);
             await Assert.That(row.FallbackLabel).IsEqualTo(offered ? "Continue with Claude" : null);
+            await Assert.That(row.FallbackName).IsEqualTo(offered ? "Continue with Claude in place of Codex" : null);
         });
 
     [Test]
