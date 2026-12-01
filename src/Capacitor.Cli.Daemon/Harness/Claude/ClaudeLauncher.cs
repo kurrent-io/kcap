@@ -4,11 +4,13 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Services.ContextLog;
 using Capacitor.Models.Transcripts.Harness.Claude;
 using Microsoft.Extensions.Logging;
 
@@ -37,6 +39,8 @@ internal sealed partial class ClaudeLauncher(
     public IReviewerModelResolver? ReviewerModelResolver => ClaudeReviewerModelResolver.Instance;
 
     public bool IsAvailable() => config.Binaries.Finds(CliPath);
+
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [HostedVendorCapabilities.ReservedServer];
 
     ClaudePaths PathsFor(ResolvedAccount? account) =>
         account is null ? harnesses.Of<ClaudeHarness>().Paths : AccountLayouts.Claude(config.Home, account.Directory);
@@ -196,6 +200,14 @@ internal sealed partial class ClaudeLauncher(
             } else if (ctx.PermissionMode is { Length: > 0 } permissionMode) {
                 args.Add("--permission-mode");
                 args.Add(permissionMode);
+            }
+
+            // A file rather than inline JSON, so the bridge file's path stays out of argv.
+            if (ctx.ContextServer is { } contextServer) {
+                args.Add("--mcp-config");
+                args.Add(ContextServerConfigFiles.WriteClaude(contextServer, config.CapacitorPath));
+                args.Add("--allowedTools");
+                args.Add(string.Join(',', contextServer.ClaudeToolNames));
             }
 
             // A shared tree's guest gets its attachments in the daemon store, outside the tree.

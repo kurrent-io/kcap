@@ -136,6 +136,12 @@ internal interface IHostedAgentRuntimeFactory {
     /// safe for them.</summary>
     AttachmentPlacement AttachmentPlacementFor(LaunchKind kind) => AttachmentPlacement.Worktree;
 
+    /// <summary>The <see cref="Core.ContextLog.HostedVendorCapabilities"/> tokens this runtime serves for a build of
+    /// <paramref name="cliVersion"/> (null when unknown). A token is listed only where the runtime acts on it: the
+    /// orchestrator hands <see cref="RuntimeStartContext.ContextServer"/> only to a runtime listing
+    /// <c>reserved-mcp/1</c>.</summary>
+    IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [];
+
     /// <summary>
     /// Prepares and starts the hosted runtime. Any exception, including
     /// <see cref="CodexHooksNotInstalledException"/>, becomes <c>LaunchFailed</c> with worktree cleanup.
@@ -245,5 +251,7 @@ internal sealed record RuntimeStartContext(
         // Null for a vendor without accounts.
         ResolvedAccount?    Account = null,
         // Where this launch's attachments were fetched, when that is the daemon store rather than the tree.
-        string?             AttachmentsDirectory = null
+        string?             AttachmentsDirectory = null,
+        // The reserved context server, set only for a runtime claiming reserved-mcp/1.
+        ContextLog.ContextServerLaunch? ContextServer = null
     );

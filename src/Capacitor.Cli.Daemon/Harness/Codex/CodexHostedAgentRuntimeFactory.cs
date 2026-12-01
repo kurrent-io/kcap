@@ -87,6 +87,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
     public bool             ReviewFlowRedirectsHome                     => _pty.ReviewFlowRedirectsHome;
     public IReviewerModelResolver? ReviewerModelResolver               => _pty.ReviewerModelResolver;
     public bool             SupportsModelSelection                      => _pty.SupportsModelSelection;
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion)    => _pty.ContextCapabilities(cliVersion);
 
     public Task<IReadOnlyList<VendorModelOption>?> ProbeModelsAsync(CancellationToken ct) => ProbeModelsAsync(null, ct);
 
@@ -269,6 +270,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         McpAllowlist = ctx.McpAllowlist,
         Work         = ctx.Work,
         CodexPosture = ctx.CodexPosture,
+        ContextServer = ctx.ContextServer,
     };
 
     internal static Dictionary<string, string> BuildEnv(RuntimeStartContext ctx, bool emitEnvelopeTranscript) {
@@ -286,6 +288,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         if (emitEnvelopeTranscript) env[HostedAgent.HostedAppServerVar] = "1";
         if (CodexPosturePolicy.Reviewer(ctx.CodexPosture) is CodexApprovalsReviewers.AutoReview)
             env[HostedAgent.CodexAutoReviewVar] = "1";
+        foreach (var (key, value) in ctx.ContextServer?.Environment ?? []) env[key] = value;
         return env;
     }
 

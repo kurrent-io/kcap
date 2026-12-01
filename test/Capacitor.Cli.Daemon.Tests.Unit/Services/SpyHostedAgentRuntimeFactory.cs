@@ -41,6 +41,10 @@ sealed class SpyHostedAgentRuntimeFactory(string vendor) : IHostedAgentRuntimeFa
 
     public AttachmentPlacement AttachmentPlacementFor(LaunchKind kind) => Placement;
 
+    public IReadOnlyList<string> ContextClaims { get; init; } = [];
+
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => ContextClaims;
+
     public int                  StartCalls  { get; private set; }
     public string?              LastAgentId { get; private set; }
     public RuntimeStartContext? LastContext { get; private set; }
@@ -54,6 +58,9 @@ sealed class SpyHostedAgentRuntimeFactory(string vendor) : IHostedAgentRuntimeFa
     /// afterwards — the seam for asserting what the orchestrator had already published by then.</summary>
     public Action? OnStart { get; init; }
 
+    /// <summary>Runs with the context the start was handed, before it throws or returns.</summary>
+    public Action<RuntimeStartContext>? OnContext { get; init; }
+
     /// <summary>When set, the start holds here like a vendor handshake, until released or cancelled.</summary>
     public TaskCompletionSource? StartGate { get; init; }
 
@@ -65,6 +72,7 @@ sealed class SpyHostedAgentRuntimeFactory(string vendor) : IHostedAgentRuntimeFa
         StartCalls++;
         LastAgentId = ctx.AgentId;
         LastContext = ctx;
+        OnContext?.Invoke(ctx);
         if (StartThrow is not null) throw StartThrow;
         if (StartGate is not null) await StartGate.Task.WaitAsync(ct);
         if (AcpRuntime?.Invoke(ctx) is { } acp) return new HostedRuntimeStart(acp, McpConfigPath: null, Transcript: acp);

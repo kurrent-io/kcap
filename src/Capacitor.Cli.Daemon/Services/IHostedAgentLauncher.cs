@@ -123,6 +123,9 @@ internal interface IHostedAgentLauncher {
     void CleanupKeepingTreeLinks(AgentInstance agent) => Cleanup(agent);
 
     void CleanupTreeLinks(AgentInstance agent) { }
+
+    /// <summary>See <see cref="IHostedAgentRuntimeFactory.ContextCapabilities"/>.</summary>
+    IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [];
 }
 
 internal sealed record LauncherContext(
@@ -174,9 +177,15 @@ internal sealed record LauncherContext(
 
     /// <summary>Where this launch's attachments were fetched, when that is the daemon store rather than the tree.</summary>
     public string? AttachmentsDirectory { get; init; }
+
+    /// <summary>The reserved context server this launch carries, or null.</summary>
+    public ContextLog.ContextServerLaunch? ContextServer { get; init; }
 }
 
 /// <param name="SessionId">The vendor session a local launch runs under, when its args pin or name one.</param>
 /// <param name="PermissionMode">The permission mode a local launch's args select, recorded so a recovery
 /// relaunch passes it again. Last because callers pass <paramref name="SessionId"/> positionally.</param>
-internal readonly record struct LaunchArgs(string[] Args, string? McpConfigPath, string? SessionId = null, string? PermissionMode = null);
+/// <param name="Env">Variables the launcher needs on the vendor's own process, merged over the daemon's.</param>
+internal readonly record struct LaunchArgs(
+    string[] Args, string? McpConfigPath, string? SessionId = null, string? PermissionMode = null,
+    IReadOnlyList<KeyValuePair<string, string>>? Env = null);

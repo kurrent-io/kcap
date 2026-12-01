@@ -1,16 +1,29 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Services.ContextLog;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
-/// A launch asking for context tools gets its own context token and one-shot bridge file; the agent's cleanup and
-/// every failed launch revoke the token and delete the file.
+/// A launch asking for context tools, on a runtime claiming the reserved server, gets its own context token, one-shot
+/// bridge file and server id; the agent's cleanup and every failed launch revoke the token and delete both files.
 public class AgentOrchestratorContextBridgeTests {
     static LaunchAgentCommand Launch(string agentId, string repoPath, string[]? contextTools) => new(
         AgentId: agentId, Prompt: "work", Model: "default", Effort: null,
         RepoPath: repoPath, Tools: null, AttachmentIds: null, Vendor: "antigravity",
         ContextTools: contextTools);
+
+    static SpyHostedAgentRuntimeFactory Claiming(Exception? startThrow = null) =>
+        new("antigravity") {
+            ContextClaims = [HostedVendorCapabilities.ReservedServer], StartThrow = startThrow,
+            OnContext     = ctx => { if (ctx.ContextServer is { } server) ContextServerConfigFiles.WriteClaude(server, "kcap"); }
+        };
+
+    static string[] ConfigFiles(AgentOrchestrator orch) {
+        var dir = Path.Combine(orch.PidRecordRootForTest, "context-mcp");
+        return Directory.Exists(dir) ? Directory.GetFiles(dir) : [];
+    }
 
     static string[] BridgeFiles(AgentOrchestrator orch) {
         var dir = Path.Combine(orch.PidRecordRootForTest, "context-bridge");
@@ -20,7 +33,7 @@ public class AgentOrchestratorContextBridgeTests {
     [Test, NotInParallel("LocalPermissionBridgeTests")]
     public async Task A_launch_with_context_tools_holds_a_token_and_a_file_until_cleanup() {
         using var repoPath = GitRepo.CreateWithCommit();
-        var factory = new SpyHostedAgentRuntimeFactory("antigravity");
+        var factory = Claiming();
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
@@ -37,10 +50,17 @@ public class AgentOrchestratorContextBridgeTests {
             await Assert.That(await File.ReadAllTextAsync(held.File)).IsEqualTo(held.Url);
             await Assert.That(bridge.ContextTokenCountForTest).IsEqualTo(1);
 
+            var server = orch.GetAgentForTest("ctx-1")!.ContextServer!;
+            await Assert.That(factory.LastContext!.ContextServer).IsSameReferenceAs(server);
+            await Assert.That(server.BridgeFile).IsEqualTo(held.File);
+            await Assert.That(server.Tools).IsEquivalentTo(["read_log"]);
+            await Assert.That(File.Exists(server.ConfigPath)).IsTrue();
+
             await orch.CleanupAgentForTest("ctx-1");
 
             await Assert.That(bridge.ContextTokenCountForTest).IsEqualTo(0);
             await Assert.That(File.Exists(held.File)).IsFalse();
+            await Assert.That(File.Exists(server.ConfigPath)).IsFalse();
         } finally {
             await bridge.DisposeAsync();
         }
@@ -49,7 +69,7 @@ public class AgentOrchestratorContextBridgeTests {
     [Test, NotInParallel("LocalPermissionBridgeTests")]
     public async Task A_launch_without_context_tools_mints_nothing() {
         using var repoPath = GitRepo.CreateWithCommit();
-        var factory = new SpyHostedAgentRuntimeFactory("antigravity");
+        var factory = Claiming();
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
@@ -61,6 +81,7 @@ public class AgentOrchestratorContextBridgeTests {
             await orch.HandleLaunchAgentForTest(Launch("ctx-none", repoPath, null));
 
             await Assert.That(orch.GetAgentForTest("ctx-none")!.ContextBridge).IsNull();
+            await Assert.That(factory.LastContext!.ContextServer).IsNull();
             await Assert.That(bridge.ContextTokenCountForTest).IsEqualTo(0);
             await Assert.That(BridgeFiles(orch)).IsEmpty();
         } finally {
@@ -72,7 +93,7 @@ public class AgentOrchestratorContextBridgeTests {
     public async Task A_failed_launch_leaves_no_token_and_no_file() {
         using var repoPath = GitRepo.CreateWithCommit();
         var server  = new CaptureServerConnection();
-        var factory = new SpyHostedAgentRuntimeFactory("antigravity") { StartThrow = new InvalidOperationException("spawn failed") };
+        var factory = Claiming(new InvalidOperationException("spawn failed"));
 
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
@@ -87,6 +108,58 @@ public class AgentOrchestratorContextBridgeTests {
             await Assert.That(server.LaunchFailedCalls.Count).IsEqualTo(1);
             await Assert.That(bridge.ContextTokenCountForTest).IsEqualTo(0);
             await Assert.That(BridgeFiles(orch)).IsEmpty();
+            await Assert.That(factory.LastContext!.ContextServer).IsNotNull();
+            await Assert.That(ConfigFiles(orch)).IsEmpty();
+        } finally {
+            await bridge.DisposeAsync();
+        }
+    }
+
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task A_runtime_without_the_reserved_claim_gets_no_server_and_mints_nothing() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var factory = new SpyHostedAgentRuntimeFactory("antigravity");
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        var bridge = orch.PermissionBridgeForTest;
+        await bridge.StartAsync(CancellationToken.None);
+
+        try {
+            await orch.HandleLaunchAgentForTest(Launch("ctx-unclaimed", repoPath, ["read_log"]));
+
+            await Assert.That(factory.LastContext!.ContextServer).IsNull();
+            await Assert.That(orch.GetAgentForTest("ctx-unclaimed")!.ContextBridge).IsNull();
+            await Assert.That(bridge.ContextTokenCountForTest).IsEqualTo(0);
+            await Assert.That(BridgeFiles(orch)).IsEmpty();
+        } finally {
+            await bridge.DisposeAsync();
+        }
+    }
+
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task A_relaunch_gets_a_fresh_server_id_and_bridge_file() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var factory = Claiming();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        var bridge = orch.PermissionBridgeForTest;
+        await bridge.StartAsync(CancellationToken.None);
+
+        try {
+            await orch.HandleLaunchAgentForTest(Launch("ctx-again", repoPath, ["read_log"]));
+            var first = factory.LastContext!.ContextServer!;
+            await orch.CleanupAgentForTest("ctx-again");
+
+            await orch.HandleLaunchAgentForTest(Launch("ctx-again", repoPath, ["read_log"]));
+            var second = factory.LastContext!.ContextServer!;
+
+            await Assert.That(second.ServerId).IsNotEqualTo(first.ServerId);
+            await Assert.That(second.BridgeFile).IsNotEqualTo(first.BridgeFile);
+            await Assert.That(second.ServerId).StartsWith(ContextServerWire.ServerIdPrefix);
         } finally {
             await bridge.DisposeAsync();
         }

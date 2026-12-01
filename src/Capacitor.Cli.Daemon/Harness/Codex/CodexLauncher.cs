@@ -3,10 +3,12 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Services.ContextLog;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Harness.Codex;
@@ -57,6 +59,8 @@ internal sealed partial class CodexLauncher(
     // Version gate BEFORE the PATH probe, so an unsupported host never advertises the vendor at
     // all — the launch dialog hides Codex rather than offering a launch that cannot work.
     public bool IsAvailable() => WindowsVersionSupported && config.Binaries.Finds(CliPath);
+
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => [HostedVendorCapabilities.ReservedServer];
 
     /// <summary>
     /// Enumerates the effective MCP servers a review-flow reviewer would otherwise inherit —
@@ -220,6 +224,8 @@ internal sealed partial class CodexLauncher(
             AppendMcpIsolationArgs(args, ctx, appServer: false);
         }
 
+        AddContextServer(args, ctx, appServer: false);
+
         AddModelArg(args, ctx);
 
         var effort = ctx.Effort;
@@ -237,7 +243,7 @@ internal sealed partial class CodexLauncher(
             args.Add(ctx.Prompt);
         }
 
-        return new([.. args], McpConfigPath: null);
+        return new([.. args], McpConfigPath: null, Env: ctx.ContextServer?.Environment);
     }
 
     /// <summary>The shared MCP-isolation pass used by both transports: disable every inherited
@@ -264,6 +270,8 @@ internal sealed partial class CodexLauncher(
         var args = new List<string> { "--disable", "apps" };
 
         if (ctx.IsReviewFlow) AppendMcpIsolationArgs(args, ctx, appServer: true);
+
+        AddContextServer(args, ctx, appServer: true);
 
         return args;
     }
@@ -395,6 +403,23 @@ internal sealed partial class CodexLauncher(
             args.Add($"mcp_servers.{id}.env={{{ProfileOverrides.UrlVar}={TomlString(config.ServerUrl)}}}");
             AddAppServerApprovalMode(args, id, appServer);
         }
+    }
+
+    /// <summary>The reserved context server. Codex forwards only the named variables from its own environment, which
+    /// the factory sets to the bridge file's path, so neither argv nor config carries the path or the URL.</summary>
+    void AddContextServer(List<string> args, LauncherContext ctx, bool appServer) {
+        if (ctx.ContextServer is not { } server) return;
+
+        var id = server.ServerId;
+        args.Add("-c");
+        args.Add($"mcp_servers.{id}.enabled=true");
+        args.Add("-c");
+        args.Add($"mcp_servers.{id}.command={TomlString(config.CapacitorPath)}");
+        args.Add("-c");
+        args.Add($"mcp_servers.{id}.args=[{string.Join(",", ContextServerLaunch.Args.Select(TomlString))}]");
+        args.Add("-c");
+        args.Add($"mcp_servers.{id}.env_vars=[{string.Join(",", server.Environment.Select(e => TomlString(e.Key)))}]");
+        AddAppServerApprovalMode(args, id, appServer);
     }
 
     /// <summary>On the app-server transport only, pre-approve a whitelisted server's tools:
