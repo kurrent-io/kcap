@@ -70,16 +70,21 @@ public class AgentPostureTests {
         await Assert.That(rig.Orch.ResumeLedger!.TryRead(rig.AgentId)!.Launch.Posture).IsEqualTo(to);
     }
 
-    /// Each vendor family's factory claim decides it: the enforcing ones relaunch, the rest apply.
+    /// Each vendor family's own factory claim decides the handler's answer to a change its runtime cannot make live: the
+    /// enforcing ones relaunch, the rest apply and record it.
     [Test]
-    [Arguments("claude",           AgentPostureOutcomes.RelaunchRequired)]
-    [Arguments("codex-app-server", AgentPostureOutcomes.RelaunchRequired)]
-    [Arguments("codex-pty",        AgentPostureOutcomes.RelaunchRequired)]
-    [Arguments("pi",               AgentPostureOutcomes.Applied)]
-    public async Task A_vendor_family_relaunches_only_where_it_enforces(string factory, string expected) {
+    [Arguments("claude",           AgentPostureOutcomes.RelaunchRequired, AgentPostures.ReadOnly)]
+    [Arguments("codex-app-server", AgentPostureOutcomes.RelaunchRequired, AgentPostures.ReadOnly)]
+    [Arguments("codex-pty",        AgentPostureOutcomes.RelaunchRequired, AgentPostures.ReadOnly)]
+    [Arguments("pi",               AgentPostureOutcomes.Applied,          AgentPostures.Write)]
+    public async Task A_vendor_family_relaunches_only_where_it_enforces(string factory, string expected, string after) {
         var enforcement = PostureRig.Available(factory, Home).Single().Value.PostureEnforcement;
+        await using var rig = await PostureRig.Agent(posture: AgentPostures.ReadOnly, appliesLive: false, enforcement);
 
-        await Assert.That(SetAgentPostureHandler.Settle(AgentPostureOutcomes.RelaunchRequired, enforcement)).IsEqualTo(expected);
+        var r = await rig.Handler.HandleAsync(new(rig.AgentId, AgentPostures.Write, "c1"), default);
+
+        await Assert.That(r.Outcome).IsEqualTo(expected);
+        await Assert.That(rig.State.Current).IsEqualTo(after);
     }
 
     [Test]
