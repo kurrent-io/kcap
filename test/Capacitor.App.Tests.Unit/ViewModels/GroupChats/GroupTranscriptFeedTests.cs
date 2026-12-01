@@ -215,6 +215,29 @@ public class GroupTranscriptFeedTests {
         await Assert.That(rig.Feed.ReadAppended().Status).IsEqualTo(FeedStatus.Reset);
     }
 
+    /// The introduction's claim never landed, so the server named no end for it and recorded its prompt as typed in the
+    /// guest's terminal; neither the recorded message nor the guest's acknowledgement reaches the chat.
+    [Test]
+    public async Task An_unnamed_introduction_never_reaches_the_chat() {
+        var detail = Detail() with {
+            Turns = [
+                new() { TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Introduce, MessageId = Guid.Empty,
+                    State = GroupChatStates.Cancelled, RequestedAt = T0 },
+                new() { TurnId = Guid.NewGuid(), ParticipantId = "codex", Kind = GroupChatTurnKinds.Handoff, MessageId = Guid.NewGuid(),
+                    State = GroupChatStates.Running, RequestedAt = T0.AddSeconds(6) },
+            ],
+        };
+        var recorded = Message(1, T0.AddSeconds(3), "<intro>") with { SourceSessionId = "c" };
+        using var rig = new Rig(detail, recorded, MainChanged(2, T0.AddSeconds(5), "codex"), Message(3, T0.AddSeconds(6), "go on"));
+
+        var first = rig.Ready(codex: [
+            Prompt(1, T0.AddSeconds(3), "<intro>"), Text(2, T0.AddSeconds(4), "understood"),
+            Prompt(3, T0.AddSeconds(8), "<envelope>…go on"), Text(4, T0.AddSeconds(9), "on it"),
+        ]);
+
+        await Assert.That(Texts(first.Lines)).IsEquivalentTo(new[] { "fix it", "done", "Codex is now the main agent", "go on", "on it" }, CollectionOrdering.Matching);
+    }
+
     [Test]
     public async Task A_guests_introduction_never_reaches_the_chat() {
         var detail = Detail() with { Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedSessionId = "c", IntroducedThrough = 2 }] };
