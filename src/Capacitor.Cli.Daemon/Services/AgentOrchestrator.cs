@@ -7157,12 +7157,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
         // The launcher's teardown deletes the MCP config and the vendor's project link, which a
         // pending resume still needs. A tree a shared workspace holds keeps its link for the guests
-        // running there until the workspace is finished with it.
+        // running there until the workspace is finished with it; a tree another agent still names keeps
+        // it for that agent, whose own teardown removes it.
         if (!keepsResumeState && _launchers.TryGetValue(agent.Vendor, out var launcher)) {
             try {
                 if (agent.Work == WorkLocation.OwnedWorktree && SharedWorkspaceHolds.IsHeld(agent.Worktree.Path)) {
                     launcher.CleanupKeepingTreeLinks(agent);
                     await SharedWorkspaces.DeferTreeCleanupAsync(agent.Worktree.Path, () => launcher.CleanupTreeLinks(agent));
+                } else if (agent.Work == WorkLocation.OwnedWorktree && NamesWorktree(agent.Worktree.Path, except: agentId)) {
+                    launcher.CleanupKeepingTreeLinks(agent);
                 } else {
                     launcher.Cleanup(agent);
                 }

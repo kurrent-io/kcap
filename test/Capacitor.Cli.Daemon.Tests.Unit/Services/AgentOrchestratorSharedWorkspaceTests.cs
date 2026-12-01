@@ -243,8 +243,8 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         Holds.Load();
     }
 
-    /// <summary>With the holds unknown, nothing proves the tree unheld, so a host's exit keeps it while a guest runs
-    /// there or its ledger would resume there.</summary>
+    /// <summary>With the holds unknown, nothing proves the tree unheld, so a host's exit keeps it, and the vendor's project
+    /// link to it, while a guest runs there or its ledger would resume there.</summary>
     [Test]
     [Arguments(false)]
     [Arguments(true)]
@@ -260,6 +260,7 @@ public class AgentOrchestratorSharedWorkspaceTests : IAsyncDisposable {
         await Exit(host);
 
         await Assert.That(Directory.Exists(host.Worktree.Path)).IsTrue();
+        await Assert.That((_launcher.KeepingTreeLinkCleanups, _launcher.CleanupCalls)).IsEqualTo((1, 0));
     }
 
     /// <summary>A stopped resume entry discarded while the holds are unknown leaves a tree a guest still runs in.</summary>
