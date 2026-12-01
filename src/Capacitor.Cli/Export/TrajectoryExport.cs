@@ -64,10 +64,10 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
 
         void RedactNode(JsonNode current, bool inSecret) {
             if (current is JsonObject obj) {
-                RenameKeys(obj);
-                foreach (var key in obj.Select(pair => pair.Key).ToArray()) {
+                // Secrecy is judged on the recorded name, before a literal replacement can hide it.
+                foreach (var (original, key) in RenameKeys(obj)) {
                     if (protocol.Contains((obj, key))) continue;
-                    var secret = inSecret || SecretRedactor.IsSecretKey(key);
+                    var secret = inSecret || SecretRedactor.IsSecretKey(original);
                     if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = RedactText(text, secret);
                     else if (obj[key] is { } child) RedactNode(child, secret);
                 }
@@ -79,14 +79,14 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             }
         }
 
-        void RenameKeys(JsonObject obj) {
-            if (values.Count == 0) return;
-            var renamed = obj.Select(pair => (Key: StructuralKeys.Contains(pair.Key) ? pair.Key : Literal(pair.Key), pair.Value)).ToArray();
-            if (renamed.Select(pair => pair.Key).SequenceEqual(obj.Select(pair => pair.Key), StringComparer.Ordinal)) return;
+        (string Original, string Key)[] RenameKeys(JsonObject obj) {
+            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) ? pair.Key : Literal(pair.Key), pair.Value)).ToArray();
+            if (renamed.All(pair => pair.Key == pair.Original)) return [.. renamed.Select(pair => (pair.Original, pair.Key))];
             if (renamed.Select(pair => pair.Key).Distinct(StringComparer.Ordinal).Count() != renamed.Length)
                 throw new JsonException("Redaction made two recorded property names identical; the export was not written.");
             obj.Clear();
-            foreach (var (key, value) in renamed) obj[key] = value;
+            foreach (var (_, key, value) in renamed) obj[key] = value;
+            return [.. renamed.Select(pair => (pair.Original, pair.Key))];
         }
 
         string RedactText(string text, bool secret) => Literal(SecretRedactor.RedactValue(text, secret) ?? text);

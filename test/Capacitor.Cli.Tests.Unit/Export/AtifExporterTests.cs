@@ -297,5 +297,19 @@ public class AtifExporterTests {
         await Assert.That(json.Contains("plainvalue", StringComparison.Ordinal)).IsFalse();
     }
 
+    [Test]
+    public async Task Secret_key_renamed_by_a_redact_literal_still_has_its_value_redacted() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Login","arguments":{"password":"hunter2plain"}},{"call_id":"b","tool_name":"Login","arguments":{"password":["arrayplain"]}}]}}
+            ]
+            """);
+        TrajectoryExport.Redact(result, ["password"]);
+        var json = result.ToJsonString();
+        await Assert.That(json.Contains("hunter2plain", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(json.Contains("arrayplain", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(result["steps"]![0]!["tool_calls"]![0]!["arguments"]!["[REDACTED]"]).IsNotNull();
+    }
+
     static JsonObject Export(string events) => AtifExporter.Convert("session", new JsonObject { ["vendor"] = "claude" }, (JsonArray)JsonNode.Parse(events)!);
 }
