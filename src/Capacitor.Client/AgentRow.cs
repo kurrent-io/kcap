@@ -60,7 +60,9 @@ public sealed record AgentRow(
         // Whether CreatedAt is the registry's session start rather than its registration time.
         bool CreatedAtIsSessionStart = false,
         // The daemon's launch kind. Null from an older server, which still attaches files.
-        string? LaunchKind = null) {
+        string? LaunchKind = null,
+        // The session's group chat from the listing, stamped on every lane's row; null when ungrouped or from an older server.
+        GroupChatMembershipDto? GroupChat = null) {
 
     /// A terminal session a daemon steers rather than hosts, from either lane.
     public bool IsAttached => Kind == AgentKinds.Attached;
@@ -145,7 +147,7 @@ public sealed record AgentRow(
             OwnerAvatarUrl: dto.Owner?.AvatarUrl,
             LastActivityAt: dto.LastActivityAt.UtcDateTime, EndedAt: dto.EndedAt?.UtcDateTime,
             IsStale: dto.Stale && !parked, IsTerminalSession: active && !parked && !hostedPresentation, AccessLevel: dto.AccessLevel,
-            ListedPullRequests: dto.PullRequests, Branch: dto.Branch, Recording: dto.Recording);
+            ListedPullRequests: dto.PullRequests, Branch: dto.Branch, Recording: dto.Recording, GroupChat: dto.GroupChat);
     }
 
     /// The checkout a listing names for its session. The listing names only the cwd. A hosted agent's is its worktree,
