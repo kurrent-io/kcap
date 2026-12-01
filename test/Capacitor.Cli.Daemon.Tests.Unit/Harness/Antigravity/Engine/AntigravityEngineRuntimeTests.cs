@@ -1,0 +1,198 @@
+using System.Text.Json;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Daemon.Harness.Antigravity;
+using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
+using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
+
+namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity.Engine;
+
+public class AntigravityEngineRuntimeTests {
+    static readonly EnginePermissionPolicy Hosted = new(true, new HashSet<string>());
+
+    static readonly EnginePermissionPolicy Reviewer = new(
+        false,
+        new HashSet<string>(StringComparer.Ordinal) { AntigravityReviewerPermissions.Rule("kcap-flow-result", "submit_review_result") });
+
+    static AntigravityEngineRuntime Runtime(
+            FakeEngineProcess       proc,
+            FakeEngineClient        client,
+            EnginePermissionPolicy? policy = null,
+            TimeProvider?           time   = null
+        ) =>
+        new(proc, client, "cascade-1", "MODEL_ID", "gemini-pro", "/work", policy ?? Hosted,
+            NullLogger.Instance, time ?? new FakeTimeProvider(), onDisposed: null, journal: null);
+
+    static async Task<AcpEventEnvelope> Next(AntigravityEngineRuntime rt) {
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+
+        return await rt.Envelopes.ReadAsync(guard.Token);
+    }
+
+    static async Task Idle(AntigravityEngineRuntime rt) {
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await rt.WaitForTurnIdleAsync(guard.Token);
+    }
+
+    static JsonElement Permission(JsonElement interaction) => interaction.GetProperty("interaction").GetProperty("permission");
+
+    [Test]
+    public async Task Hosted_turn_forwards_user_message_then_assistant_text() {
+        var client  = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var stream  = await client.NextSubscription();
+
+        await Assert.That(client.LastSubscribeBody!.Value.GetProperty("conversationId").GetString()).IsEqualTo("cascade-1");
+        await Assert.That(client.LastSubscribeBody!.Value.GetProperty("subscriberId").GetString()).IsEqualTo("kcap");
+
+        var started = await Next(rt);
+        await Assert.That((started.Kind, started.Cwd, started.Model, started.RawSessionId))
+            .IsEqualTo((AcpEventKind.SessionStarted, "/work", "gemini-pro", "cascade-1"));
+
+        var dispatch = Guid.NewGuid();
+        await await rt.SendDispatchedInputAsync("hello", dispatch);
+
+        var sent = await client.NextCall("SendUserCascadeMessage");
+        await Assert.That(sent.GetProperty("items")[0].GetProperty("text").GetString()).IsEqualTo("hello");
+        await Assert.That(sent.GetProperty("cascadeConfig").GetProperty("plannerConfig").GetProperty("requestedModel").GetProperty("model").GetString())
+            .IsEqualTo("MODEL_ID");
+
+        var user = await Next(rt);
+        await Assert.That((user.Kind, user.Text, user.DispatchId)).IsEqualTo((AcpEventKind.UserMessage, "hello", (Guid?)dispatch));
+
+        // An IDLE before the turn has been seen running is the subscription's snapshot, not the turn ending.
+        // The second frame's envelope proves the first frame's status was fully handled.
+        stream.TryWrite(EngineFrames.Planner(1, "early", status: "IDLE"));
+        stream.TryWrite(EngineFrames.Planner(2, "still early", status: "IDLE"));
+        await Assert.That((await Next(rt)).Text).IsEqualTo("early");
+        await Assert.That((await Next(rt)).Text).IsEqualTo("still early");
+        var idle = rt.WaitForTurnIdleAsync(CancellationToken.None);
+        await Assert.That(idle.IsCompleted).IsFalse();
+
+        stream.TryWrite(EngineFrames.Planner(3, "hi there"));
+        var reply = await Next(rt);
+        await Assert.That((reply.Kind, reply.Text)).IsEqualTo((AcpEventKind.AssistantText, "hi there"));
+        await Assert.That(idle.IsCompleted).IsFalse();
+
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        await Idle(rt);
+        await Assert.That(rt.HasExited).IsFalse();
+    }
+
+    [Test]
+    public async Task Reviewer_denies_unlisted_permission_and_turn_settles() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client, Reviewer);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("review");
+
+        stream.TryWrite(EngineFrames.Waiting(3, "command", "touch /tmp/x"));
+        var answer = Permission(await client.NextCall("HandleCascadeUserInteraction"));
+        await Assert.That(answer.GetProperty("allow").GetBoolean()).IsFalse();
+        await Assert.That(answer.GetProperty("userDenyInstruction").GetString()).IsEqualTo("Not permitted for this agent.");
+
+        // The engine re-sends a waiting step on later frames; it is answered once.
+        stream.TryWrite(EngineFrames.Waiting(3, "command", "touch /tmp/x"));
+        stream.TryWrite(EngineFrames.Canceled(3));
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        await Idle(rt);
+
+        await Assert.That(client.Log.Count(m => m == "HandleCascadeUserInteraction")).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Allowed_mcp_permission_is_answered_allow() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client, Reviewer);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("review");
+
+        stream.TryWrite(EngineFrames.Waiting(5, "mcp", "kcap-flow-result/submit_review_result"));
+        var interaction = await client.NextCall("HandleCascadeUserInteraction");
+
+        await Assert.That(interaction.GetProperty("interaction").GetProperty("stepIndex").GetUInt32()).IsEqualTo(5u);
+        await Assert.That(Permission(interaction).GetProperty("allow").GetBoolean()).IsTrue();
+        await Assert.That(Permission(interaction).TryGetProperty("userDenyInstruction", out _)).IsFalse();
+    }
+
+    [Test]
+    public async Task Terminate_cancels_then_kills_process_tree() {
+        var log    = new List<string>();
+        var proc   = new FakeEngineProcess(log);
+        var client = new FakeEngineClient(log);
+        await using var rt = Runtime(proc, client);
+        await client.NextSubscription();
+
+        await rt.TerminateAsync();
+        await rt.TerminateAsync();
+
+        await Assert.That(log).IsEquivalentTo(new[] { "CancelCascadeInvocation", "terminate" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(rt.HasExited).IsTrue();
+        await Assert.That(rt.ExitCode).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Terminate_kills_the_tree_when_cancel_never_answers() {
+        var time   = new FakeTimeProvider();
+        var proc   = new FakeEngineProcess();
+        var client = new FakeEngineClient { Handler = (_, _, _) => new TaskCompletionSource<JsonElement>().Task };
+        await using var rt = Runtime(proc, client, time: time);
+
+        var terminate = rt.TerminateAsync();
+        await client.NextCall("CancelCascadeInvocation");
+        await Assert.That(proc.Terminations).IsEqualTo(0);
+
+        time.Advance(TimeSpan.FromSeconds(2));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await terminate.WaitAsync(guard.Token);
+
+        await Assert.That(proc.Terminations).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Stream_drop_with_process_alive_reconnects_once() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var first = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("go");
+
+        first.TryWrite(EngineFrames.Status("RUNNING"));
+        first.TryComplete();
+        var second = await client.NextSubscription();
+        await Assert.That(rt.HasExited).IsFalse();
+
+        second.TryComplete(new IOException("connection reset"));
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await rt.WaitForExitAsync().WaitAsync(guard.Token);
+
+        await Assert.That(rt.HasExited).IsTrue();
+        await Assert.That(client.SubscriptionCount).IsEqualTo(2);
+        await Idle(rt);
+    }
+
+    [Test]
+    public async Task Stream_end_after_the_process_exited_marks_the_runtime_exited() {
+        var proc   = new FakeEngineProcess();
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(proc, client);
+        var stream = await client.NextSubscription();
+
+        proc.HasExited = true;
+        proc.ExitCode  = 3;
+        stream.TryComplete();
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await rt.WaitForExitAsync().WaitAsync(guard.Token);
+
+        await Assert.That(client.SubscriptionCount).IsEqualTo(1);
+        await Assert.That(rt.ExitCode).IsEqualTo(3);
+    }
+
+    [Test]
+    public async Task Raw_input_is_not_supported() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+
+        await Assert.ThrowsAsync<NotSupportedException>(() => rt.SendRawInputAsync([1]));
+        await Assert.That((rt.Vendor, rt.EmitsTerminalOutput, rt.Pid, rt.AcpSessionId)).IsEqualTo(("antigravity", false, 4242, "cascade-1"));
+    }
+}

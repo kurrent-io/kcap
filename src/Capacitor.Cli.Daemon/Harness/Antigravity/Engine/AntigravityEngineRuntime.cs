@@ -1,0 +1,508 @@
+using System.Runtime.CompilerServices;
+using System.Text.Json;
+using System.Threading.Channels;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Daemon.Acp;
+using Capacitor.Cli.Daemon.Services;
+using Microsoft.Extensions.Logging;
+
+namespace Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
+
+/// <summary>
+/// <see cref="IHostedAgentRuntime"/> for an Antigravity agent running on the desktop app's bundled engine: one
+/// long-lived engine process holding one cascade, driven over its local API. Turns run one at a time, and a turn
+/// is over when the cascade reports IDLE after having reported RUNNING.
+/// <para>Every permission prompt is answered exactly once: the engine never times one out, so a prompt left
+/// unanswered holds the turn forever.</para>
+/// </summary>
+internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTranscriptSource {
+    sealed record PendingTurn(string Text, TaskCompletionSource? Written, Guid? DispatchId);
+
+    sealed class TurnState {
+        public readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool SawRunning;
+    }
+
+    const string RunningStatus        = "CASCADE_RUN_STATUS_RUNNING";
+    const string IdleStatus           = "CASCADE_RUN_STATUS_IDLE";
+    const string DenyInstruction      = "Not permitted for this agent.";
+    const int    TranscriptCapacity   = 2000;
+    const int    PendingTurnsCapacity = 64;
+
+    static readonly TimeSpan CancelBound = TimeSpan.FromSeconds(2);
+    static readonly TimeSpan JoinBound   = TimeSpan.FromSeconds(5);
+
+    readonly ILanguageServerProcess _proc;
+    readonly ILanguageServerClient  _client;
+    readonly string                 _cascadeId;
+    readonly string                 _modelId;
+    readonly string?                _model;
+    readonly string                 _cwd;
+    readonly EnginePermissionPolicy _policy;
+    readonly ILogger                _logger;
+    readonly TimeProvider           _time;
+    readonly Action?                _onDisposed;
+    readonly TranscriptJournal?     _journal;
+    readonly EngineStepTranslator   _translator;
+    readonly JsonElement            _subscribeBody;
+
+    readonly Channel<AcpEventEnvelope> _transcript;
+    readonly Channel<PendingTurn>      _pendingTurns;
+    readonly Lock                      _writeLock   = new();
+    readonly Lock                      _stateLock   = new();
+    readonly SemaphoreSlim             _turnGate    = new(1, 1);
+    readonly CancellationTokenSource   _ownerCts    = new();
+    readonly TaskCompletionSource      _terminalTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    readonly HashSet<uint>             _answered    = [];
+
+    readonly Task _streamTask;
+    readonly Task _turnWorkerTask;
+
+    TurnState?            _turn;
+    bool                  _terminal;
+    int?                  _exitCode;
+    int                   _reconnects = 1;
+    TaskCompletionSource? _termination;
+    int                   _disposed;
+
+    public AntigravityEngineRuntime(
+            ILanguageServerProcess proc,
+            ILanguageServerClient  client,
+            string                 cascadeId,
+            string                 modelId,
+            string?                model,
+            string                 cwd,
+            EnginePermissionPolicy policy,
+            ILogger                logger,
+            TimeProvider           time,
+            Action?                onDisposed,
+            TranscriptJournal?     journal
+        ) {
+        _proc          = proc;
+        _client        = client;
+        _cascadeId     = cascadeId;
+        _modelId       = modelId;
+        _model         = model;
+        _cwd           = cwd;
+        _policy        = policy;
+        _logger        = logger;
+        _time          = time;
+        _onDisposed    = onDisposed;
+        _journal       = journal;
+        _translator    = new EngineStepTranslator(model);
+        _subscribeBody = SubscribeBody(cascadeId);
+
+        _transcript = Channel.CreateBounded<AcpEventEnvelope>(
+            new BoundedChannelOptions(TranscriptCapacity)
+                { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+
+        // Wait mode paired with TryWrite makes a full queue a refusal instead of a silent drop.
+        _pendingTurns = Channel.CreateBounded<PendingTurn>(
+            new BoundedChannelOptions(PendingTurnsCapacity)
+                { SingleReader = false, SingleWriter = false, FullMode = BoundedChannelFullMode.Wait });
+
+        EmitEnvelope(new AcpEventEnvelope(Kind: AcpEventKind.SessionStarted, Cwd: cwd, Model: model, RawSessionId: cascadeId));
+
+        _streamTask     = Task.Run(RunStreamAsync);
+        _turnWorkerTask = Task.Run(RunTurnWorkerAsync);
+    }
+
+    /// <summary>Assigned by the factory before the first turn; a null clock stamps nothing.</summary>
+    internal AgentActivityClock? ActivityClock { get; set; }
+
+    public string Vendor              => "antigravity";
+    public int    Pid                 => _proc.Pid;
+    public bool   EmitsTerminalOutput => false;
+
+    public bool HasExited => IsTerminal || _proc.HasExited;
+
+    /// <summary>The code this runtime settled on when it went terminal itself; otherwise the engine's own.</summary>
+    public int? ExitCode {
+        get {
+            lock (_stateLock) {
+                if (_terminal) return _exitCode;
+            }
+
+            return _proc.HasExited ? _proc.ExitCode : null;
+        }
+    }
+
+    public string  AcpSessionId  => _cascadeId;
+    public string  Cwd           => _cwd;
+    public string? ResolvedModel => _model;
+    public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
+
+    bool IsTerminal {
+        get {
+            lock (_stateLock) return _terminal;
+        }
+    }
+
+    public async IAsyncEnumerable<byte[]> ReadOutputAsync([EnumeratorCancellation] CancellationToken ct = default) {
+        await _terminalTcs.Task.WaitAsync(ct).ConfigureAwait(false);
+        yield break;
+    }
+
+    public Task SendUserInputAsync(string text) => EnqueueTurn(text, acknowledgeWrite: false);
+
+    public Task SendUserInputAndWaitForWriteAsync(string text) => EnqueueTurn(text, acknowledgeWrite: true);
+
+    public Task<Task> SendDispatchedInputAsync(string text, Guid dispatchId) =>
+        InputAdmission.Of(EnqueueTurn(text, acknowledgeWrite: true, dispatchId));
+
+    /// <summary>Queues behind the turn in flight without holding the gate itself, so a termination is never
+    /// blocked by a waiter.</summary>
+    public async Task WaitForTurnIdleAsync(CancellationToken ct) {
+        await _turnGate.WaitAsync(ct).ConfigureAwait(false);
+        _turnGate.Release();
+    }
+
+    Task EnqueueTurn(string text, bool acknowledgeWrite, Guid? dispatchId = null) {
+        var written = acknowledgeWrite ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
+
+        if (_pendingTurns.Writer.TryWrite(new PendingTurn(text, written, dispatchId)))
+            return written?.Task ?? Task.CompletedTask;
+
+        InputNotAdmittedException refused;
+
+        if (IsTerminal) {
+            refused = new InputNotAdmittedException("Antigravity engine runtime is terminal; this input was dropped.");
+        } else {
+            _logger.LogWarning("Antigravity engine: pending-turns queue full (capacity={Capacity}); rejecting this input.", PendingTurnsCapacity);
+            EmitDaemonNotice(new AcpEventEnvelope(
+                Kind: AcpEventKind.SystemNote,
+                Text: $"Your message was not delivered — this agent's input queue is full ({PendingTurnsCapacity} waiting) "
+                    + "while it works through an earlier message. Send it again once it catches up."));
+            refused = new InputNotAdmittedException("Antigravity engine runtime's pending-turns queue is full; this input was dropped.");
+        }
+
+        if (written is null) throw refused;
+
+        written.TrySetException(refused);
+
+        return written.Task;
+    }
+
+    async Task RunTurnWorkerAsync() {
+        var ct = _ownerCts.Token;
+
+        try {
+            while (await _pendingTurns.Reader.WaitToReadAsync(ct).ConfigureAwait(false)) {
+                while (_pendingTurns.Reader.TryRead(out var turn)) {
+                    await _turnGate.WaitAsync(ct).ConfigureAwait(false);
+
+                    try {
+                        await RunTurnAsync(turn, ct).ConfigureAwait(false);
+                    } finally {
+                        _turnGate.Release();
+                    }
+                }
+            }
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            // Termination.
+        } catch (Exception ex) {
+            _logger.LogError(ex, "Antigravity engine: the turn worker failed (cascade={CascadeId}).", _cascadeId);
+        }
+    }
+
+    async Task RunTurnAsync(PendingTurn pending, CancellationToken ct) {
+        var turn = new TurnState();
+
+        lock (_stateLock) {
+            if (_terminal) {
+                pending.Written?.TrySetException(new InputNotAdmittedException("Antigravity engine runtime is terminal; this input was dropped."));
+                return;
+            }
+
+            _turn       = turn;
+            _reconnects = 1;
+        }
+
+        Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), pending.Text) with { DispatchId = pending.DispatchId }, agentActivity: false);
+        ActivityClock?.SetTurnInFlight(true);
+
+        try {
+            try {
+                await _client.SendAsync(_cascadeId, pending.Text, _modelId, ct).ConfigureAwait(false);
+            } catch (Exception ex) when (!ct.IsCancellationRequested) {
+                _logger.LogWarning(ex, "Antigravity engine: the engine refused a message (cascade={CascadeId}).", _cascadeId);
+                EmitDaemonNotice(new AcpEventEnvelope(
+                    Kind: AcpEventKind.SystemNote,
+                    Text: $"Your message did not reach the agent: {ex.Message}"));
+                pending.Written?.TrySetException(ex);
+
+                return;
+            }
+
+            pending.Written?.TrySetResult();
+            await turn.Done.Task.WaitAsync(ct).ConfigureAwait(false);
+        } finally {
+            lock (_stateLock) {
+                if (ReferenceEquals(_turn, turn)) _turn = null;
+            }
+
+            pending.Written?.TrySetException(new InvalidOperationException("Antigravity engine runtime stopped before this input was delivered."));
+            ActivityClock?.SetTurnInFlight(false);
+        }
+    }
+
+    /// <summary>
+    /// One subscription at a time. The stream can end without an end frame, so an end is treated like an error:
+    /// the runtime resubscribes once per turn while the engine is alive, and goes terminal otherwise — a runtime
+    /// with no subscription would never see its turn finish.
+    /// </summary>
+    async Task RunStreamAsync() {
+        var ct = _ownerCts.Token;
+
+        while (!ct.IsCancellationRequested) {
+            Exception? dropped = null;
+
+            try {
+                await foreach (var frame in _client.StreamAsync("StreamAgentStateUpdates", _subscribeBody, ct).ConfigureAwait(false))
+                    await HandleFrameAsync(frame, ct).ConfigureAwait(false);
+            } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+                return;
+            } catch (Exception ex) {
+                dropped = ex;
+            }
+
+            if (ct.IsCancellationRequested || IsTerminal) return;
+
+            if (_proc.HasExited) {
+                _logger.LogWarning(dropped, "Antigravity engine: the engine exited (code={ExitCode}, cascade={CascadeId}). Log tail: {LogTail}",
+                    _proc.ExitCode, _cascadeId, _proc.LogTail(4096));
+                EnterTerminal(_proc.ExitCode ?? 1);
+
+                return;
+            }
+
+            if (Interlocked.Exchange(ref _reconnects, 0) == 0) {
+                _logger.LogError(dropped, "Antigravity engine: the update stream dropped again (cascade={CascadeId}); treating the agent as exited.", _cascadeId);
+                EnterTerminal(1);
+
+                return;
+            }
+
+            _logger.LogWarning(dropped, "Antigravity engine: the update stream dropped (cascade={CascadeId}); resubscribing.", _cascadeId);
+        }
+    }
+
+    async Task HandleFrameAsync(JsonElement frame, CancellationToken ct) {
+        if (!frame.TryGetProperty("update", out var update)) return;
+
+        foreach (var envelope in _translator.Apply(update)) EmitEnvelope(envelope);
+
+        if (update.TryGetProperty("status", out _)) NoteRunStatus(_translator.RunStatus);
+
+        foreach (var permission in _translator.PendingPermissions) {
+            if (!_answered.Add(permission.StepIndex)) continue;
+
+            var allow = _policy.Allows(permission);
+
+            try {
+                await _client.AnswerPermissionAsync(_cascadeId, permission.StepIndex, allow, allow ? null : DenyInstruction, ct)
+                    .ConfigureAwait(false);
+            } catch (Exception ex) when (!ct.IsCancellationRequested) {
+                // Retried on the next frame that still shows the step waiting.
+                _answered.Remove(permission.StepIndex);
+                _logger.LogWarning(ex, "Antigravity engine: answering the permission prompt on step {Step} failed (cascade={CascadeId}).",
+                    permission.StepIndex, _cascadeId);
+            }
+        }
+    }
+
+    void NoteRunStatus(string? status) {
+        TurnState? finished = null;
+
+        lock (_stateLock) {
+            if (_turn is not { } turn) return;
+
+            if (status == RunningStatus) {
+                turn.SawRunning = true;
+            } else if (status == IdleStatus && turn.SawRunning) {
+                finished = turn;
+                _turn    = null;
+            }
+        }
+
+        finished?.Done.TrySetResult();
+    }
+
+    string NowIso() => _time.GetUtcNow().ToString("o");
+
+    void EmitEnvelope(AcpEventEnvelope env) => Write(env, agentActivity: true);
+
+    /// <summary>Daemon-authored text about the agent; it does not count as the agent being active.</summary>
+    void EmitDaemonNotice(AcpEventEnvelope env) => Write(env, agentActivity: false);
+
+    void Write(AcpEventEnvelope env, bool agentActivity) {
+        // Before the channel write, so a reader woken by it never sees activity the clock has not recorded.
+        if (agentActivity) ActivityClock?.Advance();
+
+        lock (_writeLock) {
+            if (_transcript.Writer.TryWrite(env)) {
+                _journal?.Record(env);
+                return;
+            }
+        }
+
+        _logger.LogDebug("Antigravity engine: dropped a transcript envelope after the transcript closed.");
+    }
+
+    bool EnterTerminal(int exitCode) {
+        TurnState? turn;
+
+        lock (_stateLock) {
+            if (_terminal) return false;
+
+            _terminal = true;
+            _exitCode = exitCode;
+            turn      = _turn;
+            _turn     = null;
+        }
+
+        try {
+            ActivityClock?.SetTurnInFlight(false);
+        } catch (Exception ex) {
+            _logger.LogWarning(ex, "Antigravity engine: activity-clock callback threw while going terminal.");
+        }
+
+        turn?.Done.TrySetResult();
+        _terminalTcs.TrySetResult();
+
+        _pendingTurns.Writer.TryComplete();
+        while (_pendingTurns.Reader.TryRead(out var dropped))
+            dropped.Written?.TrySetException(new InvalidOperationException("Antigravity engine runtime is terminal; this input was never delivered."));
+
+        _transcript.Writer.TryComplete();
+
+        return true;
+    }
+
+    public Task SendSpecialKeyAsync(string key) {
+        _logger.LogDebug("Antigravity engine runtime ignoring SendSpecialKeyAsync({Key}).", key);
+        return Task.CompletedTask;
+    }
+
+    public Task SendRawInputAsync(byte[] data) =>
+        throw new NotSupportedException("Local-attach raw input is a PTY-only surface; the Antigravity engine runtime has no equivalent channel.");
+
+    public void Resize(ushort cols, ushort rows) { }
+
+    public Task RequestGracefulStopAsync() => Task.CompletedTask;
+
+    public async Task WaitForExitAsync(TimeSpan? timeout = null) {
+        if (timeout is not { } t) {
+            await _terminalTcs.Task.ConfigureAwait(false);
+            return;
+        }
+
+        try {
+            await _terminalTcs.Task.WaitAsync(t, _time).ConfigureAwait(false);
+        } catch (TimeoutException) {
+            // Returns silently on timeout, per the interface.
+        }
+    }
+
+    /// <summary>Idempotent. Kills the engine's tree even when the engine itself already exited, since its
+    /// children can outlive it.</summary>
+    public Task TerminateAsync(TimeSpan? timeout = null) {
+        var mine     = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var existing = Interlocked.CompareExchange(ref _termination, mine, null);
+
+        if (existing is not null) return existing.Task;
+
+        _ = TerminateCoreAsync(timeout, mine);
+
+        return mine.Task;
+    }
+
+    async Task TerminateCoreAsync(TimeSpan? timeout, TaskCompletionSource done) {
+        try {
+            await TerminateOnceAsync(timeout).ConfigureAwait(false);
+        } finally {
+            done.TrySetResult();
+        }
+    }
+
+    async Task TerminateOnceAsync(TimeSpan? timeout) {
+        var engineAlive = !_proc.HasExited;
+        EnterTerminal(0);
+
+        if (engineAlive) {
+            try {
+                using var bound = new CancellationTokenSource(CancelBound, _time);
+                await _client.CancelAsync(_cascadeId, bound.Token).WaitAsync(CancelBound, _time).ConfigureAwait(false);
+            } catch (Exception ex) {
+                _logger.LogDebug(ex, "Antigravity engine: cancelling the cascade failed or timed out (cascade={CascadeId}).", _cascadeId);
+            }
+        }
+
+        await _ownerCts.CancelAsync().ConfigureAwait(false);
+
+        try {
+            await _proc.TerminateAsync(timeout).ConfigureAwait(false);
+        } catch (Exception ex) {
+            _logger.LogWarning(ex, "Antigravity engine: killing the engine's process tree failed (pid={Pid}).", _proc.Pid);
+        }
+    }
+
+    public async ValueTask DisposeAsync() {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+
+        await TerminateAsync(JoinBound).ConfigureAwait(false);
+
+        var joined = true;
+
+        try {
+            await Task.WhenAll(_streamTask, _turnWorkerTask).WaitAsync(JoinBound, _time).ConfigureAwait(false);
+        } catch (Exception ex) {
+            joined = false;
+            _logger.LogDebug(ex, "Antigravity engine: the runtime's loops did not join within the dispose budget.");
+        }
+
+        // Asked before disposing the handle: a disposed process reads as exited whether or not it is.
+        var engineExited = _proc.HasExited;
+
+        try {
+            await _proc.DisposeAsync().ConfigureAwait(false);
+        } catch (Exception ex) {
+            _logger.LogDebug(ex, "Antigravity engine: disposing the engine process failed.");
+        }
+
+        _ownerCts.Dispose();
+
+        if (_onDisposed is null) return;
+
+        // The callback deletes the launch home, which holds the conversation; deleting it under a live engine would
+        // leave the engine writing into an unlinked path, so an unconfirmed exit leaves it for the startup sweep.
+        if (!joined || !engineExited) {
+            _logger.LogWarning(
+                "Antigravity engine: could not confirm the engine exited (pid={Pid}, loopsJoined={Joined}); leaving its home for the startup sweep.",
+                _proc.Pid, joined);
+
+            return;
+        }
+
+        try {
+            _onDisposed();
+        } catch (Exception ex) {
+            _logger.LogWarning(ex, "Antigravity engine: the runtime's disposal callback failed.");
+        }
+    }
+
+    static JsonElement SubscribeBody(string cascadeId) {
+        using var buffer = new MemoryStream();
+
+        using (var writer = new Utf8JsonWriter(buffer)) {
+            writer.WriteStartObject();
+            writer.WriteString("conversationId", cascadeId);
+            writer.WriteString("subscriberId", "kcap");
+            writer.WriteEndObject();
+        }
+
+        using var doc = JsonDocument.Parse(buffer.ToArray());
+
+        return doc.RootElement.Clone();
+    }
+}
