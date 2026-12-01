@@ -27,6 +27,7 @@ public static class GroupTimeline {
         var detail = input.Detail;
         var segments = Segments(detail, input.Entries);
         var owners = Owners(detail);
+        var introduced = Introductions(detail);
         var cutoff = detail.HostCutoffEventNumber ?? -1;
         var opening = new List<TimelineLine>();
         var blocks = new List<(DateTimeOffset At, int Rank, List<(string Key, ProjectedLine Line, DateTimeOffset At)> Lines)>();
@@ -39,6 +40,7 @@ public static class GroupTimeline {
 
         foreach (var (sessionId, lines) in input.Sessions.OrderBy(s => s.Key, StringComparer.Ordinal)) {
             var isHost = sessionId == detail.HostSessionId;
+            var introducedThrough = introduced.GetValueOrDefault(sessionId, long.MinValue);
             var owner = owners.GetValueOrDefault(sessionId);
             List<(string Key, ProjectedLine Line, DateTimeOffset At)>? run = null;
             var runAt = default(DateTimeOffset);
@@ -55,6 +57,8 @@ public static class GroupTimeline {
             }
 
             foreach (var line in lines) {
+                // Dropped before runs form, so an introduction made before the switch never reads as a late answer.
+                if (line.Offset <= introducedThrough) continue;
                 var at = TimeOf(line) ?? previous ?? detail.CreatedAt;
                 previous = at;
                 if (isHost && line.Offset <= cutoff) {
@@ -122,6 +126,14 @@ public static class GroupTimeline {
 
     static string? SessionOf(GroupChatDetailDto detail, GroupChatParticipantDto participant) =>
         participant.IsHost ? detail.HostSessionId : participant.SessionId;
+
+    /// A guest's introduction is hidden: its session's lines through the event the server names.
+    static Dictionary<string, long> Introductions(GroupChatDetailDto detail) {
+        var introduced = new Dictionary<string, long>(StringComparer.Ordinal);
+        foreach (var participant in detail.Participants)
+            if (participant is { IsHost: false, SessionId: { } session, IntroducedThrough: { } through }) introduced[session] = through;
+        return introduced;
+    }
 
     static Dictionary<string, GroupChatParticipantDto> Owners(GroupChatDetailDto detail) {
         var owners = new Dictionary<string, GroupChatParticipantDto>(StringComparer.Ordinal);

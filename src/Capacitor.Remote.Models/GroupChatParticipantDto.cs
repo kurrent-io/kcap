@@ -12,4 +12,6 @@ public sealed record GroupChatParticipantDto {
     [JsonPropertyName("agent_id")]            public string? AgentId { get; init; }
     [JsonPropertyName("session_id")]          public string? SessionId { get; init; }
     [JsonPropertyName("earlier_session_ids")] public string[] EarlierSessionIds { get; init; } = [];
+    /// The last event number of <see cref="SessionId"/> that belongs to the guest's hidden introduction; null when none.
+    [JsonPropertyName("introduced_through")]  public long? IntroducedThrough { get; init; }
 }

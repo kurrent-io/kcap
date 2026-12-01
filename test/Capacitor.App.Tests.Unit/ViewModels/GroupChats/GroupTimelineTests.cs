@@ -114,6 +114,57 @@ public class GroupTimelineTests {
         await Assert.That(built[2].Key).IsEqualTo("late:h:3");
     }
 
+    /// The guest's introduction runs before the switch that makes it main; dropping it first means no late-answer note survives it.
+    [Test]
+    public async Task An_introduced_guest_made_main_shows_nothing_of_its_introduction() {
+        var detail = Detail() with { Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedThrough = 2 }] };
+        var built = GroupTimeline.Build(new(detail, [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on")],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> {
+                [HostSession] = [],
+                [CodexSession] = [
+                    Prompt(1, T0.AddSeconds(3), "<intro>"), Text(2, T0.AddSeconds(4), "understood"),
+                    Prompt(3, T0.AddSeconds(8), "<envelope>…go on"), Text(4, T0.AddSeconds(9), "on it"),
+                ],
+            }), Label);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "go on", "on it" }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_run_at_the_switch_instant_belongs_to_the_new_main() {
+        var built = Build(entries: [MainChanged(1, T0.AddSeconds(5), "codex")],
+            codex: [Prompt(1, T0.AddSeconds(5), "<envelope>…go"), Text(2, T0.AddSeconds(5), "going")]);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "going" }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Runs_at_the_same_instant_order_by_session_id() {
+        var built = Build(
+            host: [Prompt(3, T0.AddSeconds(10), "<envelope>…a"), Text(4, T0.AddSeconds(10), "from host")],
+            codex: [Prompt(1, T0.AddSeconds(10), "<envelope>…b"), Text(2, T0.AddSeconds(10), "from codex")]);
+
+        await Assert.That(built.Select(l => l.Key).Where(k => !k.StartsWith("late:", StringComparison.Ordinal)))
+            .IsEquivalentTo(new[] { "c:2", "h:4" }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_run_in_a_participants_earlier_session_is_that_participants() {
+        var detail = Detail() with { Participants = [Detail().Participants[0], Detail().Participants[1] with { EarlierSessionIds = ["c0"] }] };
+        var built = GroupTimeline.Build(new(detail, [MainChanged(1, T0.AddSeconds(5), "codex"), MainChanged(2, T0.AddSeconds(20), "host")],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> {
+                ["c0"] = [
+                    Prompt(1, T0.AddSeconds(6), "<envelope>…go"), Text(2, T0.AddSeconds(7), "earlier session"),
+                    Prompt(3, T0.AddSeconds(25), "<envelope>…more"), Text(4, T0.AddSeconds(26), "after the switch back"),
+                ],
+            }), Label);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] {
+            "Codex is now the main agent", "earlier session", "Claude is now the main agent",
+            "Codex answered a message sent before the switch", "after the switch back",
+        }, CollectionOrdering.Matching);
+    }
+
     [Test]
     public async Task A_join_reads_as_one_line() {
         var built = Build(entries: [Joined(1, T0.AddSeconds(3), "codex"), MainChanged(2, T0.AddSeconds(3), "codex")]);

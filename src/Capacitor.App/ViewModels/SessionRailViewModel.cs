@@ -28,6 +28,8 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
 
     readonly CompositeDisposable _disposables = new();
     readonly IAgentDirectory _directory;
+    /// Groups whose host row the current filter shows; their participants stay hidden behind it.
+    IReadOnlySet<string> _hostedGroups = FrozenSet<string>.Empty;
     readonly IServerSessionsService? _sessions;
     readonly Action<RailPreferences>? _persist;
     readonly TimeProvider _time;
@@ -419,6 +421,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .Subscribe(_ => QualifyRepositoryLabels())
             .DisposeWith(_disposables);
         directory.Rows.Connect()
+            .ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(_ => RefilterWhenHostsChange())
+            .DisposeWith(_disposables);
+        directory.Rows.Connect()
             .Filter(_stateFilter)
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Group(GroupKeyOf, _regroup)
@@ -435,7 +441,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .DisposeWith(_disposables);
         directory.Rows.Connect()
             .Filter(_stateChanges.Select(state => (Func<AgentRow, bool>)(row => StateMatches(state, row))))
-            .QueryWhenChanged(rows => rows.Items.Where(row => !IsParticipant(row)).SelectMany(VendorsOf)
+            .QueryWhenChanged(rows => CountedVendors(rows.Items)
                 .CountBy(vendor => vendor, StringComparer.OrdinalIgnoreCase)
                 .ToDictionary(StringComparer.OrdinalIgnoreCase))
             .ObserveOn(RxSchedulers.MainThreadScheduler)
@@ -528,17 +534,40 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         var selected = _selectedSessionKey;
         IReadOnlySet<string>? shown = _hiddenHarnesses.Count == 0 ? null
             : Harnesses.Where(IsShown).Select(h => h.Vendor).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-        return row => Admits(state, shown, row, selected);
+        var hosted = _hostedGroups = HostedGroups(_directory.Rows.Items, state, shown, selected);
+        return row => Admits(state, shown, row, selected, hosted);
+    }
+
+    /// A row joining or leaving can show or hide a host row, and with it the participants behind it.
+    void RefilterWhenHostsChange() {
+        IReadOnlySet<string>? shown = _hiddenHarnesses.Count == 0 ? null
+            : Harnesses.Where(IsShown).Select(h => h.Vendor).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
+        if (!HostedGroups(_directory.Rows.Items, _state, shown, _selectedSessionKey).SetEquals(_hostedGroups))
+            _stateFilter.OnNext(StateFilter());
+    }
+
+    static IReadOnlySet<string> HostedGroups(IEnumerable<AgentRow> rows, RailState state, IReadOnlySet<string>? shown, string? selected) {
+        var hosted = rows.Where(row => row.GroupChat is { Role: GroupChatRoles.Host } && AdmitsOwn(state, shown, row, selected))
+            .Select(row => row.GroupChat!.GroupId).ToFrozenSet(StringComparer.Ordinal);
+        return hosted.Count == 0 ? FrozenSet<string>.Empty : hosted;
     }
 
     /// A row the workspace is on is always shown, whatever the filters say. A null harness set shows
     /// every vendor, one this build has never heard of included; a narrowed one shows only its own.
-    /// A group chat participant never shows, selected or not: its conversation is the host's row.
-    internal static bool Admits(RailState state, IReadOnlySet<string>? shownHarnesses, AgentRow row, string? selectedKey) =>
-        !IsParticipant(row)
-        && (row.Key == selectedKey || (StateMatches(state, row) && (shownHarnesses is null || HarnessShown(shownHarnesses, row))));
+    /// A group chat participant never shows while its host's row does, selected or not: its conversation is that row.
+    internal static bool Admits(RailState state, IReadOnlySet<string>? shownHarnesses, AgentRow row, string? selectedKey, IReadOnlySet<string> hostedGroups) =>
+        !(row.GroupChat is { Role: GroupChatRoles.Participant } group && hostedGroups.Contains(group.GroupId))
+        && AdmitsOwn(state, shownHarnesses, row, selectedKey);
 
-    static bool IsParticipant(AgentRow row) => row.GroupChat is { Role: GroupChatRoles.Participant };
+    static bool AdmitsOwn(RailState state, IReadOnlySet<string>? shownHarnesses, AgentRow row, string? selectedKey) =>
+        row.Key == selectedKey || (StateMatches(state, row) && (shownHarnesses is null || HarnessShown(shownHarnesses, row)));
+
+    /// Counted like its row: a participant behind a listed host counts as that host's.
+    static IEnumerable<string> CountedVendors(IEnumerable<AgentRow> items) {
+        var rows = items.ToList();
+        var hosts = rows.Where(row => row.GroupChat is { Role: GroupChatRoles.Host }).Select(row => row.GroupChat!.GroupId).ToHashSet(StringComparer.Ordinal);
+        return rows.Where(row => !(row.GroupChat is { Role: GroupChatRoles.Participant } group && hosts.Contains(group.GroupId))).SelectMany(VendorsOf);
+    }
 
     static bool HarnessShown(IReadOnlySet<string> shownHarnesses, AgentRow row) => VendorsOf(row).Any(shownHarnesses.Contains);
 

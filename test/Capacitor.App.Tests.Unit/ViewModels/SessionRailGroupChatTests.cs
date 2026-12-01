@@ -103,6 +103,34 @@ public class SessionRailGroupChatTests {
         });
     }
 
+    /// A guest is hidden only behind a host row the rail shows; otherwise its session would have no row at all.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_participant_whose_host_row_is_not_shown_stays_listed() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            directory.Rows.AddOrUpdate([
+                Row("p1", "codex", group: Participant()),
+                Row("p2", "gemini", group: Participant() with { GroupId = "g2" }),
+                Row("host2", "claude", group: Host("gemini") with { GroupId = "g2" }),
+            ]);
+            using var rail = Build(directory);
+
+            await Assert.That(Shown(rail)).IsEqualTo("host2,p1");
+            await Assert.That(Option(rail, "codex").Count).IsEqualTo(1);
+            await Assert.That(Option(rail, "gemini").Count).IsEqualTo(1);
+
+            await Option(rail, "gemini").OnlyCommand.Execute();
+            await Assert.That(Shown(rail)).IsEqualTo("host2");
+
+            await Option(rail, "codex").OnlyCommand.Execute();
+            await Assert.That(Shown(rail)).IsEqualTo("p1");
+
+            directory.Rows.AddOrUpdate(Row("host1", "claude", group: Host("codex")));
+            await Assert.That(Shown(rail)).IsEqualTo("host1");
+        });
+    }
+
     /// Rows outside a group admit by selection, state and harness alone.
     [Test]
     [Arguments(RailState.All, null, null, true)]
@@ -114,6 +142,6 @@ public class SessionRailGroupChatTests {
     [Arguments(RailState.All, "codex", "local:a", true)]
     public async Task Rows_outside_a_group_filter_as_before(RailState state, string? shown, string? selected, bool admitted) {
         IReadOnlySet<string>? harnesses = shown is null ? null : new[] { shown }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-        await Assert.That(SessionRailViewModel.Admits(state, harnesses, Row("a", "claude"), selected)).IsEqualTo(admitted);
+        await Assert.That(SessionRailViewModel.Admits(state, harnesses, Row("a", "claude"), selected, FrozenSet<string>.Empty)).IsEqualTo(admitted);
     }
 }
