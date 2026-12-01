@@ -691,11 +691,13 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     /// <summary>Applied at once in the bridge where the launch already holds the new posture: read-only needs a launch
     /// that asks for every write and loaded no MCP server of its own, and a launch that loaded none keeps them from a
-    /// writer.</summary>
+    /// writer. A vendor that does not enforce read-only gains nothing from a relaunch but the bridge's refusal, so it is
+    /// always applied.</summary>
     public ValueTask<string> SetPostureAsync(string posture, CancellationToken ct) {
-        var live = posture == AgentPostures.ReadOnly
-            ? _launchPosture is { AsksForWrites: true, ExcludesAmbientMcp: true }
-            : !_launchPosture.ExcludesAmbientMcp;
+        var live = !_launchPosture.Enforces
+                || (posture == AgentPostures.ReadOnly
+                        ? _launchPosture is { AsksForWrites: true, ExcludesAmbientMcp: true }
+                        : !_launchPosture.ExcludesAmbientMcp);
         if (_interactionBridge is null || !live) return ValueTask.FromResult(AgentPostureOutcomes.RelaunchRequired);
 
         _interactionBridge.Posture = posture;

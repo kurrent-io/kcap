@@ -940,7 +940,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         ) {
         SharedWorkspaceHolds = sharedWorkspaceHolds ?? new SharedWorkspaceHolds(config.Store.StateDirectory(config.Name), time);
         SharedWorkspaces     = new SharedWorkspaceCommands(SharedWorkspaceHolds, this, worktreeManager, logger);
-        Postures             = new SetAgentPostureHandler(id => _agents.GetValueOrDefault(id), RecordPosture);
+        Postures             = new SetAgentPostureHandler(id => _agents.GetValueOrDefault(id), RecordPosture, PostureEnforcementOf);
         _recorder        = recorder;
         _attachments     = attachments;
         if (attachments is not null) attachments.Hosts = Hosts;
@@ -7085,6 +7085,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     }
 
     /// <summary>The bridge is up and the kcap handed to agents is this daemon's own, so it has <c>mcp context</c>.</summary>
+    AgentPostureEnforcement? PostureEnforcementOf(AgentInstance agent) =>
+        _runtimeFactories.TryGetValue(agent.Vendor, out var factory) ? factory.PostureEnforcement : null;
+
     bool ContextServerReady() => _permissionBridge.BaseUrl is not null && _config.OwnCliKnown;
 
     ContextBridge? MintContextBridge(string agentId, AgentActivityClock clock) {
