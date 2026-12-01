@@ -37,6 +37,16 @@ internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimePr
 
     public bool IsHeld(string path) => FindByPath(path)?.IsHeld == true;
 
+    /// <summary>False while the file could not be read: then no path's absence from the holds proves it unheld.</summary>
+    public bool IsComplete {
+        get {
+            lock (_lock) {
+                Entries();
+                return _complete;
+            }
+        }
+    }
+
     public IReadOnlyList<string> HeldPaths() {
         lock (_lock) return [.. Entries().Where(e => e.IsHeld).Select(e => e.Path)];
     }
@@ -45,19 +55,20 @@ internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimePr
     /// it, keeping its path while agents still hold it; a finished one starts over at <paramref name="path"/>.</summary>
     public SharedWorkspaceHold Adopt(string workspaceId, string path, string hostAgentId) {
         lock (_lock) {
-            var index = Entries().FindIndex(e => e.WorkspaceId == workspaceId);
-            if (index >= 0 && _entries![index] is { FinalOutcome: null, WorkspaceHeld: true } held) return held;
+            var entries = Draft();
+            var index   = entries.FindIndex(e => e.WorkspaceId == workspaceId);
+            if (index >= 0 && entries[index] is { FinalOutcome: null, WorkspaceHeld: true } held) return held;
 
-            var hold = index >= 0 && _entries![index] is { FinalOutcome: null } released
+            var hold = index >= 0 && entries[index] is { FinalOutcome: null } released
                 ? released with {
                     Agents = released.Agents.Contains(hostAgentId) ? released.Agents : [.. released.Agents, hostAgentId],
                     WorkspaceHeld = true, UpdatedAt = time.GetUtcNow(),
                 }
                 : new SharedWorkspaceHold(workspaceId, CanonicalPath.Resolve(path), [hostAgentId], true, null, time.GetUtcNow());
 
-            if (index >= 0) _entries![index] = hold;
-            else _entries!.Add(hold);
-            Save();
+            if (index >= 0) entries[index] = hold;
+            else entries.Add(hold);
+            Commit(entries);
 
             return hold;
         }
@@ -68,18 +79,19 @@ internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimePr
     /// <paramref name="releasedId"/> is no longer a live, released hold.</summary>
     public SharedWorkspaceHold? TakeOver(string releasedId, string workspaceId, string hostAgentId) {
         lock (_lock) {
-            var old = Entries().FindIndex(e => e.WorkspaceId == releasedId);
-            if (old < 0 || _entries![old] is not { FinalOutcome: null, WorkspaceHeld: false } released) return null;
+            var entries = Draft();
+            var old     = entries.FindIndex(e => e.WorkspaceId == releasedId);
+            if (old < 0 || entries[old] is not { FinalOutcome: null, WorkspaceHeld: false } released) return null;
 
             var now  = time.GetUtcNow();
             var hold = new SharedWorkspaceHold(workspaceId, released.Path, [hostAgentId], true, null, now);
-            _entries[old] = released with { Agents = [], FinalOutcome = SharedWorkspaceOutcomes.Released, UpdatedAt = now };
+            entries[old] = released with { Agents = [], FinalOutcome = SharedWorkspaceOutcomes.Released, UpdatedAt = now };
 
-            var index = _entries.FindIndex(e => e.WorkspaceId == workspaceId);
-            if (index >= 0) _entries[index] = hold;
-            else _entries.Add(hold);
-            DropOldTombstones();
-            Save();
+            var index = entries.FindIndex(e => e.WorkspaceId == workspaceId);
+            if (index >= 0) entries[index] = hold;
+            else entries.Add(hold);
+            DropOldTombstones(entries);
+            Commit(entries);
 
             return hold;
         }
@@ -88,23 +100,25 @@ internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimePr
     /// <summary>No effect on an unknown or finished workspace.</summary>
     public void AddHolder(string workspaceId, string agentId) {
         lock (_lock) {
-            var index = Entries().FindIndex(e => e.WorkspaceId == workspaceId && e.FinalOutcome is null);
-            if (index < 0 || _entries![index].Agents.Contains(agentId)) return;
+            var entries = Draft();
+            var index   = entries.FindIndex(e => e.WorkspaceId == workspaceId && e.FinalOutcome is null);
+            if (index < 0 || entries[index].Agents.Contains(agentId)) return;
 
-            _entries[index] = _entries[index] with { Agents = [.. _entries[index].Agents, agentId], UpdatedAt = time.GetUtcNow() };
-            Save();
+            entries[index] = entries[index] with { Agents = [.. entries[index].Agents, agentId], UpdatedAt = time.GetUtcNow() };
+            Commit(entries);
         }
     }
 
     /// <summary>The hold the agent left, when that left it holding nothing; otherwise null.</summary>
     public SharedWorkspaceHold? RemoveHolder(string agentId) {
         lock (_lock) {
-            var index = Entries().FindIndex(e => e.FinalOutcome is null && e.Agents.Contains(agentId));
+            var entries = Draft();
+            var index   = entries.FindIndex(e => e.FinalOutcome is null && e.Agents.Contains(agentId));
             if (index < 0) return null;
 
-            var hold = _entries![index] with { Agents = [.. _entries[index].Agents.Where(a => a != agentId)], UpdatedAt = time.GetUtcNow() };
-            _entries[index] = hold;
-            Save();
+            var hold = entries[index] with { Agents = [.. entries[index].Agents.Where(a => a != agentId)], UpdatedAt = time.GetUtcNow() };
+            entries[index] = hold;
+            Commit(entries);
 
             return hold.IsHeld ? null : hold;
         }
@@ -113,14 +127,15 @@ internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimePr
     /// <summary>A finished workspace comes back as its tombstone, unchanged.</summary>
     public SharedWorkspaceHold? ReleaseWorkspace(string workspaceId) {
         lock (_lock) {
-            var index = Entries().FindIndex(e => e.WorkspaceId == workspaceId);
+            var entries = Draft();
+            var index   = entries.FindIndex(e => e.WorkspaceId == workspaceId);
             if (index < 0) return null;
-            if (_entries![index].FinalOutcome is not null || !_entries[index].WorkspaceHeld) return _entries[index];
+            if (entries[index].FinalOutcome is not null || !entries[index].WorkspaceHeld) return entries[index];
 
-            _entries[index] = _entries[index] with { WorkspaceHeld = false, UpdatedAt = time.GetUtcNow() };
-            Save();
+            entries[index] = entries[index] with { WorkspaceHeld = false, UpdatedAt = time.GetUtcNow() };
+            Commit(entries);
 
-            return _entries[index];
+            return entries[index];
         }
     }
 
@@ -129,20 +144,28 @@ internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimePr
     /// beyond <see cref="TombstoneCapacity"/> are dropped.</summary>
     public void Finish(string workspaceId, string outcome) {
         lock (_lock) {
-            var index = Entries().FindIndex(e => e.WorkspaceId == workspaceId);
-            if (index < 0 || _entries![index].FinalOutcome is not null) return;
+            var entries = Draft();
+            var index   = entries.FindIndex(e => e.WorkspaceId == workspaceId);
+            if (index < 0 || entries[index].FinalOutcome is not null) return;
 
-            _entries[index] = _entries[index] with { Agents = [], WorkspaceHeld = false, FinalOutcome = outcome, UpdatedAt = time.GetUtcNow() };
-            DropOldTombstones();
-            Save();
+            entries[index] = entries[index] with { Agents = [], WorkspaceHeld = false, FinalOutcome = outcome, UpdatedAt = time.GetUtcNow() };
+            DropOldTombstones(entries);
+            Commit(entries);
         }
     }
 
-    void DropOldTombstones() {
-        var entries    = _entries!;
+    static void DropOldTombstones(List<SharedWorkspaceHold> entries) {
         var tombstones = entries.Where(e => e.FinalOutcome is not null).ToList();
         foreach (var old in tombstones.OrderBy(e => e.UpdatedAt).Take(tombstones.Count - TombstoneCapacity))
             entries.Remove(old);
+    }
+
+    /// <summary>A copy to change: memory takes it only once the file has (<see cref="Commit"/>).</summary>
+    List<SharedWorkspaceHold> Draft() => [.. Entries()];
+
+    void Commit(List<SharedWorkspaceHold> entries) {
+        Save(entries);
+        _entries = entries;
     }
 
     List<SharedWorkspaceHold> Entries() {
@@ -172,13 +195,13 @@ internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimePr
         return _complete;
     }
 
-    void Save() {
+    void Save(List<SharedWorkspaceHold> entries) {
         if (!Directory.Exists(stateDirectory)) OwnerOnlyDirectory.Ensure(stateDirectory);
 
         var temp = _path + ".tmp-" + Guid.NewGuid().ToString("N")[..8];
         try {
             using (var stream = OwnerOnlyFile.CreateNew(temp)) {
-                JsonSerializer.Serialize(stream, new Document(_complete, _entries!), SharedWorkspaceHoldsJsonContext.Default.Document);
+                JsonSerializer.Serialize(stream, new Document(_complete, entries), SharedWorkspaceHoldsJsonContext.Default.Document);
                 stream.Flush(flushToDisk: true);
             }
 
