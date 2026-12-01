@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 

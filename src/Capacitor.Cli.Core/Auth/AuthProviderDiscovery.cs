@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Net.Http.Json;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 

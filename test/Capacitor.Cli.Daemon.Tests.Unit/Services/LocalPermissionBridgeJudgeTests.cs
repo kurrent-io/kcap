@@ -1,5 +1,4 @@
 using TUnit.Assertions.Enums;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Http;

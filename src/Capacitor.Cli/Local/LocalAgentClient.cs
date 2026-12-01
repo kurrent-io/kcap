@@ -26,7 +26,7 @@ internal static class LocalAgentClient {
         } catch (Exception ex) when (ex is SocketException or IOException) {
             // A ledgered agent's daemon may be restarting: the reconnect window covers the opening connection too.
             if (reconnect?.Ledger() is null) {
-                await Console.Error.WriteLineAsync($"kcap: cannot connect to daemon at {socketPath}: {ex.Message}");
+                await Console.Error.WriteLineAsync($"kcap: cannot connect to daemon at {socketPath}: {ex.Message}", outerCt);
 
                 return 1;
             }
@@ -117,7 +117,7 @@ internal static class LocalAgentClient {
 
                     // A refused attach to an agent a restart left interrupted: its reason says more.
                     if (attached || reconnect is null || !await ReportInterruptedAsync(reconnect))
-                        await Console.Error.WriteLineAsync($"\r\nkcap: {f.Text}");
+                        await Console.Error.WriteLineAsync($"\r\nkcap: {f.Text}", outerCt);
                     exitCode = 1;
 
                     return true;
@@ -176,7 +176,7 @@ internal static class LocalAgentClient {
             if (r.Ledger() is not { State: ResumeState.Interrupted } entry) return false;
 
             await Console.Error.WriteLineAsync(
-                $"\r\nkcap: {r.AgentId} was interrupted ({entry.LastError ?? "no reason recorded"}). Retry with `kcap agent resume {r.AgentId}`.");
+                $"\r\nkcap: {r.AgentId} was interrupted ({entry.LastError ?? "no reason recorded"}). Retry with `kcap agent resume {r.AgentId}`.", outerCt);
 
             return true;
         }
@@ -187,7 +187,7 @@ internal static class LocalAgentClient {
 
             while (true) {
                 if (r.Ledger() is null) {
-                    await Console.Error.WriteLineAsync($"\r\nkcap: {r.AgentId} was not resumed — see `kcap agent ls`.");
+                    await Console.Error.WriteLineAsync($"\r\nkcap: {r.AgentId} was not resumed — see `kcap agent ls`.", outerCt);
 
                     return null;
                 }
@@ -197,7 +197,7 @@ internal static class LocalAgentClient {
                 var remaining = deadline - time.GetUtcNow();
 
                 if (remaining <= TimeSpan.Zero) {
-                    await Console.Error.WriteLineAsync("\r\nkcap: lost connection to the daemon");
+                    await Console.Error.WriteLineAsync("\r\nkcap: lost connection to the daemon", outerCt);
 
                     return null;
                 }
@@ -261,7 +261,7 @@ internal static class LocalAgentClient {
             exitCode = 1;
 
             if (reconnect is null || reconnect.Ledger() is null) {
-                await Console.Error.WriteLineAsync("\r\nkcap: lost connection to the daemon");
+                await Console.Error.WriteLineAsync("\r\nkcap: lost connection to the daemon", outerCt);
 
                 break;
             }
@@ -270,7 +270,7 @@ internal static class LocalAgentClient {
 
             if (!announced) {
                 announced = true;
-                await Console.Error.WriteLineAsync($"\r\ndaemon restarting; waiting for {reconnect.AgentId} to resume…");
+                await Console.Error.WriteLineAsync($"\r\ndaemon restarting; waiting for {reconnect.AgentId} to resume…", outerCt);
             }
 
             var attempt = ReconnectAsync(reconnect);

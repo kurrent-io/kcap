@@ -1,7 +1,7 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <AssemblyName>kcap-daemon</AssemblyName>
 
         <PublishAot>true</PublishAot>
@@ -75,11 +75,9 @@
          silently package an x64 .so); release.yml's per-RID matrix already satisfies this;
          local `dotnet build`/`dotnet publish` with no explicit -r builds for the CURRENT host
          RID only, which is also always native.
-         RID isolation: no custom RID-suffixed output directory is needed; the .NET SDK already
-         sets AppendRuntimeIdentifierToOutputPath=true by default, so $(OutputPath) itself already
-         varies per RID once -r is specified (verified locally: a plain build lands at
-         bin/Debug/net10.0/, a `-r osx-arm64` publish at bin/Release/net10.0/osx-arm64/); adding
-         another $(RuntimeIdentifier) segment on top would double-nest and break the copy step. -->
+         $(OutputPath) already varies per RID once -r is given (AppendRuntimeIdentifierToOutputPath
+         defaults to true), so another $(RuntimeIdentifier) segment would double-nest and break
+         the copy step. -->
     <Target Name="CompilePtyShim" BeforeTargets="Build;Publish" Condition="!$(RuntimeIdentifier.StartsWith('win')) And !$([MSBuild]::IsOSPlatform('Windows'))">
         <!-- -fPIC is harmless on macOS and required for a correctly-relocatable .so on Linux
              (the old macOS-only target never needed it; position-independence is the default

@@ -24,13 +24,13 @@ public static class CursorVerifyAppendOnlyCommand {
 
         if (string.IsNullOrEmpty(path)) {
             await Console.Error.WriteLineAsync(
-                "Usage: kcap cursor-verify-appendonly --path <file> [--duration-seconds 60] [--interval-seconds 1]");
+                "Usage: kcap cursor-verify-appendonly --path <file> [--duration-seconds 60] [--interval-seconds 1]", ct);
 
             return 1;
         }
 
         if (!File.Exists(path)) {
-            await Console.Error.WriteLineAsync($"File not found: {path}");
+            await Console.Error.WriteLineAsync($"File not found: {path}", ct);
 
             return 1;
         }
@@ -69,18 +69,18 @@ public static class CursorVerifyAppendOnlyCommand {
         }
 
         await Console.Out.WriteLineAsync(
-            $"cursor-verify-appendonly: {samples.Count} samples of '{path}' over {durationSeconds}s (interval {intervalSeconds}s)");
+            $"cursor-verify-appendonly: {samples.Count} samples of '{path}' over {durationSeconds}s (interval {intervalSeconds}s)", ct);
 
         if (failures.Count == 0) {
-            await Console.Out.WriteLineAsync("PASS — append-only held across every sampled pair.");
+            await Console.Out.WriteLineAsync("PASS — append-only held across every sampled pair.", ct);
 
             return 0;
         }
 
-        await Console.Out.WriteLineAsync($"FAIL — {failures.Count} prefix-stability violation(s):");
+        await Console.Out.WriteLineAsync($"FAIL — {failures.Count} prefix-stability violation(s):", ct);
 
         foreach (var failure in failures) {
-            await Console.Out.WriteLineAsync($"  {failure}");
+            await Console.Out.WriteLineAsync($"  {failure}", ct);
         }
 
         return 1;
