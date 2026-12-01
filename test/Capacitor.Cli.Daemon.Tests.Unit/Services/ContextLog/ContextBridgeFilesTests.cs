@@ -67,7 +67,7 @@ public class ContextBridgeFilesTests {
     public async Task Leftovers_from_an_earlier_run_are_swept_at_start() {
         var leftover = ContextBridgeFiles.Write(Tmp.Path, Url);
         var config   = ContextServerConfigFiles.WriteClaude(
-            ContextServerLaunch.For(Tmp.Path, "agent-old", leftover, [ContextServerWire.ReadLog]), "kcap");
+            ContextServerLaunch.For(Tmp.Path, leftover, [ContextServerWire.ReadLog]), "kcap");
 
         ContextBridgeFiles.DeleteLeftovers(Tmp.Path);
         ContextServerConfigFiles.DeleteLeftovers(Tmp.Path);

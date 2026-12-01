@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Capacitor.Cli.Daemon.Services.ContextLog;
 
-/// <summary>The per-agent MCP config a Claude launch reads the reserved context server from. It lives in an
+/// <summary>The per-launch MCP config a Claude launch reads the reserved context server from. It lives in an
 /// owner-only directory under the state directory, never in the worktree another participant shares.</summary>
 internal static class ContextServerConfigFiles {
     const string DirectoryName = "context-mcp";
@@ -10,8 +10,8 @@ internal static class ContextServerConfigFiles {
     const UnixFileMode OwnerOnlyDirectory = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
     const UnixFileMode OwnerOnlyFile      = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
-    public static string PathFor(string stateDirectory, string agentId) =>
-        Path.Combine(stateDirectory, DirectoryName, AgentFileNames.For(agentId) + ".json");
+    public static string PathFor(string stateDirectory, string serverId) =>
+        Path.Combine(stateDirectory, DirectoryName, serverId + ".json");
 
     /// <summary>Writes <c>{"mcpServers":{"&lt;ServerId&gt;":{command,args,env}}}</c> to <see cref="ContextServerLaunch.ConfigPath"/>
     /// at 0600 and returns that path.</summary>
