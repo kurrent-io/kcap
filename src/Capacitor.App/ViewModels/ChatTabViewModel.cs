@@ -2156,6 +2156,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                         cursor.OpenShell = null;
                         cursor.Fresh.Add(new ShellCommandItem("") { Output = e.Text ?? "" });
                         break;
+                    case AcpEventKind.SystemNote when e.ToolKind == ChatDisplayKind.MainSwitch:
+                        cursor.OpenGroup = null;
+                        cursor.OpenShell = null;
+                        cursor.Fresh.Add(new MainSwitchItem(e.Text ?? "", e.ToolName ?? ""));
+                        break;
                     case AcpEventKind.SystemNote:
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;

@@ -3,7 +3,7 @@ using Capacitor.App.ViewModels;
 namespace Capacitor.App.Tests.Unit.ViewModels;
 
 /// A hand-driven paged feed: the test queues a seed, appended lines, an older page or a verdict, and each raises Changed.
-sealed class FakePagedFeed(string key = "") : IPagedTranscriptFeed {
+sealed class FakePagedFeed : IPagedTranscriptFeed {
     readonly Lock _lock = new();
     readonly List<ProjectedLine> _lines = [];
     readonly List<ProjectedLine> _older = [];
@@ -12,7 +12,6 @@ sealed class FakePagedFeed(string key = "") : IPagedTranscriptFeed {
     bool _hasOlder;
     long? _offset;
 
-    public string Key { get; } = key;
     public event Action? Changed;
     public int OlderRequests { get; private set; }
     public int Disposals { get; private set; }

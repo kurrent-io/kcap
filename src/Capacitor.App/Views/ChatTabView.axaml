@@ -527,6 +527,18 @@
                         </Border>
                     </StackPanel>
                 </DataTemplate>
+                <DataTemplate x:DataType="vm:MainSwitchItem">
+                    <Grid ColumnDefinitions="*,Auto,*" Margin="{DynamicResource KcapTranscriptGap}"
+                          AutomationProperties.Name="{Binding Text}">
+                        <Border Grid.Column="0" Height="1" VerticalAlignment="Center" Background="{StaticResource KcapBorderBrush}" />
+                        <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="6" Margin="8,0" VerticalAlignment="Center">
+                            <ContentControl VerticalAlignment="Center" AutomationProperties.AccessibilityView="Raw"
+                                            Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
+                            <TextBlock Text="{Binding Text}" VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
+                        </StackPanel>
+                        <Border Grid.Column="2" Height="1" VerticalAlignment="Center" Background="{StaticResource KcapBorderBrush}" />
+                    </Grid>
+                </DataTemplate>
                 <DataTemplate x:DataType="vm:SystemNoteItem">
                     <views:ChatCardRow>
                         <Border Classes="systemNote chatSystemCard" Margin="{DynamicResource KcapTranscriptGap}">
