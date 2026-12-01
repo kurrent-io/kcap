@@ -128,7 +128,7 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
             if (_delivered is null) return Reset(visible, cut);
 
             var start = IndexOfRun(visible);
-            if (start < 0) return Reset(visible, cut);
+            if (start < 0) return Reset(visible, cut, [.. _delivered]);
             var end = start + _delivered.Count;
             cut = Math.Max(cut, end);
 
@@ -155,18 +155,22 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
 
     static FeedRead Empty => new(FeedStatus.Ok, []);
 
-    FeedRead Reset(List<(string Key, ProjectedLine Line, DateTimeOffset At)> visible, int cut) {
+    /// <param name="shown">Keys the chat showed before this reset: the snapshot ends at the first line it did not, so a
+    /// send's echo that arrives with a reset can still settle that send.</param>
+    FeedRead Reset(List<(string Key, ProjectedLine Line, DateTimeOffset At)> visible, int cut, HashSet<string>? shown = null) {
         var lines = visible.Take(cut).ToList();
         _delivered = [.. lines.Select(v => v.Key)];
         var offset = long.MinValue;
+        long? fresh = null;
         var delivered = new List<ProjectedLine>(lines.Count);
-        foreach (var (_, line, _) in lines) {
+        foreach (var (key, line, _) in lines) {
             offset = Math.Max(line.Offset, offset == long.MinValue ? line.Offset : offset + 1);
             delivered.Add(line with { Offset = offset });
+            if (fresh is null && shown?.Contains(key) == false) fresh = offset;
         }
         _firstOffset = delivered.Count > 0 ? delivered[0].Offset : GroupFeedOffsets.After(long.MinValue, _time.GetUtcNow());
         _lastOffset = delivered.Count > 0 ? delivered[^1].Offset : _firstOffset - 1;
-        return new(FeedStatus.Reset, delivered, _lastOffset + 1);
+        return new(FeedStatus.Reset, delivered, fresh ?? _lastOffset + 1);
     }
 
     /// Where the delivered keys sit, as one contiguous run, in the rebuilt list; -1 when they no longer do.

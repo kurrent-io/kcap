@@ -174,6 +174,27 @@ public class GroupTranscriptFeedTests {
         await Assert.That(Texts(rig.Feed.ReadAppended().Lines)).IsEquivalentTo(new[] { "Codex", "on it" }, CollectionOrdering.Matching);
     }
 
+    /// An entries read slower than the wait lets the run through first, so its late message resets the chat. The
+    /// snapshot sits at that message, not past it, so the chat can still match it to the send that posted it.
+    [Test]
+    public async Task A_late_message_resets_with_its_line_after_the_snapshot() {
+        using var rig = new Rig(null, MainChanged(1, T0.AddSeconds(5), "codex"));
+        rig.Ready();
+        rig.Feeds["c"].Append(Prompt(1, T0.AddSeconds(8), "<envelope>…go on"), Text(2, T0.AddSeconds(9), "on it"));
+        rig.Feed.ReadAppended();
+        rig.Time.Advance(GroupTranscriptFeed.EntryWait);
+        await Assert.That(Texts(rig.Feed.ReadAppended().Lines)).Contains("on it");
+
+        rig.CompleteRefresh(Message(2, T0.AddSeconds(6), "go on"));
+        var reset = rig.Feed.ReadAppended();
+
+        await Assert.That(reset.Status).IsEqualTo(FeedStatus.Reset);
+        var echo = reset.Lines.Single(l => l.Projection.Envelopes[0].Text == "go on");
+        await Assert.That(echo.Offset).IsGreaterThanOrEqualTo(reset.SnapshotOffset!.Value);
+        await Assert.That(reset.Lines.Where(l => l.Offset < reset.SnapshotOffset).Select(l => l.Projection.Envelopes[0].Text))
+            .Contains("Codex is now the main agent");
+    }
+
     [Test]
     public async Task The_same_agents_next_run_appends_without_a_header() {
         using var rig = new Rig(null, MainChanged(1, T0.AddSeconds(5), "codex"));
