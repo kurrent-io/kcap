@@ -11,13 +11,19 @@ namespace Capacitor.App.Services;
 
 /// The pending wake-ups of every hosted agent the viewer owns, keyed by session id. A session is read only when
 /// something can have changed: it appears, its turn ends, a caller asks, one of its wake-ups reaches its fire time or
-/// settle delay, a wake-up is overdue, or a sign-in completes. Nothing else polls.
+/// settle delay, a wake-up is overdue, a failed read is due a retry, or a sign-in completes. Nothing else reads.
 public sealed class PendingWakeUps : IDisposable {
     /// The server claims a due wake-up and then sends it, so the read at the fire time can still list it.
     public static readonly TimeSpan SettleDelay = TimeSpan.FromSeconds(30);
     public static readonly TimeSpan OverdueEvery = TimeSpan.FromMinutes(1);
     /// The server's default late-delivery grace: past it, a wake-up no read has confirmed is gone either way.
     public static readonly TimeSpan UnconfirmedExpiry = TimeSpan.FromHours(1);
+    /// A system timer counts no time the machine spends asleep, so while anything is held the store never waits on
+    /// one for longer than this: a wait armed for a fire time hours out would otherwise fire hours late after a sleep.
+    /// A wake with nothing due reads nothing.
+    public static readonly TimeSpan WakeCap = TimeSpan.FromSeconds(15);
+    /// A failed read is retried after one overdue interval, doubling up to this.
+    static readonly TimeSpan RetryCap = TimeSpan.FromMinutes(15);
 
     /// A deadline already past still waits this long, so rounding cannot spin the timer.
     static readonly TimeSpan MinimumWake = TimeSpan.FromMilliseconds(10);
@@ -31,6 +37,8 @@ public sealed class PendingWakeUps : IDisposable {
         public bool?           AwaitingInput = awaitingInput;
         public bool            Due = true;
         public DateTimeOffset? AttemptedAt;
+        /// Reads in a row that got no usable answer: unreachable, or signed out.
+        public int             Failures;
         public SessionWakeUps? Value;
     }
 
@@ -45,7 +53,7 @@ public sealed class PendingWakeUps : IDisposable {
     readonly CancellationTokenSource _cancel = new();
     readonly ITimer _timer;
     long _nextVersion;
-    /// A signed-out read, or a server with wake-ups switched off: nothing reads until a sign-in completes.
+    /// A server with wake-ups switched off: nothing reads until a sign-in completes.
     bool _halted;
     bool _disposed;
 
@@ -130,16 +138,24 @@ public sealed class PendingWakeUps : IDisposable {
         Tick();
     }
 
-    /// The moments a session's listing asks to be read again: each wake-up's fire time, then its settle delay, then
-    /// every overdue interval for as long as the server still lists it.
-    static IEnumerable<DateTimeOffset> ReadMoments(SessionWakeUps wakeUps, DateTimeOffset? attempted) {
-        foreach (var item in wakeUps.Items) {
+    /// The moments a session asks to be read again: a failed read's retry, and for each pending wake-up its fire time,
+    /// then its settle delay, then every overdue interval, with one read at the point the server would have dropped it.
+    static IEnumerable<DateTimeOffset> ReadMoments(Entry entry) {
+        var attempted = entry.AttemptedAt;
+        if (entry.Failures > 0 && attempted is { } failedAt) yield return failedAt + RetryAfter(entry.Failures);
+        if (entry.Value is not { } value) yield break;
+        foreach (var item in value.Items) {
             var settled = item.FireAt + SettleDelay;
+            var expires = item.FireAt + UnconfirmedExpiry;
             if (attempted is not { } at || at < item.FireAt) yield return item.FireAt;
             else if (at < settled) yield return settled;
+            else if (at < expires && at + OverdueEvery > expires) yield return expires;
             else yield return at + OverdueEvery;
         }
     }
+
+    static TimeSpan RetryAfter(int failures) =>
+        TimeSpan.FromTicks(Math.Min(OverdueEvery.Ticks << Math.Min(failures - 1, 4), RetryCap.Ticks));
 
     const int Idle = 0, Draining = 1, DrainAgain = 2;
     int _drainState;
@@ -179,7 +195,7 @@ public sealed class PendingWakeUps : IDisposable {
             if (!_halted)
                 foreach (var (session, entry) in _entries) {
                     if (_inFlight.Contains(session)) continue;
-                    if (!entry.Due && !(entry.Value is { } value && ReadMoments(value, entry.AttemptedAt).Any(at => at <= now))) continue;
+                    if (!entry.Due && !ReadMoments(entry).Any(at => at <= now)) continue;
                     entry.Due = false;
                     entry.AttemptedAt = now;
                     _inFlight.Add(session);
@@ -190,14 +206,16 @@ public sealed class PendingWakeUps : IDisposable {
         foreach (var (session, version) in due) _ = ReadAsync(session, version, ct);
     }
 
-    /// Under the lock. A wake-up no read has listed since its fire time is dropped once the server would have dropped it,
-    /// but only after a read was tried since then: an app waking from sleep reads before it gives up on anything.
+    /// Under the lock. A wake-up is dropped once the server would have dropped it, when no read has listed it since that
+    /// point and one was tried after it: an app waking from sleep, or a read still in flight, reads before giving up.
     bool Expire(DateTimeOffset now) {
         var changed = false;
-        foreach (var entry in _entries.Values) {
-            if (entry.Value is not { } value) continue;
-            var kept = value.Items.Where(item => !(value.ReadAt < item.FireAt && entry.AttemptedAt >= item.FireAt
-                && now >= item.FireAt + UnconfirmedExpiry)).ToList();
+        foreach (var (session, entry) in _entries) {
+            if (entry.Value is not { } value || _inFlight.Contains(session)) continue;
+            var kept = value.Items.Where(item => {
+                var expires = item.FireAt + UnconfirmedExpiry;
+                return !(now >= expires && value.ReadAt < expires && entry.AttemptedAt >= expires);
+            }).ToList();
             if (kept.Count == value.Items.Count) continue;
             entry.Value = kept.Count == 0 ? null : value with { Items = kept };
             changed = true;
@@ -205,17 +223,18 @@ public sealed class PendingWakeUps : IDisposable {
         return changed;
     }
 
-    /// Under the lock. Arms the timer for the earliest moment a drain could find work: a read a listing asks for, or
-    /// an unconfirmed wake-up's expiry. A session with a read in flight is armed again when that read settles.
+    /// Under the lock. Arms the timer for the earliest moment a drain could find work, never further out than the wake
+    /// cap while anything is held. A session with a read in flight is armed again when that read settles.
     void ScheduleNext(DateTimeOffset now) {
         DateTimeOffset? next = null;
         void Consider(DateTimeOffset at) { if (next is not { } current || at < current) next = at; }
+        var holds = false;
         foreach (var (session, entry) in _entries) {
-            if (entry.Value is not { } value) continue;
+            holds |= entry.Value is not null || entry.Failures > 0;
             if (!_halted && !_inFlight.Contains(session))
-                foreach (var at in ReadMoments(value, entry.AttemptedAt)) Consider(at);
-            foreach (var item in value.Items.Where(item => value.ReadAt < item.FireAt)) Consider(item.FireAt + UnconfirmedExpiry);
+                foreach (var at in ReadMoments(entry)) Consider(at);
         }
+        if (holds) Consider(now + WakeCap);
         var wait = next is not { } moment ? Timeout.InfiniteTimeSpan
             : moment - now < MinimumWake ? MinimumWake
             : moment - now > MaximumWake ? MaximumWake : moment - now;
@@ -245,16 +264,33 @@ public sealed class PendingWakeUps : IDisposable {
                         .OrderBy(w => w.FireAt).ThenBy(w => w.WakeUpId)
                         .Select(w => new PendingWakeUp(w.WakeUpId, w.FireAt, w.Prompt, w.State == "claimed"))
                         .ToList();
+                    entry.Failures = 0;
                     entry.Value = items.Count == 0 ? null : new SessionWakeUps(items, _time.GetUtcNow());
                     break;
                 case SessionWakeUpsReadKind.Refused:
+                    entry.Failures = 0;
                     entry.Value = null;
                     break;
-                case SessionWakeUpsReadKind.Unsupported or SessionWakeUpsReadKind.SignedOut:
+                case SessionWakeUpsReadKind.Unsupported:
                     _halted = true;
-                    foreach (var each in _entries.Values) each.Value = null;
+                    foreach (var each in _entries.Values) {
+                        each.Value = null;
+                        each.Failures = 0;
+                    }
+                    break;
+                // A failed token refresh reads as signed out too, so what the old credential read goes, and every
+                // session is tried again later under whatever credential then works.
+                case SessionWakeUpsReadKind.SignedOut:
+                    var now = _time.GetUtcNow();
+                    foreach (var each in _entries.Values) {
+                        each.Version = ++_nextVersion;
+                        each.Value = null;
+                        each.AttemptedAt = now;
+                        each.Failures++;
+                    }
                     break;
                 default:
+                    entry.Failures++;
                     return;
             }
             Publish();

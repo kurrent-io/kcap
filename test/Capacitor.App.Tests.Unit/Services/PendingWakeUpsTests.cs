@@ -238,10 +238,12 @@ public class PendingWakeUpsTests {
         await WaitUntilAsync(() => rig.Store.Current.ContainsKey("s1") && rig.Store.Current.ContainsKey("s2"), "both read after sign-in");
     }
 
+    /// A signed-out read can come from a token refresh that failed for want of a network, so it clears what the old
+    /// credential read and tries again later rather than going dark until the next in-app sign-in.
     [Test]
-    public async Task A_signed_out_read_clears_everything_until_sign_in() {
+    public async Task A_signed_out_read_clears_everything_and_retries_later() {
         using var rig = Build();
-        rig.Source.Answer(FakeWakeUpSource.Listing(("pending", rig.In(TimeSpan.FromMinutes(5)), "Read CI")));
+        rig.Source.Answer(FakeWakeUpSource.Listing(("pending", rig.In(TimeSpan.FromMinutes(30)), "Read CI")));
         rig.Directory.Rows.AddOrUpdate(Row("a1", "s1"));
         rig.Directory.Rows.AddOrUpdate(Row("a2", "s2"));
         await WaitUntilAsync(() => rig.Store.Current.Count == 2, "both listings");
@@ -249,14 +251,66 @@ public class PendingWakeUpsTests {
         rig.Source.Answer(SessionWakeUpsRead.Of(SessionWakeUpsReadKind.SignedOut));
         rig.Store.Refresh("s1");
         await WaitUntilAsync(() => rig.Store.Current.Count == 0, "everything cleared");
-        rig.Directory.Rows.AddOrUpdate(Row("a2", "s2") with { AwaitingInput = true });
-        rig.Time.Advance(TimeSpan.FromMinutes(10));
-        await Quiet();
-        await Assert.That(rig.Source.Reads.Count).IsEqualTo(3);
 
-        rig.Source.Answer(FakeWakeUpSource.Listing(("pending", rig.In(TimeSpan.FromMinutes(5)), "Read CI")));
-        rig.SignIn.OnNext(ReactiveUnit.Default);
-        await WaitUntilAsync(() => rig.Store.Current.Count == 2, "both read after sign-in");
+        rig.Source.Answer(FakeWakeUpSource.Listing(("pending", rig.In(TimeSpan.FromMinutes(30)), "Read CI")));
+        rig.Time.Advance(PendingWakeUps.OverdueEvery);
+        await WaitUntilAsync(() => rig.Store.Current.Count == 2, "both read again once the credential works");
+    }
+
+    /// The app can start before the network is up; a session idling on a wake-up has no turn end to wait for.
+    [Test]
+    public async Task A_failed_first_read_is_retried_with_backoff() {
+        using var rig = Build();
+        rig.Source.Answer(SessionWakeUpsRead.Of(SessionWakeUpsReadKind.Unreachable));
+        rig.Directory.Rows.AddOrUpdate(Row("a1", "s1"));
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 1, "the failed first read");
+
+        rig.Time.Advance(TimeSpan.FromMinutes(1));
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 2, "the first retry");
+        rig.Time.Advance(TimeSpan.FromMinutes(1));
+        await Quiet();
+        await Assert.That(rig.Source.Reads.Count).IsEqualTo(2);
+
+        rig.Source.Answer(FakeWakeUpSource.Listing(("pending", rig.In(TimeSpan.FromMinutes(30)), "Read CI")));
+        rig.Time.Advance(TimeSpan.FromMinutes(1));
+        await WaitUntilAsync(() => rig.Store.Current.ContainsKey("s1"), "the retry after the back-off");
+        await Assert.That(rig.Source.Reads.Count).IsEqualTo(3);
+    }
+
+    /// A system timer counts no time the machine spends asleep, so the store never waits on one for hours: a wait
+    /// armed for a fire time two hours out would fire two hours late after a sleep.
+    [Test]
+    public async Task A_held_listing_never_waits_longer_than_the_wake_cap() {
+        using var rig = Build();
+        rig.Source.Answer(FakeWakeUpSource.Listing(("pending", rig.In(TimeSpan.FromHours(2)), "Read CI")));
+        var mark = rig.Time.Armed;
+
+        rig.Directory.Rows.AddOrUpdate(Row("a1", "s1"));
+        await WaitUntilAsync(() => rig.Store.Current.ContainsKey("s1"), "the listing");
+
+        await Assert.That(rig.Time.ArmedSince(mark, PendingWakeUps.WakeCap)).IsTrue();
+        await Assert.That(rig.Time.ArmedSince(mark, TimeSpan.FromHours(2))).IsFalse();
+        rig.Time.Advance(PendingWakeUps.WakeCap);
+        await Quiet();
+        await Assert.That(rig.Source.Reads.Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task An_overdue_wake_up_expires_while_the_server_stays_unreachable() {
+        using var rig = Build();
+        var fireAt = rig.In(TimeSpan.FromMinutes(1));
+        rig.Source.Answer(FakeWakeUpSource.Listing(("pending", fireAt, "Read CI")));
+        rig.Directory.Rows.AddOrUpdate(Row("a1", "s1"));
+        await WaitUntilAsync(() => rig.Store.Current.ContainsKey("s1"), "the listing");
+        rig.Time.Advance(TimeSpan.FromMinutes(1));
+        rig.Time.Advance(PendingWakeUps.SettleDelay);
+        await WaitUntilAsync(() => rig.Source.Reads.Count == 3, "the settle read that saw it overdue");
+        await Assert.That(rig.Store.Current["s1"].PhaseOf(rig.Store.Current["s1"].Next, rig.Time.GetUtcNow())).IsEqualTo(WakeUpPhase.Overdue);
+
+        rig.Source.Answer(SessionWakeUpsRead.Of(SessionWakeUpsReadKind.Unreachable));
+        rig.Time.Advance(fireAt + PendingWakeUps.UnconfirmedExpiry - rig.Time.GetUtcNow());
+
+        await WaitUntilAsync(() => !rig.Store.Current.ContainsKey("s1"), "the overdue wake-up gone");
     }
 
     [Test]
