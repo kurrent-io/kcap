@@ -16,4 +16,8 @@ public static class GroupChatRefusalCodes {
     public const string MessageIdConflict = "message_id_conflict";
     public const string TurnNotCancellable = "turn_not_cancellable";
     public const string HostCannotLeave = "host_cannot_leave";
+    public const string RecipientIsMain = "recipient_is_main";
+    public const string PointedMessageUnknown = "pointed_message_unknown";
+    public const string TurnNotRetryable = "turn_not_retryable";
+    public const string AsksUnavailable = "asks_unavailable";
 }

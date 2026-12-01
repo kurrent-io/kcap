@@ -13,4 +13,8 @@ public sealed record GroupChatEntryDto {
     [JsonPropertyName("participant_id")]    public string? ParticipantId { get; init; }
     [JsonPropertyName("turn_id")]           public Guid? TurnId { get; init; }
     [JsonPropertyName("source_session_id")] public string? SourceSessionId { get; init; }
+    /// The guest an ask was sent to.
+    [JsonPropertyName("recipient_participant_id")] public string? RecipientParticipantId { get; init; }
+    /// The ask turn a guest's answer settles.
+    [JsonPropertyName("answers_turn_id")]   public Guid? AnswersTurnId { get; init; }
 }

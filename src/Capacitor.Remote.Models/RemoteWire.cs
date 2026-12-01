@@ -120,6 +120,8 @@ public static class ApiRoutes {
     public static string GroupChatMain(string groupId) => $"{GroupChat(groupId)}/main";
     public static string GroupChatMessages(string groupId) => $"{GroupChat(groupId)}/messages";
     public static string GroupChatTurnCancel(string groupId, Guid turnId) => $"{GroupChat(groupId)}/turns/{turnId}/cancel";
+    public static string GroupChatTurnAcceptOutput(string groupId, Guid turnId) => $"{GroupChat(groupId)}/turns/{turnId}/accept-output";
+    public static string GroupChatTurnRetry(string groupId, Guid turnId) => $"{GroupChat(groupId)}/turns/{turnId}/retry";
     public static string GroupChatClose(string groupId) => $"{GroupChat(groupId)}/close";
     /// The server caps limit at 200.
     public static string GroupChatEntries(string groupId, string? after, int limit) =>
