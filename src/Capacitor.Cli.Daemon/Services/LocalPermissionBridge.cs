@@ -387,7 +387,7 @@ internal sealed partial class LocalPermissionBridge(
         // each high-water step so a leak is diagnosable (the count grows by one per launch).
         var prefixCount = listener.Prefixes.Count;
         if (prefixCount % ReviewerPrefixHighWaterStep == 0)
-            LogReviewerPrefixHighWater(logger, prefixCount);
+            LogTokenPrefixHighWater(logger, prefixCount);
 
         return token;
     }
@@ -1437,7 +1437,7 @@ internal sealed partial class LocalPermissionBridge(
     static partial void LogDisposeFailed(ILogger logger, Exception exception);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Local permission bridge has {PrefixCount} listener prefixes; revoked token prefixes are retained until the daemon stops")]
-    static partial void LogReviewerPrefixHighWater(ILogger logger, int prefixCount);
+    static partial void LogTokenPrefixHighWater(ILogger logger, int prefixCount);
 
     [LoggerMessage(Level = LogLevel.Debug, Message = "Context read for agent {AgentId} answered 503: the server is not connected")]
     static partial void LogContextReadUnavailable(ILogger logger, string agentId);

@@ -16,6 +16,7 @@ public class AgentOrchestratorContextBridgeTests {
 
     static SpyHostedAgentRuntimeFactory Claiming(Exception? startThrow = null) =>
         new("antigravity") {
+            SupportsUnattended = true,
             ContextClaims = [HostedVendorCapabilities.ReservedServer], StartThrow = startThrow,
             OnContext     = ctx => { if (ctx.ContextServer is { } server) ContextServerConfigFiles.WriteClaude(server, "kcap"); }
         };
@@ -160,6 +161,53 @@ public class AgentOrchestratorContextBridgeTests {
             await Assert.That(second.ServerId).IsNotEqualTo(first.ServerId);
             await Assert.That(second.BridgeFile).IsNotEqualTo(first.BridgeFile);
             await Assert.That(second.ServerId).StartsWith(ContextServerWire.ServerIdPrefix);
+        } finally {
+            await bridge.DisposeAsync();
+        }
+    }
+
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task The_resume_ledger_keeps_the_launchs_context_tools() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var factory = Claiming();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        var bridge = orch.PermissionBridgeForTest;
+        await bridge.StartAsync(CancellationToken.None);
+
+        try {
+            await orch.HandleLaunchAgentForTest(Launch("ctx-ledger", repoPath, ["read_log"]));
+
+            await Assert.That(orch.ResumeLedger!.TryRead("ctx-ledger")!.Launch.ContextTools!).IsEquivalentTo(["read_log"]);
+        } finally {
+            await bridge.DisposeAsync();
+        }
+    }
+
+    /// Only an interactive launch carries the reserved server, so a review launch mints no token and writes no file.
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task A_review_flow_launch_gets_no_server_and_mints_nothing() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var factory = Claiming();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        var bridge = orch.PermissionBridgeForTest;
+        await bridge.StartAsync(CancellationToken.None);
+
+        try {
+            await orch.HandleLaunchAgentForTest(Launch("ctx-review", repoPath, ["read_log"]) with {
+                Kind = LaunchKind.ReviewFlow, FlowRunId = "flow-1", FlowRole = "reviewer"
+            });
+
+            await Assert.That(factory.StartCalls).IsEqualTo(1);
+            await Assert.That(factory.LastContext!.IsReviewFlow).IsTrue();
+            await Assert.That(factory.LastContext!.ContextServer).IsNull();
+            await Assert.That(bridge.ContextTokenCountForTest).IsEqualTo(0);
+            await Assert.That(BridgeFiles(orch)).IsEmpty();
         } finally {
             await bridge.DisposeAsync();
         }

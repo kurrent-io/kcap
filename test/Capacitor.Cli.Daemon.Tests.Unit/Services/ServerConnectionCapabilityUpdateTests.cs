@@ -222,7 +222,7 @@ public class ServerConnectionCapabilityUpdateTests {
         var answer = JsonSerializer.Deserialize<DaemonCapabilitiesUpdateResponse>("""{"applied":true}""", options);
 
         await Assert.That(json).IsEqualTo(
-            """{"max_agents":2,"supported_vendors":["claude"],"unattended_vendors":["claude"],"unattended_vendor_capabilities":[],"acp_preset_vendors":["codex"],"permission_mode_vendors":["claude"],"pr_review_vendors":["claude"],"vendor_models":{"pi":[{"value":"p/a","label":"A"}]},"vendor_models_by_account":null,"headless_vendors":[],"capabilities":null}""");
+            """{"max_agents":2,"supported_vendors":["claude"],"unattended_vendors":["claude"],"unattended_vendor_capabilities":[],"acp_preset_vendors":["codex"],"permission_mode_vendors":["claude"],"pr_review_vendors":["claude"],"vendor_models":{"pi":[{"value":"p/a","label":"A"}]},"vendor_models_by_account":null,"headless_vendors":[],"capabilities":null,"hosted_vendor_capabilities":null}""");
         await Assert.That(answer!.Applied).IsTrue();
     }
 }

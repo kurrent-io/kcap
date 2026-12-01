@@ -259,7 +259,8 @@ internal partial class AgentOrchestrator {
             PermissionMode:     cmd.PermissionMode,
             AccountDirectory:   inPlace.ConfigDir,
             AccountId:          inPlace.AccountId,
-            ApprovalsReviewer:  cmd.CodexPosture?.ApprovalsReviewer);
+            ApprovalsReviewer:  cmd.CodexPosture?.ApprovalsReviewer,
+            ContextTools:       cmd.ContextTools);
 
         return NewRunningEntry(cmd.AgentId, cmd.Vendor, cmd.ExpectedRuntimeTransport ?? PreStartTransport,
             SessionIds.Canonical(inPlace.SourceSessionId), native, launch, prior: null) with {

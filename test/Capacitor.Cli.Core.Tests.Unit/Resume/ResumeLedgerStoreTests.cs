@@ -73,6 +73,23 @@ public partial class ResumeLedgerStoreTests {
     }
 
     [Test]
+    public async Task Context_tools_round_trip_and_an_entry_without_them_reads_them_as_null() {
+        using var tmp   = new TempDaemonStore();
+        var       store = ResumeLedgerStore.For(tmp.Store, "d1");
+        var       entry = Entry("agent-1");
+
+        store.Write(entry with { Launch = entry.Launch with { ContextTools = ["read_log"] } });
+        await Assert.That(store.TryRead("agent-1")!.Launch.ContextTools!).IsEquivalentTo(["read_log"]);
+
+        var path = store.EntryPath("agent-1");
+        var json = File.ReadAllText(path).Replace(",\"context_tools\":[\"read_log\"]", "", StringComparison.Ordinal);
+        await Assert.That(json).DoesNotContain("context_tools");
+        File.WriteAllText(path, json);
+
+        await Assert.That(store.TryRead("agent-1")!.Launch.ContextTools).IsNull();
+    }
+
+    [Test]
     public async Task Write_persists_enums_as_strings() {
         using var tmp   = new TempDaemonStore();
         var       store = ResumeLedgerStore.For(tmp.Store, "d1");

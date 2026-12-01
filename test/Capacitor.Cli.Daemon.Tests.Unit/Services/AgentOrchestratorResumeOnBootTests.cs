@@ -7,7 +7,9 @@ using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Core.SharedWorkspaces;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Services.ContextLog;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
@@ -53,6 +55,12 @@ public class AgentOrchestratorResumeOnBootTests {
         public bool ExitsOnDispose { get; init; }
         public string? ResumeToken { get; init; }
         public bool ReopensSession { get; init; }
+        public IReadOnlyList<string> ContextClaims { get; init; } = [];
+        public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => ContextClaims;
+
+        /// <summary>The start finishes once the gate opens even if the attempt was cancelled meanwhile, as a vendor
+        /// handshake that ignores cancellation does.</summary>
+        public bool IgnoresCancellation { get; init; }
         public FakeAcpRuntime? LastAcpRuntime { get; private set; }
         public int? ExitImmediatelyWith { get; init; }
         public int InFlight => Volatile.Read(ref _inFlight);
@@ -64,7 +72,8 @@ public class AgentOrchestratorResumeOnBootTests {
             InterlockedMax(ref _maxInFlight, now);
 
             try {
-                if (Gate is { } gate) await gate.Task.WaitAsync(ct);
+                if (ctx.ContextServer is { } contextServer) ContextServerConfigFiles.WriteClaude(contextServer, "kcap");
+                if (Gate is { } gate) await (IgnoresCancellation ? gate.Task : gate.Task.WaitAsync(ct));
                 if (ExitBeforeHandshake) throw new InvalidOperationException("the agent exited before its handshake");
 
                 if (ExitImmediatelyWith is { } code) {
@@ -128,7 +137,7 @@ public class AgentOrchestratorResumeOnBootTests {
             string? predecessor = "instance-old", string? daemonInstanceId = null, bool standalone = false,
             string vendor = "cursor", string? permissionMode = null, string title = "the thing", bool? titleDerived = null,
             IReadOnlyList<string>? inherited = null, bool? awaitingInput = null, WorkLocation work = WorkLocation.OwnedWorktree,
-            string? store = null) {
+            string? store = null, string[]? contextTools = null) {
         var stamp = at ?? TimeProvider.System.GetUtcNow();
         var path  = worktree ?? Tmp.CreateDir($"wt-{agentId}");
         // An in-place entry records its directory as both, as the launch does.
@@ -142,7 +151,7 @@ public class AgentOrchestratorResumeOnBootTests {
             WorktreeBranch: $"capacitor/custom-{agentId}", WorktreeIsStandalone: standalone, WorktreeSourceRepo: f.Repo,
             PermissionMode: permissionMode, TitleDerived: titleDerived,
             // An in-place entry records the store it was resumed under, as the launch does.
-            AccountDirectory: store ?? (work == WorkLocation.InPlace ? CursorStore(f) : null));
+            AccountDirectory: store ?? (work == WorkLocation.InPlace ? CursorStore(f) : null), ContextTools: contextTools);
         var entry = new ResumeLedgerEntry(
             ResumeLedgerEntry.CurrentSchemaVersion, agentId, "daemon-1", stamp, stamp, vendor, "acp",
             $"session-{agentId}", vendorSession, launch, state, Attempts: 0, LastError: null,
@@ -1513,6 +1522,56 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Server.ShutdownReports.Any(r => r.Reason.StartsWith("resume_failed", StringComparison.Ordinal))).IsFalse();
         await Assert.That(f.Orch.LedgerOnlyAgents()).IsEmpty();
         await Assert.That(Directory.Exists(entry.Launch.WorktreePath)).IsFalse();
+    }
+
+    /// <summary>A group agent resumed on boot gets its reserved context server again, under a fresh id.</summary>
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task A_resumed_entry_with_context_tools_gets_its_context_server_again() {
+        var factory = new ResumableFactory { ContextClaims = [HostedVendorCapabilities.ReservedServer] };
+        var f = Build(factory);
+        await using var _ = f.Orch;
+        await f.Orch.PermissionBridgeForTest.StartAsync(CancellationToken.None);
+        Entry(f, "ctx-resume-1", contextTools: [ContextServerWire.ReadLog]);
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+
+        var server = factory.Contexts.Single().ContextServer!;
+        await Assert.That(server.Tools).IsEquivalentTo([ContextServerWire.ReadLog]);
+        await Assert.That(f.Orch.GetAgentForTest("ctx-resume-1")!.ContextServer).IsSameReferenceAs(server);
+        await Assert.That(f.Orch.PermissionBridgeForTest.ContextTokenCountForTest).IsEqualTo(1);
+    }
+
+    /// <summary>A resume withdrawn while its runtime started is abandoned before anything learns of it, and takes its
+    /// context token, bridge file and server config with it.</summary>
+    [Test, NotInParallel("LocalPermissionBridgeTests")]
+    public async Task A_withdrawn_resume_retires_its_context_bridge() {
+        var factory = new ResumableFactory {
+            ContextClaims = [HostedVendorCapabilities.ReservedServer], IgnoresCancellation = true,
+            Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously)
+        };
+        var f = Build(factory);
+        await using var _ = f.Orch;
+        var bridge = f.Orch.PermissionBridgeForTest;
+        await bridge.StartAsync(CancellationToken.None);
+        Entry(f, "ctx-withdrawn-1", standalone: true, contextTools: [ContextServerWire.ReadLog]);
+
+        f.Orch.LoadResumeLedger();
+        var lane = f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        await WaitHarness.PollUntilAsync(() => factory.InFlight == 1);
+        var server = factory.Contexts.Single().ContextServer!;
+        await Assert.That(bridge.ContextTokenCountForTest).IsEqualTo(1);
+
+        var stop = f.Orch.HandleStopAgent("ctx-withdrawn-1");
+        await Task.WhenAny(stop, Task.Delay(TimeSpan.FromMilliseconds(200)));
+        factory.Gate.SetResult();
+        await stop;
+        await WaitHarness.WaitBoundedAsync(lane, "the resume lane");
+
+        await Assert.That(f.Orch.GetAgentForTest("ctx-withdrawn-1")).IsNull();
+        await Assert.That(bridge.ContextTokenCountForTest).IsEqualTo(0);
+        await Assert.That(File.Exists(server.BridgeFile)).IsFalse();
+        await Assert.That(File.Exists(server.ConfigPath)).IsFalse();
     }
 
     /// <summary>The host stop cancels the resume lane before the orchestrator's own shutdown runs, so the

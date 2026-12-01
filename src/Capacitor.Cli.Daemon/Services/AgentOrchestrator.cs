@@ -3407,11 +3407,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 if (brokeredResultDelivery) flowResultCapabilityUrl = reviewerUrl;
             }
 
-            if (cmd.ContextTools is { Length: > 0 } contextTools
+            // Only an interactive launch carries the reserved server; a review launch's MCP surface is its own.
+            if (cmd.ContextTools is { Length: > 0 } contextTools && !isReview && !isReviewFlow
              && runtimeFactory.ContextCapabilities(null).Contains(HostedVendorCapabilities.ReservedServer)) {
                 contextBridge = MintContextBridge(agentId, activityClock);
                 if (contextBridge is not null)
-                    contextServer = ContextServerLaunch.For(_pidRecordRoot, agentId, contextBridge.File, contextTools);
+                    contextServer = ContextServerLaunch.For(_pidRecordRoot, contextBridge.File, contextTools);
             }
 
             journal = TranscriptJournal.ForAgent(_pidRecordRoot, agentId, _logger, _time);

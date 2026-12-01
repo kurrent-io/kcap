@@ -496,7 +496,8 @@ internal partial class AgentOrchestrator {
             WorktreeOwnsBranch:     agent.Worktree.OwnsBranch,
             ApprovalsReviewer:      agent.ApprovalsReviewer,
             AccountLabel:           agent.Account?.Label,
-            HandoffSource:          agent.HandoffSource);
+            HandoffSource:          agent.HandoffSource,
+            ContextTools:           cmd?.ContextTools ?? prior?.Launch.ContextTools);
 
         return NewRunningEntry(agent.Id, agent.Vendor, agent.RuntimeTransport, agent.SessionId, agent.VendorSession, launch, prior) with {
             HasTerminal = agent.Runtime.EmitsTerminalOutput, TranscriptFormat = TranscriptFormatOf(agent),
@@ -571,7 +572,8 @@ internal partial class AgentOrchestrator {
             WorktreeOwnsBranch:     worktree.OwnsBranch,
             ApprovalsReviewer:      cmd.CodexPosture?.ApprovalsReviewer,
             AccountLabel:           account?.Label,
-            HandoffSource:          cmd.Handoff?.Source);
+            HandoffSource:          cmd.Handoff?.Source,
+            ContextTools:           cmd.ContextTools);
 
         return NewRunningEntry(cmd.AgentId, cmd.Vendor, PreStartTransport, null, pinnedSessionId ?? cmd.ResumeSessionId, launch, prior: null);
     }
@@ -1889,7 +1891,8 @@ internal partial class AgentOrchestrator {
             // A prompt cut re-sent as the caller's title would outrank the one the session has since been given.
             TitleDerived:        launch.TitleDerived ?? true,
             AccountId:           launch.AccountId,
-            ScratchWorkspace:    launch.ScratchWorkspace == true);
+            ScratchWorkspace:    launch.ScratchWorkspace == true,
+            ContextTools:        launch.ContextTools);
     }
 
     /// <summary>The session a launch reopens as the daemon's resume of its own agent: the vendor process restarts

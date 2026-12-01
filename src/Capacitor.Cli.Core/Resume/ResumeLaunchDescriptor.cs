@@ -40,5 +40,7 @@ public sealed record ResumeLaunchDescriptor(
     string? ApprovalsReviewer = null,
     string? AccountLabel = null,
     // The ended session a hand-off successor takes over; null in an entry written without it, which has none to finish.
-    HandoffSourceContext? HandoffSource = null
+    HandoffSourceContext? HandoffSource = null,
+    // The reserved context server's tools; null in an entry written without it, which had no server.
+    string[]? ContextTools = null
 );

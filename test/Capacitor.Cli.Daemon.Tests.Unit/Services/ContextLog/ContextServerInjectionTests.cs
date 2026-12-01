@@ -25,8 +25,8 @@ public partial class ContextServerInjectionTests {
     string StateDir => Home.CreateDir("state");
     string Worktree => Home.CreateDir("wt");
 
-    ContextServerLaunch NewLaunch(string agentId = "agent-ctx") =>
-        ContextServerLaunch.For(StateDir, agentId, ContextBridgeFiles.Write(StateDir, BridgeUrl), [ContextServerWire.ReadLog]);
+    ContextServerLaunch NewLaunch() =>
+        ContextServerLaunch.For(StateDir, ContextBridgeFiles.Write(StateDir, BridgeUrl), [ContextServerWire.ReadLog]);
 
     ContextServerLaunch? _launch;
     ContextServerLaunch Launch => _launch ??= NewLaunch();
@@ -146,6 +146,8 @@ public partial class ContextServerInjectionTests {
         var second = NewLaunch();
 
         await Assert.That(first.ServerId).IsNotEqualTo(second.ServerId);
+        await Assert.That(Path.GetFileName(first.ConfigPath)).IsEqualTo(first.ServerId + ".json");
+        await Assert.That(first.ConfigPath).IsNotEqualTo(second.ConfigPath);
         await Assert.That(ServerIdShape().IsMatch(first.ServerId)).IsTrue();
         await Assert.That(ServerIdShape().IsMatch(second.ServerId)).IsTrue();
     }
@@ -225,22 +227,26 @@ public partial class ContextServerInjectionTests {
         await started.Runtime.DisposeAsync();
     }
 
-    [Test]
-    public async Task An_acp_vendor_without_server_identity_claims_no_reserved_server() {
-        foreach (var descriptor in new[] {
-                     AcpVendorDescriptors.Cursor, AcpVendorDescriptors.Copilot, AcpVendorDescriptors.OpenCode,
-                     AcpVendorDescriptors.Gemini, AcpVendorDescriptors.MistralVibe, AcpVendorDescriptors.Kiro,
-                     AcpVendorDescriptors.Grok }) {
-            var factory = new AcpHostedAgentRuntimeFactory(
-                descriptor, new DaemonConfig(), NullLoggerFactory.Instance, new CaptureServerConnection(), TimeProvider.System);
-            var claimed = factory.ContextCapabilities(null).Contains(HostedVendorCapabilities.ReservedServer);
+    public static IEnumerable<Func<(string Vendor, bool Claims)>> AcpClaims() => [
+        () => ("kiro", true),
+        () => ("grok", true),
+        () => ("gemini", false),
+        () => ("cursor", false),
+        () => ("opencode", false),
+        () => ("mistral-vibe", false),
+        () => ("copilot", false),
+    ];
 
-            await Assert.That(descriptor.ParsesMcpServerIdentity).IsEqualTo(descriptor.ToolAdmitter is not null);
-            await Assert.That(claimed).IsEqualTo(descriptor is { SupportsMcpServers: true, ParsesMcpServerIdentity: true });
-        }
+    [Test, MethodDataSource(nameof(AcpClaims))]
+    public async Task An_acp_vendor_claims_the_reserved_server_only_where_its_frames_name_the_server(string vendor, bool claims) {
+        var descriptor = new[] {
+            AcpVendorDescriptors.Kiro, AcpVendorDescriptors.Grok, AcpVendorDescriptors.Gemini, AcpVendorDescriptors.Cursor,
+            AcpVendorDescriptors.OpenCode, AcpVendorDescriptors.MistralVibe, AcpVendorDescriptors.Copilot,
+        }.Single(d => d.Vendor == vendor);
+        var factory = new AcpHostedAgentRuntimeFactory(
+            descriptor, new DaemonConfig(), NullLoggerFactory.Instance, new CaptureServerConnection(), TimeProvider.System);
 
-        await Assert.That(AcpVendorDescriptors.Kiro.ParsesMcpServerIdentity).IsTrue();
-        await Assert.That(AcpVendorDescriptors.Cursor.ParsesMcpServerIdentity).IsFalse();
+        await Assert.That(factory.ContextCapabilities(null).Contains(HostedVendorCapabilities.ReservedServer)).IsEqualTo(claims);
     }
 
     [Test]
