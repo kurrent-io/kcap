@@ -208,16 +208,11 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         matrix is null ? "" : string.Join(';', matrix.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p => $"{p.Key}={string.Join(',', p.Value)}"));
 
     /// <summary>True when the hosted vendor matrix <paramref name="advertised"/> would produce now differs from the one
-    /// last built into a registration or update.</summary>
+    /// the server last took in a registration or update.</summary>
     internal bool HostedVendorCapabilitiesChanged(UnattendedAdvertisement advertised) =>
         !string.Equals(Fingerprint(HostedVendorMatrix(advertised)), Volatile.Read(ref _sentHostedMatrix), StringComparison.Ordinal);
 
-    Dictionary<string, string[]>? AdvertisedHostedVendorCapabilities(UnattendedAdvertisement advertised) {
-        var matrix = HostedVendorMatrix(advertised);
-        Volatile.Write(ref _sentHostedMatrix, Fingerprint(matrix));
-
-        return matrix;
-    }
+    void HostedMatrixTaken(Dictionary<string, string[]>? matrix) => Volatile.Write(ref _sentHostedMatrix, Fingerprint(matrix));
 
     Dictionary<string, string[]>? HostedVendorMatrix(UnattendedAdvertisement advertised) {
         if (HostedRuntimeFactories is not { } factories) return null;
@@ -831,7 +826,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
             SupportsScratchWorkspace: true,
             SupportsHandoffLaunch: true, SupportsResumeInPlace: true, SupportsDenyMessage: true, SupportsInputAcks: true,
             Capabilities: AdvertisedCapabilities,
-            HostedVendorCapabilities: AdvertisedHostedVendorCapabilities(advertised));
+            HostedVendorCapabilities: HostedVendorMatrix(advertised));
     }
 
     async Task DaemonConnectCoreAsync(RegistrationAttempt attempt) {
@@ -849,6 +844,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
 
         try {
             await InvokeDaemonConnectRawAsync(connect);
+            HostedMatrixTaken(connect.HostedVendorCapabilities);
             _advertisedRepos     = repos;
             _connectAccounts     = connect.Accounts;
             attempt.Accept();
@@ -992,7 +988,10 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         await _registerLock.WaitAsync(_ct).ConfigureAwait(false);
         var advertised = _config.Advertisement;
         try {
-            if (await InvokeUpdateCapabilitiesRawAsync(BuildCapabilitiesUpdate(advertised)) is not { Applied: true }) return false;
+            var update = BuildCapabilitiesUpdate(advertised);
+            if (await InvokeUpdateCapabilitiesRawAsync(update) is not { Applied: true }) return false;
+
+            HostedMatrixTaken(update.HostedVendorCapabilities);
 
             if (_config.AcknowledgeCodex(advertised.Codex)) _statusNotifier.Pulse();
 
@@ -1014,7 +1013,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         _config.MaxConcurrentAgents, _config.SupportedVendors, _config.UnattendedVendors, advertised.Capabilities,
         _config.AcpPresetVendors, _config.PermissionModeVendors, _config.PrReviewVendors,
         _config.VendorModels, _config.VendorModelsByAccount, AdvertisedHeadlessVendors(), AdvertisedCapabilities,
-        AdvertisedHostedVendorCapabilities(advertised));
+        HostedVendorMatrix(advertised));
 
     internal virtual Task<DaemonCapabilitiesUpdateResponse?> InvokeUpdateCapabilitiesRawAsync(DaemonCapabilitiesUpdate update) =>
         _hub.InvokeAsync<DaemonCapabilitiesUpdateResponse?>(UpdateCapabilitiesMethod, update, cancellationToken: _ct);

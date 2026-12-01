@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.AspNetCore.SignalR;
@@ -150,6 +151,28 @@ public class ServerConnectionCapabilityUpdateTests {
         await Assert.That(conn.Connects).IsEmpty();
         await Assert.That(config.FailedCodexGeneration).IsEqualTo(codex.Generation);
         await Assert.That(config.AcknowledgedCodexResolution).IsNotSameReferenceAs(codex);
+    }
+
+    /// <summary>A hosted vendor matrix counts as sent only once the server took it, so a refresh after a failed send
+    /// still sees it as changed and sends it again.</summary>
+    [Test]
+    public async Task A_failed_update_leaves_the_hosted_matrix_unsent() {
+        var config = NewConfig();
+        config.SupportedVendors = ["claude"];
+        await using var conn = new UpdatingConnection(config).Wired();
+        conn.HostedRuntimeFactories = new Dictionary<string, IHostedAgentRuntimeFactory>(StringComparer.Ordinal) {
+            ["claude"] = new SpyHostedAgentRuntimeFactory("claude") { ContextClaims = [HostedVendorCapabilities.ReservedServer] },
+        };
+        conn.ContextServerReady = () => true;
+        conn.Answer = _ => Task.FromException<DaemonCapabilitiesUpdateResponse?>(new HubException("handler failed"));
+
+        await Assert.That(conn.AdvertiseCapabilitiesAsync).Throws<HubException>();
+        var afterFailure = conn.HostedVendorCapabilitiesChanged(config.Advertisement);
+        conn.Answer = _ => Task.FromResult<DaemonCapabilitiesUpdateResponse?>(new(true));
+        await conn.AdvertiseCapabilitiesAsync();
+
+        await Assert.That(afterFailure).IsTrue();
+        await Assert.That(conn.HostedVendorCapabilitiesChanged(config.Advertisement)).IsFalse();
     }
 
     /// <summary>The server runs one client's invocations in parallel, so an update sent while a connect's older
