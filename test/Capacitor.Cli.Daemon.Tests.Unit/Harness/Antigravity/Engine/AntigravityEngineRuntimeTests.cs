@@ -1,7 +1,9 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
+using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -32,6 +34,18 @@ public class AntigravityEngineRuntimeTests {
     static async Task Idle(AntigravityEngineRuntime rt) {
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await rt.WaitForTurnIdleAsync(guard.Token);
+    }
+
+    /// <summary>Advances fake time until <paramref name="done"/> holds; a timer the runtime registers late still fires on a later step.</summary>
+    static async Task Drive(FakeTimeProvider time, Func<bool> done) {
+        var wall = Stopwatch.StartNew();
+
+        while (!done()) {
+            if (wall.Elapsed > TimeSpan.FromSeconds(10)) throw new TimeoutException("Condition never held.");
+
+            time.Advance(TimeSpan.FromMilliseconds(250));
+            await Task.Yield();
+        }
     }
 
     static JsonElement Permission(JsonElement interaction) => interaction.GetProperty("interaction").GetProperty("permission");
@@ -131,22 +145,86 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That(rt.ExitCode).IsEqualTo(0);
     }
 
+    /// <summary>The bound's timer exists before the cancel call is made, so advancing after the call is seen cannot
+    /// race it.</summary>
     [Test]
     public async Task Terminate_kills_the_tree_when_cancel_never_answers() {
         var time   = new FakeTimeProvider();
         var proc   = new FakeEngineProcess();
-        var client = new FakeEngineClient { Handler = (_, _, _) => new TaskCompletionSource<JsonElement>().Task };
+        var client = new FakeEngineClient { Handler = async (_, _, ct) => {
+            await Task.Delay(Timeout.Infinite, ct);
+            return default;
+        } };
         await using var rt = Runtime(proc, client, time: time);
 
         var terminate = rt.TerminateAsync();
         await client.NextCall("CancelCascadeInvocation");
-        await Assert.That(proc.Terminations).IsEqualTo(0);
 
-        time.Advance(TimeSpan.FromSeconds(2));
+        time.Advance(TimeSpan.FromMilliseconds(1900));
+        await Assert.That(terminate.IsCompleted).IsFalse();
+
+        time.Advance(TimeSpan.FromMilliseconds(100));
         using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
         await terminate.WaitAsync(guard.Token);
 
         await Assert.That(proc.Terminations).IsEqualTo(1);
+    }
+
+    /// <summary>An engine holding a prompt sends no further frames, so the retry cannot wait for one.</summary>
+    [Test]
+    public async Task A_failed_permission_answer_is_retried_without_another_frame() {
+        var time     = new FakeTimeProvider();
+        var failures = 1;
+        var client   = new FakeEngineClient();
+        client.Handler = (method, _, _) =>
+            method == "HandleCascadeUserInteraction" && Interlocked.Decrement(ref failures) >= 0
+                ? Task.FromException<JsonElement>(new IOException("reset"))
+                : FakeEngineClient.Default(method);
+        await using var rt = Runtime(new FakeEngineProcess(), client, Reviewer, time);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("review");
+
+        stream.TryWrite(EngineFrames.Waiting(3, "command", "touch /tmp/x"));
+        await client.NextCall("HandleCascadeUserInteraction");
+        await Drive(time, () => client.CallCount("HandleCascadeUserInteraction") == 2);
+
+        await Assert.That(rt.HasExited).IsFalse();
+    }
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_permission_answer_that_never_succeeds_fails_the_agent(bool wedged) {
+        var time   = new FakeTimeProvider();
+        var client = new FakeEngineClient();
+        client.Handler = (method, _, _) =>
+            method != "HandleCascadeUserInteraction" ? FakeEngineClient.Default(method)
+          : wedged                                   ? new TaskCompletionSource<JsonElement>().Task
+          :                                            Task.FromException<JsonElement>(new IOException("reset"));
+        await using var rt = Runtime(new FakeEngineProcess(), client, Reviewer, time);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("review");
+
+        stream.TryWrite(EngineFrames.Waiting(3, "command", "touch /tmp/x"));
+        var exited = rt.WaitForExitAsync();
+        await Drive(time, () => exited.IsCompleted);
+
+        await Assert.That(rt.ExitCode).IsEqualTo(1);
+        await Idle(rt);
+    }
+
+    [Test]
+    public async Task A_turn_worker_crash_fails_the_agent() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        rt.ActivityClock = new AgentActivityClock(new FakeTimeProvider()) { OnTurnAttestedChanged = () => throw new InvalidOperationException("clock") };
+
+        var written = rt.SendUserInputAndWaitForWriteAsync("go");
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await rt.WaitForExitAsync().WaitAsync(guard.Token);
+
+        await Assert.That(rt.ExitCode).IsEqualTo(1);
+        await Assert.ThrowsAsync<Exception>(async () => await written.WaitAsync(guard.Token));
     }
 
     [Test]

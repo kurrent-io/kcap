@@ -31,6 +31,10 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
     static readonly TimeSpan CancelBound = TimeSpan.FromSeconds(2);
     static readonly TimeSpan JoinBound   = TimeSpan.FromSeconds(5);
+    static readonly TimeSpan AnswerBound = TimeSpan.FromSeconds(10);
+
+    // Delays before each retry of a failed permission answer.
+    static readonly TimeSpan[] AnswerBackoff = [TimeSpan.FromSeconds(1), TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4)];
 
     readonly ILanguageServerProcess _proc;
     readonly ILanguageServerClient  _client;
@@ -201,7 +205,9 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             // Termination.
         } catch (Exception ex) {
+            // Exiting without going terminal would leave a live-looking agent that never runs another turn.
             _logger.LogError(ex, "Antigravity engine: the turn worker failed (cascade={CascadeId}).", _cascadeId);
+            EnterTerminal(1);
         }
     }
 
@@ -219,9 +225,10 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         }
 
         Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), pending.Text) with { DispatchId = pending.DispatchId }, agentActivity: false);
-        ActivityClock?.SetTurnInFlight(true);
 
         try {
+            ActivityClock?.SetTurnInFlight(true);
+
             try {
                 await _client.SendAsync(_cascadeId, pending.Text, _modelId, ct).ConfigureAwait(false);
             } catch (Exception ex) when (!ct.IsCancellationRequested) {
@@ -258,8 +265,11 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             Exception? dropped = null;
 
             try {
-                await foreach (var frame in _client.StreamAsync("StreamAgentStateUpdates", _subscribeBody, ct).ConfigureAwait(false))
+                await foreach (var frame in _client.StreamAsync("StreamAgentStateUpdates", _subscribeBody, ct).ConfigureAwait(false)) {
+                    if (IsTerminal) return;
+
                     await HandleFrameAsync(frame, ct).ConfigureAwait(false);
+                }
             } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                 return;
             } catch (Exception ex) {
@@ -297,17 +307,44 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         foreach (var permission in _translator.PendingPermissions) {
             if (!_answered.Add(permission.StepIndex)) continue;
 
-            var allow = _policy.Allows(permission);
+            if (await AnswerAsync(permission, ct).ConfigureAwait(false)) continue;
 
+            EnterTerminal(1);
+
+            return;
+        }
+    }
+
+    /// <summary>
+    /// Retries on a timer, not on the next frame: an engine holding a prompt sends no more frames. Each call is
+    /// bounded, so a wedged one cannot stall the stream, and an answer that never lands fails the agent rather
+    /// than leaving its turn held.
+    /// </summary>
+    async Task<bool> AnswerAsync(PendingPermission permission, CancellationToken ct) {
+        var allow = _policy.Allows(permission);
+
+        for (var attempt = 0; ; attempt++) {
             try {
-                await _client.AnswerPermissionAsync(_cascadeId, permission.StepIndex, allow, allow ? null : DenyInstruction, ct)
+                using var bound  = new CancellationTokenSource(AnswerBound, _time);
+                using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+                await _client.AnswerPermissionAsync(_cascadeId, permission.StepIndex, allow, allow ? null : DenyInstruction, linked.Token)
+                    .WaitAsync(AnswerBound, _time, ct)
                     .ConfigureAwait(false);
+
+                return true;
             } catch (Exception ex) when (!ct.IsCancellationRequested) {
-                // Retried on the next frame that still shows the step waiting.
-                _answered.Remove(permission.StepIndex);
-                _logger.LogWarning(ex, "Antigravity engine: answering the permission prompt on step {Step} failed (cascade={CascadeId}).",
+                if (attempt == AnswerBackoff.Length) {
+                    _logger.LogError(ex, "Antigravity engine: could not answer the permission prompt on step {Step} (cascade={CascadeId}); failing the agent.",
+                        permission.StepIndex, _cascadeId);
+
+                    return false;
+                }
+
+                _logger.LogWarning(ex, "Antigravity engine: answering the permission prompt on step {Step} failed (cascade={CascadeId}); retrying.",
                     permission.StepIndex, _cascadeId);
             }
+
+            await Task.Delay(AnswerBackoff[attempt], _time, ct).ConfigureAwait(false);
         }
     }
 

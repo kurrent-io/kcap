@@ -5,29 +5,6 @@ using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity.Engine;
 
-/// <summary>An engine process whose liveness the test sets; every termination is appended to <see cref="Log"/>.</summary>
-internal sealed class FakeEngineProcess(List<string>? log = null) : ILanguageServerProcess {
-    public List<string> Log { get; } = log ?? [];
-
-    public int  Pid          => 4242;
-    public bool HasExited    { get; set; }
-    public int? ExitCode     { get; set; }
-    public int  Terminations { get; private set; }
-
-    public string LogTail(int maxBytes) => "";
-
-    public Task TerminateAsync(TimeSpan? timeout = null) {
-        lock (Log) Log.Add("terminate");
-        Terminations++;
-        HasExited = true;
-        ExitCode ??= 137;
-
-        return Task.CompletedTask;
-    }
-
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
-}
-
 /// <summary>
 /// An engine API whose unary calls are recorded and answered by <see cref="Handler"/>, and whose every
 /// <c>StreamAsync</c> subscription is handed to the test as a writer: frames written to it are what the
@@ -50,12 +27,17 @@ internal sealed class FakeEngineClient(List<string>? log = null) : ILanguageServ
         lock (Log) Log.Add(method);
         _calls.Writer.TryWrite((method, body));
 
-        if (Handler is { } handler) return handler(method, body, ct);
+        return Handler is { } handler ? handler(method, body, ct) : Default(method);
+    }
 
-        return Task.FromResult(method == "GetCascadeTrajectory"
+    public int CallCount(string method) {
+        lock (Log) return Log.Count(m => m == method);
+    }
+
+    public static Task<JsonElement> Default(string method) =>
+        Task.FromResult(method == "GetCascadeTrajectory"
             ? EngineFrames.Json("""{"trajectory":{"trajectoryId":"traj-1"}}""")
             : EngineFrames.Json("{}"));
-    }
 
     public async IAsyncEnumerable<JsonElement> StreamAsync(
             string method,
@@ -84,27 +66,4 @@ internal sealed class FakeEngineClient(List<string>? log = null) : ILanguageServ
             if (name == method) return body;
         }
     }
-}
-
-/// <summary><c>StreamAgentStateUpdates</c> frames in the engine's wire shape, each wrapped in <c>{"update": …}</c>.</summary>
-internal static class EngineFrames {
-    public static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement.Clone();
-
-    public static JsonElement Status(string status) =>
-        Json($$$"""{"update":{"status":"CASCADE_RUN_STATUS_{{{status}}}"}}""");
-
-    public static JsonElement Planner(uint index, string text, string status = "RUNNING") =>
-        Steps(status, index, $$$"""{"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"{{{text}}}"}}""");
-
-    public static JsonElement Waiting(uint index, string action, string target) =>
-        Steps("RUNNING", index,
-            """{"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"permission":{"resource":"""
-          + $$"""{"action":"{{action}}","target":"{{target}}"}""" + "}}}");
-
-    public static JsonElement Canceled(uint index) =>
-        Steps("RUNNING", index, """{"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_CANCELED"}""");
-
-    static JsonElement Steps(string status, uint index, string step) =>
-        Json($$$"""{"update":{"status":"CASCADE_RUN_STATUS_{{{status}}}","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[{{{index}}}],"steps":[{{{step}}}]"""
-          + "}}}}");
 }
