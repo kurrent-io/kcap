@@ -17,6 +17,10 @@ sealed class FakePagedFeed : IPagedTranscriptFeed {
     public int Disposals { get; private set; }
 
     public bool HasOlder { get { lock (_lock) return _hasOlder; } }
+    public bool PagesBackWhileLive { get; init; } = true;
+    public bool ReadsOffUiThread { get; init; }
+    /// Whether any read ran on the UI thread.
+    public bool ReadOnUiThread { get; private set; }
     public bool HasPendingChanges { get { lock (_lock) return _lines.Count > 0 || _older.Count > 0 || _status != FeedStatus.Ok && !_verdictRead; } }
     public long? CurrentOffset { get { lock (_lock) return _offset; } }
 
@@ -64,6 +68,7 @@ sealed class FakePagedFeed : IPagedTranscriptFeed {
     }
 
     public FeedRead ReadAppended() {
+        ReadOnUiThread |= Avalonia.Threading.Dispatcher.UIThread.CheckAccess();
         lock (_lock) {
             if (_status is FeedStatus.Missing or FeedStatus.Failed) {
                 _verdictRead = true;

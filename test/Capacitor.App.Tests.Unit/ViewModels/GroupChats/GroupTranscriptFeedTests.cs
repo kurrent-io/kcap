@@ -395,6 +395,26 @@ public class GroupTranscriptFeedTests {
         await Assert.That(rig.Feed.RequestOlder()).IsFalse();
     }
 
+    /// A streamed line within the rebuild interval of the last read waits for it, so a busy group rebuilds at most once
+    /// per interval however fast its sessions write.
+    [Test]
+    public async Task Lines_streamed_right_after_a_read_wake_the_chat_once_the_interval_passes() {
+        using var rig = new Rig(null, MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"));
+        rig.Ready(codex: [Prompt(1, T0.AddSeconds(8), "<envelope>…go on"), Text(2, T0.AddSeconds(9), "on it")]);
+        var wakes = 0;
+        rig.Feed.Changed += () => wakes++;
+
+        rig.Feeds["c"].Append(Text(3, T0.AddSeconds(10), "a"));
+        rig.Feeds["c"].Append(Text(4, T0.AddSeconds(11), "b"));
+        await Assert.That(wakes).IsEqualTo(0);
+        await Assert.That(rig.Feed.HasPendingChanges).IsFalse();
+
+        rig.Time.Advance(GroupTranscriptFeed.RebuildInterval);
+        await Assert.That(wakes).IsEqualTo(1);
+        await Assert.That(rig.Feed.HasPendingChanges).IsTrue();
+        await Assert.That(Texts(rig.Feed.ReadAppended().Lines)).IsEquivalentTo(new[] { "a", "b" }, CollectionOrdering.Matching);
+    }
+
     [Test]
     public async Task Any_change_wakes_the_chat() {
         using var rig = new Rig();

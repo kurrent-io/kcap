@@ -2419,7 +2419,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
             && Tracked.All(queued => queued.IsForeign || queued.HasBaseline)
             && (_runs.Seeded || lease.Feed is not RemoteTranscriptFeed);
         try {
-            var read = lease.Feed is IPagedTranscriptFeed
+            var read = lease.Feed is IPagedTranscriptFeed { ReadsOffUiThread: false }
                 ? lease.Feed.ReadAppended()
                 : await Task.Run(lease.Feed.ReadAppended).ConfigureAwait(false);
             if (read.Older.Count > 0) Volatile.Write(ref _preparingOlder, true);
@@ -2738,7 +2738,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     /// Older rows go above the ones on screen. A call they leave open is settled by a result already
     /// shown, and the runs fold again from the start of what is loaded.
     /// A page that adds no rows asks for the next one at once: no scroll would ask for it. A live session
-    /// pages all the way back, so a run started before the window still shows as running.
+    /// pages all the way back unless its feed says not to, so a run started before the window still shows as running.
     void InsertOlder(LineCursor older, ReceiptCandidates candidates, long unloaded) {
         var matched = new List<AcpEventEnvelope>();
         foreach (var (id, call) in older.Pending) {
@@ -2784,7 +2784,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         Reconcile();
         SyncPendingCardItems();
         Topics.Restore();
-        if (hasOlder && (older.Fresh.Count == 0 || !_ended)) RequestOlder();
+        if (hasOlder && (older.Fresh.Count == 0 || PagesBackLive())) RequestOlder();
     }
 
     bool ReadingAccessRevoked => _lease?.Feed switch {
@@ -2887,11 +2887,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
 
     /// History that fits in one more read is read at once, so a short session opens whole. A seed whose
     /// events show no rows leaves nothing to scroll, so older pages are read until one does; a live
-    /// session's are read regardless, for the runs they start.
+    /// session's are read regardless unless its feed says not to, for the runs they start.
     void RequestOlderUnasked() {
         if (_lease?.Feed is RemoteTranscriptFeed { ReadsAheadWithin: var ahead } && UnloadedEvents > 0 && UnloadedEvents <= ahead) RequestOlder(far: true);
-        else if (ShowsNoTranscriptRows() || !_ended) RequestOlder();
+        else if (ShowsNoTranscriptRows() || PagesBackLive()) RequestOlder();
     }
+
+    bool PagesBackLive() => !_ended && _lease?.Feed is not IPagedTranscriptFeed { PagesBackWhileLive: false };
 
     /// A remote seed holds only the latest window, and a run started before it is learned only from
     /// an older page, so the runs count as read once the session's start is folded. A refused older

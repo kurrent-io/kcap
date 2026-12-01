@@ -228,6 +228,27 @@ public class GroupChatSeamTests {
         await Assert.That(rig.Lane.GroupChatUnsubscribes).IsEquivalentTo(["g1"]);
     });
 
+    /// A nudge whose reads find nothing new publishes nothing, though every read deserializes fresh arrays.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_reread_with_nothing_new_publishes_no_state() => Run(async () => {
+        using var rig = new GroupChatRig();
+        await rig.ReadyAsync();
+        var published = 0;
+        using var _ = rig.Session.State.Subscribe(_ => published++);
+        var reads = rig.Client.ReceivedCalls().Count();
+
+        rig.Detail = DetailWith("host");
+        rig.Nudge();
+        await Until(() => rig.Client.ReceivedCalls().Count() >= reads + 2);
+        await Task.Delay(20);
+        await Assert.That(published).IsEqualTo(1);
+
+        rig.Detail = DetailWith("host", GroupChatStates.Open, Turn(GroupChatStates.Running));
+        rig.Nudge();
+        await Until(() => published == 2);
+    });
+
     /// A closed group gives way to a newer open one the row lists, and the session follows that one instead.
     [Test]
     [NotInParallel("AvaloniaSession")]

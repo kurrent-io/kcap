@@ -57,6 +57,41 @@ public class ChatTabFeedSeamTests {
         } finally { await chat.TeardownAsync(); }
     });
 
+    /// A live session pages back to its start unasked unless its feed says not to; then only a scroll asks.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true, 1)]
+    [Arguments(false, 0)]
+    public Task A_live_feed_pages_back_unasked_only_when_it_says_so(bool pagesBack, int unasked) => RunOnUiAsync(async () => {
+        var time = new FakeTimeProvider();
+        var feed = new FakePagedFeed { PagesBackWhileLive = pagesBack };
+        var chat = Chat(Running("g"), _ => feed, time);
+        try {
+            feed.Seed(true, Text(10, "newest"));
+            await WaitUntilAsync(() => chat.Items.Count > 0, what: "the seed");
+            await Task.Delay(50);
+
+            await Assert.That(feed.OlderRequests).IsEqualTo(unasked);
+            await Assert.That(chat.RequestOlder()).IsTrue();
+        } finally { await chat.TeardownAsync(); }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_feed_that_reads_off_the_ui_thread_is_read_there() => RunOnUiAsync(async () => {
+        var time = new FakeTimeProvider();
+        var feed = new FakePagedFeed { ReadsOffUiThread = true };
+        var chat = Chat(Running("g"), _ => feed, time);
+        try {
+            feed.Seed(false, Text(1, "first"));
+            await WaitUntilAsync(() => chat.Items.Count > 0, what: "the seed");
+            feed.Append(Text(2, "next"));
+            await WaitUntilAsync(() => chat.Items.OfType<AssistantTextItem>().Any(i => i.Text == "next"), what: "the appended line");
+
+            await Assert.That(feed.ReadOnUiThread).IsFalse();
+        } finally { await chat.TeardownAsync(); }
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_remote_feed_still_wakes_and_pages_through_the_seam() => RunOnUiAsync(async () => {
