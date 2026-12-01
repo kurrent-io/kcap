@@ -1,0 +1,136 @@
+using System.Text.Json;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
+
+namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity.Engine;
+
+public class EngineStepTranslatorTests {
+    static IEnumerable<JsonElement> Frames(string fixture) =>
+        File.ReadLines(Path.Combine(AppContext.BaseDirectory, "Harness", "Antigravity", "Engine", "Fixtures", fixture))
+            .Where(line => line.Length > 0)
+            .Select(line => JsonDocument.Parse(line).RootElement.Clone());
+
+    static List<AcpEventEnvelope> Play(EngineStepTranslator translator, string fixture) =>
+        Frames(fixture).SelectMany(translator.Apply).ToList();
+
+    // Single quotes stand for JSON double quotes so a frame reads without escapes.
+    static JsonElement Update(string json) => JsonDocument.Parse(json.Replace('\'', '"')).RootElement.Clone();
+
+    static JsonElement StepFrame(string status, string type, string payload, int index = 7) =>
+        Update("{'status':'CASCADE_RUN_STATUS_RUNNING','mainTrajectoryUpdate':{'stepsUpdate':{'indices':[" + index
+             + "],'steps':[{'type':'" + type + "','status':'" + status + "'," + payload + "}]}}}");
+
+    [Test]
+    public async Task Hosted_fixture_yields_text_tool_calls_results_and_usage_in_order() {
+        var envelopes = Play(new("gemini-test"), "stream-hosted.jsonl");
+
+        await Assert.That(string.Join(",", envelopes.Select(e => e.Kind))).IsEqualTo(string.Join(",",
+            AcpEventKind.ToolCall, AcpEventKind.Usage, AcpEventKind.TokenUsage, AcpEventKind.ToolResult,
+            AcpEventKind.ToolCall, AcpEventKind.Usage, AcpEventKind.TokenUsage, AcpEventKind.ToolResult,
+            AcpEventKind.AssistantText, AcpEventKind.Usage, AcpEventKind.TokenUsage));
+
+        var read = envelopes[0];
+        await Assert.That(read.ToolName).IsEqualTo("Read");
+        await Assert.That(read.ToolCallId).IsEqualTo("call_17682041537532689440");
+        await Assert.That(read.ToolInputJson).Contains("\"file_path\":\"/work/notes.txt\"");
+
+        await Assert.That(envelopes[3].ToolCallId).IsEqualTo(read.ToolCallId);
+        await Assert.That(envelopes[3].ToolResult).Contains("secret-in-workspace");
+        await Assert.That(envelopes[3].ToolIsError).IsFalse();
+
+        await Assert.That(envelopes[4].ToolName).IsEqualTo("Bash");
+        await Assert.That(envelopes[7].ToolCallId).IsEqualTo(envelopes[4].ToolCallId);
+        await Assert.That(envelopes[7].ToolResult).StartsWith("Command exited with code 0.");
+
+        await Assert.That(envelopes[8].Text).Contains("Succeeded");
+
+        await Assert.That(envelopes[1].Model).IsEqualTo("gemini-test");
+        await Assert.That(envelopes[1].ContextUsedTokens).IsEqualTo(13256);
+        await Assert.That(envelopes[2].UsageInputTokens).IsEqualTo(13256);
+        await Assert.That(envelopes[2].UsageOutputTokens).IsEqualTo(469);
+        await Assert.That(envelopes[2].UsageCachedInputTokens).IsNull();
+        await Assert.That(envelopes[5].ContextUsedTokens).IsEqualTo(2617 + 11202);
+        await Assert.That(envelopes[6].UsageInputTokens).IsEqualTo(2617 + 11202);
+        await Assert.That(envelopes[6].UsageCachedInputTokens).IsEqualTo(11202);
+        await Assert.That(envelopes[6].UsageOutputTokens).IsEqualTo(184);
+        await Assert.That(envelopes[10].UsageInputTokens).IsEqualTo(2324 + 11770);
+        await Assert.That(envelopes[10].UsageCachedInputTokens).IsEqualTo(11770);
+        await Assert.That(envelopes[10].UsageOutputTokens).IsEqualTo(330);
+    }
+
+    [Test]
+    public async Task Each_step_emitted_once_despite_repeated_frames() {
+        var frames     = Frames("stream-hosted.jsonl").ToList();
+        var translator = new EngineStepTranslator(null);
+        var first      = frames.SelectMany(translator.Apply).Count();
+        var second     = frames.SelectMany(translator.Apply).Count();
+
+        await Assert.That(first).IsEqualTo(11);
+        await Assert.That(second).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Running_generic_step_is_silent_until_it_ends_as_its_final_type() {
+        var translator = new EngineStepTranslator(null);
+        const string Call = "'metadata':{'toolCall':{'id':'c1','name':'run_command','argumentsJson':'{}'}}";
+
+        var running = translator.Apply(StepFrame("CORTEX_STEP_STATUS_RUNNING", "CORTEX_STEP_TYPE_GENERIC", Call));
+        var done = translator.Apply(StepFrame("CORTEX_STEP_STATUS_ERROR", "CORTEX_STEP_TYPE_RUN_COMMAND",
+            Call + ",'runCommand':{'exitCode':1,'combinedOutput':{'full':'Created At: x\\nCompleted At: y\\nCommand exited with code 1.\\n\\nboom'}}"));
+
+        await Assert.That(running.Count).IsEqualTo(0);
+        await Assert.That(done.Count).IsEqualTo(1);
+        await Assert.That(done[0].ToolCallId).IsEqualTo("c1");
+        await Assert.That(done[0].ToolIsError).IsTrue();
+        await Assert.That(done[0].ToolResult).StartsWith("Command exited with code 1.");
+    }
+
+    [Test]
+    public async Task Review_fixture_surfaces_waiting_command_permission() {
+        var translator = new EngineStepTranslator(null);
+        Play(translator, "stream-review.jsonl");
+
+        await Assert.That(translator.PendingPermissions.Count).IsEqualTo(1);
+        await Assert.That(translator.PendingPermissions[0])
+            .IsEqualTo(new PendingPermission(4, "command", "touch /tmp/ls-spike-reviewer.txt"));
+    }
+
+    [Test]
+    public async Task Permission_clears_once_the_step_leaves_waiting() {
+        var translator = new EngineStepTranslator(null);
+        const string Perm = "'requestedInteraction':{'permission':{'resource':{'action':'command','target':'ls'}}}";
+        translator.Apply(StepFrame("CORTEX_STEP_STATUS_WAITING", "CORTEX_STEP_TYPE_GENERIC", Perm, index: 3));
+        var waiting = translator.PendingPermissions.Count;
+
+        translator.Apply(StepFrame("CORTEX_STEP_STATUS_RUNNING", "CORTEX_STEP_TYPE_GENERIC", "'generic':{}", index: 3));
+
+        await Assert.That(waiting).IsEqualTo(1);
+        await Assert.That(translator.PendingPermissions.Count).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task Error_step_becomes_visible_text() {
+        var translator = new EngineStepTranslator(null);
+
+        var envelopes = translator.Apply(StepFrame("CORTEX_STEP_STATUS_DONE", "CORTEX_STEP_TYPE_ERROR_MESSAGE",
+            "'errorMessage':{'error':{'userErrorMessage':'Quota exhausted'}}"));
+
+        await Assert.That(envelopes.Count).IsEqualTo(1);
+        await Assert.That(envelopes[0].Kind).IsEqualTo(AcpEventKind.AssistantText);
+        await Assert.That(envelopes[0].Text).IsEqualTo("Quota exhausted");
+        await Assert.That(envelopes[0].ToolIsError).IsFalse();
+    }
+
+    [Test]
+    public async Task Idle_status_read_from_update() {
+        var translator = new EngineStepTranslator(null);
+        var frames     = Frames("stream-hosted.jsonl").ToList();
+
+        translator.Apply(frames[1]);
+        var running = translator.RunStatus;
+        translator.Apply(frames[^1]);
+
+        await Assert.That(running).IsEqualTo("CASCADE_RUN_STATUS_RUNNING");
+        await Assert.That(translator.RunStatus).IsEqualTo("CASCADE_RUN_STATUS_IDLE");
+    }
+}
