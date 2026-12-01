@@ -3728,6 +3728,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
             }
 
+            await DiscardReplacedInterruptedAsync(agent, cmd.ResumeSessionId);
+
             // Slash commands are reported out of band, and the server drops a report for an agent it
             // has not yet registered — so attach the callback (which synchronously flushes any list
             // captured during the ACP/Codex handshake) and fire the Claude probe only AFTER

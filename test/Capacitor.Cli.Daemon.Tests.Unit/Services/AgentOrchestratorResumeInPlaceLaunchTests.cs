@@ -582,6 +582,47 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await Assert.That(f.Orch.SharedWorkspaceHolds.IsHeld(held)).IsTrue();
     }
 
+    static async Task InterruptedInHeldTree(Fixture f, string held) {
+        await f.Orch.HandleLaunchAgentForTest(SharedResume(f, held, held) with { AgentId = "interrupted" });
+        f.Orch.GetAgentForTest("interrupted")!.ResumePending = true;
+        await f.Orch.CleanupAgentForTest("interrupted");
+        f.Orch.ResumeLedger!.MarkInterrupted("stopped_by_operator");
+    }
+
+    /// <summary>A participant a daemon restart interrupted is replaced by the agent the group relaunches on its session:
+    /// the interrupted entry goes, so it no longer holds the tree and the group's release finishes the workspace.</summary>
+    [Test]
+    public async Task A_resume_on_an_interrupted_agents_session_in_its_tree_replaces_it() {
+        using var repo = GitRepo.CreateWithCommit("shared-resume");
+        await using var f = new Fixture(Tmp, new LoadableFactory("claude"), repo: CanonicalPath.Resolve(repo.Path));
+        var held = await HeldTreeOfStoppedHost(f);
+        await InterruptedInHeldTree(f, held);
+
+        await f.Orch.HandleLaunchAgentForTest(SharedResume(f, held, held));
+        await f.Orch.SharedWorkspaces.ReleaseAsync(new("g1", "c2"));
+        await f.Orch.HandleStopAgent(AgentId);
+        await WaitHarness.PollUntilAsync(() => f.Orch.ResumeLedger!.TryRead(AgentId) is null);
+
+        await Assert.That(f.Failures()).IsEmpty();
+        await Assert.That(f.Orch.ResumeLedger!.TryRead("interrupted")).IsNull();
+        await Assert.That(f.Orch.SharedWorkspaceHolds.Find("g1")!.FinalOutcome).IsNotNull();
+    }
+
+    /// <summary>An interrupted agent stays resumable while the session that replaces it runs in another directory.</summary>
+    [Test]
+    public async Task A_resume_on_an_interrupted_agents_session_elsewhere_keeps_it() {
+        using var repo = GitRepo.CreateWithCommit("shared-resume");
+        await using var f = new Fixture(Tmp, new LoadableFactory("claude"), repo: CanonicalPath.Resolve(repo.Path));
+        var held = await HeldTreeOfStoppedHost(f);
+        await InterruptedInHeldTree(f, held);
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+
+        await Assert.That(f.Failures()).IsEmpty();
+        await Assert.That(f.Orch.ResumeLedger!.TryRead("interrupted")?.State).IsEqualTo(ResumeState.Interrupted);
+        await Assert.That(f.Orch.SharedWorkspaceHolds.Find("g1")!.Agents).Contains("interrupted");
+    }
+
     [Test]
     public async Task A_resume_whose_session_ran_outside_the_held_tree_is_refused_as_a_mismatch() {
         using var repo = GitRepo.CreateWithCommit("shared-resume");

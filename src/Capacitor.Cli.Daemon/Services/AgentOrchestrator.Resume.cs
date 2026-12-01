@@ -1233,6 +1233,40 @@ internal partial class AgentOrchestrator {
         }
     }
 
+    /// <summary>Discards each interrupted entry whose session <paramref name="agent"/> now runs in the same directory.
+    /// Retrying one would run the session twice, and until it goes it holds any shared workspace it joined, so the
+    /// group's release could never finish that tree. Never throws.</summary>
+    async Task DiscardReplacedInterruptedAsync(AgentInstance agent, string? resumedSession) {
+        if (ResumeLedger is not { } ledger || SessionId.Parse(SessionIds.Canonical(resumedSession)) is not { } session) return;
+
+        IReadOnlyList<ResumeLedgerEntry> entries;
+        try {
+            entries = ledger.ReadAll();
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            LogResumeLedgerFailed(ex, "reading", "*");
+            return;
+        }
+
+        bool Same(string? candidate) => SessionId.Parse(SessionIds.Canonical(candidate)) == session;
+        var tree = CanonicalPath.Resolve(agent.Worktree.Path);
+
+        foreach (var entry in entries) {
+            if (entry.AgentId == agent.Id || entry.State != ResumeState.Interrupted || IsTombstone(entry) || IsUnresolved(entry.AgentId)
+             || !(Same(entry.VendorSession) || Same(entry.SessionId))
+             || !PathComparison.Equal(CanonicalPath.Resolve(entry.Launch.WorktreePath), tree))
+                continue;
+
+            var discard = DiscardResumeEntry(entry.AgentId);
+            if (!discard.Discarded) continue;
+
+            LogInterruptedReplaced(entry.AgentId, agent.Id);
+            if (discard is { LeavesResourcesToStop: true, Entry: { } discarded }) await RemoveDiscardedResourcesAsync(discarded);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Discarded interrupted agent {AgentId}: agent {Successor} runs its session in its directory")]
+    partial void LogInterruptedReplaced(string agentId, string successor);
+
     bool IsWithdrawn(string agentId) {
         lock (_ledgerLock) return _resumeAttempts.TryGetValue(agentId, out var attempt) && attempt.Withdrawn;
     }
