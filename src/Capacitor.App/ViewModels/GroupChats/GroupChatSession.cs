@@ -9,9 +9,10 @@ namespace Capacitor.App.ViewModels.GroupChats;
 
 /// One workspace's view of the group its session hosts. Group id comes from the row's listed membership
 /// (role host) or from this app's own create, whichever is first; null means no group and makes every wrapper inert.
-/// The group is followed while the server offers group chat: subscribed on every lane connection (a reconnect keeps
-/// its epoch, so each Connected edge counts), re-read after each burst of nudges, and dropped when a read says the
-/// viewer may not see it.
+/// A known group takes sends whatever the lane or the launch-feature read says, so a host never takes a group's message
+/// in its own session. It is followed unless the server says it does not offer group chat: subscribed on every lane
+/// connection (a reconnect keeps its epoch, so each Connected edge counts), re-read after each burst of nudges, and
+/// dropped when a read says the viewer may not see it.
 public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDisposable {
     public const int EntryPageSize = 200;
     public static readonly TimeSpan NudgeWait = TimeSpan.FromMilliseconds(250);
@@ -58,10 +59,11 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
             .DistinctUntilChanged(s => (s.State, s.Epoch))
             .Where(s => s.State == ServerLaneState.Connected);
         var offered = _groupIds
-            .CombineLatest(availability.Available.StartWith(false).DistinctUntilChanged(), (id, available) => available ? id : null)
+            .CombineLatest(availability.Available.Select(a => (bool?)a).StartWith((bool?)null).DistinctUntilChanged(),
+                (id, available) => available == false ? null : id)
             .DistinctUntilChanged()
             .Replay(1).RefCount();
-        _subscriptions.Add(offered.Subscribe(Route, ex => _log($"group chat route: {ex.Message}")));
+        _subscriptions.Add(GroupIds.Subscribe(Route, ex => _log($"group chat route: {ex.Message}")));
         var follows = Observable.Switch(offered
             .Select(id => id is null ? Observable.Return<string?>(null) : connects.Select(_ => (string?)id)));
         _subscriptions.Add(Observable.Switch(follows.Select(id => Observable.FromAsync(ct => FollowAsync(id, ct))))
@@ -83,8 +85,8 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         private set => this.RaiseAndSetIfChanged(ref field, value);
     }
 
-    /// The group a send goes to, delivered on the UI thread: set once a group is known and offered, before its first
-    /// read lands; cleared only when a read says the viewer may not see it or the server stops offering group chat.
+    /// The group a send goes to, delivered on the UI thread: set once a group is known, before its first read lands;
+    /// cleared only when a read or a write says the viewer may not see it.
     public IObservable<string?> SendsTo { get; }
 
     /// The group id the session follows, or null; read off any thread.
@@ -127,6 +129,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         if (previous is not null) Unsubscribe(previous);
         if (groupId is null) {
             Clear(null);
+            Route(_groupIds.Value);
             return;
         }
         Route(groupId);
