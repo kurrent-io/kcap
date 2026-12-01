@@ -21,6 +21,11 @@ public static class ContextServerWire {
 
     public const string ReadLog = "read_log";
 
+    /// <summary>Bridge path of a reply; the body is a <see cref="GroupChats.GroupChatReplyRequest"/> without the agent id.</summary>
+    public const string PostReplyLeaf = "/context/post-reply";
+
+    public const string PostReply = "post_reply";
+
     /// <summary>The server id for a nonce; approval matches this exact id only.</summary>
     public static string ServerIdFor(string nonce) => ServerIdPrefix + nonce;
 

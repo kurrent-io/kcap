@@ -17,4 +17,11 @@ public static class ContextServerToolSchemas {
             "kinds":{"type":"array","items":{"type":"string","enum":["user_message","agent_message","tool_interaction","compaction_summary","note"]}},
             "text":{"type":"string"}}}}}
         """;
+
+    public const string PostReplyInput =
+        """
+        {"type":"object","required":["turn_id","text"],"properties":{
+          "turn_id":{"type":"string","format":"uuid","description":"The turn id your request named."},
+          "text":{"type":"string","maxLength":65536,"description":"Your whole answer to that one question."}}}
+        """;
 }

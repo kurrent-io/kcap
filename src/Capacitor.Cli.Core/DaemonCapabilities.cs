@@ -22,4 +22,7 @@ public static class DaemonCapabilities {
     /// <summary>The daemon runs a launch carrying both <c>ResumeInPlace</c> and <c>SharedWorkspace</c>: it joins the held
     /// tree and resumes the session there.</summary>
     public const string SharedWorkspaceResume = "shared-workspace-resume/1";
+
+    /// <summary>The daemon launches with <c>LaunchAgentCommand.Posture</c> and handles <c>SetAgentPosture</c>.</summary>
+    public const string AgentPosture = "agent-posture/1";
 }

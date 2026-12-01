@@ -1207,6 +1207,10 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(SharedWorkspaces.AdoptSharedWorkspaceCommand))]
 [JsonSerializable(typeof(SharedWorkspaces.ReleaseSharedWorkspaceCommand))]
 [JsonSerializable(typeof(SharedWorkspaces.SharedWorkspaceResponse))]
+[JsonSerializable(typeof(GroupChats.SetAgentPostureCommand))]
+[JsonSerializable(typeof(GroupChats.AgentPostureResponse))]
+[JsonSerializable(typeof(GroupChats.GroupChatReplyRequest))]
+[JsonSerializable(typeof(GroupChats.GroupChatReplyResponse))]
 [JsonSerializable(typeof(DaemonCapabilitiesUpdateResponse))]
 [JsonSerializable(typeof(UnattendedVendorCapability))]
 [JsonSerializable(typeof(IReadOnlyList<UnattendedVendorCapability>))]
@@ -1847,7 +1851,10 @@ public readonly record struct LaunchAgentCommand(
         string[]?         ContextTools = null,
         // The group's shared worktree: writable and never removed by this agent's exit. Sent only to a daemon advertising DaemonCapabilities.SharedWorkspace, omitted when null.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        SharedWorkspaces.SharedWorkspaceLaunch? SharedWorkspace = null
+        SharedWorkspaces.SharedWorkspaceLaunch? SharedWorkspace = null,
+        // A GroupChats.AgentPostures token; null keeps the launch's own posture. Sent only to a daemon advertising DaemonCapabilities.AgentPosture, omitted when null.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string?           Posture = null
     );
 
 /// <summary>Caller-selected Codex launch posture. Valid ONLY for interactive, daemon-owned-worktree
