@@ -1,5 +1,6 @@
 using System.Text.Json;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.SharedWorkspaces;
 
 namespace Capacitor.Cli.Daemon.Services.SharedWorkspaces;
 
@@ -62,6 +63,28 @@ internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimePr
         }
     }
 
+    /// <summary>Finishes a released hold as <see cref="SharedWorkspaceOutcomes.Released"/> and holds its path under
+    /// <paramref name="workspaceId"/> for <paramref name="hostAgentId"/>, in one write. Null when
+    /// <paramref name="releasedId"/> is no longer a live, released hold.</summary>
+    public SharedWorkspaceHold? TakeOver(string releasedId, string workspaceId, string hostAgentId) {
+        lock (_lock) {
+            var old = Entries().FindIndex(e => e.WorkspaceId == releasedId);
+            if (old < 0 || _entries![old] is not { FinalOutcome: null, WorkspaceHeld: false } released) return null;
+
+            var now  = time.GetUtcNow();
+            var hold = new SharedWorkspaceHold(workspaceId, released.Path, [hostAgentId], true, null, now);
+            _entries[old] = released with { Agents = [], FinalOutcome = SharedWorkspaceOutcomes.Released, UpdatedAt = now };
+
+            var index = _entries.FindIndex(e => e.WorkspaceId == workspaceId);
+            if (index >= 0) _entries[index] = hold;
+            else _entries.Add(hold);
+            DropOldTombstones();
+            Save();
+
+            return hold;
+        }
+    }
+
     /// <summary>No effect on an unknown or finished workspace.</summary>
     public void AddHolder(string workspaceId, string agentId) {
         lock (_lock) {
@@ -110,13 +133,16 @@ internal sealed partial class SharedWorkspaceHolds(string stateDirectory, TimePr
             if (index < 0 || _entries![index].FinalOutcome is not null) return;
 
             _entries[index] = _entries[index] with { Agents = [], WorkspaceHeld = false, FinalOutcome = outcome, UpdatedAt = time.GetUtcNow() };
-
-            var tombstones = _entries.Where(e => e.FinalOutcome is not null).ToList();
-            foreach (var old in tombstones.OrderBy(e => e.UpdatedAt).Take(tombstones.Count - TombstoneCapacity))
-                _entries.Remove(old);
-
+            DropOldTombstones();
             Save();
         }
+    }
+
+    void DropOldTombstones() {
+        var entries    = _entries!;
+        var tombstones = entries.Where(e => e.FinalOutcome is not null).ToList();
+        foreach (var old in tombstones.OrderBy(e => e.UpdatedAt).Take(tombstones.Count - TombstoneCapacity))
+            entries.Remove(old);
     }
 
     List<SharedWorkspaceHold> Entries() {
