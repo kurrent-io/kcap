@@ -5,6 +5,7 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Copilot;
 using Capacitor.Cli.Core.Harness.Grok;
@@ -138,6 +139,11 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// and the server refuses a v3 model override for it, while its existing vendor-only unattended
     /// support is untouched.</summary>
     public IReviewerModelResolver? ReviewerModelResolver => null;
+
+    /// <summary>The reserved server rides <c>session/new</c>, and its calls can be approved only where the permission
+    /// frame names the server.</summary>
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) =>
+        descriptor is { SupportsMcpServers: true, ParsesMcpServerIdentity: true } ? [HostedVendorCapabilities.ReservedServer] : [];
 
     /// <summary>Delegated to the descriptor's selector, which is the single source of truth for model
     /// selection. Deliberately NOT a type test for <c>NoOpModelSelector</c>: a vendor's own selector
@@ -721,12 +727,15 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         : ctx.IsBorrowedSnapshot          ? AcpUnattendedInteractionPolicy.Fail
         : descriptor.UnattendedInteractionPolicy;
 
-    static IReadOnlyList<AcpMcpServerSpec> InteractiveMcpServers(AcpVendorDescriptor descriptor, RuntimeStartContext ctx) =>
-        AcpPrReviewMcp.AddTo(
+    static IReadOnlyList<AcpMcpServerSpec> InteractiveMcpServers(AcpVendorDescriptor descriptor, RuntimeStartContext ctx) {
+        var servers = AcpPrReviewMcp.AddTo(
             descriptor.InjectsKcapMcpServers
                 ? [.. AcpInteractiveKcapMcp.Build(ctx, descriptor.Vendor), .. ctx.McpServers ?? []]
                 : ctx.McpServers ?? [],
             ctx, ctx.LaunchIdentity!);
+
+        return ctx.ContextServer is { } contextServer ? [.. servers, contextServer.AcpSpec(ctx.CapacitorPath)] : servers;
+    }
 
     /// <summary>
     /// Fail-closed validation + build of the review-flow MCP list, run as the FIRST thing in
@@ -919,6 +928,15 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // launch. Held here so the whole-vector assertion below asserts the same value the argv got.
         string? reviewGate = null;
 
+        // An interactive launch opens the gate to its reserved context server alone, replacing the deny-all name.
+        var contextServerId = !ctx.IsReviewFlow && UsesMcpNameAllowlistArgv(descriptor) ? ctx.ContextServer?.ServerId : null;
+        if (contextServerId is not null) {
+            for (var i = 0; i < argv.Count; i++) {
+                if (argv[i] == identity.UnmatchableMcpName)
+                    argv[i] = contextServerId;
+            }
+        }
+
         if (ctx.IsReviewFlow) {
             // A vendor whose trust argv depends on what this launch injects builds it from the SAME
             // spec list session/new gets and the SAME identity. Deriving it from server ids instead
@@ -973,9 +991,11 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // vendors whose argv carries their MCP surface.
         else if (AcpPrReviewMcp.Build(ctx, identity) is { } prReview) {
             if (UsesMcpNameAllowlistArgv(descriptor)) {
-                reviewGate = prReview.Name;
+                // The gate admits the context server too when the launch carries one: session/new injects both.
+                reviewGate = contextServerId is null ? prReview.Name : $"{contextServerId},{prReview.Name}";
+                var placeholder = contextServerId ?? identity.UnmatchableMcpName;
                 for (var i = 0; i < argv.Count; i++) {
-                    if (argv[i] == identity.UnmatchableMcpName)
+                    if (argv[i] == placeholder)
                         argv[i] = reviewGate;
                 }
             }
@@ -1127,7 +1147,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         // touches it. Asserting the local list instead would certify something the OS never sees, which is
         // worse than no assertion because it looks like coverage.
         if (UsesMcpNameAllowlistArgv(descriptor) && psi.FileName != BorrowedReviewSandbox.SandboxExecPath)
-            AssertGeminiArgvIsCanonical(psi.ArgumentList, ctx.IsReviewFlow, identity, reviewGate);
+            AssertGeminiArgvIsCanonical(psi.ArgumentList, ctx.IsReviewFlow, identity, reviewGate, contextServerId);
 
         return psi;
     }
@@ -1326,7 +1346,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// an oracle derived from the thing under test. Written out so a fourth contributor to the argv, or an
     /// edited constant, goes red.</para>
     /// </summary>
-    internal static string[] ExpectedGeminiArgv(bool isReviewFlow, LaunchIdentity identity, string? reviewGate) =>
+    internal static string[] ExpectedGeminiArgv(
+            bool isReviewFlow, LaunchIdentity identity, string? reviewGate, string? contextServerId = null) =>
         !isReviewFlow && reviewGate is not null
             ? ["--experimental-acp", "--skip-trust", "--allowed-mcp-server-names", reviewGate]
             : isReviewFlow
@@ -1338,7 +1359,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                  + "gate and the assertion drift apart."),
                "--approval-mode", "yolo"]
             : ["--experimental-acp", "--skip-trust",
-               "--allowed-mcp-server-names", identity.UnmatchableMcpName];
+               "--allowed-mcp-server-names", contextServerId ?? identity.UnmatchableMcpName];
 
     /// <summary>
     /// Asserts the WHOLE emitted argv against <see cref="ExpectedGeminiArgv"/>.
@@ -1359,8 +1380,9 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
     /// expansion and boolean negation both make an enumerated key list unprovable.</para>
     /// </summary>
     internal static void AssertGeminiArgvIsCanonical(
-            IReadOnlyList<string> argv, bool isReviewFlow, LaunchIdentity identity, string? reviewGate) {
-        var expected = ExpectedGeminiArgv(isReviewFlow, identity, reviewGate);
+            IReadOnlyList<string> argv, bool isReviewFlow, LaunchIdentity identity, string? reviewGate,
+            string? contextServerId = null) {
+        var expected = ExpectedGeminiArgv(isReviewFlow, identity, reviewGate, contextServerId);
 
         if (argv.SequenceEqual(expected)) return;
 
@@ -1368,8 +1390,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
             $"gemini_launch_argv_not_canonical: built [{string.Join(" ", argv)}] but this launch shape is "
           + $"[{string.Join(" ", expected)}]. A contributor to the Gemini argv was added or changed; a "
           + "review launch must carry exactly one --approval-mode yolo and exactly one allowlist entry "
-          + "naming exactly the servers it injects, and an interactive launch must carry the deny-all name "
-          + "and no approval mode (the Gemini reviewer design spec §3.3a).");
+          + "naming exactly the servers it injects, and an interactive launch must carry the deny-all name, or "
+          + "its reserved context server's id, and no approval mode.");
     }
 
     /// <summary>

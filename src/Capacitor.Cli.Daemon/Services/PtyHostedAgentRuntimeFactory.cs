@@ -53,6 +53,8 @@ internal sealed partial class PtyHostedAgentRuntimeFactory(
 
     public bool IsAvailable() => launcher.IsAvailable();
 
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => launcher.ContextCapabilities(cliVersion);
+
     /// <remarks>
     /// <paramref name="ct"/> is accepted for interface parity with <see cref="IHostedAgentRuntimeFactory"/>
     /// but is not observed on this path — <c>Prepare</c>, <c>BuildArgs</c>, and the PTY spawn are all
@@ -86,7 +88,8 @@ internal sealed partial class PtyHostedAgentRuntimeFactory(
             PermissionMode = ctx.PermissionMode,
             PinnedSessionId = ctx.PinnedSessionId,
             ResumeSessionId = ctx.ResumeSessionId,
-            AttachmentsDirectory = ctx.AttachmentsDirectory
+            AttachmentsDirectory = ctx.AttachmentsDirectory,
+            ContextServer   = ctx.ContextServer
         };
 
         var owned = launcherCtx.Work == Core.LocalIpc.WorkLocation.OwnedWorktree;
@@ -153,6 +156,8 @@ internal sealed partial class PtyHostedAgentRuntimeFactory(
         if (ctx is { IsReview: true, Review: { } reviewEnv }) {
             env["KCAP_REVIEW_PR"] = reviewEnv.PrNumber.ToString();
         }
+
+        foreach (var (key, value) in launchArgs.Env ?? []) env[key] = value;
 
         var removeEnv = ctx.Account is { } account
             ? VendorHomeEnv.Apply(env, ctx.Vendor, account, home)

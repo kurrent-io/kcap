@@ -1310,7 +1310,7 @@ internal partial class AgentOrchestrator {
         }
 
         agent.ReadCts.Dispose();
-        RetireContextBridge(agent.ContextBridge);
+        RetireContextBridge(agent.ContextBridge, agent.ContextServer);
         await DiscardFailedLaunchJournalAsync(journal, agent.Id);
     }
 

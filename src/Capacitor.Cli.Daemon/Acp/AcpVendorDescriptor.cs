@@ -111,6 +111,10 @@ internal sealed record AcpVendorDescriptor {
     /// required by that policy and unused by every other.</summary>
     public UnattendedToolAdmitter?      ToolAdmitter { get; }
 
+    /// <summary>Whether this vendor's permission frame names the MCP server a call belongs to, which approving a
+    /// reserved server needs. Read off <see cref="ToolAdmitter"/>, the rule that already parses that identity.</summary>
+    public bool                        ParsesMcpServerIdentity => ToolAdmitter is not null;
+
     /// <summary>Reads a turn's token usage from a notification other than <c>session/update</c>, for a
     /// vendor that reports it on its own extension method. Null for every vendor that does not.</summary>
     public Func<Core.Acp.AcpNotification, IReadOnlyList<Core.AcpEventEnvelope>>? TurnUsageReader { get; }
