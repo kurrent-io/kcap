@@ -22,6 +22,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
     readonly Lock _lock = new();
     readonly BehaviorSubject<string?> _groupIds = new(null);
     readonly BehaviorSubject<GroupChatState?> _state = new(null);
+    readonly BehaviorSubject<string?> _sendsTo = new(null);
     readonly SemaphoreSlim _reads = new(1, 1);
     readonly CancellationTokenSource _lifetime = new();
     readonly CompositeDisposable _subscriptions = new();
@@ -44,6 +45,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         _nudge = time.CreateTimer(_ => OnNudgeElapsed(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         GroupIds = _groupIds.DistinctUntilChanged().Replay(1).RefCount();
         State = _state.DistinctUntilChanged().ObserveOn(RxSchedulers.MainThreadScheduler);
+        SendsTo = _sendsTo.DistinctUntilChanged().ObserveOn(RxSchedulers.MainThreadScheduler);
 
         _subscriptions.Add(row
             .Select(r => r.GroupChat is { Role: GroupChatRoles.Host } membership ? membership.GroupId : null)
@@ -55,9 +57,12 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         var connects = lane.Status
             .DistinctUntilChanged(s => (s.State, s.Epoch))
             .Where(s => s.State == ServerLaneState.Connected);
-        var follows = Observable.Switch(_groupIds
+        var offered = _groupIds
             .CombineLatest(availability.Available.StartWith(false).DistinctUntilChanged(), (id, available) => available ? id : null)
             .DistinctUntilChanged()
+            .Replay(1).RefCount();
+        _subscriptions.Add(offered.Subscribe(Route, ex => _log($"group chat route: {ex.Message}")));
+        var follows = Observable.Switch(offered
             .Select(id => id is null ? Observable.Return<string?>(null) : connects.Select(_ => (string?)id)));
         _subscriptions.Add(Observable.Switch(follows.Select(id => Observable.FromAsync(ct => FollowAsync(id, ct))))
             .Subscribe(_ => { }, ex => _log($"group chat follow: {ex.Message}")));
@@ -77,6 +82,10 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         get;
         private set => this.RaiseAndSetIfChanged(ref field, value);
     }
+
+    /// The group a send goes to, delivered on the UI thread: set once a group is known and offered, before its first
+    /// read lands; cleared only when a read says the viewer may not see it or the server stops offering group chat.
+    public IObservable<string?> SendsTo { get; }
 
     /// The group id the session follows, or null; read off any thread.
     public string? GroupId => _groupIds.Value;
@@ -120,6 +129,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
             Clear(null);
             return;
         }
+        Route(groupId);
         try {
             var (outcome, _) = await _lane.SubscribeToGroupChatAsync(groupId, ct).ConfigureAwait(false);
             if (outcome.Result == HubCallResult.Denied) {
@@ -194,7 +204,8 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         }
     }
 
-    /// Forgets what was read, so a later read starts over; null clears whatever group was followed.
+    /// Forgets what was read, so a later read starts over; null clears whatever group was followed. A group the
+    /// viewer may not read takes no sends either.
     void Clear(string? groupId) {
         lock (_lock) {
             if (_disposed || (groupId is not null && _followed != groupId)) return;
@@ -203,6 +214,13 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
             _cursors.Clear();
             _after = null;
             _state.OnNext(null);
+            _sendsTo.OnNext(null);
+        }
+    }
+
+    void Route(string? groupId) {
+        lock (_lock) {
+            if (!_disposed) _sendsTo.OnNext(groupId);
         }
     }
 

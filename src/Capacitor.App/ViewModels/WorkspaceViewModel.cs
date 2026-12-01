@@ -656,8 +656,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     }
 
     void OpenLinkedSession(string sessionId, string title) {
-        if (_linkedFeeds is not { } open) return;
-        var vendor = WorkContext.Participants?.VendorOf(sessionId) ?? _latestDto?.Vendor ?? "";
+        if (_linkedFeeds is not { } open || (WorkContext.Participants?.VendorOf(sessionId) ?? _latestDto?.Vendor) is not { } vendor) return;
         CloseSubagent();
         ReplaceLinkedSession(new LinkedSessionPaneViewModel(sessionId, title, vendor, id => open(id, vendor),
             _opener, _time, _permissions, CloseLinkedSession));

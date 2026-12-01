@@ -14,7 +14,7 @@ namespace Capacitor.App.ViewModels.GroupChats;
 /// "Continue with" on the composer: invites another agent into the host's group (creating the group first), makes it
 /// main, then posts the composer's text to the group. The text never goes through the chat's own send: right after a
 /// create the session has not read its group yet, so the chat's input would still be the host's, which the server
-/// refuses once the host is no longer main. Request and message ids are fixed per open, so a retry repeats them.
+/// refuses once the host is no longer main. Request and message ids are fixed per attempt, so a retry repeats them.
 public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDisposable {
     readonly string _hostAgentId;
     readonly GroupChatSession _group;
@@ -76,7 +76,8 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
         Revalidate();
     }
 
-    /// The server offers group chat, the host is hosted, owned and not ended, and any group it has is open.
+    /// The server offers group chat, the pinned daemon shares worktrees, the host is hosted, owned and not ended, and any
+    /// group it has is open.
     public bool IsOffered {
         get;
         private set => this.RaiseAndSetIfChanged(ref field, value);
@@ -95,6 +96,9 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
     /// Invites the chosen harness, then makes it main.
     public ReactiveCommand<Unit, Unit> ContinueCommand { get; }
 
+    /// Raised when an attempt finished: the panel closes, and the next open starts a fresh one.
+    public event Action? Completed;
+
     /// "Continue", or "Continue and send" while the composer holds text.
     public string ContinueLabel {
         get;
@@ -109,7 +113,7 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
 
     public bool HasRefusal => Refusal is not null;
 
-    /// False while the pinned daemon is listed without a shared worktree; Refusal then says why.
+    /// Offered and not already continuing.
     public bool CanContinue {
         get;
         private set => this.RaiseAndSetIfChanged(ref field, value);
@@ -123,12 +127,10 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
         }
     }
 
-    /// A fresh open: new request and message ids, no earlier refusal, the label read off the composer.
+    /// An open clears the last refusal and reads the label off the composer. The attempt's ids and the guest it brought
+    /// in stay until it finishes, so a retry after reopening repeats them instead of inviting or posting twice.
     public void Opened() {
         if (_busy) return;
-        _requestId = Guid.NewGuid();
-        _sendId = Guid.NewGuid();
-        _joined = null;
         _failure = null;
         ContinueLabel = _composerText().Trim().Length > 0 ? "Continue and send" : "Continue";
         Refresh();
@@ -198,7 +200,7 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
     async Task PostComposerAsync(string groupId, string label) {
         var text = _composerText();
         if (text.Trim().Length == 0) {
-            Done(true);
+            Finish();
             return;
         }
         var posted = await _client.PostAsync(groupId, new() { MessageId = _sendId, Text = text }, CancellationToken.None);
@@ -206,10 +208,18 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
             Fail(posted, label);
             return;
         }
-        Done(true);
-        _sendId = Guid.NewGuid();
         _clearComposer();
+        Finish();
+    }
+
+    void Finish() {
+        _requestId = Guid.NewGuid();
+        _sendId = Guid.NewGuid();
+        _joined = null;
+        _failure = null;
         ContinueLabel = "Continue";
+        Refresh();
+        Completed?.Invoke();
     }
 
     T Done<T>(T value) {
@@ -229,17 +239,15 @@ public sealed class ContinueWithViewModel : ReactiveObject, ILaunchChoices, IDis
         var hosted = row is { Origin: AgentOrigin.Local or AgentOrigin.Remote } && !row.IsAttached;
         var owned = row is { Origin: AgentOrigin.Local } or { OwnerIsViewer: true };
         var live = row is not null && !AgentRow.IsTerminalStatus(row.Status) && !row.IsEndedSession;
-        IsOffered = _group.IsAvailable && hosted && owned && live && (_state is null || _state.IsOpen);
+        var shared = _capabilities is null || _capabilities.Contains(DaemonCapabilities.SharedWorkspace, StringComparer.Ordinal);
+        IsOffered = _group.IsAvailable && shared && hosted && owned && live && (_state is null || _state.IsOpen);
         Participants = _state is { } state
             ? [.. state.Detail.Participants
                 .Where(p => !p.IsMain && p.State != GroupChatStates.Left)
                 .Select(p => new ContinueWithParticipant(p.ParticipantId, p.Vendor, LabelOf(p.Vendor), p.Model is { Length: > 0 } m ? m : null))]
             : [];
-        var shared = _capabilities is null || _capabilities.Contains(DaemonCapabilities.SharedWorkspace, StringComparer.Ordinal);
-        CanContinue = shared && IsOffered && !_busy;
-        Refusal = !shared
-            ? GroupChatCopy.Refusal(GroupChatRefusalCodes.SharedWorkspaceUnsupported, LabelOf(SelectedVendor), _daemonName)
-            : _failure;
+        CanContinue = IsOffered && !_busy;
+        Refusal = _failure;
         this.RaisePropertyChanged(nameof(HasRefusal));
         this.RaisePropertyChanged(nameof(HasParticipants));
     }

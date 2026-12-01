@@ -115,11 +115,12 @@ public class ContinueWithViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task A_daemon_listed_without_a_shared_worktree_is_refused_before_any_call() => Run(async f => {
+    public Task A_daemon_listed_without_a_shared_worktree_is_not_offered() => Run(async f => {
         f.Capabilities.OnNext(["context-seed/1"]);
 
+        await Assert.That(f.Vm.IsOffered).IsFalse();
         await Assert.That(f.Vm.CanContinue).IsFalse();
-        await Assert.That(f.Vm.Refusal).IsEqualTo(GroupChatCopy.Refusal(GroupChatRefusalCodes.SharedWorkspaceUnsupported, "Codex", "mac-mini"));
+        await Assert.That(f.Vm.Refusal).IsNull();
         await f.Vm.ContinueCommand.Execute().Catch(Observable.Return(System.Reactive.Unit.Default));
         await f.Rig.Client.DidNotReceiveWithAnyArgs().CreateAsync(default!, default);
     });
@@ -225,6 +226,52 @@ public class ContinueWithViewModelTests {
 
         f.Vm.Opened();
         await Assert.That(f.Vm.Refusal).IsNull();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Reopening_after_a_failed_switch_reuses_the_ids_and_invites_no_second_guest() => Run(async f => {
+        f.Creates();
+        f.Rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
+            new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.DaemonOffline)));
+        f.Composer = "go on";
+        f.Vm.Opened();
+        await f.Vm.ContinueCommand.Execute();
+        await Assert.That(f.Vm.Refusal).IsNotNull();
+
+        f.Rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
+        f.Rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
+            new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Unknown)));
+        f.Vm.Opened();
+        await f.Vm.ContinueCommand.Execute();
+        f.Rig.Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
+        f.Vm.Opened();
+        await f.Vm.ContinueCommand.Execute();
+
+        await Assert.That(f.Calls().Count(c => c is nameof(IGroupChatClient.CreateAsync) or nameof(IGroupChatClient.InviteAsync))).IsEqualTo(1);
+        var posts = f.Requests<PostGroupChatMessageRequestDto>(nameof(IGroupChatClient.PostAsync));
+        await Assert.That(posts.Count).IsEqualTo(2);
+        await Assert.That(posts[1].MessageId).IsEqualTo(posts[0].MessageId);
+        await Assert.That(f.Cleared).IsEqualTo(1);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_finished_continue_closes_and_the_next_one_starts_fresh() => Run(async f => {
+        f.Creates();
+        var completed = 0;
+        f.Vm.Completed += () => completed++;
+        await f.Vm.ContinueCommand.Execute();
+        await Assert.That(completed).IsEqualTo(1);
+
+        f.Rig.Client.InviteAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written("p3")));
+        f.Vm.Opened();
+        await f.Vm.ContinueCommand.Execute();
+
+        var first = f.Requests<CreateGroupChatRequestDto>(nameof(IGroupChatClient.CreateAsync)).Single().RequestId;
+        var second = f.Requests<InviteGroupChatParticipantRequestDto>(nameof(IGroupChatClient.InviteAsync)).Single().RequestId;
+        await Assert.That(second).IsNotEqualTo(first);
+        await Assert.That(completed).IsEqualTo(2);
     });
 
     [Test]

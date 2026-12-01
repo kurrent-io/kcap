@@ -157,6 +157,49 @@ public class GroupChatInputTests {
         await Assert.That(input.CanInterrupt).IsFalse();
     });
 
+    /// The group id alone routes a send: before the first detail read lands, or when reads keep failing, a send must not
+    /// fall through to the host's own session.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task A_send_before_the_group_is_read_goes_to_the_group(bool held) => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Epoch: 1));
+        var never = new TaskCompletionSource<GroupChatCall<GroupChatDetailDto>>();
+        if (held) rig.Client.GetAsync(default!, default).ReturnsForAnyArgs(never.Task);
+        else rig.DetailKind = GroupChatCallKind.Unknown;
+        Answer(rig);
+        using var input = new GroupChatInput(Own(rig), rig.Session, rig.Client, HostedHarnessCatalog.LabelFor);
+        rig.Connect();
+        await Until(() => rig.Client.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.GetAsync)));
+
+        var outcome = await input.SendAsync("go on", [], default);
+
+        await Assert.That(outcome).IsEqualTo(ChatSendOutcome.Accepted);
+        await Assert.That(rig.Lane.UserInputs).IsEmpty();
+        await rig.Client.Received(1).PostAsync("g1", Arg.Is<PostGroupChatMessageRequestDto>(r => r.Text == "go on"), Arg.Any<CancellationToken>());
+        await Assert.That(input.CanAttach).IsFalse();
+        never.TrySetResult(new(GroupChatCallKind.NotFound));
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_group_the_viewer_may_not_read_routes_back_to_the_own_input() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Epoch: 1));
+        rig.DetailKind = GroupChatCallKind.NotFound;
+        using var input = new GroupChatInput(Own(rig), rig.Session, rig.Client, HostedHarnessCatalog.LabelFor);
+        rig.Connect();
+        await Until(() => rig.Client.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.GetAsync)));
+        await Task.Delay(20);
+
+        await input.SendAsync("go on", [], default);
+
+        await Assert.That(rig.Lane.UserInputs.Select(u => u.Text)).IsEquivalentTo(["go on"]);
+        await rig.Client.DidNotReceiveWithAnyArgs().PostAsync(default!, default!, default);
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Without_a_group_every_member_delegates() => Run(async () => {

@@ -397,10 +397,13 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         _disposables.Add(Disposable.Create(() => WorkContext.RunOpened -= OpenSubagent));
         WorkContext.LinkedSessionOpened += OpenLinkedSession;
         _disposables.Add(Disposable.Create(() => WorkContext.LinkedSessionOpened -= OpenLinkedSession));
-        // An open subagent belongs to the session it was opened from.
+        // An open subagent or linked session belongs to the session it was opened from.
         _sessionIds.DistinctUntilChanged().Skip(1)
             .ObserveOn(RxSchedulers.MainThreadScheduler)
-            .Subscribe(_ => CloseSubagent()).DisposeWith(_disposables);
+            .Subscribe(_ => {
+                CloseSubagent();
+                CloseLinkedSession();
+            }).DisposeWith(_disposables);
         PullRequests = pullRequests is null ? null : new PullRequestContextViewModel(
             _presence.Select(dto => dto is null ? null : dto with { RepoPath = null, WorktreePath = null, BorrowedFrom = null }),
             pullRequests, time, opener, () => ActiveTab = RemoteTab.PullRequest,

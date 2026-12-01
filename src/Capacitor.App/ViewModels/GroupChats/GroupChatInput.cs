@@ -8,7 +8,7 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.GroupChats;
 
-/// The workspace's own input while no group is known; the group's messages route while one is. A grouped send
+/// The workspace's own input while no group takes sends; the group's messages route while one does, read or not. A grouped send
 /// carries a client-made message id, kept across a retry after an unknown outcome so the server records it once.
 /// The server holds a message posted while a guest joins, so it reads as accepted and its turn shows it waiting.
 public sealed class GroupChatInput : ChatInput {
@@ -21,6 +21,7 @@ public sealed class GroupChatInput : ChatInput {
     readonly Func<string, string> _agentLabel;
     readonly CompositeDisposable _subscriptions = new();
     GroupChatState? _state;
+    string? _groupId;
     bool _sending;
     string? _notice;
     /// The last send whose outcome is unknown; sending the same text again repeats its id.
@@ -31,53 +32,62 @@ public sealed class GroupChatInput : ChatInput {
         _own = own;
         _client = client;
         _agentLabel = agentLabel;
-        _subscriptions.Add(group.State.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(state => {
-            if (state?.Detail.GroupId != _state?.Detail.GroupId) {
+        _subscriptions.Add(group.SendsTo.Subscribe(groupId => {
+            if (groupId != _groupId) {
                 _notice = null;
                 _unconfirmed = null;
             }
+            _groupId = groupId;
+            Raise();
+        }));
+        _subscriptions.Add(group.State.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(state => {
             _state = state;
             Raise();
         }));
-        _subscriptions.Add(own.Changed.Subscribe(_ => { if (_state is null) Raise(); }));
+        _subscriptions.Add(own.Changed.Subscribe(_ => { if (Routed is null || Read is null) Raise(); }));
     }
 
-    GroupChatState? Grouped => _disposed ? null : _state;
+    /// The group sends go to; null routes everything to the own input.
+    string? Routed => _disposed ? null : _groupId;
 
-    public override SendAvailability Availability => Grouped is not { } state ? _own.Availability
-        : !state.IsOpen ? SendAvailability.Ended
+    /// The routed group's detail once read; until then hint and interrupt fall back to the own input.
+    GroupChatState? Read => Routed is { } groupId && _state?.Detail.GroupId == groupId ? _state : null;
+
+    public override SendAvailability Availability => Routed is null ? _own.Availability
+        : Read is { IsOpen: false } ? SendAvailability.Ended
         : _sending ? SendAvailability.Sending
         : SendAvailability.Ready;
 
-    public override bool CanAcceptText => Grouped is { } state ? state.IsOpen && !_sending : _own.CanAcceptText;
+    public override bool CanAcceptText => Routed is null ? _own.CanAcceptText : Read is not { IsOpen: false } && !_sending;
 
-    public override string Hint => Grouped is not { } state ? _own.Hint
+    public override string Hint => Routed is null ? _own.Hint
         : _notice ?? (Availability switch {
-            SendAvailability.Ended => GroupChatCopy.Refusal(GroupChatRefusalCodes.GroupClosed, "", state.Detail.DaemonName),
+            SendAvailability.Ended => GroupChatCopy.Refusal(GroupChatRefusalCodes.GroupClosed, "", Read!.Detail.DaemonName),
             SendAvailability.Sending => "Sending…",
-            _ => $"Enter sends to {MainLabel(state)} · Shift+Enter for a new line",
+            _ when Read is { } state => $"Enter sends to {MainLabel(state)} · Shift+Enter for a new line",
+            _ => _own.Hint,
         });
 
-    public override bool CanAttach => Grouped is null && _own.CanAttach;
-    public override string? AttachHint => Grouped is null ? _own.AttachHint : AttachUnavailable;
+    public override bool CanAttach => Routed is null && _own.CanAttach;
+    public override string? AttachHint => Routed is null ? _own.AttachHint : AttachUnavailable;
     public override string? SenderUserId => _own.SenderUserId;
     public override ViewerIdentityDto? SenderIdentity => _own.SenderIdentity;
-    public override bool CanInterrupt => Grouped is { } state ? RunningTurn(state) is not null : _own.CanInterrupt;
-    public override string? ControlNote => Grouped is null ? _own.ControlNote : null;
-    public override bool CanDiscardQueued => Grouped is null && _own.CanDiscardQueued;
-    public override bool CanSendKeys => Grouped is null && _own.CanSendKeys;
-    public override bool CanResubmit => Grouped is null && _own.CanResubmit;
+    public override bool CanInterrupt => Routed is null ? _own.CanInterrupt : Read is { } state && RunningTurn(state) is not null;
+    public override string? ControlNote => Routed is null ? _own.ControlNote : null;
+    public override bool CanDiscardQueued => Routed is null && _own.CanDiscardQueued;
+    public override bool CanSendKeys => Routed is null && _own.CanSendKeys;
+    public override bool CanResubmit => Routed is null && _own.CanResubmit;
 
     public override Task<bool> DiscardQueuedAsync(Guid dispatchId, CancellationToken ct) =>
-        Grouped is null ? _own.DiscardQueuedAsync(dispatchId, ct) : Task.FromResult(false);
+        Routed is null ? _own.DiscardQueuedAsync(dispatchId, ct) : Task.FromResult(false);
 
     public override Task<bool> SendKeysAsync(byte[] keys, CancellationToken ct) =>
-        Grouped is null ? _own.SendKeysAsync(keys, ct) : Task.FromResult(false);
+        Routed is null ? _own.SendKeysAsync(keys, ct) : Task.FromResult(false);
 
-    public override Task<bool> ResubmitAsync(CancellationToken ct) => Grouped is null ? _own.ResubmitAsync(ct) : Task.FromResult(false);
+    public override Task<bool> ResubmitAsync(CancellationToken ct) => Routed is null ? _own.ResubmitAsync(ct) : Task.FromResult(false);
 
     public override void ConfirmLastSend() {
-        if (Grouped is null) {
+        if (Routed is null) {
             _own.ConfirmLastSend();
             return;
         }
@@ -87,10 +97,9 @@ public sealed class GroupChatInput : ChatInput {
     }
 
     public override async Task<ChatSendOutcome> SendAsync(string text, IReadOnlyList<string> attachmentIds, CancellationToken ct) {
-        if (Grouped is not { } state) return await _own.SendAsync(text, attachmentIds, ct);
+        if (Routed is not { } groupId) return await _own.SendAsync(text, attachmentIds, ct);
         if (!CanAcceptText || ct.IsCancellationRequested) return ChatSendOutcome.Rejected;
         if (attachmentIds.Count > 0) return Settle(ChatSendOutcome.Rejected, AttachUnavailable);
-        var groupId = state.Detail.GroupId;
         var id = _unconfirmed is { } last && last.Text == text ? last.Id : Guid.NewGuid();
         var request = new PostGroupChatMessageRequestDto { MessageId = id, Text = text };
         _sending = true;
@@ -108,18 +117,19 @@ public sealed class GroupChatInput : ChatInput {
         return call.Kind switch {
             GroupChatCallKind.Ok => Settle(ChatSendOutcome.Accepted, null),
             GroupChatCallKind.Refused => Settle(ChatSendOutcome.Rejected,
-                GroupChatCopy.Refusal(call.Code, MainLabel(state), state.Detail.DaemonName) is { Length: > 0 } sentence ? sentence : null),
+                GroupChatCopy.Refusal(call.Code, Read is { } state ? MainLabel(state) : "", Read?.Detail.DaemonName ?? "") is { Length: > 0 } sentence
+                    ? sentence : null),
             GroupChatCallKind.Unknown => Settle(ChatSendOutcome.Unconfirmed, Unconfirmed),
             _ => Settle(ChatSendOutcome.Rejected, NotPermitted),
         };
     }
 
     public override async Task InterruptAsync(CancellationToken ct) {
-        if (Grouped is not { } state) {
+        if (Routed is null) {
             await _own.InterruptAsync(ct);
             return;
         }
-        if (RunningTurn(state) is not { } turn || ct.IsCancellationRequested) return;
+        if (Read is not { } state || RunningTurn(state) is not { } turn || ct.IsCancellationRequested) return;
         try {
             var call = await _client.CancelTurnAsync(state.Detail.GroupId, turn.TurnId, ct);
             if (call.Kind == GroupChatCallKind.Refused && GroupChatCopy.Refusal(call.Code, MainLabel(state), state.Detail.DaemonName) is { Length: > 0 } sentence) {

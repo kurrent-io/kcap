@@ -105,6 +105,7 @@ public class GroupChatWorkspaceTests {
             await Assert.That(vm.Chat.GroupTurns).IsNotNull();
             await Assert.That(vm.Chat.ContinueWith!.IsOffered).IsTrue();
         } finally { await vm.TeardownAsync(); }
+        await rig.UntilAsync(() => rig.Group.Lane.GroupChatUnsubscribes.Contains("g1"), "the group released with the workspace");
     });
 
     [Test]
