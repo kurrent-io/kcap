@@ -194,10 +194,14 @@ public class AgentPostureTests {
         await Assert.That(server.LaunchFailedCalls.Single().Reason).StartsWith("agent_posture_invalid");
     }
 
+    /// A Codex entry carries the sandbox pair the daemon recorded for its read-only posture, which the posture policy must
+    /// take back from the daemon's own resume.
     [Test]
-    public async Task A_resumed_agent_keeps_its_posture() {
+    [Arguments("antigravity", null, null)]
+    [Arguments("codex", "read-only", "never")]
+    public async Task A_resumed_agent_keeps_its_posture(string vendor, string? sandbox, string? approval) {
         var repo    = Tmp.CreateDir("repo");
-        var factory = new SpyHostedAgentRuntimeFactory("antigravity") { SupportsUnattended = true, ResumesOnRestart = true, EmitsTerminalOutput = true };
+        var factory = new SpyHostedAgentRuntimeFactory(vendor) { SupportsUnattended = true, ResumesOnRestart = true, EmitsTerminalOutput = true };
         await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
             new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
             allowedRepoPath: repo, extraRuntimeFactories: [factory],
@@ -209,19 +213,20 @@ public class AgentPostureTests {
         var worktree = Tmp.CreateDir("wt");
         var launch = new ResumeLaunchDescriptor(
             Prompt: "build the thing", Model: "auto", Effort: null, RepoPath: repo, WorktreePath: worktree, Work: WorkLocation.OwnedWorktree,
-            GitRelativeCwd: null, SandboxPolicy: null, ApprovalPolicy: null, PermissionPreset: null, McpConfigPath: null,
+            GitRelativeCwd: null, SandboxPolicy: sandbox, ApprovalPolicy: approval, PermissionPreset: null, McpConfigPath: null,
             Title: "the thing", IsPrivate: false, Origin: "server", RequesterUserId: "user-1", RequesterDisplay: "User One",
             ConsentSource: "default", ConsentAt: stamp.ToString("O"), FlowRunId: null, FlowRole: null,
             WorktreeBranch: "capacitor/custom-r1", WorktreeIsStandalone: false, WorktreeSourceRepo: repo,
             Posture: AgentPostures.ReadOnly);
         orch.ResumeLedger!.Write(new ResumeLedgerEntry(
-            ResumeLedgerEntry.CurrentSchemaVersion, "r1", "daemon-1", stamp, stamp, "antigravity", "pty",
+            ResumeLedgerEntry.CurrentSchemaVersion, "r1", "daemon-1", stamp, stamp, vendor, "pty",
             "session-r1", "vendor-session-1", launch, ResumeState.Resuming, Attempts: 0, LastError: null,
             PredecessorInstanceId: "instance-old", ResumingAt: stamp, DaemonInstanceId: null));
 
         orch.LoadResumeLedger();
         await orch.ResumeOnBootAsync(CancellationToken.None);
 
+        await Assert.That(factory.StartCalls).IsEqualTo(1);
         await Assert.That(factory.LastContext!.Posture).IsEqualTo(AgentPostures.ReadOnly);
         await Assert.That(orch.GetAgentForTest("r1")!.Posture.Current).IsEqualTo(AgentPostures.ReadOnly);
     }

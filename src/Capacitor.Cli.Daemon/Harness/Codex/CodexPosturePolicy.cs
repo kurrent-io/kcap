@@ -35,8 +35,10 @@ internal static class CodexPosturePolicy {
             return $"codex_posture_wrong_vendor: a Codex launch posture was supplied for vendor '{cmd.Vendor}' — "
                  + "the posture block applies only to Codex launches.";
 
-        // The agent posture owns a read-only launch's pair; a caller pair beside it would be silently overridden.
-        if (cmd.Posture == AgentPostures.ReadOnly)
+        // The agent posture owns a read-only launch's pair; a caller pair beside it would be silently overridden. The pair
+        // the daemon recorded for that posture, which its own resume and continue fallback send back, overrides nothing.
+        if (cmd.Posture == AgentPostures.ReadOnly
+         && ((posture.Sandbox, posture.Approval) != ReadOnly || posture.ApprovalsReviewer is not null))
             return "codex_posture_conflict: a read-only agent runs in Codex's read-only sandbox, so it cannot also carry a "
                  + "Codex launch posture.";
 

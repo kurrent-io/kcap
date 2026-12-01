@@ -64,6 +64,19 @@ public class CodexReadOnlyPostureTests {
         await Assert.That(CodexPosturePolicy.RejectionReason(cmd)).StartsWith("codex_posture_conflict:");
     }
 
+    /// The daemon's own resume and continue fallback rebuild the pair it recorded for a read-only agent; only a different
+    /// pair conflicts.
+    [Test]
+    [Arguments("sess-1", null, true)]
+    [Arguments(null, null, true)]
+    [Arguments("sess-1", "auto_review", false)]
+    public async Task A_read_only_launch_takes_back_its_own_recorded_pair(string? resumeSessionId, string? reviewer, bool accepted) {
+        var cmd = new LaunchAgentCommand("a", "p", "default", null, "/repo", null, null, "codex",
+            CodexPosture: new("read-only", "never", reviewer), Posture: AgentPostures.ReadOnly, ResumeSessionId: resumeSessionId);
+
+        await Assert.That(CodexPosturePolicy.RejectionReason(cmd) is null).IsEqualTo(accepted);
+    }
+
     [Test]
     [Arguments(false)]
     [Arguments(true)]
