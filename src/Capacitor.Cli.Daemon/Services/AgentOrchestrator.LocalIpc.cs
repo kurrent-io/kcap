@@ -243,7 +243,7 @@ internal partial class AgentOrchestrator {
         if (agentId.Length == 0) {
             var all       = _agents.Values.ToList();
             var eligible  = all.Where(a => force || a.Kind == LaunchKind.Default).ToList();
-            var results   = await Task.WhenAll(eligible.Select(a => StopAgentCoreAsync(a)));
+            var results   = await Task.WhenAll(eligible.Select(StopLocallyAsync));
             var stopped   = eligible.Zip(results, (a, ok) => $"{a.Id}\t{StatusText(ok)}");
 
             // The exact negation of the eligible predicate above — not a set difference.
@@ -299,7 +299,7 @@ internal partial class AgentOrchestrator {
             // published this agent may still be finishing, so the agent is stopped once they settle. One
             // that outlasts the wait stops the agent under this id itself when it settles.
             var ok = await SettleCancelledLaunchesAsync(starting)
-                && (_agents.GetValueOrDefault(agentId) is not { } current || await StopAgentCoreAsync(current));
+                && (_agents.GetValueOrDefault(agentId) is not { } current || await StopLocallyAsync(current));
             await FrameCodec.WriteAsync(stream, LocalFrame.StopAck($"{agentId}\t{StatusText(ok)}"), ct);
 
             return;
@@ -336,7 +336,7 @@ internal partial class AgentOrchestrator {
 
         if (discard.Live is { } late) {
             // Its resume published between the live check above and the discard.
-            var ok = await StopAgentCoreAsync(late);
+            var ok = await StopLocallyAsync(late);
             await FrameCodec.WriteAsync(stream, LocalFrame.StopAck($"{agentId}\t{StatusText(ok)}"), ct);
 
             return;
@@ -383,6 +383,28 @@ internal partial class AgentOrchestrator {
     }
 
     static string StatusText(bool confirmedStopped) => confirmedStopped ? "stopped" : "failed";
+
+    /// <summary>How long a local stop that could not see its agent exit waits for the teardown after it, which closes the
+    /// terminal and kills again: a prompt-blocked agent can outlast the stop's own kill and die only then.</summary>
+    internal TimeSpan StopTeardownConfirmWait { get; set; } = TimeSpan.FromSeconds(30);
+
+    static readonly TimeSpan StopTeardownPollGap = TimeSpan.FromMilliseconds(100);
+
+    /// <summary>A local stop, confirmed by the teardown after it when the stop's own check missed the exit. Gone means
+    /// exited, or torn down without the quarantine a surviving process is kept in.</summary>
+    async Task<bool> StopLocallyAsync(AgentInstance agent) {
+        if (await StopAgentCoreAsync(agent)) return true;
+
+        var started = _time.GetTimestamp();
+
+        while (true) {
+            if (agent.Runtime.HasExited) return true;
+            if (!ReferenceEquals(_agents.GetValueOrDefault(agent.Id), agent)) return _quarantine?.IsQuarantined(agent.Id) != true;
+            if (_time.GetElapsedTime(started) >= StopTeardownConfirmWait) return false;
+
+            await Task.Delay(StopTeardownPollGap, _time);
+        }
+    }
 
     /// <summary>How long a local stop waits for a cancelled launch to settle: a handshake stage cancels at
     /// once, but worktree creation takes no token and finishes first.</summary>

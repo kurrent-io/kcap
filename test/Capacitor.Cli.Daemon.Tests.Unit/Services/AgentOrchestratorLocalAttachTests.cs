@@ -1289,6 +1289,7 @@ public class AgentOrchestratorLocalAttachTests {
         // A pty that never reports HasExited, even past TerminateAsync — StopAgentCoreAsync's
         // confirmation check must then report "failed" instead of claiming success.
         orch.SeedAgentForTest("stuck-1", pty: new NeverExitsPtyProcess());
+        orch.StopTeardownConfirmWait = TimeSpan.FromMilliseconds(200);
 
         var reply = await StopAndReadReply(orch, "stuck-1");
 
@@ -1311,6 +1312,23 @@ public class AgentOrchestratorLocalAttachTests {
 
         await Assert.That(reply!.Type).IsEqualTo(FrameType.StopAck);
         await Assert.That(reply.Text).IsEqualTo("reaped-1\tstopped");
+    }
+
+    /// <summary>A process its own stop could not see exit, which the teardown that follows does end, has stopped: a
+    /// prompt-blocked Claude can outlast the stop's kill and die only when its terminal is closed.</summary>
+    [Test]
+    public async Task Local_stop_reports_stopped_when_the_teardown_after_it_ends_the_process() {
+        var server = new TripwireServerConnection();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>());
+        var agent = orch.SeedAgentForTest("late-1", pty: new ExitsWhenDisposedPtyProcess());
+
+        var stop = StopAndReadReply(orch, "late-1");
+        await agent.StopSettled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await orch.CleanupAgentForTest("late-1");
+        var reply = await stop.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(reply!.Type).IsEqualTo(FrameType.StopAck);
+        await Assert.That(reply.Text).IsEqualTo("late-1\tstopped");
     }
 
     static async Task<LocalFrame?> StopV2AndReadReply(AgentOrchestrator orch, bool force, string agentId) {
@@ -1520,6 +1538,32 @@ public class AgentOrchestratorLocalAttachTests {
     /// <summary>A pty double whose process never exits — HasExited stays false even after
     /// TerminateAsync — so a test can drive the "stop could not be confirmed" path without a
     /// real hung process.</summary>
+    /// <summary>A pty whose process survives its terminate and exits only when the pty is disposed.</summary>
+    sealed class ExitsWhenDisposedPtyProcess : IPtyProcess {
+        public int  Pid       => 4344;
+        public bool HasExited { get; private set; }
+        public int? ExitCode  => null;
+
+        public ValueTask DisposeAsync() {
+            HasExited = true;
+            return default;
+        }
+
+        public Task WaitForExitAsync(TimeSpan? _) => Task.CompletedTask;
+        public Task TerminateAsync(TimeSpan?   _) => Task.CompletedTask;
+
+#pragma warning disable CS1998
+        public async IAsyncEnumerable<byte[]> ReadOutputAsync([EnumeratorCancellation] CancellationToken _ = default) {
+            yield break;
+        }
+#pragma warning restore CS1998
+
+        public Task WriteAsync(string _) => Task.CompletedTask;
+        public Task WriteAsync(byte[] _) => Task.CompletedTask;
+        public void Resize(ushort     _, ushort __) { }
+        public void SendInterrupt() { }
+    }
+
     sealed class NeverExitsPtyProcess : IPtyProcess {
         public int  Pid       => 4343;
         public bool HasExited => false;
