@@ -4,7 +4,13 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 /// <c>action(target)</c>, so an MCP rule reads <c>mcp(server/tool)</c>; the set's own comparer decides a match.</summary>
 /// <param name="SchemaDirectories">Directories whose <c>.json</c> files may be read: the engine keeps each MCP tool's
 /// schema there and the model reads it before calling the tool.</param>
-internal sealed record EnginePermissionPolicy(bool AllowAll, IReadOnlySet<string> AllowRules, IReadOnlyList<string>? SchemaDirectories = null) {
+/// <param name="Home">The agent's home; a schema directory that resolves outside it is not read.</param>
+internal sealed record EnginePermissionPolicy(
+        bool                   AllowAll,
+        IReadOnlySet<string>   AllowRules,
+        IReadOnlyList<string>? SchemaDirectories = null,
+        string?                Home              = null
+    ) {
     const string ReadFile = "read_file";
 
     // Bounds symlink chains, as the OS does.
@@ -15,7 +21,8 @@ internal sealed record EnginePermissionPolicy(bool AllowAll, IReadOnlySet<string
         new(false, allowRules.ToHashSet(StringComparer.Ordinal),
             injectedServers.Where(IsSingleSegment)
                            .Select(server => Path.Combine(home, ".gemini", "antigravity-ide", "mcp", server))
-                           .ToList());
+                           .ToList(),
+            home);
 
     public bool Allows(PendingPermission p) =>
         AllowAll || AllowRules.Contains($"{p.Action}({p.Target})") || p.Action == ReadFile && IsSchema(p.Target);
@@ -23,14 +30,18 @@ internal sealed record EnginePermissionPolicy(bool AllowAll, IReadOnlySet<string
     /// <summary>Both sides are canonicalised when asked: the engine reports targets with symlinks resolved, and a
     /// server's directory may not exist until the engine writes it.</summary>
     bool IsSchema(string target) {
-        if (SchemaDirectories is not { Count: > 0 } dirs || !Path.IsPathFullyQualified(target)) return false;
+        if (SchemaDirectories is not { Count: > 0 } dirs || Home is null || !Path.IsPathFullyQualified(target)) return false;
+        if (Canonical(Home) is not { } home) return false;
 
         var file = Canonical(target);
         if (file is null || !file.EndsWith(".json", StringComparison.Ordinal)) return false;
 
         var parent = Path.GetDirectoryName(file);
+        var inside = Path.TrimEndingDirectorySeparator(home) + Path.DirectorySeparatorChar;
 
-        return dirs.Any(dir => Canonical(dir) is { } d && string.Equals(d, parent, StringComparison.Ordinal));
+        return dirs.Any(dir => Canonical(dir) is { } d
+                            && d.StartsWith(inside, StringComparison.Ordinal)
+                            && string.Equals(d, parent, StringComparison.Ordinal));
     }
 
     static bool IsSingleSegment(string name) =>

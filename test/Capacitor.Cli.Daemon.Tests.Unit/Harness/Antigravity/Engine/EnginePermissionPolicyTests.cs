@@ -59,6 +59,19 @@ public class EnginePermissionPolicyTests {
     }
 
     [Test]
+    public async Task Reviewer_schema_directory_linked_out_of_the_home_is_not_read() {
+        using var home    = new TempDir("eppol");
+        using var outside = new TempDir("eppol-out");
+        outside.CreateFile("submit_review_result.json", "{}");
+        var mcp    = home.CreateDir(".gemini", "antigravity-ide", "mcp");
+        Directory.CreateSymbolicLink(Path.Combine(mcp.Path, "kcap-flow-result"), outside.Path);
+
+        var policy = EnginePermissionPolicy.ForReviewer([], home.Path, ["kcap-flow-result"]);
+
+        await Assert.That(policy.Allows(new PendingPermission(1, "read_file", outside.GetResolvedPath("submit_review_result.json")))).IsFalse();
+    }
+
+    [Test]
     public async Task Hosted_policy_and_rules_are_unchanged_by_schema_reads() {
         var policy = EnginePermissionPolicy.ForReviewer(
             [AntigravityReviewerPermissions.Rule("kcap-flow-result", "submit_review_result")], "/nonexistent-home", ["kcap-flow-result"]);
