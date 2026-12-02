@@ -206,6 +206,35 @@ public class AgentOrchestratorSourceClaimTests {
 
     }
 
+    /// <summary>An agent whose transcript the server still refuses after the forwarder's rejection bound runs unrecorded,
+    /// so its turns could never be seen to end: it is failed and torn down, which the server reads as a stopped agent.</summary>
+    [Test]
+    public async Task An_agent_whose_transcript_the_server_keeps_refusing_is_failed_and_torn_down() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var launchFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var server = new CaptureServerConnection {
+            AcpEventsAckOverride = _ => new AcpBatchAck(-1, -1, Rejected: true),
+            LaunchFailedEntered  = launchFailed
+        };
+        var factory = DeferredFactory();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        orch.AcpFinalDrainBudget     = TimeSpan.FromMilliseconds(200);
+        orch.AcpRejectionRetryBound = TimeSpan.FromMilliseconds(200);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-blind", repoPath));
+
+        await launchFailed.Task.WaitAsync(WaitHarness.AcpHangGuard);
+
+        await Assert.That(server.AcpEventsCalls.Count).IsGreaterThan(1);
+        await Assert.That(server.LaunchFailedCalls.Single(c => c.AgentId == "agent-blind").Reason)
+            .IsEqualTo(AgentOrchestrator.TranscriptRejectedReason);
+        await Assert.That(server.AgentUnregisteredCalls).Contains("agent-blind");
+        await Assert.That(factory.LastRuntime!.DisposeCount).IsGreaterThan(0);
+    }
+
     [Test]
     public async Task First_turn_failure_after_a_successful_claim_tears_the_agent_down() {
         using var repoPath = GitRepo.CreateWithCommit();
