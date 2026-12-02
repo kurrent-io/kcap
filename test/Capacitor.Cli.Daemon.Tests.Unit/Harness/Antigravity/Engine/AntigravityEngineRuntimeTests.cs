@@ -619,6 +619,41 @@ public class AntigravityEngineRuntimeTests {
         await Idle(rt);
     }
 
+    /// <summary>A run the engine starts on its own while a message is being sent is still tracked when that message
+    /// never lands: the next message waits for it and Escape cancels it.</summary>
+    [Test]
+    public async Task A_run_the_engine_started_during_a_send_that_never_landed_stays_the_turn() {
+        var lose   = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sends  = 0;
+        var client = new FakeEngineClient {
+            Handler = (method, _, ct) => method == "SendUserCascadeMessage" && Interlocked.Increment(ref sends) == 1
+                ? lose.Task.WaitAsync(ct)
+                : FakeEngineClient.Default(method),
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var stream = await client.NextSubscription();
+
+        var first = rt.SendUserInputAndWaitForWriteAsync("first");
+        await client.NextCall("SendUserCascadeMessage");
+        await NextOf(rt, AcpEventKind.UserMessage);
+        stream.TryWrite(EngineFrames.Status("RUNNING"));
+        stream.TryWrite(EngineFrames.Planner(1, "background"));
+        await Assert.That((await Next(rt)).Text).IsEqualTo("background");
+
+        lose.TrySetException(new IOException("reset"));
+        await Assert.That(async () => await first).Throws<IOException>();
+
+        var second = rt.SendUserInputAndWaitForWriteAsync("second");
+        await rt.SendSpecialKeyAsync("Escape");
+        await client.NextCall("CancelCascadeInvocation");
+        await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(1);
+
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        await second;
+
+        await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(2);
+    }
+
     /// <summary>When the engine answers neither the send nor the status read, whether the message reached it cannot
     /// be known, and the agent stops rather than run a second message beside it.</summary>
     [Test]

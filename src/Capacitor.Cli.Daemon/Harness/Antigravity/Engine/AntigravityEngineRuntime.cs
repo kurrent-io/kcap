@@ -339,6 +339,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                             ? $"Your message did not reach the agent: the engine did not accept it within {SendBound.TotalSeconds:F0} seconds."
                             : $"Your message did not reach the agent: {failed.Message}"));
                     pending.Written?.TrySetException(failed);
+                    AdoptObservedRun(turn);
 
                     return;
                 }
@@ -371,13 +372,29 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 bool settled;
 
                 lock (_stateLock) {
-                    if (ReferenceEquals(_turn, turn)) _turn = null;
+                    if (ReferenceEquals(_turn, turn) && !turn.SelfStarted) _turn = null;
                     settled = _turn is null;
                 }
 
                 if (settled) ActivityClock?.SetTurnInFlight(false);
             }
         }
+    }
+
+    /// <summary>A run the stream reported while a message that never landed held the turn is the engine's own: it
+    /// stays the turn until its IDLE, and an Escape held for the message applies to it.</summary>
+    void AdoptObservedRun(TurnState turn) {
+        TaskCompletionSource? cancel;
+
+        lock (_stateLock) {
+            if (!turn.SawRunning || !ReferenceEquals(_turn, turn)) return;
+
+            turn.SelfStarted = true;
+            turn.Accepted    = true;
+            cancel           = turn.InterruptWanted ? BeginCancelLocked(turn) : null;
+        }
+
+        if (cancel is not null) _ = CancelTurnAsync(turn, cancel);
     }
 
     /// <summary>Whether the engine took a message whose send's answer was lost; null when the engine does not answer
