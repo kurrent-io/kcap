@@ -145,7 +145,8 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         if (_emitted.Contains(index)) return;
 
         var before = envelopes.Count;
-        Emit(step, status == Prefix + "STATUS_ERROR", status == Prefix + "STATUS_CANCELED" && interrupting, envelopes);
+        var canceled = status == Prefix + "STATUS_CANCELED";
+        Emit(step, status == Prefix + "STATUS_ERROR", canceled, canceled && interrupting, envelopes);
         if (envelopes.Count > before) _emitted.Add(index);
     }
 
@@ -179,7 +180,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         _pending[index] = new PendingPermission(index, Str(resource, "action") ?? "", Str(resource, "target") ?? "");
     }
 
-    void Emit(JsonElement step, bool errored, bool interrupted, List<AcpEventEnvelope> envelopes) {
+    void Emit(JsonElement step, bool errored, bool canceled, bool interrupted, List<AcpEventEnvelope> envelopes) {
         var type = Str(step, "type")?.Replace(Prefix + "TYPE_", "");
         switch (type) {
             case "PLANNER_RESPONSE":
@@ -193,7 +194,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
             case null or "USER_INPUT":
                 break;
             default:
-                ToolResult(step, type, errored, interrupted, envelopes);
+                ToolResult(step, type, errored, canceled, interrupted, envelopes);
                 break;
         }
     }
@@ -221,7 +222,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         }
     }
 
-    void ToolResult(JsonElement step, string type, bool errored, bool interrupted, List<AcpEventEnvelope> envelopes) {
+    void ToolResult(JsonElement step, string type, bool errored, bool canceled, bool interrupted, List<AcpEventEnvelope> envelopes) {
         if (Obj(step, "metadata", "toolCall") is not { } call || Str(call, "id") is not { } id) return;
 
         if (_settled.Contains(id)) return;
@@ -235,7 +236,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
 
         var text = NonEmpty(ResultText(step, type))
                 ?? ErrorText(step)
-                ?? (!errored && type == "CODE_ACTION" ? CodeActionSummary(Obj(step, "codeAction")) : null);
+                ?? (!errored && type == "CODE_ACTION" ? canceled ? CodeChangeNotApplied : CodeActionSummary(Obj(step, "codeAction")) : null);
         text = WithoutTimestampHeader(text ?? "");
 
         var failed = errored || (type == "RUN_COMMAND" && Obj(step, "runCommand") is { } run && Count(run, "exitCode") != 0);
@@ -255,6 +256,8 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         Obj(step, "error") is { } error
             ? NonEmpty(Str(error, "userErrorMessage")) ?? NonEmpty(Str(error, "shortError")) ?? NonEmpty(Str(error, "fullError"))
             : null;
+
+    const string CodeChangeNotApplied = "The code change was not applied";
 
     /// <summary>A file write carries no text, only the file and its diff counts.</summary>
     string CodeActionSummary(JsonElement? action) {
@@ -323,14 +326,19 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
             return;
         }
 
+        // One entry that fails to decode is skipped on its own, so the frame's steps and the other entries still count.
         foreach (var generator in generators.EnumerateArray()) {
-            if (Obj(generator, "chatModel") is not { } chat || Obj(chat, "usage") is not { } usage) continue;
-            if (Str(usage, "responseId") is not { Length: > 0 } responseId || !_usageSeen.Add(responseId)) continue;
+            try {
+                if (Obj(generator, "chatModel") is not { } chat || Obj(chat, "usage") is not { } usage) continue;
+                if (Str(usage, "responseId") is not { Length: > 0 } responseId || !_usageSeen.Add(responseId)) continue;
 
-            envelopes.Add(new AcpEventEnvelope(
-                Kind: AcpEventKind.Usage,
-                Model: model,
-                ContextUsedTokens: Count(usage, "inputTokens")));
+                envelopes.Add(new AcpEventEnvelope(
+                    Kind: AcpEventKind.Usage,
+                    Model: model,
+                    ContextUsedTokens: Count(usage, "inputTokens")));
+            } catch (InvalidOperationException ex) {
+                ReportShape("generatorMetadatas", ex);
+            }
         }
     }
 

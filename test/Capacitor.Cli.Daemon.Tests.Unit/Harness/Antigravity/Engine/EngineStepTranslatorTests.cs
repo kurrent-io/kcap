@@ -361,6 +361,18 @@ public class EngineStepTranslatorTests {
         await Assert.That(envelopes[0].ToolIsError).IsFalse();
     }
 
+    /// <summary>A code change the engine canceled without an interrupt, after a denied permission for one, was never
+    /// made, so it must not read as applied.</summary>
+    [Test]
+    public async Task A_canceled_code_change_reads_as_not_applied() {
+        var translator = new EngineStepTranslator(null, cwd: "/work");
+
+        var envelopes = translator.Apply(StepFrame("CORTEX_STEP_STATUS_CANCELED", "CORTEX_STEP_TYPE_CODE_ACTION",
+            "'metadata':{'toolCall':{'id':'c7','name':'write_file'}},'codeAction':{'actionResult':{'edit':{'absoluteUri':'file:///work/a.cs'}},'diffStats':{'additions':3}}"));
+
+        await Assert.That((envelopes[0].ToolResult, envelopes[0].ToolIsError)).IsEqualTo(("The code change was not applied", false));
+    }
+
     const string Good = "{'type':'CORTEX_STEP_TYPE_PLANNER_RESPONSE','status':'CORTEX_STEP_STATUS_DONE','plannerResponse':{'response':'ok'}}";
     const string Done = "'status':'CORTEX_STEP_STATUS_DONE','metadata':{'toolCall':{'id':'c1'}}";
     const string Main = "{'status':'CASCADE_RUN_STATUS_RUNNING','mainTrajectoryUpdate':";
@@ -382,6 +394,8 @@ public class EngineStepTranslatorTests {
     [Arguments(Main + "{'generatorMetadatasUpdate':{'generatorMetadatas':7}}}", 0)]
     [Arguments(Main + "{'generatorMetadatasUpdate':{'generatorMetadatas':['x',{'chatModel':{'usage':{'responseId':'r1','inputTokens':{}}}}]}}}", 1)]
     [Arguments(Main + "{'generatorMetadatasUpdate':{'generatorMetadatas':[{'chatModel':{'usage':{'responseId':'r2','inputTokens':true}}}]}}}", 1)]
+    [Arguments(Main + "{'stepsUpdate':{'indices':[1],'steps':[" + Good + "]},'generatorMetadatasUpdate':{'generatorMetadatas':["
+             + "{'chatModel':{'usage':{'responseId':'\\ud800'}}},{'chatModel':{'usage':{'responseId':'r3','inputTokens':'4'}}}]}}}", 2)]
     [Arguments("5", 0)]
     public async Task An_unexpected_shape_skips_only_what_it_is_in(string frame, int expected) {
         var translator = new EngineStepTranslator(null, cwd: "/work");
