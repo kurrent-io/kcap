@@ -25,7 +25,7 @@ public sealed class UsageDataNotice : ReactiveObject {
         _config    = config;
         _visible   = telemetry.NoticeDue(config);
         // An environment variable outranks the saved choice, so a Turn off here would not last.
-        CanTurnOff = TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(config)).Reason is not ("KCAP_TELEMETRY" or "DO_NOT_TRACK");
+        CanTurnOff = TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(config), telemetry.Host).Reason is not ("KCAP_TELEMETRY" or "DO_NOT_TRACK");
         AcknowledgeCommand = ReactiveCommand.Create(Acknowledge);
         TurnOffCommand     = ReactiveCommand.Create(() => { TurnOff(); }, Observable.Return(CanTurnOff));
     }

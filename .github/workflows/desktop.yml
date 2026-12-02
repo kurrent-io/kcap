@@ -92,7 +92,7 @@ jobs:
       - name: Publish app
         run: >
           dotnet publish src/Capacitor.App/Capacitor.App.csproj -c Release -r "$RID" --self-contained
-          -p:MinVerVersionOverride="$VERSION" -o publish/app/
+          -p:MinVerVersionOverride="$VERSION" -p:KcapReleaseBuild=${{ inputs.release }} -o publish/app/
 
       - name: Sign the app's binaries
         if: inputs.release && runner.os == 'macOS'
