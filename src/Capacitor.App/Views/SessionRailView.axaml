@@ -277,6 +277,9 @@
             <Setter Property="CornerRadius" Value="6" />
             <Setter Property="HorizontalContentAlignment" Value="Center" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
+            <!-- At the window's foot a pointer-placed tip flips up onto the cursor and takes the click meant for the button. -->
+            <Setter Property="ToolTip.Placement" Value="Top" />
+            <Setter Property="ToolTip.VerticalOffset" Value="-6" />
         </Style>
         <Style Selector="Button.kcapChip#RailHelpButton">
             <Setter Property="VerticalAlignment" Value="Bottom" />
