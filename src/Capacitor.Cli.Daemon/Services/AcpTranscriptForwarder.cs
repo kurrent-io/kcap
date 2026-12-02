@@ -31,6 +31,9 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
     const int                DefaultMaxStalledGapResends  = 5;
     internal static readonly TimeSpan DefaultRejectionRetryBound = TimeSpan.FromMinutes(2);
 
+    // Under Codex's 30 s forward-stall watchdog, and often enough that a 2000-envelope drop-oldest buffer never fills.
+    static readonly TimeSpan RejectionDrainSlice = TimeSpan.FromSeconds(1);
+
     // One invocation shares the daemon's single SignalR connection with DaemonPing, whose deadline is
     // 5 s: a multi-megabyte batch queues the ping behind it, the deadline forces a reconnect, and the
     // retry resends the same batch. Each batch stays under this size unless one envelope alone exceeds it.
@@ -245,6 +248,10 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
                     batch = [initial];
                 } else {
                     if (_pending.Count == 0) {
+                        // Nothing is left to resend, so a rejection streak does not run on through the idle wait below.
+                        rejectedSince  = null;
+                        rejectionDelay = _initialSendRetryDelay;
+
                         // Channel completed. The unacked buffer is always empty here: we only ever reach
                         // this branch right after a normal ack removed everything ≤ AcceptedSeq.
                         if (await DrainNewEnvelopesAsync(ct).ConfigureAwait(false) is not { } drained)
@@ -286,11 +293,8 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
                         return;
                     }
 
-                    await Task.Delay(rejectionDelay < left ? rejectionDelay : left, _time, ct).ConfigureAwait(false);
+                    await WaitDrainingAsync(rejectionDelay < left ? rejectionDelay : left, ct).ConfigureAwait(false);
                     rejectionDelay = TimeSpan.FromMilliseconds(Math.Min(rejectionDelay.TotalMilliseconds * 2, _maxSendRetryDelay.TotalMilliseconds));
-
-                    // The agent keeps talking while the binding lands; its bounded channel must not fill behind us.
-                    if (DrainAvailable() is { } more) foreach (var envelope in more) _pending.Enqueue(envelope);
 
                     resendFrom = _unacked.Count > 0 ? _unacked.Keys.First() : null;
                     continue;
@@ -375,6 +379,21 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
             return null;
 
         return DrainAvailable();
+    }
+
+    /// <summary>Waits <paramref name="delay"/> while draining the channel at least every <see cref="RejectionDrainSlice"/>:
+    /// the agent keeps talking while a binding lands, and its bounded channel must not fill behind the wait.</summary>
+    async Task WaitDrainingAsync(TimeSpan delay, CancellationToken ct) {
+        var started = _time.GetTimestamp();
+
+        while (true) {
+            if (DrainAvailable() is { } more) foreach (var envelope in more) _pending.Enqueue(envelope);
+
+            var remaining = delay - _time.GetElapsedTime(started);
+            if (remaining <= TimeSpan.Zero) return;
+
+            await Task.Delay(remaining < RejectionDrainSlice ? remaining : RejectionDrainSlice, _time, ct).ConfigureAwait(false);
+        }
     }
 
     /// <summary>Everything the channel holds right now, seq assigned, without waiting; null when it holds nothing.</summary>
