@@ -62,6 +62,23 @@ public class AgentOrchestratorStopKeepingSessionTests {
         await Assert.That(asked).IsEquivalentTo(expected);
     }
 
+    /// <summary>A keep whose agent survives its terminate falls back to an ordinary stop: its watcher is already asked to
+    /// stop, so a session left kept would stay open with nothing recording or ending it. The daemon's own end covers it
+    /// once the agent goes.</summary>
+    [Test]
+    public async Task A_keep_whose_agent_will_not_die_falls_back_to_an_ordinary_stop() {
+        var server = new CaptureServerConnection();
+        await using var orch = Build(server);
+        orch.GracefulExitWait = TimeSpan.FromMilliseconds(100);
+        var runtime = new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: false) { NeverExitsOnItsOwn = true, IgnoresTerminate = true };
+        var agent = Seed(orch, "stuck", runtime);
+
+        await Keep(orch, "stuck");
+
+        await Assert.That(runtime.HasExited).IsFalse();
+        await Assert.That((agent.PendingEndReason, agent.StopDetail)).IsEqualTo(("agent_stopped", "agent_stopped"));
+    }
+
     /// <summary>A session its vendor cannot reopen would otherwise stay active with nothing to resume it.</summary>
     [Test]
     public async Task A_vendor_that_cannot_resume_ends_its_session_like_any_stop() {
