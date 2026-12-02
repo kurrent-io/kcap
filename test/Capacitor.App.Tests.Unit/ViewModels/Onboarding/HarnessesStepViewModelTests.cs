@@ -313,6 +313,52 @@ public class HarnessesStepViewModelTests {
         await Assert.That(stamped).IsEquivalentTo([HarnessId.Grok, HarnessId.Cursor]);
     }
 
+    /// Grok takes no tools of its own and kcap refuses a tools-only install for it, so tools without recording
+    /// install Cursor alone.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Tools_without_recording_leave_grok_out_of_the_merged_row() {
+        var (flags, options, succeeded) = await AvaloniaSession.DispatchAsync(async () => {
+            var h = new Harness(Config.Root, new Dictionary<HarnessId, DetectedAgent> {
+                [HarnessId.Cursor] = new(true, true),
+                [HarnessId.Grok]   = new(true, true),
+            });
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            h.Vm.Visibility = "private";
+            h.Row("Cursor/Grok Build").Record = false;
+            h.Row("Cursor/Grok Build").Tools  = true;
+            await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
+
+            return (h.Cli.PluginInstallCalls.ToList(), h.Cli.PluginInstallOptions.ToList(), h.Row("Cursor/Grok Build").Succeeded);
+        });
+
+        await Assert.That(flags).IsEquivalentTo(new string?[] { "--cursor" });
+        await Assert.That(options.Single()).Contains("--tools-only");
+        await Assert.That(succeeded).IsTrue();
+    }
+
+    /// The member that installed before another failed stays set up, and counts as recording.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_partly_failed_merged_row_still_records_the_member_it_installed() {
+        var (recording, message) = await AvaloniaSession.DispatchAsync(async () => {
+            var h = new Harness(Config.Root, new Dictionary<HarnessId, DetectedAgent> {
+                [HarnessId.Cursor] = new(true, true),
+                [HarnessId.Grok]   = new(true, true),
+            });
+            h.Cli.PluginInstallBehavior = (flag, _) => Task.FromResult(
+                flag == "--cursor" ? new ProcessResult(1, "", "cursor failed", false) : new ProcessResult(0, "", "", false));
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            h.Vm.Visibility = "private";
+            await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
+
+            return (h.Vm.Recording, h.Row("Cursor/Grok Build").Message);
+        });
+
+        await Assert.That(recording).IsEquivalentTo([HarnessId.Grok]);
+        await Assert.That(message).IsEqualTo("Set up Grok Build, but not Cursor. Try again.");
+    }
+
     /// Turning harnesses on is confirmed on the page that did it: the wizard stays with the rows'
     /// outcomes, offers only Continue, and that Continue moves on without installing again.
     [Test]

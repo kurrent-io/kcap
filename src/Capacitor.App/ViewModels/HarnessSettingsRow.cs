@@ -48,8 +48,7 @@ public sealed class HarnessSettingsRow : ReactiveObject {
     public bool OffersTools => Members.Any(OffersToolsFor);
     public bool RecordOnly => !ToolsBundled && !OffersTools;
 
-    /// Grok loads the tools set up for Claude Code; kcap installs none for it.
-    internal static bool OffersToolsFor(HarnessId id) => !HarnessInstallOptions.ToolsBundled(id) && id != HarnessId.Grok;
+    internal static bool OffersToolsFor(HarnessId id) => HarnessInstallOptions.OffersTools(id);
 
     /// Recording when every member records, unknown when any member could not be read.
     internal bool? Wired => _wired.Values.Any(w => w is null) ? null : _wired.Values.All(w => w == true);

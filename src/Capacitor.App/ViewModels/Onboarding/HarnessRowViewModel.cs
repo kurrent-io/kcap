@@ -92,5 +92,13 @@ public sealed class HarnessRowViewModel : ReactiveObject {
 
     public ReactiveCommand<Unit, Unit> RetryCommand { get; }
 
-    internal IReadOnlyList<string> InstallOptionsFor(HarnessId member) => HarnessInstallOptions.For(member, Record, Tools);
+    /// The members this row's answers install: one that takes no tools of its own follows Record alone.
+    internal IReadOnlyList<HarnessId> ToInstall =>
+        [.. Members.Where(m => Record || HarnessInstallOptions.ToolsBundled(m) || HarnessInstallOptions.OffersTools(m))];
+
+    /// The members the last attempt installed, which a partly failed row still leaves in place.
+    internal IReadOnlyList<HarnessId> Installed { get; set; } = [];
+
+    internal IReadOnlyList<string> InstallOptionsFor(HarnessId member) =>
+        HarnessInstallOptions.For(member, Record, HarnessInstallOptions.OffersTools(member) ? Tools : Record);
 }

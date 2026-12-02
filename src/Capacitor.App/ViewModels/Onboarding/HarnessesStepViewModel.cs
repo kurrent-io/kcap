@@ -215,7 +215,7 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
 
     public int SelectedCount => Rows.Count(r => r.Selected);
 
-    public IReadOnlyList<HarnessId> Recording => [.. Rows.Where(r => r is { Record: true, Succeeded: true }).SelectMany(r => r.Members)];
+    public IReadOnlyList<HarnessId> Recording => [.. Rows.Where(r => r.Record).SelectMany(r => r.Installed)];
 
     public string? NextLabel =>
         _installed ? "Continue"
@@ -419,10 +419,11 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
         row.Status = AgentInstallStatus.Installing;
         row.Message = null;
 
+        var done = new List<HarnessId>();
+        row.Installed = done;
         try {
-            var done = new List<HarnessId>();
             HarnessId? failed = null;
-            foreach (var member in row.Members) {
+            foreach (var member in row.ToInstall) {
                 var result = await _cli.PluginInstallAsync(member.PluginInstallFlag, _shutdownToken, row.InstallOptionsFor(member)).ConfigureAwait(true);
                 if (result is { ExitCode: 0, TimedOut: false }) {
                     done.Add(member);

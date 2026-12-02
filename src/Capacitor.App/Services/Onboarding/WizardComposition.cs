@@ -384,12 +384,13 @@ internal static class WizardComposition {
             .Merge(options.Surface.WhenAnyValue(x => x.StatusText, x => x.AttentionText, (_, _) => Unit.Default));
         // Read on every entry, so a Back-then-forward re-render sees each step's current state.
         var done = new DoneStepViewModel(() => {
-            var recording = harnesses.Rows.Where(r => r is { Record: true, Succeeded: true }).ToList();
+            // A partly failed row still records the members it installed.
+            var recording = harnesses.Rows.Where(r => r.Record && r.Installed.Count > 0).ToList();
             var local = OnLocalPath();
 
             return new DoneFacts(
-                [.. recording.Select(r => r.Label)],
-                recording.Any(r => r.Id == HarnessId.Codex),
+                [.. recording.Select(r => r.Succeeded ? r.Label : string.Join(" and ", r.Installed.Select(HarnessRegistry.NameOf)))],
+                recording.Any(r => r.Installed.Contains(HarnessId.Codex)),
                 harnesses.PathHazard,
                 history.Run,
                 daemon.Satisfied,

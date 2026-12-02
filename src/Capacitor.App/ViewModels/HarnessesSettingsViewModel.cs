@@ -186,7 +186,8 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
         IReadOnlyList<HarnessId> members = toolsOnly ? [.. row.Members.Where(HarnessSettingsRow.OffersToolsFor)] : row.Members;
         var wanted = members.ToDictionary(m => m, m => toolsOnly ? row.WiredOf(m) == true : record);
         if (!row.OffersTools) tools = record;
-        var off = !record && !tools;
+        // A tools change leaves the members it skips as they are, so only nothing left recording is a disconnect.
+        var off = !tools && !row.Members.Any(m => wanted.TryGetValue(m, out var keeps) ? keeps : row.WiredOf(m) == true);
         Busy = true;
         row.Report(off ? "Disconnecting…" : "Updating…");
         var failed = off ? $"Could not disconnect {row.Label}"

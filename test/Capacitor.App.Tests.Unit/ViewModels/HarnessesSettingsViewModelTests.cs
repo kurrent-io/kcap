@@ -443,6 +443,7 @@ public class HarnessesSettingsViewModelTests {
         await Assert.That(cli.PluginInstallCalls).IsEquivalentTo(new string?[] { "--cursor" });
         await Assert.That(cli.PluginInstallOptions.Single()).DoesNotContain("--tools-only");
         await Assert.That(row.ErrorTitle).IsNull();
+        await Assert.That(row.Message!).DoesNotContain("Disconnected");
     });
 
     /// <summary>One member still recording after a disconnect is a failed disconnect, not a finished one.</summary>

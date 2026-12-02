@@ -11,7 +11,8 @@ public class WindowsAgentPathEnvironmentTests {
     sealed class RegistryPaths(string? machine, string? user) {
         public string? Machine { get; set; } = machine;
         public string? User { get; set; } = user;
-        public WindowsPathProbe Probe() => new(() => Machine, () => User, _ => false, null);
+        public bool Unreadable { get; set; }
+        public WindowsPathProbe Probe() => new(() => Machine, () => Unreadable ? throw new UnauthorizedAccessException() : User, _ => false, null);
     }
 
     [Test]
@@ -44,10 +45,23 @@ public class WindowsAgentPathEnvironmentTests {
         var environment = new WindowsAgentPathEnvironment(registry.Probe(), Startup);
 
         await environment.RefreshAsync(CancellationToken.None);
+        registry.Unreadable = true;
+        await Assert.That(() => environment.RefreshAsync(CancellationToken.None)).Throws<UnauthorizedAccessException>();
+
+        await Assert.That(Environment.GetEnvironmentVariable("PATH")).IsEqualTo($@"{Startup};C:\Users\me\.grok\bin");
+    }
+
+    [Test]
+    public async Task A_registry_with_no_PATH_left_takes_the_additions_back_out() {
+        using var path = EnvScope.Exclusive("PATH", Startup);
+        var registry = new RegistryPaths(null, @"C:\Users\me\.grok\bin");
+        var environment = new WindowsAgentPathEnvironment(registry.Probe(), Startup);
+
+        await environment.RefreshAsync(CancellationToken.None);
         registry.User = null;
         await environment.RefreshAsync(CancellationToken.None);
 
-        await Assert.That(Environment.GetEnvironmentVariable("PATH")).IsEqualTo($@"{Startup};C:\Users\me\.grok\bin");
+        await Assert.That(Environment.GetEnvironmentVariable("PATH")).IsEqualTo(Startup);
     }
 
     [Test]
@@ -59,10 +73,10 @@ public class WindowsAgentPathEnvironmentTests {
     }
 
     [Test]
-    public async Task Merging_stops_before_the_PATH_passes_what_cmd_reads() {
+    public async Task An_entry_that_would_take_the_PATH_past_what_cmd_reads_is_skipped() {
         var startup = @"C:\" + new string('a', 8180);
 
-        var merged = WindowsAgentPathEnvironment.Merged(startup, @"C:\b;C:\" + new string('c', 20));
+        var merged = WindowsAgentPathEnvironment.Merged(startup, @"C:\" + new string('c', 20) + @";C:\b");
 
         await Assert.That(merged).IsEqualTo($@"{startup};C:\b");
     }

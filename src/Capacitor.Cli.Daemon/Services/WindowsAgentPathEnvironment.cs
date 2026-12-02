@@ -14,10 +14,10 @@ internal sealed class WindowsAgentPathEnvironment(ILoginShellProbe terminal, str
     const int CmdVariableLimit = 8191;
 
     public async Task RefreshAsync(CancellationToken ct) {
+        // No PATH in the registry adds nothing; a registry that cannot be read throws and leaves the last PATH.
         var current = await terminal.TerminalPathAsync(ct).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(current)) return;
 
-        var path = Merged(startupPath, current);
+        var path = Merged(startupPath, current ?? "");
         if (!string.Equals(path, Environment.GetEnvironmentVariable("PATH"), StringComparison.Ordinal))
             Environment.SetEnvironmentVariable("PATH", path);
     }
@@ -34,8 +34,7 @@ internal sealed class WindowsAgentPathEnvironment(ILoginShellProbe terminal, str
             if (!Path.IsPathFullyQualified(entry) || entry.Contains('%') || !searched.Add(Normalized(entry))) continue;
 
             var next = merged.Length == 0 ? entry : $"{merged}{Separator}{entry}";
-            if (next.Length > CmdVariableLimit) break;
-            merged = next;
+            if (next.Length <= CmdVariableLimit) merged = next;
         }
 
         return ReferenceEquals(merged, head) ? startup ?? "" : merged;
