@@ -5097,7 +5097,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// <see cref="IHostedAgentRuntime.TerminateAsync"/>; false if that confirmation never lands
     /// or any step above throws.
     /// </summary>
-    async Task<bool> StopAgentCoreAsync(AgentInstance agent, bool keepSession = false) {
+    /// <param name="leavesAKeep">The stop is a failed resume's retire, which must not turn back a keep the server asked for
+    /// meanwhile.</param>
+    async Task<bool> StopAgentCoreAsync(AgentInstance agent, bool keepSession = false, bool leavesAKeep = false) {
         var agentId = agent.Id;
         var endKept = false;
         string? keptSession = null;
@@ -5115,6 +5117,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                     DeleteLedger(agentId);
                     keptSession = SessionIds.Canonical(agent.SessionId);
                 }
+            } else if (leavesAKeep) {
+                // A keep stands, whether still on its way down or already let go.
             } else if (_keptSessions.ContainsKey(agentId)) {
                 // Any other stop ends a kept session: after the finalizer let it go, here; before, by turning the keep back.
                 endKept = true;

@@ -234,6 +234,8 @@ internal partial class AgentOrchestrator {
 
         agent.StopDetail ??= $"{ResumeInPlaceRefusals.Failed}: {reason}";
 
+        if (BeforeRetireHookForTest is { } beforeRetire) await beforeRetire();
+
         // A failure reported while the runtime lives would let the app hand the session off beside it. Left running, it
         // stays registered on the source, which refuses a takeover, and remains the user's to stop.
         if (!await RetireAsync(agent)) {
@@ -246,7 +248,16 @@ internal partial class AgentOrchestrator {
             return outcome;
         }
 
-        lock (_ledgerLock) DeleteLedger(cmd.AgentId);
+        bool kept;
+        lock (_ledgerLock) {
+            kept = agent.PendingEndReason == StoppedKeepingSessionReason;
+            DeleteLedger(cmd.AgentId);
+        }
+
+        // A keep the server asked for during the retire is its relaunch's to settle, not a failure to report. The verdict
+        // stays claimed, so the exit's own verdict reports nothing either.
+        if (kept) return outcome;
+
         if (reports) await _server.LaunchFailedAsync(cmd.AgentId, $"{ResumeInPlaceRefusals.Failed}: {reason}");
 
         return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, cmd.AgentId);
@@ -264,6 +275,9 @@ internal partial class AgentOrchestrator {
     /// <summary>Test-only: completes once every in-place resume judged off the lane has its verdict.</summary>
     internal Task ReadinessJudgedForTest() => Task.WhenAll(_readinessJudgments.Keys);
 
+    /// <summary>Test-only: awaited once a failed resume's verdict is decided, just before its retire.</summary>
+    internal Func<Task>? BeforeRetireHookForTest;
+
     /// <summary>Stops the resumed agent; true only once its process is confirmed gone. It is killed before the stop
     /// path runs, because that path tells the server the agent stopped, which must not happen while it lives.</summary>
     async Task<bool> RetireAsync(AgentInstance agent) {
@@ -271,7 +285,7 @@ internal partial class AgentOrchestrator {
             if (!await TerminateConfirmedAsync(agent)) return false;
 
             if (_agents.TryGetValue(agent.Id, out var live) && ReferenceEquals(live, agent) && !agent.IsCleanupStarted)
-                await StopAgentCoreAsync(agent);
+                await StopAgentCoreAsync(agent, leavesAKeep: true);
         } catch (Exception ex) when (ex is not OperationCanceledException) {
             LogInPlaceRetireFailed(ex, agent.Id);
         }

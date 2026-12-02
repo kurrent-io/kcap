@@ -309,6 +309,31 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await Assert.That(f.Factory.PtyRuntime!.HasExited).IsTrue();
     }
 
+    /// <summary>A keep-stop that lands once a failed resume's verdict is decided, before its retire, is honoured: the verdict's own stop does not
+    /// turn it back into an ended session, and no failure is reported for an agent the server asked to keep.</summary>
+    [Test]
+    public async Task A_keep_landing_during_a_failed_resumes_retire_is_honoured() {
+        var factory = new LoadableFactory("claude");
+        DateTimeOffset? failFrom = null;
+        var server = new CaptureServerConnection {
+            RenewHandoff = (_, _) => {
+                if (factory.Starts == 0) return Task.FromResult(true);
+                failFrom ??= DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(300);
+
+                return Task.FromResult(DateTimeOffset.UtcNow < failFrom);
+            },
+        };
+        await using var f = new Fixture(Tmp, factory, server, readiness: TimeSpan.FromSeconds(3));
+        f.Orch.BeforeRetireHookForTest = () => f.Orch.HandleStopAgentKeepingSessionForTest(new StopAgentKeepingSessionCommand(AgentId));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+        await WaitHarness.PollUntilAsync(() => server.AgentUnregisteredCalls.Contains(AgentId));
+
+        await Assert.That(f.Failures()).IsEmpty();
+        await Assert.That(server.EndSessionReasons).IsEmpty();
+        await Assert.That(server.AgentUnregisteredStopReasons[AgentId]).IsEqualTo(AgentOrchestrator.KeptSessionStopDetail);
+    }
+
     /// <summary>A failure is reported only once the runtime is confirmed gone; one that will not stop stays registered
     /// on the source, which keeps a hand-off off it.</summary>
     [Test]
