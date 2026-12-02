@@ -293,9 +293,11 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That((result.ToolCallId, result.ToolResult, result.ToolIsError)).IsEqualTo(("call-2", "partial", false));
     }
 
+    /// <summary>The first answer fails before the Escape, so the retry after its backoff is the one that meets the
+    /// landed cancel; the 1 s timer is that backoff.</summary>
     [Test]
-    public async Task A_permission_answer_failing_after_an_interrupt_does_not_fail_the_agent() {
-        var time   = new FakeTimeProvider();
+    public async Task A_permission_answer_failing_after_the_cancel_landed_does_not_fail_the_agent() {
+        var time   = new TimerCountingTimeProvider();
         var client = new FakeEngineClient {
             Handler = (method, _, _) => method == "HandleCascadeUserInteraction"
                 ? Task.FromException<JsonElement>(new IOException("step cancelled"))
@@ -306,15 +308,53 @@ public class AntigravityEngineRuntimeTests {
         await rt.SendUserInputAndWaitForWriteAsync("review");
         stream.TryWrite(EngineFrames.Status("RUNNING"));
         stream.TryWrite(EngineFrames.Waiting(3, "command", "sleep 120"));
-        await client.NextCall("HandleCascadeUserInteraction");
+        await time.WaitForTimer(TimeSpan.FromSeconds(1));
 
         await rt.SendSpecialKeyAsync("Escape");
-        await Drive(time, () => client.CallCount("HandleCascadeUserInteraction") >= 2);
+        time.Advance(TimeSpan.FromSeconds(1));
+        await client.NextCall("HandleCascadeUserInteraction");
+        await client.NextCall("HandleCascadeUserInteraction");
         stream.TryWrite(EngineFrames.Status("IDLE"));
 
         await Idle(rt);
         await Assert.That(rt.HasExited).IsFalse();
         await Assert.That(client.CallCount("HandleCascadeUserInteraction")).IsEqualTo(2);
+    }
+
+    /// <summary>A cancel still out may fail, so an answer failing meanwhile is retried rather than settled: settling
+    /// it would leave the prompt unanswered, holding the turn forever.</summary>
+    [Test]
+    public async Task A_permission_answer_failing_while_the_cancel_is_out_is_retried_when_the_cancel_fails() {
+        var time       = new TimerCountingTimeProvider();
+        var answerGate = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancelGate = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var answers    = 0;
+        var cancels    = 0;
+        var client     = new FakeEngineClient {
+            Handler = (method, _, _) => method switch {
+                "HandleCascadeUserInteraction" when Interlocked.Increment(ref answers) == 1 => answerGate.Task,
+                "CancelCascadeInvocation" when Interlocked.Increment(ref cancels) == 1      => cancelGate.Task,
+                _                                                                           => FakeEngineClient.Default(method),
+            },
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client, Reviewer, time);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("review");
+        stream.TryWrite(EngineFrames.Status("RUNNING"));
+        stream.TryWrite(EngineFrames.Waiting(3, "command", "sleep 120"));
+        await client.NextCall("HandleCascadeUserInteraction");
+
+        var escape = rt.SendSpecialKeyAsync("Escape");
+        await client.NextCall("CancelCascadeInvocation");
+        answerGate.TrySetException(new IOException("reset"));
+        await time.WaitForTimer(TimeSpan.FromSeconds(1));
+        cancelGate.TrySetException(new IOException("reset"));
+        await escape;
+
+        time.Advance(TimeSpan.FromSeconds(1));
+        await client.NextCall("HandleCascadeUserInteraction");
+
+        await Assert.That(rt.HasExited).IsFalse();
     }
 
     [Test]
@@ -354,7 +394,7 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That((result.ToolCallId, result.ToolResult, result.ToolIsError)).IsEqualTo(("bg-1", "built", false));
     }
 
-
+    /// <summary>An engine holding a prompt sends no further frames, so the retry cannot wait for one.</summary>
     [Test]
     public async Task A_failed_permission_answer_is_retried_without_another_frame() {
         var time     = new FakeTimeProvider();

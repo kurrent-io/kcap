@@ -398,7 +398,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 return true;
             } catch (Exception ex) when (!ct.IsCancellationRequested) {
                 // The engine may refuse an answer for a step its cancel already ended; the turn ends with the cancel.
-                if (TurnInterrupted()) {
+                // A cancel still out may yet fail, so until it lands the answer is retried.
+                if (TurnCancelLanded()) {
                     _logger.LogDebug(ex, "Antigravity engine: the permission prompt on step {Step} was not answered; its turn was interrupted (cascade={CascadeId}).",
                         permission.StepIndex, _cascadeId);
 
@@ -420,8 +421,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         }
     }
 
-    bool TurnInterrupted() {
-        lock (_stateLock) return _turn is { Interrupted: true };
+    bool TurnCancelLanded() {
+        lock (_stateLock) return _turn is { CancelLanded: true };
     }
 
     /// <summary>A turn whose cancel the engine acknowledged ends on the next IDLE even if no RUNNING was seen: that

@@ -566,8 +566,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// turn 1 only), reads its NDJSON lines until EOF (bounded by <see cref="_turnDeadline"/>),
     /// translates them into transcript envelopes, and decides the turn's outcome per rule (a) — Idle
     /// on "child exited after a terminal <c>result</c>" or on a user interrupt, Terminal on every
-    /// other ending. Never
-    /// throws: every failure path reports through <paramref name="turn"/>'s ack and/or
+    /// other ending. Never throws: every failure path reports through <paramref name="turn"/>'s ack and/or
     /// <see cref="EnterTerminal"/> instead, so <see cref="RunTurnWorkerAsync"/>'s loop never sees an
     /// unexpected exception from a turn that merely failed (as opposed to the worker itself faulting).
     /// The spawned process is disposed on EVERY exit path (the outer <c>finally</c>) — every round of a

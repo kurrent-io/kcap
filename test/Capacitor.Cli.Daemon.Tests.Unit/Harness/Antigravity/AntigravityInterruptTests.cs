@@ -81,6 +81,7 @@ public class AntigravityInterruptTests {
         await rt.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
 
         await Assert.That(rt.HasExited).IsFalse();
+        await Assert.That(spawns.Seen[0].Process.TerminateCalls).IsGreaterThanOrEqualTo(1).Because("the child outlived its result and must be killed");
         await Assert.That(rt.Envelopes.TryRead(out var extra)).IsFalse().Because($"unexpected {extra.Kind} {extra.ToolResult}");
 
         await rt.TerminateAsync(TimeSpan.FromSeconds(5)).WaitAsync(HangGuard);
