@@ -85,16 +85,18 @@ public class ReopenedResumeRecordingTests {
     }
 
     (AgentOrchestrator Orch, CaptureServerConnection Server, Rig Rig) Build(
-            string vendor, TimeSpan readinessWindow, Func<Task>? beforeTurn = null, FakeTurn turn = FakeTurn.Normal) {
+            string vendor, TimeSpan readinessWindow, Func<Task>? beforeTurn = null, FakeTurn turn = FakeTurn.Normal,
+            int launchTimeoutSeconds = 30, string? repo = null, bool refused = false) {
         var server = new CaptureServerConnection {
-            AcpEventsAckOverride = batch => batch.Length == 0 ? new AcpBatchAck(HighWater, HighWater) : new AcpBatchAck(batch[^1].Seq, batch[^1].Seq)
+            AcpEventsAckOverride = batch => batch.Length == 0 ? new AcpBatchAck(HighWater, HighWater) : new AcpBatchAck(batch[^1].Seq, batch[^1].Seq),
+            RegistrationResponse = id => refused && id == AgentId ? new AgentRegisteredResponse(false, "recorded_failure") : null
         };
         var config = new DaemonConfig {
             Binaries = TestBinaries.None, AntigravityPath = "agy", PiPath = "pi", DaemonEpoch = "epoch-2",
-            AntigravityReviewerLaunchTimeoutSeconds = 30, AntigravityReviewerTurnTimeoutSeconds = 30
+            AntigravityReviewerLaunchTimeoutSeconds = launchTimeoutSeconds, AntigravityReviewerTurnTimeoutSeconds = 30
         };
         var rig  = vendor == "pi" ? Pi(server, config) : Agy(server, config, beforeTurn, turn);
-        var repo = Tmp.CreateDir("repo");
+        repo ??= Tmp.CreateDir("repo");
         var orch = AgentOrchestratorHarness.BuildOrchestrator(
             server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
             allowedRepoPath: repo, extraRuntimeFactories: [rig.Factory], sharedConfig: config,
@@ -157,6 +159,43 @@ public class ReopenedResumeRecordingTests {
         await Assert.That(continued).IsEquivalentTo(["runtime_exited"]);
         await Assert.That(orch.ResumeLedger!.TryRead(AgentId)).IsNotNull();
         await Assert.That(Directory.Exists(rig.Home)).IsTrue();
+    }
+
+    /// <summary>A vendor that never proves its reopen holds the resume no longer than the vendor's launch deadline:
+    /// then the resume fails and the agent continues under a new id.</summary>
+    [Test]
+    public async Task A_reopen_never_proven_within_its_bound_fails_the_resume() {
+        var (orch, _, _) = Build("antigravity", TimeSpan.FromMilliseconds(300), beforeTurn: () => Task.Delay(TimeSpan.FromSeconds(6)),
+            launchTimeoutSeconds: 1);
+        await using var _ = orch;
+        var continued = new ConcurrentQueue<string>();
+        orch.ContinueEntry = (_, reason, _) => {
+            continued.Enqueue(reason);
+            return Task.FromResult(ResumeOutcome.Interrupted);
+        };
+
+        orch.LoadResumeLedger();
+        await orch.ResumeOnBootAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
+
+        await Assert.That(continued).IsEquivalentTo(["runtime_exited"]);
+    }
+
+    /// <summary>A launch that reopens a session the server then refuses to register records nothing and keeps
+    /// running, so its held first turn is let go rather than held for an acceptance that never comes.</summary>
+    [Test]
+    [Arguments("antigravity")]
+    [Arguments("pi")]
+    public async Task A_reopening_launch_whose_registration_is_refused_still_runs_its_first_turn(string vendor) {
+        using var git = GitRepo.CreateWithCommit();
+        var (orch, _, rig) = Build(vendor, TimeSpan.FromSeconds(3), repo: git.Path, refused: true);
+        await using var _ = orch;
+
+        await orch.HandleLaunchAgentForTest(new LaunchAgentCommand(
+            AgentId: AgentId, Prompt: "carry on", Model: "default", Effort: null, RepoPath: git.Path,
+            Tools: null, AttachmentIds: null, Vendor: rig.Vendor) { ResumeSessionId = rig.VendorSession });
+
+        await WaitHarness.PollUntilAsync(() => !rig.Turns.IsEmpty);
+        await Assert.That(rig.ReopenedSession()).IsEqualTo(rig.VendorSession);
     }
 
     ResumeLedgerEntry Entry(string repo, Rig rig) {

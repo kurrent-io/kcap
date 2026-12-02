@@ -118,6 +118,29 @@ public class EngineStepTranslatorTests {
         await Assert.That(translator.HistoryHadWorkInFlight).IsEqualTo(inFlight);
     }
 
+    /// <summary>Captured live: a command the engine moved to the background stays a RUNNING step, its call unanswered,
+    /// while the cascade reads IDLE. Reopened like that, it is work the restart cut off.</summary>
+    [Test]
+    public async Task A_command_moved_to_the_background_is_work_in_flight() {
+        var frames  = Frames("stream-background-result.jsonl").ToList();
+        var planner = StepAt(frames[11], 9);
+        var running = StepAt(frames[33], 10);
+        await Assert.That(frames[33].GetProperty("status").GetString()).IsEqualTo("CASCADE_RUN_STATUS_IDLE");
+        await Assert.That(running.GetProperty("taskDetails").TryGetProperty("movedToBackgroundAt", out _)).IsTrue();
+
+        var translator = new EngineStepTranslator(null);
+        translator.MarkHistory(JsonDocument.Parse(
+            "{\"trajectory\":{\"steps\":[" + planner.GetRawText() + "," + running.GetRawText() + "]}}").RootElement.Clone());
+
+        await Assert.That(translator.HistoryHadWorkInFlight).IsTrue();
+    }
+
+    static JsonElement StepAt(JsonElement update, uint index) {
+        var steps = update.GetProperty("mainTrajectoryUpdate").GetProperty("stepsUpdate");
+
+        return steps.GetProperty("steps")[steps.GetProperty("indices").EnumerateArray().ToList().FindIndex(i => i.GetUInt32() == index)];
+    }
+
     [Test]
     public async Task The_live_capture_had_no_work_in_flight() {
         var translator = new EngineStepTranslator(null);

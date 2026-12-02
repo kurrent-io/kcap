@@ -3627,8 +3627,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // StartAcpForwardingAsync itself still enforces the load-bearing ordering (bind strictly
             // after RegisterAgentAsync above, strictly before any AcpSessionEvents) by awaiting the
             // bind before constructing the forwarder.
-            // A private agent records nothing, so there is no acceptance to wait for.
-            if (isPrivate && start.Transcript is { Reopened: true } privateTranscript) privateTranscript.ReleaseFirstTurn();
+            // A private or refused agent records nothing, so there is no acceptance to wait for.
+            if ((isPrivate || agent.RegistrationRefused) && start.Transcript is { Reopened: true } unrecorded) unrecorded.ReleaseFirstTurn();
 
             // A refused agent keeps running with nothing sent, so a held first turn goes out without the claim.
             if (agent.RegistrationRefused && start.Runtime.RequiresSourceClaimBeforeFirstTurn) _ = BeginRefusedFirstTurnAsync(agent, start.Runtime);

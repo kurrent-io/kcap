@@ -1696,13 +1696,18 @@ internal partial class AgentOrchestrator {
     bool IsLiveAs(AgentInstance agent) =>
         !agent.Runtime.HasExited && _agents.TryGetValue(agent.Id, out var live) && ReferenceEquals(live, agent);
 
-    /// <summary>A vendor that proves the reopen only with its first turn has its own bound on that turn, so a late or
-    /// failed reopen still fails the resume rather than ending the agent after it was judged resumed.</summary>
+    /// <summary>The longest a vendor may take to prove a reopen. Only agy proves it with a turn, so its launch
+    /// deadline is the bound; one that never released its first turn would otherwise hold the resume lane.</summary>
+    TimeSpan ReopenBound => TimeSpan.FromSeconds(Math.Max(1, _config.AntigravityReviewerLaunchTimeoutSeconds));
+
+    /// <summary>A vendor that proves the reopen only with its first turn can do so after the readiness window, so a
+    /// late, failed or never-proven reopen still fails the resume rather than ending the agent after it was judged
+    /// resumed.</summary>
     async Task<bool> VendorReopenedAsync(AgentInstance agent, CancellationToken ct) {
         if (agent.Runtime is not IAcpTranscriptSource { Reopened: true } transcript) return true;
 
         try {
-            await transcript.Reopening.WaitAsync(ct);
+            await transcript.Reopening.WaitAsync(ReopenBound, _time, ct);
         } catch (Exception) when (!ct.IsCancellationRequested) {
             return false;
         }
