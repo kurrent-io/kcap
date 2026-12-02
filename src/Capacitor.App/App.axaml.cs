@@ -137,8 +137,7 @@ public partial class App : Application {
 
     /// <summary>The machines a local edition bundle is built for, as the CLI's preflight decides it.</summary>
     static bool LocalEditionSupported =>
-        (OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64)
-     || (OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64);
+        LocalBundleTargets.Has(UpdateFeed.Channel(OperatingSystem.IsWindows(), OperatingSystem.IsLinux(), RuntimeInformation.OSArchitecture));
 
     public App() {
         // About opens Settings → About, the one About surface; the platform's own About covers the

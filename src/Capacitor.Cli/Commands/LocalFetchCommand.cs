@@ -57,7 +57,7 @@ sealed class LocalFetchCommand(ILocalStackFactory stacks) {
                 $"This kcap ({Version}) is not a release build, so it names no bundle. Set {LocalBundleClient.VersionEnvVar} to a published version.");
 
         if (!Platform.SupportsLocalEdition)
-            return Fail(LocalInstallFailureCode.UnsupportedPlatform, "The local edition runs on Apple silicon Macs and x64 Windows for now.");
+            return Fail(LocalInstallFailureCode.UnsupportedPlatform, LocalPlatform.Unsupported);
 
         if (LocalStateFiles.ReadRegistry(stacks.Root) is StateRead<InstallRegistry>.Present { Value.Active.Version: var installed }
          && installed == Version && LocalBin.Has(stacks.Root, Version)) {

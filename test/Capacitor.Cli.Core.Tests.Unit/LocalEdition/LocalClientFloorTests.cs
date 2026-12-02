@@ -1,3 +1,4 @@
+using System.Runtime.InteropServices;
 using Capacitor.Cli.Core.LocalEdition;
 
 namespace Capacitor.Cli.Core.Tests.Unit.LocalEdition;
@@ -30,16 +31,29 @@ public class LocalClientFloorTests {
     [Arguments("1.4.1-beta.2.12", true)]
     [Arguments("1.4.1", true)]
     public async Task On_windows_a_kcap_must_be_newer_than_the_last_release_with_no_windows_local_edition(string version, bool admitted) {
-        await Assert.That(LocalClientFloor.AdmitsOn(windows: true, version)).IsEqualTo(admitted);
-        await Assert.That(LocalClientFloor.NewestRefusedOn(windows: true)).IsEqualTo("1.4.0");
+        await Assert.That(LocalClientFloor.AdmitsOn(OSPlatform.Windows, version)).IsEqualTo(admitted);
+        await Assert.That(LocalClientFloor.NewestRefusedOn(OSPlatform.Windows)).IsEqualTo("1.4.0");
+    }
+
+    /// <summary>Up to 1.4.2-beta.7 a kcap's <c>kcap local</c> refuses Linux, so on Linux a kcap on PATH must be newer.</summary>
+    [Test]
+    [Arguments("1.4.1", false)]
+    [Arguments("1.4.2-beta.7", false)]
+    [Arguments("1.4.2-beta.7+5fd2ae6f", false)]
+    [Arguments("1.4.2-beta.6", false)]
+    [Arguments("1.4.2-beta.8", true)]
+    [Arguments("1.4.2", true)]
+    public async Task On_linux_a_kcap_must_be_newer_than_the_last_release_with_no_linux_local_edition(string version, bool admitted) {
+        await Assert.That(LocalClientFloor.AdmitsOn(OSPlatform.Linux, version)).IsEqualTo(admitted);
+        await Assert.That(LocalClientFloor.NewestRefusedOn(OSPlatform.Linux)).IsEqualTo("1.4.2-beta.7");
     }
 
     [Test]
     [Arguments("1.3.1", true)]
     [Arguments("1.4.0", true)]
     [Arguments("1.3.0", false)]
-    public async Task Elsewhere_the_floor_is_the_local_rules_floor(string version, bool admitted) {
-        await Assert.That(LocalClientFloor.AdmitsOn(windows: false, version)).IsEqualTo(admitted);
-        await Assert.That(LocalClientFloor.NewestRefusedOn(windows: false)).IsEqualTo(LocalClientFloor.NewestRefused);
+    public async Task On_macos_the_floor_is_the_local_rules_floor(string version, bool admitted) {
+        await Assert.That(LocalClientFloor.AdmitsOn(OSPlatform.OSX, version)).IsEqualTo(admitted);
+        await Assert.That(LocalClientFloor.NewestRefusedOn(OSPlatform.OSX)).IsEqualTo(LocalClientFloor.NewestRefused);
     }
 }

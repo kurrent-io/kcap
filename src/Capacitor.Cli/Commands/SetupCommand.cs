@@ -580,7 +580,7 @@ sealed class SetupCommand(
         init;
     }
 
-    /// <summary>Whether the edition choice offers the local edition, which runs on Apple silicon Macs and x64 Windows.</summary>
+    /// <summary>Whether the edition choice offers the local edition on this machine.</summary>
     internal bool LocalEditionAvailable { get; init; } = LocalPlatform.Current().SupportsLocalEdition;
 
     internal bool SteeringOffered { get; init; } = SteeringIpc.Offered;

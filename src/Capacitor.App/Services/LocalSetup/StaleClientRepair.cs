@@ -9,11 +9,14 @@ namespace Capacitor.App.Services.LocalSetup;
 /// <summary>
 /// Brings every kcap the local installer would refuse up to <see cref="LocalClientFloor"/> before the install starts,
 /// so the user is never asked to: an npm install is updated through npm, and anything else on the terminal's
-/// <c>PATH</c> becomes a link to this app's own kcap, which always meets the floor. Windows has no administrator
-/// relink, so there anything npm cannot update is left for the user.
+/// <c>PATH</c> becomes a link to this app's own kcap, which always meets the floor. Without <paramref name="relinks"/>
+/// anything npm cannot update is left for the user: the relink reads the entry with BSD stat and asks for an
+/// administrator through osascript, so it exists on macOS only.
 /// </summary>
 public sealed class StaleClientRepair(
-        IProcessRunner runner, ILoginShellProbe probe, string? appCli, Func<string?, ILocalClientCopies> copies) {
+        IProcessRunner runner, ILoginShellProbe probe, string? appCli,
+        bool relinks,
+        Func<string?, ILocalClientCopies> copies) {
     const string OsascriptPath = "/usr/bin/osascript";
     const string NpmPackage    = OtherCliInstallReader.NpmPackage;
 
@@ -29,7 +32,7 @@ public sealed class StaleClientRepair(
     const string EntryChanged = "kcap-entry-changed";
 
     public static StaleClientRepair ForApp(IProcessRunner runner, ILoginShellProbe probe, string? appCli, UserHome home) =>
-        new(runner, probe, appCli, path => new LocalClientCopies(runner, path, appCli, LocalClientCopies.AppClis(home)));
+        new(runner, probe, appCli, OperatingSystem.IsMacOS(), path => new LocalClientCopies(runner, path, appCli, LocalClientCopies.AppClis(home)));
 
     public async Task<ClientRepairOutcome> RunAsync(CancellationToken ct) {
         var path = await probe.TerminalPathAsync(ct).ConfigureAwait(false) ?? Environment.GetEnvironmentVariable("PATH");
@@ -54,7 +57,7 @@ public sealed class StaleClientRepair(
             }
 
             // An npm install npm could not update says why in npm's words; there is no other repair to fall back to.
-            if (OperatingSystem.IsWindows())
+            if (!relinks)
                 return npmFailed.TryGetValue(stale.Path, out var npmWhy) ? new ClientRepairOutcome.Failed(stale.Path, $"npm could not update it ({npmWhy}).")
                     : npmTried.Contains(stale.Path) ? new ClientRepairOutcome.StillOld(stale.Path, stale.Version)
                     : new ClientRepairOutcome.Unrepairable(stale.Path);
@@ -76,7 +79,7 @@ public sealed class StaleClientRepair(
     }
 
     Task<ClientCopy?> FindStaleAsync(string? path, CancellationToken ct) =>
-        Task.Run(() => copies(path).Find().FirstOrDefault(c => !LocalClientFloor.AdmitsOn(OperatingSystem.IsWindows(), c.Version)), ct);
+        Task.Run(() => copies(path).Find().FirstOrDefault(c => !LocalClientFloor.AdmitsOn(LocalClientFloor.CurrentOs, c.Version)), ct);
 
     /// The entry's identity, read before a probe that still finds it below the floor, so the version that probe reports
     /// belongs to the entry the identity describes: the replacement checks against it.
