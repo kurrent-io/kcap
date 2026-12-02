@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Services.ContextLog;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -68,6 +69,28 @@ public class ShutdownAgentReportTests {
 
         await Assert.That(server.ShutdownSessionEnds).IsEquivalentTo(new[] { "control" });
         await Assert.That(server.ShutdownReports.Select(report => report.AgentId)).Contains("marked");
+    }
+
+    /// <summary>Plain <c>kcap daemon stop</c> with a group participant on it: the group relaunches the participant into its
+    /// session, which a claim refuses once ended, so a vendor that resumes in place keeps it and says so; any other agent
+    /// ends as always.</summary>
+    [Test]
+    public async Task An_end_agents_shutdown_keeps_a_group_participants_session_for_the_groups_relaunch() {
+        var server = new CaptureServerConnection();
+        var orch   = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(), extraRuntimeFactories: [new InPlaceResumeFactory()]);
+        orch.ShutdownIntent = ShutdownIntent.EndAgents;
+
+        var tools = new ContextServerLaunch("ctx", "/bridge", ["read_log"], "/config");
+        AgentOrchestratorHarness.SeedAcpAgent(orch, "participant", new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: false), contextServer: tools);
+        AgentOrchestratorHarness.SeedAcpAgent(orch, "own", new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: false));
+
+        await orch.DisposeAsync();
+
+        await Assert.That(server.ShutdownSessionEnds).IsEquivalentTo(new[] { "own" });
+        await Assert.That(server.ShutdownUnregisterReasons).Contains(("participant", AgentOrchestrator.KeptSessionStopDetail));
+        await Assert.That(server.ShutdownUnregisterReasons).Contains(("own", AgentOrchestrator.DaemonShutdownStopReason));
+        await Assert.That(server.EndSessionReasons).IsEmpty();
     }
 
     /// <summary>An agent whose own finalizer already ran has reported its real ending; a second stop

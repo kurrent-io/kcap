@@ -1467,13 +1467,17 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// <para><paramref name="runInstanceId"/> is the daemon process that holds the run on the server, null when the
     /// caller cannot be sure which one does; see <see cref="AgentRunStopped"/>.</para>
     /// </summary>
+    /// <param name="keptStopReason">Set for an agent whose session is kept for a relaunch: no session end goes out, and the
+    /// agent unregisters with this stop reason.</param>
     public Task ReportAgentEndedForShutdownAsync(
-            string agentId, string? sessionId, string status, string reason, int? exitCode, string? runInstanceId, CancellationToken ct) =>
-        SendShutdownReportAsync(agentId, sessionId, status, reason, exitCode, runInstanceId, endSession: !EndsNoSession(agentId, sessionId), ct);
+            string agentId, string? sessionId, string status, string reason, int? exitCode, string? runInstanceId, CancellationToken ct,
+            string? keptStopReason = null) =>
+        SendShutdownReportAsync(agentId, sessionId, status, reason, exitCode, runInstanceId,
+            endSession: keptStopReason is null && !EndsNoSession(agentId, sessionId), keptStopReason ?? reason, ct);
 
     protected virtual async Task SendShutdownReportAsync(
             string agentId, string? sessionId, string status, string reason, int? exitCode, string? runInstanceId, bool endSession,
-            CancellationToken ct) {
+            string unregisterReason, CancellationToken ct) {
         await SafeShutdownStepAsync(
             () => _hub.InvokeAsync("AgentStatusChanged", new AgentStatusChanged(agentId, status, sessionId), cancellationToken: ct),
             agentId, "status");
@@ -1488,7 +1492,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         }
 
         await SafeShutdownStepAsync(
-            () => _hub.InvokeAsync("AgentUnregistered", BuildAgentUnregistered(agentId, reason), cancellationToken: ct),
+            () => _hub.InvokeAsync("AgentUnregistered", BuildAgentUnregistered(agentId, unregisterReason), cancellationToken: ct),
             agentId, "unregister");
     }
 

@@ -188,13 +188,29 @@ internal partial class AgentOrchestrator {
         using var parkBudget = new CancellationTokenSource(ShutdownReportBudget, _time);
         var       keep       = ShutdownIntent == ShutdownIntent.KeepAgents;
 
-        if (!keep) WithdrawRecoveryForEndAgents();
+        if (!keep) {
+            WithdrawRecoveryForEndAgents();
+            foreach (var agent in live) KeepGroupParticipantSession(agent);
+        }
 
         await Task.WhenAll(live.Select(agent =>
             !keep                      ? TerminateForShutdownAsync(agent)
           : IsResumableReviewer(agent) ? ParkForShutdownAsync(agent, parkBudget.Token)
           : IsLedgered(agent)          ? PrepareForShutdownResumeAsync(agent)
           :                              TerminateForShutdownAsync(agent)));
+    }
+
+    /// <summary>An end-agents shutdown still keeps a group participant's session when its vendor resumes in place: the group
+    /// relaunches the participant into that session, and a source claim refuses a session that has ended.</summary>
+    void KeepGroupParticipantSession(AgentInstance agent) {
+        if (agent.ContextServer is null || agent.IsPrivate || !ResumesInPlace(agent.Vendor)) return;
+
+        lock (_ledgerLock) {
+            if (agent.StopRequested || agent.PendingEndReason != "agent_exited") return;
+
+            agent.PendingEndReason = StoppedKeepingSessionReason;
+            agent.StopDetail       = KeptSessionStopDetail;
+        }
     }
 
     /// <summary>An end-agents shutdown ends what recovery holds too: every live agent loses its pending

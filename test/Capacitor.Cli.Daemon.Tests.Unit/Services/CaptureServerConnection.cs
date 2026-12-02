@@ -628,12 +628,16 @@ sealed class CaptureServerConnection : ServerConnection {
     /// <summary>The agents whose shutdown report carried the session end.</summary>
     public List<string> ShutdownSessionEnds { get; } = [];
 
+    /// <summary>The stop reason each shutdown report unregisters its agent with.</summary>
+    public List<(string AgentId, string StopReason)> ShutdownUnregisterReasons { get; } = [];
+
     protected override async Task SendShutdownReportAsync(
             string agentId, string? sessionId, string status, string reason, int? exitCode, string? runInstanceId, bool endSession,
-            CancellationToken ct) {
+            string unregisterReason, CancellationToken ct) {
         lock (ShutdownReports) {
             ShutdownReports.Add((agentId, status, reason, ct.IsCancellationRequested));
             if (endSession) ShutdownSessionEnds.Add(agentId);
+            ShutdownUnregisterReasons.Add((agentId, unregisterReason));
         }
 
         lock (ShutdownReportExitCodes) ShutdownReportExitCodes.Add((agentId, exitCode));

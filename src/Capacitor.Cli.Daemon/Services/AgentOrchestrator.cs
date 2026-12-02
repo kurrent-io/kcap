@@ -7432,9 +7432,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // distinction from a run that failed on its own.
             SetAgentStatus(agent, "Failed");
 
+            bool kept;
+            lock (_ledgerLock) kept = agent.PendingEndReason == StoppedKeepingSessionReason;
+
             try {
                 await _server.ReportAgentEndedForShutdownAsync(
-                    agent.Id, agent.SessionId, "Failed", DaemonShutdownStopReason, agent.Runtime.ExitCode, _config.InstanceId, budget.Token)
+                    agent.Id, agent.SessionId, "Failed", DaemonShutdownStopReason, agent.Runtime.ExitCode, _config.InstanceId, budget.Token,
+                    kept ? KeptSessionStopDetail : null)
                     .WaitAsync(budget.Token);
 
                 LogShutdownReported(agent.Id);
