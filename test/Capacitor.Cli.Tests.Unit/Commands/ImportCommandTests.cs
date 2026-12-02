@@ -1,5 +1,6 @@
 using System.Globalization;
 using Capacitor.Cli.Commands;
+using Capacitor.Cli.Core;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
@@ -120,4 +121,42 @@ public class ImportCommandTests {
         await Assert.That(counts.OutsideRepo).IsEqualTo(1);
         await Assert.That(counts.BeforeSince).IsEqualTo(0);
     }
+
+    // --- TooShortLines ---
+
+    static ImportCommand.SessionClassification Short(string id, int lines, string? cwd = null,
+        ImportCommand.ClassificationStatus status = ImportCommand.ClassificationStatus.TooShort) => new() {
+        SessionId = id, FilePath = $"/tmp/{id}.jsonl", EncodedCwd = "-tmp", Status = status, TotalLines = lines,
+        Meta = new SessionMetadata { Cwd = cwd },
+    };
+
+    [Test]
+    public async Task TooShortLines_names_each_session_with_its_folder_and_lines_under_the_min_lines_that_imports_them() {
+        var lines = ImportCommand.TooShortLines(
+            [Short("m2", 6, cwd: "/work/billing-ui"), Short("m3", 9), Short("new", 40, status: ImportCommand.ClassificationStatus.New)],
+            15,
+            id => id == "m3" ? "/work/shop-api" : null);
+
+        await Assert.That(lines).IsEquivalentTo([
+            "Too short (under 15 lines; --min-lines 6 imports them):",
+            "  m2 in /work/billing-ui, 6 lines",
+            "  m3 in /work/shop-api, 9 lines",
+        ], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task TooShortLines_caps_the_list_and_counts_the_rest_while_the_suggestion_covers_them_all() {
+        var sessions = Enumerable.Range(1, 8).Select(i => Short($"s{i}", 10 - i)).ToList();
+
+        var lines = ImportCommand.TooShortLines(sessions, 15, _ => null);
+
+        await Assert.That(lines[0]).IsEqualTo("Too short (under 15 lines; --min-lines 2 imports them):");
+        await Assert.That(lines.Count).IsEqualTo(7);
+        await Assert.That(lines[5]).IsEqualTo("  s5, 5 lines");
+        await Assert.That(lines[^1]).IsEqualTo("  and 3 more");
+    }
+
+    [Test]
+    public async Task TooShortLines_is_empty_without_a_too_short_session() =>
+        await Assert.That(ImportCommand.TooShortLines([Short("a", 40, status: ImportCommand.ClassificationStatus.New)], 15, _ => null)).IsEmpty();
 }

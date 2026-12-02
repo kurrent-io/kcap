@@ -563,6 +563,33 @@ class ImportCommand(
         internal int Eligible => New + Partial;
     }
 
+    /// <summary>Names the sessions the Plan grid counts as too short, which nothing else names: the first
+    /// <paramref name="limit"/>, each with its folder and line count, under the <c>--min-lines</c> that would import
+    /// every one of them. Empty when there are none.</summary>
+    internal static List<string> TooShortLines(
+            IReadOnlyList<SessionClassification> classifications,
+            int                                  minLines,
+            Func<string, string?>                folderOf,
+            int                                  limit = 5
+        ) {
+        var tooShort = classifications.Where(c => c.Status == ClassificationStatus.TooShort).ToList();
+        if (tooShort.Count == 0) return [];
+
+        var lowest = Math.Max(1, tooShort.Min(c => c.TotalLines));
+        var lines  = new List<string>(Math.Min(tooShort.Count, limit) + 2) {
+            $"Too short (under {minLines} lines; --min-lines {lowest} imports {(tooShort.Count == 1 ? "it" : "them")}):",
+        };
+
+        foreach (var c in tooShort.Take(limit)) {
+            var folder = folderOf(c.SessionId) ?? c.Meta.Cwd;
+            lines.Add($"  {c.SessionId}{(folder is null ? "" : $" in {folder}")}, {c.TotalLines} line{(c.TotalLines == 1 ? "" : "s")}");
+        }
+
+        if (tooShort.Count > limit) lines.Add($"  and {tooShort.Count - limit} more");
+
+        return lines;
+    }
+
     /// <summary>The counts the confirmation summary shows for <paramref name="scoped"/>: a session the capture scope
     /// excludes is left out first, then one dated before <paramref name="since"/>, by the same rule <c>--since</c>
     /// applies later.</summary>
@@ -1491,6 +1518,8 @@ class ImportCommand(
 
         display.BeginPhase("Plan");
         display.WritePlanGrid(planCounts, planBySource);
+
+        foreach (var line in TooShortLines(classifications, minLines, sessionCwds.GetValueOrDefault)) display.Line(line);
 
         // A probe error alone cannot tell a down server from a bad session, and the Done grid's "re-run
         // to retry" reads as a transient blip unless the cause is named.
