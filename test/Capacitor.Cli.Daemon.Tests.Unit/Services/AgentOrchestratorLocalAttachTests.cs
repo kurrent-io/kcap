@@ -1289,7 +1289,7 @@ public class AgentOrchestratorLocalAttachTests {
         // A pty that never reports HasExited, even past TerminateAsync — StopAgentCoreAsync's
         // confirmation check must then report "failed" instead of claiming success.
         orch.SeedAgentForTest("stuck-1", pty: new NeverExitsPtyProcess());
-        orch.StopTeardownConfirmWait = TimeSpan.FromMilliseconds(200);
+        orch.LocalStopReplyBudget = TimeSpan.FromMilliseconds(200);
 
         var reply = await StopAndReadReply(orch, "stuck-1");
 
@@ -1329,6 +1329,38 @@ public class AgentOrchestratorLocalAttachTests {
 
         await Assert.That(reply!.Type).IsEqualTo(FrameType.StopAck);
         await Assert.That(reply.Text).IsEqualTo("late-1\tstopped");
+    }
+
+    /// <summary>An agent its teardown left in quarantine still lives, so its stop has failed.</summary>
+    [Test]
+    public async Task Local_stop_reports_failed_when_the_teardown_quarantines_the_process() {
+        var server = new TripwireServerConnection();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>());
+        var agent = orch.SeedAgentForTest("held-1", pty: new NeverExitsPtyProcess());
+
+        var stop = StopAndReadReply(orch, "held-1");
+        await agent.StopSettled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        orch.QuarantineForTest(new AgentKillQuarantine.Entry("held-1", 4343, "identity", "Default", agent.CreatedAt, null, null));
+        orch.UnpublishAgentForTest("held-1");
+        var reply = await stop.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(reply!.Text).IsEqualTo("held-1\tfailed");
+    }
+
+    /// <summary>A client that hangs up stops the wait for the teardown rather than holding the handler to its budget.</summary>
+    [Test]
+    public async Task Local_stop_waiting_for_the_teardown_ends_when_the_client_goes() {
+        var server = new TripwireServerConnection();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>());
+        var agent = orch.SeedAgentForTest("waiting-1", pty: new NeverExitsPtyProcess());
+        using var gone = new CancellationTokenSource();
+        await using var client = new DuplexTestStream(new MemoryStream(), new MemoryStream());
+
+        var stop = orch.HandleLocalStopAsync("waiting-1", client, gone.Token);
+        await agent.StopSettled.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        await gone.CancelAsync();
+
+        await Assert.That(async () => await stop.WaitAsync(TimeSpan.FromSeconds(5))).Throws<OperationCanceledException>();
     }
 
     static async Task<LocalFrame?> StopV2AndReadReply(AgentOrchestrator orch, bool force, string agentId) {
@@ -1535,9 +1567,6 @@ public class AgentOrchestratorLocalAttachTests {
         await Assert.That(rows["flow-1"]).IsEqualTo("stopped");
     }
 
-    /// <summary>A pty double whose process never exits — HasExited stays false even after
-    /// TerminateAsync — so a test can drive the "stop could not be confirmed" path without a
-    /// real hung process.</summary>
     /// <summary>A pty whose process survives its terminate and exits only when the pty is disposed.</summary>
     sealed class ExitsWhenDisposedPtyProcess : IPtyProcess {
         public int  Pid       => 4344;
@@ -1564,6 +1593,9 @@ public class AgentOrchestratorLocalAttachTests {
         public void SendInterrupt() { }
     }
 
+    /// <summary>A pty double whose process never exits — HasExited stays false even after
+    /// TerminateAsync — so a test can drive the "stop could not be confirmed" path without a
+    /// real hung process.</summary>
     sealed class NeverExitsPtyProcess : IPtyProcess {
         public int  Pid       => 4343;
         public bool HasExited => false;
