@@ -3623,7 +3623,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 LaunchDispatchId: cmd.LaunchDispatchId,
                 AttachmentsDirectory: attachmentsDirectory,
                 ContextServer: contextServer,
-                Posture: PostureOf(cmd)
+                Posture: PostureOf(cmd),
+                RerunsCutTurn: resume?.RerunsCutTurn == true
             );
 
             HostedRuntimeStart start;
