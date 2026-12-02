@@ -2478,9 +2478,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 // Apply its current verdict here, just before the new rows become visible.
                 foreach (var call in cursor.Fresh.OfType<ToolGroupItem>().SelectMany(static group => group.Calls))
                     call.SessionOver = _ended;
-                // A send still waiting for its echo stays below what the agent wrote before it.
                 var at = _items.Count;
-                while (at > 0 && _items[at - 1] is PendingCardItem or UserTurnItem { IsSending: true }) at--;
+                while (at > 0 && _items[at - 1].IsTail) at--;
                 _items.InsertRange(at, cursor.Fresh);
                 _senders?.Track(SenderLabels(cursor.Fresh, candidates));
             }
@@ -2510,8 +2509,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         if (ShowsNoTranscriptRows() || !_ended || _lease?.Feed is RemoteTranscriptFeed { PrefetchesOlder: true }) RequestOlder();
     }
 
-    /// Pending cards always sit last and are not part of the transcript.
-    bool ShowsNoTranscriptRows() => _items.All(static item => item is PendingCardItem or UserTurnItem { IsSending: true });
+    bool ShowsNoTranscriptRows() => _items.All(static item => item.IsTail);
 
     /// A remote feed's offset is the line's number in the session's root stream; a local one's is a file
     /// position, so only the envelope's own keys name it there. A journaled message with no dispatch is the
