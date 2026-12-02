@@ -215,6 +215,42 @@ public class GroupTimelineTests {
         await Assert.That(Shown(built)).IsEquivalentTo(new[] { "Codex is now the main agent", "go on", "Codex", "on it" }, CollectionOrdering.Matching);
     }
 
+    /// A guest answered asks from its session, then became main there: its main turn's reply stays once the turn settles
+    /// and leaves the detail, though an ask to it was posted within the clock skew of that turn.
+    [Test]
+    [Arguments("codex", true)]
+    [Arguments("codex", false)]
+    [Arguments("host", true)]
+    [Arguments("host", false)]
+    public async Task A_main_turn_in_a_session_that_answered_asks_stays_once_settled(string main, bool turnListed) {
+        var session = main == "codex" ? CodexSession : HostSession;
+        var askTurn = Guid.NewGuid();
+        var ask = Message(2, T0.AddSeconds(10), "review it") with { RecipientParticipantId = main, TurnId = askTurn };
+        var answer = Message(3, T0.AddSeconds(15), "findings") with { AnswersTurnId = askTurn, ParticipantId = main, SourceSessionId = session };
+        var handed = Message(5, T0.AddSeconds(40), "fix your findings and commit");
+        var detail = Detail() with {
+            Participants = [Detail().Participants[0], Detail().Participants[1] with { IntroducedSessionId = CodexSession, IntroducedThrough = 2 }],
+            Turns = turnListed ? [new() {
+                TurnId = Guid.NewGuid(), ParticipantId = main, Kind = main == "codex" ? GroupChatTurnKinds.Handoff : GroupChatTurnKinds.Main,
+                MessageId = handed.MessageId!.Value, State = GroupChatStates.Running, RequestedAt = handed.At,
+            }] : [],
+        };
+        var entries = main == "codex"
+            ? new[] { ask, answer, MainChanged(4, T0.AddSeconds(30), "codex"), handed }
+            : [MainChanged(1, T0.AddSeconds(5), "codex"), ask, answer, MainChanged(4, T0.AddSeconds(30), "host"), handed];
+        var rows = new[] {
+            Prompt(3, T0.AddSeconds(11), "<ask>…review it"), Text(4, T0.AddSeconds(14), "posted"),
+            Prompt(5, T0.AddSeconds(42), "<handoff>…fix your findings and commit"), Text(6, T0.AddSeconds(50), "Fixed and committed"),
+        };
+        var built = GroupTimeline.Build(new(detail, entries, new Dictionary<string, IReadOnlyList<ProjectedLine>> {
+            [HostSession] = session == HostSession ? rows : [],
+            [CodexSession] = session == CodexSession ? [Prompt(1, T0.AddSeconds(1), "<intro>"), Text(2, T0.AddSeconds(2), "understood"), .. rows] : [],
+        }), Label);
+
+        await Assert.That(Texts(built)).Contains("Fixed and committed");
+        await Assert.That(Texts(built)).DoesNotContain("posted");
+    }
+
     [Test]
     public async Task A_run_at_the_switch_instant_belongs_to_the_new_main() {
         var built = Build(entries: [MainChanged(1, T0.AddSeconds(5), "codex")],

@@ -96,15 +96,19 @@ public static class GroupTimeline {
         }
 
         // The message a run's prompt carries: the agent's clock can run behind the server's, so a run is ordered after it.
+        // A settled turn leaves the detail, so a message to the main is known by who was main when it was posted.
         GroupChatEntryDto? Answered(ProjectedLine prompt, DateTimeOffset at, string sessionId, GroupChatParticipantDto? owner) {
             var text = string.Concat(prompt.Projection.Envelopes.Where(e => e.Kind == AcpEventKind.UserMessage).Select(e => e.Text));
             return messages
                 .Where(e => !claimed.Contains(e.Cursor) && (e.At - at).Duration() <= MaxSkew && text.Contains(e.Text!, StringComparison.Ordinal)
                     && (e.SourceSessionId == sessionId
                         || owner is not null && (e.RecipientParticipantId == owner.ParticipantId
+                            || e.RecipientParticipantId is null && MainAt(e.At) == owner.ParticipantId
                             || detail.Turns.Any(t => t.MessageId == e.MessageId && t.ParticipantId == owner.ParticipantId))))
                 .MinBy(e => (e.At - at).Duration());
         }
+
+        string? MainAt(DateTimeOffset at) => segments.LastOrDefault(s => s.StartsAt is not { } starts || starts <= at)?.ParticipantId;
 
         // A guest's work on a question stays in its session: its answer speaks for it. Without the question's text in the
         // prompt, the participant's listed turn or ask requested nearest the run's start says what the run is.
