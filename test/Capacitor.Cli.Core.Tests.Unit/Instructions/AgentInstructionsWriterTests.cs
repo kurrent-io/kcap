@@ -14,6 +14,14 @@ public class AgentInstructionsWriterTests {
         await Assert.That(KcapAgentInstructions.Body).DoesNotContain("proactively OFFER an independent second-harness review");
     }
 
+    /// <summary>"Hosted" reads as a hosted service, which a local-edition user does not have: the reviewer is an
+    /// agent the user's own daemon runs.</summary>
+    [Test]
+    public async Task Body_never_calls_the_reviewer_hosted() {
+        await Assert.That(KcapAgentInstructions.Body.ToLowerInvariant()).DoesNotContain("hosted");
+        await Assert.That(KcapAgentInstructions.Body).Contains("a kcap agent daemon runs");
+    }
+
     /// The bytes PowerShell 5.1's `Set-Content -Encoding UTF8` writes: a BOM, the text, and its own CRLF after an
     /// LF-separated body.
     [Test]
