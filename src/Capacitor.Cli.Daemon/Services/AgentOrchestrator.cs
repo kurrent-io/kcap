@@ -5107,6 +5107,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     async Task<bool> StopAgentCoreAsync(AgentInstance agent, bool keepSession = false, bool leavesAKeep = false) {
         var agentId = agent.Id;
         var endKept = false;
+        var     keeping     = false;
         string? keptSession = null;
         IAsyncDisposable? readinessLease;
         // Probed outside the lock: availability can look for the vendor's binary.
@@ -5120,6 +5121,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                     agent.PendingEndReason = StoppedKeepingSessionReason;
                     agent.StopDetail       = KeptSessionStopDetail;
                     DeleteLedger(agentId);
+                    keeping     = true;
                     keptSession = SessionIds.Canonical(agent.SessionId);
                 }
             } else if (leavesAKeep) {
@@ -5261,6 +5263,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // under the lock that registers a stop, so no stop already under way is missed.
             bool last, claimed;
             lock (_ledgerLock) {
+                // A kept agent that survived its stop has lost its watcher, so its session would stay open unrecorded: the
+                // keep falls back to an ordinary stop, whose end the daemon posts once the agent goes.
+                if (keeping && !agent.Runtime.HasExited && agent.PendingEndReason == StoppedKeepingSessionReason) {
+                    agent.PendingEndReason = "agent_stopped";
+                    agent.StopDetail       = "agent_stopped";
+                }
+
                 last    = --agent.StopsInFlight == 0;
                 claimed = last && ClaimOwedStopReport(agent);
             }
