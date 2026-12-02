@@ -63,7 +63,7 @@ public static class WorkOSDiscovery {
         // Sign-in settles here and at enumeration, never on this method's outcome: a declined offer, a failed
         // provisioning or a retarget is not a sign-in failure.
         if (auth is null || string.IsNullOrEmpty(auth.RefreshToken)) {
-            funnel.SigninFinished(EventResult.Error, SigninProvider.WorkOS, SigninErrorKind.Failed, hasWorkspace: false);
+            funnel.SigninFinished(EventResult.Error, SigninProvider.WorkOS, SigninErrorKind.Failed, hasWorkspace: null);
 
             return Failed(progress, "WorkOS sign-in failed.", ct);
         }

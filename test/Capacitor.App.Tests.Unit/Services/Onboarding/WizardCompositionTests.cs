@@ -340,13 +340,13 @@ public class WizardSignInOperationPreconditionTests {
 
     /// Every paste outcome ends its sign-in exactly once.
     [Test]
-    [Arguments("committed", "success/github/")]
-    [Arguments("committed-none", "success/other/")]
-    [Arguments("denied", "error/other/denied")]
-    [Arguments("unreachable", "error/other/failed")]
-    [Arguments("other", "error/other/failed")]
-    [Arguments("unsaved", "error/github/failed")]
-    [Arguments("cancelled", "cancelled/other/")]
+    [Arguments("committed", "success/github//true")]
+    [Arguments("committed-none", "success/other//true")]
+    [Arguments("denied", "error/other/denied/")]
+    [Arguments("unreachable", "error/other/failed/")]
+    [Arguments("other", "error/other/failed/")]
+    [Arguments("unsaved", "error/github/failed/")]
+    [Arguments("cancelled", "cancelled/other//")]
     public async Task A_paste_outcome_reaches_the_funnel_as_the_cli_counts_it(string outcome, string expected) {
         var probe = TelemetryProbe.Start(TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl), Config.Root);
         TelemetryTestGuards.AssertEnabled("app", Config.Root, probe.Telemetry);
@@ -363,7 +363,7 @@ public class WizardSignInOperationPreconditionTests {
         WizardSignInOperation.Recorded(result, probe.Funnel);
 
         await Assert.That(string.Join(",", probe.Captured("setup_signin_finished")
-            .Select(e => $"{e.Properties["result"]}/{e.Properties["provider"]}/{e.Properties["error_kind"]}"))).IsEqualTo(expected);
+            .Select(e => $"{e.Properties["result"]}/{e.Properties["provider"]}/{e.Properties["error_kind"]}/{e.Properties["has_workspace"]}"))).IsEqualTo(expected);
     }
 }
 

@@ -135,7 +135,7 @@ No properties beyond the shared ones.
 | `result` | enum | `success`, `error`, `cancelled` | Whether the user signed in. |
 | `provider` | enum | `github`, `workos`, `other` | The identity provider. |
 | `error_kind` | enum | `denied`, `failed`, `other` | Why sign-in did not succeed. |
-| `has_workspace` | bool | `true`, `false` | Whether the account has a workspace to land in; absent when listing them failed. |
+| `has_workspace` | bool | `true`, `false` | Whether the account has a workspace to land in; absent when sign-in did not succeed or listing them failed. |
 | `duration_bucket` | enum | `lt_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `gt_10m` | How long sign-in took from opening. |
 
 ## `setup_workspace_offered`

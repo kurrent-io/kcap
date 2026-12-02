@@ -189,7 +189,7 @@ public class SetupFacadeParityTests {
         await Assert.That(discovered).IsNull();
         await Assert.That(probe.Names).IsEquivalentTo(
             new[] { "setup_signin_started", "setup_signin_finished" }, CollectionOrdering.Matching);
-        await Assert.That(Finished(probe)).IsEqualTo("error,denied,false");
+        await Assert.That(Finished(probe)).IsEqualTo("error,denied,");
     }
 
     [Test]
@@ -205,7 +205,7 @@ public class SetupFacadeParityTests {
         await Assert.That(discovered).IsNull();
         await Assert.That(probe.Names).IsEquivalentTo(
             new[] { "setup_signin_started", "setup_signin_finished" }, CollectionOrdering.Matching);
-        await Assert.That(Finished(probe)).IsEqualTo("error,failed,false");
+        await Assert.That(Finished(probe)).IsEqualTo("error,failed,");
     }
 
     /// <summary>Declining to re-run an already configured setup exits 0, and is reported as cancelled.</summary>

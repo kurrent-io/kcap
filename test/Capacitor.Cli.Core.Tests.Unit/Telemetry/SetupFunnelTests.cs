@@ -137,16 +137,16 @@ public class SetupFunnelTests {
     /// <summary>Every discovery result ends a started sign-in exactly once, whichever provider and however it stopped.</summary>
     [Test]
     [Arguments("github", "committed", "success//true")]
-    [Arguments("github", "cancelled", "cancelled//false")]
-    [Arguments("github", "denied", "error/denied/false")]
+    [Arguments("github", "cancelled", "cancelled//")]
+    [Arguments("github", "denied", "error/denied/")]
     [Arguments("github", "no_tenants", "success//false")]
     [Arguments("github", "other", "success//")]
-    [Arguments("github", "unreachable", "error/failed/false")]
-    [Arguments("github", "config_unreadable", "error/failed/false")]
-    [Arguments("github", "profile_changed", "error/failed/false")]
-    [Arguments("workos", "cancelled", "cancelled//false")]
-    [Arguments("workos", "other", "error/failed/false")]
-    [Arguments("workos", "unreachable", "error/failed/false")]
+    [Arguments("github", "unreachable", "error/failed/")]
+    [Arguments("github", "config_unreadable", "error/failed/")]
+    [Arguments("github", "profile_changed", "error/failed/")]
+    [Arguments("workos", "cancelled", "cancelled//")]
+    [Arguments("workos", "other", "error/failed/")]
+    [Arguments("workos", "unreachable", "error/failed/")]
     public async Task Every_discovery_result_finishes_the_sign_in_once(string provider, string outcome, string expected) {
         var probe = StartCapturing();
         AuthResult result = outcome switch {
@@ -263,5 +263,6 @@ public class SetupFunnelTests {
         var finished = probe.Only("setup_signin_finished").Properties;
         await Assert.That(finished["result"]!.GetValue<string>()).IsEqualTo("error");
         await Assert.That(finished["error_kind"]!.GetValue<string>()).IsEqualTo("failed");
+        await Assert.That(finished.ContainsKey("has_workspace")).IsFalse();
     }
 }

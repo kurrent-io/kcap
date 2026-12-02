@@ -14,10 +14,10 @@ public static class DiscoverySigninOutcome {
                 funnel.SigninFinished(EventResult.Success, provider, null, hasWorkspace: true);
                 break;
             case AuthResult.Cancelled:
-                funnel.SigninFinished(EventResult.Cancelled, provider, null, hasWorkspace: false);
+                funnel.SigninFinished(EventResult.Cancelled, provider, null, hasWorkspace: null);
                 break;
             case AuthResult.Failed { Reason: AuthFailureReason.SigninDenied }:
-                funnel.SigninFinished(EventResult.Error, provider, SigninErrorKind.Denied, hasWorkspace: false);
+                funnel.SigninFinished(EventResult.Error, provider, SigninErrorKind.Denied, hasWorkspace: null);
                 break;
             case AuthResult.Failed { Reason: AuthFailureReason.NoTenantsFound }:
                 funnel.SigninFinished(EventResult.Success, provider, null, hasWorkspace: false);
@@ -27,7 +27,7 @@ public static class DiscoverySigninOutcome {
                 funnel.SigninFinished(EventResult.Success, provider, null, hasWorkspace: null);
                 break;
             default:
-                funnel.SigninFinished(EventResult.Error, provider, SigninErrorKind.Failed, hasWorkspace: false);
+                funnel.SigninFinished(EventResult.Error, provider, SigninErrorKind.Failed, hasWorkspace: null);
                 break;
         }
     }

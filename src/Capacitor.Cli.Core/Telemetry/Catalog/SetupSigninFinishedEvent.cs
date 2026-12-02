@@ -2,7 +2,7 @@ using System.Text.Json.Nodes;
 
 namespace Capacitor.Cli.Core.Telemetry.Catalog;
 
-/// <param name="HasWorkspace">Null when sign-in worked but listing the account's workspaces failed.</param>
+/// <param name="HasWorkspace">Null when sign-in did not succeed, or worked but listing the account's workspaces failed.</param>
 /// <param name="Duration">Null when no sign-in start was seen in this process.</param>
 public sealed record SetupSigninFinishedEvent(
         EventResult Result, SigninProvider Provider, SigninErrorKind? ErrorKind, bool? HasWorkspace,
@@ -17,7 +17,7 @@ public sealed record SetupSigninFinishedEvent(
             CatalogProperties.Result("Whether the user signed in."),
             CatalogProperties.Enum<SigninProvider>("provider", "The identity provider.", p => p.Wire()),
             CatalogProperties.Enum<SigninErrorKind>("error_kind", "Why sign-in did not succeed.", k => k.Wire()),
-            CatalogProperties.Bool("has_workspace", "Whether the account has a workspace to land in; absent when listing them failed."),
+            CatalogProperties.Bool("has_workspace", "Whether the account has a workspace to land in; absent when sign-in did not succeed or listing them failed."),
             CatalogProperties.Duration("How long sign-in took from opening."),
         ],
         Volume: "< 1 per device per day.",
@@ -30,7 +30,7 @@ public sealed record SetupSigninFinishedEvent(
             ["result"]   = Result.Wire(),
             ["provider"] = Provider.Wire(),
         };
-        if (HasWorkspace is { } hasWorkspace) props["has_workspace"] = hasWorkspace;
+        if (Result == EventResult.Success && HasWorkspace is { } hasWorkspace) props["has_workspace"] = hasWorkspace;
         if (ErrorKind is { } kind) props["error_kind"] = kind.Wire();
         if (Duration is { } duration) props["duration_bucket"] = duration.Wire();
         return props;

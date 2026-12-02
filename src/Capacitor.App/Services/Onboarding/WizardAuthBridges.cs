@@ -160,16 +160,16 @@ public static class WizardSignInOperation {
                 break;
             case AuthResult.Committed committed:
                 funnel?.SigninFinished(
-                    EventResult.Error, SigninProviders.From(committed.Provider), SigninErrorKind.Failed, hasWorkspace: false);
+                    EventResult.Error, SigninProviders.From(committed.Provider), SigninErrorKind.Failed, hasWorkspace: null);
                 break;
             case AuthResult.Failed { Reason: AuthFailureReason.SigninDenied }:
-                funnel?.SigninFinished(EventResult.Error, SigninProvider.Other, SigninErrorKind.Denied, hasWorkspace: false);
+                funnel?.SigninFinished(EventResult.Error, SigninProvider.Other, SigninErrorKind.Denied, hasWorkspace: null);
                 break;
             case AuthResult.Cancelled:
-                funnel?.SigninFinished(EventResult.Cancelled, SigninProvider.Other, null, hasWorkspace: false);
+                funnel?.SigninFinished(EventResult.Cancelled, SigninProvider.Other, null, hasWorkspace: null);
                 break;
             default:
-                funnel?.SigninFinished(EventResult.Error, SigninProvider.Other, SigninErrorKind.Failed, hasWorkspace: false);
+                funnel?.SigninFinished(EventResult.Error, SigninProvider.Other, SigninErrorKind.Failed, hasWorkspace: null);
                 break;
         }
 
