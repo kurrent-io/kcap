@@ -62,16 +62,19 @@ public sealed class HarnessSettingsRow : ReactiveObject {
     public bool AwaitingTrust => IsConfigured && !SetupUnverified && _untrusted;
     public bool NeedsAttention => ConnectionUnknown || SetupUnverified || AwaitingTrust;
     public bool ShowRecordingStatus => IsConfigured && !SetupUnverified && !AwaitingTrust;
+    /// Some members record and others do not; the row's switch turns recording on for all of them.
+    public bool PartlyRecording => !SetupUnverified && Wired == false && _wired.Values.Any(w => w == true);
     /// Tools installed for a tool kcap does not record.
-    public bool ToolsOnly => !SetupUnverified && Wired == false && _tools && OffersTools;
-    public bool HasStatus => IsConfigured || NeedsAttention || ToolsOnly;
+    public bool ToolsOnly => !SetupUnverified && Wired == false && !PartlyRecording && _tools && OffersTools;
+    public bool HasStatus => IsConfigured || NeedsAttention || PartlyRecording || ToolsOnly;
 
     /// Whether kcap's tools are installed, as far as Settings last set them.
     public bool Tools => ToolsBundled ? IsConfigured : _tools;
     public bool? ToolsSelection => SetupUnverified ? null : Tools;
 
     public string? ConnectionLabel => SetupUnverified ? "Setup unverified" : AwaitingTrust ? $"Needs approval in {Label}" : Wired switch {
-        true => "Recording", null => "Could not check", _ => ToolsOnly ? "Tools only" : null,
+        true => "Recording", null => "Could not check",
+        _ => PartlyRecording ? $"Recording {Names(true)} only" : ToolsOnly ? "Tools only" : null,
     };
     public string? ConnectionTip => SetupUnverified
         ? "The last change could not be verified. Agent tools may be missing. Try the change again."
@@ -81,8 +84,12 @@ public sealed class HarnessSettingsRow : ReactiveObject {
         : Wired switch {
         true => "kcap records this tool's sessions. Each one goes to the profile set for its repository",
         null => "kcap could not read this tool's settings to tell whether it records",
-        _ => ToolsOnly ? "The agent has kcap's tools, but its sessions are not recorded" : null,
+        _ => PartlyRecording ? $"kcap records {Names(true)}'s sessions but not {Names(false)}'s. Turn on Session recording to record both."
+            : ToolsOnly ? "The agent has kcap's tools, but its sessions are not recorded" : null,
     };
+
+    string Names(bool recording) =>
+        string.Join(" and ", Members.Where(id => (WiredOf(id) == true) == recording).Select(HarnessRegistry.NameOf));
 
     public string RecordLabel => ToolsBundled ? "Session recording and agent tools" : "Session recording";
     public string RecordName => $"Session recording for {Label}";
@@ -128,6 +135,7 @@ public sealed class HarnessSettingsRow : ReactiveObject {
         this.RaisePropertyChanged(nameof(AwaitingTrust));
         this.RaisePropertyChanged(nameof(NeedsAttention));
         this.RaisePropertyChanged(nameof(ShowRecordingStatus));
+        this.RaisePropertyChanged(nameof(PartlyRecording));
         this.RaisePropertyChanged(nameof(ToolsOnly));
         this.RaisePropertyChanged(nameof(HasStatus));
         this.RaisePropertyChanged(nameof(Tools));

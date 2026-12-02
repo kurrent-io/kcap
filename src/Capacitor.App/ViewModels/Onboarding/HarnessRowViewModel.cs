@@ -93,8 +93,4 @@ public sealed class HarnessRowViewModel : ReactiveObject {
     public ReactiveCommand<Unit, Unit> RetryCommand { get; }
 
     internal IReadOnlyList<string> InstallOptionsFor(HarnessId member) => HarnessInstallOptions.For(member, Record, Tools);
-
-    /// A member's own name, where a row's label covers several.
-    internal static string MemberName(HarnessId id) =>
-        id == HarnessId.Cursor ? "Cursor" : id == HarnessId.Grok ? "Grok Build" : HarnessRegistry.LabelOf(id);
 }

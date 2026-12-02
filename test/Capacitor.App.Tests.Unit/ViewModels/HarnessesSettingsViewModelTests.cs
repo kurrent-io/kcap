@@ -413,6 +413,20 @@ public class HarnessesSettingsViewModelTests {
         },
     };
 
+    /// <summary>Cursor records and Grok does not: the row says so, rather than reading as tools only.</summary>
+    [Test]
+    public Task A_merged_row_with_one_member_recording_names_it() => AvaloniaSession.RunOnUiAsync(async () => {
+        var wired = new HashSet<HarnessId> { HarnessId.Cursor };
+        using var vm = CursorAndGrok(Seed(), Tracking(wired), wired);
+        await vm.RescanAsync();
+        var row = vm.Rows.Single();
+
+        await Assert.That(row.IsConfigured).IsFalse();
+        await Assert.That(row.ToolsOnly).IsFalse();
+        await Assert.That(row.ConnectionLabel).IsEqualTo("Recording Cursor only");
+        await Assert.That(row.ConnectionTip!).Contains("not Grok Build's");
+    });
+
     /// <summary>Only Cursor records, so the merged row reads as not recording; changing its tools must neither stop
     /// Cursor recording nor touch Grok, which takes no tools.</summary>
     [Test]

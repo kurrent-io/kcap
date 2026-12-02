@@ -436,7 +436,7 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
             if (failed is { } missed)
                 row.Message = done.Count == 0
                     ? "Could not finish setting up this tool. Try again."
-                    : $"Set up {string.Join(" and ", done.Select(HarnessRowViewModel.MemberName))}, but not {HarnessRowViewModel.MemberName(missed)}. Try again.";
+                    : $"Set up {string.Join(" and ", done.Select(HarnessRegistry.NameOf))}, but not {HarnessRegistry.NameOf(missed)}. Try again.";
         } catch (Exception ex) {
             row.Status = AgentInstallStatus.Failed;
             Console.Error.WriteLine($"kcap: harness setup failed: {ex.Message}");

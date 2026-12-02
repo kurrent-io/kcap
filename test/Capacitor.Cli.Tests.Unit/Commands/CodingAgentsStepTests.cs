@@ -894,7 +894,7 @@ public class CodingAgentsStepTests {
             prompt: _ => true, writeLine: sink.Write);
 
         await Assert.That(result.AgentSkillsInstalled).IsTrue();
-        await Assert.That(sink.Lines).Contains(l => l.Contains("Cursor/Grok Build reads the same shared folder"));
+        await Assert.That(sink.Lines).Contains(l => l.Contains("Cursor reads the same shared folder"));
     }
 
     // Setup records the vendors it installed the shared skills for, on top of whoever already used

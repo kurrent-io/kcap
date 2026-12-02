@@ -1641,7 +1641,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             if (AgentsSkillsInstaller.IsInstalled(dir))
                 await env.Stdout.WriteLineAsync(
                     $"Agent skills kept ({dir}): still used by {ConsumerNames(release.Remaining)}. "
-                  + $"{HarnessRegistry.LabelOf(vendor)} reads the same shared folder, so it can still load them until the last integration using them is removed.");
+                  + $"{HarnessRegistry.NameOf(vendor)} reads the same shared folder, so it can still load them until the last integration using them is removed.");
 
             return release.Removal;
         }
@@ -1668,7 +1668,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
     static string ConsumerNames(IEnumerable<string> consumers) =>
         string.Join(", ", consumers.Select(c => HarnessNames.From(c) is { } id
-            ? HarnessRegistry.LabelOf(id)
+            ? HarnessRegistry.NameOf(id)
             : c == SharedSkillsConsumers.Explicit ? "the standalone `kcap plugin install --skills`" : c).Distinct());
 
     /// <summary>

@@ -2049,18 +2049,19 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
      || path is [_, ':', '\\' or '/', ..] && char.IsAsciiLetter(path[0]);
 
     /// Read against the draft's machine, not the current selection, which may have moved during an upload.
-    string? HarnessErrorFor(LaunchDraft draft) {
-        var advertised = draft.Remote
-            ? FindMachine(_currentDaemons, draft.Machine, _lastViewerId)?.SupportedVendors
-            : _currentLocalVendors;
+    string? HarnessErrorFor(LaunchDraft draft) => HarnessErrorFor(
+        draft.Remote ? FindMachine(_currentDaemons, draft.Machine, _lastViewerId)?.SupportedVendors : _currentLocalVendors,
+        draft.Vendor, draft.Remote ? draft.Machine : null);
+
+    /// Null when <paramref name="vendor"/> can launch on a machine advertising <paramref name="advertised"/>.
+    /// A merged entry is available when any member is, but a draft launches its own vendor.
+    internal static string? HarnessErrorFor(string[]? advertised, string vendor, string? remoteMachine) {
         var options = HostedHarnessCatalog.Build(advertised);
-        var harness = HostedHarnessCatalog.OptionFor(options, draft.Vendor);
-        // A merged entry is available when any member is; the draft launches its own vendor.
-        if (harness is { Available: true }
-         && (advertised is null || advertised.Contains(draft.Vendor, StringComparer.OrdinalIgnoreCase))) return null;
+        var harness = HostedHarnessCatalog.OptionFor(options, vendor);
+        if (harness is { Available: true } && (advertised is null || advertised.Contains(vendor, StringComparer.OrdinalIgnoreCase))) return null;
         return options.Any(o => o.Available)
-            ? HarnessUnavailableMessage(harness?.Label ?? draft.Vendor, draft.Remote ? draft.Machine : null)
-            : NoHarnessesNotice(draft.Remote ? draft.Machine : null);
+            ? HarnessUnavailableMessage(harness?.Label ?? vendor, remoteMachine)
+            : NoHarnessesNotice(remoteMachine);
     }
 
     /// The one place a vendor change lands, so the model-reset invariant (ids are

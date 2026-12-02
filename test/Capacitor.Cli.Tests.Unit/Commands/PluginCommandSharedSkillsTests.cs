@@ -115,7 +115,7 @@ public class PluginCommandSharedSkillsTests {
 
         await Assert.That(SkillsPresent).IsTrue();
         await Assert.That(output).Contains("still used by Codex");
-        await Assert.That(output).Contains("Cursor/Grok Build reads the same shared folder");
+        await Assert.That(output).Contains("Cursor reads the same shared folder");
     }
 
     [Test]
@@ -158,6 +158,17 @@ public class PluginCommandSharedSkillsTests {
         await Assert.That(SharedSkillsConsumers.ReadRecorded(SkillsDir)!).IsEquivalentTo(new[] { "cursor" });
     }
 
+    /// <summary>Cursor and Grok Build share a label, so the message names each by its own name.</summary>
+    [Test]
+    public async Task Removing_grok_while_cursor_uses_the_skills_names_each_one() {
+        await Run(InstallCursor);
+        await Run("plugin", "install", "--grok");
+
+        var output = await Run("plugin", "remove", "--grok");
+
+        await Assert.That(output).Contains("still used by Cursor. Grok Build reads the same shared folder");
+    }
+
     [Test]
     public async Task Remove_skills_takes_them_from_everyone_and_names_who_used_them() {
         await Run(InstallCursor);
@@ -165,7 +176,7 @@ public class PluginCommandSharedSkillsTests {
         var output = await Run("plugin", "remove", "--skills");
 
         await Assert.That(NoBundledSkills).IsTrue();
-        await Assert.That(output).Contains("Cursor/Grok Build also used them");
+        await Assert.That(output).Contains("Cursor also used them");
     }
 
     [Test]
