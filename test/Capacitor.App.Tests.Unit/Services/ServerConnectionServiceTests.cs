@@ -910,7 +910,7 @@ public class ServerConnectionServiceTests {
         await Assert.That(HubTestHost.UserInputs).Contains(("a1", "fix it"));
         await Assert.That(HubTestHost.UserInputAttachments[0]).IsNull();
         await Assert.That(HubTestHost.UserInputAttachments[1]).IsEquivalentTo(new[] { "0123456789abcdef0123456789abcdef" });
-        await Assert.That(HubTestHost.Discards).Contains(new DiscardQueuedInputRequest("a1", discardedId));
+        await Assert.That(HubTestHost.Discards).Contains(new DiscardQueuedInputRequest("a1", discardedId, TrackingOnly: true));
         await Assert.That(HubTestHost.SpecialKeys).Contains(("a1", "Escape"));
         await Assert.That(HubTestHost.TerminalUnsubscribes).Contains("a1");
     }
