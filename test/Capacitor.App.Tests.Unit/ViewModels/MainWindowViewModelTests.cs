@@ -388,7 +388,9 @@ public class MainWindowViewModelTests {
                 await WorkspaceFixtures.WaitUntilAsync(() => {
                     host.Time.Advance(ChatTabViewModel.PollInterval);
                     time.Advance(ChatTabViewModel.PollInterval);
-                    return ChatOf(before) is { HasSeed: true } chat && chat.ComposerHint.StartsWith("Enter sends", StringComparison.Ordinal);
+                    // Only a remote feed's Reset seeds a chat; a local tail reads its file from the start with no Reset.
+                    return ChatOf(before) is { } chat && (startRemote ? chat.HasSeed : chat.Phase == ChatTabPhase.Reading)
+                        && chat.ComposerHint.StartsWith("Enter sends", StringComparison.Ordinal);
                 }, what: "a chat ready to send");
                 if (!startRemote) ops.QueueSendText(new SendTextResult(true, null, null, null));
                 ChatOf(before)!.ComposerText = "Reply with the word cobalt.";
