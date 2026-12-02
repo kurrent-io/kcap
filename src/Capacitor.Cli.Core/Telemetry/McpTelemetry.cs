@@ -20,7 +20,7 @@ public sealed class McpTelemetry : IAsyncDisposable {
         _telemetry = telemetry;
 
         if (Live(telemetry)) {
-            _ledger = new McpUsageLedger(config, server, declaredTools, time);
+            _ledger = new McpUsageLedger(config, server, declaredTools, time, telemetry.Endpoint, telemetry.Org, telemetry.Edition);
             _saver  = time.CreateTimer(_ => _ledger.Save(), null, SaveEvery, SaveEvery);
             SendDue(telemetry, config, time);
         }
@@ -39,15 +39,16 @@ public sealed class McpTelemetry : IAsyncDisposable {
 
     public void ToolCalled(string tool, bool ok, TimeSpan duration) => _ledger?.Record(tool, ok, duration);
 
-    /// <summary>Captures every rollup of a day before today on <paramref name="telemetry"/>, when it is live, and starts
-    /// a flush: the files are already gone, and a long-lived command would otherwise hold them until it exits.</summary>
+    /// <summary>Captures every due rollup saved for <paramref name="telemetry"/>'s endpoint, when it is live, each under
+    /// the org and edition it was recorded under, and starts a flush: the files are already gone, and a long-lived
+    /// command would otherwise hold them until it exits.</summary>
     /// <returns>How many it captured.</returns>
     public static int SendDue(CliTelemetry telemetry, ConfigRoot config, TimeProvider time) {
         try {
             if (!Live(telemetry)) return 0;
 
-            var due = McpUsageLedger.TakeDue(config, DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime));
-            foreach (var e in due) telemetry.Capture(e, e.Timestamp);
+            var due = McpUsageLedger.TakeDue(config, telemetry.Endpoint, time.GetUtcNow());
+            foreach (var r in due) telemetry.Capture(r.Event, r.Event.Timestamp, r.Org, r.Edition);
             if (due.Count > 0) _ = telemetry.FlushAndClose();
 
             return due.Count;

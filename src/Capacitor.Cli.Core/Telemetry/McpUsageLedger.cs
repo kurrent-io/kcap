@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Skills;
 using Capacitor.Cli.Core.Telemetry.Catalog;
 
@@ -7,13 +8,23 @@ namespace Capacitor.Cli.Core.Telemetry;
 
 /// <summary>
 /// One MCP server process's tool calls, counted per UTC day and tool, saved under
-/// <c>telemetry-mcp/&lt;day&gt;/</c> for a later run to send once the day is over.
+/// <c>telemetry-mcp/&lt;endpoint&gt;/&lt;day&gt;/</c> with the org and edition they were made under, for a later run
+/// sending to the same endpoint to send once the day is over.
 /// <para>Each save writes a new file holding only what was recorded since the last, so concurrent servers never share
 /// a file and nothing is counted twice. A taker claims each file by renaming it before reading it, so two runs taking
 /// the same day send each file once between them.</para>
 /// </summary>
-public sealed class McpUsageLedger(ConfigRoot config, string server, IReadOnlySet<string> declaredTools, TimeProvider time) {
+/// <param name="endpoint">The PostHog host the calls are for; only a run sending there takes them.</param>
+public sealed class McpUsageLedger(
+        ConfigRoot config, string server, IReadOnlySet<string> declaredTools, TimeProvider time,
+        string endpoint = HostsSettings.DefaultTelemetry, string? org = null, TelemetryEdition edition = TelemetryEdition.None) {
     public const string DirectoryName = "telemetry-mcp";
+
+    /// <summary>How long after a day ends it is taken: long enough for every running server to have saved its last
+    /// calls, which would otherwise arrive as a second event for the day.</summary>
+    public static readonly TimeSpan Grace = 2 * McpTelemetry.SaveEvery;
+
+    const string DefaultEndpointName = "default";
 
     const string DayFormat = "yyyy-MM-dd";
 
@@ -60,9 +71,11 @@ public sealed class McpUsageLedger(ConfigRoot config, string server, IReadOnlySe
                 var tools = new JsonObject();
                 foreach (var ((_, tool), counts) in day) tools[tool] = counts.ToJson();
 
-                var file = config.Path(DirectoryName, day.Key.ToString(DayFormat, CultureInfo.InvariantCulture),
-                                       $"{_server}-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
-                var json = new JsonObject { ["server"] = _server, ["tools"] = tools }.ToJsonString();
+                var file = Path.Combine(EndpointDirectory(config, endpoint), day.Key.ToString(DayFormat, CultureInfo.InvariantCulture),
+                                        $"{_server}-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+                var json = new JsonObject {
+                    ["server"] = _server, ["org"] = org, ["edition"] = edition.Wire(), ["tools"] = tools,
+                }.ToJsonString();
 
                 // A second try, for a taker that removed the day's directory between the two steps.
                 for (var attempt = 0; attempt < 2; attempt++) {
@@ -76,18 +89,19 @@ public sealed class McpUsageLedger(ConfigRoot config, string server, IReadOnlySe
         } catch { /* ignored */ }
     }
 
-    /// <summary>Takes every saved day before <paramref name="today"/>: one event per day, server and tool, with the
-    /// files deleted. A file that cannot be read is deleted and skipped.</summary>
-    public static IReadOnlyList<McpToolsDailyEvent> TakeDue(ConfigRoot config, DateOnly today) {
-        var totals = new Dictionary<(DateOnly Day, string Server, string Tool), Counts>();
+    /// <summary>Takes every day saved for <paramref name="endpoint"/> that ended at least <see cref="Grace"/> before
+    /// <paramref name="now"/>: one rollup per day, org, edition, server and tool, with the files deleted. A file that
+    /// cannot be read is deleted and skipped.</summary>
+    public static IReadOnlyList<McpUsageRollup> TakeDue(ConfigRoot config, string endpoint, DateTimeOffset now) {
+        var totals = new Dictionary<(DateOnly Day, string? Org, TelemetryEdition Edition, string Server, string Tool), Counts>();
 
         try {
-            var root = config.Path(DirectoryName);
+            var root = EndpointDirectory(config, endpoint);
             if (!Directory.Exists(root)) return [];
 
             foreach (var dir in Directory.EnumerateDirectories(root)) {
                 if (!DateOnly.TryParseExact(Path.GetFileName(dir), DayFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
-                 || day >= today) continue;
+                 || new DateTimeOffset(day.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) + Grace > now) continue;
 
                 foreach (var file in Directory.EnumerateFiles(dir, "*.json")) {
                     if (Claim(file) is not { } claimed) continue;
@@ -96,7 +110,7 @@ public sealed class McpUsageLedger(ConfigRoot config, string server, IReadOnlySe
                         if (Read(claimed) is not { } read) continue;
 
                         foreach (var (tool, counts) in read.Tools) {
-                            var key = (day, read.Server, tool);
+                            var key = (day, read.Org, read.Edition, read.Server, tool);
                             if (!totals.TryGetValue(key, out var total)) totals[key] = total = new Counts();
                             total.Add(counts);
                         }
@@ -111,11 +125,17 @@ public sealed class McpUsageLedger(ConfigRoot config, string server, IReadOnlySe
         } catch { /* ignored */ }
 
         return [
-            .. totals.OrderBy(t => t.Key.Day).ThenBy(t => t.Key.Server, StringComparer.Ordinal).ThenBy(t => t.Key.Tool, StringComparer.Ordinal)
-                     .Select(t => new McpToolsDailyEvent(
-                         t.Key.Day, t.Key.Server, t.Key.Tool, Capped(t.Value.Calls), Capped(t.Value.Errors), t.Value.Median())),
+            .. totals.OrderBy(t => t.Key.Day).ThenBy(t => t.Key.Org, StringComparer.Ordinal).ThenBy(t => t.Key.Edition)
+                     .ThenBy(t => t.Key.Server, StringComparer.Ordinal).ThenBy(t => t.Key.Tool, StringComparer.Ordinal)
+                     .Select(t => new McpUsageRollup(
+                         new McpToolsDailyEvent(
+                             t.Key.Day, t.Key.Server, t.Key.Tool, Capped(t.Value.Calls), Capped(t.Value.Errors), t.Value.Median()),
+                         t.Key.Org, t.Key.Edition)),
         ];
     }
+
+    static string EndpointDirectory(ConfigRoot config, string endpoint) =>
+        config.Path(DirectoryName, TelemetrySpool.EndpointHash(endpoint) ?? DefaultEndpointName);
 
     /// <summary>Renames the file out of every other taker's view; null when another got there first.</summary>
     static string? Claim(string file) {
@@ -128,10 +148,11 @@ public sealed class McpUsageLedger(ConfigRoot config, string server, IReadOnlySe
         }
     }
 
-    static (string Server, List<(string Tool, Counts Counts)> Tools)? Read(string file) {
+    static (string Server, string? Org, TelemetryEdition Edition, List<(string Tool, Counts Counts)> Tools)? Read(string file) {
         try {
             if (JsonNode.Parse(File.ReadAllText(file)) is not JsonObject o
              || o["server"]?.GetValue<string>() is not { } fileServer
+             || TelemetryEditions.FromWire(o["edition"]?.GetValue<string>()) is not { } fileEdition
              || o["tools"] is not JsonObject tools) return null;
 
             var read = new List<(string, Counts)>();
@@ -139,7 +160,7 @@ public sealed class McpUsageLedger(ConfigRoot config, string server, IReadOnlySe
                 if (node is not JsonObject counts || Counts.FromJson(counts) is not { } parsed) return null;
                 read.Add((tool, parsed));
             }
-            return (fileServer, read);
+            return (fileServer, o["org"]?.GetValue<string>(), fileEdition, read);
         } catch {
             return null;
         }

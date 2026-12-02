@@ -19,4 +19,7 @@ public static class TelemetryEditions {
         TelemetryEdition.Local      => "local",
         _                           => "none",
     };
+
+    public static TelemetryEdition? FromWire(string? wire) =>
+        Enum.GetValues<TelemetryEdition>().Select(e => (TelemetryEdition?)e).FirstOrDefault(e => e!.Value.Wire() == wire);
 }

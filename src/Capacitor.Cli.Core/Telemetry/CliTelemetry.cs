@@ -2,6 +2,7 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Telemetry.Catalog;
 
@@ -32,6 +33,7 @@ public sealed class CliTelemetry {
     bool                    _deviceIdSaved;
     readonly object         _deviceIdGate = new();
     string?                 _orgGroup;
+    TelemetryEdition        _edition;
     readonly bool           _debug;
     readonly bool           _desktop;
 
@@ -63,8 +65,11 @@ public sealed class CliTelemetry {
     CliTelemetry(
             ITelemetrySink sink, string command, bool enabled, string? deviceId, string? orgGroup,
             bool debug, string signupUrl, JsonObject shared, TimeProvider time, ConfigRoot? desktopConfig = null,
-            UnsavedConsent unsaved = UnsavedConsent.Share, ConfigRoot? root = null, TelemetryHost host = default) {
+            UnsavedConsent unsaved = UnsavedConsent.Share, ConfigRoot? root = null, TelemetryHost host = default,
+            string endpoint = HostsSettings.DefaultTelemetry, TelemetryEdition edition = TelemetryEdition.None) {
         Host      = host;
+        Endpoint  = endpoint;
+        _edition  = edition;
         _desktop  = desktopConfig is not null;
         _config   = desktopConfig;
         _root     = root;
@@ -84,6 +89,19 @@ public sealed class CliTelemetry {
     }
 
     public bool Enabled { get; private set; }
+
+    /// <summary>The PostHog host this run sends to.</summary>
+    public string Endpoint { get; }
+
+    /// <summary>The org events captured now carry, if any.</summary>
+    public string? Org {
+        get { lock (_sharedGate) return _orgGroup; }
+    }
+
+    /// <summary>The edition events captured now carry.</summary>
+    public TelemetryEdition Edition {
+        get { lock (_sharedGate) return _edition; }
+    }
 
     /// <summary>The build and environment this run resolved its choice against.</summary>
     public TelemetryHost Host { get; }
@@ -179,7 +197,9 @@ public sealed class CliTelemetry {
                 // Live without waiting: a saved choice, an environment variable or the cloud default decided.
                 unsaved: waiting ? UnsavedConsent.Pending : UnsavedConsent.Share,
                 root: config,
-                host: host);
+                host: host,
+                endpoint: startup.Endpoint,
+                edition: startup.Edition);
 
             // Minted here rather than in Announce so the key is in the shared bag before ANY event
             // can be captured — first_run included, which is once per device and unrepairable by
@@ -211,6 +231,16 @@ public sealed class CliTelemetry {
         } catch { /* ignored */ }
     }
 
+    /// <summary>Queue an event that reports a period already over, under the org and edition it was recorded under
+    /// rather than this run's.</summary>
+    public void Capture(ITelemetryEvent e, DateTimeOffset at, string? org, TelemetryEdition edition) {
+        try {
+            var properties = e.Properties();
+            properties["edition"] = edition.Wire();
+            Capture(e.Name, properties, at, org, ownOrg: false);
+        } catch { /* ignored */ }
+    }
+
     /// <summary>Queue an event and flush it now; see <see cref="CaptureNow(string, JsonObject)"/>.</summary>
     public void CaptureNow(ITelemetryEvent e) {
         try {
@@ -218,15 +248,14 @@ public sealed class CliTelemetry {
         } catch { /* ignored */ }
     }
 
-    void Capture(string name, JsonObject properties, DateTimeOffset? at = null) {
+    void Capture(string name, JsonObject properties, DateTimeOffset? at = null, string? org = null, bool ownOrg = true) {
         try {
             if (!StillEnabled()) return;
 
-            string? org;
             lock (_sharedGate) {
                 foreach (var (key, value) in _shared)
                     properties[key] ??= value?.DeepClone();
-                org = _orgGroup;
+                if (ownOrg) org = _orgGroup;
             }
 
             // Stamped here rather than at flush, so a spooled event keeps the org it was captured under.
@@ -265,6 +294,7 @@ public sealed class CliTelemetry {
 
             lock (_sharedGate) {
                 _orgGroup            = PostHogPayload.OrgGroup(serverUrl);
+                _edition             = edition;
                 _shared["edition"]   = edition.Wire();
                 _shared["logged_in"] = loggedIn;
             }
@@ -489,7 +519,7 @@ public sealed class CliTelemetry {
     }
 
     /// <summary>
-    /// Debug render with the join key redacted. <see cref="Capture(string, JsonObject, DateTimeOffset?)"/> prints the whole merged
+    /// Debug render with the join key redacted. <see cref="Capture(string, JsonObject, DateTimeOffset?, string?, bool)"/> prints the whole merged
     /// properties object, so without this a <c>KCAP_TELEMETRY_DEBUG=1</c> run would emit the
     /// bridge key to stderr on every event — and an access log holding that key is a
     /// copy of the join.

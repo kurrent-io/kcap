@@ -1,4 +1,7 @@
 using System.Text.Json.Nodes;
+using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Telemetry;
 using Capacitor.Cli.Core.Telemetry.Catalog;
 using Microsoft.Extensions.Time.Testing;
@@ -14,7 +17,21 @@ public class McpTelemetryTests {
 
     readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 11, 30, 15, 0, 0, TimeSpan.Zero));
 
+    const string SelfHostedEndpoint = "https://ph.example";
+
     TelemetryProbe StartCapturing() => TelemetryProbe.Live("mcp-server", Config.Root, time: _time);
+
+    TelemetryProbe Live(string endpoint, string serverUrl, TelemetryEdition edition) {
+        var probe = TelemetryProbe.Start(
+            new TelemetryStartup("mcp-server", serverUrl, AuthEndpoints.DefaultSignupUrl, false, false) { Endpoint = endpoint, Edition = edition },
+            Config.Root, time: _time);
+        TelemetryTestGuards.AssertEnabled("mcp-server", Config.Root, probe.Telemetry);
+        return probe;
+    }
+
+    IReadOnlyList<McpToolsDailyEvent> TakeDue(DateOnly today) =>
+        [.. McpUsageLedger.TakeDue(Config.Root, HostsSettings.DefaultTelemetry, new DateTimeOffset(today.ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) + McpUsageLedger.Grace)
+            .Select(r => r.Event)];
 
     McpTelemetry Mcp(TelemetryProbe probe, string server = "kcap-memory") =>
         new(probe.Telemetry, Config.Root, server, Declared, _time);
@@ -69,7 +86,7 @@ public class McpTelemetryTests {
         }
 
         await Assert.That(probe.Captured("mcp_tools_daily")).IsEmpty();
-        await Assert.That(McpUsageLedger.TakeDue(Config.Root, Day.AddDays(1)))
+        await Assert.That(TakeDue(Day.AddDays(1)))
             .IsEquivalentTo([new McpToolsDailyEvent(Day, "kcap-memory", "get_turn", 1, 0, DurationBucket.OneToFiveSeconds)]);
     }
 
@@ -107,7 +124,81 @@ public class McpTelemetryTests {
         }
 
         await Assert.That(probe.Events).IsEmpty();
-        await Assert.That(McpUsageLedger.TakeDue(Config.Root, Day.AddDays(2)).Select(e => e.Day)).IsEquivalentTo([Day]);
+        await Assert.That(TakeDue(Day.AddDays(2)).Select(e => e.Day)).IsEquivalentTo([Day]);
+    }
+
+    /// <summary>A server whose run still waits on a usage-data choice may be told no, so it puts nothing on disk and
+    /// takes nothing off it.</summary>
+    [Test]
+    public async Task A_server_awaiting_a_usage_data_choice_records_saves_and_takes_nothing() {
+        RecordYesterday();
+        var probe = TelemetryProbe.Start(
+            new TelemetryStartup("mcp-server", null, AuthEndpoints.DefaultSignupUrl, false, false, Unsaved: UnsavedConsent.Pending),
+            Config.Root, time: _time);
+        await Assert.That(probe.Telemetry.AwaitingChoice).IsTrue();
+
+        await using (var mcp = Mcp(probe)) {
+            mcp.ToolCalled("get_turn", ok: true, TimeSpan.Zero);
+            _time.Advance(McpTelemetry.SaveEvery);
+        }
+
+        await Assert.That(probe.Captured("mcp_tools_daily")).IsEmpty();
+        await Assert.That(TakeDue(Day.AddDays(3)).Select(e => (e.Day, e.Tool))).IsEquivalentTo([(Day, "search_memories")]);
+    }
+
+    [Test]
+    public async Task A_device_that_opted_out_records_saves_and_sends_nothing() {
+        TelemetryState.SetEnabled(false, Config.Root);
+        var probe = TelemetryProbe.Start("mcp-server", Config.Root, time: _time);
+
+        await using (var mcp = Mcp(probe)) {
+            mcp.ToolCalled("get_turn", ok: true, TimeSpan.Zero);
+            _time.Advance(McpTelemetry.SaveEvery);
+        }
+        _time.Advance(TimeSpan.FromDays(1));
+
+        await Assert.That(McpTelemetry.SendDue(probe.Telemetry, Config.Root, _time)).IsEqualTo(0);
+        await Assert.That(probe.Events).IsEmpty();
+        await Assert.That(Directory.Exists(Config.PathTo(McpUsageLedger.DirectoryName))).IsFalse();
+    }
+
+    /// <summary>Tool use goes to the telemetry host it was recorded for, under the org and edition it was recorded
+    /// under, whichever profile the run that sends it uses.</summary>
+    [Test]
+    public async Task Tool_use_is_sent_to_its_own_host_under_its_own_org() {
+        var recording = Live(SelfHostedEndpoint, "https://acme.kcap.ai", TelemetryEdition.Cloud);
+        await using (var mcp = Mcp(recording)) {
+            mcp.ToolCalled("get_turn", ok: true, TimeSpan.Zero);
+        }
+        _time.Advance(TimeSpan.FromDays(1));
+
+        var otherHost = Live(HostsSettings.DefaultTelemetry, "https://globex.kcap.ai", TelemetryEdition.Cloud);
+        await Assert.That(McpTelemetry.SendDue(otherHost.Telemetry, Config.Root, _time)).IsEqualTo(0);
+
+        var sameHost = Live(SelfHostedEndpoint, "https://globex.kcap.ai", TelemetryEdition.SelfHosted);
+        await Assert.That(McpTelemetry.SendDue(sameHost.Telemetry, Config.Root, _time)).IsEqualTo(1);
+        var sent = sameHost.Only("mcp_tools_daily").Properties;
+        await Assert.That(sent["org"]!.GetValue<string>()).IsEqualTo("acme");
+        await Assert.That(sent["$groups"]!["organization"]!.GetValue<string>()).IsEqualTo("acme");
+        await Assert.That(sent["edition"]!.GetValue<string>()).IsEqualTo("cloud");
+    }
+
+    /// <summary>Two orgs' use of one day is two rollups, each carrying its own org; use recorded with no org carries
+    /// none, not the sending run's.</summary>
+    [Test]
+    public async Task Each_org_s_rollup_carries_its_own_org() {
+        foreach (var server in new[] { "https://acme.kcap.ai", "https://globex.kcap.ai", "https://kcap.example.com" }) {
+            var recording = Live(HostsSettings.DefaultTelemetry, server, TelemetryEditions.For(server, LocalEndpoints.None));
+            await using var mcp = Mcp(recording);
+            mcp.ToolCalled("get_turn", ok: true, TimeSpan.Zero);
+        }
+        _time.Advance(TimeSpan.FromDays(1));
+
+        var sending = Live(HostsSettings.DefaultTelemetry, "https://initech.kcap.ai", TelemetryEdition.Cloud);
+        McpTelemetry.SendDue(sending.Telemetry, Config.Root, _time);
+
+        await Assert.That(sending.Captured("mcp_tools_daily").Select(e => $"{e.Properties["org"]}/{e.Properties["edition"]}"))
+            .IsEquivalentTo(["acme/cloud", "globex/cloud", "/self_hosted"]);
     }
 
     [Test]

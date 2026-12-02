@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Telemetry;
 using Capacitor.Cli.Core.Telemetry.Catalog;
 using Microsoft.Extensions.Time.Testing;
@@ -13,7 +14,19 @@ public class McpUsageLedgerTests {
 
     static readonly HashSet<string> Declared = ["search_memories", "save_memory", "get_memory", "get_turn"];
 
-    McpUsageLedger Ledger(string server = "kcap-memory") => new(Config.Root, server, Declared, _time);
+    const string SelfHostedEndpoint = "https://ph.example";
+
+    McpUsageLedger Ledger(
+            string server = "kcap-memory", string endpoint = HostsSettings.DefaultTelemetry, string? org = null,
+            TelemetryEdition edition = TelemetryEdition.None) =>
+        new(Config.Root, server, Declared, _time, endpoint, org, edition);
+
+    /// <summary>The first moment <paramref name="day"/> is due.</summary>
+    static DateTimeOffset DueAfter(DateOnly day) =>
+        new DateTimeOffset(day.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) + McpUsageLedger.Grace;
+
+    IReadOnlyList<McpToolsDailyEvent> TakeDue(DateOnly today, string endpoint = HostsSettings.DefaultTelemetry) =>
+        [.. McpUsageLedger.TakeDue(Config.Root, endpoint, DueAfter(today.AddDays(-1))).Select(r => r.Event)];
 
     string LedgerDirectory => Config.PathTo(McpUsageLedger.DirectoryName);
 
@@ -34,7 +47,7 @@ public class McpUsageLedgerTests {
         second.Record("search_memories", ok: true, TimeSpan.FromSeconds(4));
         second.Save();
 
-        var due = McpUsageLedger.TakeDue(Config.Root, Day.AddDays(1));
+        var due = TakeDue(Day.AddDays(1));
 
         await Assert.That(due).IsEquivalentTo([new McpToolsDailyEvent(Day, "kcap-memory", "search_memories", 5, 1, DurationBucket.OneToFiveSeconds)]);
         await Assert.That(SavedFiles).IsEmpty();
@@ -46,8 +59,53 @@ public class McpUsageLedgerTests {
         ledger.Record("search_memories", ok: true, TimeSpan.Zero);
         ledger.Save();
 
-        await Assert.That(McpUsageLedger.TakeDue(Config.Root, Day)).IsEmpty();
+        await Assert.That(TakeDue(Day)).IsEmpty();
         await Assert.That(SavedFiles).Count().IsEqualTo(1);
+    }
+
+    /// <summary>Running servers save on a timer or on their first call after midnight, so a day is taken only once
+    /// every server has had time to put its last calls on disk; taken earlier, those calls would be a second event.</summary>
+    [Test]
+    public async Task A_past_day_is_not_due_until_the_servers_have_had_time_to_save_it() {
+        var ledger = Ledger();
+        ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+        ledger.Save();
+
+        await Assert.That(McpUsageLedger.TakeDue(Config.Root, HostsSettings.DefaultTelemetry, DueAfter(Day).AddTicks(-1))).IsEmpty();
+        await Assert.That(SavedFiles).Count().IsEqualTo(1);
+        await Assert.That(McpUsageLedger.TakeDue(Config.Root, HostsSettings.DefaultTelemetry, DueAfter(Day)).Select(r => r.Event.Calls))
+            .IsEquivalentTo([1]);
+    }
+
+    /// <summary>Tool use recorded for one telemetry host is never sent to another.</summary>
+    [Test]
+    public async Task Each_endpoint_takes_only_its_own_tool_use() {
+        var cloud = Ledger();
+        cloud.Record("get_memory", ok: true, TimeSpan.Zero);
+        cloud.Save();
+        var selfHosted = Ledger(endpoint: SelfHostedEndpoint);
+        selfHosted.Record("save_memory", ok: true, TimeSpan.Zero);
+        selfHosted.Record("save_memory", ok: true, TimeSpan.Zero);
+        selfHosted.Save();
+
+        await Assert.That(TakeDue(Day.AddDays(1), SelfHostedEndpoint).Select(e => (e.Tool, e.Calls))).IsEquivalentTo([("save_memory", 2)]);
+        await Assert.That(TakeDue(Day.AddDays(1)).Select(e => (e.Tool, e.Calls))).IsEquivalentTo([("get_memory", 1)]);
+    }
+
+    /// <summary>Each rollup keeps the org and edition its calls were recorded under, however many share the day.</summary>
+    [Test]
+    public async Task Each_org_is_its_own_rollup_carrying_its_org_and_edition() {
+        foreach (var (org, edition) in new[] { ("acme", TelemetryEdition.Cloud), ("globex", TelemetryEdition.Cloud), (null, TelemetryEdition.SelfHosted) }) {
+            var ledger = Ledger(org: org, edition: edition);
+            ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+            ledger.Save();
+        }
+
+        var due = McpUsageLedger.TakeDue(Config.Root, HostsSettings.DefaultTelemetry, DueAfter(Day));
+
+        await Assert.That(due.Select(r => (r.Org, r.Edition, r.Event.Calls))).IsEquivalentTo([
+            ("acme", TelemetryEdition.Cloud, 1), ("globex", TelemetryEdition.Cloud, 1), ((string?)null, TelemetryEdition.SelfHosted, 1),
+        ]);
     }
 
     [Test]
@@ -60,7 +118,7 @@ public class McpUsageLedgerTests {
         sessions.Record("get_turn", ok: false, TimeSpan.Zero);
         sessions.Save();
 
-        var due = McpUsageLedger.TakeDue(Config.Root, Day.AddDays(1));
+        var due = TakeDue(Day.AddDays(1));
 
         await Assert.That(due.Select(e => (e.Server, e.Tool, e.Calls, e.Errors))).IsEquivalentTo([
             ("kcap-memory", "save_memory", 1, 0), ("kcap-memory", "search_memories", 1, 0), ("kcap-sessions", "get_turn", 1, 1),
@@ -77,7 +135,7 @@ public class McpUsageLedgerTests {
         ledger.Record("get_memory", ok: true, TimeSpan.Zero);
         ledger.Save();
 
-        var due = McpUsageLedger.TakeDue(Config.Root, Day.AddDays(2));
+        var due = TakeDue(Day.AddDays(2));
 
         await Assert.That(due.Select(e => (e.Day, e.Calls))).IsEquivalentTo([(Day, 1), (Day.AddDays(1), 2)]);
     }
@@ -92,7 +150,7 @@ public class McpUsageLedgerTests {
         ledger.Save();
         ledger.Save();
 
-        await Assert.That(McpUsageLedger.TakeDue(Config.Root, Day.AddDays(1)).Single().Calls).IsEqualTo(2);
+        await Assert.That(TakeDue(Day.AddDays(1)).Single().Calls).IsEqualTo(2);
     }
 
     /// <summary>The first call of a new UTC day puts the previous day on disk, so a later kill loses at most today.</summary>
@@ -103,7 +161,7 @@ public class McpUsageLedgerTests {
         _time.Advance(TimeSpan.FromHours(10));
         ledger.Record("get_memory", ok: true, TimeSpan.Zero);
 
-        await Assert.That(McpUsageLedger.TakeDue(Config.Root, Day.AddDays(1)).Select(e => (e.Day, e.Calls))).IsEquivalentTo([(Day, 1)]);
+        await Assert.That(TakeDue(Day.AddDays(1)).Select(e => (e.Day, e.Calls))).IsEquivalentTo([(Day, 1)]);
     }
 
     /// <summary>A server still running across an opt-out must not recreate what the opt-out deleted.</summary>
@@ -125,9 +183,9 @@ public class McpUsageLedgerTests {
         var ledger = Ledger();
         ledger.Record("get_memory", ok: true, TimeSpan.Zero);
         ledger.Save();
-        var corrupt = Config.CreateFile(Path.Combine(McpUsageLedger.DirectoryName, "2026-11-30", "kcap-memory-1-x.json"), "{\"server\":3,");
+        var corrupt = Config.CreateFile(Path.Combine(McpUsageLedger.DirectoryName, "default", "2026-11-30", "kcap-memory-1-x.json"), "{\"server\":3,");
 
-        var due = McpUsageLedger.TakeDue(Config.Root, Day.AddDays(1));
+        var due = TakeDue(Day.AddDays(1));
 
         await Assert.That(due.Single().Calls).IsEqualTo(1);
         await Assert.That(File.Exists(corrupt)).IsFalse();
@@ -140,7 +198,7 @@ public class McpUsageLedgerTests {
         ledger.Save();
 
         await Assert.That(File.ReadAllText(SavedFiles.Single())).DoesNotContain("secret");
-        await Assert.That(McpUsageLedger.TakeDue(Config.Root, Day.AddDays(1)).Single().Tool).IsEqualTo("other");
+        await Assert.That(TakeDue(Day.AddDays(1)).Single().Tool).IsEqualTo("other");
     }
 
     /// <summary>Two runs taking the same day at once send each file once between them.</summary>
@@ -152,7 +210,7 @@ public class McpUsageLedgerTests {
             ledger.Save();
         }
 
-        var takers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => McpUsageLedger.TakeDue(Config.Root, Day.AddDays(1)))));
+        var takers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => TakeDue(Day.AddDays(1)))));
 
         await Assert.That(takers.SelectMany(t => t).Sum(e => e.Calls)).IsEqualTo(40);
         await Assert.That(SavedFiles).IsEmpty();
@@ -171,5 +229,5 @@ public class McpUsageLedgerTests {
 
     [Test]
     public async Task Nothing_to_take_when_no_server_ever_saved() =>
-        await Assert.That(McpUsageLedger.TakeDue(Config.Root, Day)).IsEmpty();
+        await Assert.That(TakeDue(Day)).IsEmpty();
 }

@@ -20,14 +20,14 @@ public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
     /// <paramref name="endpoint"/> reads and writes. One per endpoint, so an event captured under one
     /// profile's host is never replayed to another's.
     /// </summary>
-    public static TelemetrySpool For(ConfigRoot config, string endpoint = HostsSettings.DefaultTelemetry) {
+    public static TelemetrySpool For(ConfigRoot config, string endpoint = HostsSettings.DefaultTelemetry) =>
+        EndpointHash(endpoint) is { } hash ? new(config.Path($"telemetry-events-{hash}.jsonl")) : new(config.Path(DefaultName));
+
+    /// <summary>Names <paramref name="endpoint"/> on disk: null for the default host, a hash of any other.</summary>
+    public static string? EndpointHash(string endpoint) {
         var key = endpoint.Trim().TrimEnd('/').ToLowerInvariant();
 
-        if (key == HostsSettings.DefaultTelemetry) return new(config.Path(DefaultName));
-
-        var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16];
-
-        return new(config.Path($"telemetry-events-{hash}.jsonl"));
+        return key == HostsSettings.DefaultTelemetry ? null : Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16];
     }
 
     /// <summary>Deletes every endpoint's spool and unreachable marker, including the <c>telemetry-spool*</c> files
