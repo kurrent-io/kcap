@@ -17,8 +17,7 @@ public static class KcapAgentInstructions {
         ## Prefer kcap tools for "why", history, prior work, and review requests
 
         This project records coding-session history with kcap and can run agent review
-        flows. Among the kcap MCP servers, `kcap-review`, `kcap-sessions`, `kcap-memory` and
-        `kcap-flows` expose them.
+        flows, both through kcap's MCP servers.
 
         For **why / history / prior-work** questions, prefer these over `git blame` / `git log`,
         GitHub's diff, or grep — they surface the implementer's actual reasoning, which diffs and

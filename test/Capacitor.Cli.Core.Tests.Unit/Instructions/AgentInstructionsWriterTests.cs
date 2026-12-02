@@ -22,6 +22,17 @@ public class AgentInstructionsWriterTests {
         await Assert.That(KcapAgentInstructions.Body).Contains("a kcap agent daemon runs");
     }
 
+    /// <summary>Which servers are registered differs by harness and edition, so the overview names none rather than
+    /// a list that reads as complete; the steering below it names the server each intent goes to.</summary>
+    [Test]
+    public async Task Overview_names_no_server_list() {
+        var body     = KcapAgentInstructions.Body;
+        var start    = body.IndexOf("This project records", StringComparison.Ordinal);
+        var overview = body[start..body.IndexOf("For **why", start, StringComparison.Ordinal)];
+
+        await Assert.That(overview).DoesNotContain("`kcap-");
+    }
+
     /// The bytes PowerShell 5.1's `Set-Content -Encoding UTF8` writes: a BOM, the text, and its own CRLF after an
     /// LF-separated body.
     [Test]
