@@ -62,6 +62,9 @@ internal sealed class FakeAgyTurnProcess(FakeTurn turn, string conversationId, i
     public int  TerminateCalls { get; private set; }
     public int  DisposeCalls   { get; private set; }
 
+    /// <summary>A child no kill reaches, which the runtime must never treat as gone.</summary>
+    public bool SurvivesKill   { get; init; }
+
     readonly TaskCompletionSource _blocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
     /// <summary>Completes once a blocking turn has been read up to its block, every line before it handled.</summary>
@@ -124,6 +127,8 @@ internal sealed class FakeAgyTurnProcess(FakeTurn turn, string conversationId, i
 
     public Task TerminateAsync(TimeSpan? timeout = null) {
         TerminateCalls++;
+        if (SurvivesKill) return Task.CompletedTask;
+
         HasExited = true;
         ExitCode ??= -1;
         return Task.CompletedTask;

@@ -811,6 +811,9 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             // the consumer.
             _turnExitConfirmed = process.HasExited;
 
+            // A survivor still holds the home and needs its PID record, so no later turn may replace either.
+            if (!_turnExitConfirmed) EnterTerminal(exitCode: 1);
+
             // Cleared on CONFIRMED exit only, off that same single read: an unconfirmed survivor keeps
             // its record, because the record is the only thing that can still reap it. Never allowed
             // to fault the turn — a record we failed to delete is stale bookkeeping, not a live child.

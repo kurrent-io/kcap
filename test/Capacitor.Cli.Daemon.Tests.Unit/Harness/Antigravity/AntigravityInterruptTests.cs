@@ -11,9 +11,11 @@ public class AntigravityInterruptTests {
     sealed class Spawns(params FakeTurn[] turns) {
         public readonly List<(FakeAgyTurnProcess Process, string? ConversationId)> Seen = [];
 
+        public bool SurvivesKill { get; init; }
+
         public Task<IAgyTurnProcess> Spawn(string prompt, string? conversationId, CancellationToken ct) {
             lock (Seen) {
-                var process = new FakeAgyTurnProcess(turns[Math.Min(Seen.Count, turns.Length - 1)], FixedConversationId);
+                var process = new FakeAgyTurnProcess(turns[Math.Min(Seen.Count, turns.Length - 1)], FixedConversationId) { SurvivesKill = SurvivesKill };
                 Seen.Add((process, conversationId));
 
                 return Task.FromResult<IAgyTurnProcess>(process);
@@ -64,6 +66,23 @@ public class AntigravityInterruptTests {
         await Assert.That(spawns.Count).IsEqualTo(2);
         await Assert.That(spawns.Seen[1].ConversationId).IsEqualTo(FixedConversationId);
         await Assert.That(rt.HasExited).IsFalse();
+    }
+
+    /// <summary>A turn child that outlives the interrupt's kill still holds the agent's home, so the agent ends
+    /// instead of taking another turn beside it.</summary>
+    [Test]
+    public async Task An_interrupted_turn_whose_child_survives_ends_the_agent() {
+        var spawns = new Spawns(FakeTurn.ToolCallNeverEnds) { SurvivesKill = true };
+        await using var rt = Runtime(spawns);
+
+        await rt.SendUserInputAsync("sleep 120").WaitAsync(HangGuard);
+        await NextOf(rt, AcpEventKind.ToolCall);
+
+        await rt.SendSpecialKeyAsync("Escape").WaitAsync(HangGuard);
+        await rt.WaitForExitAsync(HangGuard);
+
+        await Assert.That(rt.HasExited).IsTrue();
+        await Assert.That(spawns.Count).IsEqualTo(1);
     }
 
     /// <summary>An interrupt that lands after the turn's own <c>result</c> loses the race: the turn ends as an
