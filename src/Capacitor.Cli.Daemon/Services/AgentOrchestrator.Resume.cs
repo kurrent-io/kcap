@@ -29,6 +29,10 @@ internal partial class AgentOrchestrator {
 
     internal ResumeLedgerStore? ParticipantLedger { get; }
 
+    /// <summary>The ids whose entries this daemon wrote and has not deleted: one missing from disk was removed by another
+    /// process.</summary>
+    readonly ConcurrentDictionary<string, byte> _entriesWritten = new(StringComparer.Ordinal);
+
     /// <summary>The ids whose entries are in <see cref="ParticipantLedger"/>.</summary>
     readonly ConcurrentDictionary<string, byte> _participantEntries = new(StringComparer.Ordinal);
 
@@ -377,7 +381,7 @@ internal partial class AgentOrchestrator {
 
             try {
                 // Another process can remove a live agent's entry; everything it held is still in memory.
-                if (IsInteractive(agent) && !File.Exists(ledger.EntryPath(agent.Id))) {
+                if (IsInteractive(agent) && _entriesWritten.ContainsKey(agent.Id) && !File.Exists(ledger.EntryPath(agent.Id))) {
                     ledger.Write(BuildLedgerEntry(agent, cmd: null, agent.IsPrivate ? "local" : "server", consent: null));
                     LogLedgerRecordedAgain(agent.Id);
                 }
@@ -772,6 +776,7 @@ internal partial class AgentOrchestrator {
             try {
                 ledger.Delete(agentId);
                 _participantEntries.TryRemove(agentId, out _);
+                _entriesWritten.TryRemove(agentId, out _);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                 LogResumeLedgerFailed(ex, "deleting", agentId);
                 return;
@@ -809,6 +814,8 @@ internal partial class AgentOrchestrator {
 
             if (result == LockedUpdate.NoEntry) ledger.Write(build());
             else if (result == LockedUpdate.LockTimeout) LogResumeLedgerFailed(new IOException("the entry stayed locked"), "writing", agentId);
+
+            if (result != LockedUpdate.LockTimeout) _entriesWritten[agentId] = 0;
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             LogResumeLedgerFailed(ex, "writing", agentId);
         }
@@ -1317,6 +1324,7 @@ internal partial class AgentOrchestrator {
             try {
                 ledger.Delete(agentId);
                 _participantEntries.TryRemove(agentId, out _);
+                _entriesWritten.TryRemove(agentId, out _);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                 LogResumeLedgerFailed(ex, "deleting", agentId);
                 return default;
