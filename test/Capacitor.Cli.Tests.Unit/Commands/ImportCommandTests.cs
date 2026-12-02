@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Globalization;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
@@ -135,7 +136,8 @@ public class ImportCommandTests {
         var lines = ImportCommand.TooShortLines(
             [Short("m2", 6, cwd: "/work/billing-ui"), Short("m3", 9), Short("new", 40, status: ImportCommand.ClassificationStatus.New)],
             15,
-            id => id == "m3" ? "/work/shop-api" : null);
+            id => id == "m3" ? "/work/shop-api" : null,
+            FrozenSet<string>.Empty);
 
         await Assert.That(lines).IsEquivalentTo([
             "Too short (under 15 lines; --min-lines 6 imports them):",
@@ -148,7 +150,7 @@ public class ImportCommandTests {
     public async Task TooShortLines_caps_the_list_and_counts_the_rest_while_the_suggestion_covers_them_all() {
         var sessions = Enumerable.Range(1, 8).Select(i => Short($"s{i}", 10 - i)).ToList();
 
-        var lines = ImportCommand.TooShortLines(sessions, 15, _ => null);
+        var lines = ImportCommand.TooShortLines(sessions, 15, _ => null, FrozenSet<string>.Empty);
 
         await Assert.That(lines[0]).IsEqualTo("Too short (under 15 lines; --min-lines 2 imports them):");
         await Assert.That(lines.Count).IsEqualTo(7);
@@ -156,7 +158,28 @@ public class ImportCommandTests {
         await Assert.That(lines[^1]).IsEqualTo("  and 3 more");
     }
 
+    /// <summary>Pins that a short session the capture scope excludes is neither named nor allowed to set the
+    /// suggested <c>--min-lines</c>: it is the shortest, so a suggestion of 2 would come from it.</summary>
+    [Test]
+    public async Task TooShortLines_leaves_out_a_session_the_capture_scope_excludes() {
+        var lines = ImportCommand.TooShortLines(
+            [Short("secret", 2, cwd: @"C:\work\secret-project"), Short("m2", 6, cwd: "/work/billing-ui")],
+            15,
+            _ => null,
+            new HashSet<string>(StringComparer.Ordinal) { "secret" });
+
+        await Assert.That(lines).IsEquivalentTo([
+            "Too short (under 15 lines; --min-lines 6 imports it):",
+            "  m2 in /work/billing-ui, 6 lines",
+        ], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task TooShortLines_is_empty_when_every_too_short_session_is_excluded() =>
+        await Assert.That(ImportCommand.TooShortLines(
+            [Short("secret", 2)], 15, _ => null, new HashSet<string>(StringComparer.Ordinal) { "secret" })).IsEmpty();
+
     [Test]
     public async Task TooShortLines_is_empty_without_a_too_short_session() =>
-        await Assert.That(ImportCommand.TooShortLines([Short("a", 40, status: ImportCommand.ClassificationStatus.New)], 15, _ => null)).IsEmpty();
+        await Assert.That(ImportCommand.TooShortLines([Short("a", 40, status: ImportCommand.ClassificationStatus.New)], 15, _ => null, FrozenSet<string>.Empty)).IsEmpty();
 }

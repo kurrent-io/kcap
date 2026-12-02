@@ -566,13 +566,19 @@ class ImportCommand(
     /// <summary>Names the sessions the Plan grid counts as too short, which nothing else names: the first
     /// <paramref name="limit"/>, each with its folder and line count, under the <c>--min-lines</c> that would import
     /// every one of them. Empty when there are none.</summary>
+    /// <remarks>Both classifiers count a short session as too short even when the capture scope excludes it, so a
+    /// session in <paramref name="ignored"/> is left out: a lower <c>--min-lines</c> would not import it, and its
+    /// folder is one the user asked kcap to leave alone.</remarks>
     internal static List<string> TooShortLines(
             IReadOnlyList<SessionClassification> classifications,
             int                                  minLines,
             Func<string, string?>                folderOf,
+            IReadOnlySet<string>                 ignored,
             int                                  limit = 5
         ) {
-        var tooShort = classifications.Where(c => c.Status == ClassificationStatus.TooShort).ToList();
+        var tooShort = classifications
+            .Where(c => c.Status == ClassificationStatus.TooShort && !ignored.Contains(c.SessionId))
+            .ToList();
         if (tooShort.Count == 0) return [];
 
         var lowest = Math.Max(1, tooShort.Min(c => c.TotalLines));
@@ -1519,7 +1525,7 @@ class ImportCommand(
         display.BeginPhase("Plan");
         display.WritePlanGrid(planCounts, planBySource);
 
-        foreach (var line in TooShortLines(classifications, minLines, sessionCwds.GetValueOrDefault)) display.Line(line);
+        foreach (var line in TooShortLines(classifications, minLines, sessionCwds.GetValueOrDefault, ignored)) display.Line(line);
 
         // A probe error alone cannot tell a down server from a bad session, and the Done grid's "re-run
         // to retry" reads as a transient blip unless the cause is named.
