@@ -12,18 +12,8 @@ public class AgentOrchestratorStopKeepingSessionTests {
 
     [TempDaemonPaths] public required TempDaemonStore Store { get; init; }
 
-    sealed class ResumableFactory(bool resumes) : IHostedAgentRuntimeFactory {
-        public string CliPath => "unused";
-        public string Vendor => "cursor";
-        public bool SupportsUnattended => false;
-        public bool IsAvailable() => true;
-        public bool SupportsRestartResume(string? runtimeTransport) => resumes;
-
-        public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) => throw new NotSupportedException();
-    }
-
     AgentOrchestrator Build(CaptureServerConnection server, bool resumes = true) => AgentOrchestratorHarness.BuildOrchestrator(
-        server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(), extraRuntimeFactories: [new ResumableFactory(resumes)],
+        server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(), extraRuntimeFactories: [new InPlaceResumeFactory(resumes)],
         configure: c => c.Store = Store.Store);
 
     static Task Keep(AgentOrchestrator orch, string id) =>

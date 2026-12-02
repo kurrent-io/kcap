@@ -6,6 +6,7 @@ using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Daemon.Harness.Claude;
 using Capacitor.Cli.Daemon.Pty;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Services.ContextLog;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -251,7 +252,7 @@ internal static class AgentOrchestratorHarness {
             TranscriptJournal? journal = null, AttachmentPlacement placement = AttachmentPlacement.Worktree,
             // A delivery that fetches attachments writes under the worktree, so a test that lets one
             // run hands it a scratch path instead of the fixed "/repo" every other caller is happy with.
-            string? worktreePath = null) {
+            string? worktreePath = null, ContextServerLaunch? contextServer = null) {
         var agent = new AgentInstance(
             agentId, "review this", "default", null, "/repo", "cursor",
             runtime,
@@ -264,7 +265,8 @@ internal static class AgentOrchestratorHarness {
             Kind = kind,
             IsPrivate = isPrivate,
             Journal = journal,
-            Placement = placement
+            Placement = placement,
+            ContextServer = contextServer
         };
 
         orch.RegisterAgentForTest(agent);
