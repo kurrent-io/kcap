@@ -27,9 +27,10 @@ static partial class WindowsConsoleOutput {
     /// goes to an agent's shell tool, a pipe or a file, which read UTF-8. The MCP servers and the status line
     /// write UTF-8 to the raw output stream themselves.
     /// <para>Windows PowerShell decodes a native command's piped or captured output with the console's code page,
-    /// so while a console with a window is attached on any page but UTF-8, kcap's own decoration goes out as ASCII,
-    /// which every reader decodes alike; what it prints of the user's content stays UTF-8. A code page of 0 is no
-    /// console. A console with no window is one a parent made hidden (the desktop app's <c>CreateNoWindow</c>), so no
+    /// so while a console with a window is attached on any page but UTF-8, the characters kcap decorates with go out
+    /// as ASCII, which every reader decodes alike. That holds wherever they occur, user content included: a "→" in a
+    /// recapped transcript or a session title is written as "->"; every other character stays UTF-8. A code page of
+    /// 0 is no console. A console with no window is one a parent made hidden (the desktop app's <c>CreateNoWindow</c>), so no
     /// shell is reading it and the parent parses the UTF-8 lines as written.</para></summary>
     internal static (bool Console, bool Utf8Out, bool Utf8Error, bool AsciiDecoration) For(
             string command, bool outputRedirected, bool errorRedirected, uint consoleCodePage, bool consoleWindow) =>
