@@ -29,13 +29,19 @@ public partial class ContextServerToolSchemaTests {
         await Assert.That(kinds).IsEquivalentTo(new[] { "user_message", "agent_message", "tool_interaction", "compaction_summary", "note" });
     }
 
+    [Test]
+    public async Task The_read_log_description_teaches_reading_a_long_message_by_item_cursor() {
+        await Assert.That(ContextServerToolSchemas.ReadLogDescription).Contains("item:");
+        await Assert.That(ContextServerToolSchemas.ReadLogDescription).Contains("next_from");
+    }
+
     /// <summary>Some harnesses drop a server's instructions, so the tool description carries the pull workflow itself.</summary>
     [Test]
     public async Task The_read_log_description_teaches_pulling_missed_turns() {
         await Assert.That(ContextServerToolSchemas.ReadLogDescription).Contains("not copied to you");
         await Assert.That(ContextServerToolSchemas.ReadLogDescription).Contains("missed turns");
         await Assert.That(ContextServerToolSchemas.ReadLogDescription).Contains("only what you need");
-        await Assert.That(ContextServerToolSchemas.ReadLogDescription.Length).IsLessThanOrEqualTo(320);
+        await Assert.That(ContextServerToolSchemas.ReadLogDescription.Length).IsLessThanOrEqualTo(560);
     }
 
     [Test]
