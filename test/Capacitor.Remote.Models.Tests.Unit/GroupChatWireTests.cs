@@ -131,6 +131,7 @@ public class GroupChatWireTests {
     [Arguments(GroupChatTurnWaitReasons.AgentBusy)]
     [Arguments(GroupChatTurnWaitReasons.QuestionOpen)]
     [Arguments(GroupChatTurnWaitReasons.DaemonOffline)]
+    [Arguments(GroupChatTurnWaitReasons.Queued)]
     public async Task A_waiting_turn_reads_the_reason_it_waits_on(string reason) {
         var literal = GroupChatWireLiterals.Detail.Replace("\"state\":\"waiting\",\"reason\":null", $"\"state\":\"waiting\",\"reason\":\"{reason}\"", StringComparison.Ordinal);
         var dto = JsonSerializer.Deserialize(literal, RemoteModelsJsonContext.Default.GroupChatDetailDto)!;

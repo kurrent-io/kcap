@@ -132,11 +132,13 @@ public static partial class GroupChatCopy {
     [GeneratedRegex("^[a-z0-9]+(_[a-z0-9]+)+$")]
     private static partial Regex BareCode();
 
-    /// Why a turn that has waited past 20 s has not been sent; null for a reason this app doesn't know.
-    public static string? WaitingBecause(string agentLabel, string? reason) => reason switch {
+    /// Why a turn that has waited past 20 s has not been sent; null for a reason this app doesn't know. A queued turn names
+    /// <paramref name="ahead"/>, the agent whose turn it waits behind, when that is known.
+    public static string? WaitingBecause(string agentLabel, string? reason, string? ahead = null) => reason switch {
         GroupChatTurnWaitReasons.AgentBusy => $"{agentLabel} is still finishing its last turn",
         GroupChatTurnWaitReasons.QuestionOpen => $"Waiting for your answer to {agentLabel}'s question",
         GroupChatTurnWaitReasons.DaemonOffline => "Your daemon is offline",
+        GroupChatTurnWaitReasons.Queued => ahead is null ? "Queued behind another turn" : $"Queued behind {ahead}'s current turn",
         _ => null,
     };
 

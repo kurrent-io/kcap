@@ -55,6 +55,8 @@ public class GroupTurnsViewModelTests {
     [NotInParallel("AvaloniaSession")]
     [Arguments(GroupChatStates.Waiting, null, true, "Queued for Codex", "Cancel")]
     [Arguments(GroupChatStates.Waiting, null, false, "Waiting for Codex", "Cancel")]
+    [Arguments(GroupChatStates.Waiting, GroupChatTurnWaitReasons.Queued, true, "Queued behind Claude's current turn", "Cancel")]
+    [Arguments(GroupChatStates.Waiting, GroupChatTurnWaitReasons.Queued, false, "Queued behind another turn", "Cancel")]
     [Arguments(GroupChatStates.Running, null, false, "Codex is working", "Stop")]
     [Arguments(GroupChatStates.Held, null, false, "Waiting for approval", "Cancel")]
     [Arguments(GroupChatStates.Unclear, GroupChatUnclearReasons.Inactivity, false, "Codex stopped without a clear finish", "Use latest output")]

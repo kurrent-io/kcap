@@ -136,15 +136,19 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
                         () => Task.CompletedTask));
             // A guest's question runs beside the main's work, so it neither queues a turn nor waits behind one.
             var anotherRunning = detail.Turns.Any(t => t.State == GroupChatStates.Running && t.Kind is not (GroupChatTurnKinds.Introduce or GroupChatTurnKinds.Ask));
+            // A queued turn names the agent it waits behind only when a single participant has a turn running.
+            var running = detail.Turns.Where(t => t.State == GroupChatStates.Running && t.Kind != GroupChatTurnKinds.Introduce)
+                .Select(t => t.ParticipantId).Distinct(StringComparer.Ordinal).ToList();
+            var ahead = running.Count == 1 && detail.Participants.FirstOrDefault(p => p.ParticipantId == running[0]) is { } runner ? name(runner) : null;
             foreach (var turn in detail.Turns.OrderBy(t => t.RequestedAt)) {
-                if (RowOf(state, turn, anotherRunning, name) is { } row && !_dismissed.Contains(row.Key) && !_handedOff.Contains(row.Key)) rows.Add(row);
+                if (RowOf(state, turn, anotherRunning, ahead, name) is { } row && !_dismissed.Contains(row.Key) && !_handedOff.Contains(row.Key)) rows.Add(row);
             }
         }
         Rows = rows;
         this.RaisePropertyChanged(nameof(HasRows));
     }
 
-    GroupTurnRow? RowOf(GroupChatState state, GroupChatTurnDto turn, bool anotherRunning, Func<GroupChatParticipantDto, string> name) {
+    GroupTurnRow? RowOf(GroupChatState state, GroupChatTurnDto turn, bool anotherRunning, string? ahead, Func<GroupChatParticipantDto, string> name) {
         var participant = state.Detail.Participants.FirstOrDefault(p => p.ParticipantId == turn.ParticipantId);
         var agent = participant is null ? _agentLabel("") : name(participant);
         var key = turn.TurnId.ToString("N");
@@ -183,7 +187,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
 
         if (isAsk)
             return turn.State switch {
-                GroupChatStates.Waiting => Cancel(GroupChatCopy.WaitingBecause(agent, turn.Reason) ?? $"Waiting for {agent} to answer"),
+                GroupChatStates.Waiting => Cancel(GroupChatCopy.WaitingBecause(agent, turn.Reason, ahead) ?? $"Waiting for {agent} to answer"),
                 GroupChatStates.Running => Cancel($"{agent} is answering", StopAction, running: true),
                 GroupChatStates.Held => Cancel("Waiting for approval"),
                 GroupChatStates.Unclear => Unclear($"{agent} stopped without a clear answer"),
@@ -203,7 +207,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
             };
 
         return turn.State switch {
-            GroupChatStates.Waiting => Cancel(GroupChatCopy.WaitingBecause(agent, turn.Reason)
+            GroupChatStates.Waiting => Cancel(GroupChatCopy.WaitingBecause(agent, turn.Reason, ahead)
                 ?? (anotherRunning ? $"Queued for {agent}" : $"Waiting for {agent}")),
             GroupChatStates.Running => Cancel($"{agent} is working", StopAction, running: true),
             GroupChatStates.Held => Cancel("Waiting for approval"),
