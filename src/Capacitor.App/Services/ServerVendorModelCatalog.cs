@@ -1,5 +1,4 @@
 using System.Collections.Frozen;
-using System.Net.Http.Json;
 using System.Reactive.Subjects;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;

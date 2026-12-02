@@ -377,7 +377,7 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
 
             return response.IsSuccessStatusCode ? await response.Content.ReadAsStringAsync(ct) : null;
         } catch (Exception ex) {
-            await Console.Error.WriteLineAsync($"kcap mcp sessions: {what} lookup failed ({ex.GetType().Name}: {ex.Message}); returning the summary without them.");
+            await Console.Error.WriteLineAsync($"kcap mcp sessions: {what} lookup failed ({ex.GetType().Name}: {ex.Message}); returning the summary without them.", CancellationToken.None);
 
             return null;
         }

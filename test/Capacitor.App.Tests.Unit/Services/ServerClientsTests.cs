@@ -74,6 +74,18 @@ public class ServerClientsTests {
     }
 
     [Test]
+    public async Task The_holder_disposes_the_wake_up_source_last() {
+        var log = new List<string>();
+        var holder = new ServerClients(new Spy(log, "launch"), new Spy(log, "source"), new Spy(log, "pull-requests"), new Spy(log, "plans"),
+            new Spy(log, "plan-artifacts"), new Spy(log, "senders"), new Spy(log, "wake-ups"));
+
+        await holder.DisposeAsync();
+
+        await Assert.That(log).IsEquivalentTo(new[] { "launch", "source", "pull-requests", "plans", "plan-artifacts", "senders", "wake-ups" },
+            TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
     public async Task Sign_in_completion_reaches_subscribers_before_cleanup_and_is_inert_after() {
         var holder = new ServerClients(null, null);
         var seen = 0;

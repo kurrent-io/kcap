@@ -44,7 +44,8 @@ public static class SessionStatusDots {
     /// <paramref name="modelLabel"/> is the row's model as its machine's catalog labels it
     /// (<see cref="SessionModelCatalog.LabelFor(AgentRow)"/>); without one the curated list labels it.
     public static AgentStatusPresentation ForRow(
-            AgentRow row, bool pending, bool answerExpected = false, RunningWork work = default, string? modelLabel = null) =>
+            AgentRow row, bool pending, bool answerExpected = false, RunningWork work = default, string? modelLabel = null,
+            string? wakeUp = null) =>
         Present(
             row.Status, row.AwaitingInput, WaitsOnUser(row), LiveSubagents(row.LiveSubagents, work), pending,
             UsageLimitSummary(row.UsageLimit),
@@ -56,7 +57,7 @@ public static class SessionStatusDots {
             ended: row.IsEndedSession,
             liveCommands: work.Commands,
             terminalDialog: row.TerminalDialog is not null, interruption: row.Interruption, agentId: row.Id,
-            stale: row.IsStale);
+            wakeUp: wakeUp, stale: row.IsStale);
 
     /// The server flags only how long the session has been quiet, so the tip claims nothing about
     /// whether the agent is still running: an agent killed without a session end stays stale.
@@ -74,7 +75,7 @@ public static class SessionStatusDots {
             string? requester = null, string? borrowedFrom = null, bool answerExpected = false,
             string? model = null, string? harness = null, bool ended = false, int liveCommands = 0,
             bool terminalDialog = false, string? interruption = null, string? agentId = null,
-            bool turnAttested = false, bool stale = false) {
+            bool turnAttested = false, string? wakeUp = null, bool stale = false) {
         var kind =
             status == "Failed" ? AgentStatusKind.Failed
             // Nothing else the row says can be acted on while no daemon runs it.
@@ -120,6 +121,7 @@ public static class SessionStatusDots {
             : kind == AgentStatusKind.Parked ? "Parked between review rounds"
             : label;
         var facts = new List<AgentStatusFact> { new(sentence, null) };
+        Add(facts, wakeUp);
         Add(facts, harness, "Harness");
         Add(facts, model, "Model");
         Add(facts, usageLimitSummary, "Usage limit");
@@ -168,7 +170,7 @@ public static class SessionStatusDots {
     /// lists only the sessions that surfaced, one line each, so a busy group's hover stays short.
     public static AgentStatusPresentation? Rollup(
             IEnumerable<AgentRow> rows, IReadOnlySet<string> pending, IReadOnlySet<string>? answering = null,
-            IReadOnlyDictionary<string, RunningWork>? work = null) {
+            IReadOnlyDictionary<string, RunningWork>? work = null, IReadOnlyDictionary<string, string>? wakeUps = null) {
         var presented = rows
             .Select(row => (Row: row, Status: ForRow(row, pending.Contains(row.Id), answering?.Contains(row.Id) ?? false,
                 work?.GetValueOrDefault(row.Key) ?? default)))
@@ -185,7 +187,8 @@ public static class SessionStatusDots {
         foreach (var item in surfaced.Take(RollupTipSessions)) {
             var who = string.IsNullOrEmpty(item.Row.Title) ? item.Row.Id : item.Row.Title;
             var sentence = item.Status.Facts.Count > 0 ? item.Status.Facts[0].Text : item.Status.Label;
-            facts.Add(new($"{who} — {sentence}", null));
+            var wakeUp = wakeUps?.GetValueOrDefault(item.Row.Key) is { } fact ? $" · {fact}" : "";
+            facts.Add(new($"{who} — {sentence}{wakeUp}", null));
         }
         if (surfaced.Count > RollupTipSessions) facts.Add(new($"and {surfaced.Count - RollupTipSessions} more", null));
         return surfaced[0].Status with { Tip = string.Join('\n', facts.Select(fact => fact.Text)), Facts = facts };

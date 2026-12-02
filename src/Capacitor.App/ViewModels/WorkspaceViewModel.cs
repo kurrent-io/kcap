@@ -261,7 +261,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             ComposerPickers? pickers = null,
             Func<bool>? inAppPages = null, IObservable<SessionModelCatalog>? models = null,
-            ChatMarks? chatMarks = null) {
+            PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null) {
         AgentId = agentId;
         _drafts = drafts;
         _opener = opener;
@@ -497,7 +497,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                     senders, readings?.Local, readings?.Clock, signInCompleted,
                     handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(sessionIds
                         .Select(sid => HandoffOutcomeReader.CardFor(handoffOutcomes, sid))),
-                    openLink: Artefacts.OpenLink, findMemory: finds, models: models, chatMarks: chatMarks,
+                    openLink: Artefacts.OpenLink, findMemory: finds, models: models, wakeUps: wakeUps, chatMarks: chatMarks,
                     viewerAccess: presence.Select(p => AgentViewerAccess.Unrestricted with { AtTerminal = p.Dto?.Kind == AgentActionService.AttachedKind })
                         .DistinctUntilChanged()) {
                     ShowTerminal = hasTerminal ? () => ActiveTab = WorkspaceTab.Terminal : null,

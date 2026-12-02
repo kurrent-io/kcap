@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 
 namespace Capacitor.Cli.Core.Http;
@@ -66,9 +65,11 @@ internal sealed class PassesApi(ICapacitorHttpClient http, CapacitorServer serve
             : throw new CapacitorApiException(200, "The server's answer could not be read.");
     }
 
-    public async Task<PassCatchUpResult> CatchUpAsync(CancellationToken ct = default) {
+    public async Task<PassCatchUpResult> CatchUpAsync(string? cursor = null, CancellationToken ct = default) {
+        var query = cursor is null ? "" : $"?cursor={Uri.EscapeDataString(cursor)}";
+
         using var response = await CapacitorApiRequests.SendAsync(
-            http, server, (c, token) => c.GetWithRetryAsync($"{server.Url}/api/passes/catch-up", time, ct: token), ct);
+            http, server, (c, token) => c.GetWithRetryAsync($"{server.Url}/api/passes/catch-up{query}", time, ct: token), ct);
 
         if (response.StatusCode == HttpStatusCode.NotFound) return new PassCatchUpResult.NotOffered();
         if (response.StatusCode != HttpStatusCode.OK) throw await CapacitorApiRequests.FailureAsync(response);

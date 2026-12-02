@@ -85,7 +85,7 @@ internal sealed record WizardGraphOptions(
     TimeProvider                                                                 Time,
     CancellationToken                                                            ShutdownToken,
     LocalRoot                                                                    LocalRoot,
-    // The local edition ships for Apple silicon Macs and x64 Windows.
+    // Whether a local edition bundle is built for this machine.
     bool                                                                         LocalEditionSupported,
     bool                                                                         AlreadyAuthenticated = false,
     // The name the profile already carries, or null when none was ever saved.

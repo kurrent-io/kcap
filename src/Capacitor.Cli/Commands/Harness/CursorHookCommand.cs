@@ -1024,7 +1024,7 @@ public sealed class CursorHookCommand(
             // entries per pass and would repeat this line for each one.
             if ((int)resp.StatusCode == 401) {
                 await Console.Error.WriteLineAsync(
-                    AuthRejectionNotice.VendorStderrLine("cursor-hook", routeSegment, 401));
+                    AuthRejectionNotice.VendorStderrLine("cursor-hook", routeSegment, 401), CancellationToken.None);
             }
 
             if (resp.IsSuccessStatusCode) return true;

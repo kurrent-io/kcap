@@ -56,7 +56,9 @@ public class AgentOrchestratorInputWaitTests {
         while (pty.Writes.Count < 2 && DateTime.UtcNow < deadline) await Task.Delay(25);
 
         orch.PermissionBridgeForTest.InputWaitHandler!(agent.Id, false, true);
-        var confirmedByChild = await Task.WhenAny(runtime.LaunchPromptDelivery!, Task.Delay(TimeSpan.FromMilliseconds(500))) == runtime.LaunchPromptDelivery;
+        using var settle           = new CancellationTokenSource();
+        var       confirmedByChild = await Task.WhenAny(runtime.LaunchPromptDelivery!, Task.Delay(TimeSpan.FromMilliseconds(500), settle.Token)) == runtime.LaunchPromptDelivery;
+        await settle.CancelAsync();
 
         orch.PermissionBridgeForTest.InputWaitHandler!(agent.Id, false, false);
         var outcome = await runtime.LaunchPromptDelivery!.WaitAsync(TimeSpan.FromSeconds(5));

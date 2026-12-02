@@ -53,7 +53,7 @@ public sealed class OnboardingGate(
             // The resolution outlives a failed evaluation. It names the daemon to attach to and the
             // profile a sign-in writes to; discarding it falls back to the OS username and
             // "default", so a token file that cannot be read would silently move both.
-            await Console.Error.WriteLineAsync($"kcap: onboarding gate evaluation failed — degrading to Incomplete: {ex.Message}");
+            await Console.Error.WriteLineAsync($"kcap: onboarding gate evaluation failed — degrading to Incomplete: {ex.Message}", CancellationToken.None);
             result = new GateResult.Incomplete(GateReason.EvaluationFailed);
         }
         return (result, profiles);

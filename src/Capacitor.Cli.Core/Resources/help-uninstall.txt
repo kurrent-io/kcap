@@ -9,8 +9,10 @@ hook files, deletes kcap's Copilot hooks file (~/.copilot/hooks/kcap.json), the
 kcap Kiro agent (~/.kiro/agents/kcap.json, restoring the default agent it
 replaced), the Pi live-ingest extension (~/.pi/agent/extensions/kcap.ts), and the
 OpenCode plugin (~/.config/opencode/plugins/kcap.ts), removes agent skills (and
-any legacy ~/.codex/skills/kcap-* folders), removes the kcap git hook from
-~/.gitconfig, and removes kcap configuration.
+any legacy ~/.codex/skills/kcap-* folders), removes the kcap git hook
+(~/.config/kcap/git-hook.gitconfig and its include in ~/.gitconfig), and removes
+kcap configuration. Removed any other way, kcap's git hook deletes its file the
+next time git runs it.
 
 Non-kcap entries in shared files (settings.json, hooks.json) are preserved.
 

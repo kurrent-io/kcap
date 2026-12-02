@@ -4314,7 +4314,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                     // worktree, so a startup failure is diagnosable post-mortem (see FailedLaunchLog).
                     PersistFailedLaunchLog(agent, reason);
 
-                    if (!agent.IsServerSilent) _ = _server.LaunchFailedAsync(agent.Id, reason);
+                    // A launch path that claimed the failure before killing the runtime reports it under its own reason.
+                    if (!agent.IsServerSilent && Volatile.Read(ref agent.LaunchFailureVerdictReported) == 0)
+                        _ = _server.LaunchFailedAsync(agent.Id, reason);
                 }
 
                 SetAgentStatus(agent, status);

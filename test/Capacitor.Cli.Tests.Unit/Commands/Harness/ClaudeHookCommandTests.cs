@@ -137,7 +137,7 @@ public class ClaudeHookCommandTests {
     public async Task a_permission_request_in_a_run_excluded_at_its_start_still_reaches_the_handler() {
         var allowed  = Tmp.CreateDir("allowed");
         var sid      = Guid.NewGuid().ToString();
-        using var fx = new Fixture(Config.Root, profile: new Profile { AllowedPaths = [allowed] });
+        using var fx = new Fixture(Config.Root, profile: new Profile { AllowedPaths = [allowed] }) { LanesOnStub = true };
         await fx.EnterAsync(Lifecycle("SessionStart", sid, Tmp.PathTo("outside")));
 
         await fx.HandleAsync(new JsonObject {
@@ -145,7 +145,7 @@ public class ClaudeHookCommandTests {
             ["tool_name"] = "Bash", ["tool_input"] = new JsonObject { ["command"] = "ls" },
         }.ToJsonString());
 
-        await Assert.That(fx.RequestCount("/hooks/permission-record")).IsEqualTo(1);
+        await Assert.That(fx.RouteOrder).IsEquivalentTo(["permission-record"]);
     }
 
     /// <summary>Pins the seam's position: <c>PreToolUse</c> is decided before a client is ever built,
@@ -2747,6 +2747,14 @@ public class ClaudeHookCommandTests {
         public   bool           PassNoticesCapable { get; init; }
         public   HttpStatusCode PostStatus  { get; set; }
         HookClock?              _clock;
+        readonly StubHandler    _stub;
+
+        /// <summary>Answers every lane the hook asks its HTTP factory for over the stub client, so what it sends there
+        /// shows in <see cref="RouteOrder"/>. For a send that gives up on its own real-time timeout, which a loaded host
+        /// can spend before a round trip to the real server completes.</summary>
+        public bool LanesOnStub { get; init; }
+
+        ICapacitorHttpClient Http => LanesOnStub ? new RecordingCapacitorHttpClient(_stub) : new FixedCapacitorHttpClient();
 
         // The memory-index endpoint is served over real HTTP, not by the stub handler above: the
         // memory lane builds its own authenticated client rather than borrowing the hook's, so a
@@ -2810,7 +2818,7 @@ public class ClaudeHookCommandTests {
                 ? Resolutions.At(_memoryServer.Url!, config)
                 : Resolutions.Of(profile, serverUrl: _memoryServer.Url);
             Spool = new HookSpool(_spoolPath, time: spoolTime ?? TimeProvider.System);
-            Client = new HttpClient(new StubHandler(async (req, ct) => {
+            _stub = new StubHandler(async (req, ct) => {
                 if (req.Method == HttpMethod.Post) (_clock?.Time as TickingTimeProvider)?.MarkSend();
                 var body = req.Content is null ? "" : await req.Content.ReadAsStringAsync(ct);
                 var path = req.RequestUri!.AbsolutePath;
@@ -2821,7 +2829,8 @@ public class ClaudeHookCommandTests {
                 var resp = new HttpResponseMessage(PostStatus);
                 if (RespondJson is not null) resp.Content = new StringContent(RespondJson, System.Text.Encoding.UTF8, "application/json");
                 return resp;
-            }));
+            });
+            Client = new HttpClient(_stub);
         }
 
         /// <summary>One hook invocation, on a budget nothing advances: on the real clock a loaded host
@@ -2839,7 +2848,7 @@ public class ClaudeHookCommandTests {
                 ? TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient(), spawner)
                 : TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient());
 
-            return new ClaudeHookCommand(Config, Profiles, clock, _home, TestHarnesses.Under(_home), Hosted, new FixedCapacitorHttpClient(), watchers, FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None, endingProcess: () => EndingProcess) { Env = Env }.HandleCore(
+            return new ClaudeHookCommand(Config, Profiles, clock, _home, TestHarnesses.Under(_home), Hosted, Http, watchers, FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None, endingProcess: () => EndingProcess) { Env = Env }.HandleCore(
                 Client, AuthStatus.Ok, Spool, new StringReader(stdin), stdout, PassNoticesCapable);
         }
 
@@ -2847,7 +2856,7 @@ public class ClaudeHookCommandTests {
         /// <param name="clientUnavailable">Client creation fails, which sends the hook down the arm that never reaches HandleCore.</param>
         public Task<int> EnterAsync(string stdin, bool clientUnavailable = false) {
             StubMemoryServer();
-            return new ClaudeHookCommand(Config, Profiles, new HookClock(TimeProvider.System), _home, TestHarnesses.Under(_home), Hosted, new FixedCapacitorHttpClient(), TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient()), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None, endingProcess: () => EndingProcess) { Env = Env }
+            return new ClaudeHookCommand(Config, Profiles, new HookClock(TimeProvider.System), _home, TestHarnesses.Under(_home), Hosted, Http, TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient()), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None, endingProcess: () => EndingProcess) { Env = Env }
                 .HandleWithDeps(Spool, new StringReader(stdin), () => clientUnavailable
                     ? Task.FromException<AuthAttempt>(new HttpRequestException("unreachable"))
                     : Task.FromResult(new AuthAttempt(Client, AuthStatus.Ok)));

@@ -370,6 +370,8 @@ switch (command) {
     }
     case "grok-bot":
         return await Run<GrokBotWatchCommand>().HandleAsync(args);
+    case "export":
+        return await Run<ExportCommand>().Handle(args);
     case "errors": {
         var useChain     = args.Contains("--chain");
         var errSessionId = ResolveSessionId(args, skipCount: 1);

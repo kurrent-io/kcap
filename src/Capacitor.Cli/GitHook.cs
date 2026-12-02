@@ -16,12 +16,12 @@ static class GitHook {
     /// The <see cref="CommitObservation"/> a watcher starts with.
     /// </summary>
     public static Task<CommitObservation> ObservationAsync(ConfigRoot config, string sessionId, string? agentId, string? cwd, TimeProvider time) =>
-        GitHookProbe.ObservationAsync(config, sessionId, agentId, cwd, AgentSessions.OnThisMachine(config).IsClaimed, HookCommand(), time);
+        GitHookProbe.ObservationAsync(config, sessionId, agentId, cwd, AgentSessions.OnThisMachine(config).IsClaimed, KcapBinaryCommand.Resolve(), HookFile(), time);
 
     public static Task<bool> CoversAsync(ConfigRoot config, string sessionId, string? cwd, TimeProvider time) =>
-        GitHookProbe.CoversAsync(sessionId, cwd, AgentSessions.OnThisMachine(config).IsClaimed, HookCommand(), time);
+        GitHookProbe.CoversAsync(sessionId, cwd, AgentSessions.OnThisMachine(config).IsClaimed, KcapBinaryCommand.Resolve(), HookFile(), time);
 
-    static string HookCommand() => GitHookProbe.CommandFor(KcapBinaryCommand.Resolve());
+    static string HookFile() => GitHookProbe.FileIn(UserHome.FromEnvironment());
 
     /// <summary>
     /// Always 0 and silent: the commit has already landed.

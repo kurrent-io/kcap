@@ -20,6 +20,7 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.Services;
+using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.Composer;
 using Capacitor.App.Views;
@@ -135,15 +136,15 @@ public class ChatTabViewSmokeTests {
         /// ScrollViewer until Show() is called — the order production takes, where the tab's
         /// first read starts before the workspace view exists.
         public Host(bool show = true, IObservable<string?>? sessionId = null, IObservable<Cli.Core.Accounts.AccountsSnapshotDto?>? accountReadings = null,
-                ChatFindMemory? findMemory = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, bool marks = true,
-                ComposerPicker? picker = null) {
+                ChatFindMemory? findMemory = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, PendingWakeUps? wakeUps = null,
+                bool marks = true, ComposerPicker? picker = null) {
             Runs = new SessionRuns(Time);
             Terminal = new TerminalTabViewModel("a1", Daemon, Attach.Factory, () => new FakeTerminalSurface(), Time);
             Chat = new ChatTabViewModel(
                 "a1", Daemon, new TerminalChatInput(Terminal, "a1", Daemon, new ScriptedLocalControlOps(), _presence), new NoAttachmentUploader(), TranscriptChat.For("claude"), Opener, Time, Permissions, Runs,
                 sessionId: sessionId, localDaemonOnAppServer: Observable.Return(true),
                 accountReadings: accountReadings, usageClock: Observable.Return(StripReadings.Now), findMemory: findMemory,
-                handoffOutcome: handoffOutcome, chatMarks: marks ? new ChatMarks() : null) { Picker = picker };
+                handoffOutcome: handoffOutcome, wakeUps: wakeUps, chatMarks: marks ? new ChatMarks() : null) { Picker = picker };
             View = new ChatTabView { DataContext = Chat };
             Window = new Window { Content = View, Width = 800, Height = 600 };
             if (!show) return;
@@ -4818,6 +4819,44 @@ public class ChatTabViewSmokeTests {
             var right = timer.TranslatePoint(new Point(timer.Bounds.Width, 0), banner)!.Value.X;
             await Assert.That(right).IsLessThanOrEqualTo(banner.Bounds.Width);
             await Assert.That(timer.Bounds.Width).IsGreaterThan(0);
+            await host.CloseAsync();
+        });
+    }
+
+    /// The strip's toggle is a real button: the keyboard opens and folds the list, with no pointer involved.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_wake_up_toggle_folds_by_keyboard() {
+        await RunOnUiAsync(async () => {
+            using var directory = new FakeAgentDirectory();
+            var source = new FakeWakeUpSource();
+            var storeTime = new FakeTimeProvider();
+            source.Answer(FakeWakeUpSource.Listing(("pending", storeTime.GetUtcNow() + TimeSpan.FromMinutes(5), "Read CI\nthen reviews")));
+            using var store = new PendingWakeUps(directory, source, storeTime);
+            directory.Rows.AddOrUpdate(AgentRow.FromLocal(Agent("a1", "claude", hasTerminal: true, sessionId: "s1"), new RepoIdentity("path:/repo", "repo")));
+            var host = new Host(sessionId: Observable.Return<string?>("s1"), wakeUps: store);
+            await WaitUntilAsync(() => host.Chat.WakeUps.HasRows, what: "the strip");
+            host.Settle();
+            var banner = host.View.FindControl<Border>("WakeUpsBanner")!;
+            var toggle = host.View.FindControl<Button>("WakeUpsToggle")!;
+            var scroll = host.View.FindControl<ScrollViewer>("WakeUpsScroll")!;
+            await Assert.That(banner.IsVisible).IsTrue();
+            await Assert.That(scroll.IsVisible).IsFalse();
+
+            toggle.Focus();
+            host.Settle();
+            host.Press(PhysicalKey.Enter);
+            host.Settle();
+            await Assert.That(scroll.IsEffectivelyVisible).IsTrue();
+            await Assert.That(VisibleTexts(scroll)).Contains("Read CI");
+            await Assert.That(AutomationProperties.GetName(toggle)).EndsWith(", expanded");
+
+            // A ReactiveCommand disables its button while it runs, and a disabled control drops keyboard focus.
+            toggle.Focus();
+            host.Settle();
+            host.Press(PhysicalKey.Enter);
+            host.Settle();
+            await Assert.That(scroll.IsVisible).IsFalse();
             await host.CloseAsync();
         });
     }

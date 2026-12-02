@@ -8,8 +8,8 @@ namespace Capacitor.App.Tests.Unit.ViewModels.Inbox;
 
 [NotInParallel("AvaloniaSession")]
 public class InboxSettingsViewModelTests {
-    static NotificationTypePrefDto Type(string type, bool slackCapable = true, bool slack = false) =>
-        new() { Type = type, DisplayName = type, Description = "d", Enabled = true, SlackEnabled = slack, SlackCapable = slackCapable };
+    static NotificationTypePrefDto Type(string type, bool slackCapable = true, bool slack = false, bool? app = true) =>
+        new() { Type = type, DisplayName = type, Description = "d", Enabled = true, AppEnabled = app, SlackEnabled = slack, SlackCapable = slackCapable };
 
     static InboxRead<NotificationPrefsDto> Prefs(string delivery, bool configured = true, params NotificationTypePrefDto[] types) =>
         new(InboxReadKind.Ready, new() { Types = types, Slack = new() { TenantConfigured = configured, Delivery = delivery } });
@@ -30,17 +30,51 @@ public class InboxSettingsViewModelTests {
         });
 
     [Test]
-    public async Task Flipping_a_switch_writes_both_and_rereads_and_in_app_only_types_never_offer_slack() => await AvaloniaSession.RunOnUiAsync(async () => {
+    public async Task Flipping_a_switch_writes_all_three_and_rereads_and_in_app_only_types_never_offer_slack() => await AvaloniaSession.RunOnUiAsync(async () => {
         var api = new FakeInboxApi { Prefs = Prefs("connected", true, Type("pass_received"), Type("cli_update_available", slackCapable: false)) };
         using var settings = new InboxSettingsViewModel(api, Observable.Never<RxUnit>(), passesOffered: false, () => { });
         var reads = api.PrefsReads;
 
         settings.Types[0].SlackEnabled = true;
 
-        await Assert.That(api.Calls).Contains("pref pass_received True True");
+        await Assert.That(api.Calls).Contains("pref pass_received True True True");
         await Assert.That(api.PrefsReads).IsEqualTo(reads + 1);
         await Assert.That(settings.Types[1].SlackUsable).IsFalse();
         await Assert.That(settings.Types[1].SlackName).IsEqualTo("Slack: not available for cli_update_available (in-app only)");
+    });
+
+    /// <summary>Each switch flips its own channel and sends the other two as they are, as the web app's dialog does.</summary>
+    [Test]
+    [Arguments("web", "pref pass_received False True False")]
+    [Arguments("app", "pref pass_received True False False")]
+    [Arguments("slack", "pref pass_received True True True")]
+    public async Task Each_switch_writes_only_its_own_channel(string column, string call) => await AvaloniaSession.RunOnUiAsync(async () => {
+        var api = new FakeInboxApi { Prefs = Prefs("connected", true, Type("pass_received")) };
+        using var settings = new InboxSettingsViewModel(api, Observable.Never<RxUnit>(), passesOffered: false, () => { });
+        var row = settings.Types[0];
+
+        switch (column) {
+            case "web": row.Enabled = false; break;
+            case "app": row.AppEnabled = false; break;
+            default:    row.SlackEnabled = true; break;
+        }
+
+        await Assert.That(settings.AppOffered).IsTrue();
+        await Assert.That(api.Calls.Where(c => c.StartsWith("pref", StringComparison.Ordinal))).IsEquivalentTo([call]);
+    });
+
+    /// <summary>A server that predates the App switch sends none: the window offers only Web and Slack, and a write leaves
+    /// the App switch out.</summary>
+    [Test]
+    public async Task A_server_without_the_App_switch_gets_no_App_column_and_no_App_value() => await AvaloniaSession.RunOnUiAsync(async () => {
+        var api = new FakeInboxApi { Prefs = Prefs("connected", true, Type("pass_received", app: null)) };
+        using var settings = new InboxSettingsViewModel(api, Observable.Never<RxUnit>(), passesOffered: false, () => { });
+
+        settings.Types[0].Enabled = false;
+
+        await Assert.That(settings.AppOffered).IsFalse();
+        await Assert.That(settings.Types[0].AppOffered).IsFalse();
+        await Assert.That(api.Calls).Contains("pref pass_received False - False");
     });
 
     [Test]
@@ -78,7 +112,7 @@ public class InboxSettingsViewModelTests {
         await Task.Yield();
 
         await Assert.That(api.Calls.Where(c => c.StartsWith("pref", StringComparison.Ordinal)))
-            .IsEquivalentTo(["pref pass_received False False", "pref pass_received False True"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            .IsEquivalentTo(["pref pass_received False True False", "pref pass_received False True True"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     });
 
     [Test]

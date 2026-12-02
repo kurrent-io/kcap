@@ -580,7 +580,7 @@ sealed class SetupCommand(
         init;
     }
 
-    /// <summary>Whether the edition choice offers the local edition, which runs on Apple silicon Macs and x64 Windows.</summary>
+    /// <summary>Whether the edition choice offers the local edition on this machine.</summary>
     internal bool LocalEditionAvailable { get; init; } = LocalPlatform.Current().SupportsLocalEdition;
 
     internal bool SteeringOffered { get; init; } = SteeringIpc.Offered;
@@ -849,7 +849,7 @@ sealed class SetupCommand(
         // Usage data held so far goes out on the cloud edition; the local edition asks first, and a run that cannot
         // ask leaves it unsent.
         if (local is null) telemetry.SettleEdition(local: false);
-        else if (!noPrompt && !local.NoPrompt && AnsiConsole.Profile.Capabilities.Interactive && LocalUsageDataQuestion.Due(config))
+        else if (!noPrompt && !local.NoPrompt && AnsiConsole.Profile.Capabilities.Interactive && LocalUsageDataQuestion.Due(config, telemetry.Host))
             AnsiConsole.MarkupLine($"  {Markup.Escape(LocalUsageDataQuestion.Record(LocalUsageDataQuestion.Ask(), telemetry, config))}");
 
         if (serverUrlArg is not null) {
@@ -1263,7 +1263,7 @@ sealed class SetupCommand(
         if (installResult.AnyHooksInstalled && gitHook.Install(out var gitConfigChanged)) {
             WriteLine(GitHookLine(GitHookInstaller.InstalledGitVersion()));
 
-            if (gitConfigChanged) installedPaths.Add(gitHook.ConfigFilePath);
+            if (gitConfigChanged) installedPaths.AddRange([gitHook.ConfigFilePath, gitHook.HookFilePath]);
         }
 
         // Ticking Codex is consent to kcap's hooks running there, and codex exec never asks for it itself.
@@ -2446,7 +2446,7 @@ sealed class SetupCommand(
 
         if (await WorkspaceProbe.AskAsync(client, serverUrl, time, ct) == WorkspaceAnswer.Live) return true;
 
-        await Console.Out.WriteLineAsync($"  Waiting for {serverUrl} to answer — a new workspace can take a few minutes…");
+        await Console.Out.WriteLineAsync($"  Waiting for {serverUrl} to answer — a new workspace can take a few minutes…", CancellationToken.None);
 
         var started  = time.GetUtcNow();
         var deadline = started + budget;
@@ -2463,14 +2463,14 @@ sealed class SetupCommand(
             }
 
             if (poll % WorkspaceProgressEvery == 0)
-                await Console.Out.WriteLineAsync($"  Still waiting ({(time.GetUtcNow() - started):m\\:ss} of {budget:m\\:ss})…");
+                await Console.Out.WriteLineAsync($"  Still waiting ({(time.GetUtcNow() - started):m\\:ss} of {budget:m\\:ss})…", CancellationToken.None);
         }
 
         // Console rather than AnsiConsole so the command survives being copied: Spectre hard-wraps.
-        await Console.Error.WriteLineAsync($"  {serverUrl} is not answering, so setup stopped before configuring anything else.");
+        await Console.Error.WriteLineAsync($"  {serverUrl} is not answering, so setup stopped before configuring anything else.", CancellationToken.None);
         _json?.Failed(SetupFailureCodes.WorkspaceUnavailable, $"{serverUrl} is not answering, so setup stopped before configuring anything else.");
         await Console.Error.WriteLineAsync(
-            $"  If it was just created, run `kcap setup --server-url {serverUrl}` once it is up. If not, it may have been removed.");
+            $"  If it was just created, run `kcap setup --server-url {serverUrl}` once it is up. If not, it may have been removed.", CancellationToken.None);
 
         return false;
     }

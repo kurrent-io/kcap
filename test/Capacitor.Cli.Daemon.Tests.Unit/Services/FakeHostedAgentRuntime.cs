@@ -15,19 +15,7 @@ sealed class FakeHostedAgentRuntime(string vendor, bool emitsTerminalOutput) : I
     public string Vendor              => vendor;
     public int    Pid                 { get; init; }
     public string? StartIdentity      { get; init; }
-    public bool   HasExited {
-        get {
-            var exited = ExitGate.Task.IsCompleted;
-            if (!exited && ExitsOnceAsked) ExitGate.TrySetResult();
-
-            return exited;
-        }
-    }
-
-    /// <summary>The process exits right after the first time anyone asks whether it has: it is still running for that
-    /// question and gone by the next. Ties the exit to whoever watches first instead of to a delay a loaded runner can
-    /// outlast.</summary>
-    public bool   ExitsOnceAsked      { get; init; }
+    public bool   HasExited           => ExitGate.Task.IsCompleted;
     public int?   ExitCode            { get; init; } = 0;
     public bool   EmitsTerminalOutput => emitsTerminalOutput;
 
@@ -98,11 +86,17 @@ sealed class FakeHostedAgentRuntime(string vendor, bool emitsTerminalOutput) : I
     /// <summary>When set, the process survives even a terminate, like one the daemon cannot kill.</summary>
     public bool IgnoresTerminate { get; init; }
 
+    /// <summary>When set, the first terminate ends the process at once but returns only once this completes, so the
+    /// exit is handled before the kill that caused it is confirmed.</summary>
+    public Task? TerminateHold { get; init; }
+
+    int _terminates;
+
     public Task TerminateAsync(TimeSpan? timeout = null) {
         lock (StopCalls) StopCalls.Add("terminate");
         if (!IgnoresTerminate) ExitGate.TrySetResult();
 
-        return Task.CompletedTask;
+        return TerminateHold is { } hold && Interlocked.Increment(ref _terminates) == 1 ? hold : Task.CompletedTask;
     }
 
     /// <summary>When set, disposal marks the runtime exited whatever its process does, as an ACP runtime's does.</summary>

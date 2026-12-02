@@ -47,6 +47,7 @@ public class AdoptionReferenceSitesTests {
         await Assert.That(files).Contains(Path.Combine(".claude", "plugins", "installed_plugins.json"));
         await Assert.That(files).Contains(Path.Combine(".codex", "config.toml"));
         await Assert.That(files).Contains(".gitconfig");
+        await Assert.That(files).Contains(Path.Combine(".config", "kcap", "git-hook.gitconfig"));
         await Assert.That(files.Any(Path.IsPathRooted)).IsFalse();
         await Assert.That(files.Count).IsEqualTo(files.Distinct().Count());
     }
@@ -160,6 +161,10 @@ public class AdoptionReferenceSitesTests {
         File.WriteAllText(codex, "");
         var git = Tmp.CreateFile("home/.gitconfig", $"[hook \"kcap\"]\n\tcommand = '{Npm().CliBinary}' git-hook\n");
         await Assert.That(await Holder()).IsEqualTo($"site:{git}");
+
+        File.WriteAllText(git, "");
+        var hook = Tmp.CreateFile("home/.config/kcap/git-hook.gitconfig", $"[hook \"kcap\"]\n\tcommand = \"'{Npm().CliBinary}' git-hook\"\n");
+        await Assert.That(await Holder()).IsEqualTo($"site:{hook}");
     }
 
     [Test, ExcludeOn(OS.Windows)]

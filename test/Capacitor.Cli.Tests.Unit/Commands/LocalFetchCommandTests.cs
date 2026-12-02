@@ -83,7 +83,7 @@ public class LocalFetchCommandTests {
     public async Task A_machine_without_a_local_edition_build_is_refused() {
         using var bundle = new FakeBundle(Tmp.PathTo("bundle.tar.gz"), Version);
 
-        var (exit, output) = await RunAsync(bundle, new LocalPlatform(false, true, false, Architecture.X64));
+        var (exit, output) = await RunAsync(bundle, new LocalPlatform(false, true, false, Architecture.Arm64));
 
         await Assert.That(exit).IsEqualTo(LocalFetchCommand.Failed);
         await Assert.That(output).Contains("\"code\":\"unsupported_platform\"");

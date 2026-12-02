@@ -2,8 +2,10 @@ using System.Text.Json.Serialization;
 
 namespace Capacitor.Cli.Core.Http;
 
-/// <summary>What the caller's agent may read of the passes they received: <see cref="Notices"/> holds one fixed notice
-/// per pass not yet released, carrying nothing anyone wrote.</summary>
+/// <summary>The passes the caller received, in <see cref="Released"/>. Only a server that still gates passes behind
+/// Share with my agent sends <see cref="Notices"/>: one fixed notice per pass not shared, carrying nothing anyone wrote.
+/// <see cref="NextCursor"/> reads the older passes; a server that predates paging sends none.</summary>
 public record CatchUpDto(
-    [property: JsonPropertyName("notices")]  List<string>?         Notices,
-    [property: JsonPropertyName("released")] List<CatchUpPassDto>? Released);
+    [property: JsonPropertyName("notices")]     List<string>?         Notices,
+    [property: JsonPropertyName("next_cursor")] string?               NextCursor,
+    [property: JsonPropertyName("released")]    List<CatchUpPassDto>? Released);

@@ -209,11 +209,14 @@ Options:
                       install never fails. Harmless to call by hand.
 
 Notes:
-  Installing an agent (not --skills) also adds a git 2.54+ config hook named kcap
-  to ~/.gitconfig, which files each commit under the session of the agent above
-  it; --if-installed only refreshes one already there.
+  Installing an agent (not --skills) also adds a git 2.54+ config hook named kcap,
+  which files each commit under the session of the agent above it. It lives in
+  ~/.config/kcap/git-hook.gitconfig, which your global git config includes.
+  --if-installed repoints that file at this kcap, puts it back only while the
+  include is there, and moves an entry older kcap wrote in ~/.gitconfig into it.
   Off: git config --global hook.kcap.enabled false.
   `kcap plugin remove` leaves it for the other agents; `kcap uninstall` removes it.
+  Once kcap's binary is gone, the hook deletes its file at the next commit.
 
   A FIRST install of --kiro names any Kiro session already running: it loaded no
   integration, so it is not captured live — though the transcript is on disk, and
