@@ -60,14 +60,14 @@
                                                 <TextBlock IsVisible="{Binding Retired}" Text="No longer produced — affects old notifications only."
                                                            Foreground="{StaticResource KcapWarningBrush}" FontSize="{StaticResource KcapFontSizeSmall}" />
                                             </StackPanel>
-                                            <ToggleSwitch Grid.Column="1" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                          IsChecked="{Binding Enabled, Mode=TwoWay}" AutomationProperties.Name="{Binding WebName}" />
-                                            <ToggleSwitch Grid.Column="2" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                          IsVisible="{Binding AppOffered}"
-                                                          IsChecked="{Binding AppEnabled, Mode=TwoWay}" AutomationProperties.Name="{Binding AppName}" />
-                                            <ToggleSwitch Grid.Column="3" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                          IsVisible="{Binding SlackCapable}" IsEnabled="{Binding SlackUsable}"
-                                                          IsChecked="{Binding SlackEnabled, Mode=TwoWay}" AutomationProperties.Name="{Binding SlackName}" />
+                                            <views:KcapToggleSwitch Grid.Column="1" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                    IsChecked="{Binding Enabled, Mode=TwoWay}" AutomationProperties.Name="{Binding WebName}" />
+                                            <views:KcapToggleSwitch Grid.Column="2" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                    IsVisible="{Binding AppOffered}"
+                                                                    IsChecked="{Binding AppEnabled, Mode=TwoWay}" AutomationProperties.Name="{Binding AppName}" />
+                                            <views:KcapToggleSwitch Grid.Column="3" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                    IsVisible="{Binding SlackCapable}" IsEnabled="{Binding SlackUsable}"
+                                                                    IsChecked="{Binding SlackEnabled, Mode=TwoWay}" AutomationProperties.Name="{Binding SlackName}" />
                                             <TextBlock Grid.Column="3" Text="In-app only" IsVisible="{Binding !SlackCapable}" Classes="kcapHint"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="{Binding SlackName}" />
                                         </Grid>
@@ -93,8 +93,8 @@
                                         <TextBlock Classes="kcapHint" TextWrapping="Wrap"
                                                    Text="Your agent gets a short notice that something was passed to you; never the brief or who sent it." />
                                     </StackPanel>
-                                    <ToggleSwitch Grid.Column="1" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                  IsChecked="{Binding TellAgent, Mode=TwoWay}" AutomationProperties.Name="Tell my coding agent about passes" />
+                                    <views:KcapToggleSwitch Grid.Column="1" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                            IsChecked="{Binding TellAgent, Mode=TwoWay}" AutomationProperties.Name="Tell my coding agent about passes" />
                                 </Grid>
                                 <TextBlock Classes="kcapHint" IsVisible="{Binding !HasMutedSenders}" TextWrapping="Wrap"
                                            Text="You haven't muted anyone. Mute a sender from any pass they send you." />

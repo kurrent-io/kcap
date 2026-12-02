@@ -164,10 +164,10 @@
                                             <TextBlock Classes="kcapHint" TextWrapping="Wrap"
                                                        Text="Bring back agents stopped by a restart or update. When off, they stay stopped. Each one's status shows how to resume it." />
                                         </StackPanel>
-                                        <ToggleSwitch x:Name="AutoResumeToggle" Grid.Column="1" Classes="kcapSwitch"
-                                                      IsChecked="{Binding AutoResume, Mode=TwoWay}"
-                                                      AutomationProperties.Name="Resume agents after a restart"
-                                                      VerticalAlignment="Center" />
+                                        <views:KcapToggleSwitch x:Name="AutoResumeToggle" Grid.Column="1" Classes="kcapSwitch"
+                                                                IsChecked="{Binding AutoResume, Mode=TwoWay}"
+                                                                AutomationProperties.Name="Resume agents after a restart"
+                                                                VerticalAlignment="Center" />
                                         <TextBlock x:Name="AutoResumeMessageText" Grid.Row="1" Grid.ColumnSpan="2" Margin="0,8,0,0"
                                                    Classes="kcapHint" Text="{Binding AutoResumeMessage}" TextWrapping="Wrap"
                                                    IsVisible="{Binding AutoResumeMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -245,10 +245,10 @@
                                                         </TextBlock.Styles>
                                                     </TextBlock>
                                                 </StackPanel>
-                                                <ToggleSwitch Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
-                                                              AutomationProperties.Name="{Binding DisplayName}"
-                                                              IsEnabled="{Binding CanChange}"
-                                                              IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                                                <views:KcapToggleSwitch Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
+                                                                        AutomationProperties.Name="{Binding DisplayName}"
+                                                                        IsEnabled="{Binding CanChange}"
+                                                                        IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
@@ -344,10 +344,10 @@
                                                Text="{Binding Privacy.Hint, FallbackValue={x:Null}}"
                                                IsVisible="{Binding Privacy.Hint, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}" />
                                 </StackPanel>
-                                <ToggleSwitch x:Name="UsageDataSwitch" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
-                                              AutomationProperties.Name="Send usage data"
-                                              IsEnabled="{Binding Privacy.CanChange, FallbackValue=False}"
-                                              IsChecked="{Binding Privacy.SendUsageData, FallbackValue=False}" />
+                                <views:KcapToggleSwitch x:Name="UsageDataSwitch" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
+                                                        AutomationProperties.Name="Send usage data"
+                                                        IsEnabled="{Binding Privacy.CanChange, FallbackValue=False}"
+                                                        IsChecked="{Binding Privacy.SendUsageData, FallbackValue=False}" />
                             </Grid>
                         </Border>
 
@@ -547,11 +547,11 @@
                                             <TextBlock Classes="kcapHint" TextWrapping="Wrap"
                                                        Text="When an agent needs approval to use a tool or take an action." />
                                         </StackPanel>
-                                        <ToggleSwitch x:Name="PermissionNotificationsToggle" Grid.Column="1" Classes="kcapSwitch"
-                                                      IsChecked="{Binding NotifyOnPermissions, Mode=TwoWay}"
-                                                      IsEnabled="{Binding CanManageNotifications}"
-                                                      AutomationProperties.Name="Permission request notifications"
-                                                      VerticalAlignment="Center" />
+                                        <views:KcapToggleSwitch x:Name="PermissionNotificationsToggle" Grid.Column="1" Classes="kcapSwitch"
+                                                                IsChecked="{Binding NotifyOnPermissions, Mode=TwoWay}"
+                                                                IsEnabled="{Binding CanManageNotifications}"
+                                                                AutomationProperties.Name="Permission request notifications"
+                                                                VerticalAlignment="Center" />
                                     </Grid>
                                     <Border Classes="settingsDivider" />
                                     <Grid Classes="settingsRow" ColumnDefinitions="*,Auto">
@@ -560,11 +560,11 @@
                                             <TextBlock Classes="kcapHint" TextWrapping="Wrap"
                                                        Text="When an agent asks you for an answer." />
                                         </StackPanel>
-                                        <ToggleSwitch x:Name="QuestionNotificationsToggle" Grid.Column="1" Classes="kcapSwitch"
-                                                      IsChecked="{Binding NotifyOnQuestions, Mode=TwoWay}"
-                                                      IsEnabled="{Binding CanManageNotifications}"
-                                                      AutomationProperties.Name="Question notifications"
-                                                      VerticalAlignment="Center" />
+                                        <views:KcapToggleSwitch x:Name="QuestionNotificationsToggle" Grid.Column="1" Classes="kcapSwitch"
+                                                                IsChecked="{Binding NotifyOnQuestions, Mode=TwoWay}"
+                                                                IsEnabled="{Binding CanManageNotifications}"
+                                                                AutomationProperties.Name="Question notifications"
+                                                                VerticalAlignment="Center" />
                                     </Grid>
                                     <Border Classes="settingsDivider" />
                                     <Grid Classes="settingsRow" ColumnDefinitions="*,Auto">
@@ -573,11 +573,11 @@
                                             <TextBlock Classes="kcapHint" TextWrapping="Wrap"
                                                        Text="When an agent finishes a turn and is waiting for you." />
                                         </StackPanel>
-                                        <ToggleSwitch x:Name="IdleNotificationsToggle" Grid.Column="1" Classes="kcapSwitch"
-                                                      IsChecked="{Binding NotifyOnIdle, Mode=TwoWay}"
-                                                      IsEnabled="{Binding CanManageNotifications}"
-                                                      AutomationProperties.Name="Waiting agent notifications"
-                                                      VerticalAlignment="Center" />
+                                        <views:KcapToggleSwitch x:Name="IdleNotificationsToggle" Grid.Column="1" Classes="kcapSwitch"
+                                                                IsChecked="{Binding NotifyOnIdle, Mode=TwoWay}"
+                                                                IsEnabled="{Binding CanManageNotifications}"
+                                                                AutomationProperties.Name="Waiting agent notifications"
+                                                                VerticalAlignment="Center" />
                                     </Grid>
                                 </StackPanel>
                             </Border>
@@ -713,9 +713,9 @@
                                         <TextBlock Classes="kcapHint" TextWrapping="Wrap"
                                                    Text="Betas arrive sooner and are less tested. Turning this off keeps the version you have until a newer stable release." />
                                     </StackPanel>
-                                    <ToggleSwitch x:Name="BetaUpdatesSwitch" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
-                                                  AutomationProperties.Name="Get beta updates"
-                                                  IsChecked="{Binding About.BetaUpdates, FallbackValue=False}" />
+                                    <views:KcapToggleSwitch x:Name="BetaUpdatesSwitch" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
+                                                            AutomationProperties.Name="Get beta updates"
+                                                            IsChecked="{Binding About.BetaUpdates, FallbackValue=False}" />
                                 </Grid>
                             </Border>
                         </StackPanel>
