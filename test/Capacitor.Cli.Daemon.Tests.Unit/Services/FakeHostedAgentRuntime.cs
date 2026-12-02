@@ -77,6 +77,8 @@ sealed class FakeHostedAgentRuntime(string vendor, bool emitsTerminalOutput) : I
     /// graceful stop does not return before it exits, like a child that has stopped reading its terminal.</summary>
     public bool NeverExitsOnItsOwn { get; init; }
 
+    public bool RequiresSourceClaimBeforeFirstTurn { get; init; }
+
     public Task RequestGracefulStopAsync() {
         lock (StopCalls) StopCalls.Add("graceful");
 
