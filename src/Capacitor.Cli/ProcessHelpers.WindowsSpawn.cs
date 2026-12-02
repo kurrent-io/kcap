@@ -44,15 +44,22 @@ static partial class ProcessHelpers {
         var environment = Terminated(BuildEnvironmentBlock(startInfo.Environment));
 
         var workingDirectory = startInfo.WorkingDirectory is { Length: > 0 } directory ? directory : null;
-        var startup          = new StartupInfoW { cb = sizeof(StartupInfoW) };
-        var created          = default(ProcessInformation);
+        var (breakaway, adopter) = PlanJobEscape();
+
+        // An adopter that can't be opened or used leaves the plain spawn, which is no worse than not trying.
+        if (adopter is { } adopterPid && TryStartUnder(adopterPid, startInfo.FileName, commandLine, environment, workingDirectory) is { } adopted) {
+            return adopted;
+        }
+
+        var startup = new StartupInfoW { cb = sizeof(StartupInfoW) };
+        var created = default(ProcessInformation);
+        var flags   = CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT | (breakaway ? CREATE_BREAKAWAY_FROM_JOB : 0);
 
         fixed (char* commandLinePtr = commandLine)
         fixed (char* environmentPtr = environment) {
             if (!CreateProcessW(
                     startInfo.FileName, commandLinePtr, 0, 0, bInheritHandles: false,
-                    CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT, environmentPtr,
-                    workingDirectory, &startup, &created)) {
+                    flags, environmentPtr, workingDirectory, &startup, &created)) {
                 // Read the error before any other interop call can overwrite it. Callers log
                 // inside a catch-all, so this exception is the only route by which the OS's
                 // reason — bad image, missing working directory, access denied — reaches them.
@@ -64,6 +71,55 @@ static partial class ProcessHelpers {
         CloseHandle(created.hThread);
 
         return created.dwProcessId;
+    }
+
+    /// <summary>Creates the child under <paramref name="adopterPid"/>, so it takes that process's job rather than
+    /// this one's. Null when the adopter can't be opened or the spawn is refused.</summary>
+    static unsafe int? TryStartUnder(int adopterPid, string fileName, char[] commandLine, char[] environment, string? workingDirectory) {
+        var adopter = OpenProcess(PROCESS_CREATE_PROCESS, false, (uint)adopterPid);
+        if (adopter == 0) return null;
+
+        var attributeList = nint.Zero;
+        var initialized   = false;
+
+        try {
+            var size = nuint.Zero;
+            InitializeProcThreadAttributeList(nint.Zero, 1, 0, ref size); // sizing call: fails by design
+            attributeList = Marshal.AllocHGlobal((nint)size);
+
+            if (!InitializeProcThreadAttributeList(attributeList, 1, 0, ref size)) return null;
+            initialized = true;
+
+            if (!UpdateProcThreadAttribute(attributeList, 0, PROC_THREAD_ATTRIBUTE_PARENT_PROCESS,
+                                           &adopter, (nuint)sizeof(nint), nint.Zero, nint.Zero)) {
+                return null;
+            }
+
+            var startup = new StartupInfoExW { StartupInfo = { cb = sizeof(StartupInfoExW) }, lpAttributeList = attributeList };
+            var created = default(ProcessInformation);
+
+            fixed (char* commandLinePtr = commandLine)
+            fixed (char* environmentPtr = environment) {
+                if (!CreateProcessW(
+                        fileName, commandLinePtr, 0, 0, bInheritHandles: false,
+                        EXTENDED_STARTUPINFO_PRESENT | CREATE_NO_WINDOW | CREATE_UNICODE_ENVIRONMENT,
+                        environmentPtr, workingDirectory, (StartupInfoW*)&startup, &created)) {
+                    return null;
+                }
+            }
+
+            CloseHandle(created.hProcess);
+            CloseHandle(created.hThread);
+
+            return created.dwProcessId;
+        } finally {
+            if (attributeList != nint.Zero) {
+                if (initialized) DeleteProcThreadAttributeList(attributeList);
+                Marshal.FreeHGlobal(attributeList);
+            }
+
+            CloseHandle(adopter);
+        }
     }
 
     /// <summary>
