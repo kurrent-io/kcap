@@ -59,12 +59,12 @@ public sealed class CodexChatRules : IChatDisplayRules {
             case UserMessageKind.Person:
                 // The person's words, after any context Codex wrote ahead of them in the same message; when the
                 // content item kinds say every part is theirs, a leading tag is theirs too.
-                var text = (AllTheirs(origin) ? raw : CodexPrelude.StripLeading(raw)).Trim();
+                var text = UserPromptDisplay.AskText((AllTheirs(origin) ? raw : CodexPrelude.StripLeading(raw)).Trim()).Trim();
                 return text.Length == 0 ? null : envelope with { Text = text };
             case UserMessageKind.Trigger:
                 return ChatNotes.Trigger(envelope, cls, clean.Trim());
             default:
-                return cls.IsInterrupt ? ChatNotes.Interrupted(envelope) : null;
+                return cls.IsInterrupt ? ChatNotes.Interrupted(envelope) : ChatNotes.Unspoken(envelope, cls);
         }
     }
 

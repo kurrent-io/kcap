@@ -22,6 +22,15 @@ public class CodexChatRulesTests {
     static string Item(string payload, string ts = "2026-08-25T00:00:00Z") =>
         $$"""{"timestamp":"{{ts}}","ordinal":1,"type":"response_item","payload":{{payload}}}""";
 
+    /// A guest's ask shows only the question, not the group's envelope around it.
+    [Test]
+    public async Task A_group_chat_envelope_shows_only_the_persons_message() {
+        var text = "[kcap: context from the shared conversation follows]\\nYou are Codex 2, a guest.\\n\\n<shared-context>\\nroman:\\nhi\\n</shared-context>\\n\\nis it right?";
+        var row = P(Item($$"""{"type":"message","role":"user","content":[{"type":"input_text","text":"{{text}}"}]}""")).Single();
+
+        await Assert.That((row.Kind, row.Text)).IsEqualTo((AcpEventKind.UserMessage, "is it right?"));
+    }
+
     [Test]
     public async Task User_and_assistant_messages_join_their_text_blocks() {
         var user = P(Item("""{"type":"message","role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_text","text":"b"}]}"""));

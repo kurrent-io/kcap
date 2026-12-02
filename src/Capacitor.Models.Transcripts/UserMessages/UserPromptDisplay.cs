@@ -1,3 +1,4 @@
+using Capacitor.Models.Transcripts.ContextLog;
 using Capacitor.Models.Transcripts.Harness.Claude;
 using Capacitor.Models.Transcripts.Harness.Cursor;
 using Capacitor.Models.Transcripts.Harness.Kiro;
@@ -65,7 +66,7 @@ public static class UserPromptDisplay {
     }
 
     /// The message without the envelope a vendor recorded around it: the request inside a Kiro Crew
-    /// prompt, the query inside a Cursor one. Any other message comes back as the same instance.
+    /// prompt, the query inside a Cursor one, the person's message inside a group chat's. Any other message comes back as the same instance.
     public static string AskText(string text) => AskRange(text) is { } ask ? text.Substring(ask.Start, ask.Length) : text;
 
     /// A recorded ask sits inside at most a Crew envelope around a Cursor one; a message built of nested
@@ -75,6 +76,8 @@ public static class UserPromptDisplay {
     /// Where <see cref="AskText(string)"/> finds the ask: each envelope unwraps to a contiguous run of what
     /// it wraps, so the ask is one range of the recorded text. Null when nothing was unwrapped.
     public static (int Start, int Length)? AskRange(string text) {
+        if (SharedContextEnvelope.MessageRange(text) is { } shared) return shared;
+
         var offset = 0;
         var length = text.Length;
 
