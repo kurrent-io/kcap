@@ -11,11 +11,11 @@ namespace Capacitor.Cli;
 static partial class WindowsConsoleOutput {
     const uint Utf8CodePage = 65001;
 
-    public static void UseUnicode(string command) {
+    public static void UseUnicode(string[] args) {
         if (!OperatingSystem.IsWindows()) return;
 
         var (console, utf8Out, utf8Error, asciiDecoration) =
-            For(command, Console.IsOutputRedirected, Console.IsErrorRedirected, GetConsoleOutputCP(), GetConsoleWindow() != 0);
+            For(args, Console.IsOutputRedirected, Console.IsErrorRedirected, GetConsoleOutputCP(), GetConsoleWindow() != 0);
 
         if (console) Console.OutputEncoding = Encoding.Unicode;
         if (utf8Out) Console.SetOut(Utf8Writer(Console.OpenStandardOutput(), asciiDecoration));
@@ -31,13 +31,17 @@ static partial class WindowsConsoleOutput {
     /// as ASCII, which every reader decodes alike. That holds wherever they occur, user content included: a "→" in a
     /// recapped transcript or a session title is written as "->"; every other character stays UTF-8. A code page of
     /// 0 is no console. A console with no window is one a parent made hidden (the desktop app's <c>CreateNoWindow</c>), so no
-    /// shell is reading it and the parent parses the UTF-8 lines as written.</para></summary>
+    /// shell is reading it and the parent parses the UTF-8 lines as written. Output a program parses, <c>--json</c>
+    /// or a hook's reply to its agent, keeps every character: rewriting it would change the data, not its look.</para></summary>
     internal static (bool Console, bool Utf8Out, bool Utf8Error, bool AsciiDecoration) For(
-            string command, bool outputRedirected, bool errorRedirected, uint consoleCodePage, bool consoleWindow) =>
-        command is "mcp" or "statusline"
+            string[] args, bool outputRedirected, bool errorRedirected, uint consoleCodePage, bool consoleWindow) =>
+        args is ["mcp" or "statusline", ..]
             ? default
             : (!outputRedirected && !errorRedirected, outputRedirected, errorRedirected,
-               (outputRedirected || errorRedirected) && consoleWindow && consoleCodePage is not (0 or Utf8CodePage));
+               (outputRedirected || errorRedirected) && consoleWindow && consoleCodePage is not (0 or Utf8CodePage)
+            && !MachineRead(args));
+
+    static bool MachineRead(string[] args) => args is ["hook", ..] || args.Contains("--json");
 
     internal static TextWriter Utf8Writer(Stream stream, bool asciiDecoration = false) {
         TextWriter writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };

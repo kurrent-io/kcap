@@ -6,7 +6,7 @@ namespace Capacitor.Cli;
 
 /// <summary>Writes through to <paramref name="inner"/> with the characters kcap decorates with (the status marks and
 /// punctuation, bullets and box drawing) as ASCII, and every other character as it is. It sees characters, not who
-/// wrote them, so the same character in a transcript, a session title or a JSON body is rewritten too. Only
+/// wrote them, so the same character in a transcript or a session title is rewritten too. Only
 /// characters in the Basic Multilingual Plane are mapped, so a surrogate pair split across two writes reaches the
 /// encoder intact.</summary>
 sealed class DecorationAsciiWriter(TextWriter inner) : TextWriter {
