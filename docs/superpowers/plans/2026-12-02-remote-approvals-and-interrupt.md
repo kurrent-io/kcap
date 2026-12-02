@@ -17,22 +17,29 @@
 1. The server's `RequestPermission2` takes a request from an attached agent. Nothing refuses it. Two guards stop the answer: `PendingRequestAuthorization.AtTerminal` for a live request, and the `IsAttached` check in `PersistedInterruptResolver.IsReachable` for one restored after a restart.
 2. A terminal session's hook posts `/hooks/permission-record` and returns. The server does not track that card, so nothing can answer it.
 3. The steering socket puts no time limit on a route. Only reading the request and writing the reply have the 10 s deadline, so a route can hold a request open.
-4. Claude's permission payload carries no tool id. The broker matches a finished tool to its prompt by tool name and input, from the `post-tool-use` notice. The `stop` notice settles a prompt that the terminal denied, because a deny runs no tool.
+4. The broker matches a finished tool to its prompt by tool name and input, from the `post-tool-use` notice.
 5. The hosted relay reports a prompt answered in the terminal as a deny (see the note above).
 6. The attached runtime refuses every key. The server's `AgentInputGate` refuses keys for an attached agent before they reach the daemon.
 7. `AgentRegistered` and `AgentRegisteredResponse` are JSON records on both sides, so a trailing optional field is safe.
 8. The record-only path exits 0 when its post fails.
+9. The hosted bridge's `HttpListener` cannot see a hook that goes away. Its own doc comment says so.
 
-**Proven only for hosted agents:** that Claude's dialog stays up while the hook waits, and that Claude ignores a hook answer that arrives after the terminal has answered. The AI-2308 design rests on both. I have not watched either myself.
+**Proven by the probe** (Step 1, Claude Code 2.1.334 on macOS, real terminal sessions):
 
-**Unproven, settled by the probe in Step 1:**
+- Claude's dialog stays up while a `PermissionRequest` command hook waits. The first answer wins.
+- A hook allow closes the dialog and the tool runs. A hook deny closes it, and the model sees the deny's message. Under the tool, the terminal prints "Allowed by PermissionRequest hook" or "Denied by PermissionRequest hook".
+- A hook deny with `interrupt: true` ends the turn with "Interrupted · What should Claude do instead?".
+- The permission payload has no `tool_use_id`, but it does have `prompt_id`. `PostToolUse` carries the tool's id, and the same name and input as the prompt.
+- **The terminal allows first:** the tool runs and `PostToolUse` fires. The hook is left waiting, with no signal, even after the turn ends.
+- **The terminal denies first,** with No or Esc: the turn ends with "Interrupted", and Claude sends the hook SIGTERM. No `Stop` and no `PostToolUseFailure` fire.
+- **A late hook answer**, after the terminal answered, is parsed and then ignored. That held with the session idle, in a later turn and while another prompt's dialog was open. The one exception: a late deny with `interrupt: true` that arrives while the tool the terminal allowed is still running stops that tool and the turn. A late plain deny at the same moment is ignored.
+- `$.turn.abort({ turnId })` from a mod timer works in two situations:
+  - mid-turn, it stops the turn (`isAborted: true`) with no interruption marker;
+  - with a dialog open, it closes the dialog, aborts the turn and sends the hook SIGTERM.
 
-- both behaviours above, in a plain terminal session;
-- what happens to the hook process when the terminal answers first: killed, stdin closed, or left waiting;
-- which kcap hooks fire after a terminal allow and after a terminal deny, and whether `post-tool-use` carries the same name and input as the prompt;
-- whether a hook deny with `interrupt: true` ends the turn (the engine's types have the field, but nobody has run it);
-- whether `$.turn.abort({ turnId })` from a mod timer ends the turn without dropping later plugin prompts (it did in one spike run);
-- whether it closes an open permission dialog, and whether the mod's timers fire while a dialog is open.
+  No `Stop` fires in either case.
+- The mod's timers keep firing while a dialog is open.
+- A plugin prompt still lands after each kind of interrupt: a hook deny with `interrupt: true`, a terminal Esc on a dialog, and `$.turn.abort`.
 
 **Not run anywhere:** steering end to end on Linux or a macOS VM (AI-6366), and the steering socket on Windows. This work adds nothing platform-specific to the socket, so it has the same gaps.
 
@@ -40,7 +47,7 @@
 
 | Surface | Change |
 |---|---|
-| Hook | When kcap's policy does not answer, the prompt is held through the steering socket if the daemon takes it, and recorded as today if not. The hook reports finished tools and turns to the same socket. |
+| Hook | When kcap's policy does not answer, the prompt is held through the steering socket if the daemon takes it, and recorded as today if not. The hook reports finished tools to the same socket. |
 | Daemon | Three new steering routes: `/permission`, `/settled` and `/interrupted`. The bridge raises an attached agent's prompt through the hosted flow, without running policy a second time. The attached runtime turns Escape into an interrupt. |
 | Mod (`kcap/steering`) | Declares the interrupt control on attach, keeps the main loop's turn id, and aborts the turn when `/next` says so. |
 | Server | Marks a prompt the daemon raised, and lets the owner answer it, both live and after a restart. Records "answered at the terminal". Cancels the prompts of a registration that ended. Lets Escape through to an attached agent that declares interrupt. |
@@ -65,7 +72,8 @@
    The route then waits for an answer.
 5. Meanwhile Claude shows its dialog, and the first answer wins.
    - **A remote answer first:** the server pushes the answer and the broker settles. The route replies with the decision, and the hook prints it. Claude closes the dialog and allows or denies. A deny carries the message "Denied in kcap", which the model sees.
-   - **The terminal first:** Claude goes on and ignores the hook. kcap's `post-tool-use` hook (the terminal allowed) or `stop` hook (it denied) posts `/settled`. The broker withdraws the prompt, the daemon tells the server it was answered at the terminal, and the route replies with no decision. The hook exits 0 with no output.
+   - **The terminal allows first:** Claude runs the tool and leaves the hook waiting. kcap's `post-tool-use` hook posts `/settled` with the tool's name and input. The broker withdraws the prompt, the daemon reports `terminal` to the server, and the route replies with no decision. The hook exits 0 with no output.
+   - **The terminal denies first:** Claude ends the turn and sends the hook SIGTERM, and no other hook fires. The route sees its connection close, withdraws the prompt and reports `terminal`.
 6. On this path the hook never exits 2 and never prints a decision that nobody gave. If anything fails, the dialog stays with the terminal.
 
 Why the command hook rather than a mod hook on `classic.PermissionRequest`:
@@ -78,7 +86,7 @@ Why the command hook rather than a mod hook on `classic.PermissionRequest`:
 
 | Where | Prompt the daemon raised | Record-only prompt (older CLI, no daemon or older server) |
 |---|---|---|
-| Terminal | Claude's dialog, as today. When a remote answer wins, the dialog closes and the tool runs or is refused. | As today |
+| Terminal | Claude's dialog, as today. When a remote answer wins, the dialog closes, and the tool runs or is refused, under the line "Allowed by PermissionRequest hook" or "Denied by PermissionRequest hook". | As today |
 | Web, desktop app and mobile, as the owner | The approval card with Allow and Deny, and the line "Also waiting at the terminal". When the terminal answers, the card ends with "Answered at the terminal". | "Waiting for approval at the terminal" |
 
 Only the owner can answer, with or without shared agent privileges, because attached agents are owner-only. The copy is in `AttachedAgentCopy` on both sides, and the web and mobile apps use the same words as the desktop app.
@@ -93,6 +101,10 @@ Only the owner can answer, with or without shared agent privileges, because atta
    - **Otherwise:** the daemon queues the interrupt, and the mod's next `/next` carries it. The mod polls every second. A queued interrupt expires after 10 s, so a late poll cannot stop a later turn.
 4. The mod calls `$.turn.abort({ turnId })`, with the id from the main loop's `turn.start`. Then it posts `/interrupted` with the result: aborted, or no turn was running. If the turn was aborted, the daemon withdraws the session's held prompts.
 
+`$.turn.abort` also closes an open dialog, so the held-prompt branch is a shortcut that skips the poll. It is not the only way through.
+
+**`interrupt: true` goes out only for an explicit Interrupt, never on a remote Deny.** A late deny with `interrupt: true` stops a tool that the terminal allowed a moment earlier. For an Interrupt, that is what the person asked for. For a Deny, it would undo the terminal's answer.
+
 ## Failure cases
 
 | Case | What happens |
@@ -100,8 +112,10 @@ Only the owner can answer, with or without shared agent privileges, because atta
 | The mod detaches, or Claude exits, with a prompt held | The broker settles `agent_gone`, the daemon resolves the server card as cancelled, and the route replies with no decision. If Claude is still running, its dialog stays. |
 | The daemon restarts with a prompt held | The hook's connection breaks. The hook records the prompt as today and exits 0, so the composer shows "Waiting for approval at the terminal" again. When the old registration ends, or the mod's new attach replaces it, the server cancels that registration's prompts, so nobody can answer the stale card. |
 | The server restarts with a prompt held | The tracker comes back empty, but the `InterruptIssued` event survives with its mark. The owner's answer goes through `PersistedInterruptResolver`, which can now reach an attached agent for a marked prompt. The answer is pushed to the daemon, and the daemon's wait on the server settles the broker. A record-only prompt stays with the terminal. |
-| A remote answer arrives after the terminal answered | There is a short window between the terminal's answer and the `/settled` notice. A remote answer can win on the server in that window. The hook prints it, and Claude ignores it because the dialog has closed. The card then shows the remote answer, although the terminal decided. The transcript shows what really happened. The window is as long as one hook takes to post. The probe checks that Claude ignores the late answer. If it does not, this plan stops. |
-| The terminal answered and Claude killed the hook | The route sees its connection close and withdraws the prompt. The `/settled` notice that follows finds nothing to settle. |
+| A remote answer arrives after the terminal allowed | There is a short window between the terminal's allow and the `/settled` notice. A remote answer can win on the server in that window. The hook prints it, and Claude ignores it (proven by the probe). The card then shows the remote answer, although the terminal decided. The transcript shows what really happened. The window is as long as `post-tool-use` takes to post. |
+| A remote answer arrives after the terminal denied | Claude has already sent the hook SIGTERM, so the route's reply has nowhere to go. The route withdraws the prompt as soon as the connection closes. |
+| A remote Interrupt arrives after the terminal allowed | The deny with `interrupt: true` stops the tool that is running, and the turn. This is what an Interrupt is for. |
+| Claude exits with a prompt held | The hook's connection closes, and the route reports `terminal`, unless the daemon already knows the attachment ended. In that case it reports `cancel`. |
 | An older daemon, server or mod | Older daemon: `/permission` returns 404, so the hook records the prompt only. Older server: the registration reply has no remote-approvals field, so the daemon replies `taken: false` and the hook records only. Older mod: it declares no controls, so Interrupt stays blocked. |
 | A web user resolves a prompt as "terminal" | Refused. Only the daemon connection that owns the agent may record a prompt as answered at the terminal. |
 
@@ -109,7 +123,7 @@ Only the owner can answer, with or without shared agent privileges, because atta
 
 The owner agreed to all three.
 
-1. **Hosted agents too.** Hosted and attached agents share the relay that reports a terminal answer as a deny. For both, a prompt withdrawn because the tool finished is reported as `terminal`, and one withdrawn because the agent, the daemon or the hook went away is reported as `cancel`. This fixes the hosted cards too.
+1. **Hosted agents too.** Hosted and attached agents share the relay that reports a terminal answer as a deny. For both, a prompt withdrawn because the tool finished is reported as `terminal`, and one withdrawn because the agent or the daemon went away is reported as `cancel`. This fixes the hosted cards too. A steered prompt whose hook went away is reported as `terminal`, because that is how a terminal deny looks. The hosted bridge cannot see that, so a hosted prompt the terminal denied stays open. That is a loose end.
 2. **Mobile** is in the server branch, limited to reading the per-request flag. Anything more becomes a loose end.
 3. **The probe** runs real Claude processes on this Mac. They load only the probe's plugins and no user settings, and run with none of this session's environment, so neither the installed kcap nor its daemon sees them.
 
@@ -132,29 +146,32 @@ The server branch merges first.
 
 ### Step 1: Probe (scratch work, nothing merges; this is the gate)
 
-- [ ] **Build** in the session scratchpad:
+- [x] **Build** in the session scratchpad:
   - a plugin whose `PermissionRequest` command hook waits for its answer on a file and logs what happens to it;
-  - loggers for `PostToolUse`, `PostToolUseFailure` and `Stop`;
-  - a mod that logs the turn ids from `turn.start` and calls `$.turn.abort` from `$.clock.every` when a trigger file appears.
-- [ ] **Run** Claude in tmux with them, and record:
+  - loggers for `PreToolUse`, `PostToolUse`, `PostToolUseFailure`, `Notification`, `UserPromptSubmit` and `Stop`;
+  - a mod that logs the turn ids from `turn.start`, and on a trigger file either calls `$.turn.abort` or submits a prompt, from `$.clock.every`.
+- [x] **Run** Claude in tmux with `--setting-sources project --permission-mode default`, the two probe plugins and an empty environment. Results:
 
-| Case | What to record |
+| Case | Result |
 |---|---|
-| The hook waits | Whether the dialog is shown |
-| The hook allows first | Whether the dialog closes and the tool runs |
-| The hook denies first: with a message, then with `interrupt: true` | Whether the model sees the message; whether the turn ends |
-| The terminal allows first, then the hook answers | What happens to the hook process; whether the late answer is ignored; which hooks fire, with what name and input |
-| The terminal denies first | Which hooks fire |
-| `$.turn.abort` during a turn | Whether the turn ends and the next plugin prompt still lands |
-| `$.turn.abort` with a dialog open | Whether the dialog closes; whether timers fire while it is open |
+| The hook waits | The dialog is shown |
+| The hook allows first | The dialog closes, the tool runs, and `PostToolUse` fires |
+| The hook denies first, with a message | The model sees the message. No `PostToolUseFailure` fires, only `Stop` at the end of the turn |
+| The hook denies first, with `interrupt: true` | The turn ends with "Interrupted". No `Stop` fires. A plugin prompt still lands afterwards |
+| The terminal allows first | The tool runs and `PostToolUse` fires with the prompt's name and input. The hook is left waiting, with no signal |
+| Then the hook answers late: idle, during a later turn, or during another prompt's dialog | Parsed, then ignored |
+| Then the hook answers late with `interrupt: true`, while the allowed tool still runs | The tool is stopped and the turn ends in error |
+| Then the hook answers late with a plain deny, while the allowed tool still runs | Ignored. The tool finishes |
+| The terminal denies first, with No or Esc | The turn ends with "Interrupted". The hook gets SIGTERM. No `Stop` and no `PostToolUseFailure` fire |
+| `$.turn.abort` during a turn | The turn stops (`isAborted: true`) with no marker. No `Stop` fires. A plugin prompt still lands afterwards |
+| `$.turn.abort` with a dialog open | The dialog closes, the turn is aborted and the hook gets SIGTERM. A plugin prompt still lands afterwards |
+| The mod's timers while a dialog is open | They keep firing |
 
-- [ ] **Gate.** The probe passes when all three are true:
-  - the dialog shows while the hook waits;
-  - Claude ignores a hook answer that comes after the terminal answered;
-  - after a terminal deny, some hook fires that kcap can report.
-
-  If any of them fails, stop and bring the results back to the owner. If only the abort cases fail with a dialog open, the plan stands, because an interrupt during a held prompt goes through the hook.
-- [ ] **Record** the results in this plan, and commit that change alone: `Record the remote approvals probe's results`.
+- [x] **Gate: passed.**
+  - The dialog shows while the hook waits.
+  - Claude ignores a late answer, except a late `interrupt: true` while the allowed tool runs. That exception is why `interrupt: true` goes out only for an Interrupt.
+  - After a terminal allow, `post-tool-use` reports the tool. After a terminal deny, no hook reports it, but the hook's own SIGTERM does. So the route watches its connection, and `stop` is dropped from the plan.
+- [x] **Record** the results in this plan, and commit that change alone: `Record the remote approvals probe's results`.
 
 ### Server branch
 
@@ -200,10 +217,11 @@ The server branch merges first.
   - Otherwise, an attached entry into `LocalPermissionBridge`:
     - register the prompt, publish it to the desktop app and start the server leg;
     - reply with the decision, or with none;
-    - watch the connection, and withdraw the prompt when the hook goes away.
+    - watch the connection, and withdraw the prompt when it closes. A closed connection is how a terminal deny shows: Claude sends the hook SIGTERM and runs no other hook.
   - What the daemon reports to the server for a prompt, hosted or attached:
     - withdrawn because the tool finished (`tool_settled`): `terminal`;
-    - the agent went away, the daemon shut down, or the hook went away: `cancel`.
+    - a steered hook's connection closed: `terminal`, unless the attachment already ended;
+    - the agent went away, or the daemon shut down: `cancel`.
   - Tests in `Capacitor.Cli.Daemon.Tests.Unit`, for the steering routes and the bridge.
   - Commit: `Hold a steered session's prompt for a remote answer`
 - [ ] **C2. `/settled`.**
@@ -215,7 +233,7 @@ The server branch merges first.
     - the daemon replies 404 or `taken: false`;
     - the transport fails before the wait;
     - the transport fails during the wait.
-  - In `ClaudeHookCommand`, `post-tool-use`, `post-tool-use-failure`, `stop` and `subagent-stop` post `/settled` when the session has no hosting daemon and the steering socket is listening. Each post is capped at 1 s, like the hosted notices.
+  - In `ClaudeHookCommand`, `post-tool-use` and `post-tool-use-failure` post `/settled` when the session has no hosting daemon and the steering socket is listening. Each post is capped at 1 s, like the hosted notices.
   - Measure the cost of one connect per tool call. If it is noticeable, send the notice only while a held prompt marks the session.
   - Tests in `Capacitor.Cli.Tests.Unit`, against a fake steering server on a `[TempDir("short")]` socket.
   - Commit: `Send a terminal session's prompts to its steering daemon`
@@ -253,3 +271,4 @@ The server branch merges first.
 
 - Answering a steered session's questions (`AskUserQuestion`) remotely. They keep the record-only path. This is a loose end.
 - Steering on Linux, a macOS VM and Windows (AI-6366).
+- A hosted prompt that the terminal denied stays open on the server. The hosted bridge's `HttpListener` cannot see its hook get SIGTERM, and no `Stop` fires. This is a loose end.
