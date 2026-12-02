@@ -252,7 +252,13 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
             while (await _pendingTurns.Reader.WaitToReadAsync(ct).ConfigureAwait(false)) {
                 while (_pendingTurns.Reader.TryRead(out var turn)) {
-                    await _turnGate.WaitAsync(ct).ConfigureAwait(false);
+                    try {
+                        await _turnGate.WaitAsync(ct).ConfigureAwait(false);
+                    } catch (OperationCanceledException) {
+                        // Terminal drains only what is still queued; a turn already taken is settled here.
+                        turn.Written?.TrySetException(new InputNotAdmittedException("Antigravity engine runtime is terminal; this input was dropped."));
+                        throw;
+                    }
 
                     try {
                         await RunTurnAsync(turn, ct).ConfigureAwait(false);
@@ -277,6 +283,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             // The gate keeps user turns apart, so a turn already open here is one the engine started itself.
             while (true) {
                 TurnState? ahead;
+                Task?      cancelOut;
 
                 lock (_clockLock) {
                     lock (_stateLock) {
@@ -285,11 +292,18 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                             return;
                         }
 
-                        ahead = _turn;
-                        if (ahead is null) _turn = turn;
+                        // A cancel names the cascade, so one still out when its run already ended would cancel this turn.
+                        ahead     = _turn;
+                        cancelOut = ahead is null ? _cancelling?.CancelDone?.Task : null;
+                        if (ahead is null && cancelOut is null) _turn = turn;
                     }
 
-                    if (ahead is null) ActivityClock?.SetTurnInFlight(true);
+                    if (ahead is null && cancelOut is null) ActivityClock?.SetTurnInFlight(true);
+                }
+
+                if (cancelOut is not null) {
+                    await cancelOut.WaitAsync(ct).ConfigureAwait(false);
+                    continue;
                 }
 
                 if (ahead is null) break;

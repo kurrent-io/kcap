@@ -654,6 +654,43 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(2);
     }
 
+    /// <summary>A cancel names the cascade, not a run: one still out after its run ended would cancel the next
+    /// message's run, so that message waits for it.</summary>
+    [Test]
+    public async Task A_message_waits_for_a_cancel_still_out_after_its_run_ended() {
+        var cancel = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new FakeEngineClient {
+            Handler = (method, _, ct) => method == "CancelCascadeInvocation" ? cancel.Task.WaitAsync(ct) : FakeEngineClient.Default(method),
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+
+        try {
+            var stream = await client.NextSubscription();
+            stream.TryWrite(EngineFrames.Status("RUNNING"));
+            stream.TryWrite(EngineFrames.Planner(1, "background"));
+            await NextOf(rt, AcpEventKind.AssistantText);
+
+            var escape = rt.SendSpecialKeyAsync("Escape");
+            await client.NextCall("CancelCascadeInvocation");
+            stream.TryWrite(EngineFrames.Status("IDLE"));
+            stream.TryWrite(EngineFrames.Planner(2, "settled", status: "IDLE"));
+            await NextOf(rt, AcpEventKind.AssistantText);
+
+            var next = rt.SendUserInputAndWaitForWriteAsync("next");
+            await Task.Delay(TimeSpan.FromMilliseconds(200));
+            await Assert.That(next.IsCompleted).IsFalse();
+            await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(0);
+
+            cancel.TrySetResult(EngineFrames.Json("{}"));
+            await escape.WaitAsync(TimeSpan.FromSeconds(10));
+            await next.WaitAsync(TimeSpan.FromSeconds(10));
+
+            await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(1);
+        } finally {
+            cancel.TrySetResult(EngineFrames.Json("{}"));
+        }
+    }
+
     /// <summary>When the engine answers neither the send nor the status read, whether the message reached it cannot
     /// be known, and the agent stops rather than run a second message beside it.</summary>
     [Test]
