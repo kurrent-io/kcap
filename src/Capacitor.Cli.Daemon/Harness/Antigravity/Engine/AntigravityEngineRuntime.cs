@@ -686,6 +686,9 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 turn.CancelLanded = true;
                 if (_turn is { } run && run.UnderCancelOf == turn) run.CancelLanded = true;
             }
+
+            // An IDLE that came before the cancel's reply did not end the turn, and the engine sends no other.
+            if (_translator.RunStatus == IdleStatus) NoteRunStatus(IdleStatus);
         } catch (Exception ex) {
             lock (_stateLock) {
                 turn.Interrupted = false;

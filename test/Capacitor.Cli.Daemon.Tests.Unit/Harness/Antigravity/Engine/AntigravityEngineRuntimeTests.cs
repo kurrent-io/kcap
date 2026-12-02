@@ -438,6 +438,34 @@ public class AntigravityEngineRuntimeTests {
         await client.NextCall("CancelCascadeInvocation");
     }
 
+    /// <summary>An IDLE the engine sends before it answers the cancel ends nothing on its own, since no run was seen;
+    /// once the cancel lands it is the turn's end, and the engine sends no other.</summary>
+    [Test]
+    public async Task An_escape_whose_idle_arrives_before_the_cancel_reply_ends_the_turn() {
+        var cancel = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new FakeEngineClient {
+            Handler = (method, _, ct) => method == "CancelCascadeInvocation" ? cancel.Task.WaitAsync(ct) : FakeEngineClient.Default(method),
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+
+        try {
+            var stream = await client.NextSubscription();
+            await rt.SendUserInputAndWaitForWriteAsync("work");
+
+            var escape = rt.SendSpecialKeyAsync("Escape");
+            await client.NextCall("CancelCascadeInvocation");
+            stream.TryWrite(EngineFrames.Planner(1, "stopping", status: "IDLE"));
+            await NextOf(rt, AcpEventKind.AssistantText);
+
+            cancel.TrySetResult(EngineFrames.Json("{}"));
+            await escape.WaitAsync(TimeSpan.FromSeconds(10));
+
+            await Idle(rt);
+        } finally {
+            cancel.TrySetResult(EngineFrames.Json("{}"));
+        }
+    }
+
     /// <summary>The engine runs a long command in the background: the turn ends while it runs, and its result
     /// arrives later. An ordinary turn end must leave that call open for it.</summary>
     [Test]
