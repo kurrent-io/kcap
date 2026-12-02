@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Telemetry;
 using Capacitor.Cli.Core.Telemetry.Catalog;
 
@@ -22,6 +23,23 @@ public class DesktopTelemetryTests {
         telemetry.Funnel.EditionOffered();
 
         await Assert.That(sink.Events[^1].Properties["source"]!.GetValue<string>()).IsEqualTo("desktop");
+    }
+
+    [Test]
+    public async Task Desktop_events_carry_edition_org_and_logged_in() {
+        var startup = TelemetryStartup.ForDesktopApp(
+            "https://acme.kcap.ai", AuthEndpoints.DefaultSignupUrl, UnsavedConsent.Share, HostsSettings.DefaultTelemetry, TelemetryEdition.Cloud);
+        var sink      = new RecordingTelemetrySink();
+        var telemetry = CliTelemetry.Start(startup, Config.Root, TimeProvider.System, () => sink);
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        telemetry.AddSharedProperty("logged_in", true);
+
+        telemetry.Funnel.EditionOffered();
+
+        var e = sink.Events[^1];
+        await Assert.That(e.Properties["edition"]!.GetValue<string>()).IsEqualTo("cloud");
+        await Assert.That(e.Properties["logged_in"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(e.Properties["org"]!.GetValue<string>()).IsEqualTo("acme");
     }
 
     [Test]

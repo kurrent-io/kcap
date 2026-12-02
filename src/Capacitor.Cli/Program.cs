@@ -663,7 +663,13 @@ switch (command) {
             case "knowledge":
                 return await Run<McpKnowledgeServer>().RunAsync();
             case "pass":
-                return await Run<McpPassServer>().RunAsync(config, telemetryStartup);
+            {
+                // The local read, as for `logged_in` on every other run: never a request on the start-up path.
+                var loggedIn = false;
+                try { loggedIn = await sp.GetRequiredService<TokenStore>().LoadForProfileAsync(profiles.Name) is not null; } catch { /* ignored */ }
+
+                return await Run<McpPassServer>().RunAsync(config, telemetryStartup, loggedIn);
+            }
             default:
                 Console.Error.WriteLine($"Unknown mcp subcommand: {args[1]}");
 

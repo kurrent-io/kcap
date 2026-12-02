@@ -27,9 +27,14 @@ public sealed record TelemetryStartup(
 
     /// <summary>The desktop app's own facade: its events carry the <c>desktop</c> source, its disclosure is
     /// shown on screen, and its eager captures flush off the calling thread.</summary>
-    public static TelemetryStartup ForDesktopApp(string? serverUrl, string signupUrl, UnsavedConsent unsaved = UnsavedConsent.Share) =>
+    public static TelemetryStartup ForDesktopApp(
+            string? serverUrl, string signupUrl, UnsavedConsent unsaved = UnsavedConsent.Share,
+            string? endpoint = null, TelemetryEdition edition = TelemetryEdition.None) =>
         new("app", serverUrl, signupUrl, Suppressed: false,
-            Debug: Environment.GetEnvironmentVariable("KCAP_TELEMETRY_DEBUG") == "1", DesktopSource, unsaved);
+            Debug: Environment.GetEnvironmentVariable("KCAP_TELEMETRY_DEBUG") == "1", DesktopSource, unsaved) {
+            Endpoint = endpoint ?? HostsSettings.DefaultTelemetry,
+            Edition  = edition,
+        };
 
     /// <summary>
     /// The app-spawned-child marker: consumed for telemetry suppression and removed from the

@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -40,6 +41,22 @@ public class TelemetryEndpointTests : IDisposable {
         var timestamps = JsonNode.Parse(body)!["batch"]!.AsArray()
             .Select(e => DateTimeOffset.Parse(e!["timestamp"]!.GetValue<string>(), CultureInfo.InvariantCulture));
         await Assert.That(timestamps).IsEquivalentTo([sent]);
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll().Count).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task Desktop_sends_to_the_profiles_telemetry_host() {
+        _host.Given(Request.Create().WithPath("/batch/").UsingPost()).RespondWith(Response.Create().WithStatusCode(200));
+        var startup = TelemetryStartup.ForDesktopApp(
+            "https://kcap.example", "https://signup.example", UnsavedConsent.Share, _host.Urls[0], TelemetryEdition.SelfHosted);
+        TelemetrySpool.For(Config.Root).Append([Event("parked")]);
+
+        var sink = CliTelemetry.LiveSink(startup, Config.Root, TimeProvider.System);
+        sink.Enqueue(Event("first_run"));
+
+        await Assert.That(await sink.FlushAsync("device-1", TimeSpan.FromSeconds(5))).IsTrue();
+
+        await Assert.That(_host.LogEntries.Count).IsEqualTo(1);
         await Assert.That(TelemetrySpool.For(Config.Root).DrainAll().Count).IsEqualTo(1);
     }
 

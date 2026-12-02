@@ -35,8 +35,8 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
     /// follow-up.</summary>
     readonly ConcurrentDictionary<string, StartPassBody> _awaiting = new(StringComparer.Ordinal);
 
-    public async Task<int> RunAsync(ConfigRoot config, TelemetryStartup startup) {
-        var telemetry = CliTelemetry.Start(startup with { Command = "mcp-server" }, config, time);
+    public async Task<int> RunAsync(ConfigRoot config, TelemetryStartup startup, bool loggedIn) {
+        var telemetry = StartTelemetry(startup, config, time, loggedIn);
 
         await using var mcp = new McpTelemetry(telemetry, config, ServerName, BuildToolsList().Select(t => t.Name).ToHashSet(), time);
 
@@ -49,6 +49,15 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
         await ServeAsync(reader, writer, mcp.ToolCalled);
 
         return 0;
+    }
+
+    internal static CliTelemetry StartTelemetry(
+            TelemetryStartup startup, ConfigRoot config, TimeProvider time, bool loggedIn, Func<ITelemetrySink>? sink = null) {
+        var mcp       = startup with { Command = "mcp-server" };
+        var telemetry = sink is null ? CliTelemetry.Start(mcp, config, time) : CliTelemetry.Start(mcp, config, time, sink);
+        telemetry.AddSharedProperty("logged_in", loggedIn);
+
+        return telemetry;
     }
 
     internal async Task ServeAsync(TextReader reader, TextWriter writer, Action<string, bool, TimeSpan>? toolCalled = null) {

@@ -151,12 +151,14 @@ public partial class App : Application {
             else platformAbout();
         });
         // A live facade creates the device id and the spool under the config root being removed.
+        var telemetryProfile = DesktopTelemetryProfile.Resolve(_config, _serverEnv, _localRoot);
         _telemetry   = CliTelemetry.Start(
             DesktopTelemetry(_uninstallMode, _endpoints.SignupUrl,
-                UsageDataEdition.ForDesktop(_config, _localRoot, LocalEditionSupported)),
+                UsageDataEdition.ForDesktop(_config, _localRoot, LocalEditionSupported), telemetryProfile),
             _config, _time);
         _usageNotice = new UsageDataNotice(_telemetry, _config);
         _foreignHttp = new ServiceCollection().AddAppForeignHttp(_config, _serverEnv).BuildValidated();
+        AddLoggedIn(_telemetry, telemetryProfile);
 #pragma warning disable RS0030 // the one store the ban points every other site at
         _appState = new AppStateStore(_config.Path("app-state.json"));
 #pragma warning restore RS0030
@@ -170,9 +172,27 @@ public partial class App : Application {
         _startupState = state;
     }
 
+    // The local token read only: a request on the start path would make launch wait on the network.
+    void AddLoggedIn(CliTelemetry telemetry, DesktopTelemetryProfile profile) {
+        if (!telemetry.Enabled) return;
+
+        var loggedIn = false;
+        try {
+            loggedIn = profile.ServerUrl is not null && profile.ProfileName is { } name
+                && _foreignHttp.GetRequiredService<TokenStore>().LoadForProfileAsync(name).GetAwaiter().GetResult() is not null;
+        } catch { /* ignored */ }
+
+        telemetry.AddSharedProperty("logged_in", loggedIn);
+    }
+
     internal static TelemetryStartup DesktopTelemetry(
-            UninstallMode? uninstall, string signupUrl, UnsavedConsent unsaved = UnsavedConsent.Share) =>
-        TelemetryStartup.ForDesktopApp(serverUrl: null, signupUrl, unsaved) with { Suppressed = uninstall is not null };
+            UninstallMode? uninstall, string signupUrl, UnsavedConsent unsaved = UnsavedConsent.Share,
+            DesktopTelemetryProfile? profile = null) {
+        profile ??= DesktopTelemetryProfile.Default;
+
+        return TelemetryStartup.ForDesktopApp(profile.ServerUrl, signupUrl, unsaved, profile.Endpoint, profile.Edition)
+            with { Suppressed = uninstall is not null };
+    }
 
     /// The authenticated lanes. They cannot join <see cref="_foreignHttp"/>: their handlers need a
     /// resolved server, and the app starts before a profile has named one. Process-lifetime for the
