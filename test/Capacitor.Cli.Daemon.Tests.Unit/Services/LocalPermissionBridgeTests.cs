@@ -1664,7 +1664,7 @@ sealed class FakeServerConnection(Func<string, string?, JsonElement?, JsonElemen
     : ServerConnection(new() { Name = "test", ServerUrl = "http://127.0.0.1:1" }, new FixedCredentialSource(),
         NullLoggerFactory.Instance, NullLogger<ServerConnection>.Instance, TimeProvider.System) {
     public List<Call> Calls { get; } = [];
-    public List<(string SessionId, string RequestId, PermissionDecision Decision)> Responds { get; } = [];
+    public List<(string SessionId, string RequestId, PermissionDecision Decision, string? SettledBy)> Responds { get; } = [];
 
     /// Scripted legs. Null = compose through RequestPermissionAsync via `respond`.
     public Func<CancellationToken, Func<bool>, Task<string>>? BeginScript { get; set; }
@@ -1689,7 +1689,12 @@ sealed class FakeServerConnection(Func<string, string?, JsonElement?, JsonElemen
             : Task.FromResult(new PermissionDecision("allow", null, null));
 
     public override Task<RespondOutcome> RespondToPermissionAsync(string sessionId, string serverRequestId, PermissionDecision decision) {
-        Responds.Add((sessionId, serverRequestId, decision));
+        Responds.Add((sessionId, serverRequestId, decision, null));
+        return Task.FromResult(RespondScript());
+    }
+
+    public override Task<RespondOutcome> SettleAsync(string sessionId, string serverRequestId, PermissionDecision decision, string settledBy) {
+        Responds.Add((sessionId, serverRequestId, decision, settledBy));
         return Task.FromResult(RespondScript());
     }
 
