@@ -841,17 +841,11 @@ public static partial class DaemonRunner {
 
         LogDaemonStarting(logger, config.Name, config.ServerUrl);
 
-        // if the previous daemon under this name vanished without
-        // releasing its lock, it was SIGKILLed (macOS jetsam/OOM, `kill -9`),
-        // lost power, or crashed hard — none of which the dying process can
-        // log. Emit a breadcrumb now so the otherwise-silent death is on the
-        // record. This is safe even for a `--await-lock` restart-after-update
-        // handoff: DaemonLock.Dispose now deletes the outgoing daemon's PID
-        // file *before* releasing the flock, so a clean handoff leaves nothing
-        // for us to find — a leftover PID file here is a real hard death (e.g.
-        // the outgoing daemon was OOM-killed mid-handoff) and worth recording.
+        // A hard death leaves the lock for the OS to release and cannot log itself, so record it here. A clean
+        // `--await-lock` handoff deletes its PID file before releasing the lock, so it never lands here.
         if (daemonLock.PriorExitWasUnclean) {
-            LogPriorUncleanExit(logger, config.Name, daemonLock.PriorHolderPid?.ToString() ?? "unknown");
+            var (cause, advice) = UncleanExitWording(CurrentPlatform(), IsSupervised(config.Name));
+            LogPriorUncleanExit(logger, config.Name, daemonLock.PriorHolderPid?.ToString() ?? "unknown", cause, advice);
         }
 
         var connection = host.Services.GetRequiredService<ServerConnection>();
@@ -1285,6 +1279,28 @@ public static partial class DaemonRunner {
     internal static bool IsSupervised(string resolvedName) =>
         SupervisionDetector.DetectCurrent(DaemonStore.Sanitize(resolvedName), hasLogFile: false)
             == SupervisionMode.Supervised;
+
+    /// <summary>What can kill a daemon without a shutdown on <paramref name="platform"/>, and what to do about it: a
+    /// supervised daemon was already restarted by its supervisor, so service-install advice would send the user to
+    /// install what they already run.</summary>
+    internal static (string Cause, string Advice) UncleanExitWording(OSPlatform platform, bool supervised) {
+        var cause = platform == OSPlatform.Windows
+            ? "a forced end (Task Manager, `taskkill /F`, `Stop-Process -Force`), running out of memory, a power loss, or a hard native crash"
+            : platform == OSPlatform.OSX
+                ? "an uncatchable kill (jetsam/OOM, `kill -9`), a power loss, or a hard native crash"
+                : "an uncatchable kill (the OOM killer, `kill -9`), a power loss, or a hard native crash";
+
+        var advice = supervised
+            ? "Its supervisor started this daemon again."
+            : "If this recurs, run the daemon as a supervised service (`kcap daemon service install`) so it restarts on its own.";
+
+        return (cause, advice);
+    }
+
+    static OSPlatform CurrentPlatform() =>
+        OperatingSystem.IsWindows() ? OSPlatform.Windows
+        : OperatingSystem.IsMacOS() ? OSPlatform.OSX
+        : OSPlatform.Linux;
 
     /// <summary>
     /// Exit code for the local name-lock refusal (another kcap-daemon already holds
@@ -1981,8 +1997,8 @@ public static partial class DaemonRunner {
     [LoggerMessage(Level = LogLevel.Warning, Message = "KCAP_ACP_DEBUG_FRAMES is enabled — ACP Debug logs may now contain full prompts, tool arguments, and file contents from every hosted Cursor session. Disable in any shared or persistently-logged environment.")]
     static partial void LogAcpDebugFramesEnabled(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Previous '{Name}' daemon (PID {Pid}) exited WITHOUT a graceful shutdown — its lock was left for the kernel to release. That is the signature of an uncatchable kill (macOS jetsam/OOM, `kill -9`), a power loss, or a hard native crash; an in-process signal handler cannot record it. If this recurs, run the daemon as a supervised service (`kcap daemon service install`) so it auto-restarts.")]
-    static partial void LogPriorUncleanExit(ILogger logger, string name, string pid);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Previous '{Name}' daemon (PID {Pid}) exited WITHOUT a graceful shutdown — its lock was left for the operating system to release. That is the signature of {Cause}; the dying process cannot record it. {Advice}")]
+    static partial void LogPriorUncleanExit(ILogger logger, string name, string pid, string cause, string advice);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Lifetime: ApplicationStopping fired")]
     static partial void LogLifetimeStopping(ILogger logger);
