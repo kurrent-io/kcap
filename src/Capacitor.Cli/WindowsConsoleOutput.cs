@@ -15,7 +15,7 @@ static partial class WindowsConsoleOutput {
         if (!OperatingSystem.IsWindows()) return;
 
         var (console, utf8Out, utf8Error, asciiDecoration) =
-            For(command, Console.IsOutputRedirected, Console.IsErrorRedirected, GetConsoleOutputCP());
+            For(command, Console.IsOutputRedirected, Console.IsErrorRedirected, GetConsoleOutputCP(), GetConsoleWindow() != 0);
 
         if (console) Console.OutputEncoding = Encoding.Unicode;
         if (utf8Out) Console.SetOut(Utf8Writer(Console.OpenStandardOutput(), asciiDecoration));
@@ -27,14 +27,16 @@ static partial class WindowsConsoleOutput {
     /// goes to an agent's shell tool, a pipe or a file, which read UTF-8. The MCP servers and the status line
     /// write UTF-8 to the raw output stream themselves.
     /// <para>Windows PowerShell decodes a native command's piped or captured output with the console's code page,
-    /// so while a console is attached on any page but UTF-8, kcap's own decoration goes out as ASCII, which every
-    /// reader decodes alike; what it prints of the user's content stays UTF-8. A code page of 0 is no console.</para></summary>
+    /// so while a console with a window is attached on any page but UTF-8, kcap's own decoration goes out as ASCII,
+    /// which every reader decodes alike; what it prints of the user's content stays UTF-8. A code page of 0 is no
+    /// console. A console with no window is one a parent made hidden (the desktop app's <c>CreateNoWindow</c>), so no
+    /// shell is reading it and the parent parses the UTF-8 lines as written.</para></summary>
     internal static (bool Console, bool Utf8Out, bool Utf8Error, bool AsciiDecoration) For(
-            string command, bool outputRedirected, bool errorRedirected, uint consoleCodePage) =>
+            string command, bool outputRedirected, bool errorRedirected, uint consoleCodePage, bool consoleWindow) =>
         command is "mcp" or "statusline"
             ? default
             : (!outputRedirected && !errorRedirected, outputRedirected, errorRedirected,
-               (outputRedirected || errorRedirected) && consoleCodePage is not (0 or Utf8CodePage));
+               (outputRedirected || errorRedirected) && consoleWindow && consoleCodePage is not (0 or Utf8CodePage));
 
     internal static TextWriter Utf8Writer(Stream stream, bool asciiDecoration = false) {
         TextWriter writer = new StreamWriter(stream, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)) { AutoFlush = true };
@@ -44,4 +46,7 @@ static partial class WindowsConsoleOutput {
 
     [LibraryImport("kernel32.dll")]
     private static partial uint GetConsoleOutputCP();
+
+    [LibraryImport("kernel32.dll")]
+    private static partial nint GetConsoleWindow();
 }
