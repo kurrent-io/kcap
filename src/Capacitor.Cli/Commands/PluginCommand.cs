@@ -2747,6 +2747,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                 break;
             case TomlConfigFile.Outcome.Failed:
                 await env.Stderr.WriteLineAsync(GrokMcpNotDisabled(grok));
+                _refreshFailed = true;
                 break;
         }
 

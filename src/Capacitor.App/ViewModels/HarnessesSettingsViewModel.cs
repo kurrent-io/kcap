@@ -175,12 +175,16 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
 
     internal Task ToggleConnectionAsync(HarnessSettingsRow row) => ConfigureAsync(row, record: !row.IsConfigured, tools: row.Tools);
 
-    internal Task ToggleToolsAsync(HarnessSettingsRow row) => ConfigureAsync(row, record: row.IsConfigured, tools: !row.Tools);
+    /// Each member keeps its own recording, and a member that takes no tools is left alone.
+    internal Task ToggleToolsAsync(HarnessSettingsRow row) =>
+        ConfigureAsync(row, record: row.IsConfigured, tools: !row.Tools, toolsOnly: true);
 
     internal Task ConnectAsync(HarnessSettingsRow row) => ConfigureAsync(row, record: true, tools: row.Tools, repair: true);
 
-    async Task ConfigureAsync(HarnessSettingsRow row, bool record, bool tools, bool repair = false) {
+    async Task ConfigureAsync(HarnessSettingsRow row, bool record, bool tools, bool repair = false, bool toolsOnly = false) {
         if (Busy || Scanning || !Rows.Contains(row)) return;
+        IReadOnlyList<HarnessId> members = toolsOnly ? [.. row.Members.Where(HarnessSettingsRow.OffersToolsFor)] : row.Members;
+        var wanted = members.ToDictionary(m => m, m => toolsOnly ? row.WiredOf(m) == true : record);
         if (!row.OffersTools) tools = record;
         var off = !record && !tools;
         Busy = true;
@@ -205,8 +209,11 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
             // Removal warnings mean something stayed; install warnings mean something did not land.
             var removed = "";
             var installed = "";
-            foreach (var member in row.Members) {
-                var (memberResult, memberRemoved, memberInstalled) = await ConfigureMemberAsync(row, member, record, tools, off, repair);
+            foreach (var member in members) {
+                var memberRecord = wanted[member];
+                var memberTools = HarnessSettingsRow.OffersToolsFor(member) ? tools : memberRecord;
+                var (memberResult, memberRemoved, memberInstalled) =
+                    await ConfigureMemberAsync(row, member, memberRecord, tools, !memberRecord && !memberTools, repair);
                 removed = Joined(removed, memberRemoved);
                 installed = Joined(installed, memberInstalled);
                 result = memberResult with { Stderr = Joined(result.Stderr, memberResult.Stderr) };
@@ -229,7 +236,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
                     failed, result.Stderr);
             else if (wired is null)
                 row.Report("The command finished, but the connection could not be verified. Rescan to check it.", "Could not verify the change");
-            else if (wired.Value != record)
+            else if (members.Any(m => row.WiredOf(m) != wanted[m]))
                 row.Report(record ? "Recording is not configured yet. Try connecting again." : "Some recording setup remains. Try disconnecting again.", failed);
             else {
                 row.Report(off

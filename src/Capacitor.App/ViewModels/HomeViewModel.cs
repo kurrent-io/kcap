@@ -2050,12 +2050,14 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
 
     /// Read against the draft's machine, not the current selection, which may have moved during an upload.
     string? HarnessErrorFor(LaunchDraft draft) {
-        var options = HostedHarnessCatalog.Build(draft.Remote
+        var advertised = draft.Remote
             ? FindMachine(_currentDaemons, draft.Machine, _lastViewerId)?.SupportedVendors
-            : _currentLocalVendors);
-        var harness = options.FirstOrDefault(o => string.Equals(o.Vendor, draft.Vendor, StringComparison.OrdinalIgnoreCase));
-        if (harness is { Available: true }) return null;
-        harness ??= HostedHarnessCatalog.OptionFor(options, draft.Vendor);
+            : _currentLocalVendors;
+        var options = HostedHarnessCatalog.Build(advertised);
+        var harness = HostedHarnessCatalog.OptionFor(options, draft.Vendor);
+        // A merged entry is available when any member is; the draft launches its own vendor.
+        if (harness is { Available: true }
+         && (advertised is null || advertised.Contains(draft.Vendor, StringComparer.OrdinalIgnoreCase))) return null;
         return options.Any(o => o.Available)
             ? HarnessUnavailableMessage(harness?.Label ?? draft.Vendor, draft.Remote ? draft.Machine : null)
             : NoHarnessesNotice(draft.Remote ? draft.Machine : null);

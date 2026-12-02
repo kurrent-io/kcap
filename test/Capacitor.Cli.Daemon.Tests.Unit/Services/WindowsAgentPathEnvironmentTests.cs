@@ -53,8 +53,17 @@ public class WindowsAgentPathEnvironmentTests {
     [Test]
     public async Task Merging_skips_directories_already_searched_and_entries_a_launch_could_resolve_relative_to_its_repository() {
         var merged = WindowsAgentPathEnvironment.Merged(Startup,
-            @"c:\users\me\appdata\roaming\npm\;""C:\Program Files\Agent"";%NVM_HOME%;bin;C:\Users\me\.grok\bin;C:\Users\me\.grok\bin");
+            @"c:\users\me\appdata\roaming\npm\;""C:\Program Files\Agent"";%NVM_HOME%;C:\Tools\%MISSING%\bin;bin;C:\Users\me\.grok\bin;C:\Users\me\.grok\bin");
 
         await Assert.That(merged).IsEqualTo($@"{Startup};C:\Program Files\Agent;C:\Users\me\.grok\bin");
+    }
+
+    [Test]
+    public async Task Merging_stops_before_the_PATH_passes_what_cmd_reads() {
+        var startup = @"C:\" + new string('a', 8180);
+
+        var merged = WindowsAgentPathEnvironment.Merged(startup, @"C:\b;C:\" + new string('c', 20));
+
+        await Assert.That(merged).IsEqualTo($@"{startup};C:\b");
     }
 }

@@ -77,4 +77,23 @@ public class GrokKcapMcpTests {
         await Assert.That(GrokKcapMcp.Disable(Paths)).IsEqualTo(TomlConfigFile.Outcome.Unchanged);
         await Assert.That(File.ReadAllText(Paths.ConfigToml)).IsEqualTo("disabled_mcp_servers = \"all\"\n");
     }
+
+    [Test]
+    public async Task Names_whose_ledger_cannot_be_written_are_taken_back_out() {
+        Tmp.CreateFile(".grok/config.toml", "disabled_mcp_servers = [\"mine\"]\n");
+        Tmp.CreateDir(".grok/kcap-disabled-mcp-v1.json");
+
+        await Assert.That(GrokKcapMcp.Disable(Paths)).IsEqualTo(TomlConfigFile.Outcome.Failed);
+        await Assert.That(Disabled()).IsEquivalentTo(["mine"]);
+    }
+
+    [Test]
+    public async Task An_unreadable_ledger_fails_removal_and_is_kept() {
+        GrokKcapMcp.Disable(Paths);
+        var ledger = Tmp.CreateFile(".grok/kcap-disabled-mcp-v1.json", "{");
+
+        await Assert.That(GrokKcapMcp.Restore(Paths)).IsEqualTo(TomlConfigFile.Outcome.Failed);
+        await Assert.That(File.Exists(ledger)).IsTrue();
+        await Assert.That(Disabled()).IsEquivalentTo(KcapNames);
+    }
 }

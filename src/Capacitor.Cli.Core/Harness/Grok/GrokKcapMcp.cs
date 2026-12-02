@@ -22,8 +22,9 @@ public static class GrokKcapMcp {
     static IReadOnlyList<string> KcapNames => [.. KcapMcpServers.All.Select(s => s.Name)];
 
     public static TomlConfigFile.Outcome Disable(GrokPaths paths) {
-        var ledger = ReadLedger(paths);
-        var added  = new List<string>();
+        // Without the ledger kcap cannot tell its own names from the user's, so it changes nothing.
+        if (ReadLedger(paths) is not { } ledger) return TomlConfigFile.Outcome.Failed;
+        var added = new List<string>();
 
         var outcome = TomlConfigFile.Edit(paths.ConfigToml, root => {
             if (DisabledList(root) is not { } disabled) return false;
@@ -35,27 +36,19 @@ public static class GrokKcapMcp {
             return added.Count > 0;
         });
 
-        if (outcome != TomlConfigFile.Outcome.Updated) return outcome;
+        if (outcome != TomlConfigFile.Outcome.Updated || TryWriteLedger(paths, [.. ledger, .. added])) return outcome;
 
-        return TryWriteLedger(paths, [.. ledger, .. added]) ? outcome : TomlConfigFile.Outcome.Failed;
+        // Names left unrecorded would read as the user's own selection and never come back on.
+        TomlConfigFile.Edit(paths.ConfigToml, root => Without(root, added.ToHashSet()));
+        return TomlConfigFile.Outcome.Failed;
     }
 
     public static TomlConfigFile.Outcome Restore(GrokPaths paths) {
-        var ledger = ReadLedger(paths);
+        if (ReadLedger(paths) is not { } ledger) return TomlConfigFile.Outcome.Failed;
         if (ledger.Count == 0) return TomlConfigFile.Outcome.Unchanged;
 
         var outcome = File.Exists(paths.ConfigToml)
-            ? TomlConfigFile.Edit(paths.ConfigToml, root => {
-                if (DisabledList(root) is not { } disabled) return false;
-
-                var kept = disabled.Where(n => !ledger.Contains(n)).ToList();
-                if (kept.Count == disabled.Count) return false;
-
-                if (kept.Count == 0) root.Remove(DisabledKey);
-                else root[DisabledKey] = TomlConfigFile.StringArray(kept);
-
-                return true;
-            })
+            ? TomlConfigFile.Edit(paths.ConfigToml, root => Without(root, ledger))
             : TomlConfigFile.Outcome.Unchanged;
 
         if (outcome == TomlConfigFile.Outcome.Failed) return outcome;
@@ -67,6 +60,19 @@ public static class GrokKcapMcp {
         }
 
         return outcome;
+    }
+
+    /// <summary>Drops <paramref name="names"/> from the list, and the key with them once it is empty.</summary>
+    static bool Without(TomlTable root, IReadOnlySet<string> names) {
+        if (DisabledList(root) is not { } disabled) return false;
+
+        var kept = disabled.Where(n => !names.Contains(n)).ToList();
+        if (kept.Count == disabled.Count) return false;
+
+        if (kept.Count == 0) root.Remove(DisabledKey);
+        else root[DisabledKey] = TomlConfigFile.StringArray(kept);
+
+        return true;
     }
 
     /// <summary>The kcap servers to add: none when the list already names one kcap did not add, else every
@@ -86,14 +92,16 @@ public static class GrokKcapMcp {
 
     static string LedgerPath(GrokPaths paths) => Path.Combine(paths.Home, LedgerFileName);
 
-    static HashSet<string> ReadLedger(GrokPaths paths) {
+    /// <summary>The names kcap added, empty when there is no ledger, or null when it cannot be read.</summary>
+    static HashSet<string>? ReadLedger(GrokPaths paths) {
         try {
             var path = LedgerPath(paths);
-            if (!File.Exists(path) || JsonNode.Parse(File.ReadAllText(path)) is not JsonArray names) return [];
+            if (!File.Exists(path)) return [];
+            if (JsonNode.Parse(File.ReadAllText(path)) is not JsonArray names) return null;
 
             return [.. names.Select(n => n is JsonValue v && v.TryGetValue<string>(out var name) ? name : null).OfType<string>()];
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or System.Text.Json.JsonException) {
-            return [];
+            return null;
         }
     }
 

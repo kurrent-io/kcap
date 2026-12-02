@@ -394,6 +394,58 @@ public class HarnessesSettingsViewModelTests {
         await Assert.That(row.ConnectionLabel).IsEqualTo("Recording");
     });
 
+    static HarnessesSettingsViewModel CursorAndGrok(SettingsProfileStore store, FakeKcapCli cli, HashSet<HarnessId> wired) =>
+        new(store, cli,
+            _ => Task.FromResult<IReadOnlyDictionary<HarnessId, DetectedAgent>>(new Dictionary<HarnessId, DetectedAgent> {
+                [HarnessId.Cursor] = new(true, true), [HarnessId.Grok] = new(true, true),
+            }),
+            isWired: id => wired.Contains(id));
+
+    static FakeKcapCli Tracking(HashSet<HarnessId> wired, HarnessId? keptOnRemove = null) => new() {
+        PluginInstallBehavior = (flag, _) => {
+            wired.Add(flag == "--grok" ? HarnessId.Grok : HarnessId.Cursor);
+            return Task.FromResult(new ProcessResult(0, "", "", false));
+        },
+        PluginRemoveBehavior = (flag, _) => {
+            var id = flag == "--grok" ? HarnessId.Grok : HarnessId.Cursor;
+            if (id != keptOnRemove) wired.Remove(id);
+            return Task.FromResult(new ProcessResult(0, "", "", false));
+        },
+    };
+
+    /// <summary>Only Cursor records, so the merged row reads as not recording; changing its tools must neither stop
+    /// Cursor recording nor touch Grok, which takes no tools.</summary>
+    [Test]
+    public Task A_tools_change_on_the_merged_row_keeps_each_members_recording() => AvaloniaSession.RunOnUiAsync(async () => {
+        var wired = new HashSet<HarnessId> { HarnessId.Cursor };
+        var cli = Tracking(wired);
+        using var vm = CursorAndGrok(Seed(), cli, wired);
+        await vm.RescanAsync();
+        var row = vm.Rows.Single();
+
+        await vm.ToggleToolsAsync(row);
+
+        await Assert.That(wired).IsEquivalentTo([HarnessId.Cursor]);
+        await Assert.That(cli.PluginInstallCalls).IsEquivalentTo(new string?[] { "--cursor" });
+        await Assert.That(cli.PluginInstallOptions.Single()).DoesNotContain("--tools-only");
+        await Assert.That(row.ErrorTitle).IsNull();
+    });
+
+    /// <summary>One member still recording after a disconnect is a failed disconnect, not a finished one.</summary>
+    [Test]
+    public Task A_disconnect_that_leaves_one_member_recording_is_reported() => AvaloniaSession.RunOnUiAsync(async () => {
+        var wired = new HashSet<HarnessId> { HarnessId.Cursor, HarnessId.Grok };
+        using var vm = CursorAndGrok(Seed(), Tracking(wired, keptOnRemove: HarnessId.Grok), wired);
+        await vm.RescanAsync();
+        var row = vm.Rows.Single();
+        await vm.ToggleToolsAsync(row);
+
+        await vm.ToggleConnectionAsync(row);
+
+        await Assert.That(wired).IsEquivalentTo([HarnessId.Grok]);
+        await Assert.That(row.ErrorTitle).IsNotNull();
+    });
+
     [Test]
     [Arguments(1, false)]
     [Arguments(0, true)]

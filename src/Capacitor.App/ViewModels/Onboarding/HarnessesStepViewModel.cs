@@ -420,16 +420,23 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
         row.Message = null;
 
         try {
-            var failed = false;
+            var done = new List<HarnessId>();
+            HarnessId? failed = null;
             foreach (var member in row.Members) {
                 var result = await _cli.PluginInstallAsync(member.PluginInstallFlag, _shutdownToken, row.InstallOptionsFor(member)).ConfigureAwait(true);
-                if (result is { ExitCode: 0, TimedOut: false }) continue;
+                if (result is { ExitCode: 0, TimedOut: false }) {
+                    done.Add(member);
+                    continue;
+                }
                 Console.Error.WriteLine($"kcap: harness installation failed ({result.ExitCode}): {result.Stderr}");
-                failed = true;
+                failed = member;
                 break;
             }
-            row.Status = failed ? AgentInstallStatus.Failed : AgentInstallStatus.Succeeded;
-            if (failed) row.Message = "Could not finish setting up this tool. Try again.";
+            row.Status = failed is null ? AgentInstallStatus.Succeeded : AgentInstallStatus.Failed;
+            if (failed is { } missed)
+                row.Message = done.Count == 0
+                    ? "Could not finish setting up this tool. Try again."
+                    : $"Set up {string.Join(" and ", done.Select(HarnessRowViewModel.MemberName))}, but not {HarnessRowViewModel.MemberName(missed)}. Try again.";
         } catch (Exception ex) {
             row.Status = AgentInstallStatus.Failed;
             Console.Error.WriteLine($"kcap: harness setup failed: {ex.Message}");
