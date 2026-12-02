@@ -83,7 +83,8 @@ public class ChatPromptReceiptTests {
     });
 
     /// <summary>A retry the agent already has leaves the tray on Discard, with the attempt it replaced, yet its transcript
-    /// line still reads as the person's literal text rather than the harness block it resembles.</summary>
+    /// line still reads as the person's literal text rather than the harness block it resembles, and a later send of the
+    /// same text waits for a line of its own.</summary>
     [Test]
     public Task A_discarded_retry_the_agent_already_has_still_shows_its_literal_line() => RunOnUiAsync(async () => {
         using var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
@@ -100,10 +101,14 @@ public class ChatPromptReceiptTests {
 
         await h.Chat.DiscardQueuedCommand.Execute(h.Chat.QueuedMessages.Single());
         await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+        await h.SendAsync(text);
         await h.DeliverAsync(Project("claude", "plain", text));
 
         await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Single().Text).IsEqualTo(text);
-        await Assert.That(h.Input.Sends).IsEqualTo(2);
+        await Assert.That(h.Chat.QueuedMessages.Count).IsEqualTo(1);
+        await h.DeliverAsync(Project("claude", "plain", text));
+        await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+        await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Count(i => i.Text == text)).IsEqualTo(2);
     });
 
     [Test]

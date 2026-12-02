@@ -1326,9 +1326,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 if (discarded != QueuedDiscard.Kept) {
                     if (_intakeNotice.Value == DiscardFailedNotice) Notice(null);
                     if (discarded == QueuedDiscard.Taken) {
+                        // One line is owed: the agent has this attempt, and those it replaced may never have arrived.
                         _takenUnechoed.Add(message);
                         foreach (var (old, _) in _superseded.Where(pair => ReferenceEquals(pair.Replacement, message)).ToList()) {
-                            _takenUnechoed.Add(old);
                             AbsorbSuperseded(old);
                             RetireDiscarded(old, restorePredecessors: false);
                         }
@@ -2197,7 +2197,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 if (!matchSends) return false;
                 if (!Tracked.Any(q => q is { IsForeign: false, Acknowledged: false } && q.Matches(text, _inputGeneration, offset))
                     && !_superseded.Any(pair => !pair.Old.Acknowledged && pair.Old.Matches(text, _inputGeneration, offset))
-                    && !TakeTakenEcho(text, offset)) return false;
+                    && !_takenUnechoed.Any(q => q.Matches(text, _inputGeneration, offset))) return false;
                 _literalInputHistory.Add((offset, text));
                 return true;
             }, text => history.Contains((offset, text)));
@@ -2205,6 +2205,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             if (matchSends) {
                 foreach (var text in projected.SubmittedInputs) {
                     if (TakeSupersededEcho(text, offset)) continue;
+                    // A taken row went out before any send still waiting, so its line comes first.
+                    if (TakeTakenEcho(text, offset)) continue;
                     var acknowledged = Tracked.FirstOrDefault(q => !q.Acknowledged && q.Matches(text, _inputGeneration, offset));
                     if (acknowledged is null) continue;
                     acknowledged.EchoLine = offset;
