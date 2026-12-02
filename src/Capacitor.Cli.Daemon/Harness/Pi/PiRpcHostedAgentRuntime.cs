@@ -60,14 +60,10 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
     readonly TimeSpan      _readyDeadline;
     readonly TimeSpan      _stopGrace;
     readonly Action?       _onDisposed;
-    readonly TranscriptJournal? _journal;
 
     readonly Channel<AcpEventEnvelope> _transcript;
 
-    /// <summary>Guards <see cref="Write"/>'s TryWrite + journal Record as one unit — Pi's channel has
-    /// two writers (the pump, and a send-time <c>user_message</c>), so without this a Record could
-    /// interleave in an order that disagrees with the channel's own FIFO write order.</summary>
-    readonly Lock _writeLock = new();
+    readonly TranscriptWriter _writer;
 
     /// <summary>Cancelled by <see cref="TerminateAsync"/>/<see cref="DisposeAsync"/>; the pump's
     /// read token and every command write rides it.
@@ -194,7 +190,6 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
         _readyDeadline  = readyDeadline ?? DefaultReadyDeadline;   // never absent — rule (a)
         _stopGrace      = stopGrace ?? DefaultStopGrace;
         _onDisposed     = onDisposed;
-        _journal        = journal;
         _guards         = reviewerGuards;
         _requestInteraction = requestInteraction;
         _ownerToken     = _ownerCts.Token;
@@ -205,6 +200,7 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(DefaultTranscriptCapacity)
                 { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+        _writer = new TranscriptWriter(_transcript.Writer, journal, _logger, "Pi");
 
         if (reopened) {
             _firstTurnRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -917,27 +913,13 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
 
     /// <summary>An envelope the AGENT produced — advances the activity clock, which is what makes
     /// this runtime's output the liveness signal a supervisor reads.</summary>
-    void EmitAgentEnvelope(AcpEventEnvelope env) => Write(env, agentActivity: true);
+    void EmitAgentEnvelope(AcpEventEnvelope env) => _writer.Write(env, ActivityClock);
 
     /// <summary>An envelope this daemon authored: the send-time user echo and the rejected-prompt
     /// note. Reaches the transcript identically but does NOT advance the clock — neither is
     /// evidence the agent produced anything, and counting a user's retries against a wedged agent
     /// as activity is exactly how an agent becomes un-reapable.</summary>
-    void EmitLocalEnvelope(AcpEventEnvelope env) => Write(env, agentActivity: false);
-
-    void Write(AcpEventEnvelope env, bool agentActivity) {
-        // Advance BEFORE the channel write: a reader can wake the instant TryWrite makes the item
-        // visible, on another thread, so the reverse order is a race a fast reader wins.
-        if (agentActivity) ActivityClock?.Advance();
-
-        lock (_writeLock) {
-            if (_transcript.Writer.TryWrite(env)) { _journal?.Record(env); return; }
-        }
-
-        // Debug, not Warning: an envelope arriving after the channel closed is the ORDINARY shape
-        // of teardown (the pump is draining Pi's last lines while terminal is entered).
-        _logger.LogDebug("Pi: dropped a transcript envelope — the channel is already completed.");
-    }
+    void EmitLocalEnvelope(AcpEventEnvelope env) => _writer.Write(env, activity: null);
 
     /// <summary>Rule (b): parks on the single constructor-owned <see cref="_terminalTcs"/> and
     /// yields no bytes ever. Its ENDING is what drives the orchestrator's finalize.</summary>

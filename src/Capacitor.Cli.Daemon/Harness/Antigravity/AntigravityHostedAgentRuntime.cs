@@ -178,14 +178,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     readonly TimeProvider _time;
 
-    readonly TranscriptJournal? _journal;
-
-    /// <summary>Guards <see cref="Write"/>'s TryWrite + journal Record as one unit — the same shape
-    /// <c>PiRpcHostedAgentRuntime.Write</c> uses: the turn worker and a caller thread whose
-    /// <see cref="EnqueueTurn"/> hit a full queue (via <see cref="EmitDaemonNotice"/>) can call
-    /// <see cref="Write"/> concurrently, so without this a Record could interleave out of the
-    /// channel's own FIFO write order.</summary>
-    readonly Lock _writeLock = new();
+    readonly TranscriptWriter _writer;
 
     /// <summary>
     /// Whether the LAST turn's child was OBSERVED exited while it was still observable — read inside
@@ -293,7 +286,6 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _pendingTurnsCapacity = pendingTurnsCapacity ?? DefaultPendingTurnsCapacity;
         _onDisposed           = onDisposed;
         _time                 = timeProvider;
-        _journal              = journal;
 
         // DropOldest: the turn worker is the only writer that matters for ordering, but
         // SingleWriter=false — EnterTerminal's TryComplete() can run concurrently with an in-flight
@@ -302,6 +294,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(transcriptCapacity ?? DefaultTranscriptCapacity)
                 { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+        _writer = new TranscriptWriter(_transcript.Writer, journal, _logger, "Antigravity");
 
         // NOT SingleReader: EnterTerminal's drain (rule below) and the worker's own dequeue loop can
         // both call TryRead around a Terminate race, so this channel must tolerate two readers even
@@ -539,7 +532,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                     // through session/update, so there is no natural agent-sourced envelope for the
                     // prompt itself, and only the single worker (holding the gate) can order it ahead
                     // of this turn's own output without racing the child's first line.
-                    Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), turn.Text) with { DispatchId = turn.DispatchId }, agentActivity: false);
+                    _writer.Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), turn.Text) with { DispatchId = turn.DispatchId }, activity: null);
 
                     // The turn is in flight from here — set BEFORE the spawn, because a turn whose
                     // process is still being created is legitimately not idle. The finally is what
@@ -912,46 +905,12 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     /// <summary>An envelope the AGENT produced. Advances the activity clock — that is what makes this
     /// runtime's output the liveness signal a supervisor reads.</summary>
-    void EmitEnvelope(AcpEventEnvelope env) => Write(env, agentActivity: true);
+    void EmitEnvelope(AcpEventEnvelope env) => _writer.Write(env, ActivityClock);
 
-    /// <summary>
-    /// An envelope the DAEMON authored ABOUT the agent — today, the full-queue rejection note. Reaches
-    /// the transcript identically, but does NOT advance the activity clock.
-    ///
-    /// <para>The clock's contract is "the content was genuinely produced" by the agent, and a refusal
-    /// is the opposite: the queue is full only because a turn is wedged, so counting the notice as
-    /// activity would let every user retry against a stuck agent reset <c>IdleForMs</c> and bump
-    /// <c>ActivitySeq</c> — the attempts to unstick it are what keep it from ever being reported idle.
-    /// A reviewer is bounded by its TTL arm regardless; a hosted agent is not bounded at all.</para>
-    /// </summary>
-    /// <summary>Returns whether the notice actually reached the transcript, so a caller whose notice
-    /// is a user's ONLY feedback can say so when it did not. Ordinary agent output does not need
-    /// this — it is one of many envelopes, and losing one at teardown is unremarkable.</summary>
-    bool EmitDaemonNotice(AcpEventEnvelope env) => Write(env, agentActivity: false);
-
-    bool Write(AcpEventEnvelope env, bool agentActivity) {
-        // Advance BEFORE the channel write, never after: a reader blocked on Envelopes.ReadAsync can
-        // wake the instant TryWrite makes the item visible, on another thread, with no ordering
-        // relationship to what this one does next — so the reverse order is a race a fast reader wins,
-        // observing an envelope whose activity the clock has not yet recorded. Same reasoning
-        // AcpHostedAgentRuntime.EmitEnvelope documents. Advanced even on the dropped-because-completed
-        // path below: the content was genuinely produced.
-        if (agentActivity) ActivityClock?.Advance();
-
-        // _writeLock covers TryWrite + Record as one unit: the turn worker and a caller thread whose
-        // EnqueueTurn hit a full queue (EmitDaemonNotice) can call this concurrently, so without it a
-        // Record could interleave out of the channel's own FIFO write order.
-        lock (_writeLock) {
-            if (_transcript.Writer.TryWrite(env)) { _journal?.Record(env); return true; }
-        }
-
-        // Debug, not Warning, and deliberately: an envelope arriving after the channel closed is the
-        // ORDINARY shape of teardown — the turn worker is still draining agy's last lines while
-        // TerminateAsync completes the writer — so warning here would fire on every clean stop. A
-        // caller for whom the drop is actually meaningful escalates it itself, off this return value.
-        _logger.LogDebug("Antigravity: dropped a transcript envelope — the transcript channel is already completed.");
-        return false;
-    }
+    /// <summary>An envelope the daemon wrote about the agent, such as the full-queue refusal. It does not advance
+    /// the activity clock: retries against a wedged agent must not keep it from being reported idle. Returns whether
+    /// the notice reached the transcript, for a caller whose notice is the user's only feedback.</summary>
+    bool EmitDaemonNotice(AcpEventEnvelope env) => _writer.Write(env, activity: null);
 
     /// <summary>
     /// Enters <see cref="RuntimePhase.Terminal"/>, idempotently: the phase check-and-flip happens under
