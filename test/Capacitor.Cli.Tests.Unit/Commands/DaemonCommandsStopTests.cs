@@ -81,6 +81,33 @@ public class DaemonCommandsStopTests {
         await Assert.That(Request(await received.WaitAsync(TimeSpan.FromSeconds(30)))).IsEqualTo(new ShutdownRequestDto("keep", "final"));
     }
 
+    /// <summary>The stopping daemon's report names each agent it could not keep; one a previous stop left behind is
+    /// cleared before asking, so it is never printed as this stop's.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Stop_keep_agents_prints_each_agent_it_could_not_keep(bool daemonReports) {
+        Skip.When(OperatingSystem.IsWindows(), "the control socket is a unix socket");
+        using var child = StartDaemon();
+        KeepStopReport.Write(Daemons.Store, Name, [new UnkeptAgent("stale-1", null, "left over")]);
+        var received = FakeControlSocket.AnswerOnce(Daemons.Store, Name, LocalFrame.ShutdownAck("stopping"),
+            afterReply: () => {
+                if (daemonReports) KeepStopReport.Write(Daemons.Store, Name, [new UnkeptAgent("agent-9", "Fix the tests", KeepStopReport.LedgerLocked)]);
+                child.Kill();
+                child.WaitForExit();
+            });
+
+        var exit = await Commands(TimeProvider.System).HandleAsync(["daemon", "stop", "--name", Name, "--keep-agents"]);
+
+        await received.WaitAsync(TimeSpan.FromSeconds(30));
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(Out.ToString()).DoesNotContain("stale-1");
+        if (daemonReports)
+            await Assert.That(Out.ToString()).Contains($"Could not keep agent agent-9 (Fix the tests): {KeepStopReport.LedgerLocked}. It was ended.");
+        else
+            await Assert.That(Out.ToString()).DoesNotContain("Could not keep");
+    }
+
     [Test]
     public async Task Stop_falls_back_to_kill_and_marks_the_ledger_interrupted_when_nothing_answers() {
         Skip.When(OperatingSystem.IsWindows(), "the control socket is a unix socket");
