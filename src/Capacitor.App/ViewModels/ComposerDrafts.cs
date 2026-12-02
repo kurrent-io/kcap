@@ -9,6 +9,8 @@ public sealed class ComposerDrafts {
     // A draft a recall replaced while the stored draft is another text the user typed; the next
     // composer for the session takes it back.
     readonly Dictionary<string, string> _stashes = new(StringComparer.Ordinal);
+    // The files of sends another lane never confirmed, until a composer on this lane takes them back.
+    readonly Dictionary<string, IReadOnlyList<StagedAttachment>> _returned = new(StringComparer.Ordinal);
     readonly List<(string Key, Action<string> OnChanged)> _watchers = [];
     long _revision;
 
@@ -46,6 +48,23 @@ public sealed class ComposerDrafts {
         Notify(source);
         Notify(target);
     }
+
+    /// Puts sends the session's other lane never confirmed into its draft here, after any text already there. A
+    /// resend stays the user's call: the send may still have landed.
+    public void Return(AgentOrigin origin, string agentId, IReadOnlyList<QueuedChatMessage> sends) {
+        if (sends.Count == 0) return;
+        var key = Key(origin, agentId);
+        var text = sends.Aggregate(TextAt(key), (draft, send) =>
+            string.IsNullOrWhiteSpace(send.Text) ? draft : ChatTabViewModel.WithDraft(draft, send.Text));
+        if (text.Length > 0) _drafts[key] = (text, ++_revision);
+        IReadOnlyList<StagedAttachment> earlier = _returned.TryGetValue(key, out var held) ? held : [];
+        _returned[key] = [.. earlier, .. sends.SelectMany(s => s.Files)];
+        Notify(key);
+    }
+
+    /// The files of sends returned to this lane, once; null when none came back.
+    public IReadOnlyList<StagedAttachment>? TakeReturned(AgentOrigin origin, string agentId) =>
+        _returned.Remove(Key(origin, agentId), out var files) ? files : null;
 
     public void ClearDelivered(long revision) {
         if (revision == 0) return;

@@ -588,7 +588,11 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
 
     readonly ComposerDrafts? _drafts;
 
-    public void HandDraftTo(AgentOrigin origin) => _drafts?.Move(AgentOrigin.Local, origin, AgentId);
+    public void HandDraftTo(AgentOrigin origin) {
+        if (_drafts is null) return;
+        _drafts.Move(AgentOrigin.Local, origin, AgentId);
+        if (Chat is { } chat) _drafts.Return(origin, AgentId, chat.TakeUnconfirmedSends());
+    }
 
     /// A subagent's transcript sits beside its parent's on this machine, written as it runs.
     void OpenSubagent(RunRow row) {

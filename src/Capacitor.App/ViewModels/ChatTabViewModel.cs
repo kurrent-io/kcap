@@ -440,9 +440,33 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     // Counted as an edit, so a send settling in this tab cannot clear text it did not type.
     void OnStoredDraftChanged(string text) {
-        if (string.Equals(_composerText, text, StringComparison.Ordinal)) return;
-        _composerEdits++;
-        this.RaiseAndSetIfChanged(ref _composerText, text, nameof(ComposerText));
+        if (!string.Equals(_composerText, text, StringComparison.Ordinal)) {
+            _composerEdits++;
+            this.RaiseAndSetIfChanged(ref _composerText, text, nameof(ComposerText));
+        }
+        TakeBackReturnedSends();
+    }
+
+    /// Sends the session's other lane never confirmed: ComposerDrafts.Return already put their text in the draft, so
+    /// their files go back in the tray and the notice says why the text is there.
+    void TakeBackReturnedSends() {
+        if (_drafts?.TakeReturned(_origin, _agentId) is not { } files) return;
+        if (files.Count > 0) Tray.AddAll(files);
+        Notice(QueuedChatMessage.ReturnedNote);
+    }
+
+    /// Own sends no echo or server state has settled, in send order, retired from this tab so the session's workspace
+    /// on its next lane can hand them back. A message the server holds for an attached agent stays with the server.
+    internal IReadOnlyList<QueuedChatMessage> TakeUnconfirmedSends() {
+        var sends = _queuedMessages.Where(q => q is { IsForeign: false, Acknowledged: false, DeliveryState: null })
+            .OrderBy(q => q.SendOrder).ToList();
+        foreach (var send in sends) {
+            _queuedMessages.Remove(send);
+            _unechoed.Remove(send);
+            _superseded.RemoveAll(pair => ReferenceEquals(pair.Old, send) || ReferenceEquals(pair.Replacement, send));
+            if (ReferenceEquals(_lastSent, send)) _lastSent = null;
+        }
+        return sends;
     }
 
     readonly ComposerHistory _history = new();
@@ -1036,6 +1060,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _composerText = drafts?.Get(origin, agentId) ?? "";
         _history.Stash(drafts?.TakeStash(origin, agentId) ?? "");
         drafts?.Watch(origin, agentId, OnStoredDraftChanged).DisposeWith(_disposables);
+        TakeBackReturnedSends();
         _planActivity = planActivity;
         _openCard = openCard;
         // Null clears the card: the outcome belonged to a session the chat no longer shows.

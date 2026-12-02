@@ -749,7 +749,11 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
 
     static void Log(string note) => Console.Error.WriteLine($"kcap: remote chat: {note}");
 
-    public void HandDraftTo(AgentOrigin origin) => _drafts?.Move(AgentOrigin.Remote, origin, AgentId);
+    public void HandDraftTo(AgentOrigin origin) {
+        if (_drafts is null) return;
+        _drafts.Move(AgentOrigin.Remote, origin, AgentId);
+        _drafts.Return(origin, AgentId, Chat.TakeUnconfirmedSends());
+    }
 
     /// The server keeps a subagent's events on a stream of its own, which only its events route serves.
     void OpenSubagent(RunRow row) {

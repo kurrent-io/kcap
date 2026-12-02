@@ -5,6 +5,7 @@ using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using DynamicData;
+using TUnit.Assertions.Enums;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 using static Capacitor.App.Tests.Unit.WorkspaceFixtures;
 
@@ -1007,6 +1008,32 @@ public partial class ChatTabViewModelTests {
                 await Assert.That(h.Chat.StatusText).IsEqualTo("Done");
                 await Assert.That(h.Chat.QueuedMessages.Single().IsUnconfirmed).IsTrue();
             } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// A lane change takes the own sends still waiting out of the tab, in send order, and leaves none of them queued; a
+    /// send the transcript echoed was delivered and stays out of it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Taking_unconfirmed_sends_leaves_an_echoed_send_and_no_queued_row() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
+            await h.PushAsync(Dto(path));
+            await SendAsync(h, input, "first");
+            await SendAsync(h, input, "second");
+            await SendAsync(h, input, "third");
+            await h.TickAsync();
+            File.AppendAllText(path, User("first") + "\n");
+            await h.TickAsync();
+            await Assert.That(h.Chat.QueueSummary).IsEqualTo("2 messages queued");
+
+            var taken = h.Chat.TakeUnconfirmedSends();
+
+            await Assert.That(taken.Select(q => q.Text).ToList()).IsEquivalentTo(["second", "third"], CollectionOrdering.Matching);
+            await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+            await h.TeardownAsync();
         });
     }
 }
