@@ -102,23 +102,24 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
         var rows = new List<GroupTurnRow>();
         if (_state is { } state) {
             var detail = state.Detail;
+            var name = GroupTimeline.Names(state.Entries, _agentLabel);
             foreach (var participant in detail.Participants)
                 if (!participant.IsHost && participant.State == GroupChatStates.Failed)
-                    rows.Add(new($"join:{participant.ParticipantId}", GroupChatCopy.JoinFailed(_agentLabel(participant.Vendor)), null, false,
+                    rows.Add(new($"join:{participant.ParticipantId}", GroupChatCopy.JoinFailed(name(participant)), null, false,
                         () => Task.CompletedTask));
             // A guest's question runs beside the main's work, so it neither queues a turn nor waits behind one.
             var anotherRunning = detail.Turns.Any(t => t.State == GroupChatStates.Running && t.Kind is not (GroupChatTurnKinds.Introduce or GroupChatTurnKinds.Ask));
             foreach (var turn in detail.Turns.OrderBy(t => t.RequestedAt)) {
-                if (RowOf(state, turn, anotherRunning) is { } row && !_dismissed.Contains(row.Key) && !_handedOff.Contains(row.Key)) rows.Add(row);
+                if (RowOf(state, turn, anotherRunning, name) is { } row && !_dismissed.Contains(row.Key) && !_handedOff.Contains(row.Key)) rows.Add(row);
             }
         }
         Rows = rows;
         this.RaisePropertyChanged(nameof(HasRows));
     }
 
-    GroupTurnRow? RowOf(GroupChatState state, GroupChatTurnDto turn, bool anotherRunning) {
+    GroupTurnRow? RowOf(GroupChatState state, GroupChatTurnDto turn, bool anotherRunning, Func<GroupChatParticipantDto, string> name) {
         var participant = state.Detail.Participants.FirstOrDefault(p => p.ParticipantId == turn.ParticipantId);
-        var agent = _agentLabel(participant?.Vendor ?? "");
+        var agent = participant is null ? _agentLabel("") : name(participant);
         var key = turn.TurnId.ToString("N");
         if (turn.Kind == GroupChatTurnKinds.Introduce)
             return GroupTimeline.IsOpen(turn.State) ? new($"joining:{key}", $"{agent} is joining", null, false, () => Task.CompletedTask) : null;
@@ -139,16 +140,20 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
             // The server retries a main turn only on a participant that is still main; after a switch the message is drafted.
             if (!isAsk && participant is { IsMain: false }) return Resend(text);
             var host = hostMayContinue && !_handingOff.Contains(key) && !_postFailures.ContainsKey(key) ? HostToContinue(state, turn) : null;
-            var continueWith = host is null ? null : $"Continue with {_agentLabel(host.Vendor)}";
+            var continueWith = host is null ? null : $"Continue with {name(host)}";
             return new(key, _postFailures.GetValueOrDefault(key) ?? _switchFailures.GetValueOrDefault(key) ?? _actionFailures.GetValueOrDefault(key) ?? text,
                 RetryAction, false, () => ActAsync(key, ct => _client.RetryAsync(state.Detail.GroupId, turn.TurnId, ct), daemon),
-                continueWith, host is null ? null : () => ContinueWithHostAsync(state, turn.MessageId, host, key),
+                continueWith, host is null ? null : () => ContinueWithHostAsync(state, turn.MessageId, host, name(host), key),
                 actionName: $"Retry {agent}'s turn", fallbackName: continueWith is null ? null : $"{continueWith} in place of {agent}");
         }
 
+        // An agent holding a permission prompt or question sits idle at it, so only an unblocked turn reads as answered.
         if (turn.State is GroupChatStates.Running || (turn.State == GroupChatStates.Waiting && (isAsk || !anotherRunning))) {
-            if (Answered(state, turn)) return null;
+            if (turn.BlockedOn is null && Answered(state, turn)) return null;
         }
+
+        if (turn is { State: GroupChatStates.Running, BlockedOn: { } blocker })
+            return Cancel(GroupChatCopy.WaitingOnUser(agent, blocker), StopAction);
 
         if (isAsk)
             return turn.State switch {
@@ -158,7 +163,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
                 GroupChatStates.Unclear => Unclear($"{agent} stopped without a clear answer"),
                 GroupChatStates.Refused => Resend($"{agent} can't take questions right now"),
                 GroupChatStates.Failed => turn.Reason switch {
-                    GroupChatTurnFailureCodes.LaunchFailed => Failed($"{agent} couldn't start"),
+                    GroupChatTurnFailureCodes.LaunchFailed => Failed(GroupChatCopy.LaunchFailed(agent, FailureOf(state, turn.TurnId))),
                     GroupChatTurnFailureCodes.NotDelivered => Failed($"Your question didn't reach {agent}"),
                     GroupChatTurnFailureCodes.AgentStopped => Failed($"{agent} stopped before answering"),
                     GroupChatTurnFailureCodes.SessionMoved => Failed($"{agent} moved to another session before answering"),
@@ -178,7 +183,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
             GroupChatStates.Unclear => Unclear($"{agent} stopped without a clear finish"),
             GroupChatStates.Refused => Resend($"{agent} can't take messages right now"),
             GroupChatStates.Failed => turn.Reason switch {
-                GroupChatTurnFailureCodes.LaunchFailed => Failed($"{agent} couldn't start"),
+                GroupChatTurnFailureCodes.LaunchFailed => Failed(GroupChatCopy.LaunchFailed(agent, FailureOf(state, turn.TurnId))),
                 GroupChatTurnFailureCodes.NotDelivered => Failed($"Your message didn't reach {agent}"),
                 GroupChatTurnFailureCodes.AgentStopped => Failed($"{agent} stopped before answering"),
                 GroupChatTurnFailureCodes.SessionMoved => Failed($"{agent} moved to another session before answering", hostMayContinue: false),
@@ -219,13 +224,12 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
 
     static string? MessageText(GroupChatState state, Guid messageId) => MessageOf(state, messageId)?.Text;
 
-    async Task ContinueWithHostAsync(GroupChatState state, Guid messageId, GroupChatParticipantDto host, string key) {
+    async Task ContinueWithHostAsync(GroupChatState state, Guid messageId, GroupChatParticipantDto host, string label, string key) {
         if (_handingOff.Contains(key) || _handedOff.Contains(key) || MessageText(state, messageId) is not { } text) return;
         _handingOff.Add(key);
         _switchFailures.Remove(key);
         Rebuild();
         var groupId = state.Detail.GroupId;
-        var label = _agentLabel(host.Vendor);
         var daemon = string.IsNullOrEmpty(state.Detail.DaemonName) ? GroupChatInput.UnreadDaemon : state.Detail.DaemonName;
         try {
             var made = await _client.MakeMainAsync(groupId, host.ParticipantId, CancellationToken.None);

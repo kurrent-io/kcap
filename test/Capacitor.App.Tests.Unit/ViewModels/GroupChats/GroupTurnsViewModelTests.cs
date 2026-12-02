@@ -3,6 +3,7 @@ using System.Reactive.Threading.Tasks;
 using DynamicData;
 using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.Client.GroupChats;
+using Capacitor.Models.Transcripts.ContextLog;
 using Capacitor.Remote.Models;
 using NSubstitute;
 using TUnit.Assertions.Enums;
@@ -85,6 +86,42 @@ public class GroupTurnsViewModelTests {
             });
             await Assert.That(row.IsRunning).IsEqualTo(state == GroupChatStates.Running);
         });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(GroupChatTurnKinds.Main, GroupChatTurnBlockers.Permission, "Codex is waiting for your approval")]
+    [Arguments(GroupChatTurnKinds.Main, GroupChatTurnBlockers.Question, "Codex is waiting for your answer")]
+    [Arguments(GroupChatTurnKinds.Ask, GroupChatTurnBlockers.Permission, "Codex is waiting for your approval")]
+    [Arguments(GroupChatTurnKinds.Ask, GroupChatTurnBlockers.Question, "Codex is waiting for your answer")]
+    public Task A_running_turn_blocked_on_the_user_reads_as_waiting_for_them(string kind, string blocker, string expected) => Run(async f => {
+        await f.ShowAsync(Turn(GroupChatStates.Running, kind: kind, messageId: Sent) with { BlockedOn = blocker });
+
+        var row = f.Vm.Rows.Single();
+        await Assert.That(row.Text).IsEqualTo(expected);
+        await Assert.That(row.ActionLabel).IsEqualTo(GroupTurnsViewModel.StopAction);
+        await Assert.That(row.IsRunning).IsFalse();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_turn_names_its_agent_as_the_group_does() => Run(async f => {
+        var page = f.Rig.Pages.Dequeue();
+        f.Rig.Pages.Enqueue(page with {
+            Entries = [.. page.Entries, new() {
+                Cursor = "2", Kind = GroupChatEntryKinds.Message, At = T0, MessageId = Guid.NewGuid(), Text = "hi",
+                Author = new() { Kind = LogAuthorKinds.Agent, Id = "claude2", Display = "Claude 2", Vendor = "claude" }, ParticipantId = "claude2",
+            }],
+        });
+        var detail = DetailWith("claude2", GroupChatStates.Open, Turn(GroupChatStates.Running, participant: "claude2", messageId: Sent));
+        f.Rig.Detail = detail with {
+            Participants = [.. detail.Participants, new() {
+                ParticipantId = "claude2", Vendor = "claude", Model = "opus", IsMain = true, State = GroupChatStates.Live, AgentId = "a3", SessionId = "s-claude2",
+            }],
+        };
+        await f.Rig.ReadyAsync();
+
+        await Assert.That(f.Vm.Rows.Single().Text).IsEqualTo("Claude 2 is working");
+    });
 
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -312,6 +349,20 @@ public class GroupTurnsViewModelTests {
 
         rig.Directory.Rows.AddOrUpdate(GuestRow("a2", "codex") with { AwaitingInput = true });
         await Assert.That(vm.Rows).IsEmpty();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_turn_blocked_on_the_user_stays_while_its_agent_sits_at_the_prompt() => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        using var rig = new GroupChatRig();
+        var seam = new GroupChatSeam(rig.Session, rig.Directory);
+        using var vm = new GroupTurnsViewModel(rig.Session, rig.Client, Label, _ => { }, seam);
+        rig.Detail = DetailWith("codex", GroupChatStates.Open, Turn(GroupChatStates.Running) with { BlockedOn = GroupChatTurnBlockers.Permission });
+        rig.Directory.Rows.AddOrUpdate(GuestRow("a2", "codex") with { AwaitingInput = false });
+        await rig.ReadyAsync();
+
+        rig.Directory.Rows.AddOrUpdate(GuestRow("a2", "codex") with { AwaitingInput = true });
+        await Assert.That(vm.Rows.Select(r => r.Text)).IsEquivalentTo(["Codex is waiting for your approval"]);
     });
 
     [Test]

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.GroupChats;
+using Capacitor.Models.Transcripts.ContextLog;
 using Capacitor.Remote.Models;
 
 namespace Capacitor.App.ViewModels.GroupChats;
@@ -33,6 +34,7 @@ public static class GroupTimeline {
             Func<string, bool>? enforcesReadOnly = null) {
         var detail = input.Detail;
         var segments = Segments(detail, input.Entries);
+        var name = Names(input.Entries, agentLabel);
         var owners = Owners(detail);
         var introduced = Introductions(detail);
         var cutoff = detail.HostCutoffEventNumber ?? -1;
@@ -46,7 +48,7 @@ public static class GroupTimeline {
         DateTimeOffset? AskedAt(Guid turnId) => asks.FirstOrDefault(e => e.TurnId == turnId)?.At
             ?? (detail.Turns.FirstOrDefault(t => t.TurnId == turnId) is { } turn ? asks.FirstOrDefault(e => e.MessageId == turn.MessageId)?.At : null);
         foreach (var entry in input.Entries) {
-            if (IsRecordedIntroduction(entry, introduced) || EntryLine(entry, detail, agentLabel, enforcesReadOnly) is not { } line) continue;
+            if (IsRecordedIntroduction(entry, introduced) || EntryLine(entry, detail, name, agentLabel, enforcesReadOnly) is not { } line) continue;
             var rank = entry.Kind == GroupChatEntryKinds.Message ? PromptRank : NoteRank;
             // An answer sits right under its question, whatever the main did meanwhile.
             var at = entry.AnswersTurnId is { } answered && AskedAt(answered) is { } asked ? asked : entry.At;
@@ -133,11 +135,11 @@ public static class GroupTimeline {
                     var main = segments.LastOrDefault(s => s.StartsAt is not { } starts || starts <= run.At);
                     // A turn queued for the old main can run after the switch; its rows must not read as the new main's.
                     if (run.Owner is { } owner && main is not null && main.ParticipantId != owner.ParticipantId)
-                        part.Insert(0, ($"late:{run.SessionId}:{run.Start}", Note(GroupChatCopy.LateAnswer(agentLabel(owner.Vendor)), run.At), run.At));
+                        part.Insert(0, ($"late:{run.SessionId}:{run.Start}", Note(GroupChatCopy.LateAnswer(name(owner)), run.At), run.At));
                     first = false;
                 }
                 var header = run.Owner is not { } author ? default((string, ProjectedLine)?)
-                    : ($"author:{run.SessionId}:{partStart}", Author(author.Vendor, agentLabel(author.Vendor), partAt));
+                    : ($"author:{run.SessionId}:{partStart}", Author(author.Vendor, name(author), partAt));
                 blocks.Add((partAt, RunRank, run.Owner?.ParticipantId, header, part));
                 part = [];
             }
@@ -191,46 +193,63 @@ public static class GroupTimeline {
         new(new ChatProjectionResult([new AcpEventEnvelope(
             Kind: AcpEventKind.SystemNote, Text: label, ToolKind: ChatDisplayKind.ReplyAuthor, ToolName: vendor, TimestampIso: Iso(at))], [], []), 0);
 
-    static ProjectedLine? EntryLine(GroupChatEntryDto entry, GroupChatDetailDto detail, Func<string, string> agentLabel,
-            Func<string, bool>? enforcesReadOnly) {
+    /// The name each participant goes by: the server's display on its messages ("Claude 2" for a second Claude), else
+    /// its vendor's label. The server numbers by join order, which the detail does not carry, so it is never re-derived here.
+    public static Func<GroupChatParticipantDto, string> Names(IReadOnlyList<GroupChatEntryDto> entries, Func<string, string> agentLabel) {
+        var displays = new Dictionary<string, string>(StringComparer.Ordinal);
+        foreach (var entry in entries)
+            if (entry.Author is { Kind: LogAuthorKinds.Agent, Id.Length: > 0, Display.Length: > 0 } author) displays[author.Id] = author.Display;
+        return participant => displays.GetValueOrDefault(participant.ParticipantId) ?? agentLabel(participant.Vendor);
+    }
+
+    static ProjectedLine? EntryLine(GroupChatEntryDto entry, GroupChatDetailDto detail, Func<GroupChatParticipantDto, string> name,
+            Func<string, string> agentLabel, Func<string, bool>? enforcesReadOnly) {
         switch (entry.Kind) {
             case GroupChatEntryKinds.Message when entry is { AnswersTurnId: { } turnId, Text: { } answer }:
                 var guest = Find(detail, entry.ParticipantId)
                     ?? Find(detail, detail.Turns.FirstOrDefault(t => t.TurnId == turnId)?.ParticipantId);
                 var vendor = guest?.Vendor ?? entry.Author?.Vendor ?? "";
+                var answerer = entry.Author?.Display is { Length: > 0 } display ? display : guest is null ? agentLabel(vendor) : name(guest);
                 return new(new ChatProjectionResult([new AcpEventEnvelope(
                     Kind: AcpEventKind.AssistantText, Text: answer, ToolKind: ChatDisplayKind.GuestAnswer, ToolName: vendor,
-                    ToolResult: agentLabel(vendor), ToolCallId: turnId.ToString(),
+                    ToolResult: answerer, ToolCallId: turnId.ToString(),
                     SessionMode: enforcesReadOnly?.Invoke(vendor) == true ? AgentPostures.ReadOnly : null, TimestampIso: Iso(entry.At))], [], []), 0);
             case GroupChatEntryKinds.Message when entry is { RecipientParticipantId: { } recipientId, Text: { } question }:
-                var recipient = Find(detail, recipientId)?.Vendor ?? "";
+                var asked = Find(detail, recipientId);
+                var recipient = asked?.Vendor ?? "";
                 return new(new ChatProjectionResult([new AcpEventEnvelope(
                     Kind: AcpEventKind.UserMessage, Text: question, ToolKind: ChatDisplayKind.GuestAsk, ToolName: recipient,
-                    ToolResult: agentLabel(recipient), TimestampIso: Iso(entry.At))], [question], []), 0);
+                    ToolResult: asked is null ? agentLabel(recipient) : name(asked), TimestampIso: Iso(entry.At))], [question], []), 0);
             case GroupChatEntryKinds.Message when entry.Text is { } text:
                 return new(new ChatProjectionResult(
                     [new AcpEventEnvelope(Kind: AcpEventKind.UserMessage, Text: text, TimestampIso: Iso(entry.At))], [text], []), 0);
             case GroupChatEntryKinds.MainChanged when Find(detail, entry.ParticipantId) is { } main:
                 return new(new ChatProjectionResult([new AcpEventEnvelope(
-                    Kind: AcpEventKind.SystemNote, Text: GroupChatCopy.Divider(agentLabel(main.Vendor)),
+                    Kind: AcpEventKind.SystemNote, Text: GroupChatCopy.Divider(name(main)),
                     ToolKind: ChatDisplayKind.MainSwitch, ToolName: main.Vendor, TimestampIso: Iso(entry.At))], [], []), 0);
             case GroupChatEntryKinds.ParticipantJoined when Find(detail, entry.ParticipantId) is { IsHost: false } joined:
-                return Note(GroupChatCopy.Joined(agentLabel(joined.Vendor)), entry.At);
+                return Note(GroupChatCopy.Joined(name(joined)), entry.At);
             case GroupChatEntryKinds.ParticipantLeft when Find(detail, entry.ParticipantId) is { IsHost: false } left:
-                return Note(GroupChatCopy.Left(agentLabel(left.Vendor)), entry.At);
+                return Note(GroupChatCopy.Left(name(left)), entry.At);
             case GroupChatEntryKinds.TurnFailed when entry.Text is { Length: > 0 } reason:
                 var turn = detail.Turns.FirstOrDefault(t => t.TurnId == entry.TurnId);
                 var failed = Find(detail, turn?.ParticipantId ?? entry.ParticipantId);
-                var label = agentLabel(failed?.Vendor ?? "");
+                var label = failed is null ? UnknownAgent : name(failed);
                 return Note(turn?.Reason switch {
                     GroupChatTurnFailureCodes.HostNotResumable => GroupChatCopy.NotResumable(label),
                     GroupChatTurnFailureCodes.RecipientBecameMain => GroupChatCopy.AskRecipientBecameMain(label),
+                    GroupChatTurnFailureCodes.LaunchFailed => GroupChatCopy.LaunchFailed(label, reason),
+                    // Of the entries the detail no longer explains, only a launch failure comes without a session to quote.
+                    null when entry.SourceSessionId is null => GroupChatCopy.LaunchFailed(label, reason),
                     _ => GroupChatCopy.TurnFailed(label, reason),
                 }, entry.At);
             default:
                 return null;
         }
     }
+
+    /// A failed turn the detail no longer lists names no participant.
+    const string UnknownAgent = "An agent";
 
     static ProjectedLine Note(string text, DateTimeOffset at) =>
         new(new ChatProjectionResult([new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: text, TimestampIso: Iso(at))], [], []), 0);

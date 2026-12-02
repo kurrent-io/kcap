@@ -11,4 +11,6 @@ public sealed record GroupChatTurnDto {
     [JsonPropertyName("state")]          public required string State { get; init; }
     [JsonPropertyName("reason")]         public string? Reason { get; init; }
     [JsonPropertyName("requested_at")]   public required DateTimeOffset RequestedAt { get; init; }
+    /// A <see cref="GroupChatTurnBlockers"/> literal while a running turn waits on the user; null otherwise and from older servers.
+    [JsonPropertyName("blocked_on")]     public string? BlockedOn { get; init; }
 }

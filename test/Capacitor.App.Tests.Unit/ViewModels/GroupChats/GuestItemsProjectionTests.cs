@@ -210,7 +210,7 @@ public class GuestItemsProjectionTests {
 
     static GroupChatEntryDto Answer(long cursor, DateTimeOffset at, string text) => new() {
         Cursor = Cursor(cursor), Kind = GroupChatEntryKinds.Message, At = at, Text = text, MessageId = Guid.NewGuid(),
-        Author = new() { Kind = "agent", Id = "codex", Display = "codex" }, ParticipantId = "codex", AnswersTurnId = AskTurn,
+        Author = new() { Kind = "agent", Id = "codex", Display = "Codex", Vendor = "codex" }, ParticipantId = "codex", AnswersTurnId = AskTurn,
     };
 
     static GroupChatEntryDto MainChanged(long cursor, DateTimeOffset at, string participantId) => new() {

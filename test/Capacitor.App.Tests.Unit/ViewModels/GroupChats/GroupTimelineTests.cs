@@ -369,6 +369,50 @@ public class GroupTimelineTests {
     }
 
     [Test]
+    [Arguments(true, "codex: command not found", "Codex couldn't start: codex: command not found")]
+    [Arguments(true, GroupChatTurnFailureCodes.LaunchFailed, "Codex couldn't start")]
+    [Arguments(false, "codex: command not found", "An agent couldn't start: codex: command not found")]
+    public async Task A_launch_failure_with_no_source_session_reads_as_a_failed_start(bool turnListed, string text, string expected) {
+        var turnId = Guid.NewGuid();
+        var detail = Detail() with {
+            Turns = turnListed ? [new() {
+                TurnId = turnId, ParticipantId = "codex", Kind = GroupChatTurnKinds.Main, MessageId = Guid.NewGuid(),
+                State = GroupChatStates.Failed, Reason = GroupChatTurnFailureCodes.LaunchFailed, RequestedAt = T0,
+            }] : [],
+        };
+        var failed = new GroupChatEntryDto {
+            Cursor = "3", Kind = GroupChatEntryKinds.TurnFailed, At = T0.AddSeconds(10), TurnId = turnId, Text = text,
+        };
+        var built = GroupTimeline.Build(new(detail, [failed],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> { [HostSession] = [], [CodexSession] = [] }), Label);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { expected }, CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task A_participant_goes_by_the_name_the_group_gives_it() {
+        var detail = Detail() with {
+            Participants = [.. Detail().Participants,
+                new() { ParticipantId = "claude2", Vendor = "claude", Model = "", State = "live", SessionId = "s-claude2" }],
+        };
+        var asked = Guid.NewGuid();
+        var answer = new GroupChatEntryDto {
+            Cursor = "3", Kind = GroupChatEntryKinds.Message, At = T0.AddSeconds(5), MessageId = Guid.NewGuid(), Text = "Yes.",
+            Author = new() { Kind = "agent", Id = "claude2", Display = "Claude 2", Vendor = "claude" }, ParticipantId = "claude2", AnswersTurnId = asked,
+        };
+        var built = GroupTimeline.Build(new(detail, [answer, MainChanged(4, T0.AddSeconds(6), "claude2")],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> {
+                [HostSession] = [], [CodexSession] = [],
+                ["s-claude2"] = [Prompt(1, T0.AddSeconds(8), "go on"), Text(2, T0.AddSeconds(9), "on it")],
+            }), Label);
+
+        var envelopes = built.Select(l => l.Line.Projection.Envelopes[0]).ToList();
+        await Assert.That(envelopes.Single(e => e.ToolKind == ChatDisplayKind.GuestAnswer).ToolResult).IsEqualTo("Claude 2");
+        await Assert.That(envelopes.Single(e => e.ToolKind == ChatDisplayKind.MainSwitch).Text).IsEqualTo("Claude 2 is now the main agent");
+        await Assert.That(envelopes.Single(e => e.ToolKind == ChatDisplayKind.ReplyAuthor).Text).IsEqualTo("Claude 2");
+    }
+
+    [Test]
     public async Task Segments_follow_main_changes() {
         var segments = GroupTimeline.Segments(Detail(),
             [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"), MainChanged(3, T0.AddSeconds(30), "host")]);

@@ -20,4 +20,6 @@ public static class GroupChatRefusalCodes {
     public const string PointedMessageUnknown = "pointed_message_unknown";
     public const string TurnNotRetryable = "turn_not_retryable";
     public const string AsksUnavailable = "asks_unavailable";
+    public const string ParticipantLeft = "participant_left";
+    public const string AgentNotLive = "agent_not_live";
 }

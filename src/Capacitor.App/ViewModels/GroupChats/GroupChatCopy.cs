@@ -19,7 +19,10 @@ public static class GroupChatCopy {
         GroupChatRefusalCodes.HostNotOwned =>
             "This session works directly in your own checkout. Another agent can only join a session kcap started in its own worktree.",
         GroupChatRefusalCodes.GroupClosed        => "This conversation is closed.",
-        GroupChatRefusalCodes.ParticipantUnknown => $"{agentLabel} has left this conversation.",
+        GroupChatRefusalCodes.ParticipantUnknown or GroupChatRefusalCodes.ParticipantLeft => $"{agentLabel} has left this conversation.",
+        GroupChatRefusalCodes.AgentNotLive =>
+            "This session's agent isn't running, so another agent can't join it. Start it again, then try again.",
+        GroupChatRefusalCodes.InvalidRequest => "kcap couldn't accept that request. Try again, and update kcap if it keeps happening.",
         GroupChatRefusalCodes.TurnNotCancellable => "That message has already finished.",
         GroupChatRefusalCodes.HostCannotLeave    => "The agent this conversation started with can't leave it.",
         GroupChatRefusalCodes.RecipientIsMain    => $"{recipientLabel ?? AnotherAgent} is the main agent now. Remove @{recipientLabel ?? AnotherAgent} and send again.",
@@ -88,6 +91,14 @@ public static class GroupChatCopy {
     public static string Left(string agentLabel) => $"{agentLabel} left";
 
     public static string JoinFailed(string agentLabel) => $"{agentLabel} couldn't join";
+
+    /// The daemon's reason, unless the server had none to give and sent the failure code in its place.
+    public static string LaunchFailed(string agentLabel, string? reason) =>
+        string.IsNullOrWhiteSpace(reason) || reason == GroupChatTurnFailureCodes.LaunchFailed
+            ? $"{agentLabel} couldn't start" : $"{agentLabel} couldn't start: {reason}";
+
+    public static string WaitingOnUser(string agentLabel, string blocker) => blocker == GroupChatTurnBlockers.Question
+        ? $"{agentLabel} is waiting for your answer" : $"{agentLabel} is waiting for your approval";
 
     public static string TurnFailed(string agentLabel, string? reason) =>
         string.IsNullOrWhiteSpace(reason) ? $"{agentLabel} couldn't finish" : $"{agentLabel} couldn't finish: {reason}";
