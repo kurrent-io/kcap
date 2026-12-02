@@ -83,8 +83,9 @@ public class LocalBundleCacheTests {
         await Assert.That(File.Exists(older)).IsFalse();
     }
 
+    /// <summary>The caller drops the cache once nothing can roll the staged version back; until then a retry needs it.</summary>
     [Test, ExcludeOn(OS.Windows)]
-    public async Task A_stage_takes_the_fetched_archive_without_downloading_it_then_empties_the_cache() {
+    public async Task A_stage_takes_the_fetched_archive_without_downloading_it_and_puts_it_back_in_the_cache() {
         await FetchAsync();
         Bundle.Requests.Clear();
 
@@ -92,7 +93,8 @@ public class LocalBundleCacheTests {
 
         await Assert.That(ArchiveRequests).IsEqualTo(0);
         await Assert.That(Directory.Exists(Path.Combine(Root.Directory, "bin", Version))).IsTrue();
-        await Assert.That(Directory.Exists(Cache)).IsFalse();
+        await Assert.That(File.ReadAllBytes(CachedArchive)).IsEquivalentTo(File.ReadAllBytes(Tmp.PathTo("bundle.tar.gz")));
+        await Assert.That(Directory.EnumerateDirectories(Path.Combine(Root.Directory, "bin"), ".staging-*")).IsEmpty();
     }
 
     /// <summary>The cache is written by whoever ran the fetch, and only the digest the stage verified vouches for it.</summary>
@@ -105,18 +107,18 @@ public class LocalBundleCacheTests {
 
         await Assert.That(ArchiveRequests).IsEqualTo(1);
         await Assert.That(Directory.Exists(Path.Combine(Root.Directory, "bin", Version))).IsTrue();
-        await Assert.That(Directory.Exists(Cache)).IsFalse();
+        await Assert.That(File.ReadAllBytes(CachedArchive)).IsEquivalentTo(File.ReadAllBytes(Tmp.PathTo("bundle.tar.gz")));
     }
 
     [Test, ExcludeOn(OS.Windows)]
-    public async Task A_stage_with_nothing_cached_downloads_once_and_empties_the_cache() {
+    public async Task A_stage_with_nothing_cached_downloads_once_and_keeps_the_archive_in_the_cache() {
         Root.EnsureCreated();
 
         await Stager().StageAsync(Version, "0123456789abcdef", _events, CancellationToken.None);
 
         await Assert.That(ArchiveRequests).IsEqualTo(1);
         await Assert.That(Directory.Exists(Path.Combine(Root.Directory, "bin", Version))).IsTrue();
-        await Assert.That(Directory.Exists(Cache)).IsFalse();
+        await Assert.That(File.ReadAllBytes(CachedArchive)).IsEquivalentTo(File.ReadAllBytes(Tmp.PathTo("bundle.tar.gz")));
     }
 
     /// <summary>A setup rollback deletes <c>bin/</c>, where the stage unpacks, but keeps <c>cache/</c>.</summary>
@@ -137,7 +139,6 @@ public class LocalBundleCacheTests {
 
         await Assert.That(ArchiveRequests).IsEqualTo(1);
         await Assert.That(Directory.Exists(Path.Combine(Root.Directory, "bin", Version))).IsTrue();
-        await Assert.That(Directory.Exists(Cache)).IsFalse();
     }
 
     [Test, ExcludeOn(OS.Windows)]
