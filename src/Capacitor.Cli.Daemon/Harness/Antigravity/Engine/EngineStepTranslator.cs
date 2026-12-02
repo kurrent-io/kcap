@@ -133,6 +133,10 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
     }
 
     void ApplyStep(uint index, JsonElement step, bool interrupting, List<AcpEventEnvelope> envelopes) {
+        // A prompt in the reopened conversation was asked of an engine that has since restarted, so it is not
+        // answered: the reopened cascade is not running, and its turn is reported as lost work instead.
+        if (index < _historyEnd) return;
+
         var status = Str(step, "status");
         if (status == Prefix + "STATUS_WAITING") {
             TrackPermission(index, step);
@@ -140,7 +144,6 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         }
 
         _pending.Remove(index);
-        if (index < _historyEnd) return;
         if (status is not (Prefix + "STATUS_DONE" or Prefix + "STATUS_ERROR" or Prefix + "STATUS_CANCELED")) return;
         if (_emitted.Contains(index)) return;
 

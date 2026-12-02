@@ -165,6 +165,22 @@ public class EngineStepTranslatorTests {
         await Assert.That(translator.SettleOpenCalls()).IsEmpty();
     }
 
+    const string Perm = "'requestedInteraction':{'permission':{'resource':{'action':'command','target':'ls'}}}";
+
+    /// <summary>A prompt in the reopened conversation was asked of the engine before it restarted, so it is never
+    /// answered; a prompt the reopened engine asks itself still is.</summary>
+    [Test]
+    public async Task A_prompt_from_the_reopened_conversation_is_not_answered() {
+        var translator = new EngineStepTranslator(null);
+        translator.MarkHistory(Reopened);
+
+        translator.Apply(StepFrame("CORTEX_STEP_STATUS_WAITING", "CORTEX_STEP_TYPE_GENERIC", Perm, index: 1));
+        await Assert.That(translator.PendingPermissions).IsEmpty();
+
+        translator.Apply(StepFrame("CORTEX_STEP_STATUS_WAITING", "CORTEX_STEP_TYPE_GENERIC", Perm, index: 2));
+        await Assert.That(translator.PendingPermissions.Select(p => p.StepIndex)).IsEquivalentTo([2u]);
+    }
+
     [Test]
     public async Task Each_step_emitted_once_despite_repeated_frames() {
         var frames     = Frames("stream-hosted.jsonl").ToList();
@@ -280,7 +296,6 @@ public class EngineStepTranslatorTests {
     [Test]
     public async Task Permission_clears_once_the_step_leaves_waiting() {
         var translator = new EngineStepTranslator(null);
-        const string Perm = "'requestedInteraction':{'permission':{'resource':{'action':'command','target':'ls'}}}";
         translator.Apply(StepFrame("CORTEX_STEP_STATUS_WAITING", "CORTEX_STEP_TYPE_GENERIC", Perm, index: 3));
         var waiting = translator.PendingPermissions.Count;
 
