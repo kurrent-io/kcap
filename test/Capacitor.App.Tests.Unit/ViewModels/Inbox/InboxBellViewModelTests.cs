@@ -376,18 +376,22 @@ public class InboxBellViewModelTests {
     });
 
     [Test]
-    public async Task A_card_that_replaces_one_mid_answer_stays_busy_until_the_answer_settles() => await AvaloniaSession.RunOnUiAsync(async () => {
+    public async Task A_card_that_replaces_one_mid_answer_stays_busy_until_the_answer_settles_and_then_shows_its_sentence() => await AvaloniaSession.RunOnUiAsync(async () => {
         using var rig = new Rig().Start();
-        rig.Api.Page = PageOf(1, Item("n1", type: "agent_prompt") with { Buttons = [new() { Answer = "allow", Label = "Allow", Style = "primary" }] });
+        var prompt = Item("n1", type: "agent_prompt") with { Buttons = [new() { Answer = "allow", Label = "Allow", Style = "primary" }] };
+        rig.Api.Page = PageOf(1, prompt);
         rig.Api.Answer = new(InboxReadKind.Ready, new() { Accepted = true, Message = "Approved" });
         var gate = new TaskCompletionSource();
         rig.Api.AnswerGate = gate;
         rig.Connect();
         rig.Bell.IsOpen = true;
 
-        rig.Bell.Items.Single().Buttons.Single().Command.Execute(null);
+        var sender = rig.Bell.Items.Single();
+        sender.Buttons.Single().Command.Execute(null);
+        rig.Api.Page = PageOf(1, prompt with { Version = 2 });
         rig.Changed.OnNext(RxUnit.Default);
         var replacement = rig.Bell.Items.Single();
+        await Assert.That(replacement).IsNotSameReferenceAs(sender);
         await Assert.That(replacement.IsAnswering).IsTrue();
         await Assert.That(replacement.Buttons.Single().Command.CanExecute(null)).IsFalse();
 
@@ -395,6 +399,7 @@ public class InboxBellViewModelTests {
         await Task.Yield();
 
         await Assert.That(rig.Bell.Items.Single().IsAnswering).IsFalse();
+        await Assert.That(rig.Bell.Items.Single().Note).IsEqualTo("Approved");
         await Assert.That(rig.Api.Calls.Count(c => c.StartsWith("answer", StringComparison.Ordinal))).IsEqualTo(1);
     });
 

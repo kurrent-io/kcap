@@ -149,6 +149,9 @@ public sealed class InboxItemViewModel : ReactiveObject {
     /// <summary>Ends the answer this card took over from the card it replaced.</summary>
     public void AnswerSettled() => IsAnswering = false;
 
+    /// <summary>Shows the sentence returned for an answer sent from the card this one replaced.</summary>
+    public void ShowNote(string note) => Note = note;
+
     async Task AnswerAsync(string answer, string? text) {
         if (IsAnswering) return;
         IsAnswering = true;

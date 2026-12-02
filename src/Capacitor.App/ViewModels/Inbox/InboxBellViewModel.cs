@@ -346,6 +346,8 @@ public sealed class InboxBellViewModel : ReactiveObject, IDisposable {
         if (text is not null && answered.Accepted)
             foreach (var card in _items.Where(i => i.LogicalId == item.LogicalId && i.ReplyText == text)) card.ReplyText = null;
         _notes[item.LogicalId] = note;
+        // A card that replaced the sender is kept by the re-read below, so it takes the sentence here or never shows it.
+        foreach (var card in _items.Where(i => i.LogicalId == item.LogicalId && !ReferenceEquals(i, item))) card.ShowNote(note);
         Refresh();
         return answered;
     }
