@@ -8,16 +8,20 @@ namespace Capacitor.App.Tests.Unit.Services;
 public class ServerLaunchFailureHttpTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
+    /// <summary>The details carry the engine's own output and reach the clipboard and a support report, so a
+    /// credential in them is redacted before they are offered.</summary>
     [Test]
-    public async Task The_owner_reads_the_details() {
+    public async Task The_owner_reads_the_details_with_credentials_redacted() {
         using var server = WireMockServer.Start();
         server.Given(Request.Create().WithPath("/api/agents/a1/launch-failure").UsingGet())
               .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
-                  .WithBody("""{"details":"engine log line"}"""));
+                  .WithBody("""{"details":"engine log line\nAuthorization: Bearer test-secret-value"}"""));
         var (http, profiles, provider) = await WireMockLane.BuildAsync(server, Config.Root);
         await using var _ = provider;
 
-        await Assert.That(await ServerLaunchFailureHttp.Details(http, profiles)("a1", CancellationToken.None)).IsEqualTo("engine log line");
+        var details = await ServerLaunchFailureHttp.Details(http, profiles)("a1", CancellationToken.None);
+
+        await Assert.That(details).IsEqualTo("engine log line\nAuthorization: [REDACTED]");
     }
 
     [Test]

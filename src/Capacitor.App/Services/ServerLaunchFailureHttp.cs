@@ -1,6 +1,8 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.Capture;
 using Capacitor.Remote.Models;
 
 namespace Capacitor.App.Services;
@@ -20,7 +22,7 @@ public static class ServerLaunchFailureHttp {
                 using var response = await client.GetAsync($"{serverUrl.TrimEnd('/')}/{ApiRoutes.LaunchFailure(agentId)}", ct).ConfigureAwait(false);
                 if (!response.IsSuccessStatusCode) return null;
                 var body = await response.Content.ReadFromJsonAsync(RemoteModelsJsonContext.Default.LaunchFailureDetailsDto, ct).ConfigureAwait(false);
-                return body?.Details;
+                return Redacted(body?.Details);
             }
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             throw;
@@ -29,4 +31,17 @@ public static class ServerLaunchFailureHttp {
             return null;
         }
     };
+
+    /// <summary>The details carry an engine's error body and log tail, which reach the clipboard and a support
+    /// report from here; null when redaction fails, so nothing unredacted is offered.</summary>
+    static string? Redacted(string? details) {
+        if (string.IsNullOrEmpty(details)) return details;
+        try {
+            var budget = new RedactionBudget(TimeProvider.System, TimeSpan.FromMilliseconds(250));
+            return SecretRedactor.WatcherPatterns.Redact(details, keyIsSecret: false, budget) ?? details;
+        } catch (Exception e) {
+            Console.Error.WriteLine($"kcap: could not redact a launch failure's details: {e.GetType().Name}");
+            return null;
+        }
+    }
 }
