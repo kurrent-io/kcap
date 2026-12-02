@@ -249,10 +249,12 @@ internal partial class AgentOrchestrator {
 
         foreach (var attempt in withdrawn) attempt.Cancel();
 
-        // An attempt in flight may still have a runtime using its attachments; its home is skipped while one does.
+        // An attempt in flight may still have a runtime using its attachments and vendor state; the next boot's sweep
+        // removes them once nothing ledgered owns them.
         foreach (var (entry, inFlight) in ended) {
-            ReleaseResumeState(entry.Vendor, entry.AgentId);
             if (inFlight) continue;
+
+            ReleaseResumeState(entry.Vendor, entry.AgentId);
 
             try {
                 _attachmentStore.Remove(entry.AgentId);

@@ -244,13 +244,14 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         // measured, a run under the operator's real HOME is recorded a SECOND time by the hook lane as
         // its own watcher session, while this runtime is already the transcript source. An inherited
         // HOME would duplicate capture, not add it.
-        var stateDir = ReviewerStateDir(config);
-        var resume   = IsResume(ctx);
-        var home     = CreateLaunchHome(config, ctx.AgentId, injected, ctx.IsReviewFlow, resume, _macHost, _windowsHost, _logger);
-
         var model = ResolveModel(config, ctx);
 
         ctx.Journal?.Open(ctx.Worktree.Path, model);
+
+        // After everything that can fail without a runtime to release it: from here the home is in use.
+        var stateDir = ReviewerStateDir(config);
+        var resume   = IsResume(ctx);
+        var home     = CreateLaunchHome(config, ctx.AgentId, injected, ctx.IsReviewFlow, resume, _macHost, _windowsHost, _logger);
 
         // Recorded so a failed launch can explain ITSELF — an unauthenticated agy produces no `init`,
         // and "the conversation id never arrived" is not a reason anyone can act on.

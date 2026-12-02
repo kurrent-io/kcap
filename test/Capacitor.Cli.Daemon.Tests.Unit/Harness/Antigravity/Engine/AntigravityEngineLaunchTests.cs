@@ -227,6 +227,18 @@ public class AntigravityEngineLaunchTests {
         await Assert.That(Directory.Exists(rig.Starts.Single().Home)).IsFalse();
     }
 
+    /// <summary>A failed launch whose engine was not confirmed gone leaves its home to the boot sweep: the engine may
+    /// still be writing into it.</summary>
+    [Test]
+    public async Task A_failed_launch_whose_engine_survives_leaves_the_home() {
+        await using var rig = new Rig { SignedIn = false };
+        rig.Proc.SurvivesTerminate = true;
+
+        await Assert.ThrowsAsync<AppEngineLaunchException>(async () => await Launch(rig, Config(), Ctx()));
+
+        await Assert.That(Directory.Exists(rig.Starts.Single().Home)).IsTrue();
+    }
+
     /// <summary>The app updating or vanishing while an agent runs must not reach that agent: its engine was resolved once.</summary>
     [Test]
     public async Task Engine_path_captured_at_launch() {

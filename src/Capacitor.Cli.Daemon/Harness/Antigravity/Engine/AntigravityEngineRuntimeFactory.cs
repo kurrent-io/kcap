@@ -219,10 +219,12 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
         } catch {
             if (runtime is not null) {
                 await runtime.DisposeAsync().ConfigureAwait(false);
-            } else {
-                if (proc is not null) await StopAsync(proc).ConfigureAwait(false);
+            } else if (proc is null || await StopAsync(proc).ConfigureAwait(false)) {
                 if (ctx.IsReviewFlow) AntigravityReviewerHome.Delete(home, stateDir, _logger);
                 else AntigravityAgentHome.Vacate(home);
+            } else {
+                // Deleting under an engine that may still be running would leave it writing into an unlinked path.
+                LogHomeLeftToSweep(proc.Pid, home);
             }
 
             // A failed resume keeps the agent's home: the agent is still ledgered, and a later resume or its real end decides.
@@ -368,14 +370,19 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
     static string NewCsrf() => Convert.ToHexString(RandomNumberGenerator.GetBytes(32));
 
-    async Task StopAsync(ILanguageServerProcess proc) {
+    /// <summary>Whether the engine is confirmed gone, asked before the handle is disposed: a disposed process reads as
+    /// exited whether or not it is.</summary>
+    async Task<bool> StopAsync(ILanguageServerProcess proc) {
         try {
             await proc.TerminateAsync().ConfigureAwait(false);
         } catch (Exception ex) {
             LogStopFailed(ex, proc.Pid);
         }
 
+        var exited = proc.HasExited;
         await proc.DisposeAsync().ConfigureAwait(false);
+
+        return exited;
     }
 
     [LoggerMessage(Level = LogLevel.Information,
@@ -384,6 +391,9 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Antigravity engine model probe failed")]
     partial void LogProbeFailed(Exception ex);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Antigravity engine pid {Pid} was not confirmed gone after a failed launch; leaving {Home} for the startup sweep")]
+    partial void LogHomeLeftToSweep(int pid, string home);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Antigravity engine pid {Pid} could not be stopped")]
     partial void LogStopFailed(Exception ex, int pid);

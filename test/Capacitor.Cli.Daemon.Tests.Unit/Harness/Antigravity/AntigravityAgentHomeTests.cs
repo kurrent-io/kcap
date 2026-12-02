@@ -14,23 +14,20 @@ public class AntigravityAgentHomeTests {
         return home;
     }
 
-    /// <summary>A home whose runtime has not confirmed its children gone is left to the boot sweep by the release that
-    /// ends its agent, which also stops tracking it; a vacated home is deleted.</summary>
+    /// <summary>A home whose runtime has not confirmed its children gone survives every release, a later one such as a
+    /// continuation's handover included; once the runtime vacates it, a release deletes it.</summary>
     [Test]
-    public async Task Release_deletes_a_vacated_home_and_stops_tracking_one_in_use() {
-        var inUse    = Home("agent-1");
-        var vacated  = Home("agent-2");
+    public async Task Release_leaves_a_home_in_use_however_often_it_runs_and_deletes_it_once_vacated() {
+        var home = Home("agent-1");
 
-        AntigravityAgentHome.Occupy(inUse);
+        AntigravityAgentHome.Occupy(home);
         AntigravityAgentHome.Release(Tmp.Path, "agent-1", NullLogger.Instance);
-        await Assert.That(Directory.Exists(inUse)).IsTrue();
         AntigravityAgentHome.Release(Tmp.Path, "agent-1", NullLogger.Instance);
-        await Assert.That(Directory.Exists(inUse)).IsFalse();
+        await Assert.That(Directory.Exists(home)).IsTrue();
 
-        AntigravityAgentHome.Occupy(vacated);
-        AntigravityAgentHome.Vacate(vacated);
-        AntigravityAgentHome.Release(Tmp.Path, "agent-2", NullLogger.Instance);
-        await Assert.That(Directory.Exists(vacated)).IsFalse();
+        AntigravityAgentHome.Vacate(home);
+        AntigravityAgentHome.Release(Tmp.Path, "agent-1", NullLogger.Instance);
+        await Assert.That(Directory.Exists(home)).IsFalse();
     }
 
     /// <summary>The boot sweep keeps the home of every agent a resume may still reopen and leaves reviewer homes to
