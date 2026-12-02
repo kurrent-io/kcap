@@ -597,6 +597,9 @@ sealed class SetupCommand(
     TelemetryEdition _edition = TelemetryEdition.None;
     int _agentsConfigured;
 
+    /// <summary>How the run ended when its exit code does not say: declining to re-run exits 0.</summary>
+    EventResult? _ended;
+
     /// <summary>Every way out reports <c>setup_finished</c> once, for a run that reported its start. An interrupt
     /// exits without running this <c>finally</c>; the process-exit handler reports that one.</summary>
     public async Task<int> HandleAsync(string[] args) {
@@ -617,7 +620,7 @@ sealed class SetupCommand(
             result = EventResult.Cancelled;
             throw;
         } finally {
-            telemetry.Funnel.Finished(result, _edition, null, _agentsConfigured);
+            telemetry.Funnel.Finished(_ended ?? result, _edition, null, _agentsConfigured);
         }
     }
 
@@ -833,6 +836,7 @@ sealed class SetupCommand(
 
             if (!rerun) {
                 AnsiConsole.MarkupLine("[dim]Setup cancelled.[/]");
+                _ended = EventResult.Cancelled;
 
                 return 0;
             }

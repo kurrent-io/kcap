@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.LocalEdition;
+using Capacitor.Cli.Core.Telemetry;
 using Capacitor.Cli.Core.Telemetry.Catalog;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
@@ -131,6 +132,53 @@ public class SetupFunnelTests {
         probe.Funnel.Interrupted(exitCode);
 
         await Assert.That(probe.Only("setup_finished").Properties["result"]!.GetValue<string>()).IsEqualTo(result);
+    }
+
+    /// <summary>Every discovery result ends a started sign-in exactly once, whichever provider and however it stopped.</summary>
+    [Test]
+    [Arguments("github", "committed", "success//true")]
+    [Arguments("github", "cancelled", "cancelled//false")]
+    [Arguments("github", "denied", "error/denied/false")]
+    [Arguments("github", "no_tenants", "success//false")]
+    [Arguments("github", "other", "success//")]
+    [Arguments("github", "unreachable", "error/failed/false")]
+    [Arguments("github", "config_unreadable", "error/failed/false")]
+    [Arguments("github", "profile_changed", "error/failed/false")]
+    [Arguments("workos", "cancelled", "cancelled//false")]
+    [Arguments("workos", "other", "error/failed/false")]
+    [Arguments("workos", "unreachable", "error/failed/false")]
+    public async Task Every_discovery_result_finishes_the_sign_in_once(string provider, string outcome, string expected) {
+        var probe = StartCapturing();
+        AuthResult result = outcome switch {
+            "committed"         => new AuthResult.Committed("acme", "https://acme.kcap.ai", AuthProvider.GitHubApp, "ana", []),
+            "cancelled"         => new AuthResult.Cancelled(),
+            "denied"            => new AuthResult.Failed("denied", AuthFailureReason.SigninDenied),
+            "no_tenants"        => new AuthResult.Failed("none", AuthFailureReason.NoTenantsFound),
+            "unreachable"       => new AuthResult.Failed("down", AuthFailureReason.Unreachable),
+            "config_unreadable" => new AuthResult.Failed("config", AuthFailureReason.ConfigUnreadable),
+            "profile_changed"   => new AuthResult.Failed("moved", AuthFailureReason.ProfileChanged),
+            _                   => new AuthResult.Failed("other"),
+        };
+        var signin = SigninProviders.From(provider);
+
+        probe.Funnel.SigninStarted(SigninMode.Browser, signin);
+        DiscoverySigninOutcome.Settle(probe.Funnel, signin, result);
+        DiscoverySigninOutcome.Settle(probe.Funnel, signin, result);
+
+        var props = probe.Only("setup_signin_finished").Properties;
+        await Assert.That($"{props["result"]}/{props["error_kind"]}/{props["has_workspace"]}").IsEqualTo(expected);
+    }
+
+    /// <summary>A sign-in WorkOS discovery already ended is not ended again by its caller.</summary>
+    [Test]
+    public async Task A_sign_in_already_finished_is_not_settled_again() {
+        var probe = StartCapturing();
+
+        probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.WorkOS);
+        probe.Funnel.SigninFinished(EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: false);
+        DiscoverySigninOutcome.Settle(probe.Funnel, SigninProvider.WorkOS, new AuthResult.Failed("declined"));
+
+        await Assert.That(probe.Captured("setup_signin_finished").Count).IsEqualTo(1);
     }
 
     [Test]

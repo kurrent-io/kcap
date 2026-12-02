@@ -38,6 +38,13 @@ public sealed class SetupFunnel(CliTelemetry telemetry, TimeProvider time) {
         telemetry.CaptureNow(new SetupSigninStartedEvent(mode, provider));
     }
 
+    /// <summary>A sign-in has started and nothing has reported how it ended.</summary>
+    public bool SigninPending {
+        get {
+            lock (_gate) return _signinStartedAt is not null;
+        }
+    }
+
     /// <param name="hasWorkspace">Null when sign-in worked but listing the account's workspaces failed.</param>
     public void SigninFinished(EventResult result, SigninProvider provider, SigninErrorKind? errorKind, bool? hasWorkspace) =>
         telemetry.CaptureNow(new SetupSigninFinishedEvent(

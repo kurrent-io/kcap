@@ -128,8 +128,7 @@ public sealed class WizardBridges {
 /// carries <see cref="OnboardingGate"/> to Complete.
 /// </summary>
 public static class WizardSignInOperation {
-    /// <param name="funnel">Where a sign-in's start, and a paste sign-in's outcome, is recorded; discovery records
-    /// its own outcome.</param>
+    /// <param name="funnel">Where each sign-in's start and outcome are recorded.</param>
     public static Func<ConnectIntent, CancellationToken, Task<AuthResult>> For(
             OnboardingFacade facade, string profile, CommitPrecondition? precondition = null, SetupFunnel? funnel = null) =>
         async (intent, ct) => {
@@ -141,25 +140,36 @@ public static class WizardSignInOperation {
                         ResolveServer(paste.ServerInput), forceDevice: false, profile, ct, adoptServer: true, precondition: precondition), funnel);
                 case ConnectIntent.Discover discover:
                     funnel?.SigninStarted(discover.ForceDevice ? SigninMode.Device : SigninMode.Browser, SigninProvider.WorkOS);
-                    return await facade.DiscoverAsync(AuthProvider.WorkOS, discover.ForceDevice, ct, discover.ConfirmPick);
+                    var discovered = await facade.DiscoverAsync(AuthProvider.WorkOS, discover.ForceDevice, ct, discover.ConfirmPick);
+                    if (funnel is not null) DiscoverySigninOutcome.Settle(funnel, SigninProvider.WorkOS, discovered);
+                    return discovered;
                 default:
                     return new AuthResult.Failed("No connection was chosen.");
             }
         };
 
-    /// A paste outcome as the CLI's funnel counts one: only a real sign-in succeeds, a refused one is denied and a
-    /// cancelled one is cancelled. A server that could not be reached, that needs no sign-in, or whose credential
-    /// could not be saved records nothing: the wizard does not count that last one as signed in either.
+    /// Every paste outcome ends the sign-in it started. A server that needs no sign-in succeeds with no provider; one
+    /// whose credential could not be saved failed, as the wizard does not count it as signed in either.
     internal static AuthResult Recorded(AuthResult result, SetupFunnel? funnel) {
         switch (result) {
-            case AuthResult.Committed { Provider: not AuthProvider.None, CredentialSaved: true } committed:
+            case AuthResult.Committed { Provider: AuthProvider.None }:
+                funnel?.SigninFinished(EventResult.Success, SigninProvider.Other, null, hasWorkspace: true);
+                break;
+            case AuthResult.Committed { CredentialSaved: true } committed:
                 funnel?.SigninFinished(EventResult.Success, SigninProviders.From(committed.Provider), null, hasWorkspace: true);
+                break;
+            case AuthResult.Committed committed:
+                funnel?.SigninFinished(
+                    EventResult.Error, SigninProviders.From(committed.Provider), SigninErrorKind.Failed, hasWorkspace: false);
                 break;
             case AuthResult.Failed { Reason: AuthFailureReason.SigninDenied }:
                 funnel?.SigninFinished(EventResult.Error, SigninProvider.Other, SigninErrorKind.Denied, hasWorkspace: false);
                 break;
             case AuthResult.Cancelled:
                 funnel?.SigninFinished(EventResult.Cancelled, SigninProvider.Other, null, hasWorkspace: false);
+                break;
+            default:
+                funnel?.SigninFinished(EventResult.Error, SigninProvider.Other, SigninErrorKind.Failed, hasWorkspace: false);
                 break;
         }
 

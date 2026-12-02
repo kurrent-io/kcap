@@ -302,6 +302,23 @@ public class WizardSignInOperationPreconditionTests {
     const string ProfileName = "acme";
     const string ServerUrl   = "https://acme.kcap.ai";
 
+    /// A discovery that stops before WorkOS can report, here at an unreachable auth service, still ends its sign-in.
+    [Test]
+    public async Task A_discovery_that_never_reaches_sign_in_still_finishes_it() {
+        var probe = TelemetryProbe.Start(TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl), Config.Root);
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, probe.Telemetry);
+        using var handler = AuthHttp.Script();
+        var operation = WizardSignInOperation.For(
+            AuthFixtures.NewFacade(Config.Root, new RecordingAuthProgress(), handler), ProfileName, funnel: probe.Funnel);
+
+        await operation(new ConnectIntent.Discover(ForceDevice: false), CancellationToken.None);
+
+        await Assert.That(probe.Names.Where(n => n.StartsWith("setup_signin_", StringComparison.Ordinal))).IsEquivalentTo(
+            ["setup_signin_started", "setup_signin_finished"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        var finished = probe.Only("setup_signin_finished").Properties;
+        await Assert.That($"{finished["result"]}/{finished["provider"]}/{finished["error_kind"]}").IsEqualTo("error/workos/failed");
+    }
+
     [Test]
     public async Task A_paste_sign_in_is_refused_when_the_profile_does_not_name_the_expected_server() {
         WizardCompositionFixtures.WriteConfig(Config.Root,
@@ -321,14 +338,14 @@ public class WizardSignInOperationPreconditionTests {
         await Assert.That(File.Exists(Config.PathTo("tokens", $"{ProfileName}.json"))).IsFalse();
     }
 
-    /// The paste path counts sign-ins as the CLI does, so desktop and CLI funnels compare.
+    /// Every paste outcome ends its sign-in exactly once.
     [Test]
     [Arguments("committed", "success/github/")]
-    [Arguments("committed-none", "")]
+    [Arguments("committed-none", "success/other/")]
     [Arguments("denied", "error/other/denied")]
-    [Arguments("unreachable", "")]
-    [Arguments("other", "")]
-    [Arguments("unsaved", "")]
+    [Arguments("unreachable", "error/other/failed")]
+    [Arguments("other", "error/other/failed")]
+    [Arguments("unsaved", "error/github/failed")]
     [Arguments("cancelled", "cancelled/other/")]
     public async Task A_paste_outcome_reaches_the_funnel_as_the_cli_counts_it(string outcome, string expected) {
         var probe = TelemetryProbe.Start(TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl), Config.Root);

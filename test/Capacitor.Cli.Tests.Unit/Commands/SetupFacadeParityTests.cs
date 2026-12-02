@@ -193,7 +193,7 @@ public class SetupFacadeParityTests {
     }
 
     [Test]
-    public async Task RunDiscoveryAsync_github_unreachable_proxy_fires_no_extra_funnel_event() {
+    public async Task RunDiscoveryAsync_github_unreachable_proxy_finishes_the_sign_in_as_failed() {
         var probe = StartCapturingFunnel();
 
         using var handler = AuthHttp.Script(); // no /config route — proxy unreachable
@@ -203,9 +203,30 @@ public class SetupFacadeParityTests {
         var discovered = await Command(probe.Telemetry, facades).RunDiscoveryAsync(["--github"], forceDevice: true);
 
         await Assert.That(discovered).IsNull();
-        // An unreachable proxy never opened a sign-in, so nothing settles one.
         await Assert.That(probe.Names).IsEquivalentTo(
-            new[] { "setup_signin_started" }, CollectionOrdering.Matching);
+            new[] { "setup_signin_started", "setup_signin_finished" }, CollectionOrdering.Matching);
+        await Assert.That(Finished(probe)).IsEqualTo("error,failed,false");
+    }
+
+    /// <summary>Declining to re-run an already configured setup exits 0, and is reported as cancelled.</summary>
+    [Test]
+    public async Task Declining_to_re_run_setup_is_reported_as_cancelled() {
+        await ConfigMutator.MutateAsync(Config.Root, c => c with {
+            Profiles      = new Dictionary<string, Profile> { ["acme"] = new() { ServerUrl = "https://acme.kcap.ai" } },
+            ActiveProfile = "acme",
+        });
+        await NewTokenStore(Config.Root).SaveAsync("acme", new StoredTokens {
+            AccessToken = "at", ExpiresAt = DateTimeOffset.UtcNow.AddHours(1), GitHubUsername = "ana", Provider = AuthProvider.GitHubApp,
+        });
+        var probe = StartCapturingFunnel();
+
+        int exit;
+        using (new ScriptedConsole().Line("n"))
+            exit = await Command(probe.Telemetry, new FakeFacadeFactory(_ => throw new InvalidOperationException()))
+                .HandleAsync(["setup"]);
+
+        await Assert.That(exit).IsEqualTo(SetupExit.Done);
+        await Assert.That(probe.Only("setup_finished").Properties["result"]!.GetValue<string>()).IsEqualTo("cancelled");
     }
 
     /// <summary>A run that throws past its start still reports how it ended, once.</summary>
