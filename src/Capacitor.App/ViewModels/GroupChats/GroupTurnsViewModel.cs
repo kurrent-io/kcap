@@ -163,7 +163,9 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
         var agent = participant is null ? _agentLabel("") : name(participant);
         var key = turn.TurnId.ToString("N");
         if (turn.Kind == GroupChatTurnKinds.Introduce)
-            return GroupTimeline.IsOpen(turn.State) ? new($"joining:{key}", $"{agent} is joining", null, false, () => Task.CompletedTask) : null;
+            return GroupTimeline.IsOpen(turn.State)
+                ? new($"joining:{key}", GroupChatCopy.Introducing(agent, turn.State == GroupChatStates.Running), null, false, () => Task.CompletedTask)
+                : null;
 
         var isAsk = turn.Kind == GroupChatTurnKinds.Ask;
         var daemon = string.IsNullOrEmpty(state.Detail.DaemonName) ? GroupChatInput.UnreadDaemon : state.Detail.DaemonName;
