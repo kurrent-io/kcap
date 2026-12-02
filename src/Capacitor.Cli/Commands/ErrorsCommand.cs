@@ -19,7 +19,7 @@ class ErrorsCommand(ISessionsApi sessionsApi) {
         }
 
         if (result is ErrorsResult.NotFound) {
-            await Console.Error.WriteLineAsync($"Session not found: {sessionId}");
+            await Console.Error.WriteLineAsync($"Session not found: {SessionIds.Display(sessionId)}");
 
             return 1;
         }
@@ -45,7 +45,7 @@ class ErrorsCommand(ISessionsApi sessionsApi) {
     /// same indent, so a multi-line error stays inside its entry.</summary>
     internal static string Render(ErrorEntry error) {
         var sb       = new StringBuilder();
-        var label    = error.SessionSlug ?? error.SessionId;
+        var label    = error.SessionSlug ?? SessionIds.Display(error.SessionId);
         var agentTag = error.AgentId is not null ? $" (agent {error.AgentId})" : "";
 
         sb.AppendLine($"  [{label}]{agentTag} #{error.EventNumber} {error.ToolName ?? "unknown"}");
