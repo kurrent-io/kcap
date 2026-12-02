@@ -101,9 +101,19 @@ public static partial class GroupChatCopy {
     public static string WaitingOnUser(string agentLabel, string blocker) => blocker == GroupChatTurnBlockers.Question
         ? $"{agentLabel} is waiting for your answer" : $"{agentLabel} is waiting for your approval";
 
-    /// A bare failure code the server sends when it has no detail reads as its own sentence; a code this app doesn't know
-    /// reads as the generic one, never as the code.
-    public static string TurnFailed(string agentLabel, string? reason) => reason switch {
+    /// Keyed on <paramref name="code"/> when the server sent one: the turn's own failure quotes <paramref name="reason"/>, any
+    /// other code reads as its copy, and a code this app doesn't know as the generic sentence. Without a code, a bare code in
+    /// <paramref name="reason"/> reads as its copy and real text is quoted.
+    public static string TurnFailed(string agentLabel, string? reason, string? code = null) => code switch {
+        null => CodeCopy(agentLabel, reason) ?? Couldnt(agentLabel, reason),
+        GroupChatTurnFailureCodes.TurnFailed => Couldnt(agentLabel, reason),
+        _ => CodeCopy(agentLabel, code) ?? $"{agentLabel} couldn't finish",
+    };
+
+    static string Couldnt(string agentLabel, string? reason) =>
+        Quotable(reason) is { } quoted ? $"{agentLabel} couldn't finish: {quoted}" : $"{agentLabel} couldn't finish";
+
+    static string? CodeCopy(string agentLabel, string? code) => code switch {
         GroupChatTurnFailureCodes.NotDelivered => $"Your message didn't reach {agentLabel}",
         GroupChatTurnFailureCodes.AgentStopped => $"{agentLabel} stopped before answering",
         GroupChatTurnFailureCodes.SessionMoved => $"{agentLabel} moved to another session before answering",
@@ -112,7 +122,7 @@ public static partial class GroupChatCopy {
         GroupChatTurnFailureCodes.SliceUnavailable => $"kcap couldn't prepare the conversation for {agentLabel}. Try again.",
         GroupChatTurnFailureCodes.HostNotResumable => NotResumable(agentLabel),
         GroupChatTurnFailureCodes.RecipientBecameMain => AskRecipientBecameMain(agentLabel),
-        _ => Quotable(reason) is { } quoted ? $"{agentLabel} couldn't finish: {quoted}" : $"{agentLabel} couldn't finish",
+        _ => null,
     };
 
     /// The reason to quote after a colon: null when blank or a bare snake_case code, which is never user-facing.

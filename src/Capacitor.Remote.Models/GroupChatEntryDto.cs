@@ -17,4 +17,6 @@ public sealed record GroupChatEntryDto {
     [JsonPropertyName("recipient_participant_id")] public string? RecipientParticipantId { get; init; }
     /// The ask turn a guest's answer settles.
     [JsonPropertyName("answers_turn_id")]   public Guid? AnswersTurnId { get; init; }
+    /// A <c>turn_failed</c> entry's <see cref="GroupChatTurnFailureCodes"/> literal; null on other entries and from older servers.
+    [JsonPropertyName("code")]              public string? Code { get; init; }
 }

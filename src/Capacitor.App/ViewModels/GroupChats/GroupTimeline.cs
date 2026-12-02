@@ -239,6 +239,9 @@ public static class GroupTimeline {
                 var turn = detail.Turns.FirstOrDefault(t => t.TurnId == entry.TurnId);
                 var failed = Find(detail, turn?.ParticipantId ?? entry.ParticipantId);
                 var label = failed is null ? UnknownAgent : name(failed);
+                if (entry.Code is { } code)
+                    return Note(code == GroupChatTurnFailureCodes.LaunchFailed
+                        ? GroupChatCopy.LaunchFailed(label, reason) : GroupChatCopy.TurnFailed(label, reason, code), entry.At);
                 return Note(turn?.Reason switch {
                     GroupChatTurnFailureCodes.HostNotResumable => GroupChatCopy.NotResumable(label),
                     GroupChatTurnFailureCodes.RecipientBecameMain => GroupChatCopy.AskRecipientBecameMain(label),
