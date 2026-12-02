@@ -6,6 +6,8 @@ namespace Capacitor.Remote.Models;
 public sealed record GroupChatParticipantDto {
     [JsonPropertyName("participant_id")]      public required string ParticipantId { get; init; }
     [JsonPropertyName("vendor")]              public required string Vendor { get; init; }
+    /// The name the group gives the participant ("Claude 2"); null from a server that does not send it.
+    [JsonPropertyName("display")]             public string? Display { get; init; }
     [JsonPropertyName("model")]               public required string Model { get; init; }
     [JsonPropertyName("is_host")]             public bool IsHost { get; init; }
     [JsonPropertyName("is_main")]             public bool IsMain { get; init; }

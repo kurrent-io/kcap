@@ -348,7 +348,30 @@ public class GroupTurnsViewModelTests {
         await Assert.That(vm.Rows.Select(r => r.Text)).IsEquivalentTo(["Waiting for Codex"]);
 
         rig.Directory.Rows.AddOrUpdate(GuestRow("a2", "codex") with { AwaitingInput = true });
-        await Assert.That(vm.Rows).IsEmpty();
+        await Until(() => vm.Rows.Count == 0);
+    });
+
+    /// The server tells nothing when an agent raises a prompt, so a cached turn can read unblocked while its agent sits at
+    /// one: idle counts as answered only once a read made after the agent went idle shows the turn unblocked.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task An_idle_agent_reads_answered_only_after_a_reread_shows_its_turn_unblocked() => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        using var rig = new GroupChatRig();
+        var seam = new GroupChatSeam(rig.Session, rig.Directory);
+        using var vm = new GroupTurnsViewModel(rig.Session, rig.Client, Label, _ => { }, seam);
+        var turnId = Guid.NewGuid();
+        rig.Detail = DetailWith("codex", GroupChatStates.Open, Turn(GroupChatStates.Running, id: turnId));
+        rig.Directory.Rows.AddOrUpdate(GuestRow("a2", "codex") with { AwaitingInput = false });
+        await rig.ReadyAsync();
+        await Assert.That(vm.Rows.Select(r => r.Text)).IsEquivalentTo(["Codex is working"]);
+
+        rig.Detail = DetailWith("codex", GroupChatStates.Open, Turn(GroupChatStates.Running, id: turnId) with { BlockedOn = GroupChatTurnBlockers.Permission });
+        rig.Directory.Rows.AddOrUpdate(GuestRow("a2", "codex") with { AwaitingInput = true });
+        await Until(() => vm.Rows.Select(r => r.Text).SequenceEqual(["Codex is waiting for your approval"]));
+
+        rig.Detail = DetailWith("codex", GroupChatStates.Open, Turn(GroupChatStates.Running, id: turnId));
+        rig.Nudge();
+        await Until(() => vm.Rows.Count == 0);
     });
 
     [Test]

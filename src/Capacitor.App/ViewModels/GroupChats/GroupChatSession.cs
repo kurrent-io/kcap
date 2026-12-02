@@ -173,27 +173,30 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         }
     }
 
-    async Task RefreshAsync(string groupId, CancellationToken ct) {
+    /// True when the detail was read and published.
+    async Task<bool> RefreshAsync(string groupId, CancellationToken ct) {
         await _reads.WaitAsync(ct).ConfigureAwait(false);
         try {
             var read = await _client.GetAsync(groupId, ct).ConfigureAwait(false);
+            var detailRead = false;
             switch (read.Kind) {
                 case GroupChatCallKind.Ok when read.Value is { } detail:
                     lock (_lock) {
-                        if (_followed != groupId) return;
+                        if (_followed != groupId) return false;
+                        detailRead = true;
                         _detail = detail;
                         if (detail.State == GroupChatStates.Closed) _closed = groupId;
                     }
                     break;
                 case GroupChatCallKind.NotFound or GroupChatCallKind.Forbidden:
                     Clear(groupId);
-                    return;
+                    return false;
                 default:
                     _log($"group chat {groupId}: detail read {read.Kind}");
                     break;
             }
             await ReadEntriesAsync(groupId, ct).ConfigureAwait(false);
-            Publish(groupId);
+            return Publish(groupId) && detailRead;
         } finally {
             _reads.Release();
         }
@@ -227,14 +230,15 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         }
     }
 
-    void Publish(string groupId) {
+    bool Publish(string groupId) {
         GroupChatDetailDto published;
         lock (_lock) {
-            if (_disposed || _followed != groupId || _detail is not { } detail) return;
+            if (_disposed || _followed != groupId || _detail is not { } detail) return false;
             _state.OnNext(new GroupChatState(detail, [.. _entries]));
             published = detail;
         }
         _heldGroups?.Hold(this, published);
+        return true;
     }
 
     /// Forgets what was read, so a later read starts over; null clears whatever group was followed. A group the
@@ -277,6 +281,22 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         lock (_lock) groupId = _disposed ? null : _followed;
         if (groupId is null) return;
         _ = NudgedAsync(groupId);
+    }
+
+    /// Reads the followed group again now, for what changes without the server saying so. True once the detail was read and
+    /// published, which publishes nothing new when it reads the same.
+    public async Task<bool> RereadAsync() {
+        string? groupId;
+        lock (_lock) groupId = _disposed ? null : _followed;
+        if (groupId is null) return false;
+        try {
+            return await RefreshAsync(groupId, _lifetime.Token).ConfigureAwait(false);
+        } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
+            return false;
+        } catch (Exception ex) {
+            _log($"group chat {groupId}: reread failed: {ex.Message}");
+            return false;
+        }
     }
 
     async Task NudgedAsync(string groupId) {

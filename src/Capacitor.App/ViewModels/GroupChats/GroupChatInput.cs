@@ -165,8 +165,8 @@ public sealed class GroupChatInput : ChatInput {
         var entry = state.Entries.LastOrDefault(e => e is { Kind: GroupChatEntryKinds.Message, MessageId: not null, Text: not null }
             && GroupFeedOffsets.IsAtOrAfter(offset, e.At));
         if (entry is null) return null;
-        var author = entry.Author?.Display is { Length: > 0 } display ? display
-            : entry.Author?.Vendor is { Length: > 0 } vendor ? _agentLabel(vendor) : "";
+        var author = entry.Author is { Display.Length: > 0 } named && named.Display != named.Id ? named.Display
+            : entry.Author?.Vendor is { Length: > 0 } vendor ? _agentLabel(vendor) : entry.Author?.Display ?? "";
         return new(entry.MessageId!.Value, author, PointedMessage.ExcerptOf(entry.Text!));
     }
 
@@ -174,9 +174,10 @@ public sealed class GroupChatInput : ChatInput {
 
     IReadOnlyList<ParticipantMention> Guests() {
         if (Read is not { IsOpen: true } state) return [];
+        var name = GroupTimeline.Names(state.Entries, _agentLabel);
         return [.. state.Detail.Participants
             .Where(p => !p.IsMain && p.State is not (GroupChatStates.Left or GroupChatStates.Failed))
-            .Select(p => new ParticipantMention(p.ParticipantId, _agentLabel(p.Vendor), p.Vendor,
+            .Select(p => new ParticipantMention(p.ParticipantId, name(p), p.Vendor,
                 _vendorCapabilities?.GetValueOrDefault(p.Vendor)?.Contains(HostedVendorCapabilities.AskReadOnly) == true))];
     }
 
@@ -188,7 +189,8 @@ public sealed class GroupChatInput : ChatInput {
         if (!trimmed.StartsWith('@')) return null;
         var rest = trimmed.AsSpan(1);
         List<(string Name, object Target)> names = [];
-        if (Read is { IsOpen: true, Main: { } main }) {
+        if (Read is { IsOpen: true, Main: { } main } read) {
+            names.Add((GroupTimeline.Names(read.Entries, _agentLabel)(main), TheMain));
             names.Add((_agentLabel(main.Vendor), TheMain));
             names.Add((main.Vendor, TheMain));
         }
@@ -315,7 +317,7 @@ public sealed class GroupChatInput : ChatInput {
     static GroupChatTurnDto? RunningTurn(GroupChatState state) =>
         state.Detail.Turns.FirstOrDefault(t => t.State == GroupChatStates.Running && t.Kind != GroupChatTurnKinds.Introduce);
 
-    string MainLabel(GroupChatState state) => state.Main is { } main ? _agentLabel(main.Vendor) : UnreadMain;
+    string MainLabel(GroupChatState state) => state.Main is { } main ? GroupTimeline.Names(state.Entries, _agentLabel)(main) : UnreadMain;
 
     string? RefusalOf(string? code, string? recipient) {
         var sentence = GroupChatCopy.Refusal(code, Read is { } state ? MainLabel(state) : UnreadMain,

@@ -413,6 +413,24 @@ public class GroupTimelineTests {
     }
 
     [Test]
+    [Arguments("Codex 2", null, "Codex 2")]
+    [Arguments(null, "Codex 3", "Codex 3")]
+    [Arguments("Codex 2", "Codex 3", "Codex 2")]
+    [Arguments(null, "codex", "Codex")]
+    [Arguments(null, null, "Codex")]
+    public async Task A_participant_name_prefers_its_listed_display_and_never_shows_a_raw_id(string? listed, string? authored, string expected) {
+        var detail = Detail() with {
+            Participants = [.. Detail().Participants.Select(p => p.ParticipantId == "codex" ? p with { Display = listed } : p)],
+        };
+        IReadOnlyList<GroupChatEntryDto> entries = authored is null ? [] : [new() {
+            Cursor = "1", Kind = GroupChatEntryKinds.Message, At = T0, MessageId = Guid.NewGuid(), Text = "hi",
+            Author = new() { Kind = "agent", Id = "codex", Display = authored, Vendor = "codex" }, ParticipantId = "codex",
+        }];
+
+        await Assert.That(GroupTimeline.Names(entries, Label)(detail.Participants[1])).IsEqualTo(expected);
+    }
+
+    [Test]
     public async Task Segments_follow_main_changes() {
         var segments = GroupTimeline.Segments(Detail(),
             [MainChanged(1, T0.AddSeconds(5), "codex"), Message(2, T0.AddSeconds(6), "go on"), MainChanged(3, T0.AddSeconds(30), "host")]);

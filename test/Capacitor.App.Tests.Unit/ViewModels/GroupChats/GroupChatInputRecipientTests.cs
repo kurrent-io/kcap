@@ -93,6 +93,26 @@ public class GroupChatInputRecipientTests {
         await Assert.That(input.RecipientLabel).IsNull();
     });
 
+    /// Two guests of one vendor go by the names the group gives them, offered and typed alike.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Two_guests_of_one_vendor_are_offered_and_addressed_by_their_group_names() => Run(async () => {
+        var detail = DetailWith("host");
+        using var rig = new GroupChatRig {
+            Detail = detail with {
+                Participants = [.. detail.Participants.Select(p => p.ParticipantId == "codex" ? p with { Display = "Codex" } : p),
+                    new() { ParticipantId = "codex2", Vendor = "codex", Model = "gpt-5", State = GroupChatStates.Live, AgentId = "a3", Display = "Codex 2" }],
+            },
+        };
+        using var input = await Grouped(rig);
+
+        await Assert.That(input.Participants.Rows("@", 1)!.Cast<ParticipantMention>().Select(p => p.Display))
+            .IsEquivalentTo(["Codex", "Codex 2"], CollectionOrdering.Matching);
+
+        await Assert.That(await input.SendAsync("@Codex 2 is this right?", [], default)).IsEqualTo(ChatSendOutcome.Accepted);
+        await Assert.That(Posts(rig).Single().RecipientParticipantId).IsEqualTo("codex2");
+    });
+
     /// A text opening with a guest's name typed after @, by label or vendor id in any case, asks that guest as a pick would;
     /// the main's name, a name inside a longer word, a name later in the text or one nobody has sends to the main.
     [Test]
