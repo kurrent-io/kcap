@@ -922,7 +922,11 @@ public class PrivilegedSwapScriptTests {
         public async Task WaitForAsync(string word) {
             var deadline = DateTime.UtcNow + StepWait;
             while (!Words().Contains(word)) {
-                if (exit.IsCompleted) throw new InvalidOperationException($"The script exited before '{word}': {(await exit).Stderr}");
+                if (exit.IsCompleted) {
+                    var result = await exit;
+                    throw new InvalidOperationException(
+                        $"The script exited {result.ExitCode} before '{word}', having written [{string.Join(", ", Words())}]: {result.Stderr}");
+                }
                 if (DateTime.UtcNow > deadline) throw new TimeoutException($"No '{word}' in {spec.StatusFile}.");
                 await Task.Delay(20);
             }
