@@ -53,6 +53,8 @@ public class AgentOrchestratorResumeOnBootTests {
         public string? ResumeToken { get; init; }
         public bool ReopensSession { get; init; }
         public FakeAcpRuntime? LastAcpRuntime { get; private set; }
+        public ConcurrentQueue<string> Released { get; } = new();
+        public void ReleaseResumeState(string agentId) => Released.Enqueue(agentId);
         public int? ExitImmediatelyWith { get; init; }
         public int InFlight => Volatile.Read(ref _inFlight);
         public int MaxInFlight => Volatile.Read(ref _maxInFlight);
@@ -1438,7 +1440,7 @@ public class AgentOrchestratorResumeOnBootTests {
     /// <summary>A stop of an entry with nothing in flight removes what a normal stop removes; the entry's
     /// worktree is standalone so the removal needs no git checkout.</summary>
     [Test]
-    public async Task A_server_stop_of_a_waiting_candidate_removes_its_worktree_and_attachments() {
+    public async Task A_server_stop_of_a_waiting_candidate_removes_its_worktree_attachments_and_vendor_state() {
         var factory = new ResumableFactory { Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
         var f = Build(factory, c => c.ResumeConcurrency = 1);
         await using var _ = f.Orch;
@@ -1456,6 +1458,7 @@ public class AgentOrchestratorResumeOnBootTests {
 
         await Assert.That(Directory.Exists(waiting.Launch.WorktreePath)).IsFalse();
         await Assert.That(Directory.Exists(f.Orch.AttachmentStore.DirectoryFor(waiting.AgentId))).IsFalse();
+        await Assert.That(factory.Released).IsEquivalentTo([waiting.AgentId]);
 
         factory.Gate.SetResult();
         await WaitHarness.WaitBoundedAsync(lane, "the resume lane");
@@ -1863,7 +1866,7 @@ public class AgentOrchestratorResumeOnBootTests {
         var unknown     = Directory.CreateDirectory(f.Orch.AttachmentStore.DirectoryFor("unknown-1")).FullName;
 
         f.Orch.LoadResumeLedger();
-        f.Orch.AttachmentStore.SweepOrphans(f.Orch.IsLiveAttachmentStem, NullLogger.Instance);
+        f.Orch.AttachmentStore.SweepOrphans(f.Orch.IsLiveAgentStem, NullLogger.Instance);
 
         await Assert.That(Directory.Exists(candidate)).IsTrue();
         await Assert.That(Directory.Exists(interrupted)).IsTrue();

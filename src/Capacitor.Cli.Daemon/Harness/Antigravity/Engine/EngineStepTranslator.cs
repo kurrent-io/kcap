@@ -46,6 +46,13 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
 
     public IReadOnlyList<AcpEventEnvelope> Apply(JsonElement update) => Apply(update, interrupting: false);
 
+    /// <summary>Takes in a resumed conversation's history without emitting it. Its calls are not left open: the cancel
+    /// that settles open calls must not answer one an earlier daemon already recorded.</summary>
+    public void Absorb(JsonElement update) {
+        _ = Apply(update, interrupting: false);
+        _openCalls.Clear();
+    }
+
     /// <param name="interrupting">Whether the turn in flight is being cancelled by the user: the engine reports both
     /// that and a denied permission as a cancelled step, and only the first reads as an interrupt.</param>
     public IReadOnlyList<AcpEventEnvelope> Apply(JsonElement update, bool interrupting) {

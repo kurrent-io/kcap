@@ -73,9 +73,12 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
     public bool ReviewFlowRedirectsHome => true;
 
-    /// <summary>The engine keeps conversations under its data folder, and every launch gets a fresh one, so a
-    /// restarted daemon's engine cannot find the old conversation.</summary>
-    public bool SupportsRestartResume(string? runtimeTransport) => false;
+    /// <summary>The engine keeps its conversations under the agent's home, which a keep-agents shutdown leaves in place
+    /// (<see cref="AntigravityAgentHome"/>), so an engine started on it again reopens the cascade.</summary>
+    public bool SupportsRestartResume(string? runtimeTransport) => true;
+
+    public void ReleaseResumeState(string agentId) =>
+        AntigravityAgentHome.Release(AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(config), agentId, _logger);
 
     /// <summary>Consent alone: the engine has no build floor, so nothing else withholds the reviewer.</summary>
     public UnattendedSupport DescribeUnattendedSupport() =>
@@ -162,8 +165,9 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
         LogLaunching(ctx.AgentId, ctx.Worktree.Path, ctx.IsReviewFlow, engine.BinaryPath, engine.AppVersion);
 
         var stateDir = AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(config);
+        var resume   = AntigravityHostedAgentRuntimeFactory.IsResume(ctx) ? ctx.ResumeSessionId : null;
         var home = AntigravityHostedAgentRuntimeFactory.CreateLaunchHome(
-            config, ctx.AgentId, injected, ctx.IsReviewFlow, _macHost, windowsHost: false, _logger);
+            config, ctx.AgentId, injected, ctx.IsReviewFlow, resume is not null, _macHost, windowsHost: false, _logger);
 
         ILanguageServerProcess?   proc    = null;
         AntigravityEngineRuntime? runtime = null;
@@ -182,8 +186,10 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
             var (modelId, model) = await ResolveModelAsync(proc, client, ctx, engine.AppVersion, ct).ConfigureAwait(false);
 
-            var cascadeId = await Call(proc, engine.AppVersion, "StartCascade",
-                t => client.StartCascadeAsync(new Uri(ctx.Worktree.Path).AbsoluteUri, t), time, ct).ConfigureAwait(false);
+            var cascadeId = resume is not null
+                ? await ReopenAsync(proc, client, resume, engine.AppVersion, ct).ConfigureAwait(false)
+                : await Call(proc, engine.AppVersion, "StartCascade",
+                    t => client.StartCascadeAsync(new Uri(ctx.Worktree.Path).AbsoluteUri, t), time, ct).ConfigureAwait(false);
 
             ctx.Journal?.Open(ctx.Worktree.Path, model);
 
@@ -194,8 +200,9 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
             runtime = new AntigravityEngineRuntime(
                 proc, client, cascadeId, modelId, model, ctx.Worktree.Path, policy,
                 loggers.CreateLogger<AntigravityEngineRuntime>(), time,
-                onDisposed: () => AntigravityReviewerHome.Delete(home, stateDir, _logger),
-                journal: ctx.Journal) {
+                onDisposed: AntigravityHostedAgentRuntimeFactory.HomeDisposal(ctx, home, stateDir, _logger),
+                journal: ctx.Journal,
+                resumed: resume is not null) {
                 // Before the first turn: a clock assigned later stamps nothing for it.
                 ActivityClock = ctx.ActivityClock
             };
@@ -208,10 +215,33 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
                 await runtime.DisposeAsync().ConfigureAwait(false);
             } else {
                 if (proc is not null) await StopAsync(proc).ConfigureAwait(false);
-                AntigravityReviewerHome.Delete(home, stateDir, _logger);
+                if (ctx.IsReviewFlow) AntigravityReviewerHome.Delete(home, stateDir, _logger);
             }
 
+            // A failed resume keeps the agent's home: the agent is still ledgered, and a later resume or its real end decides.
+            if (!ctx.IsReviewFlow && resume is null) ReleaseResumeState(ctx.AgentId);
+
             throw;
+        }
+    }
+
+    /// <summary>The cascade a resume continues, once the engine has shown it can load it. A conversation it cannot find
+    /// fails the launch, which the orchestrator then continues as a new agent.</summary>
+    async Task<string> ReopenAsync(
+            ILanguageServerProcess proc, ILanguageServerClient client, string cascadeId, string appVersion, CancellationToken ct) {
+        using var bound  = new CancellationTokenSource(CallBound, time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+
+        try {
+            await client.GetTrajectoryIdAsync(cascadeId, linked.Token).ConfigureAwait(false);
+
+            return cascadeId;
+        } catch (Exception ex) when (ex is LanguageServerRpcException or HttpRequestException or JsonException
+                                        || ex is OperationCanceledException && !ct.IsCancellationRequested) {
+            throw new AppEngineLaunchException(
+                "antigravity_app_engine_resume_unavailable",
+                "The Antigravity app's engine could not reopen the agent's conversation",
+                $"App version: {appVersion}; cascade={cascadeId}; {ex.GetType().Name}: {ex.Message}{Environment.NewLine}{proc.LogTail(LogTailBytes)}");
         }
     }
 

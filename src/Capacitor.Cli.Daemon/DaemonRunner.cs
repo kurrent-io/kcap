@@ -907,7 +907,10 @@ public static partial class DaemonRunner {
                 startupWatch.Entering("sweeping transcripts, attachments and worktrees");
                 await host.Services.GetRequiredService<TranscriptJournalSweep>().RunOnceAsync(lifetime.ApplicationStopping);
 
-                if (ledgerReadable) orchestrator.AttachmentStore.SweepOrphans(orchestrator.IsLiveAttachmentStem, logger);
+                if (ledgerReadable) {
+                    orchestrator.AttachmentStore.SweepOrphans(orchestrator.IsLiveAgentStem, logger);
+                    AntigravityAgentHome.SweepOrphans(coverageStateDir, orchestrator.IsLiveAgentStem, logger);
+                }
 
                 // Before connecting: a launch the server sends during the sweep would create a worktree
                 // the sweep does not know is live.

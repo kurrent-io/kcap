@@ -1201,9 +1201,11 @@ internal partial class AgentOrchestrator {
         return new ResumeDiscard(entry, attempt is not null, null);
     }
 
-    /// <summary>The owned worktree and attachment directory of a discarded entry, as a normal stop
-    /// removes them. A borrowed or external path is never touched. Never throws.</summary>
+    /// <summary>The owned worktree, attachment directory and vendor resume state of a discarded entry, as a normal
+    /// stop removes them. A borrowed or external path is never touched. Never throws.</summary>
     async Task RemoveDiscardedResourcesAsync(ResumeLedgerEntry entry) {
+        ReleaseResumeState(entry.Vendor, entry.AgentId);
+
         if (entry.Launch.Work == WorkLocation.OwnedWorktree) {
             try {
                 await RemoveOwnedWorktreeAsync(ResumedWorktree(entry), entry.AgentId);
@@ -1216,6 +1218,18 @@ internal partial class AgentOrchestrator {
             _attachmentStore.Remove(entry.AgentId);
         } catch (Exception ex) {
             LogCleanupStepFailed(ex, "removing a discarded resume's attachments", entry.AgentId);
+        }
+    }
+
+    /// <summary>What the agent's vendor kept outside its runtime for a resume, once the agent has really ended. Never
+    /// throws.</summary>
+    void ReleaseResumeState(string vendor, string agentId) {
+        if (!_runtimeFactories.TryGetValue(vendor, out var factory)) return;
+
+        try {
+            factory.ReleaseResumeState(agentId);
+        } catch (Exception ex) {
+            LogCleanupStepFailed(ex, "releasing resume state", agentId);
         }
     }
 
@@ -1713,6 +1727,7 @@ internal partial class AgentOrchestrator {
         }
 
         if (survived && TryHandOverContinuation(entry, launch!.Entry, agent!)) {
+            ReleaseResumeState(entry.Vendor, entry.AgentId);
             await ReportSupersededAsync(entry, reason, ct);
             if (entry.SessionId is { } previous) StartContinuationTakeover(agent!, previous);
 
@@ -1733,6 +1748,7 @@ internal partial class AgentOrchestrator {
         // A stop of the successor itself ends the agent it continued too.
         if (agent.StopRequested) {
             DeleteLedger(entry.AgentId);
+            ReleaseResumeState(entry.Vendor, entry.AgentId);
             await ReportSupersededAsync(entry, reason, ct);
 
             return ResumeOutcome.Stopped;

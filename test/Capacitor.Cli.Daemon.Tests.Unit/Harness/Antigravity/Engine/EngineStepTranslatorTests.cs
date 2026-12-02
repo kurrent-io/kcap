@@ -48,6 +48,24 @@ public class EngineStepTranslatorTests {
         await Assert.That(envelopes[7].ContextUsedTokens).IsEqualTo(2324);
     }
 
+    /// <summary>A resumed conversation's history is already on the server: absorbing it emits nothing, later frames
+    /// repeating it emit nothing either, and a cancel settles none of its calls, the one the restart cut off included.</summary>
+    [Test]
+    public async Task Absorbed_history_is_never_emitted_and_leaves_no_call_open() {
+        var cutOff     = StepFrame("CORTEX_STEP_STATUS_DONE", "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
+            "'plannerResponse':{'toolCalls':[{'id':'cut-off','name':'run_command','argumentsJson':'{}'}]}", index: 50);
+        var frames     = Frames("stream-hosted.jsonl").Append(cutOff).ToList();
+        var translator = new EngineStepTranslator(null);
+
+        foreach (var frame in frames) translator.Absorb(frame);
+
+        await Assert.That(frames.SelectMany(translator.Apply).Count()).IsEqualTo(0);
+        await Assert.That(translator.SettleOpenCalls()).IsEmpty();
+
+        var next = translator.Apply(StepFrame("CORTEX_STEP_STATUS_DONE", "CORTEX_STEP_TYPE_PLANNER_RESPONSE", "'plannerResponse':{'response':'new'}", index: 99));
+        await Assert.That(next.Select(e => e.Text ?? "")).IsEquivalentTo(["new"]);
+    }
+
     [Test]
     public async Task Each_step_emitted_once_despite_repeated_frames() {
         var frames     = Frames("stream-hosted.jsonl").ToList();

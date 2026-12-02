@@ -92,21 +92,20 @@ public class AntigravityRuntimeRouterTests {
         await Assert.That(router.IsAvailable()).IsTrue();
         await Assert.That(rig.Launched).IsEqualTo("engine");
         await Assert.That(router.CliPath).IsEqualTo(Installed.BinaryPath);
-        await Assert.That(((IHostedAgentRuntimeFactory)router).SupportsRestartResume(null)).IsFalse();
     }
 
-    /// <summary>The ledger names the engine's transport, so a restart after agy was installed still asks the engine,
-    /// which cannot resume; agy would be handed a conversation it never created.</summary>
+    /// <summary>The ledger names the engine's transport, so a restart after agy was installed resumes or continues the
+    /// agent on the engine: agy would be handed a conversation it never created.</summary>
     [Test]
-    public async Task Recorded_engine_transport_is_not_resumed_even_with_agy() {
-        IHostedAgentRuntimeFactory router = new Rig { AgyInstalled = true, AppInstalled = true }.Router(Config());
+    public async Task A_recorded_engine_transport_resumes_on_the_engine_even_with_agy() {
+        var rig    = new Rig { AgyInstalled = true, AppInstalled = true };
+        var router = rig.Router(Config());
 
-        await Assert.That(router.SupportsRestartResume(AntigravityEngineRuntime.Transport)).IsFalse();
-        await Assert.That(router.SupportsReviewerRestartResume(AntigravityEngineRuntime.Transport, WorkLocation.OwnedWorktree)).IsFalse();
-        await Assert.That(router.ResumesIdleWithoutPrompt(AntigravityEngineRuntime.Transport)).IsFalse();
+        await Launch(router, Ctx() with { RequestedTransport = AntigravityEngineRuntime.Transport });
 
-        // The control: agy's own agents keep resuming on agy.
-        await Assert.That(router.SupportsRestartResume("pty")).IsTrue();
+        await Assert.That(rig.Launched).IsEqualTo("engine");
+        await Assert.That(((IHostedAgentRuntimeFactory)router).SupportsRestartResume(AntigravityEngineRuntime.Transport)).IsTrue();
+        await Assert.That(((IHostedAgentRuntimeFactory)router).SupportsReviewerRestartResume(AntigravityEngineRuntime.Transport, WorkLocation.OwnedWorktree)).IsFalse();
     }
 
     [Test]

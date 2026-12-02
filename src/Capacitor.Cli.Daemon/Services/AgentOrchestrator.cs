@@ -1174,10 +1174,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// Antigravity turn's child exiting and the next one starting, when no PID record exists.
     internal bool IsLiveJournalStem(string stem) => _agents.Keys.Any(id => AgentFileNames.For(id) == stem);
 
-    /// <see cref="AttachmentStore.SweepOrphans"/>'s live-agent check, same hash as the journal stem. An
+    /// The boot sweeps' live-agent check for per-agent stores (<see cref="AttachmentStore.SweepOrphans"/>, an
+    /// Antigravity agent's home), same hash as the journal stem. An
     /// agent the loaded resume ledger names, or one whose files a ledgered continuation still uses, is
     /// live too: the sweep runs before any of them publishes.
-    internal bool IsLiveAttachmentStem(string stem) =>
+    internal bool IsLiveAgentStem(string stem) =>
         _agents.Keys.Concat(_ledgerAgentIds).Any(id => AgentFileNames.For(id) == stem);
 
     /// Mutation FIRST, Pulse() second — always (a pulse published before its mutation lets a
@@ -6949,6 +6950,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         if (!keepsResumeState && _launchers.TryGetValue(agent.Vendor, out var launcher)) {
             try { launcher.Cleanup(agent); } catch (Exception ex) { LogCleanupStepFailed(ex, "launcher.Cleanup", agentId); }
         }
+
+        if (!keepsResumeState) ReleaseResumeState(agent.Vendor, agentId);
 
         // Owned worktrees are daemon-created and safe to remove. A borrowed cwd is the
         // user's own checkout (local in-place launch) — NEVER delete it or its branch:

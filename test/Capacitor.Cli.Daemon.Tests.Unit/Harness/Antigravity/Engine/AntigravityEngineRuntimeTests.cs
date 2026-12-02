@@ -94,6 +94,30 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That(rt.HasExited).IsFalse();
     }
 
+    /// <summary>A resumed runtime's first update is the conversation the server already holds: none of it is emitted,
+    /// and the resume's own turn is sent only once it is in, so that turn's steps are never taken for history.</summary>
+    [Test]
+    public async Task A_resumed_runtime_emits_no_history_and_sends_its_turn_only_after_it() {
+        var client = new FakeEngineClient();
+        await using var rt = new AntigravityEngineRuntime(
+            new FakeEngineProcess(), client, "cascade-1", "MODEL_ID", "gemini-pro", "/work", Hosted,
+            NullLogger.Instance, new FakeTimeProvider(), onDisposed: null, journal: null, resumed: true);
+        var stream = await client.NextSubscription();
+        await Assert.That((await Next(rt)).Kind).IsEqualTo(AcpEventKind.SessionStarted);
+
+        await rt.SendUserInputAsync("carry on");
+        await Task.Delay(200);
+        await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(0);
+
+        stream.TryWrite(EngineFrames.Planner(0, "old answer", status: "IDLE"));
+        await client.NextCall("SendUserCascadeMessage");
+        stream.TryWrite(EngineFrames.Planner(0, "old answer"));
+        stream.TryWrite(EngineFrames.Planner(1, "new answer"));
+
+        await Assert.That((await Next(rt)).Text).IsEqualTo("carry on");
+        await Assert.That((await Next(rt)).Text).IsEqualTo("new answer");
+    }
+
     [Test]
     public async Task Reviewer_denies_unlisted_permission_and_turn_settles() {
         var client = new FakeEngineClient();

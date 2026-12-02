@@ -199,6 +199,18 @@ internal static class LanguageServerCalls {
             ct
         );
 
+    /// <summary>The cascade's trajectory id; a cascade the engine cannot load throws.</summary>
+    public static async Task<string> GetTrajectoryIdAsync(this ILanguageServerClient client, string cascadeId, CancellationToken ct) {
+        var trajectory = await client.CallAsync(
+            "GetCascadeTrajectory",
+            Build(w => w.WriteString("cascadeId", cascadeId)),
+            ct
+        );
+
+        return (trajectory.TryGetProperty("trajectory", out var t) ? StringAt(t, "trajectoryId") : null)
+            ?? throw new LanguageServerRpcException("GetCascadeTrajectory", 200, trajectory.GetRawText());
+    }
+
     public static async Task AnswerPermissionAsync(
             this ILanguageServerClient client,
             string                     cascadeId,
@@ -207,15 +219,7 @@ internal static class LanguageServerCalls {
             string?                    denyInstruction,
             CancellationToken          ct
         ) {
-        var trajectory = await client.CallAsync(
-            "GetCascadeTrajectory",
-            Build(w => w.WriteString("cascadeId", cascadeId)),
-            ct
-        );
-        var trajectoryId = trajectory.TryGetProperty("trajectory", out var t) ? StringAt(t, "trajectoryId") : null;
-
-        if (trajectoryId is null)
-            throw new LanguageServerRpcException("GetCascadeTrajectory", 200, trajectory.GetRawText());
+        var trajectoryId = await client.GetTrajectoryIdAsync(cascadeId, ct);
 
         await client.CallAsync(
             "HandleCascadeUserInteraction",

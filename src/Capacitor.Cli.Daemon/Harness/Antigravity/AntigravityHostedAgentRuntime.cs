@@ -1136,21 +1136,21 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
         if (_onDisposed is null) return;
 
-        // LAST, and gated on MEASURED quiescence rather than an assumption of it. The callback removes
-        // the per-launch HOME, which holds the reviewer's own conversation JSONL — the caller's diff,
+        // LAST, and gated on MEASURED quiescence rather than an assumption of it. The callback releases
+        // the HOME, which holds the agent's own conversation — for a reviewer, the caller's diff,
         // source excerpts and findings. ProcessTree.Kill is not atomic against a
         // grandchild forked between tree enumeration and signal, and agy's children include its MCP
         // stdio servers, so a survivor past these budgets is a real shape rather than a hypothetical.
         //
-        // Unconfirmed means SKIP the deletion, not force it: deleting under a live reviewer would
+        // Unconfirmed means SKIP the release, not force it: deleting under a live child would
         // leave it writing into an unlinked path and recreating the directory, which is worse than
-        // leaving it. The epoch-keyed startup sweep collects it on the next boot. Never silent — a
+        // leaving it. The startup sweep collects it on the next boot. Never silent — a
         // retained transcript-bearing home is exactly what an operator has to be able to find.
         if (!workerJoined || !inFlightConfirmed || !_turnExitConfirmed) {
             _logger.LogWarning(
                 "Antigravity: could not confirm this reviewer's turn children exited (agentId={AgentId}, "
               + "workerJoined={WorkerJoined}, inFlightChildExited={InFlightConfirmed}, "
-              + "lastTurnExitConfirmed={TurnExitConfirmed}); leaving its reviewer home for the startup "
+              + "lastTurnExitConfirmed={TurnExitConfirmed}); leaving its home for the startup "
               + "sweep rather than deleting it under a live process.",
                 _agentId, workerJoined, inFlightConfirmed, _turnExitConfirmed);
 

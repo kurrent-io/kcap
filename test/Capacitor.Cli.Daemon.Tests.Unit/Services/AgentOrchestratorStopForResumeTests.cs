@@ -73,10 +73,11 @@ public class AgentOrchestratorStopForResumeTests {
     }
 
     [Test]
-    public async Task KeepAgents_persists_the_ring_and_keeps_the_worktree_and_pid_record() {
+    public async Task KeepAgents_persists_the_ring_and_keeps_the_worktree_pid_record_and_vendor_state() {
         using var tmp      = new TempDir();
         var       worktree = tmp.CreateDir("worktree");
-        var       orch     = Build(new CaptureServerConnection());
+        var       vendor   = new SpyHostedAgentRuntimeFactory("cursor");
+        var       orch     = Build(new CaptureServerConnection(), vendor);
         var       agent    = Seed(orch, "keep-ring", worktree);
         agent.OutputBuffer.Append("first "u8.ToArray());
         agent.OutputBuffer.Append("second"u8.ToArray());
@@ -91,6 +92,7 @@ public class AgentOrchestratorStopForResumeTests {
         await Assert.That(File.ReadAllBytes(ringPath)).IsEquivalentTo(snapshot);
         await Assert.That(Directory.Exists(worktree)).IsTrue();
         await Assert.That(new AgentPidRecordStore(Store.Store.StateDirectory("test"), NullLogger.Instance).Exists("keep-ring")).IsTrue();
+        await Assert.That(vendor.Released).IsEmpty();
 
         if (!OperatingSystem.IsWindows())
             await Assert.That(File.GetUnixFileMode(ringPath)).IsEqualTo(UnixFileMode.UserRead | UnixFileMode.UserWrite);
@@ -126,10 +128,12 @@ public class AgentOrchestratorStopForResumeTests {
         await Assert.That(Ledger().TryRead("keep-stuck")!.State).IsEqualTo(ResumeState.Resuming);
     }
 
+    /// <summary>An end-agents shutdown really ends its agents, so their vendor resume state goes too.</summary>
     [Test]
-    public async Task EndAgents_keeps_todays_shutdown_report() {
+    public async Task EndAgents_keeps_todays_shutdown_report_and_releases_vendor_state() {
         var server = new CaptureServerConnection();
-        var orch   = Build(server);
+        var vendor = new SpyHostedAgentRuntimeFactory("cursor");
+        var orch   = Build(server, vendor);
         orch.ShutdownIntent = ShutdownIntent.EndAgents;
         Seed(orch, "end-1");
         Seed(orch, "end-2");
@@ -142,6 +146,8 @@ public class AgentOrchestratorStopForResumeTests {
                 .Contains((id, "Failed", AgentOrchestrator.DaemonShutdownStopReason, false));
             await Assert.That(Ledger().TryRead(id)).IsNull();
         }
+
+        await Assert.That(vendor.Released).IsEquivalentTo(["end-1", "end-2"]);
     }
 
     [Test]
@@ -389,8 +395,9 @@ public class AgentOrchestratorStopForResumeTests {
         await orch.DisposeAsync();
     }
 
-    AgentOrchestrator Build(CaptureServerConnection server) => AgentOrchestratorHarness.BuildOrchestrator(
+    AgentOrchestrator Build(CaptureServerConnection server, IHostedAgentRuntimeFactory? vendor = null) => AgentOrchestratorHarness.BuildOrchestrator(
         server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+        extraRuntimeFactories: vendor is null ? null : [vendor],
         configure: c => {
             c.Store      = Store.Store;
             c.InstanceId = InstanceId;

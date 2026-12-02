@@ -102,6 +102,10 @@ internal interface IHostedAgentRuntimeFactory {
     /// only once a live probe of that exact shape has passed.</summary>
     bool SupportsReviewerRestartResume(string? runtimeTransport, WorkLocation work) => false;
 
+    /// <summary>Removes what this vendor keeps for an agent outside its runtime so that a restart can resume it. Called
+    /// once the agent has really ended, never while a resume may still need it. Never throws.</summary>
+    void ReleaseResumeState(string agentId) { }
+
     /// <summary>Whether a restart resume of an agent that was waiting for input can start with no prompt at all.
     /// Only a runtime that judges the resume by its process, not by a first turn, may say so.</summary>
     bool ResumesIdleWithoutPrompt(string? runtimeTransport) => false;

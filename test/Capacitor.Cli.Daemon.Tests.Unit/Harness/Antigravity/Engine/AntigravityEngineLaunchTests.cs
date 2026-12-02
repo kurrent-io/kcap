@@ -48,6 +48,7 @@ public class AntigravityEngineLaunchTests {
                 "GetCascadeModelConfigData" => EngineFrames.Json(Models),
                 "GetMcpServerStates"        => EngineFrames.Json("""{"states":[{"spec":{"serverName":"kcap-flow-result"},"tools":[{}]}]}"""),
                 "StartCascade"              => EngineFrames.Json("""{"cascadeId":"cascade-new"}"""),
+                "GetCascadeTrajectory"      => EngineFrames.Json("""{"trajectory":{"trajectoryId":"traj-1"}}"""),
                 _                           => EngineFrames.Json("{}")
             });
 
@@ -244,19 +245,47 @@ public class AntigravityEngineLaunchTests {
         await Assert.That(rig.Proc.Terminations).IsEqualTo(0);
     }
 
-    /// <summary>The engine keeps a conversation under the launch's own data folder, which a restarted daemon never has.</summary>
+    /// <summary>The engine keeps a cascade under the agent's home, so a resume starts the engine on the home the agent
+    /// left, checks the engine can load the cascade, and continues it instead of starting a new one.</summary>
     [Test]
-    public async Task Restart_resume_is_not_offered_and_a_resume_id_starts_a_new_cascade() {
+    public async Task A_resume_reopens_the_cascade_in_the_home_the_agent_left() {
         await using var rig = new Rig();
         var factory = rig.Factory(Config());
+        await Assert.That(factory.SupportsRestartResume(AntigravityEngineRuntime.Transport)).IsTrue();
 
-        await Assert.That(factory.SupportsRestartResume(null)).IsFalse();
+        await (await Launch(rig, Config(), Ctx())).DisposeAsync();
+        var home = rig.Starts[0].Home;
+        File.WriteAllText(Path.Combine(home, ".gemini", "cascade.db"), "history");
+        rig.Proc.HasExited = false;
 
-        await using var rt = (AntigravityEngineRuntime)(await Drive(rig.Time, factory.StartAsync(Ctx(resume: "cascade-old"), CancellationToken.None))).Runtime;
+        await using var rt = await Launch(rig, Config(), Ctx(resume: "cascade-old"));
 
-        var sent = await rig.Client.NextCall("SendUserCascadeMessage");
-        await Assert.That(sent.GetProperty("cascadeId").GetString()).IsEqualTo("cascade-new");
+        await Assert.That(rig.Starts[1].Home).IsEqualTo(home);
+        await Assert.That(File.ReadAllText(Path.Combine(home, ".gemini", "cascade.db"))).IsEqualTo("history");
         await Assert.That(rig.Client.CallCount("StartCascade")).IsEqualTo(1);
+        await Assert.That((await rig.Client.NextCall("GetCascadeTrajectory")).GetProperty("cascadeId").GetString()).IsEqualTo("cascade-old");
+        await Assert.That(rt.AcpSessionId).IsEqualTo("cascade-old");
+    }
+
+    /// <summary>A cascade the engine cannot load fails the resume with its own code, so the orchestrator continues the
+    /// agent under a new id; the home stays, since the agent's ledger entry still names it.</summary>
+    [Test]
+    public async Task A_resume_the_engine_cannot_load_fails_coded_and_keeps_the_home() {
+        await using var rig = new Rig {
+            Override = method => method == "GetCascadeTrajectory"
+                ? Task.FromException<JsonElement>(new LanguageServerRpcException("GetCascadeTrajectory", 404, "trajectory not found"))
+                : null
+        };
+        var stateDir = AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(Config());
+        var home     = AntigravityReviewerHome.CreateAt(stateDir, AntigravityAgentHome.PathFor(stateDir, "agent-1"), [], false, reuse: false);
+
+        var failure = await Assert.ThrowsAsync<AppEngineLaunchException>(async () => await Launch(rig, Config(), Ctx(resume: "cascade-old")));
+
+        await Assert.That(failure!.Code).IsEqualTo("antigravity_app_engine_resume_unavailable");
+        await Assert.That(failure.Details).Contains("cascade=cascade-old");
+        await Assert.That(rig.Client.CallCount("StartCascade")).IsEqualTo(0);
+        await Assert.That(rig.Proc.Terminations).IsEqualTo(1);
+        await Assert.That(Directory.Exists(home)).IsTrue();
     }
 
     [Test]

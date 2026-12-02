@@ -40,6 +40,13 @@ public class AgentOrchestratorContinueTests : IDisposable {
 
         public bool Fails { get; init; }
 
+        /// <summary>Fails only a native resume, so its continuation launches.</summary>
+        public bool FailsResume { get; init; }
+
+        public ConcurrentQueue<string> Released { get; } = new();
+
+        public void ReleaseResumeState(string agentId) => Released.Enqueue(agentId);
+
         /// <summary>Holds the start until released; the wait observes the start token.</summary>
         public TaskCompletionSource? Gate { get; set; }
 
@@ -55,7 +62,7 @@ public class AgentOrchestratorContinueTests : IDisposable {
             Starts.Enqueue((ctx, reports));
             if (Gate is { } gate) await gate.Task.WaitAsync(ct);
 
-            if (Fails) throw new InvalidOperationException("the agent exited before its handshake");
+            if (Fails || FailsResume && ctx.ResumeSessionId is not null) throw new InvalidOperationException("the agent exited before its handshake");
 
             if (ExitsAfter is { } after) {
                 var exiting = new FakeHostedAgentRuntime(Vendor, emitsTerminalOutput: true) { ExitCode = 1 };
@@ -77,11 +84,12 @@ public class AgentOrchestratorContinueTests : IDisposable {
 
     Fixture Build(
             bool resumeSupported = false, bool fails = false, bool ptyStyle = false, TimeSpan? exitsAfter = null,
-            TimeSpan? readinessWindow = null, string vendor = "cursor") {
+            TimeSpan? readinessWindow = null, string vendor = "cursor", bool failsResume = false) {
         var repo   = Tmp.CreateDir("repo");
         var server = new CaptureServerConnection();
         var factory = new ContinueFactory(server) {
-            Vendor = vendor, ResumeSupported = resumeSupported, Fails = fails, PtyStyle = ptyStyle, ExitsAfter = exitsAfter
+            Vendor = vendor, ResumeSupported = resumeSupported, Fails = fails, PtyStyle = ptyStyle, ExitsAfter = exitsAfter,
+            FailsResume = failsResume
         };
         DaemonConfig? captured = null;
         var orch = AgentOrchestratorHarness.BuildOrchestrator(
@@ -175,6 +183,24 @@ public class AgentOrchestratorContinueTests : IDisposable {
             Path.Combine(f.Config.Store.StateDirectory(f.Config.Name), "consent-decisions.jsonl"));
         await Assert.That(consentLog).Contains($"\"agent_id\":\"{ctx.AgentId}\"");
         await Assert.That(consentLog).Contains("\"source\":\"continue\"");
+    }
+
+    /// <summary>A native resume that fails falls back to a continuation, which ends the old agent: what its vendor kept for
+    /// the resume goes then, and the successor's stays.</summary>
+    [Test]
+    public async Task A_failed_native_resume_continues_and_releases_only_the_old_agents_resume_state() {
+        var f = Build(resumeSupported: true, failsResume: true);
+        await using var _ = f.Orch;
+        Entry(f, vendorSession: "vendor-session-1");
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+
+        var starts = f.Factory.Starts.Select(s => s.Ctx).ToList();
+        await Assert.That(starts.Select(s => (s.AgentId == OldAgent, s.ResumeSessionId)))
+            .IsEquivalentTo(new (bool, string?)[] { (true, "vendor-session-1"), (false, null) });
+        await Assert.That(f.Orch.GetAgentForTest(starts[1].AgentId)).IsNotNull();
+        await Assert.That(f.Factory.Released).IsEquivalentTo([OldAgent]);
     }
 
     /// <summary>The successor names the agent it continues on its registration and on every re-announcement, so the

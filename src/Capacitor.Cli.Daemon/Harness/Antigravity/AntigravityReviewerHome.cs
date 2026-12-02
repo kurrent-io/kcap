@@ -59,17 +59,28 @@ internal static class AntigravityReviewerHome {
     /// defect this parameter exists to fix.</para></param>
     internal static string Create(string stateDir, string daemonEpoch, string launchId,
                                   IReadOnlyList<AcpMcpServerSpec> injected, bool grantInjectedMcpTools,
-                                  ILogger? log = null) {
+                                  ILogger? log = null) =>
+        CreateAt(stateDir, Path.Combine(RootFor(stateDir), NameFor(daemonEpoch, launchId)), injected,
+            grantInjectedMcpTools, reuse: false, log);
+
+    /// <summary>As <see cref="Create"/>, at <paramref name="home"/> inside this daemon's root.</summary>
+    /// <param name="reuse">Keeps what an earlier launch left in <paramref name="home"/>, which must already exist: a
+    /// resumed agent's conversation lives there. Its config files are written afresh either way.</param>
+    internal static string CreateAt(string stateDir, string home, IReadOnlyList<AcpMcpServerSpec> injected,
+                                    bool grantInjectedMcpTools, bool reuse, ILogger? log = null) {
         var root = RootFor(stateDir);
         CreateOwnerOnly(root);
 
-        var home = Path.Combine(root, NameFor(daemonEpoch, launchId));
+        if (reuse && !Directory.Exists(home))
+            throw new InvalidOperationException(
+                $"antigravity_resume_home_missing: '{home}' no longer holds the agent's conversation, so it cannot be "
+              + "resumed.");
 
         // A repeated launch under the same epoch+agent id must not inherit the previous one's
         // conversation state (brain/, conversations/*.db) or a stale mcp_config.json:
         // CreateDirectory silently succeeds on an existing directory, so "fresh" would be a hope
         // rather than a property. Remove first, then create.
-        if (Path.Exists(home)) Delete(home, stateDir, log ?? NullLogger.Instance);
+        if (!reuse && Path.Exists(home)) Delete(home, stateDir, log ?? NullLogger.Instance);
 
         CreateOwnerOnly(home);
 
@@ -79,7 +90,7 @@ internal static class AntigravityReviewerHome {
         // emptiness. A silently inherited conversation is the worst outcome this class can produce
         // (the reviewer would resume someone else's review with no signal), so freshness is
         // verified here, before anything is written, rather than assumed from "Delete ran".
-        if (Directory.EnumerateFileSystemEntries(home).Any())
+        if (!reuse && Directory.EnumerateFileSystemEntries(home).Any())
             throw new InvalidOperationException(
                 $"antigravity_reviewer_home_not_empty: '{home}' still holds content from a previous "
               + "launch that could not be removed. Refusing rather than handing a reviewer another "
@@ -113,8 +124,9 @@ internal static class AntigravityReviewerHome {
                   + "which would let this reviewer's own capture hooks fire against its conversation.");
         } catch {
             // Best-effort, and never allowed to replace the real reason: a cleanup fault here would
-            // otherwise mask the fail-closed refusal the caller needs to see.
-            Delete(home, stateDir, log ?? NullLogger.Instance);
+            // otherwise mask the fail-closed refusal the caller needs to see. A reused home keeps the
+            // conversation it is being reused for.
+            if (!reuse) Delete(home, stateDir, log ?? NullLogger.Instance);
             throw;
         }
 

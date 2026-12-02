@@ -71,5 +71,10 @@ internal sealed class AntigravityRuntimeRouter(AntigravityHostedAgentRuntimeFact
 
     public AttachmentPlacement AttachmentPlacementFor(LaunchKind kind) => Route.AttachmentPlacementFor(kind);
 
-    public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) => Route.StartAsync(ctx, ct);
+    /// <summary>Both routes keep an agent's home in the same place, so either releases it.</summary>
+    public void ReleaseResumeState(string agentId) => Route.ReleaseResumeState(agentId);
+
+    /// <summary>A resumed or continued agent starts on the route its ledger entry names.</summary>
+    public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) =>
+        RouteFor(ctx.RequestedTransport).StartAsync(ctx, ct);
 }

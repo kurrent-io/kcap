@@ -17,6 +17,8 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 /// no turn open is such a run: it is a turn like any other, and queued input waits for it.</para>
 /// <para>Every permission prompt is answered exactly once: the engine never times one out, so a prompt left
 /// unanswered holds the turn forever.</para>
+/// <para>A resumed runtime takes the subscription's first update as the conversation so far, which the server already
+/// holds: it is not emitted, and no turn is sent before it arrives.</para>
 /// </summary>
 internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTranscriptSource {
     sealed record PendingTurn(string Text, TaskCompletionSource? Written, Guid? DispatchId);
@@ -87,6 +89,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     readonly Task _streamTask;
     readonly Task _turnWorkerTask;
 
+    readonly TaskCompletionSource? _history;
+
     TurnState?            _turn;
     TurnState?            _cancelling;
     bool                  _terminal;
@@ -106,7 +110,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             ILogger                logger,
             TimeProvider           time,
             Action?                onDisposed,
-            TranscriptJournal?     journal
+            TranscriptJournal?     journal,
+            bool                   resumed = false
         ) {
         _proc          = proc;
         _client        = client;
@@ -121,6 +126,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         _journal       = journal;
         _translator    = new EngineStepTranslator(model, cwd, logger);
         _subscribeBody = SubscribeBody(cascadeId);
+        _history       = resumed ? new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) : null;
 
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(TranscriptCapacity)
@@ -227,6 +233,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         var ct = _ownerCts.Token;
 
         try {
+            await AwaitHistoryAsync(ct).ConfigureAwait(false);
+
             while (await _pendingTurns.Reader.WaitToReadAsync(ct).ConfigureAwait(false)) {
                 while (_pendingTurns.Reader.TryRead(out var turn)) {
                     await _turnGate.WaitAsync(ct).ConfigureAwait(false);
@@ -244,6 +252,19 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             // Exiting without going terminal would leave a live-looking agent that never runs another turn.
             _logger.LogError(ex, "Antigravity engine: the turn worker failed (cascade={CascadeId}).", _cascadeId);
             EnterTerminal(1);
+        }
+    }
+
+    /// <summary>Bounded: an engine that never sends its snapshot would otherwise hold every input. A snapshot later
+    /// than the bound is still taken as history.</summary>
+    async Task AwaitHistoryAsync(CancellationToken ct) {
+        if (_history is null) return;
+
+        try {
+            await Task.WhenAny(_history.Task, _terminalTcs.Task).WaitAsync(SendBound, _time, ct).ConfigureAwait(false);
+        } catch (TimeoutException) {
+            _logger.LogWarning("Antigravity engine: the resumed conversation's history did not arrive within {Bound} (cascade={CascadeId}); sending input anyway.",
+                SendBound, _cascadeId);
         }
     }
 
@@ -400,10 +421,15 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     async Task HandleFrameAsync(JsonElement frame, CancellationToken ct) {
         if (!frame.TryGetProperty("update", out var update)) return;
 
-        bool interrupting;
-        lock (_stateLock) interrupting = _turn is { Interrupted: true };
+        if (_history is { Task.IsCompleted: false } history) {
+            _translator.Absorb(update);
+            history.TrySetResult();
+        } else {
+            bool interrupting;
+            lock (_stateLock) interrupting = _turn is { Interrupted: true };
 
-        foreach (var envelope in _translator.Apply(update, interrupting)) EmitEnvelope(envelope);
+            foreach (var envelope in _translator.Apply(update, interrupting)) EmitEnvelope(envelope);
+        }
 
         if (update.TryGetProperty("status", out _)) NoteRunStatus(_translator.RunStatus);
 
@@ -715,7 +741,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
         if (_onDisposed is null) return;
 
-        // The callback deletes the launch home, which holds the conversation; deleting it under a live engine would
+        // The callback may delete the launch home, which holds the conversation; deleting it under a live engine would
         // leave the engine writing into an unlinked path, so an unconfirmed exit leaves it for the startup sweep.
         if (!joined || !engineExited) {
             _logger.LogWarning(
