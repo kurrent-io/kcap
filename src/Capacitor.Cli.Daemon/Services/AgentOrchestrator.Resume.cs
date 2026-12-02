@@ -1802,7 +1802,7 @@ internal partial class AgentOrchestrator {
         var consent = _consentGate.GrantContinue(agentId, input, entry.Launch.ConsentSource ?? "");
 
         var successor = entry with {
-            AgentId = agentId, SessionId = null, VendorSession = null, Attempts = 0, LastError = null, CreatedAt = _time.GetUtcNow(),
+            AgentId = agentId, SessionId = null, VendorSession = null, TranscriptPath = null, Attempts = 0, LastError = null, CreatedAt = _time.GetUtcNow(),
             LaunchEpoch = _daemonEpoch,
             InheritedAgentIds = [.. (entry.InheritedAgentIds ?? []), entry.AgentId],
             // The server admits a repeated hand-off begin only for the session it continued the source as.
