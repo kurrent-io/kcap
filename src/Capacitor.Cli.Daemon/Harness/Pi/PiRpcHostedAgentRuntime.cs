@@ -183,7 +183,8 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
             Action?       onDisposed    = null,
             TranscriptJournal? journal  = null,
             PiReviewerGuards? reviewerGuards = null,
-            Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null) {
+            Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
+            bool          reopened      = false) {
         _process        = process;
         _logger         = logger;
         _agentId        = agentId;
@@ -204,6 +205,13 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(DefaultTranscriptCapacity)
                 { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+
+        if (reopened) {
+            _firstTurnRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // The server already holds the session; this note is the event whose acceptance proves it records it again.
+            EmitLocalEnvelope(new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart."));
+        }
 
         _gate    = new ReapVerdictGate(() => Volatile.Read(ref _firstRoundSettled) == 0, logger);
         _ceiling = reviewerGuards is null
@@ -243,6 +251,16 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
 
     public void ServerBindSettled(bool bound) => _bindSettled.TrySetResult(bound);
+
+    /// <summary>A session reopened for a restart resume: no message reaches Pi before <see cref="ReleaseFirstTurn"/>,
+    /// and the held ones go out in the order they were sent.</summary>
+    public bool Reopened => _firstTurnRelease is not null;
+
+    public void ReleaseFirstTurn() => _firstTurnRelease?.TrySetResult();
+
+    readonly TaskCompletionSource? _firstTurnRelease;
+    readonly Lock                  _heldLock  = new();
+    Task                           _heldSends = Task.CompletedTask;
 
     /// <summary>Rule (a). A factory MUST await this after constructing the runtime and BEFORE
     /// returning control to the orchestrator. Faults — never hangs — on every path that cannot
@@ -612,8 +630,34 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
         return Task.CompletedTask;
     }
 
+    /// <summary>A message sent while a reopened session is held is admitted and queued behind the release.</summary>
+    Task SendAsync(string text, Guid? dispatchId) {
+        if (_firstTurnRelease is { } release) {
+            lock (_heldLock) {
+                if (!release.Task.IsCompleted || !_heldSends.IsCompleted) {
+                    _heldSends = SendHeldAsync(_heldSends, release.Task, text, dispatchId);
+
+                    return Task.CompletedTask;
+                }
+            }
+        }
+
+        return SendNowAsync(text, dispatchId);
+    }
+
+    async Task SendHeldAsync(Task before, Task release, string text, Guid? dispatchId) {
+        try {
+            await before.ConfigureAwait(false);
+            await release.WaitAsync(_ownerToken).ConfigureAwait(false);
+            await SendNowAsync(text, dispatchId).ConfigureAwait(false);
+        } catch (Exception ex) {
+            // A failed write has already told the viewer through a transcript note.
+            _logger.LogDebug(ex, "Pi: a message held for the reopened session was not sent (agentId={AgentId}).", _agentId);
+        }
+    }
+
     // Pi's echo of a prompt it was sent is dropped, so the envelope emitted here is the one that carries the dispatch.
-    async Task SendAsync(string text, Guid? dispatchId) {
+    async Task SendNowAsync(string text, Guid? dispatchId) {
         if (_guards is not null && text.AsSpan().TrimStart().StartsWith("/")) {
             StartReap("pi_reviewer_prompt_is_command");
             throw new InvalidOperationException(
