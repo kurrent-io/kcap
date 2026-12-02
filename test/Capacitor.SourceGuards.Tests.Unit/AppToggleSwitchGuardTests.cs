@@ -32,7 +32,7 @@ public partial class AppToggleSwitchGuardTests {
         var offenders = Directory.EnumerateFiles(Path.Combine(root, "src", "Capacitor.App"), "*.axaml", SearchOption.AllDirectories)
             .Where(path => !path.Split(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar).Any(s => s is "bin" or "obj"))
             .Where(path => BareSwitch().IsMatch(File.ReadAllText(path)))
-            .Select(path => Path.GetRelativePath(root, path).Replace('\', '/'))
+            .Select(path => Path.GetRelativePath(root, path).Replace('\\', '/'))
             .ToList();
 
         await Assert.That(offenders).IsEmpty()
