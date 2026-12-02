@@ -17,6 +17,7 @@ public sealed class WatcherPaths(string directory) {
     public string PidFile(string key)       => Path.Combine(directory, $"{key}.pid");
     public string StartedFile(string key)   => Path.Combine(directory, $"{key}.started");
     public string SpawnLockFile(string key) => Path.Combine(directory, $"{key}.spawnlock");
+    public string KeptStopFile(string key)  => Path.Combine(directory, $"{key}.kept-stop");
 
     /// <summary>
     /// Touched every main-loop iteration by the watcher itself — see <c>TranscriptRecorder.RunAsync</c> —

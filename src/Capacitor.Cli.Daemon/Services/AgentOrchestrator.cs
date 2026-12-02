@@ -984,7 +984,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         _runtimeFactories  = runtimeFactories;
         _logger            = logger;
         _consentGate       = consentGate;
-        RequestSessionWatcherStop = key => WatcherStop.Request(WatcherPaths.FromEnvironment(config.ConfigRoot), key, time);
+        RequestSessionWatcherStop = (key, agentId) => {
+            var watchers = WatcherPaths.FromEnvironment(config.ConfigRoot);
+            WatcherStop.MarkKept(watchers, key, agentId);
+            WatcherStop.Request(watchers, key, time);
+        };
         _statusNotifier    = statusNotifier ?? new();
         if (accounts is not null) accounts.Changed += OnAccountsChanged;
         _subagentExpiry    = _time.CreateTimer(
@@ -4816,8 +4820,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         return HandleStopAgent(agentId, keepSession: true);
     }
 
-    /// <summary>Asks the <c>kcap watch</c> recording a session, keyed by its canonical id, to stop without an end of its own.</summary>
-    internal Action<string> RequestSessionWatcherStop { get; set; }
+    /// <summary>Marks a session, keyed by its canonical id, as kept for the named agent's relaunch, and asks the
+    /// <c>kcap watch</c> recording it to stop without an end of its own.</summary>
+    internal Action<string, string> RequestSessionWatcherStop { get; set; }
 
     /// <summary>Agents whose kept session the finalizer let go without an end, to the session they ran.</summary>
     readonly ConcurrentDictionary<string, string?> _keptSessions = new(StringComparer.Ordinal);
@@ -5141,7 +5146,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // Before the agent goes: a watcher that saw its parent exit first would post parent_exited, and until its next
         // parent check it tails the transcript the relaunched agent writes.
         if (keptSession is not null) {
-            try { RequestSessionWatcherStop(keptSession); }
+            try { RequestSessionWatcherStop(keptSession, agentId); }
             catch (Exception ex) { LogSessionWatcherStopFailed(ex, agentId); }
         }
 

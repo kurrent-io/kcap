@@ -98,6 +98,10 @@ class WatchCommand(
         return SessionId.Parse(sessionId) is { } session && holdsSession(new ExitedSession(session, null)) ? sessionId : null;
     }
 
+    /// <summary>Whether a handed end is the exit of the agent the daemon last stopped keeping the session.</summary>
+    internal static bool EndsAKeptRun(string payload, string? keptAgent) =>
+        keptAgent is not null && HandedEndRun(payload)?.AgentId == keptAgent;
+
     /// <summary>The run a handed end's hook named, or null when it named none.</summary>
     internal static HostedAgent? HandedEndRun(string payload) {
         try {
@@ -867,6 +871,13 @@ class WatchCommand(
                 Log(time, "Handed session-end dropped: the session was resumed after its end was handed over");
                 HandedSessionEndRequest.Release(handed.ClaimedPath);
                 await ArmSuccessorAsync(sessionId, transcriptPath, cwd, vendor, SuccessorOf(sessionId, handed));
+                continue;
+            }
+
+            // The daemon stopped this run to relaunch it into the same session, so its exit is not the session's end.
+            if (EndsAKeptRun(handed.Payload, WatcherStop.KeptAgent(_paths, sessionId))) {
+                Log(time, "Handed session-end dropped: its agent was stopped keeping the session for a relaunch");
+                HandedSessionEndRequest.Release(handed.ClaimedPath);
                 continue;
             }
 
