@@ -12,20 +12,27 @@ public static class CopilotToolSearch {
     public static string MarkerPath(string settingsPath) =>
         Path.Combine(Path.GetDirectoryName(settingsPath)!, ".kcap-tool-search");
 
-    /// <summary>A marker that cannot be written only costs the revert on remove, so it never fails the edit.</summary>
+    /// <summary>A marker that cannot be written only costs the revert on remove, so it never fails the edit. A value
+    /// the user turned off drops the marker, or a <c>true</c> they set again later would read as kcap's.</summary>
     public static SettingsEdit Enable(string settingsPath) {
+        var userTurnedOff = false;
+
         var edit = JsonSettingsFile.Edit(settingsPath, root => {
-            if (root.ContainsKey(Key)) return false;
+            if (root.ContainsKey(Key)) {
+                userTurnedOff = !IsOn(root);
+
+                return false;
+            }
 
             root[Key] = true;
 
             return true;
         });
 
-        if (edit == SettingsEdit.Changed) {
-            try { File.WriteAllText(MarkerPath(settingsPath), "1"); }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
-        }
+        try {
+            if (edit == SettingsEdit.Changed) File.WriteAllText(MarkerPath(settingsPath), "1");
+            else if (userTurnedOff) File.Delete(MarkerPath(settingsPath));
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
 
         return edit;
     }

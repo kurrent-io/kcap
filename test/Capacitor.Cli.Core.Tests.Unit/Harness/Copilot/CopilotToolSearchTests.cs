@@ -48,6 +48,21 @@ public class CopilotToolSearchTests {
         await Assert.That(File.Exists(CopilotToolSearch.MarkerPath(users))).IsFalse();
     }
 
+    /// <summary>Once the user turns off a value kcap set, a <c>true</c> they set again later is theirs, so remove
+    /// must not take it out.</summary>
+    [Test]
+    public async Task A_refresh_after_the_user_turned_it_off_drops_the_marker() {
+        var path = Tmp.PathTo("settings.json");
+        CopilotToolSearch.Enable(path);
+        File.WriteAllText(path, """{"toolSearch":false}""");
+
+        CopilotToolSearch.Enable(path);
+        File.WriteAllText(path, """{"toolSearch":true}""");
+
+        await Assert.That(File.Exists(CopilotToolSearch.MarkerPath(path))).IsFalse();
+        await Assert.That(CopilotToolSearch.Release(path)).IsEqualTo(CopilotToolSearchRelease.LeftOn);
+    }
+
     [Test]
     public async Task Release_takes_out_a_value_kcap_set_and_keeps_the_rest() {
         var path = Tmp.CreateFile("settings.json", """{"banner":"never"}""");
