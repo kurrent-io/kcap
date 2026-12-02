@@ -1864,12 +1864,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     // Lines arrive in send order, so a send still waiting that went out first owns this one.
     bool TakeTakenEcho(string text, long offset) {
-        var taken = _takenUnechoed.FindIndex(q => q.Matches(text, _inputGeneration, offset));
-        if (taken < 0) return false;
-        var order = _takenUnechoed[taken].SendOrder;
-        bool Earlier(QueuedChatMessage q) => !q.Acknowledged && q.SendOrder < order && q.Matches(text, _inputGeneration, offset);
+        if (_takenUnechoed.Where(q => q.Matches(text, _inputGeneration, offset)).MinBy(q => q.SendOrder) is not { } taken) return false;
+        bool Earlier(QueuedChatMessage q) => !q.Acknowledged && q.SendOrder < taken.SendOrder && q.Matches(text, _inputGeneration, offset);
         if (Tracked.Any(q => !q.IsForeign && Earlier(q)) || _superseded.Any(pair => Earlier(pair.Old) || Earlier(pair.Replacement))) return false;
-        _takenUnechoed.RemoveAt(taken);
+        _takenUnechoed.Remove(taken);
+        // Not Acknowledge: the row has left the tray, and the composer may hold a new draft.
+        taken.EchoLine = offset;
+        taken.Acknowledged = true;
         return true;
     }
 

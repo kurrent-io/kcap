@@ -123,6 +123,49 @@ public class ChatPromptReceiptTests {
         await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Count(i => i.Text == text)).IsEqualTo(2);
     });
 
+    /// <summary>Two of three identical sends taken by the agent and discarded, the later one first: the first line is
+    /// the earliest send's, so the one still waiting keeps its place behind it.</summary>
+    [Test]
+    public Task Discarded_taken_sends_claim_their_lines_in_send_order() => RunOnUiAsync(async () => {
+        using var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
+        await using var h = new ChatPromptHarness("claude", queue);
+        await h.ReadyAsync();
+        const string text = "Point 1";
+        for (var i = 0; i < 3; i++) await h.SendAsync(text);
+        queue.OnNext([.. Enumerable.Range(0, 3).Select(_ => new QueuedInputItem { DispatchId = Guid.NewGuid(), Text = text, SenderUserId = "u2" })]);
+        var rows = h.Chat.QueuedMessages.ToList();
+        h.Input.DiscardResult = QueuedDiscard.Taken;
+        await h.Chat.DiscardQueuedCommand.Execute(rows[2]);
+        await h.Chat.DiscardQueuedCommand.Execute(rows[0]);
+        await Assert.That(h.Chat.QueuedMessages.Single()).IsSameReferenceAs(rows[1]);
+
+        await h.DeliverAsync(Project("claude", "plain", text));
+        await Assert.That(h.Chat.QueuedMessages.Count).IsEqualTo(1);
+        await h.DeliverAsync(Project("claude", "plain", text));
+        await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+        await h.DeliverAsync(Project("claude", "plain", text));
+        await h.SendAsync(text);
+        await h.DeliverAsync(Project("claude", "plain", text));
+        await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+    });
+
+    /// A topic send the agent already had starts its topic at its echo, though Discard took it off the tray first.
+    [Test]
+    public Task A_discarded_topic_send_the_agent_already_has_starts_its_topic_at_its_echo() => RunOnUiAsync(async () => {
+        using var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
+        await using var h = new ChatPromptHarness("claude", queue);
+        await h.ReadyAsync();
+        h.Chat.SendMode = ChatSendMode.NewTopic;
+        await h.SendAsync("Point 1");
+        queue.OnNext([new() { DispatchId = Guid.NewGuid(), Text = "Point 1", SenderUserId = "u2" }]);
+        h.Input.DiscardResult = QueuedDiscard.Taken;
+        await h.Chat.DiscardQueuedCommand.Execute(h.Chat.QueuedMessages.Single());
+
+        await h.DeliverAsync(Project("claude", "plain", "Point 1"));
+        var echo = h.Chat.Items.OfType<UserTurnItem>().Single();
+        await Assert.That(h.Chat.Items.TakeWhile(row => !ReferenceEquals(row, echo)).Last()).IsTypeOf<ChatTopicItem>();
+    });
+
     [Test]
     public Task One_literal_receipt_does_not_acknowledge_its_cleaned_text_or_a_repeated_send() => RunOnUiAsync(async () => {
         await using var h = new ChatPromptHarness("claude");
