@@ -127,7 +127,7 @@ public class LocalBundleCacheTests {
     public async Task A_stage_cancelled_after_the_archive_is_verified_leaves_it_in_the_cache() {
         Root.EnsureCreated();
 
-        await Assert.That(() => CancelledOnVerifiedAsync()).Throws<OperationCanceledException>();
+        await Assert.That(CancelledOnVerifiedAsync).Throws<OperationCanceledException>();
 
         await Assert.That(ArchiveRequests).IsEqualTo(1);
         await Assert.That(File.ReadAllBytes(CachedArchive)).IsEquivalentTo(File.ReadAllBytes(Tmp.PathTo("bundle.tar.gz")));
@@ -137,7 +137,7 @@ public class LocalBundleCacheTests {
     public async Task A_retry_after_a_stage_cancelled_once_the_archive_is_verified_does_not_download_it() {
         Root.EnsureCreated();
 
-        await Assert.That(() => CancelledOnVerifiedAsync()).Throws<OperationCanceledException>();
+        await Assert.That(CancelledOnVerifiedAsync).Throws<OperationCanceledException>();
 
         await Stager().StageAsync(Version, "0123456789abcdef", _events, CancellationToken.None);
 
