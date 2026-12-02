@@ -6519,10 +6519,18 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // An agent left running unrecorded would hold its turns open until the server's inactivity bound; failing it lets
         // the server see it stopped. A reopened transcript still awaiting acceptance is its resume's to refuse. Run apart,
         // since the teardown waits for this forwarder's own task.
-        if (forwarder.RefusedByServer && !ct.IsCancellationRequested && !agent.TryRefuseReopenedTranscript()) {
+        if (forwarder.RefusedByServer && !ct.IsCancellationRequested && !agent.TryRefuseReopenedTranscript() && !Ending(agent)) {
             LogAcpTranscriptRejected(agent.Id);
-            _ = Task.Run(() => FailEnvelopeSourcedLaunchAsync(agent.Id, TranscriptRejectedReason), CancellationToken.None);
+            _ = Task.Run(() => Ending(agent) ? Task.CompletedTask : FailEnvelopeSourcedLaunchAsync(agent.Id, TranscriptRejectedReason),
+                CancellationToken.None);
         }
+    }
+
+    /// <summary>An agent a stop, a keep or its own exit is already ending: a launch failure beside that would replace a keep
+    /// or a clean stop with a failure on the server.</summary>
+    bool Ending(AgentInstance agent) {
+        lock (_ledgerLock)
+            return agent.StopRequested || agent.IsCleanupStarted || agent.Runtime.HasExited || agent.PendingEndReason == StoppedKeepingSessionReason;
     }
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failing agent {AgentId}: the server kept rejecting its transcript")]

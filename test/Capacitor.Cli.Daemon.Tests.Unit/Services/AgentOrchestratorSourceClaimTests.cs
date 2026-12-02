@@ -235,6 +235,32 @@ public class AgentOrchestratorSourceClaimTests {
         await Assert.That(factory.LastRuntime!.DisposeCount).IsGreaterThan(0);
     }
 
+    /// <summary>An agent already being stopped when the rejection bound passes is left to its stop, which may be keeping its
+    /// session: a launch failure beside it would turn the keep into a failure on the server.</summary>
+    [Test]
+    public async Task An_agent_already_stopping_when_its_transcript_is_refused_is_left_to_the_stop() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var server = new CaptureServerConnection { AcpEventsAckOverride = _ => new AcpBatchAck(-1, -1, Rejected: true) };
+        var factory = DeferredFactory();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        orch.AcpFinalDrainBudget     = TimeSpan.FromMilliseconds(200);
+        orch.AcpRejectionRetryBound = TimeSpan.FromMilliseconds(300);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-stopping", repoPath));
+        await server.AcpEventsCallSignal.Reader.ReadAsync().AsTask().WaitAsync(WaitHarness.AcpHangGuard);
+        var agent = orch.GetAgentForTest("agent-stopping")!;
+        agent.StopRequested = true;
+
+        await agent.AcpForwarder!.RunTask.WaitAsync(WaitHarness.AcpHangGuard);
+        await Task.Delay(500);
+
+        await Assert.That(agent.AcpForwarder.Forwarder.RefusedByServer).IsTrue();
+        await Assert.That(server.LaunchFailedCalls.Where(c => c.AgentId == "agent-stopping")).IsEmpty();
+    }
+
     [Test]
     public async Task First_turn_failure_after_a_successful_claim_tears_the_agent_down() {
         using var repoPath = GitRepo.CreateWithCommit();
