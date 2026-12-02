@@ -149,6 +149,20 @@ public class AgentOrchestratorClaudeDiscoveryTests {
         await Assert.That(orch.ResumeLedger!.TryRead("gone")!.TranscriptPath).IsEqualTo(own);
     }
 
+    /// <summary>A newer daemon's entry is never rewritten, even with its transcript findable: this version would drop
+    /// the fields it does not know.</summary>
+    [Test]
+    public async Task A_newer_schema_entry_is_not_rewritten_with_a_transcript_path() {
+        var cwd = Tmp.CreateDir("repo");
+        await using var orch = Build(new ScriptedPtyProcess(), cwd);
+        Stage(cwd, Own);
+        orch.ResumeLedger!.Write(InPlaceEntry("newer", cwd, Own) with { SchemaVersion = ResumeLedgerEntry.CurrentSchemaVersion + 1 });
+
+        orch.LoadResumeLedger();
+
+        await Assert.That(orch.ResumeLedger!.TryRead("newer")!.TranscriptPath).IsNull();
+    }
+
     [Test]
     public async Task A_local_in_place_spawn_runs_under_the_session_its_launcher_pinned() {
         var cwd = Tmp.CreateDir("repo");

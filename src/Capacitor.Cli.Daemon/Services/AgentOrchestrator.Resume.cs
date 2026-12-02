@@ -1044,9 +1044,12 @@ internal partial class AgentOrchestrator {
     }
 
     /// An entry from an older daemon has no transcript path; a Claude one is found by its session where its CLI
-    /// writes it, so the chat of an agent that stays interrupted can still open. UpdatedAt is kept: it times retention.
+    /// writes it, so the chat of an agent that stays interrupted can still open. Only the path is written, onto the
+    /// entry as it stands under its lock: UpdatedAt times retention, and the CLI may have changed the rest meanwhile.
+    /// A newer-schema entry is left alone, as rewriting it would drop the fields this version does not know.
     ResumeLedgerEntry WithTranscriptPath(ResumeLedgerEntry entry) {
         if (entry is not { TranscriptPath: null, Vendor: "claude", TranscriptFormat: null or TranscriptFormats.Vendor }
+         || entry.SchemaVersion > ResumeLedgerEntry.CurrentSchemaVersion
          || (entry.VendorSession ?? entry.SessionId) is not { } session)
             return entry;
 
@@ -1056,10 +1059,15 @@ internal partial class AgentOrchestrator {
         if (SessionTranscriptLocator.TryLocateSession(paths.ProjectDir(entry.Launch.WorktreePath), session) is not { } found)
             return entry;
 
-        var filled = entry with { TranscriptPath = found.Path };
-        lock (_ledgerLock) TryWriteLedger(entry.AgentId, () => filled);
+        lock (_ledgerLock) {
+            try {
+                StoreFor(entry.AgentId)?.TryUpdateUnderLock(entry.AgentId, current => current with { TranscriptPath = found.Path }, EntryLockWait);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                LogResumeLedgerFailed(ex, "writing", entry.AgentId);
+            }
+        }
 
-        return filled;
+        return entry with { TranscriptPath = found.Path };
     }
 
     void SortResumeLedger(IReadOnlyList<ResumeLedgerEntry> entries) {
