@@ -811,4 +811,30 @@ public class AntigravityEngineRuntimeTests {
             .IsEqualTo(("s-call", "[Request interrupted by user for tool use]", true));
         await Assert.That(rt.HasExited).IsFalse();
     }
+
+    /// <summary>Captured live: the engine moves a command to the background, the turn ends, the command's result
+    /// arrives while no turn is open, and the engine then starts a run of its own to report it.</summary>
+    [Test]
+    public async Task A_background_result_landing_between_turns_reaches_the_transcript() {
+        var updates = EngineFixtures.Updates("stream-background-result.jsonl").ToList();
+        var client  = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var clock   = new AgentActivityClock(new FakeTimeProvider());
+        rt.ActivityClock = clock;
+        var stream  = await client.NextSubscription();
+        stream.TryWrite(EngineFixtures.Frame(updates[0]));
+        await rt.SendUserInputAndWaitForWriteAsync("Run the shell command sleep 20; echo BG-TWO and then tell me exactly what it printed.");
+
+        foreach (var update in updates.Skip(1)) stream.TryWrite(EngineFixtures.Frame(update));
+
+        var seen = new List<AcpEventEnvelope>();
+        while (seen.LastOrDefault() is not { Kind: AcpEventKind.AssistantText, Text: { } text } || !text.StartsWith("The command printed"))
+            seen.Add(await Next(rt));
+
+        var result = seen.Single(e => e.Kind == AcpEventKind.ToolResult);
+        await Assert.That((result.ToolCallId, result.ToolIsError)).IsEqualTo(("call_17878395535379817686", false));
+        await Assert.That(result.ToolResult).Contains("BG-TWO");
+        await WaitHarness.PollUntilAsync(() => clock.AwaitingInput);
+        await Assert.That(clock.TurnInFlight).IsFalse();
+    }
 }

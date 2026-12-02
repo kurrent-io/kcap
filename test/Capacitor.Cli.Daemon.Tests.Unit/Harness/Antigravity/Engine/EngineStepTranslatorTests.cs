@@ -5,10 +5,7 @@ using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity.Engine;
 
 public class EngineStepTranslatorTests {
-    static IEnumerable<JsonElement> Frames(string fixture) =>
-        File.ReadLines(Path.Combine(AppContext.BaseDirectory, "Harness", "Antigravity", "Engine", "Fixtures", fixture))
-            .Where(line => line.Length > 0)
-            .Select(line => JsonDocument.Parse(line).RootElement.Clone());
+    static IEnumerable<JsonElement> Frames(string fixture) => EngineFixtures.Updates(fixture);
 
     static List<AcpEventEnvelope> Play(EngineStepTranslator translator, string fixture) =>
         Frames(fixture).SelectMany(translator.Apply).ToList();
@@ -288,5 +285,21 @@ public class EngineStepTranslatorTests {
 
         await Assert.That(logger.Warnings.Count).IsEqualTo(1);
         await Assert.That(later.Single().Text).IsEqualTo("ok");
+    }
+
+    /// <summary>A conversation with no steps yet opens its stream with an empty stepsUpdate: a valid shape, so it must
+    /// not spend the one warning a real shape error needs.</summary>
+    [Test]
+    public async Task An_empty_steps_update_is_not_a_shape_error() {
+        var logger     = new CapturingLogger();
+        var translator = new EngineStepTranslator(null, logger: logger);
+        var opening    = Frames("stream-hosted.jsonl").First();
+
+        await Assert.That(opening.GetProperty("mainTrajectoryUpdate").GetProperty("stepsUpdate").EnumerateObject().Count()).IsEqualTo(0);
+        await Assert.That(translator.Apply(opening)).IsEmpty();
+        await Assert.That(logger.Warnings).IsEmpty();
+
+        translator.Apply(Update(Main + "{'stepsUpdate':{'indices':5,'steps':[]}}}"));
+        await Assert.That(logger.Warnings.Count).IsEqualTo(1);
     }
 }

@@ -70,10 +70,21 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
     }
 
     void ApplySteps(JsonElement stepsUpdate, bool interrupting, List<AcpEventEnvelope> envelopes) {
-        if (Arr(stepsUpdate, "indices") is not { } indices || Arr(stepsUpdate, "steps") is not { } steps) {
+        if (stepsUpdate.ValueKind != JsonValueKind.Object) {
             ReportShape("stepsUpdate", null);
             return;
         }
+
+        // The engine leaves an empty list out, so a conversation with no steps yet sends an empty stepsUpdate.
+        var hasIndices = stepsUpdate.TryGetProperty("indices", out var indices);
+        var hasSteps   = stepsUpdate.TryGetProperty("steps", out var steps);
+
+        if (hasIndices && indices.ValueKind != JsonValueKind.Array || hasSteps && steps.ValueKind != JsonValueKind.Array) {
+            ReportShape("stepsUpdate", null);
+            return;
+        }
+
+        if (!hasIndices || !hasSteps) return;
 
         var step = steps.EnumerateArray().GetEnumerator();
         foreach (var indexElement in indices.EnumerateArray()) {
