@@ -177,19 +177,37 @@ internal partial class AgentOrchestrator {
         // server launch and stop shares: the readiness window would hold them all for its whole length.
         if (cmd.Seq is not null) return await JudgeInPlaceResumeAsync(cmd, inPlace, lease, agent, outcome);
 
-        TrackReadinessJudgment(JudgeDetachedAsync(lease.Retain()));
+        var held = lease.Retain();
+        bool stopping;
+        lock (_ledgerLock) {
+            stopping = agent.StopRequested;
+            if (!stopping) agent.ReadinessLease = held;
+        }
+
+        // A stop that came first ends the agent through its own teardown, so there is nothing to judge.
+        if (stopping) {
+            await held.DisposeAsync();
+
+            return outcome;
+        }
+
+        TrackReadinessJudgment(JudgeDetachedAsync());
 
         return outcome;
 
-        async Task JudgeDetachedAsync(SourceLeaseKeeper retained) {
-            await using var held = retained;
-
+        async Task JudgeDetachedAsync() {
             try {
-                await JudgeInPlaceResumeAsync(cmd, inPlace, retained, agent, outcome);
+                await JudgeInPlaceResumeAsync(cmd, inPlace, lease, agent, outcome);
             } catch (OperationCanceledException) when (_shutdownCts.IsCancellationRequested) {
                 // The shutdown settles the agent.
             } catch (Exception ex) {
                 LogInPlaceJudgmentFailed(ex, cmd.AgentId);
+            } finally {
+                lock (_ledgerLock) {
+                    if (ReferenceEquals(agent.ReadinessLease, held)) agent.ReadinessLease = null;
+                }
+
+                await held.DisposeAsync();
             }
         }
     }
@@ -411,11 +429,17 @@ internal partial class AgentOrchestrator {
 
         int _owners = 1;
 
-        /// <summary>Adds an owner: the lease ends at the last owner's dispose.</summary>
-        public SourceLeaseKeeper Retain() {
+        /// <summary>Adds an owner, whose dispose counts once however often it is called: the lease ends at the last owner's.</summary>
+        public IAsyncDisposable Retain() {
             Interlocked.Increment(ref _owners);
 
-            return this;
+            return new Owner(this);
+        }
+
+        sealed class Owner(SourceLeaseKeeper keeper) : IAsyncDisposable {
+            int _released;
+
+            public ValueTask DisposeAsync() => Interlocked.Exchange(ref _released, 1) == 0 ? keeper.DisposeAsync() : ValueTask.CompletedTask;
         }
 
         public ValueTask DisposeAsync() =>

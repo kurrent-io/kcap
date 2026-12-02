@@ -363,6 +363,11 @@ internal record AgentInstance(
     /// verdict-reporting call site for this agent must take before sending.</summary>
     public int LaunchFailureVerdictReported;
 
+    /// <summary>The in-place resume's hold on its source lease while its readiness is judged off the lane. A stop takes and
+    /// releases it before the server hears the agent is gone, or a relaunch on the source would find it still leased.
+    /// Read and written under the ledger lock.</summary>
+    public IAsyncDisposable? ReadinessLease;
+
     /// <summary>The child's exact start-identity captured ONCE at spawn (the
     /// <c>ProcessStartToken</c>). Teardown uses THIS stored token — never a freshly-recaptured one — so a
     /// pid recycled after the child exited can't be adopted and later killed. Null only when the pid was
@@ -5200,6 +5205,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         var agentId = agent.Id;
         var endKept = false;
         string? keptSession = null;
+        IAsyncDisposable? readinessLease;
         // Probed outside the lock: availability can look for the vendor's binary.
         var keeps   = keepSession && ResumesInPlace(agent.Vendor);
 
@@ -5224,7 +5230,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
             agent.StopRequested = true;
             if (!_shutdownCts.IsCancellationRequested) agent.ResumePending = false;
+            readinessLease       = agent.ReadinessLease;
+            agent.ReadinessLease = null;
         }
+
+        if (readinessLease is not null) await ReleaseReadinessLeaseAsync(readinessLease, agentId);
 
         if (endKept) EndKeptSession(agentId);
 
@@ -5358,6 +5368,19 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             if (agent.ShownStatus != shown) _statusNotifier.Pulse();
         }
     }
+
+    static readonly TimeSpan ReadinessLeaseReleaseWait = TimeSpan.FromSeconds(5);
+
+    async Task ReleaseReadinessLeaseAsync(IAsyncDisposable lease, string agentId) {
+        try {
+            await lease.DisposeAsync().AsTask().WaitAsync(ReadinessLeaseReleaseWait, _time);
+        } catch (Exception ex) {
+            LogReadinessLeaseReleaseFailed(ex, agentId);
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Releasing agent {AgentId}'s source lease at its stop did not complete")]
+    partial void LogReadinessLeaseReleaseFailed(Exception ex, string agentId);
 
     internal const int RunReportUnclaimed  = 0;
     internal const int RunReportOwedByStop = 1;
