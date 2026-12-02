@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
@@ -172,6 +173,31 @@ internal partial class AgentOrchestrator {
         // A launch that published and then failed, such as a process that exited at once, was reported there too.
         if (resume.Agent is not { } agent || outcome.Kind != CommandOutcomeKind.LaunchExecuted) return outcome;
 
+        // A sequenced launch's outcome is its ack, so it waits for the verdict. Any other is judged off the lane, which every
+        // server launch and stop shares: the readiness window would hold them all for its whole length.
+        if (cmd.Seq is not null) return await JudgeInPlaceResumeAsync(cmd, inPlace, lease, agent, outcome);
+
+        TrackReadinessJudgment(JudgeDetachedAsync(lease.Retain()));
+
+        return outcome;
+
+        async Task JudgeDetachedAsync(SourceLeaseKeeper retained) {
+            await using var held = retained;
+
+            try {
+                await JudgeInPlaceResumeAsync(cmd, inPlace, retained, agent, outcome);
+            } catch (OperationCanceledException) when (_shutdownCts.IsCancellationRequested) {
+                // The shutdown settles the agent.
+            } catch (Exception ex) {
+                LogInPlaceJudgmentFailed(ex, cmd.AgentId);
+            }
+        }
+    }
+
+    /// <summary>Fails a published resume whose runtime does not survive the readiness window, retiring it before the failure
+    /// is reported.</summary>
+    async Task<CommandOutcome> JudgeInPlaceResumeAsync(
+            LaunchAgentCommand cmd, ResumeInPlaceLaunch inPlace, SourceLeaseKeeper lease, AgentInstance agent, CommandOutcome outcome) {
         // Registered, so the server now refuses a takeover of the source while the agent lives; a lease lost before
         // then may already have let one in.
         var survived = !lease.IsLost && await SurvivesReadinessAsync(agent, _shutdownCts.Token, judgeTranscript: true) && !lease.IsLost;
@@ -210,7 +236,16 @@ internal partial class AgentOrchestrator {
 
     const string SourceLeaseLostReason = "source_lease_lost";
 
-    /// <summary>Ends a failed resume's agent unless its own exit teardown already has.</summary>
+    readonly ConcurrentDictionary<Task, byte> _readinessJudgments = new();
+
+    void TrackReadinessJudgment(Task judgment) {
+        _readinessJudgments[judgment] = 0;
+        _ = judgment.ContinueWith(done => _readinessJudgments.TryRemove(done, out _), TaskScheduler.Default);
+    }
+
+    /// <summary>Test-only: completes once every in-place resume judged off the lane has its verdict.</summary>
+    internal Task ReadinessJudgedForTest() => Task.WhenAll(_readinessJudgments.Keys);
+
     /// <summary>Stops the resumed agent; true only once its process is confirmed gone. It is killed before the stop
     /// path runs, because that path tells the server the agent stopped, which must not happen while it lives.</summary>
     async Task<bool> RetireAsync(AgentInstance agent) {
@@ -374,7 +409,17 @@ internal partial class AgentOrchestrator {
             }
         }
 
-        public ValueTask DisposeAsync() => Volatile.Read(ref _handedOff) == 1 ? ValueTask.CompletedTask : new(EndAsync());
+        int _owners = 1;
+
+        /// <summary>Adds an owner: the lease ends at the last owner's dispose.</summary>
+        public SourceLeaseKeeper Retain() {
+            Interlocked.Increment(ref _owners);
+
+            return this;
+        }
+
+        public ValueTask DisposeAsync() =>
+            Interlocked.Decrement(ref _owners) > 0 || Volatile.Read(ref _handedOff) == 1 ? ValueTask.CompletedTask : new(EndAsync());
 
         async Task EndAsync() {
             await _stop.CancelAsync();
@@ -386,6 +431,9 @@ internal partial class AgentOrchestrator {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "In-place resume: agent {AgentId} could not resume session {Session}: {Reason}")]
     partial void LogInPlaceResumeFailed(string agentId, string session, string reason);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "In-place resume: judging agent {AgentId}'s readiness failed")]
+    partial void LogInPlaceJudgmentFailed(Exception ex, string agentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "In-place resume: agent {AgentId} could not be retired")]
     partial void LogInPlaceRetireFailed(Exception ex, string agentId);
