@@ -89,6 +89,9 @@ public static partial class GroupChatCopy {
 
     public static string Joined(string agentLabel) => $"{agentLabel} joined";
 
+    /// A joined guest's open introduction: its session has taken it once <paramref name="running"/>.
+    public static string Introducing(string agentLabel, bool running) => running ? $"{agentLabel} is introducing itself" : $"{agentLabel} is starting";
+
     public static string Left(string agentLabel) => $"{agentLabel} left";
 
     public static string JoinFailed(string agentLabel) => $"{agentLabel} couldn't join";

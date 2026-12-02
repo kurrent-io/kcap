@@ -345,13 +345,17 @@ public class GroupTurnsViewModelTests {
         await Assert.That(row.FallbackCommand).IsNull();
     });
 
+    /// <summary>The timeline already says the guest joined, so the banner says what its introduction is doing: starting
+    /// until its session takes the introduction, then introducing itself.</summary>
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task A_joining_guest_reads_as_joining_and_its_introduction_never_shows() => Run(async f => {
-        await f.ShowAsync(Turn(GroupChatStates.Running, kind: GroupChatTurnKinds.Introduce, messageId: Guid.Empty),
+    [Arguments(GroupChatStates.Waiting, "Codex is starting")]
+    [Arguments(GroupChatStates.Running, "Codex is introducing itself")]
+    public Task A_joining_guest_reads_as_what_its_introduction_does_and_the_introduction_never_shows(string state, string banner) => Run(async f => {
+        await f.ShowAsync(Turn(state, kind: GroupChatTurnKinds.Introduce, messageId: Guid.Empty),
             Turn(GroupChatStates.Waiting, messageId: Sent));
 
-        await Assert.That(f.Vm.Rows.Select(r => r.Text)).IsEquivalentTo(["Codex is joining", "Waiting for Codex"], CollectionOrdering.Matching);
+        await Assert.That(f.Vm.Rows.Select(r => r.Text)).IsEquivalentTo([banner, "Waiting for Codex"], CollectionOrdering.Matching);
         await Assert.That(f.Vm.Rows[0].ActionLabel).IsNull();
     });
 
