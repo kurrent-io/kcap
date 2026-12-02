@@ -1,5 +1,5 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
-using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Telemetry;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
@@ -18,7 +18,8 @@ public class TelemetryEndpointTests : IDisposable {
 
     public void Dispose() => _host.Stop();
 
-    static TelemetryEvent Event(string name) => new(name, new JsonObject { ["source"] = "cli" }, DateTimeOffset.UtcNow);
+    static TelemetryEvent Event(string name, DateTimeOffset? at = null) =>
+        new(name, new JsonObject { ["source"] = "cli" }, at ?? DateTimeOffset.UtcNow);
 
     static TelemetryStartup Startup(string endpoint) =>
         new("status", null, "https://signup.example", Suppressed: false, Debug: false) { Endpoint = endpoint };
@@ -26,16 +27,19 @@ public class TelemetryEndpointTests : IDisposable {
     [Test]
     public async Task Events_go_to_the_runs_endpoint_and_not_another_endpoints_spool() {
         _host.Given(Request.Create().WithPath("/batch/").UsingPost()).RespondWith(Response.Create().WithStatusCode(200));
-        TelemetrySpool.For(Config.Root).Append([Event("parked_for_the_default_host")]);
+        var parked = DateTimeOffset.UnixEpoch.AddMinutes(1);
+        var sent   = DateTimeOffset.UnixEpoch.AddMinutes(2);
+        TelemetrySpool.For(Config.Root).Append([Event("first_run", parked)]);
 
         var sink = CliTelemetry.LiveSink(Startup(_host.Urls[0]), Config.Root, TimeProvider.System);
-        sink.Enqueue(Event("sent_here"));
+        sink.Enqueue(Event("first_run", sent));
 
-        await Assert.That(await sink.FlushAsync("device-1", null, TimeSpan.FromSeconds(5))).IsTrue();
+        await Assert.That(await sink.FlushAsync("device-1", TimeSpan.FromSeconds(5))).IsTrue();
 
         var body = _host.LogEntries.Single().RequestMessage.Body!;
-        await Assert.That(body).Contains("sent_here");
-        await Assert.That(body).DoesNotContain("parked_for_the_default_host");
+        var timestamps = JsonNode.Parse(body)!["batch"]!.AsArray()
+            .Select(e => DateTimeOffset.Parse(e!["timestamp"]!.GetValue<string>(), CultureInfo.InvariantCulture));
+        await Assert.That(timestamps).IsEquivalentTo([sent]);
         await Assert.That(TelemetrySpool.For(Config.Root).DrainAll().Count).IsEqualTo(1);
     }
 
@@ -48,15 +52,6 @@ public class TelemetryEndpointTests : IDisposable {
         TelemetrySpool.For(Config.Root, first).Append([Event("parked")]);
 
         await Assert.That(TelemetrySpool.For(Config.Root, second).DrainAll().Count).IsEqualTo(shared ? 1 : 0);
-    }
-
-    /// <summary>An older CLI spooled under the unsuffixed name for the one host it knew.</summary>
-    [Test]
-    public async Task The_default_host_keeps_the_spool_an_older_cli_wrote() {
-        var legacy = Config.Root.Path("telemetry-spool.jsonl");
-        new TelemetrySpool(legacy).Append([Event("from_an_older_cli")]);
-
-        await Assert.That(TelemetrySpool.For(Config.Root, HostsSettings.DefaultTelemetry).DrainAll().Count).IsEqualTo(1);
     }
 
     [Test]

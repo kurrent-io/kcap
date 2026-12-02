@@ -5,7 +5,7 @@ namespace Capacitor.SourceGuards.Tests.Unit;
 /// <summary>
 /// The join key is minted in exactly one file. <c>SetupJoinMintPlacementGuardTests</c> pins when the
 /// facade mints it, but those tests only start a facade: a mint in a command handler or buried in a
-/// lane is invisible to them, and mints too late (past <c>cli_first_run</c>) or only on the lane
+/// lane is invisible to them, and mints too late (past <c>first_run</c>) or only on the lane
 /// that happens to run.
 /// </summary>
 public class SetupJoinMintSourceGuardTests {
@@ -15,7 +15,7 @@ public class SetupJoinMintSourceGuardTests {
 
         await Assert.That(minting).IsEquivalentTo(new[] { "CliTelemetry.cs" })
             .Because("the join key is minted once, as the facade starts; a mint anywhere else is "
-                   + "either too late (past cli_first_run) or lane-dependent");
+                   + "either too late (past first_run) or lane-dependent");
     }
 
     // Proves the enumeration detects a mint and ignores a commented one, against a synthetic fixture.

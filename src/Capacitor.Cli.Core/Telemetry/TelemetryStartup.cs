@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Telemetry;
 
@@ -18,6 +19,8 @@ public sealed record TelemetryStartup(
         UnsavedConsent Unsaved = UnsavedConsent.Share) {
     /// <summary>The PostHog host this run sends to: the profile's <c>hosts.telemetry</c>, the default otherwise.</summary>
     public string Endpoint { get; init; } = HostsSettings.DefaultTelemetry;
+
+    public TelemetryEdition Edition { get; init; } = TelemetryEdition.None;
 
     public const string CliSource     = "cli";
     public const string DesktopSource = "desktop";

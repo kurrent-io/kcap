@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Telemetry;
 
@@ -88,16 +89,16 @@ public sealed class TelemetryClient(
     /// Flushes run one at a time: each drains, appends to and clears the same spool, so an overlapping
     /// one could clear events another had just spilled. Waiting for an earlier flush counts against
     /// the budget, and a flush whose wait used it all spills its queue without draining the spool.</summary>
-    public Task<bool> FlushAsync(string distinctId, string? orgGroup, TimeSpan budget) {
+    public Task<bool> FlushAsync(string distinctId, TimeSpan budget) {
         var start = _clock.GetTimestamp();
 
         lock (_flushLock) {
             var prior = _lastFlush;
-            return _lastFlush = FlushAfterAsync(prior, start, distinctId, orgGroup, budget);
+            return _lastFlush = FlushAfterAsync(prior, start, distinctId, budget);
         }
     }
 
-    async Task<bool> FlushAfterAsync(Task<bool> prior, long start, string distinctId, string? orgGroup, TimeSpan budget) {
+    async Task<bool> FlushAfterAsync(Task<bool> prior, long start, string distinctId, TimeSpan budget) {
         try {
             await prior;
         } catch {
@@ -139,7 +140,7 @@ public sealed class TelemetryClient(
                 return false;
             }
 
-            var body = PostHogPayload.Build(pending, token, distinctId, orgGroup);
+            var body = PostHogPayload.Build(pending, token, distinctId, TelemetryCatalog.Current);
 
             // Whatever the drain + build above already spent comes out of the budget before the
             // HTTP phase gets any of it. If that alone exhausted it, a request could not finish

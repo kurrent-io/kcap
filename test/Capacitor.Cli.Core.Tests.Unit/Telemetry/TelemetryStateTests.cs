@@ -72,11 +72,11 @@ public class TelemetryStateTests {
     /// Spooled events from before an opt-out never go out after a later opt-in.
     [Test]
     public async Task Opting_out_clears_the_shared_spool() {
-        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("cli_command", new(), DateTimeOffset.UnixEpoch)]);
+        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)]);
 
         TelemetryState.SetEnabled(false, Config.Root);
 
-        await Assert.That(File.Exists(Config.Root.Path("telemetry-spool.jsonl"))).IsFalse();
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
     }
 
     [Test]

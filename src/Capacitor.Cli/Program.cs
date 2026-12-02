@@ -12,6 +12,7 @@ using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Grok;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using Capacitor.Cli.Harness.Claude;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
@@ -230,6 +231,7 @@ var baseUrl  = profiles.Resolution.ServerUrl;
 var telemetryStartup = TelemetryStartup.FromEnvironment(command, baseUrl, endpoints.SignupUrl) with {
     Unsaved  = CommandUsageData.For(command, args, config, localRoot, Capacitor.Cli.LocalEdition.LocalPlatform.Current().SupportsLocalEdition),
     Endpoint = HostsSettings.EffectiveTelemetry(profiles.Effective?.Hosts),
+    Edition  = TelemetryEditions.For(baseUrl, LocalEndpoints.Read(localRoot)),
 };
 
 // Composition root. Every context resolved above is registered once here; the dispatch switch below
@@ -262,7 +264,7 @@ var commandStart = time.GetTimestamp();
 
 // `kcap config set telemetry off` must never activate telemetry for the very invocation that
 // opts out: without this, the facade resolves enabled from the not-yet-updated persisted
-// flag, mints a device id, shows the first-run notice, and queues cli_first_run — all before
+// flag, mints a device id, shows the first-run notice, and queues first_run — all before
 // ConfigCommand ever runs. Pre-apply the "off" to disk here so the facade sees it already
 // persisted. Value recognition only (no throw on garbage — an invalid value is reported
 // normally once ConfigCommand actually dispatches); KCAP_TELEMETRY=1 still overrides a persisted
@@ -287,7 +289,7 @@ if (telemetry.Enabled) {
 }
 
 // After the bag is complete and before dispatch: this shows the one-time privacy notice and queues
-// cli_first_run, which is once per device — a property missing from it is missing for good.
+// first_run, which is once per device — a property missing from it is missing for good.
 telemetry.Announce(config);
 HookTiming.Mark("services");
 

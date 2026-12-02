@@ -43,7 +43,7 @@ public sealed class TelemetryProbe {
     }
 
     /// <summary>
-    /// A facade that must come up live, with <c>cli_first_run</c> already dropped — it says nothing
+    /// A facade that must come up live, with <c>first_run</c> already dropped — it says nothing
     /// about what the test goes on to do. Throws a diagnosis rather than recording nothing when
     /// telemetry resolves off, since an empty sink otherwise surfaces as an opaque "sequence
     /// contains no elements" from whatever assertion runs next.

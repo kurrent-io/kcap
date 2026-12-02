@@ -13,13 +13,12 @@ namespace Capacitor.Cli.Core.Telemetry;
 /// a permanently offline machine can never grow the file without limit.
 /// </summary>
 public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
-    const string DefaultName = "telemetry-spool.jsonl";
+    const string DefaultName = "telemetry-events.jsonl";
 
     /// <summary>
     /// The spool every kcap process sharing this config directory and sending to
     /// <paramref name="endpoint"/> reads and writes. One per endpoint, so an event captured under one
-    /// profile's host is never replayed to another's; the default host keeps the unsuffixed name an
-    /// older CLI wrote.
+    /// profile's host is never replayed to another's.
     /// </summary>
     public static TelemetrySpool For(ConfigRoot config, string endpoint = HostsSettings.DefaultTelemetry) {
         var key = endpoint.Trim().TrimEnd('/').ToLowerInvariant();
@@ -28,16 +27,18 @@ public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
 
         var hash = Convert.ToHexStringLower(SHA256.HashData(Encoding.UTF8.GetBytes(key)))[..16];
 
-        return new(config.Path($"telemetry-spool-{hash}.jsonl"));
+        return new(config.Path($"telemetry-events-{hash}.jsonl"));
     }
 
-    /// <summary>Deletes every endpoint's spool and unreachable marker.</summary>
+    /// <summary>Deletes every endpoint's spool and unreachable marker, including the <c>telemetry-spool*</c> files
+    /// older builds still write, which this build never reads.</summary>
     public static void ClearAll(ConfigRoot config) {
         try {
             var dir = Path.GetDirectoryName(config.Path(DefaultName))!;
             if (!Directory.Exists(dir)) return;
 
-            foreach (var file in Directory.EnumerateFiles(dir, "telemetry-spool*"))
+            foreach (var pattern in (string[])["telemetry-spool*", "telemetry-events*"])
+            foreach (var file in Directory.EnumerateFiles(dir, pattern))
                 try { File.Delete(file); } catch { /* ignored */ }
         } catch { /* ignored */ }
     }

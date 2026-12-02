@@ -134,7 +134,7 @@ public class UsageDataStepViewModelTests {
         new UsageDataNotice(probe.Telemetry, Config.Root).Acknowledge();
 
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(0);
-        await Assert.That(probe.Names).DoesNotContain("cli_first_run");
+        await Assert.That(probe.Names).DoesNotContain("first_run");
         await Assert.That(CommandSends()).IsFalse();
     }
 

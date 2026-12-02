@@ -8,7 +8,7 @@ public interface ITelemetrySink {
     void Enqueue(TelemetryEvent e);
 
     /// <summary>Ships what is queued. False means nothing reached the far side.</summary>
-    Task<bool> FlushAsync(string distinctId, string? orgGroup, TimeSpan budget);
+    Task<bool> FlushAsync(string distinctId, TimeSpan budget);
 
     /// <summary>Drops everything queued, unsent, when telemetry is turned off mid-run.</summary>
     void Discard();

@@ -4,7 +4,7 @@ namespace Capacitor.Cli.Core.Telemetry;
 
 /// <summary>
 /// The signup funnel: `kcap setup` -> sign-in -> "no tenant" -> workspace offer -> outcome ->
-/// setup success. Every event flushes eagerly via <see cref="CliTelemetry.CaptureNow"/> EXCEPT
+/// setup success. Every event flushes eagerly via <see cref="CliTelemetry.CaptureNow(string, System.Text.Json.Nodes.JsonObject)"/> EXCEPT
 /// the provisioning/poll outcomes (<see cref="WorkspaceProvisioned"/>, <see cref="WorkspaceFailed"/>):
 /// abandonment happens before commitment, and the population this exists to measure abandons
 /// setup there and never runs kcap again, so a deferred event at that point is a lost event, not
@@ -12,7 +12,7 @@ namespace Capacitor.Cli.Core.Telemetry;
 ///
 /// The two outcome events are the exception: neither can be reached by walking away from a prompt,
 /// so both arrive at the process's normal exit flush. They use the batched
-/// <see cref="CliTelemetry.Capture"/> path instead — they don't need the eager flush, and eager
+/// <see cref="CliTelemetry.Capture(string, System.Text.Json.Nodes.JsonObject)"/> path instead — they don't need the eager flush, and eager
 /// flushing would block synchronously inside SpectreTenantProvisioner's interactive prompts and
 /// (for the poll outcomes) inside a Spectre live-display callback, neither of which tolerates
 /// blocking work without garbling what it is drawing.

@@ -24,7 +24,7 @@ public sealed class RecordingTelemetrySink : ITelemetrySink {
         lock (_events) _events.Add(e);
     }
 
-    public Task<bool> FlushAsync(string distinctId, string? orgGroup, TimeSpan budget) {
+    public Task<bool> FlushAsync(string distinctId, TimeSpan budget) {
         Flushes++;
 
         return Task.FromResult(true);

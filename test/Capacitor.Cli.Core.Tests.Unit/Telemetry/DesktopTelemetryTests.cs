@@ -45,7 +45,7 @@ public class DesktopTelemetryTests {
         telemetry.AcknowledgeNotice(Config.Root);
 
         await Assert.That(telemetry.NoticeDue(Config.Root)).IsFalse();
-        await Assert.That(sink.Names.Count(n => n == "cli_first_run")).IsEqualTo(1);
+        await Assert.That(sink.Names.Count(n => n == "first_run")).IsEqualTo(1);
     }
 
     /// <summary>The app can run several sign-ins in one process, and the join's loopback hop serves one
@@ -153,7 +153,7 @@ public class DesktopTelemetryTests {
 
         telemetry.AcknowledgeNotice(Config.Root);
 
-        await Assert.That(sink.Names).DoesNotContain("cli_first_run");
+        await Assert.That(sink.Names).DoesNotContain("first_run");
         await Assert.That(telemetry.NoticeDue(Config.Root)).IsFalse();
     }
 
@@ -164,7 +164,7 @@ public class DesktopTelemetryTests {
 
         telemetry.Announce(Config.Root);
 
-        await Assert.That(sink.Names).DoesNotContain("cli_first_run");
+        await Assert.That(sink.Names).DoesNotContain("first_run");
         await Assert.That(telemetry.NoticeDue(Config.Root)).IsTrue();
     }
 
@@ -175,7 +175,7 @@ public class DesktopTelemetryTests {
         public void Enqueue(TelemetryEvent e) { }
         public void Discard() { }
 
-        public Task<bool> FlushAsync(string distinctId, string? orgGroup, TimeSpan budget) {
+        public Task<bool> FlushAsync(string distinctId, TimeSpan budget) {
             FlushStarted.TrySetResult(true);
 
             return Release.Task;

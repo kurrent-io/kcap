@@ -32,7 +32,7 @@ public class CommandEventsTests {
 
     // `uninstall` is human-invoked, unlike the rest of the denylist — it's excluded for a
     // different reason: Directory.Delete on the config dir happens BEFORE the ProcessExit
-    // telemetry flush, and a failed POST spills to telemetry-spool.jsonl via
+    // telemetry flush, and a failed POST spills to the telemetry spool via
     // TelemetrySpool.Append, which Directory.CreateDirectory's the config dir right back into
     // existence. Program.cs already skips the update check for the identical reason.
     [Test]

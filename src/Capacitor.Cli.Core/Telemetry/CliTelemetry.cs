@@ -3,6 +3,7 @@ using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Telemetry;
 
@@ -18,7 +19,7 @@ namespace Capacitor.Cli.Core.Telemetry;
 /// behind.</para>
 /// </summary>
 public sealed class CliTelemetry {
-    const string Token    = "phc_DeHBgHGersY4LmDlADnPrsCPOAmMO7QFOH8f4DVEVmD";
+    const string Token    = "phc_BgBXsLAtVPJysrJ4ALb2GJy2TR2fXVAT25uFuyNakHRd";
 
     static readonly TimeSpan FlushBudget = TimeSpan.FromSeconds(1.5);
 
@@ -113,7 +114,7 @@ public sealed class CliTelemetry {
     /// returning a facade that is either live or <see cref="Disabled"/>.
     ///
     /// <para>Reaches no console and captures nothing: the one-time privacy notice and
-    /// <c>cli_first_run</c> belong to <see cref="Announce"/>, which the caller invokes once the
+    /// <c>first_run</c> belong to <see cref="Announce"/>, which the caller invokes once the
     /// shared bag is complete. Keeping them apart is what lets a container resolve this without
     /// printing a disclosure or consuming a once-per-device marker.</para>
     /// </summary>
@@ -152,7 +153,7 @@ public sealed class CliTelemetry {
             var enabled  = (decision.Enabled || waiting) && CommandEvents.IsReportable(startup.Command);
             if (!enabled) return Disabled(time, startup.Unsaved, host);
 
-            var version = Version();
+            var version = TelemetryEnvironment.AppVersion(Version());
 
             var telemetry = new CliTelemetry(
                 sink(),
@@ -164,13 +165,14 @@ public sealed class CliTelemetry {
                 startup.SignupUrl,
                 new JsonObject {
                     ["source"]        = startup.Source,
-                    ["cli_version"]   = version,
+                    ["app_version"]   = version,
                     ["build_channel"] = TelemetryEnvironment.BuildChannel(version),
                     ["os"]            = OS(),
+                    ["os_major"]      = Environment.OSVersion.Version.Major,
                     ["arch"]          = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+                    ["edition"]       = startup.Edition.Wire(),
                     ["is_ci"]         = TelemetryEnvironment.IsCi(),
                     ["is_headless"]   = HeadlessEnvironment.IsHeadless(),
-                    ["has_server"]    = startup.ServerUrl is not null,
                 },
                 time,
                 desktopConfig: startup.Source == TelemetryStartup.DesktopSource ? config : null,
@@ -180,7 +182,7 @@ public sealed class CliTelemetry {
                 host: host);
 
             // Minted here rather than in Announce so the key is in the shared bag before ANY event
-            // can be captured — cli_first_run included, which is once per device and unrepairable by
+            // can be captured — first_run included, which is once per device and unrepairable by
             // a later run. Gated to the two interactive auth commands so it never attaches to a
             // recap or an import, which have no auth run to correlate, and minted ahead of any lane
             // the command later chooses so every setup/login lane carries it.
@@ -196,13 +198,33 @@ public sealed class CliTelemetry {
     }
 
     /// <summary>Queue an event for the exit flush.</summary>
-    public void Capture(string name, JsonObject properties) {
+    public void Capture(ITelemetryEvent e) {
+        try {
+            Capture(e.Name, e.Properties());
+        } catch { /* ignored */ }
+    }
+
+    /// <summary>Queue an event and flush it now; see <see cref="CaptureNow(string, JsonObject)"/>.</summary>
+    public void CaptureNow(ITelemetryEvent e) {
+        try {
+            CaptureNow(e.Name, e.Properties());
+        } catch { /* ignored */ }
+    }
+
+    // Internal only while string-named events remain; the payload drops any name the catalog does not declare.
+    internal void Capture(string name, JsonObject properties) {
         try {
             if (!StillEnabled()) return;
 
             lock (_sharedGate) {
                 foreach (var (key, value) in _shared)
                     properties[key] ??= value?.DeepClone();
+            }
+
+            // Stamped here rather than at flush, so a spooled event keeps the org it was captured under.
+            if (_orgGroup is not null) {
+                properties["org"]     = _orgGroup;
+                properties["$groups"] = new JsonObject { ["organization"] = _orgGroup };
             }
 
             var e = new TelemetryEvent(name, properties, _time.GetUtcNow());
@@ -251,7 +273,7 @@ public sealed class CliTelemetry {
     /// fire-and-forget. The desktop app is the exception: its callers sit on the UI thread, where
     /// the wait could deadlock, and the process outlives the step, so the flush runs off-thread.
     /// </summary>
-    public void CaptureNow(string name, JsonObject properties) {
+    internal void CaptureNow(string name, JsonObject properties) {
         Capture(name, properties);
 
         if (_desktop) _ = Task.Run(FlushAndClose);
@@ -293,7 +315,7 @@ public sealed class CliTelemetry {
         try {
             if (!StillEnabled() || StillWaiting() || DeviceId() is not { } deviceId) return;
 
-            await _sink.FlushAsync(deviceId, _orgGroup, FlushBudget);
+            await _sink.FlushAsync(deviceId, FlushBudget);
         } catch { /* ignored */ }
     }
 
@@ -394,7 +416,7 @@ public sealed class CliTelemetry {
     /// Tears telemetry down in THIS process the instant the persisted flag flips to false.
     /// Program.cs starts the facade before any command handler runs, so by the time
     /// `kcap config set telemetry off` executes, telemetry has already resolved enabled (no file
-    /// on a fresh machine), minted a device id, and possibly queued <c>cli_first_run</c> — the
+    /// on a fresh machine), minted a device id, and possibly queued <c>first_run</c> — the
     /// persisted flag alone would not stop THIS process's own ProcessExit flush from shipping it.
     /// Called from <c>ConfigCommand.TryApplyTelemetry</c> right after
     /// <see cref="TelemetryState.SetEnabled"/> persists the "off" (which already clears the
@@ -409,8 +431,8 @@ public sealed class CliTelemetry {
     }
 
     /// <summary>
-    /// Shows the one-time privacy notice and queues <c>cli_first_run</c>. Called once the shared bag
-    /// is complete, because <c>cli_first_run</c> is captured here and is once per device — a
+    /// Shows the one-time privacy notice and queues <c>first_run</c>. Called once the shared bag
+    /// is complete, because <c>first_run</c> is captured here and is once per device — a
     /// property missing from it is missing for good.
     ///
     /// <para>"mcp-server" is the pseudo-command long-lived MCP servers start under, on top of the
@@ -437,7 +459,7 @@ public sealed class CliTelemetry {
             Console.Error.WriteLine("https://capacitor.kurrent.io/privacy");
 
             // Once per device only if the marker that says so was saved; otherwise the next run shows it again.
-            if (TelemetryState.MarkNoticeShown(config)) Capture("cli_first_run", new JsonObject());
+            if (TelemetryState.MarkNoticeShown(config)) Capture(new FirstRunEvent());
         } catch { /* ignored */ }
     }
 
@@ -451,21 +473,21 @@ public sealed class CliTelemetry {
     }
 
     /// <summary>The desktop app showed the disclosure: marks it shown for every kcap process on this device
-    /// and queues <c>cli_first_run</c>, as <see cref="Announce"/> does for the console.</summary>
+    /// and queues <c>first_run</c>, as <see cref="Announce"/> does for the console.</summary>
     public void AcknowledgeNotice(ConfigRoot config) {
         try {
             if (!NoticeDue(config)) return;
 
             // Sent now: the marker is already saved, so an app killed before its next flush would
             // otherwise lose the once-per-device event for good. An unsaved marker shows the notice again.
-            if (TelemetryState.MarkNoticeShown(config)) CaptureNow("cli_first_run", new JsonObject());
+            if (TelemetryState.MarkNoticeShown(config)) CaptureNow(new FirstRunEvent());
         } catch { /* ignored */ }
     }
 
     /// <summary>
-    /// Debug render with the join key redacted. <see cref="Capture"/> prints the whole merged
+    /// Debug render with the join key redacted. <see cref="Capture(string, JsonObject)"/> prints the whole merged
     /// properties object, so without this a <c>KCAP_TELEMETRY_DEBUG=1</c> run would emit the
-    /// bridge key to stderr on every <c>cli_*</c> event — and an access log holding that key is a
+    /// bridge key to stderr on every event — and an access log holding that key is a
     /// copy of the join.
     /// <para>A placeholder rather than omission: the useful debug signal is WHETHER the property
     /// is attached, which the placeholder shows. The value itself is only ever needed in PostHog,
@@ -482,7 +504,7 @@ public sealed class CliTelemetry {
 
     static string Version() =>
         typeof(CliTelemetry).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-            ?.InformationalVersion ?? "unknown";
+            ?.InformationalVersion ?? "";
 
     static string OS() =>
         RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "windows"

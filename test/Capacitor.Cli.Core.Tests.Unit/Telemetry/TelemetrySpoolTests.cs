@@ -4,8 +4,32 @@ using Capacitor.Cli.Core.Telemetry;
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
 public class TelemetrySpoolTests {
+    [TempConfigRoot] public required TempConfigRoot Config { get; init; }
+
     static TelemetryEvent Event(string name) =>
         new(name, new JsonObject { ["source"] = "cli" }, DateTimeOffset.UnixEpoch);
+
+    /// <summary>What an older build parked under the spool name it used is never sent to this build's
+    /// project, but an opt-out still deletes it.</summary>
+    [Test]
+    public async Task New_builds_spool_to_their_own_file() {
+        var legacy = Config.CreateFile("telemetry-spool.jsonl", "{\"event\":\"cli_command\",\"timestamp\":\"1970-01-01T00:00:00+00:00\",\"properties\":{}}\n");
+        var spool  = TelemetrySpool.For(Config.Root);
+
+        spool.Append([Event("first_run")]);
+        TelemetrySpool.For(Config.Root, "https://ph.example").Append([Event("first_run")]);
+
+        await Assert.That(File.Exists(Config.PathTo("telemetry-events.jsonl"))).IsTrue();
+        await Assert.That(Directory.EnumerateFiles(Config.Directory, "telemetry-events-*.jsonl")).IsNotEmpty();
+        await Assert.That(spool.DrainAll().Select(e => e.Name)).IsEquivalentTo(["first_run"]);
+
+        spool.Clear();
+        await Assert.That(File.Exists(legacy)).IsTrue();
+
+        TelemetrySpool.ClearAll(Config.Root);
+        await Assert.That(File.Exists(legacy)).IsFalse();
+        await Assert.That(Directory.EnumerateFiles(Config.Directory, "telemetry-*.jsonl")).IsEmpty();
+    }
 
     [Test]
     public async Task Drain_of_missing_file_is_empty() {

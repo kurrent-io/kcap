@@ -28,7 +28,7 @@ public class UnsavedConsentTests {
         await Assert.That(probe.Telemetry.AwaitingChoice).IsTrue();
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(0);
         await Assert.That(probe.Names).Contains("cli_setup_edition_offered");
-        await Assert.That(probe.Names).DoesNotContain("cli_first_run");
+        await Assert.That(probe.Names).DoesNotContain("first_run");
         await Assert.That(probe.Telemetry.NoticeDue(Config.Root)).IsFalse();
         await Assert.That(TelemetryState.Read(Config.Root)).IsEqualTo(default(TelemetryStateFile));
     }
@@ -57,7 +57,7 @@ public class UnsavedConsentTests {
         await Assert.That(probe.Telemetry.AwaitingChoice).IsFalse();
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(1);
         await Assert.That(probe.Names).Contains("cli_setup_edition_offered");
-        await Assert.That(probe.Names).Contains("cli_first_run");
+        await Assert.That(probe.Names).Contains("first_run");
     }
 
     [Test]
@@ -136,7 +136,7 @@ public class UnsavedConsentTests {
         probe.Telemetry.OptedIn(Config.Root);
 
         await Assert.That(probe.Telemetry.AwaitingChoice).IsFalse();
-        await Assert.That(probe.Names).Contains("cli_first_run");
+        await Assert.That(probe.Names).Contains("first_run");
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(1);
     }
 }

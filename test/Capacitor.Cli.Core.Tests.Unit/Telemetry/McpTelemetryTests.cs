@@ -47,8 +47,8 @@ public class McpTelemetryTests {
         // merges in — nothing else may appear.
         var allowed = new HashSet<string> {
             "server", "tool", "ok", "duration_ms",
-            "source", "cli_version", "build_channel", "os", "arch", "is_ci", "is_headless",
-            "has_server", "logged_in"
+            "source", "app_version", "build_channel", "os", "os_major", "arch", "edition", "is_ci", "is_headless",
+            "logged_in"
         };
 
         var keys = probe.Events.Single().Properties.Select(p => p.Key).ToArray();
