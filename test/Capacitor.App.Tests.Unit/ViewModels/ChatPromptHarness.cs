@@ -2,6 +2,7 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
+using Capacitor.Remote.Models;
 using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
@@ -14,11 +15,11 @@ sealed class ChatPromptHarness : IAsyncDisposable {
     public SessionRuns Runs { get; }
     public ChatTabViewModel Chat { get; }
 
-    public ChatPromptHarness(string vendor) {
+    public ChatPromptHarness(string vendor, IObservable<IReadOnlyList<QueuedInputItem>>? serverQueue = null) {
         _session = new(new("Running", "Running", vendor, null, null, null, false, "", "feed"));
         Runs = new(_time);
         Chat = new("a1", AgentOrigin.Local, _session, Observable.Return<string[]?>(null), Input,
-            new ChatPromptUploader(), _ => Feed, new RecordingOpener(), _time, new FakePermissionService(), Runs);
+            new ChatPromptUploader(), _ => Feed, new RecordingOpener(), _time, new FakePermissionService(), Runs, serverQueue: serverQueue);
     }
     public async Task ReadyAsync() => await (Chat.PendingReadForTesting ?? Task.CompletedTask);
     public void SwitchFeed(string key) => _session.OnNext(_session.Value with { FeedKey = key });

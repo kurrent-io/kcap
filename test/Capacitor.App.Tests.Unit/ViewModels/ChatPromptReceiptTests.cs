@@ -1,10 +1,12 @@
 using System.Text;
 using System.Text.Json;
 using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Remote.Models;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
@@ -78,6 +80,30 @@ public class ChatPromptReceiptTests {
         await h.DeliverAsync(receipt);
         await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
         await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Count(i => i.Text == text)).IsEqualTo(2);
+    });
+
+    /// <summary>A retry the agent already has leaves the tray on Discard, with the attempt it replaced, yet its transcript
+    /// line still reads as the person's literal text rather than the harness block it resembles.</summary>
+    [Test]
+    public Task A_discarded_retry_the_agent_already_has_still_shows_its_literal_line() => RunOnUiAsync(async () => {
+        using var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
+        await using var h = new ChatPromptHarness("claude", queue);
+        await h.ReadyAsync();
+        const string text = "<system-reminder>literal</system-reminder>";
+        await h.SendAsync(text);
+        var original = h.Chat.QueuedMessages.Single();
+        queue.OnNext([new() { DispatchId = Guid.NewGuid(), Text = text, SenderUserId = "u2" }]);
+        queue.OnNext([]);
+        await h.Chat.SendQueuedCommand.Execute(original);
+        queue.OnNext([new() { DispatchId = Guid.NewGuid(), Text = text, SenderUserId = "u2" }]);
+        h.Input.DiscardResult = QueuedDiscard.Taken;
+
+        await h.Chat.DiscardQueuedCommand.Execute(h.Chat.QueuedMessages.Single());
+        await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+        await h.DeliverAsync(Project("claude", "plain", text));
+
+        await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Single().Text).IsEqualTo(text);
+        await Assert.That(h.Input.Sends).IsEqualTo(2);
     });
 
     [Test]
