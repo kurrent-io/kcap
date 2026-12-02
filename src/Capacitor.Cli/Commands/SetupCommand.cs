@@ -849,7 +849,7 @@ sealed class SetupCommand(
         // Usage data held so far goes out on the cloud edition; the local edition asks first, and a run that cannot
         // ask leaves it unsent.
         if (local is null) telemetry.SettleEdition(local: false);
-        else if (!noPrompt && !local.NoPrompt && AnsiConsole.Profile.Capabilities.Interactive && LocalUsageDataQuestion.Due(config))
+        else if (!noPrompt && !local.NoPrompt && AnsiConsole.Profile.Capabilities.Interactive && LocalUsageDataQuestion.Due(config, telemetry.Host))
             AnsiConsole.MarkupLine($"  {Markup.Escape(LocalUsageDataQuestion.Record(LocalUsageDataQuestion.Ask(), telemetry, config))}");
 
         if (serverUrlArg is not null) {

@@ -20,12 +20,14 @@ internal sealed class LocalUsageDataQuestionTests {
         await Assert.That(LocalUsageDataQuestion.Due(new TelemetryStateFile(false, false), NoChoice)).IsFalse();
     }
 
-    /// <summary>An unreadable choice may be an opt-out, and an environment variable outranks any answer.</summary>
+    /// <summary>An unreadable choice may be an opt-out, and an environment variable, a dev build or CI outranks any answer.</summary>
     [Test]
     public async Task An_unreadable_choice_or_an_environment_variable_is_not_asked() {
         await Assert.That(LocalUsageDataQuestion.Due(null, NoChoice)).IsFalse();
         await Assert.That(LocalUsageDataQuestion.Due(default(TelemetryStateFile), new(true, "KCAP_TELEMETRY"))).IsFalse();
         await Assert.That(LocalUsageDataQuestion.Due(default(TelemetryStateFile), new(false, "DO_NOT_TRACK"))).IsFalse();
+        await Assert.That(LocalUsageDataQuestion.Due(default(TelemetryStateFile), new(false, TelemetrySettings.DevBuildReason))).IsFalse();
+        await Assert.That(LocalUsageDataQuestion.Due(default(TelemetryStateFile), new(false, TelemetrySettings.CiReason))).IsFalse();
     }
 
     [Test]

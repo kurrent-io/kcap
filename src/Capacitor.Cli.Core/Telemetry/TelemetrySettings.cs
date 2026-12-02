@@ -8,7 +8,7 @@ public readonly record struct TelemetryDecision(bool Enabled, string Reason);
 /// Resolves whether telemetry is on. Pure over an injected environment so the precedence
 /// table is testable without mutating the real process environment.
 ///
-/// Precedence, highest first: KCAP_TELEMETRY (explicit, either direction) > DO_NOT_TRACK >
+/// Precedence, highest first: KCAP_TELEMETRY (explicit, either direction) > a dev build > CI > DO_NOT_TRACK >
 /// persisted config > what the edition makes of no choice (<see cref="UnsavedConsent"/>). KCAP_TELEMETRY
 /// deliberately outranks DO_NOT_TRACK in both directions: it is the kcap-specific, deliberate statement,
 /// and the only way a user with a blanket DO_NOT_TRACK in their shell profile can opt back in.
@@ -17,11 +17,17 @@ public static class TelemetrySettings {
     public const string DefaultReason   = "default";
     public const string LocalReason     = "local edition";
     public const string NotChosenReason = "not chosen";
+    public const string DevBuildReason  = "dev build";
+    public const string CiReason        = "ci";
 
     public static TelemetryDecision Resolve(
-            IReadOnlyDictionary<string, string?> env, bool? persisted, UnsavedConsent unsaved = UnsavedConsent.Share) {
+            IReadOnlyDictionary<string, string?> env, bool? persisted, UnsavedConsent unsaved = UnsavedConsent.Share,
+            TelemetryHost host = default) {
         if (TryReadBool(env, "KCAP_TELEMETRY", out var explicitChoice))
             return new TelemetryDecision(explicitChoice, "KCAP_TELEMETRY");
+
+        if (host.DevBuild) return new TelemetryDecision(false, DevBuildReason);
+        if (host.Ci) return new TelemetryDecision(false, CiReason);
 
         if (IsDoNotTrackSet(env)) return new TelemetryDecision(false, "DO_NOT_TRACK");
 
@@ -35,8 +41,10 @@ public static class TelemetrySettings {
     }
 
     /// <summary>Live resolution against the real environment and the persisted flag.</summary>
-    public static TelemetryDecision Resolve(bool? persisted, UnsavedConsent unsaved = UnsavedConsent.Share) =>
-        Resolve(ReadEnv(), persisted, unsaved);
+    /// <param name="host">The run's own, from <see cref="CliTelemetry.Host"/>; <see cref="TelemetryHost.Release"/>
+    /// asks only what the user chose.</param>
+    public static TelemetryDecision Resolve(bool? persisted, TelemetryHost host, UnsavedConsent unsaved = UnsavedConsent.Share) =>
+        Resolve(ReadEnv(), persisted, unsaved, host);
 
     static IReadOnlyDictionary<string, string?> ReadEnv() =>
         new Dictionary<string, string?> {

@@ -1,3 +1,4 @@
+using System.Reflection;
 using Capacitor.Cli.Core.Telemetry;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
@@ -81,4 +82,16 @@ public class TelemetryEnvironmentTests {
     [Test]
     public async Task Hyphen_inside_build_metadata_does_not_imply_prerelease() =>
         await Assert.That(TelemetryEnvironment.BuildChannel("0.11.17+feature-branch.1")).IsEqualTo("release");
+
+    [Test]
+    public async Task Only_a_build_the_release_pipeline_stamped_is_a_release() {
+        await Assert.That(TelemetryEnvironment.IsDevBuild([new AssemblyMetadataAttribute("KcapReleaseBuild", "true")])).IsFalse();
+        await Assert.That(TelemetryEnvironment.IsDevBuild([])).IsTrue();
+        await Assert.That(TelemetryEnvironment.IsDevBuild([new AssemblyMetadataAttribute("KcapReleaseBuild", "false")])).IsTrue();
+    }
+
+    /// <summary>A test build never carries the release stamp, so it reads as a dev build.</summary>
+    [Test]
+    public async Task This_build_is_a_dev_build() =>
+        await Assert.That(TelemetryEnvironment.IsDevBuild()).IsTrue();
 }

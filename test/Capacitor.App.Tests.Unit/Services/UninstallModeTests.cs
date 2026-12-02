@@ -174,7 +174,10 @@ public class UninstallModeTests {
         var before = Snapshot();
 
         var mode = UninstallMode.Parse(["--uninstall", "--purge-local", "--relaunch"])!;
-        await CliTelemetry.Start(App.DesktopTelemetry(mode, "https://signup.example"), Config.Root, TimeProvider.System).FlushAndClose();
+        // As an installed release: a dev build's facade is off whether or not the mode suppresses it.
+        var startup = App.DesktopTelemetry(mode, "https://signup.example");
+        await CliTelemetry.Start(startup, Config.Root, TimeProvider.System,
+            () => CliTelemetry.LiveSink(startup, Config.Root, TimeProvider.System), TelemetryHost.Release).FlushAndClose();
         var runner = new Runner();
         var cli = App.NewWizardCli(Config.Root, ProfileOverrides.None, NoLocalInstallation.Root, runner, "/test/kcap", new FakeLoginShellProbe());
         var removal = new Removal();

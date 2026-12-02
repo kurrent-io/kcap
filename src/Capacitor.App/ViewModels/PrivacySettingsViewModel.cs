@@ -6,10 +6,14 @@ namespace Capacitor.App.ViewModels;
 
 /// Settings' Privacy tab: whether this device sends kcap usage data. The switch writes the flag
 /// `kcap config set telemetry` writes, so the app and the CLI share it; an environment variable outranks
-/// it, and the tab says which.
+/// it, a dev build or a CI run sends nothing, and the tab says which.
 public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
     internal const string TakesEffectOnRelaunch = "Usage data starts again the next time the app opens.";
     internal const string CouldNotSave          = "Could not save this choice.";
+    internal const string DevBuildOff           =
+        "This is a development build of kcap, so it sends no usage data. Set KCAP_TELEMETRY=1 where kcap starts to send it.";
+    internal const string CiOff                 =
+        "kcap is running in CI, so it sends no usage data. Set KCAP_TELEMETRY=1 where kcap starts to send it.";
 
     readonly CliTelemetry    _telemetry;
     readonly ConfigRoot      _config;
@@ -23,11 +27,16 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
         _notice.TurnedOff += OnTurnedOff;
 
         // A choice that cannot be read sends nothing, so the switch shows it off; no choice reads as the edition says.
-        var decision = TelemetrySettings.Resolve(TelemetryState.TryRead(config) is { } saved ? saved.Enabled : false, telemetry.Unsaved);
+        var decision = TelemetrySettings.Resolve(
+            TelemetryState.TryRead(config) is { } saved ? saved.Enabled : false, telemetry.Host, telemetry.Unsaved);
         _send      = decision.Enabled;
-        Overridden = decision.Reason is "KCAP_TELEMETRY" or "DO_NOT_TRACK"
-            ? $"{decision.Reason} is set where kcap was started, so it decides this. Unset it and relaunch kcap to choose here."
-            : null;
+        Overridden = decision.Reason switch {
+            "KCAP_TELEMETRY" or "DO_NOT_TRACK" =>
+                $"{decision.Reason} is set where kcap was started, so it decides this. Unset it and relaunch kcap to choose here.",
+            TelemetrySettings.DevBuildReason => DevBuildOff,
+            TelemetrySettings.CiReason       => CiOff,
+            _                                => null,
+        };
     }
 
     public string Description => UsageDataNotice.Text;

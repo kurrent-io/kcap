@@ -16,7 +16,7 @@ public static class TelemetryTestGuards {
     public static void AssertEnabled(string command, ConfigRoot config, CliTelemetry telemetry) {
         if (telemetry.Enabled) return;
 
-        var decision = TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(config));
+        var decision = TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(config), telemetry.Host);
 
         throw new InvalidOperationException(
             $"CliTelemetry did not enable after Start(\"{command}\").\n"

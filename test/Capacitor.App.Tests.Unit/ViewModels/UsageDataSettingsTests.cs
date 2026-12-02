@@ -116,6 +116,19 @@ public class UsageDataSettingsTests {
         await Assert.That(privacy.Hint).IsEqualTo(PrivacySettingsViewModel.CouldNotSave);
     }
 
+    /// <summary>A dev build sends nothing whatever the switch says, so the switch is locked and says why.</summary>
+    [Test, NotInParallel]
+    public async Task A_dev_build_locks_the_switch_off_and_says_why() {
+        using var noTel = EnvScope.Exclusive("KCAP_TELEMETRY", null);
+        using var noDnt = EnvScope.Exclusive("DO_NOT_TRACK", null);
+        var telemetry = CliTelemetry.Disabled(TimeProvider.System, host: new TelemetryHost(DevBuild: true, Ci: false));
+
+        using var privacy = new PrivacySettingsViewModel(telemetry, Config.Root, new UsageDataNotice(telemetry, Config.Root));
+
+        await Assert.That(privacy.SendUsageData).IsFalse();
+        await Assert.That(privacy.Overridden).IsEqualTo(PrivacySettingsViewModel.DevBuildOff);
+    }
+
     void Unwritable() {
         var path = Config.Root.Path("telemetry.json");
         if (File.Exists(path)) File.Delete(path);
