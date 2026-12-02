@@ -38,14 +38,16 @@ public class AgentOrchestratorStopDiagnosticsTests {
         // FakeHostedAgentRuntime reports HasExited == false until TerminateAsync runs and returns
         // from WaitForExitAsync immediately — i.e. exactly the "graceful window elapsed without the
         // CLI exiting" state, with no real 15s wait.
-        orch.RegisterAgentForTest(new AgentInstance(
+        var agent = new AgentInstance(
             $"agent-{vendor}", null, "", null, WorktreePath, vendor,
             new FakeHostedAgentRuntime(vendor, emitsTerminalOutput: false),
             new WorktreeInfo(WorktreePath, "", WorktreePath, IsStandalone: true), new CancellationTokenSource()) {
             ActivityClock = new AgentActivityClock(TimeProvider.System),
             CreatedAt     = DateTime.UtcNow,
             LastOutputAt  = DateTime.UtcNow
-        });
+        };
+        agent.AcceptRegistration();
+        orch.RegisterAgentForTest(agent);
 
         await orch.HandleStopAgent($"agent-{vendor}");
 
@@ -63,14 +65,16 @@ public class AgentOrchestratorStopDiagnosticsTests {
             new CaptureServerConnection(), new SpyPtyProcessFactory(),
             new Dictionary<string, IHostedAgentLauncher>(), logger: log);
 
-        orch.RegisterAgentForTest(new AgentInstance(
+        var agent = new AgentInstance(
             "agent-claude", null, "", null, WorktreePath, "claude",
             new FakeHostedAgentRuntime("claude", emitsTerminalOutput: false),
             new WorktreeInfo(WorktreePath, "", WorktreePath, IsStandalone: true), new CancellationTokenSource()) {
             ActivityClock = new AgentActivityClock(TimeProvider.System),
             CreatedAt     = DateTime.UtcNow,
             LastOutputAt  = DateTime.UtcNow
-        });
+        };
+        agent.AcceptRegistration();
+        orch.RegisterAgentForTest(agent);
 
         await orch.HandleStopAgent("agent-claude");
 
