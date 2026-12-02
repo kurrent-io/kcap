@@ -544,10 +544,12 @@ public sealed class DaemonCommands(
 
             // Re-checked after the wait: a daemon that finished its stop just past the bound has left its
             // ledger as it meant to, and its pid may already name another process.
+            if (request.Agents == "keep") KeepStopReport.Clear(store, name);
             outcome = await DaemonShutdownClient.StopAsync(store, name, request, StopExitWait, time, CancellationToken.None);
 
             if (outcome == ShutdownOutcome.Exited || !DaemonPidProbe.IsOurDaemon(entry.Pid, entry.StartToken)) {
                 console.Out.WriteLine($"Daemon '{name}' stopped (PID {entry.Pid}).");
+                if (request.Agents == "keep") WriteUnkeptAgents(store, name, console.Out);
                 TryCleanupMarkersUnderLock(name);
 
                 return 0;
@@ -602,6 +604,13 @@ public sealed class DaemonCommands(
         TryCleanupMarkersUnderLock(name);
 
         return 0;
+    }
+
+    /// <summary>Names each agent the stopped daemon reported it could not keep.</summary>
+    internal static void WriteUnkeptAgents(DaemonStore store, string name, TextWriter stdout) {
+        if (KeepStopReport.Take(store, name) is not { } unkept) return;
+
+        foreach (var line in KeepStopReport.Describe(unkept)) stdout.WriteLine(line);
     }
 
     /// <summary>A killed daemon's agents are not resumed, except those <paramref name="where"/> excludes.

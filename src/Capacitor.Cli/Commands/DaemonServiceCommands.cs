@@ -1358,6 +1358,7 @@ sealed class DaemonServiceCommands(
         if (txn is null) return await RefuseContendedAsync(id);
 
         var request = new ShutdownRequestDto(args.Contains("--keep-agents") ? "keep" : "end", "final");
+        if (request.Agents == "keep") KeepStopReport.Clear(store, id);
         var outcome = DaemonPidProbe.ValidatedPid(store, id) is null
             ? ShutdownOutcome.Exited
             : await DaemonShutdownClient.StopAsync(store, id, request, DaemonCommands.StopExitWait, time, CancellationToken.None);
@@ -1374,6 +1375,7 @@ sealed class DaemonServiceCommands(
         if (request.Agents == "keep") {
             var (resuming, midTurn) = ResumingEntries();
             await Console.Out.WriteLineAsync(DescribeKeptAgents(resuming, midTurn, interrupted));
+            DaemonCommands.WriteUnkeptAgents(store, id, Console.Out);
         }
         return 0;
     }
