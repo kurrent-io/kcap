@@ -563,6 +563,54 @@ public class AntigravityEngineRuntimeTests {
         await Idle(rt);
     }
 
+    /// <summary>A send whose answer is lost may still have reached the engine: while the engine runs it, it is the
+    /// turn, so the next message waits for it and Escape cancels it.</summary>
+    [Test]
+    public async Task A_lost_send_the_engine_is_running_stays_the_turn() {
+        var lost   = 1;
+        var client = new FakeEngineClient {
+            Handler = (method, _, _) => method switch {
+                "SendUserCascadeMessage" when Interlocked.Decrement(ref lost) >= 0 => Task.FromException<JsonElement>(new IOException("reset")),
+                "GetCascadeTrajectory" => Task.FromResult(EngineFrames.Json("""{"status":"CASCADE_RUN_STATUS_RUNNING","trajectory":{"trajectoryId":"traj-1"}}""")),
+                _ => FakeEngineClient.Default(method),
+            },
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var stream = await client.NextSubscription();
+
+        await rt.SendUserInputAndWaitForWriteAsync("first");
+        var second = rt.SendUserInputAndWaitForWriteAsync("second");
+        await rt.SendSpecialKeyAsync("Escape");
+        await client.NextCall("CancelCascadeInvocation");
+        await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(1);
+
+        stream.TryWrite(EngineFrames.Status("RUNNING"));
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        await second;
+
+        await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(2);
+    }
+
+    /// <summary>When the engine answers neither the send nor the status read, whether the message reached it cannot
+    /// be known, and the agent stops rather than run a second message beside it.</summary>
+    [Test]
+    public async Task A_lost_send_on_an_engine_that_stopped_answering_fails_the_agent() {
+        var client = new FakeEngineClient {
+            Handler = (method, _, _) => method is "SendUserCascadeMessage" or "GetCascadeTrajectory"
+                ? Task.FromException<JsonElement>(new IOException("reset"))
+                : FakeEngineClient.Default(method),
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        await client.NextSubscription();
+
+        var written = rt.SendUserInputAndWaitForWriteAsync("go");
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        await rt.WaitForExitAsync().WaitAsync(guard.Token);
+
+        await Assert.That(written.IsFaulted).IsTrue();
+        await Assert.That(rt.HasExited).IsTrue();
+    }
+
     /// <summary>Only a stream that delivered nothing since the last drop spends the budget, so an idle agent
     /// whose stream closes now and then stays up with no turn to refill it.</summary>
     [Test]

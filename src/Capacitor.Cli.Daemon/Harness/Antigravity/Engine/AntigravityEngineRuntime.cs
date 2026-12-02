@@ -71,13 +71,12 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     readonly ILogger                _logger;
     readonly TimeProvider           _time;
     readonly Action?                _onDisposed;
-    readonly TranscriptJournal?     _journal;
     readonly EngineStepTranslator   _translator;
     readonly JsonElement            _subscribeBody;
 
     readonly Channel<AcpEventEnvelope> _transcript;
     readonly Channel<PendingTurn>      _pendingTurns;
-    readonly Lock                      _writeLock   = new();
+    readonly TranscriptWriter          _writer;
     readonly Lock                      _stateLock   = new();
     // Held across deciding a turn edge and stamping it on the clock, so two edges cannot reach the clock in the
     // opposite order to the one they were decided in. Taken before _stateLock, never after.
@@ -124,7 +123,6 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         _logger        = logger;
         _time          = time;
         _onDisposed    = onDisposed;
-        _journal       = journal;
         _translator    = new EngineStepTranslator(model, cwd, logger);
         _subscribeBody = SubscribeBody(cascadeId);
         if (history is { } reopened) {
@@ -135,6 +133,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(TranscriptCapacity)
                 { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+        _writer = new TranscriptWriter(_transcript.Writer, journal, logger, "Antigravity engine");
 
         // Wait mode paired with TryWrite makes a full queue a refusal instead of a silent drop.
         _pendingTurns = Channel.CreateBounded<PendingTurn>(
@@ -300,22 +299,47 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 if (aheadCancelling is not null) await aheadCancelling.WaitAsync(ct).ConfigureAwait(false);
             }
 
-            Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), pending.Text) with { DispatchId = pending.DispatchId }, agentActivity: false);
+            _writer.Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), pending.Text) with { DispatchId = pending.DispatchId }, activity: null);
+
+            Exception? failed = null;
 
             try {
                 using var bound  = new CancellationTokenSource(SendBound, _time);
                 using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
                 await _client.SendAsync(_cascadeId, pending.Text, _modelId, linked.Token).ConfigureAwait(false);
             } catch (Exception ex) when (!ct.IsCancellationRequested) {
-                _logger.LogWarning(ex, "Antigravity engine: the engine refused a message (cascade={CascadeId}).", _cascadeId);
-                EmitDaemonNotice(new AcpEventEnvelope(
-                    Kind: AcpEventKind.SystemNote,
-                    Text: ex is OperationCanceledException
-                        ? $"Your message did not reach the agent: the engine did not accept it within {SendBound.TotalSeconds:F0} seconds."
-                        : $"Your message did not reach the agent: {ex.Message}"));
-                pending.Written?.TrySetException(ex);
+                failed = ex;
+            }
 
-                return;
+            // A refusal is definite, but a lost answer or a timeout may follow the engine accepting the message: the
+            // turn stays open while the engine is running it, so queued input and Escape still apply to that run.
+            if (failed is not null) {
+                var running = failed is LanguageServerRpcException ? false : await RunningAfterLostSendAsync(ct).ConfigureAwait(false);
+
+                if (running is null) {
+                    _logger.LogError(failed, "Antigravity engine: the engine stopped answering (cascade={CascadeId}); failing the agent.", _cascadeId);
+                    EmitDaemonNotice(new AcpEventEnvelope(
+                        Kind: AcpEventKind.SystemNote,
+                        Text: "The agent stopped: its engine stopped answering, so it is not known whether your message reached it."));
+                    pending.Written?.TrySetException(failed);
+                    EnterTerminal(1);
+
+                    return;
+                }
+
+                if (running == false) {
+                    _logger.LogWarning(failed, "Antigravity engine: the engine refused a message (cascade={CascadeId}).", _cascadeId);
+                    EmitDaemonNotice(new AcpEventEnvelope(
+                        Kind: AcpEventKind.SystemNote,
+                        Text: failed is OperationCanceledException
+                            ? $"Your message did not reach the agent: the engine did not accept it within {SendBound.TotalSeconds:F0} seconds."
+                            : $"Your message did not reach the agent: {failed.Message}"));
+                    pending.Written?.TrySetException(failed);
+
+                    return;
+                }
+
+                _logger.LogWarning(failed, "Antigravity engine: the engine is running a message whose send failed (cascade={CascadeId}).", _cascadeId);
             }
 
             TaskCompletionSource? cancel;
@@ -349,6 +373,21 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
                 if (settled) ActivityClock?.SetTurnInFlight(false);
             }
+        }
+    }
+
+    /// <summary>Whether the cascade is running, read once a send's answer was lost; null when the engine does not
+    /// answer that either.</summary>
+    async Task<bool?> RunningAfterLostSendAsync(CancellationToken ct) {
+        try {
+            using var bound  = new CancellationTokenSource(AnswerBound, _time);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+
+            return await _client.GetRunStatusAsync(_cascadeId, linked.Token).WaitAsync(AnswerBound, _time, ct).ConfigureAwait(false) == RunningStatus;
+        } catch (Exception ex) when (!ct.IsCancellationRequested) {
+            _logger.LogWarning(ex, "Antigravity engine: could not read the cascade's run status (cascade={CascadeId}).", _cascadeId);
+
+            return null;
         }
     }
 
@@ -529,24 +568,10 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
     string NowIso() => _time.GetUtcNow().ToString("o");
 
-    void EmitEnvelope(AcpEventEnvelope env) => Write(env, agentActivity: true);
+    void EmitEnvelope(AcpEventEnvelope env) => _writer.Write(env, ActivityClock);
 
     /// <summary>Daemon-authored text about the agent; it does not count as the agent being active.</summary>
-    void EmitDaemonNotice(AcpEventEnvelope env) => Write(env, agentActivity: false);
-
-    void Write(AcpEventEnvelope env, bool agentActivity) {
-        // Before the channel write, so a reader woken by it never sees activity the clock has not recorded.
-        if (agentActivity) ActivityClock?.Advance();
-
-        lock (_writeLock) {
-            if (_transcript.Writer.TryWrite(env)) {
-                _journal?.Record(env);
-                return;
-            }
-        }
-
-        _logger.LogDebug("Antigravity engine: dropped a transcript envelope after the transcript closed.");
-    }
+    void EmitDaemonNotice(AcpEventEnvelope env) => _writer.Write(env, activity: null);
 
     bool EnterTerminal(int exitCode) {
         TurnState? turn;
