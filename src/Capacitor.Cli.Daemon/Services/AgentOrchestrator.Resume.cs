@@ -197,7 +197,29 @@ internal partial class AgentOrchestrator {
             !keep                      ? TerminateForShutdownAsync(agent)
           : IsResumableReviewer(agent) ? ParkForShutdownAsync(agent, parkBudget.Token)
           : IsLedgered(agent)          ? PrepareForShutdownResumeAsync(agent)
-          :                              TerminateForShutdownAsync(agent)));
+          :                              NotKept(agent, KeepStopReport.NotResumable)));
+
+        if (keep) WriteKeepStopReport();
+    }
+
+    /// <summary>The agents this keep-agents shutdown ends, and why; read by the command that asked for the stop.</summary>
+    readonly ConcurrentDictionary<string, UnkeptAgent> _unkept = new(StringComparer.Ordinal);
+
+    void RecordUnkept(AgentInstance agent, string reason) =>
+        _unkept[agent.Id] = new UnkeptAgent(agent.Id, agent.ResolvedTitle ?? agent.Title, reason);
+
+    Task NotKept(AgentInstance agent, string reason) {
+        RecordUnkept(agent, reason);
+
+        return TerminateForShutdownAsync(agent);
+    }
+
+    void WriteKeepStopReport() {
+        try {
+            KeepStopReport.Write(_config.Store, _config.Name, [.. _unkept.Values.OrderBy(a => a.AgentId, StringComparer.Ordinal)]);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            LogCleanupStepFailed(ex, "writing the keep-stop report", "*");
+        }
     }
 
     /// <summary>An end-agents shutdown still keeps a group participant's session when its vendor resumes in place: the group
@@ -307,11 +329,18 @@ internal partial class AgentOrchestrator {
     /// when its session end is committed and only an operator may resume it. True when either kept the entry, which the
     /// stop then completes with the ring and a graceful exit; false when the agent is left to the ordinary shutdown.</summary>
     bool TryMarkResuming(AgentInstance agent) {
-        if (StoreFor(agent.Id) is not { } ledger || !IsLedgered(agent)) return false;
+        if (StoreFor(agent.Id) is not { } ledger || !IsLedgered(agent)) {
+            RecordUnkept(agent, KeepStopReport.LedgerUnavailable);
+            return false;
+        }
 
         lock (_ledgerLock) {
             // A kept agent's entry is gone; the server relaunches it.
-            if (agent.IsCleanupStarted || agent.PendingEndReason == StoppedKeepingSessionReason) return false;
+            if (agent.PendingEndReason == StoppedKeepingSessionReason) return false;
+            if (agent.IsCleanupStarted) {
+                RecordUnkept(agent, KeepStopReport.AlreadyStopping);
+                return false;
+            }
 
             var now         = _time.GetUtcNow();
             var clock       = agent.ActivityClock.Snapshot();
@@ -319,6 +348,12 @@ internal partial class AgentOrchestrator {
             LockedUpdate result;
 
             try {
+                // Another process can remove a live agent's entry; everything it held is still in memory.
+                if (IsInteractive(agent) && !File.Exists(ledger.EntryPath(agent.Id))) {
+                    ledger.Write(BuildLedgerEntry(agent, cmd: null, agent.IsPrivate ? "local" : "server", consent: null));
+                    LogLedgerRecordedAgain(agent.Id);
+                }
+
                 result = ledger.TryUpdateUnderLock(agent.Id, entry => {
                     var vendorSession = agent.VendorSession ?? entry.VendorSession;
 
@@ -363,11 +398,17 @@ internal partial class AgentOrchestrator {
                 }, EntryLockWait);
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
                 LogResumeLedgerFailed(ex, "writing", agent.Id);
+                RecordUnkept(agent, KeepStopReport.LedgerUnavailable);
                 return false;
             }
 
             if (result != LockedUpdate.Written) {
                 LogNotMarkedResuming(agent.Id, result.ToString());
+                RecordUnkept(agent, result switch {
+                    LockedUpdate.LockTimeout => KeepStopReport.LedgerLocked,
+                    LockedUpdate.Unchanged   => KeepStopReport.NoSessionToReopen,
+                    _                        => KeepStopReport.LedgerUnavailable,
+                });
                 return false;
             }
 
@@ -376,7 +417,10 @@ internal partial class AgentOrchestrator {
             agent.ResumePending   = !interrupted;
             agent.KeptInterrupted = interrupted;
 
-            if (interrupted) LogKeptInterrupted(agent.Id);
+            if (interrupted) {
+                LogKeptInterrupted(agent.Id);
+                RecordUnkept(agent, KeepStopReport.SessionEnded);
+            }
 
             return true;
         }
@@ -516,7 +560,7 @@ internal partial class AgentOrchestrator {
             ApprovalsReviewer:      agent.ApprovalsReviewer,
             AccountLabel:           agent.Account?.Label,
             HandoffSource:          agent.HandoffSource,
-            ContextTools:           cmd?.ContextTools ?? prior?.Launch.ContextTools,
+            ContextTools:           cmd?.ContextTools ?? prior?.Launch.ContextTools ?? agent.ContextServer?.Tools,
             Posture:                agent.Posture.Current);
 
         return NewRunningEntry(agent.Id, agent.Vendor, agent.RuntimeTransport, agent.SessionId, agent.VendorSession, launch, prior) with {
@@ -2101,6 +2145,9 @@ internal partial class AgentOrchestrator {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resume ledger: failed {Step} the entry for agent {AgentId}")]
     partial void LogResumeLedgerFailed(Exception ex, string step, string agentId);
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Resume: agent {AgentId} had no ledger entry; recorded it again from the live agent")]
+    partial void LogLedgerRecordedAgain(string agentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resume: agent {AgentId} was not marked for resume ({Result}); the shutdown ends it")]
     partial void LogNotMarkedResuming(string agentId, string result);

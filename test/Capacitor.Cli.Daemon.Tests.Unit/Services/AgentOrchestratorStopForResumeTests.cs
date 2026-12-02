@@ -40,6 +40,44 @@ public class AgentOrchestratorStopForResumeTests {
         }
     }
 
+    /// <summary>Another process can remove a live agent's entry: the daemon still knows everything it holds, so a keep
+    /// records it again rather than ending the agent.</summary>
+    [Test]
+    public async Task KeepAgents_records_again_a_live_agents_entry_that_went_missing() {
+        var server = new CaptureServerConnection();
+        var orch   = Build(server);
+        var agent  = Seed(orch, "lost-entry", contextTools: ["read_log", "post_reply"]);
+        agent.SessionId = "session-lost";
+        File.Move(Ledger().EntryPath("lost-entry"), Ledger().EntryPath("lost-entry") + ".corrupt");
+
+        await orch.DisposeAsync();
+
+        var entry = Ledger().TryRead("lost-entry");
+        await Assert.That(entry).IsNotNull();
+        await Assert.That(entry!.State).IsEqualTo(ResumeState.Resuming);
+        await Assert.That(entry.SessionId).IsEqualTo("session-lost");
+        await Assert.That(entry.Launch.ContextTools!).IsEquivalentTo(["read_log", "post_reply"]);
+        await Assert.That(server.ShutdownReports).IsEmpty();
+    }
+
+    /// <summary>The command that asked for the stop names each agent it could not keep, and why; a kept one is not named.</summary>
+    [Test]
+    public async Task KeepAgents_reports_each_agent_it_ends_and_why() {
+        var orch = Build(new CaptureServerConnection());
+        Seed(orch, "kept");
+        AgentOrchestratorHarness.SeedAcpAgent(orch, "review-1", new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: true), kind: LaunchKind.Review);
+        var ended = Seed(orch, "ended");
+        Ledger().TryUpdateUnderLock("ended", e => e with {
+            EndCommittedAt = DateTimeOffset.UnixEpoch, EndCommittedEpoch = e.RunEpoch, EndCommittedSession = ended.SessionId,
+        }, TimeSpan.FromSeconds(1));
+
+        await orch.DisposeAsync();
+
+        var report = KeepStopReport.Take(Store.Store, "test");
+        await Assert.That(report!.Select(a => (a.AgentId, a.Reason)).ToArray()).IsEquivalentTo(
+            [("ended", KeepStopReport.SessionEnded), ("review-1", KeepStopReport.NotResumable)]);
+    }
+
     /// <summary>Whether the agent was waiting at shutdown is what decides if its successor nudges it.</summary>
     [Test]
     public async Task KeepAgents_records_whether_each_agent_was_waiting_for_input() {
@@ -417,9 +455,10 @@ public class AgentOrchestratorStopForResumeTests {
     }
 
     static AgentInstance Seed(
-            AgentOrchestrator orch, string id, string? worktree = null, IHostedAgentRuntime? runtime = null) {
+            AgentOrchestrator orch, string id, string? worktree = null, IHostedAgentRuntime? runtime = null, string[]? contextTools = null) {
         var agent = AgentOrchestratorHarness.SeedAcpAgent(
-            orch, id, runtime ?? new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: true), worktreePath: worktree);
+            orch, id, runtime ?? new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: true), worktreePath: worktree,
+            contextServer: contextTools is null ? null : new Capacitor.Cli.Daemon.Services.ContextLog.ContextServerLaunch("server-1", "bridge", contextTools, "config"));
         orch.WriteLedger(agent, cmd: null, origin: "server", consent: null);
 
         return agent;
