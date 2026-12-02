@@ -3,6 +3,7 @@ using System.Threading.Channels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -324,6 +325,97 @@ public class AcpTranscriptForwarderTests {
         await Assert.That(forwarder.RefusedByServer).IsFalse();
         await Assert.That(await forwarder.FirstEventAccepted).IsTrue();
         await Assert.That(accepted).IsEquivalentTo(new long[] { 0, 1, 2, 3, 4 }, CollectionOrdering.Matching);
+    }
+
+    /// <summary>While the server rejects for 45 s, past the 30 s backoff cap, the agent's bounded buffer is drained at least
+    /// every second: a writer that cannot wait (Codex's stall watchdog fires after 30 s blocked) never finds it full, a
+    /// drop-oldest buffer never drops, and every envelope goes out in order once the binding lands.</summary>
+    [Test]
+    public async Task A_long_rejection_keeps_draining_so_a_bounded_buffer_never_fills() {
+        var time    = new FakeTimeProvider();
+        var channel = Channel.CreateBounded<AcpEventEnvelope>(new BoundedChannelOptions(4) { FullMode = BoundedChannelFullMode.Wait });
+        var landsAt = time.GetUtcNow() + TimeSpan.FromSeconds(45);
+        var sent    = new List<long>();
+
+        Task<AcpBatchAck> Send(AcpEventEnvelope[] batch, CancellationToken _) {
+            if (time.GetUtcNow() < landsAt) return Task.FromResult(new AcpBatchAck(-1, -1, ExpectedNextSeq: null, Rejected: true));
+
+            lock (sent) sent.AddRange(batch.Select(e => e.Seq));
+
+            return Task.FromResult(new AcpBatchAck(batch[^1].Seq, batch[^1].Seq));
+        }
+
+        var forwarder = new AcpTranscriptForwarder(
+            Send, InitialEnvelope, channel.Reader, NullLogger.Instance, time,
+            initialSendRetryDelay: TimeSpan.FromSeconds(1), maxSendRetryDelay: TimeSpan.FromSeconds(30));
+        var run = forwarder.RunAsync(CancellationToken.None);
+
+        var written = 0;
+        var refused = 0;
+        for (var second = 0; second < 60; second++) {
+            for (var i = 0; i < 2; i++) {
+                if (channel.Writer.TryWrite(NewTextEnvelope($"e{written}"))) written++;
+                else refused++;
+            }
+
+            await Task.Delay(20);
+            time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(20);
+        }
+
+        channel.Writer.Complete();
+        for (var tick = 0; tick < 120 && !run.IsCompleted; tick++) {
+            time.Advance(TimeSpan.FromSeconds(1));
+            await Task.Delay(10);
+        }
+        await run.WaitAsync(HangGuard);
+
+        await Assert.That(refused).IsEqualTo(0);
+        await Assert.That(sent).IsEquivalentTo(Enumerable.Range(0, written + 1).Select(i => (long) i), CollectionOrdering.Matching);
+    }
+
+    /// <summary>A rejection streak ends when nothing is left to resend: the idle time before the agent next speaks does not
+    /// count against the retry bound of a later rejection.</summary>
+    [Test]
+    public async Task Idle_time_after_a_rejected_ephemeral_does_not_use_up_a_later_rejections_bound() {
+        var time      = new FakeTimeProvider();
+        var channel   = NewChannel();
+        var rejecting = true;
+        var accepted  = new List<long>();
+
+        Task<AcpBatchAck> Send(AcpEventEnvelope[] batch, CancellationToken _) {
+            if (rejecting) {
+                rejecting = batch.All(e => e.Ephemeral);
+                return Task.FromResult(new AcpBatchAck(-1, -1, ExpectedNextSeq: null, Rejected: true));
+            }
+
+            accepted.AddRange(batch.Where(e => !e.Ephemeral).Select(e => e.Seq));
+            channel.Writer.TryComplete();
+
+            return Task.FromResult(new AcpBatchAck(batch[^1].Seq, batch[^1].Seq));
+        }
+
+        var forwarder = new AcpTranscriptForwarder(
+            Send, initialEnvelope: null, channel.Reader, NullLogger.Instance, time,
+            initialSendRetryDelay: TimeSpan.FromSeconds(1), resumeFromSeq: 5, rejectionRetryBound: TimeSpan.FromMinutes(2));
+        var run = forwarder.RunAsync(CancellationToken.None);
+
+        channel.Writer.TryWrite(NewEphemeralEnvelope("typing"));
+        for (var tick = 0; tick < 5; tick++) {
+            await Task.Delay(20);
+            time.Advance(TimeSpan.FromSeconds(1));
+        }
+
+        time.Advance(TimeSpan.FromMinutes(3));
+        channel.Writer.TryWrite(NewTextEnvelope("said"));
+        for (var tick = 0; tick < 20 && !run.IsCompleted; tick++) {
+            await Task.Delay(20);
+            time.Advance(TimeSpan.FromSeconds(1));
+        }
+        await run.WaitAsync(HangGuard);
+
+        await Assert.That(forwarder.RefusedByServer).IsFalse();
+        await Assert.That(accepted).IsEquivalentTo(new long[] { 6 });
     }
 
     /// <summary>A binding the server still refuses once the retry bound has passed stops the forwarder, marked as refused
