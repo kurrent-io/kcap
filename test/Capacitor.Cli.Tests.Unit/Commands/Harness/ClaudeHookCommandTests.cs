@@ -406,6 +406,24 @@ public class ClaudeHookCommandTests {
         await Assert.That(fx.Sent.Any(s => s.StartsWith("/hooks/session-end|", StringComparison.Ordinal))).IsTrue();
     }
 
+    /// <summary>The daemon marks a session kept before it stops the agent for a relaunch into it, so that agent's own
+    /// exit is not the session's end; another agent's exit from the session still is.</summary>
+    [Test, NotInParallel]
+    [Arguments("agent-1", false)]
+    [Arguments("agent-0", true)]
+    public async Task Session_end_of_an_agent_stopped_keeping_its_session_posts_nothing(string keptAgent, bool posts) {
+        using var daemons = new TempDaemonStore();
+        using var dir = EnvScope.Exclusive("KCAP_DAEMONS_DIR", daemons.Directory);
+        using var fx  = new Fixture(Config.Root) { Hosted = new HostedAgent("agent-1", false, DaemonBridge.None) };
+        WatcherStop.MarkKept(WatcherPaths.FromEnvironment(Config.Root), Sid, keptAgent);
+
+        var exit = await fx.HandleAsync($$"""{"hook_event_name":"SessionEnd","session_id":"{{Sid}}","cwd":"/tmp","reason":"prompt_input_exit"}""");
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(fx.Sent.Any(s => s.StartsWith("/hooks/session-end|", StringComparison.Ordinal))).IsEqualTo(posts);
+        await Assert.That(fx.Spool.HasBacklog(Sid)).IsFalse();
+    }
+
     static readonly ProcessIncarnation Claude = new(4242, "mac:1:2");
 
     /// <summary>The daemon posted the end of this process's run when it exited with no hook in time, so the hook's own
