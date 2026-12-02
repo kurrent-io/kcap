@@ -1278,20 +1278,6 @@
                                     Margin="0,0,10,0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
                                 <views:AppIcon Kind="Paperclip" Size="16" />
                             </Button>
-                            <Button x:Name="ContinueWithChip" Grid.Column="1" Classes="kcapChip" Margin="0,0,10,0"
-                                    IsVisible="{Binding ContinueWith.IsOffered, FallbackValue=False}"
-                                    AutomationProperties.Name="Continue with another agent"
-                                    Height="24" Padding="10,0" VerticalContentAlignment="Center" CornerRadius="7" Cursor="Hand">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <views:AppIcon Kind="ArrowLeftRight" Size="14" VerticalAlignment="Center" />
-                                    <TextBlock Text="Continue with…" FontSize="{StaticResource KcapFontSizeBody}" VerticalAlignment="Center" />
-                                </StackPanel>
-                                <Button.Flyout>
-                                    <Flyout Placement="TopEdgeAlignedLeft" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel">
-                                        <views:ContinueWithFlyout DataContext="{Binding ContinueWith}" />
-                                    </Flyout>
-                                </Button.Flyout>
-                            </Button>
                             <TextBlock Grid.Column="2" Text="{Binding ComposerHint}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapFaintBrush}"
                                        VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                             <Button x:Name="InterruptButton" Grid.Column="3" Classes="kcapChip" Content="{Binding InterruptLabel}"
