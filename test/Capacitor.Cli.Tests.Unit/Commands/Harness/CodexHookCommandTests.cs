@@ -10,6 +10,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Recording.PrDetection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.Cli.Tests.Unit.Commands.Harness;
 
@@ -37,15 +38,22 @@ public class CodexHookCommandTests : IDisposable {
                 .WithHeader("Content-Type", "application/json")
                 .WithBody("""{"provider":"None"}"""));
 
+    /// <summary>A hook clock that keeps real time, for a test that waits the hook's budget out.</summary>
+    static HookClock Running() => new(TimeProvider.System);
+
+    /// <summary>One hook invocation, on a budget nothing advances unless <paramref name="clock"/> is given: on the real
+    /// clock a loaded host spends it before the POST, and the hook spools the event the test expects sent.</summary>
     Task<int> RunAsync(
             string payload, string? serverUrl = null, HostedAgent? hosted = null, ICapacitorHttpClient? http = null,
-            IWatcherSpawner? spawner = null, bool skip = false, bool hostedAppServer = false, bool autoReview = false) {
+            IWatcherSpawner? spawner = null, bool skip = false, bool hostedAppServer = false, bool autoReview = false,
+            HookClock? clock = null) {
         var profiles = Resolutions.At(serverUrl ?? _server.Url!, Config.Root);
         var client   = http ?? new FixedCapacitorHttpClient();
         var watchers = spawner is null
             ? TestWatchers.For(Config.Root, profiles, client)
             : TestWatchers.For(Config.Root, profiles, client, spawner);
-        var command = new CodexHookCommand(Config.Root, profiles, new HookClock(TimeProvider.System), Home, TestHarnesses.Under(Home),
+        clock ??= new HookClock(new FakeTimeProvider(TimeProvider.System.GetUtcNow()));
+        var command = new CodexHookCommand(Config.Root, profiles, clock, Home, TestHarnesses.Under(Home),
             hosted ?? HostedAgent.Terminal, client, watchers, router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None);
 
         return command.Handle(new StringReader(payload), new CodexHookEnvironment(_stdout, _stderr, skip, hostedAppServer, autoReview));
@@ -94,7 +102,7 @@ public class CodexHookCommandTests : IDisposable {
         var elapsed = System.Diagnostics.Stopwatch.StartNew();
         var exit = await RunAsync($$"""
             {"hook_event_name":"SessionStart","session_id":"{{sessionId}}"}
-            """);
+            """, clock: Running());
         elapsed.Stop();
 
         await Assert.That(exit).IsEqualTo(0);
@@ -160,7 +168,7 @@ public class CodexHookCommandTests : IDisposable {
                       """;
 
         var sw   = System.Diagnostics.Stopwatch.StartNew();
-        var exit = await RunAsync(payload);
+        var exit = await RunAsync(payload, clock: Running());
         sw.Stop();
         await Assert.That(exit).IsEqualTo(0);
 
@@ -277,7 +285,7 @@ public class CodexHookCommandTests : IDisposable {
                       """;
 
         var sw   = System.Diagnostics.Stopwatch.StartNew();
-        var exit = await RunAsync(payload);
+        var exit = await RunAsync(payload, clock: Running());
         sw.Stop();
         await Assert.That(exit).IsEqualTo(0);
 
