@@ -195,6 +195,28 @@ public class SessionRailViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task A_collapsed_group_shows_a_local_rows_wake_up_only_while_the_daemon_reports_the_apps_server() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 13, 55, 0, TimeSpan.Zero));
+            time.SetLocalTimeZone(TimeZoneInfo.Utc);
+            using var directory = new FakeAgentDirectory();
+            directory.LocalOnAppServer.OnNext(false);
+            using var wakeUps = new BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>>(new Dictionary<string, SessionWakeUps> {
+                ["s1"] = new([new PendingWakeUp(Guid.NewGuid(), time.GetUtcNow() + TimeSpan.FromMinutes(5), "Read CI", Claimed: false)], time.GetUtcNow()),
+            });
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time, wakeUps: wakeUps);
+            directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto("a", "/a") with { SessionId = "s1" }, new RepoIdentity("path:/a", "a")) with { AwaitingInput = true });
+            var group = rail.Groups.Single();
+            await group.ToggleCommand.Execute();
+
+            await Assert.That(group.HeaderStatus!.Tip).DoesNotContain("Wake-up");
+            directory.LocalOnAppServer.OnNext(true);
+            await Assert.That(group.HeaderStatus!.Tip).Contains("Wake-up at 14:00");
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task Unrelated_pending_changes_leave_other_repository_and_session_presentations_untouched() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var directory = new FakeAgentDirectory();

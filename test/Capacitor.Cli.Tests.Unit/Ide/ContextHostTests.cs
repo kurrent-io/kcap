@@ -252,11 +252,17 @@ public class ContextHostTests {
         await Assert.That(snapshot["params"]!["plan"]!.ToJsonString()).IsEqualTo(LoadingPlan);
     }
 
+    /// <summary>The first reads are held until the snapshot is out: a read that answers at once lands in the snapshot
+    /// itself, and no change would show that the reads reach the client at all.</summary>
     [Test]
     public async Task An_unchanged_read_sends_nothing() {
         using var host = new Host();
+        var work = host.Work.Gate();
+        var plan = host.Plans.Gate();
         await host.InitializeAsync();
         await host.SubscribeAsync("sub-1", Session);
+        work.SetResult(host.Work.Default);
+        plan.SetResult(host.Plans.Default);
         await host.IdleAsync("sub-1");
         var first = Changes(await host.SettleAsync(), "sub-1");
 

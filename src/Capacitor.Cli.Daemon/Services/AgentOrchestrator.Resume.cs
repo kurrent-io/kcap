@@ -1620,6 +1620,11 @@ internal partial class AgentOrchestrator {
         }
     }
 
+    /// <summary>Test-only: invoked before each wait of the readiness window, after the launch has returned and the agent
+    /// has passed that poll's checks. Null in production. No timer can place an exit there: on a loaded machine it lands
+    /// inside the launch instead.</summary>
+    internal Action<AgentInstance>? ReadinessPollHookForTest;
+
     /// <summary>Whether the resumed runtime is still running, and still this agent, once the readiness
     /// window has passed since it published. <paramref name="judgeTranscript"/> also fails it unless the
     /// server has accepted the session it reopened by then.</summary>
@@ -1631,6 +1636,7 @@ internal partial class AgentOrchestrator {
             var left = _config.ResumeReadinessWindow - _time.GetElapsedTime(started);
             if (left <= TimeSpan.Zero) return !(judgeTranscript && agent.TryRefuseReopenedTranscript());
 
+            ReadinessPollHookForTest?.Invoke(agent);
             await Task.Delay(left < ReadinessPoll ? left : ReadinessPoll, _time, ct);
         }
 
