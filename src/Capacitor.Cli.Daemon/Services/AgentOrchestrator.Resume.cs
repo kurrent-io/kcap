@@ -3,9 +3,11 @@ using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Continuation;
+using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Core.WorkItems;
+using Capacitor.Cli.Daemon.Harness.Claude;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Services;
@@ -500,6 +502,7 @@ internal partial class AgentOrchestrator {
 
         return NewRunningEntry(agent.Id, agent.Vendor, agent.RuntimeTransport, agent.SessionId, agent.VendorSession, launch, prior) with {
             HasTerminal = agent.Runtime.EmitsTerminalOutput, TranscriptFormat = TranscriptFormatOf(agent),
+            TranscriptPath = agent.TranscriptPath,
             AwaitingInput = agent.ActivityClock.NothingInFlight,
             StartedAt = StartedAtOf(agent),
             Participant = IsInteractive(agent) ? null : ParticipantOf(agent, cmd, prior?.Participant),
@@ -639,7 +642,8 @@ internal partial class AgentOrchestrator {
             if (agent.IsCleanupStarted || TryReadLedger(agent.Id) is not { } entry) return;
 
             TryWriteLedger(agent.Id, () => entry with {
-                SessionId = agent.SessionId, VendorSession = agent.VendorSession, UpdatedAt = _time.GetUtcNow()
+                SessionId = agent.SessionId, VendorSession = agent.VendorSession, TranscriptPath = agent.TranscriptPath,
+                UpdatedAt = _time.GetUtcNow()
             });
         }
     }
@@ -1039,6 +1043,25 @@ internal partial class AgentOrchestrator {
         }
     }
 
+    /// An entry from an older daemon has no transcript path; a Claude one is found by its session where its CLI
+    /// writes it, so the chat of an agent that stays interrupted can still open. UpdatedAt is kept: it times retention.
+    ResumeLedgerEntry WithTranscriptPath(ResumeLedgerEntry entry) {
+        if (entry is not { TranscriptPath: null, Vendor: "claude", TranscriptFormat: null or TranscriptFormats.Vendor }
+         || (entry.VendorSession ?? entry.SessionId) is not { } session)
+            return entry;
+
+        var paths = entry.Launch.AccountDirectory is { } directory
+            ? AccountLayouts.Claude(_config.Home, directory)
+            : _harnesses.Of<ClaudeHarness>().Paths;
+        if (SessionTranscriptLocator.TryLocateSession(paths.ProjectDir(entry.Launch.WorktreePath), session) is not { } found)
+            return entry;
+
+        var filled = entry with { TranscriptPath = found.Path };
+        lock (_ledgerLock) TryWriteLedger(entry.AgentId, () => filled);
+
+        return filled;
+    }
+
     void SortResumeLedger(IReadOnlyList<ResumeLedgerEntry> entries) {
         var blocked = (_orphanReaper?.BlockedCandidates() ?? []).Select(c => c.AgentId).ToHashSet(StringComparer.Ordinal);
         var beat    = _predecessorBeat = DaemonHeartbeat.LastBeat(_config.Store, _config.Name);
@@ -1047,7 +1070,7 @@ internal partial class AgentOrchestrator {
         foreach (var stale in entries.Where(e => e.State == ResumeState.Interrupted && now - e.UpdatedAt > InterruptedRetention))
             DeleteLedger(stale.AgentId);
 
-        entries = [.. entries.Where(e => e.State != ResumeState.Interrupted || now - e.UpdatedAt <= InterruptedRetention)];
+        entries = [.. entries.Where(e => e.State != ResumeState.Interrupted || now - e.UpdatedAt <= InterruptedRetention).Select(WithTranscriptPath)];
 
         _ledgerWorktrees = [.. entries.Where(KeepsItsDirectory).Select(e => e.Launch.WorktreePath)];
         _ledgerAgentIds  = [.. entries.SelectMany(e => (e.InheritedAgentIds ?? []).Append(e.AgentId)).Distinct(StringComparer.Ordinal)];
@@ -1930,6 +1953,8 @@ internal partial class AgentOrchestrator {
                 Transport             = agent.RuntimeTransport,
                 HasTerminal           = agent.Runtime.EmitsTerminalOutput,
                 TranscriptFormat      = TranscriptFormatOf(agent),
+                // A resumed Claude finds its transcript again after the spawn; until then it is the same file.
+                TranscriptPath        = agent.TranscriptPath ?? entry.TranscriptPath,
                 StartedAt             = StartedAtOf(agent),
                 SessionId             = agent.SessionId ?? entry.SessionId,
                 VendorSession         = agent.VendorSession ?? entry.VendorSession,

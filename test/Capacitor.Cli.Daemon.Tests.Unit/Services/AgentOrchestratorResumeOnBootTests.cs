@@ -779,6 +779,7 @@ public class AgentOrchestratorResumeOnBootTests {
         var f = Build();
         await using var _ = f.Orch;
         var entry = Entry(f, "resume-1");
+        f.Orch.ResumeLedger!.Write(entry with { TranscriptPath = "/transcripts/resume-1.jsonl" });
         await File.WriteAllBytesAsync(f.Orch.ResumeLedger!.RingPath("resume-1"), "earlier output"u8.ToArray());
 
         f.Orch.LoadResumeLedger();
@@ -803,6 +804,8 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(after.Launch.Prompt).IsEqualTo("build the thing");
         await Assert.That(after.DaemonInstanceId).IsEqualTo("instance-now");
         await Assert.That(after.StartedAt?.UtcDateTime).IsEqualTo(agent!.CreatedAt);
+        await Assert.That(agent.TranscriptPath).IsNull();
+        await Assert.That(after.TranscriptPath).IsEqualTo("/transcripts/resume-1.jsonl");
         await Assert.That(agent.ResumePending).IsFalse();
 
         var buffered = System.Text.Encoding.UTF8.GetString(agent.OutputBuffer.Snapshot());
@@ -1592,14 +1595,16 @@ public class AgentOrchestratorResumeOnBootTests {
     }
 
     /// <summary>The desktop app has no other view of an agent without a process: the status payload lists
-    /// each ledger-only entry once, with its launch's identity and, when interrupted, the reason.</summary>
+    /// each ledger-only entry once, with its launch's identity, its transcript and, when interrupted, the reason.</summary>
     [Test]
     public async Task The_status_snapshot_lists_resuming_and_interrupted_entries_with_the_reason() {
         var f = Build();
         await using var _ = f.Orch;
         Entry(f, "resume-1");
         var gone = Entry(f, "gone-1", state: ResumeState.Interrupted);
-        f.Orch.ResumeLedger!.Write(gone with { LastError = "too_old", HasTerminal = false, TranscriptFormat = TranscriptFormats.Envelopes });
+        f.Orch.ResumeLedger!.Write(gone with {
+            LastError = "too_old", HasTerminal = false, TranscriptFormat = TranscriptFormats.Envelopes, TranscriptPath = "/transcripts/gone-1.jsonl"
+        });
 
         f.Orch.LoadResumeLedger();
         var rows = f.Orch.SnapshotAgentsForStatus().ToDictionary(r => r.Id);
@@ -1617,6 +1622,7 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(rows["gone-1"].Kind).IsEqualTo("agent");
         await Assert.That(rows["gone-1"].HasTerminal).IsFalse();
         await Assert.That(rows["gone-1"].TranscriptFormat).IsEqualTo(TranscriptFormats.Envelopes);
+        await Assert.That(rows["gone-1"].TranscriptPath).IsEqualTo("/transcripts/gone-1.jsonl");
     }
 
     /// <summary>A borrowed launch's row names its checkout as the live agent's does, so the rail keeps it in place.</summary>
