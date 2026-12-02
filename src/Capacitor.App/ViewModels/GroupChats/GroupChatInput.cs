@@ -165,7 +165,8 @@ public sealed class GroupChatInput : ChatInput {
         var entry = state.Entries.LastOrDefault(e => e is { Kind: GroupChatEntryKinds.Message, MessageId: not null, Text: not null }
             && GroupFeedOffsets.IsAtOrAfter(offset, e.At));
         if (entry is null) return null;
-        var author = entry.Author?.Vendor is { Length: > 0 } vendor ? _agentLabel(vendor) : entry.Author?.Display ?? "";
+        var author = entry.Author?.Display is { Length: > 0 } display ? display
+            : entry.Author?.Vendor is { Length: > 0 } vendor ? _agentLabel(vendor) : "";
         return new(entry.MessageId!.Value, author, PointedMessage.ExcerptOf(entry.Text!));
     }
 

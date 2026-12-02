@@ -14,12 +14,10 @@ public class GroupChatWireTests {
 
     [Test]
     public async Task A_participants_introduction_reads_when_present_and_null_when_absent() {
-        var literal = GroupChatWireLiterals.Detail.Replace("\"session_id\":null,",
-            "\"session_id\":\"s-guest\",\"introduced_session_id\":\"s-guest\",\"introduced_through\":7,", StringComparison.Ordinal);
-        var dto = JsonSerializer.Deserialize(literal, RemoteModelsJsonContext.Default.GroupChatDetailDto)!;
+        var dto = JsonSerializer.Deserialize(GroupChatWireLiterals.Detail, RemoteModelsJsonContext.Default.GroupChatDetailDto)!;
 
         await Assert.That(dto.Participants[1].IntroducedSessionId).IsEqualTo("s-guest");
-        await Assert.That(dto.Participants[1].IntroducedThrough).IsEqualTo(7L);
+        await Assert.That(dto.Participants[1].IntroducedThrough).IsEqualTo(6L);
         await Assert.That(dto.Participants[0].IntroducedSessionId).IsNull();
         await Assert.That(dto.Participants[0].IntroducedThrough).IsNull();
     }
@@ -116,6 +114,16 @@ public class GroupChatWireTests {
         await Assert.That(unclear.Reason).IsEqualTo("inactivity");
         await Assert.That(unclear.RequestedAt).IsEqualTo(DateTimeOffset.Parse("2026-01-02T03:04:05+00:00"));
         await Assert.That(dto.Turns[0].Reason).IsNull();
+        await Assert.That(dto.Turns[1].BlockedOn).IsEqualTo(GroupChatTurnBlockers.Permission);
+        await Assert.That(dto.Turns[0].BlockedOn).IsNull();
+    }
+
+    [Test]
+    public async Task A_turn_from_a_server_without_blocked_on_reads_as_not_blocked() {
+        var literal = GroupChatWireLiterals.Detail.Replace(",\"blocked_on\":\"permission\"", "", StringComparison.Ordinal);
+        var dto = JsonSerializer.Deserialize(literal, RemoteModelsJsonContext.Default.GroupChatDetailDto)!;
+
+        await Assert.That(dto.Turns[1].BlockedOn).IsNull();
     }
 
     [Test]

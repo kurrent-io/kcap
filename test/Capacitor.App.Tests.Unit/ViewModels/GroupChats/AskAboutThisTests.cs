@@ -24,7 +24,7 @@ public class AskAboutThisTests {
             Message("1", Question, T0.AddSeconds(1), "Why the lock?\nIt seems redundant " + new string('x', 100),
                 new() { Kind = "user", Id = "u1", Display = "Roman" }),
             Message("2", Reply, T0.AddSeconds(10), new string('y', 120),
-                new() { Kind = "agent", Id = "codex", Display = "codex", Vendor = "codex" }),
+                new() { Kind = "agent", Id = "codex", Display = "Codex 2", Vendor = "codex" }),
         ],
     });
 
@@ -89,7 +89,7 @@ public class AskAboutThisTests {
 
         var answer = input.PointerAt(GroupFeedOffsets.After(0, T0.AddSeconds(10)))!;
         await Assert.That(answer.MessageId).IsEqualTo(Reply);
-        await Assert.That(answer.AuthorDisplay).IsEqualTo("Codex");
+        await Assert.That(answer.AuthorDisplay).IsEqualTo("Codex 2");
         await Assert.That(answer.Excerpt.Length).IsEqualTo(80);
     });
 
