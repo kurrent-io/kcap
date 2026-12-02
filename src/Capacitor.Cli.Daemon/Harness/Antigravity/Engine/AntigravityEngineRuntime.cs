@@ -178,6 +178,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
     public void ReleaseFirstTurn() => _firstTurnRelease?.TrySetResult();
 
+    public bool LostWorkAtResume => _firstTurnRelease is not null && _translator.HistoryHadWorkInFlight;
+
     public string  AcpSessionId  => _cascadeId;
     public string  Cwd           => _cwd;
     public string? ResolvedModel => _model;

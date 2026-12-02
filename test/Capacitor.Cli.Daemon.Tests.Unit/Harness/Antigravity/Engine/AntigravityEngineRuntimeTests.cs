@@ -140,6 +140,20 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That((await Next(rt)).Text).IsEqualTo("nudge reply");
     }
 
+    /// <summary>A resumed runtime reports work the restart cut off, so a resume that would come back silent nudges the
+    /// agent; a fresh runtime never does.</summary>
+    [Test]
+    [Arguments(true, true)]
+    [Arguments(false, false)]
+    public async Task A_resumed_runtime_reports_the_work_the_restart_cut_off(bool resumed, bool lost) {
+        var history = EngineFrames.Json("""{"trajectory":{"trajectoryId":"t1","steps":[{"type":"CORTEX_STEP_TYPE_RUN_COMMAND","status":"CORTEX_STEP_STATUS_RUNNING"}]}}""");
+        await using var rt = new AntigravityEngineRuntime(
+            new FakeEngineProcess(), new FakeEngineClient(), "cascade-1", "MODEL_ID", "gemini-pro", "/work", Hosted,
+            NullLogger.Instance, new FakeTimeProvider(), onDisposed: null, journal: null, history: resumed ? history : null);
+
+        await Assert.That(rt.LostWorkAtResume).IsEqualTo(lost);
+    }
+
     [Test]
     public async Task Reviewer_denies_unlisted_permission_and_turn_settles() {
         var client = new FakeEngineClient();

@@ -622,36 +622,48 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
 
     // ---- Input ----
 
-    public Task SendUserInputAsync(string text) => SendAsync(text, dispatchId: null);
+    public Task SendUserInputAsync(string text) => SendAsync(text, dispatchId: null).Admitted;
 
     public async Task<Task> SendDispatchedInputAsync(string text, Guid dispatchId) {
-        await SendAsync(text, dispatchId).ConfigureAwait(false);
+        var (admitted, written) = SendAsync(text, dispatchId);
+        await admitted.ConfigureAwait(false);
 
-        return Task.CompletedTask;
+        return written;
     }
 
-    /// <summary>A message sent while a reopened session is held is admitted and queued behind the release.</summary>
-    Task SendAsync(string text, Guid? dispatchId) {
+    /// <summary>A message sent while a reopened session is held is admitted at once and queued behind the release;
+    /// its write completes when it reaches Pi, and faults if the runtime ends first.</summary>
+    (Task Admitted, Task Written) SendAsync(string text, Guid? dispatchId) {
         if (_firstTurnRelease is { } release) {
             lock (_heldLock) {
                 if (!release.Task.IsCompleted || !_heldSends.IsCompleted) {
-                    _heldSends = SendHeldAsync(_heldSends, release.Task, text, dispatchId);
+                    var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    // A caller that took only the admission never awaits the write.
+                    _ = written.Task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    _heldSends = SendHeldAsync(_heldSends, release.Task, text, dispatchId, written);
 
-                    return Task.CompletedTask;
+                    return (Task.CompletedTask, written.Task);
                 }
             }
         }
 
-        return SendNowAsync(text, dispatchId);
+        var sent = SendNowAsync(text, dispatchId);
+
+        return (sent, sent);
     }
 
-    async Task SendHeldAsync(Task before, Task release, string text, Guid? dispatchId) {
+    async Task SendHeldAsync(Task before, Task release, string text, Guid? dispatchId, TaskCompletionSource written) {
         try {
             await before.ConfigureAwait(false);
-            await release.WaitAsync(_ownerToken).ConfigureAwait(false);
+
+            if (await Task.WhenAny(release, _terminalTcs.Task).ConfigureAwait(false) != release)
+                throw new InvalidOperationException("Pi runtime stopped before this input was delivered.");
+
             await SendNowAsync(text, dispatchId).ConfigureAwait(false);
+            written.TrySetResult();
         } catch (Exception ex) {
-            // A failed write has already told the viewer through a transcript note.
+            written.TrySetException(ex);
             _logger.LogDebug(ex, "Pi: a message held for the reopened session was not sent (agentId={AgentId}).", _agentId);
         }
     }
@@ -731,7 +743,7 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
         }
     }
 
-    public Task SendUserInputAndWaitForWriteAsync(string text) => SendUserInputAsync(text);
+    public Task SendUserInputAndWaitForWriteAsync(string text) => SendAsync(text, dispatchId: null).Written;
 
     /// <summary>Pi has no key surface — the ONE mapping that means anything is escape, which is
     /// Pi's <c>abort</c> (interrupt the current turn). Everything else is logged and dropped

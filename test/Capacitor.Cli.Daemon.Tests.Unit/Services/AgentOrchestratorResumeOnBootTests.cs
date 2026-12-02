@@ -36,6 +36,7 @@ public class AgentOrchestratorResumeOnBootTests {
         public bool ResumesIdle { get; init; }
         public bool ResumesIdleWithoutPrompt(string? runtimeTransport) => ResumesIdle;
         public volatile bool LostWork;
+        public bool RuntimeLostWork { get; init; }
         int _lostWorkScans;
         public int LostWorkScans => Volatile.Read(ref _lostWorkScans);
 
@@ -78,7 +79,7 @@ public class AgentOrchestratorResumeOnBootTests {
 
                 if (PtyStyle)
                     return new HostedRuntimeStart(new FakeHostedAgentRuntime(Vendor, emitsTerminalOutput: true) {
-                        IgnoresTerminate = Unkillable, ExitsOnDispose = ExitsOnDispose,
+                        IgnoresTerminate = Unkillable, ExitsOnDispose = ExitsOnDispose, LostWorkAtResume = RuntimeLostWork,
                         // A pid no real process can have, so cleanup's own liveness check never reaches one.
                         Pid = Unkillable ? int.MaxValue : 0, StartIdentity = Unkillable ? "test-identity" : null,
                     },
@@ -653,10 +654,12 @@ public class AgentOrchestratorResumeOnBootTests {
     }
 
     /// <summary>The vendor records the work a restart cut off but starts no turn on it, and only it knows about
-    /// background shells, so the nudge goes out after all.</summary>
+    /// background shells, so the nudge goes out after all, whether its record or its resumed runtime reports it.</summary>
     [Test]
-    public async Task A_silent_resume_sends_the_nudge_when_the_vendor_reports_lost_work() {
-        var f = Build(new ResumableFactory { PtyStyle = true, ResumesIdle = true, LostWork = true });
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task A_silent_resume_sends_the_nudge_when_the_vendor_reports_lost_work(bool fromRecord, bool fromRuntime) {
+        var f = Build(new ResumableFactory { PtyStyle = true, ResumesIdle = true, LostWork = fromRecord, RuntimeLostWork = fromRuntime });
         await using var _ = f.Orch;
         var entry = Entry(f, "resume-lost", awaitingInput: true);
 

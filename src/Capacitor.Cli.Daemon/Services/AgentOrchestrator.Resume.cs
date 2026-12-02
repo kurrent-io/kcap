@@ -1649,7 +1649,7 @@ internal partial class AgentOrchestrator {
 
             for (var scan = 1; ; scan++) {
                 if (!agent.ActivityClock.AwaitingInput || agent.IsCleanupStarted) return;
-                if (factory.ReportsLostWork(agent.TranscriptPath)) break;
+                if (factory.ReportsLostWork(agent.TranscriptPath) || agent.Runtime.LostWorkAtResume) break;
                 if (scan == LostWorkScans) return;
 
                 await Task.Delay(_config.ResumeReadinessWindow / 2, _time, _shutdownCts.Token);
@@ -1672,20 +1672,42 @@ internal partial class AgentOrchestrator {
 
     /// <summary>Whether the resumed runtime is still running, and still this agent, once the readiness
     /// window has passed since it published. <paramref name="judgeTranscript"/> also fails it unless the
-    /// server has accepted the session it reopened by then.</summary>
+    /// server has accepted the session it reopened by then, and the vendor has reopened it.</summary>
     async Task<bool> SurvivesReadinessAsync(AgentInstance agent, CancellationToken ct, bool judgeTranscript = false) {
         var started = _time.GetTimestamp();
 
-        while (!agent.Runtime.HasExited && _agents.TryGetValue(agent.Id, out var live) && ReferenceEquals(live, agent)
-            && !(judgeTranscript && TranscriptRefused(agent))) {
+        while (IsLiveAs(agent) && !(judgeTranscript && TranscriptRefused(agent))) {
             var left = _config.ResumeReadinessWindow - _time.GetElapsedTime(started);
-            if (left <= TimeSpan.Zero) return !(judgeTranscript && agent.TryRefuseReopenedTranscript());
+
+            if (left <= TimeSpan.Zero) {
+                if (!judgeTranscript) return true;
+                if (agent.TryRefuseReopenedTranscript()) return false;
+
+                return await VendorReopenedAsync(agent, ct);
+            }
 
             ReadinessPollHookForTest?.Invoke(agent);
             await Task.Delay(left < ReadinessPoll ? left : ReadinessPoll, _time, ct);
         }
 
         return false;
+    }
+
+    bool IsLiveAs(AgentInstance agent) =>
+        !agent.Runtime.HasExited && _agents.TryGetValue(agent.Id, out var live) && ReferenceEquals(live, agent);
+
+    /// <summary>A vendor that proves the reopen only with its first turn has its own bound on that turn, so a late or
+    /// failed reopen still fails the resume rather than ending the agent after it was judged resumed.</summary>
+    async Task<bool> VendorReopenedAsync(AgentInstance agent, CancellationToken ct) {
+        if (agent.Runtime is not IAcpTranscriptSource { Reopened: true } transcript) return true;
+
+        try {
+            await transcript.Reopening.WaitAsync(ct);
+        } catch (Exception) when (!ct.IsCancellationRequested) {
+            return false;
+        }
+
+        return IsLiveAs(agent);
     }
 
     const string SupersededReason = "superseded";

@@ -290,27 +290,29 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerLaunchTimeoutSeconds)), time);
         using var launchDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct, launchCap.Token);
 
-        try {
-            // A dispose racing this launch can already have closed the turn queue; the launch still
-            // proceeds to the barrier below, which is where that shows up as a real failure.
-            try { await runtime.SendUserInputAsync(ctx.Prompt ?? "").ConfigureAwait(false); }
-            catch (InputNotAdmittedException ex) { _logger.LogDebug(ex, "Antigravity: initial prompt not queued — the runtime is already being torn down."); }
+        // A dispose racing this launch can already have closed the turn queue; a first launch still
+        // proceeds to the barrier below, which is where that shows up as a real failure.
+        try { await runtime.SendUserInputAsync(ctx.Prompt ?? "").ConfigureAwait(false); }
+        catch (InputNotAdmittedException ex) { _logger.LogDebug(ex, "Antigravity: initial prompt not queued — the runtime is already being torn down."); }
 
+        // A resume already knows its id, and its turn is held until the orchestrator releases it; the
+        // orchestrator then judges the reopen by the runtime's Reopening.
+        if (resume) return new HostedRuntimeStart(runtime, McpConfigPath: null, Transcript: runtime);
+
+        try {
             // The ordering guarantee. SendUserInputAsync returns as soon as the turn is enqueued, and
             // WaitForTurnIdleAsync is not a substitute (its enqueue→gate hand-off is itself async), so
             // this barrier is the only thing standing between the orchestrator and a transcript bound
-            // to "". A resume already knows its id, and its turn is held until the orchestrator
-            // releases it, so waiting here would never end.
-            if (!resume) await runtime.WaitForConversationIdAsync(launchDeadline.Token).ConfigureAwait(false);
+            // to "".
+            await runtime.WaitForConversationIdAsync(launchDeadline.Token).ConfigureAwait(false);
         } catch (Exception ex) {
             // The launch is over either way; leaving the child alive would leave an unreapable reviewer
             // holding a daemon slot, and leaving the home would leave review context on disk that
             // nobody downstream will ever dispose for us. DisposeAsync does both (it terminates, joins
-            // the worker, then runs onDisposed). A failed resume keeps the agent's home: the agent is
-            // still ledgered, and a later resume or its real end decides.
+            // the worker, then runs onDisposed).
             await runtime.DisposeAsync().ConfigureAwait(false);
 
-            if (!ctx.IsReviewFlow && !resume) ReleaseResumeState(ctx.AgentId);
+            if (!ctx.IsReviewFlow) ReleaseResumeState(ctx.AgentId);
 
             // A genuine shutdown propagates AS a cancellation. Dressing it up as a launch failure
             // would put a coded reviewer error in the record for every agent in flight when the

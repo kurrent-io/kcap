@@ -29,6 +29,10 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
 
     uint _historyEnd;
 
+    /// <summary>Whether the reopened trajectory had a step still in progress, or a call with no step answering it:
+    /// work the restart cut off, which the engine starts no turn on.</summary>
+    public bool HistoryHadWorkInFlight { get; private set; }
+
     /// <summary>
     /// Settles every call that has no result yet as interrupted, for a turn ended by a cancel; a result the engine
     /// reports for one of them later is dropped.
@@ -60,8 +64,11 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         }
 
         var trajectory = Obj(reply, "trajectory");
-        var listed     = trajectory is { } t && Arr(t, "steps") is { } steps ? steps.GetArrayLength() : 0;
+        var steps      = trajectory is { } t ? Arr(t, "steps") : null;
+        var listed     = steps?.GetArrayLength() ?? 0;
         _historyEnd = (uint)Math.Clamp(Math.Max(Count(reply, "numTotalSteps"), listed), 0, uint.MaxValue);
+
+        if (steps is { } all) HistoryHadWorkInFlight = WorkInFlight(all);
 
         if (trajectory is not { } tr || Arr(tr, "generatorMetadata") is not { } generators) return;
 
@@ -140,6 +147,23 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         var before = envelopes.Count;
         Emit(step, status == Prefix + "STATUS_ERROR", status == Prefix + "STATUS_CANCELED" && interrupting, envelopes);
         if (envelopes.Count > before) _emitted.Add(index);
+    }
+
+    static bool WorkInFlight(JsonElement steps) {
+        var called   = new HashSet<string>(StringComparer.Ordinal);
+        var answered = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var step in steps.EnumerateArray()) {
+            if (Str(step, "status") is not (Prefix + "STATUS_DONE" or Prefix + "STATUS_ERROR" or Prefix + "STATUS_CANCELED")) return true;
+
+            if (Str(Obj(step, "metadata", "toolCall"), "id") is { } answer) answered.Add(answer);
+
+            if (Arr(Obj(step, "plannerResponse") ?? default, "toolCalls") is { } calls)
+                foreach (var call in calls.EnumerateArray())
+                    if (Str(call, "id") is { } id) called.Add(id);
+        }
+
+        return !called.IsSubsetOf(answered);
     }
 
     void ReportShape(string where, Exception? ex) {

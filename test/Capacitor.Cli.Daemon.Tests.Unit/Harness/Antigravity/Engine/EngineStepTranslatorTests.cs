@@ -105,6 +105,28 @@ public class EngineStepTranslatorTests {
 
     static string Response(JsonElement step) => step.GetProperty("plannerResponse").GetProperty("response").GetString()!;
 
+    /// <summary>Work the restart cut off is in the reopened trajectory as a step still in progress or a call nothing
+    /// answered; a conversation that settled has none, the live capture included.</summary>
+    [Test]
+    [Arguments("{'steps':[{'type':'CORTEX_STEP_TYPE_RUN_COMMAND','status':'CORTEX_STEP_STATUS_RUNNING'}]}", true)]
+    [Arguments("{'steps':[{'type':'CORTEX_STEP_TYPE_PLANNER_RESPONSE','status':'CORTEX_STEP_STATUS_DONE','plannerResponse':{'toolCalls':[{'id':'c1','name':'run_command'}]}}]}", true)]
+    [Arguments("{'steps':[{'type':'CORTEX_STEP_TYPE_PLANNER_RESPONSE','status':'CORTEX_STEP_STATUS_DONE','plannerResponse':{'toolCalls':[{'id':'c1','name':'run_command'}]}},{'type':'CORTEX_STEP_TYPE_RUN_COMMAND','status':'CORTEX_STEP_STATUS_DONE','metadata':{'toolCall':{'id':'c1'}}}]}", false)]
+    public async Task Work_in_flight_at_the_restart_is_read_from_the_reopened_trajectory(string trajectory, bool inFlight) {
+        var translator = new EngineStepTranslator(null);
+        translator.MarkHistory(Update("{'trajectory':" + trajectory + "}"));
+
+        await Assert.That(translator.HistoryHadWorkInFlight).IsEqualTo(inFlight);
+    }
+
+    [Test]
+    public async Task The_live_capture_had_no_work_in_flight() {
+        var translator = new EngineStepTranslator(null);
+        translator.MarkHistory(JsonDocument.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "Harness", "Antigravity", "Engine", "Fixtures", "resume-trajectory.json"))).RootElement.Clone());
+
+        await Assert.That(translator.HistoryHadWorkInFlight).IsFalse();
+    }
+
     /// <summary>A tool step the restart cut off is history, whatever it ends as after the reload: the predecessor
     /// already recorded its call, and a cancel settles nothing for it.</summary>
     [Test]

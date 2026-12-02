@@ -335,6 +335,10 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     public void ReleaseFirstTurn() => _firstTurnRelease?.TrySetResult();
 
+    /// <summary>agy proves a reopen only with turn 1's <c>init</c> naming the same conversation; the barrier faults
+    /// when that turn goes terminal instead, and turn 1's launch deadline bounds it.</summary>
+    public Task Reopening => _firstTurnRelease is null ? Task.CompletedTask : _conversationIdResolved.Task;
+
     public string Vendor              => "antigravity";
     public int    Pid                 => _current?.Pid ?? 0;
     public bool   EmitsTerminalOutput => false;

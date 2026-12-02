@@ -132,6 +132,10 @@ internal interface IHostedAgentRuntime : IAsyncDisposable {
     /// </summary>
     bool RequiresSourceClaimBeforeFirstTurn => false;
 
+    /// <summary>Whether this runtime, resumed after a restart, found work in flight that the restart cut off, which
+    /// its vendor starts no turn on. Read alongside <see cref="IHostedAgentRuntimeFactory.ReportsLostWork"/>.</summary>
+    bool LostWorkAtResume => false;
+
     /// <summary>
     /// Dispatch the held initial prompt as the first turn and unseal any queued input, completing when
     /// the first turn's transport response has landed. Called once by the orchestrator after the source

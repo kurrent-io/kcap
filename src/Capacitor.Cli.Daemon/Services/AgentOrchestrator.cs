@@ -3655,6 +3655,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                     refused: () => {
                         SettleUnboundTranscript(agent, transcript);
 
+                        // Nothing will accept a refused agent's events, and it keeps running.
+                        if (transcript.Reopened && !deferFirstTurn) transcript.ReleaseFirstTurn();
+
                         return deferFirstTurn ? BeginRefusedFirstTurnAsync(agent, start.Runtime) : Task.CompletedTask;
                     });
             }
