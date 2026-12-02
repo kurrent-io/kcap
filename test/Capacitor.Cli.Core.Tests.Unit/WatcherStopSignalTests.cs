@@ -1,6 +1,6 @@
 using TUnit.Core.Enums;
 
-namespace Capacitor.Cli.Tests.Unit;
+namespace Capacitor.Cli.Core.Tests.Unit;
 
 /// <summary>Windows has no SIGTERM, so a stopper asks a watcher to run its shutdown path through a named event.</summary>
 public class WatcherStopSignalTests {
