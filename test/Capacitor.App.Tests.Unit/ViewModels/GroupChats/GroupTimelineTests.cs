@@ -390,6 +390,24 @@ public class GroupTimelineTests {
     }
 
     [Test]
+    [Arguments(GroupChatTurnFailureCodes.AgentStopped, "the agent stopped before it answered", "Codex stopped before answering")]
+    [Arguments(GroupChatTurnFailureCodes.GroupClosed, "the conversation closed", "The conversation closed before Codex answered")]
+    [Arguments(GroupChatTurnFailureCodes.TurnFailed, "usage limit reached", "Codex couldn't finish: usage limit reached")]
+    [Arguments(GroupChatTurnFailureCodes.LaunchFailed, "codex: command not found", "Codex couldn't start: codex: command not found")]
+    [Arguments("some_future_code", "a sentence the server wrote", "Codex couldn't finish")]
+    public async Task A_failure_entry_with_a_code_reads_as_the_codes_copy(string code, string text, string expected) {
+        var turnId = Guid.NewGuid();
+        var failed = new GroupChatEntryDto {
+            Cursor = "3", Kind = GroupChatEntryKinds.TurnFailed, At = T0.AddSeconds(10), TurnId = turnId, Text = text, Code = code,
+            ParticipantId = "codex", SourceSessionId = CodexSession,
+        };
+        var built = GroupTimeline.Build(new(Detail(), [failed],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> { [HostSession] = [], [CodexSession] = [] }), Label);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { expected }, CollectionOrdering.Matching);
+    }
+
+    [Test]
     [Arguments(true, "codex: command not found", "Codex couldn't start: codex: command not found")]
     [Arguments(true, GroupChatTurnFailureCodes.LaunchFailed, "Codex couldn't start")]
     [Arguments(false, "codex: command not found", "An agent couldn't start: codex: command not found")]

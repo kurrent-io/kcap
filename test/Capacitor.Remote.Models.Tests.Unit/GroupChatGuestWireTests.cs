@@ -41,6 +41,17 @@ public class GroupChatGuestWireTests {
         await Assert.That(entry.AnswersTurnId).IsEqualTo(Turn);
     }
 
+    /// <summary>A failed turn's entry carries its code beside the sentence older desktops show as its text.</summary>
+    [Test]
+    public async Task A_turn_failed_entry_reads_its_code_and_sentence() {
+        const string literal =
+            """{"entries":[{"cursor":"130","kind":"turn_failed","at":"2026-01-02T03:04:05+00:00","author":null,"message_id":null,"text":"the agent stopped before it answered","participant_id":null,"turn_id":"33333333-3333-3333-3333-333333333333","source_session_id":null,"code":"agent_stopped"}],"next_cursor":null}""";
+        var entry = JsonSerializer.Deserialize(literal, RemoteModelsJsonContext.Default.GroupChatEntryPageDto)!.Entries[0];
+
+        await Assert.That(entry.Code).IsEqualTo(GroupChatTurnFailureCodes.AgentStopped);
+        await Assert.That(entry.Text).IsEqualTo("the agent stopped before it answered");
+    }
+
     [Test]
     public async Task An_entry_without_guest_members_reads_both_as_null() {
         var page  = JsonSerializer.Deserialize(GroupChatWireLiterals.EntryPage, RemoteModelsJsonContext.Default.GroupChatEntryPageDto)!;
