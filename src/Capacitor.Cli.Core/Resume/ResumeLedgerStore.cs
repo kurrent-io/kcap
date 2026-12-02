@@ -8,7 +8,8 @@ namespace Capacitor.Cli.Core.Resume;
 /// <summary>
 /// Durable per-agent launch records under a daemon's <c>resume</c> directory. The file stem is a hash
 /// of the agent id: the id crosses the wire unconstrained and must not reach a path. An unparseable
-/// entry is renamed <c>.corrupt</c> and never acted on.
+/// entry is renamed <c>.corrupt</c> and never acted on; a well-formed one this version cannot bind reads as
+/// absent and stays where it is.
 /// </summary>
 public sealed class ResumeLedgerStore(string resumeDirectory, TimeProvider? time = null) {
     public const string NewerSchemaReason = "ledger_newer_than_daemon";
@@ -215,7 +216,9 @@ public sealed class ResumeLedgerStore(string resumeDirectory, TimeProvider? time
         try {
             entry = JsonSerializer.Deserialize(json, ResumeLedgerJsonContext.Default.ResumeLedgerEntry);
         } catch (JsonException) {
-            entry = null;
+            // A newer writer's value this version cannot bind is still that writer's live record.
+            if (!WellFormed(json)) Quarantine(path);
+            return null;
         }
 
         if (entry is null || string.IsNullOrEmpty(entry.AgentId) || entry.Launch is null) {
@@ -226,6 +229,19 @@ public sealed class ResumeLedgerStore(string resumeDirectory, TimeProvider? time
         return entry.SchemaVersion > ResumeLedgerEntry.CurrentSchemaVersion
             ? entry with { State = ResumeState.Interrupted, LastError = NewerSchemaReason }
             : entry;
+    }
+
+    static bool WellFormed(string json) {
+        try {
+            using var document = JsonDocument.Parse(json);
+            var root = document.RootElement;
+
+            return root.ValueKind == JsonValueKind.Object
+                && root.TryGetProperty("agent_id", out var agentId) && agentId.ValueKind == JsonValueKind.String
+                && root.TryGetProperty("launch", out var launch) && launch.ValueKind == JsonValueKind.Object;
+        } catch (JsonException) {
+            return false;
+        }
     }
 
     static void Quarantine(string path) {
