@@ -237,9 +237,11 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
             return;
         }
 
-        var text = NonEmpty(ResultText(step, type))
+        // A canceled edit was never made, whatever text the step carries.
+        var text = canceled && type == "CODE_ACTION" ? CodeChangeNotApplied
+                 : NonEmpty(ResultText(step, type))
                 ?? ErrorText(step)
-                ?? (!errored && type == "CODE_ACTION" ? canceled ? CodeChangeNotApplied : CodeActionSummary(Obj(step, "codeAction")) : null);
+                ?? (!errored && type == "CODE_ACTION" ? CodeActionSummary(Obj(step, "codeAction")) : null);
         text = WithoutTimestampHeader(text ?? "");
 
         var failed = errored || (type == "RUN_COMMAND" && Obj(step, "runCommand") is { } run && Count(run, "exitCode") != 0);

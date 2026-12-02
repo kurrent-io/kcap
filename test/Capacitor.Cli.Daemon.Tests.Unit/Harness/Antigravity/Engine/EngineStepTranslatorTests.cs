@@ -379,11 +379,13 @@ public class EngineStepTranslatorTests {
     /// <summary>A code change the engine canceled without an interrupt, after a denied permission for one, was never
     /// made, so it must not read as applied.</summary>
     [Test]
-    public async Task A_canceled_code_change_reads_as_not_applied() {
+    [Arguments("")]
+    [Arguments(",'resultString':'Edited a.cs'")]
+    public async Task A_canceled_code_change_reads_as_not_applied(string text) {
         var translator = new EngineStepTranslator(null, cwd: "/work");
 
         var envelopes = translator.Apply(StepFrame("CORTEX_STEP_STATUS_CANCELED", "CORTEX_STEP_TYPE_CODE_ACTION",
-            "'metadata':{'toolCall':{'id':'c7','name':'write_file'}},'codeAction':{'actionResult':{'edit':{'absoluteUri':'file:///work/a.cs'}},'diffStats':{'additions':3}}"));
+            "'metadata':{'toolCall':{'id':'c7','name':'write_file'}},'codeAction':{'actionResult':{'edit':{'absoluteUri':'file:///work/a.cs'}},'diffStats':{'additions':3}" + text + "}"));
 
         await Assert.That((envelopes[0].ToolResult, envelopes[0].ToolIsError)).IsEqualTo(("The code change was not applied", false));
     }
