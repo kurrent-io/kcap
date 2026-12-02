@@ -4,6 +4,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Cli.Daemon.Tests.Unit.Services;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -662,16 +663,6 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That((rt.Vendor, rt.EmitsTerminalOutput, rt.Pid, rt.AcpSessionId)).IsEqualTo(("antigravity", false, 4242, "cascade-1"));
     }
 
-    static async Task Until(Func<bool> condition) {
-        var wall = Stopwatch.StartNew();
-
-        while (!condition()) {
-            if (wall.Elapsed > TimeSpan.FromSeconds(10)) throw new TimeoutException("Condition never held.");
-
-            await Task.Delay(10);
-        }
-    }
-
     /// <summary>A RUNNING with no turn open is the engine re-invoking the model after a background command finished:
     /// it must read as working, then as waiting once IDLE arrives. The user turn first makes the agent wait, so the
     /// self-started run has a wait to clear.</summary>
@@ -686,15 +677,15 @@ public class AntigravityEngineRuntimeTests {
         stream.TryWrite(EngineFrames.CommandCall(1, "bg-1"));
         stream.TryWrite(EngineFrames.Status("IDLE"));
         await Idle(rt);
-        await Until(() => clock.AwaitingInput);
+        await WaitHarness.PollUntilAsync(() => clock.AwaitingInput);
 
         stream.TryWrite(EngineFrames.CommandResult(2, "bg-1", "DONE", "built"));
-        await Until(() => clock.TurnInFlight);
+        await WaitHarness.PollUntilAsync(() => clock.TurnInFlight);
         await Assert.That(clock.AwaitingInput).IsFalse();
 
         stream.TryWrite(EngineFrames.Planner(3, "The build finished."));
         stream.TryWrite(EngineFrames.Status("IDLE"));
-        await Until(() => !clock.TurnInFlight);
+        await WaitHarness.PollUntilAsync(() => !clock.TurnInFlight);
         await Assert.That(clock.AwaitingInput).IsTrue();
         await Assert.That(rt.HasExited).IsFalse();
     }
@@ -709,7 +700,7 @@ public class AntigravityEngineRuntimeTests {
 
         stream.TryWrite(EngineFrames.CommandCall(1, "call-1"));
         await Assert.That((await NextOf(rt, AcpEventKind.ToolCall)).ToolCallId).IsEqualTo("call-1");
-        await Until(() => clock.TurnInFlight);
+        await WaitHarness.PollUntilAsync(() => clock.TurnInFlight);
 
         await rt.SendSpecialKeyAsync("Escape");
 
@@ -719,7 +710,7 @@ public class AntigravityEngineRuntimeTests {
         stream.TryWrite(EngineFrames.Status("IDLE"));
         var settled = await NextOf(rt, AcpEventKind.ToolResult);
         await Assert.That((settled.ToolCallId, settled.ToolIsError)).IsEqualTo(("call-1", true));
-        await Until(() => clock.AwaitingInput);
+        await WaitHarness.PollUntilAsync(() => clock.AwaitingInput);
         await Assert.That(clock.TurnInFlight).IsFalse();
         await Assert.That(rt.HasExited).IsFalse();
     }
@@ -732,7 +723,7 @@ public class AntigravityEngineRuntimeTests {
         rt.ActivityClock = clock;
         var stream = await client.NextSubscription();
         stream.TryWrite(EngineFrames.Status("RUNNING"));
-        await Until(() => clock.TurnInFlight);
+        await WaitHarness.PollUntilAsync(() => clock.TurnInFlight);
 
         var written = rt.SendUserInputAndWaitForWriteAsync("next");
         var idle    = rt.WaitForTurnIdleAsync(CancellationToken.None);
@@ -745,5 +736,79 @@ public class AntigravityEngineRuntimeTests {
         await written.WaitAsync(TimeSpan.FromSeconds(10));
         await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(1);
         await Assert.That(clock.TurnInFlight).IsTrue();
+    }
+
+    /// <summary>A client whose first cancel is held until the returned source is completed.</summary>
+    static (FakeEngineClient Client, TaskCompletionSource<JsonElement> Release) HeldCancelClient() {
+        var release = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancels = 0;
+        var client  = new FakeEngineClient {
+            Handler = (method, _, _) => method == "CancelCascadeInvocation" && Interlocked.Increment(ref cancels) == 1
+                ? release.Task
+                : FakeEngineClient.Default(method),
+        };
+
+        return (client, release);
+    }
+
+    /// <summary>An interrupted user turn's worker stamps its end only once its cancel returns; by then the engine may
+    /// have started a run of its own, which that late stamp must not end.</summary>
+    [Test]
+    public async Task A_user_turn_ending_after_its_cancel_returns_leaves_a_later_self_started_run_in_flight() {
+        var (client, release) = HeldCancelClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var clock  = new AgentActivityClock(new FakeTimeProvider());
+        rt.ActivityClock = clock;
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("first");
+        stream.TryWrite(EngineFrames.Status("RUNNING"));
+
+        var escape = rt.SendSpecialKeyAsync("Escape");
+        await client.NextCall("CancelCascadeInvocation");
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        stream.TryWrite(EngineFrames.Planner(2, "Picking the build back up."));
+        stream.TryWrite(EngineFrames.Planner(3, "Still going."));
+        // Frames are handled in order, so the second one's text proves the first opened the run.
+        await Assert.That((await NextOf(rt, AcpEventKind.AssistantText)).Text).IsEqualTo("Picking the build back up.");
+        await Assert.That((await NextOf(rt, AcpEventKind.AssistantText)).Text).IsEqualTo("Still going.");
+
+        release.TrySetResult(EngineFrames.Json("{}"));
+        await escape;
+        await Task.Delay(200);
+
+        await Assert.That(clock.TurnInFlight).IsTrue();
+        await Assert.That(clock.AwaitingInput).IsFalse();
+
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        await WaitHarness.PollUntilAsync(() => clock.AwaitingInput);
+        await Assert.That(clock.TurnInFlight).IsFalse();
+    }
+
+    /// <summary>The cancel names the cascade, so one still out when the engine starts a run of its own ends that run
+    /// too, and the run's open calls settle as interrupted.</summary>
+    [Test]
+    public async Task A_self_started_run_opened_while_a_cancel_is_out_settles_as_interrupted_when_it_lands() {
+        var (client, release) = HeldCancelClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("first");
+        stream.TryWrite(EngineFrames.Status("RUNNING"));
+
+        var escape = rt.SendSpecialKeyAsync("Escape");
+        await client.NextCall("CancelCascadeInvocation");
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        stream.TryWrite(EngineFrames.CommandCall(2, "s-call"));
+        stream.TryWrite(EngineFrames.Planner(3, "Running it."));
+        await Assert.That((await NextOf(rt, AcpEventKind.ToolCall)).ToolCallId).IsEqualTo("s-call");
+        await NextOf(rt, AcpEventKind.AssistantText);
+
+        release.TrySetResult(EngineFrames.Json("{}"));
+        await escape;
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+
+        var settled = await NextOf(rt, AcpEventKind.ToolResult);
+        await Assert.That((settled.ToolCallId, settled.ToolResult, settled.ToolIsError))
+            .IsEqualTo(("s-call", "[Request interrupted by user for tool use]", true));
+        await Assert.That(rt.HasExited).IsFalse();
     }
 }
