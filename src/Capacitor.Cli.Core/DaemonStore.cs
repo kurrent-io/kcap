@@ -147,6 +147,10 @@ public sealed partial class DaemonStore(string directory) {
     public string RetiringMarkerPath(string daemonName) =>
         Path.Combine(StateDirectory(daemonName), "retiring.json");
 
+    /// <summary>The agents a keep-agents stop ended, owned end to end by <see cref="Resume.KeepStopReport"/>.</summary>
+    public string KeepStopReportPath(string daemonName) =>
+        Path.Combine(StateDirectory(daemonName), "keep-stop-report.json");
+
     /// <summary>The per-daemon resume ledger directory.</summary>
     public string ResumeDirectory(string daemonName) => Path.Combine(StateDirectory(daemonName), "resume");
 
