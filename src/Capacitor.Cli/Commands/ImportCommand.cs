@@ -563,6 +563,44 @@ class ImportCommand(
         internal int Eligible => New + Partial;
     }
 
+    /// <summary>The counts the confirmation summary shows for <paramref name="scoped"/>: a session the capture scope
+    /// excludes is left out first, then one dated before <paramref name="since"/>, by the same rule <c>--since</c>
+    /// applies later.</summary>
+    internal static ImportConfirmationCounts ConfirmationCounts(
+            IEnumerable<(string SessionId, DateTimeOffset? StartedAt)>  scoped,
+            IReadOnlySet<string>                                        ignored,
+            DateOnly?                                                   since,
+            IReadOnlyDictionary<string, (string Owner, string Name)?>   resolved
+        ) {
+        var repos    = new List<string>();
+        var seen     = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var inRepos  = 0;
+        var outside  = 0;
+        var excluded = 0;
+        var before   = 0;
+
+        foreach (var (sessionId, startedAt) in scoped) {
+            if (ignored.Contains(sessionId)) {
+                excluded++;
+                continue;
+            }
+
+            if (since is { } cutoff && startedAt is { } at && DateOnly.FromDateTime(at.UtcDateTime) < cutoff) {
+                before++;
+                continue;
+            }
+
+            if (resolved.GetValueOrDefault(sessionId) is { } repo) {
+                inRepos++;
+                if (seen.Add($"{repo.Owner}/{repo.Name}")) repos.Add($"{repo.Owner}/{repo.Name}");
+            } else {
+                outside++;
+            }
+        }
+
+        return new(inRepos, repos, outside, excluded, before, since);
+    }
+
     /// <summary>
     /// The line that makes a capped run's split visible before it starts, so the batch it imports is not
     /// read as all the work there was.
@@ -1197,12 +1235,18 @@ class ImportCommand(
             ? "private (--private)"
             : defaultVisibility is { } stamped ? $"{stamped} (from profile)" : "the server's default";
 
+        var confirmationCounts = ConfirmationCounts(
+            sources.SelectMany((src, i) => filteredPerSource[i].Select(d => (d.SessionId, since is null ? null : src.DiscoveryAge(d)))),
+            ignored,
+            since,
+            resolved);
+
         if (!ImportScopePrompt.PromptConfirm(
                 console.Ansi,
                 console.Error,
                 scope,
-                totalAfterScope,
-                sampleRepos,
+                skip,
+                confirmationCounts,
                 visibilityDesc,
                 skipConfirmation,
                 display.Indented

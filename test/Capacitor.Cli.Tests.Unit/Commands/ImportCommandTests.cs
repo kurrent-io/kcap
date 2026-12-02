@@ -70,4 +70,54 @@ public class ImportCommandTests {
         await Assert.That(meta.Cwd).IsEqualTo("/home/user/project");
         await Assert.That(meta.Model).IsEqualTo("opus");
     }
+
+    // --- ConfirmationCounts ---
+
+    /// <summary>The bench's case: the summary counted every scoped session while the import considered only those
+    /// the settings and the --since window kept.</summary>
+    [Test]
+    public async Task ConfirmationCounts_leaves_out_excluded_and_older_sessions_and_splits_out_the_ones_in_no_repository() {
+        var since = new DateOnly(2026, 11, 16);
+        var at    = new DateTimeOffset(2026, 11, 17, 9, 0, 0, TimeSpan.Zero);
+
+        var counts = ImportCommand.ConfirmationCounts(
+            [
+                ("ignored", at),
+                ("old", at.AddDays(-5)),
+                ("undated", null),
+                ("in-shop", at),
+                ("in-shop-too", at),
+                ("scratch", at),
+            ],
+            new HashSet<string>(StringComparer.Ordinal) { "ignored" },
+            since,
+            new Dictionary<string, (string Owner, string Name)?>(StringComparer.Ordinal) {
+                ["ignored"]     = ("acme", "secret"),
+                ["old"]         = ("acme", "shop"),
+                ["undated"]     = ("acme", "billing"),
+                ["in-shop"]     = ("acme", "shop"),
+                ["in-shop-too"] = ("ACME", "Shop"),
+                ["scratch"]     = null,
+            });
+
+        await Assert.That(counts.Matched).IsEqualTo(4);
+        await Assert.That(counts.InRepos).IsEqualTo(3);
+        await Assert.That(counts.Repos).IsEquivalentTo(["acme/billing", "acme/shop"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(counts.OutsideRepo).IsEqualTo(1);
+        await Assert.That(counts.ExcludedBySettings).IsEqualTo(1);
+        await Assert.That(counts.BeforeSince).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task ConfirmationCounts_without_since_keeps_every_dated_session() {
+        var counts = ImportCommand.ConfirmationCounts(
+            [("a", DateTimeOffset.UnixEpoch)],
+            new HashSet<string>(),
+            null,
+            new Dictionary<string, (string Owner, string Name)?>());
+
+        await Assert.That(counts.Matched).IsEqualTo(1);
+        await Assert.That(counts.OutsideRepo).IsEqualTo(1);
+        await Assert.That(counts.BeforeSince).IsEqualTo(0);
+    }
 }

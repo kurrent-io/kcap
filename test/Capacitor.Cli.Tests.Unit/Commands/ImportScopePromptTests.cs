@@ -86,12 +86,15 @@ public class ImportScopePromptTests {
 
     // --- FormatSummary ---
 
+    static ImportConfirmationCounts Counts(int inRepos, string[] repos, int outside = 0, int excluded = 0, int before = 0, DateOnly? since = null) =>
+        new(inRepos, repos, outside, excluded, before, since);
+
     [Test]
     public async Task FormatSummary_All_scope() {
         var s = ImportScopePrompt.FormatSummary(
             scope: new ImportScope.All(),
-            matchedCount: 47,
-            repoSamples: ["EventStore/kcap", "EventStore/kurrentdb"],
+            skip: null,
+            counts: Counts(47, ["EventStore/kcap", "EventStore/kurrentdb"]),
             visibilityDescription: "org_public (from profile)"
         );
 
@@ -107,8 +110,8 @@ public class ImportScopePromptTests {
     public async Task FormatSummary_indent_shifts_the_label_with_the_rows_under_it() {
         var s = ImportScopePrompt.FormatSummary(
             scope: new ImportScope.All(),
-            matchedCount: 47,
-            repoSamples: ["EventStore/kcap"],
+            skip: null,
+            counts: Counts(47, ["EventStore/kcap"]),
             visibilityDescription: "org_public (from profile)",
             indent: "  "
         );
@@ -123,8 +126,8 @@ public class ImportScopePromptTests {
     public async Task FormatSummary_Org_includes_org_name() {
         var s = ImportScopePrompt.FormatSummary(
             scope: new ImportScope.Org("EventStore"),
-            matchedCount: 5,
-            repoSamples: ["EventStore/kcap"],
+            skip: null,
+            counts: Counts(5, ["EventStore/kcap"]),
             visibilityDescription: "private (--private)"
         );
 
@@ -136,8 +139,8 @@ public class ImportScopePromptTests {
     public async Task FormatSummary_Repo_includes_owner_name() {
         var s = ImportScopePrompt.FormatSummary(
             scope: new ImportScope.Repo("EventStore", "kcap"),
-            matchedCount: 3,
-            repoSamples: ["EventStore/kcap"],
+            skip: null,
+            counts: Counts(3, ["EventStore/kcap"]),
             visibilityDescription: "org_public (from profile)"
         );
 
@@ -150,8 +153,8 @@ public class ImportScopePromptTests {
         // nowhere else — and with --yes this text is the only record of the run.
         var s = ImportScopePrompt.FormatSummary(
             scope: new ImportScope.Repo([("EventStore", "kcap"), ("EventStore", "gaffer")]),
-            matchedCount: 3,
-            repoSamples: ["EventStore/kcap"],
+            skip: null,
+            counts: Counts(3, ["EventStore/kcap"]),
             visibilityDescription: "org_public (from profile)"
         );
 
@@ -165,8 +168,8 @@ public class ImportScopePromptTests {
 
         var s = ImportScopePrompt.FormatSummary(
             scope: new ImportScope.All(),
-            matchedCount: 50,
-            repoSamples: samples,
+            skip: null,
+            counts: Counts(50, samples),
             visibilityDescription: "org_public (from profile)"
         );
 
@@ -174,5 +177,77 @@ public class ImportScopePromptTests {
         await Assert.That(s).Contains("EventStore/r5");
         await Assert.That(s).DoesNotContain("EventStore/r6");
         await Assert.That(s).Contains("+4 more");
+    }
+
+    [Test]
+    public async Task FormatSummary_names_what_a_skip_leaves_out_of_everything() {
+        var s = ImportScopePrompt.FormatSummary(
+            scope: new ImportScope.All(),
+            skip: new ImportSkip([], ["secret-project"]),
+            counts: Counts(2, ["acme/shop"]),
+            visibilityDescription: "the server's default"
+        );
+
+        await Assert.That(s).Contains("scope:   everything except secret-project");
+    }
+
+    [Test]
+    public async Task FormatSummary_names_a_skip_after_a_narrower_scope() {
+        var s = ImportScopePrompt.FormatSummary(
+            scope: new ImportScope.Org("acme"),
+            skip: new ImportSkip([("acme", "legacy")], []),
+            counts: Counts(2, ["acme/shop"]),
+            visibilityDescription: "the server's default"
+        );
+
+        await Assert.That(s).Contains("scope:   org repos only (acme), except acme/legacy");
+    }
+
+    [Test]
+    public async Task FormatSummary_counts_a_session_outside_any_repository_apart() {
+        var s = ImportScopePrompt.FormatSummary(
+            scope: new ImportScope.All(),
+            skip: null,
+            counts: Counts(2, ["acme/shop"], outside: 1),
+            visibilityDescription: "the server's default"
+        );
+
+        await Assert.That(s).Contains("matched: 3 sessions: 2 across 1 repo, 1 outside any repository");
+    }
+
+    [Test]
+    public async Task FormatSummary_says_when_every_session_is_outside_a_repository() {
+        var s = ImportScopePrompt.FormatSummary(
+            scope: new ImportScope.All(),
+            skip: null,
+            counts: Counts(0, [], outside: 2),
+            visibilityDescription: "the server's default"
+        );
+
+        await Assert.That(s).Contains("matched: 2 sessions, all outside any repository");
+    }
+
+    [Test]
+    public async Task FormatSummary_names_what_settings_and_since_leave_out() {
+        var s = ImportScopePrompt.FormatSummary(
+            scope: new ImportScope.All(),
+            skip: null,
+            counts: Counts(3, ["acme/shop"], excluded: 1, before: 4, since: new DateOnly(2026, 11, 16)),
+            visibilityDescription: "the server's default"
+        );
+
+        await Assert.That(s).Contains("left out: 1 excluded by your settings, 4 started before 2026-11-16");
+    }
+
+    [Test]
+    public async Task FormatSummary_has_no_left_out_line_when_nothing_is_left_out() {
+        var s = ImportScopePrompt.FormatSummary(
+            scope: new ImportScope.All(),
+            skip: null,
+            counts: Counts(3, ["acme/shop"], since: new DateOnly(2026, 11, 16)),
+            visibilityDescription: "the server's default"
+        );
+
+        await Assert.That(s).DoesNotContain("left out:");
     }
 }
