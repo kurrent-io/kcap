@@ -611,6 +611,9 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// <summary>Raw <see cref="HubConnection.StartAsync"/> — a seam for the same reason.</summary>
     internal virtual Task StartHubAsync(CancellationToken ct) => _hub.StartAsync(ct);
 
+    /// <summary>Test-only: the stopping token <see cref="ConnectAsync"/> would take, without its registration.</summary>
+    internal void UseStoppingTokenForTest(CancellationToken stopping) => _ct = stopping;
+
     /// <summary>Raw <see cref="HubConnection.StopAsync"/> — a seam so
     /// <see cref="ForceReconnectAsync"/>'s wedged-transport cap is unit-testable.</summary>
     internal virtual Task StopHubAsync(CancellationToken ct) => _hub.StopAsync(ct);
