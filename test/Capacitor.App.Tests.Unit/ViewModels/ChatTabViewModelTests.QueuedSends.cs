@@ -963,6 +963,31 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// The file can appear with that echo half written: a read that finds no complete line must not
+    /// measure the send from past it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_first_line_still_being_written_acknowledges_a_send_made_before_the_transcript_existed() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                var path = Tmp.PathTo("missing.jsonl");
+                await h.PushAsync(Dto(path));
+                h.Chat.ComposerText = "hello";
+                var send = h.Chat.SendCommand.Execute().ToTask();
+                input.Pending!.SetResult(ChatSendOutcome.Accepted);
+                await send;
+                File.WriteAllText(path, UserLine);
+                await h.TickAsync();
+                await Assert.That(h.Chat.HasQueuedMessages).IsTrue();
+                File.AppendAllText(path, "\n");
+                await h.TickAsync();
+                await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task A_preexisting_partial_line_cannot_acknowledge_a_send() {

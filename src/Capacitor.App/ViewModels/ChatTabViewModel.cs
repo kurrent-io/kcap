@@ -2255,11 +2255,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             RefreshActivityNote();
         }
         // A send made before the transcript existed is measured from the first line it delivers:
-        // an agent that creates the file on its first prompt writes that prompt's echo there. A read with
-        // nothing new measures it from where the feed's history ends, so later empty polls can be skipped.
-        if ((read.Lines is [{ Offset: var start }, ..] ? start : read.SnapshotOffset) is { } anchor)
+        // an agent that creates the file on its first prompt writes that prompt's echo there. A read with no
+        // complete line names no baseline: its snapshot can already include the echo, half written.
+        if (read.Lines is [{ Offset: var start }, ..])
             foreach (var queued in Tracked.Where(q => q is { HasBaseline: false, IsForeign: false }))
-                queued.Anchor(_inputGeneration, anchor);
+                queued.Anchor(_inputGeneration, start);
         return true;
     }
 
