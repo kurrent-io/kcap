@@ -33,6 +33,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         public int?   ExitWith           { get; init; }
         public TimeSpan StartDelay       { get; init; }
         public bool     Unkillable       { get; init; }
+        public Task?    TerminateHold    { get; init; }
 
         public RuntimeStartContext? Context    { get; private set; }
         public FakeAcpRuntime?      AcpRuntime { get; private set; }
@@ -55,7 +56,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
             }
 
             PtyRuntime = new FakeHostedAgentRuntime(Vendor, emitsTerminalOutput: true) {
-                ExitCode = ExitWith ?? 0, IgnoresTerminate = Unkillable,
+                ExitCode = ExitWith ?? 0, IgnoresTerminate = Unkillable, TerminateHold = TerminateHold,
                 // A pid no real process can have, so cleanup's own liveness check never reaches one.
                 Pid = Unkillable ? int.MaxValue : 0, StartIdentity = Unkillable ? "test-identity" : null,
             };
@@ -240,6 +241,24 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await WaitHarness.PollUntilAsync(() => f.Orch.GetAgentForTest(AgentId)?.Status is null or "Completed" or "Failed");
         await Assert.That(f.Orch.ResumeLedger!.TryRead(AgentId)).IsNull();
         await Assert.That(File.Exists(Path.Combine(f.Checkout, "work.txt"))).IsTrue();
+    }
+
+    /// <summary>The retired runtime's exit is handled before the kill returns, so the exit path judges a process that
+    /// died moments after it started. The resume has already claimed the failure, so its reason is the only one sent.</summary>
+    [Test]
+    public async Task A_retired_agent_whose_exit_is_handled_first_is_reported_once() {
+        var unregistered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var factory      = new LoadableFactory("claude") { StartDelay = TimeSpan.FromMilliseconds(400), TerminateHold = unregistered.Task };
+        var server = new CaptureServerConnection {
+            RenewHandoff        = (_, _) => Task.FromResult(factory.Starts == 0),
+            OnAgentUnregistered = () => unregistered.TrySetResult(),
+        };
+        await using var f = new Fixture(Tmp, factory, server, readiness: TimeSpan.FromSeconds(5));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+
+        await Assert.That(unregistered.Task.IsCompleted).IsTrue();
+        await Assert.That(f.Failures()).IsEquivalentTo([$"{ResumeInPlaceRefusals.Failed}: source_lease_lost"]);
     }
 
     /// <summary>A lease lost while the readiness window runs, after the agent started, still fails the resume.</summary>

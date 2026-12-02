@@ -47,7 +47,7 @@ Subcommands:
                             A provider's key is read from its variable (ANTHROPIC_API_KEY, OPENAI_API_KEY,
                             OPENROUTER_API_KEY, COHERE_API_KEY) or asked for, never taken from the command
                             line; the server tries it once before storing anything.
-      --model <model>       A provider's model. Without it the server's default runs (gpt-5-mini for OpenAI).
+      --model <model>       A provider's model. Without it the server's default runs (gpt-6-luna for OpenAI).
       --import-outcomes     Imported sessions also get a summary of what each achieved, at the server's daily
                             pace for background work on imports. --no-import-outcomes turns that off.
       --json                One JSON object on stdout, for the desktop app.
