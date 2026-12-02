@@ -822,6 +822,31 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(runtime.UserInputs).IsEmpty();
     }
 
+    /// <summary>A stop that lands while the launch waits on its registration stands: the launch does not report the
+    /// stopping agent Running after it.</summary>
+    [Test]
+    public async Task A_stop_during_registration_is_not_followed_by_running() {
+        var server = new CaptureServerConnection {
+            AgentRegisteredEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+            AgentRegisteredGate    = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously),
+        };
+        var f = Build(server: server);
+        await using var _ = f.Orch;
+        Entry(f, "stopped-early");
+
+        f.Orch.LoadResumeLedger();
+        var resuming = f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        await server.AgentRegisteredEntered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        var agent = f.Orch.GetAgentForTest("stopped-early")!;
+        var stop  = f.Orch.HandleServerStopAgentForTest("stopped-early");
+        await WaitHarness.PollUntilAsync(() => agent.StopRequested);
+        server.AgentRegisteredGate.SetResult();
+        await WaitHarness.WaitBoundedAsync(stop, "the stop");
+        await WaitHarness.WaitBoundedAsync(resuming, "the resume lane");
+
+        await Assert.That(server.StatusChangedCalls).DoesNotContain(("stopped-early", "Running"));
+    }
+
     /// <summary>A message mid-delivery leaves the agent waiting until its write lands, so the check before the
     /// delivery section passes. The wait ends inside the section here: a check anywhere earlier cannot see it.</summary>
     [Test]

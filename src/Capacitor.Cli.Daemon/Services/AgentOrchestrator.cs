@@ -3769,15 +3769,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             if (!agent.IsServerSilent && string.Equals(cmd.Vendor, "claude", StringComparison.OrdinalIgnoreCase) && cmd.Kind == LaunchKind.Default)
                 _ = ProbeClaudeCommandsAsync(agentId, worktree.Path, agent.Account);
 
-            // A runtime with no terminal output (ACP/cursor) has no output-chunk signal to flip
-            // Starting→Running on — ReadAgentOutputAsync's read loop never yields a byte for such
-            // a runtime, so without this the agent would sit in "Starting" until the heartbeat's
-            // StartupTimeout auto-stops it as stuck (Fix B/E). Flip to Running immediately:
-            // the runtime factory's StartAsync already completed the ACP initialize/session-new
-            // handshake by the time we get here, so the session really is established. PTY
-            // runtimes are unaffected — they keep the existing on-first-chunk flip in
-            // ReadAgentOutputAsync unchanged.
-            if (!runtime.EmitsTerminalOutput) {
+            // A runtime with no terminal output never yields the output chunk that flips a PTY agent to Running, so it flips
+            // here, its handshake done; left Starting, the heartbeat would stop it as stuck. A stop that landed during the
+            // registration stands: Running sent after it would report a dying agent live.
+            bool stopping;
+            lock (_ledgerLock) stopping = agent.StopRequested;
+
+            if (!runtime.EmitsTerminalOutput && !stopping) {
                 SetAgentStatus(agent, "Running");
                 agent.HasReceivedOutput = true;
                 if (!agent.IsServerSilent) TrySendAgentStatus(agent, "Running", null, out _);
