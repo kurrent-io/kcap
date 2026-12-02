@@ -52,6 +52,9 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     /// even for a turn that then runs for minutes), so this bounds only a wedged engine.</summary>
     internal static readonly TimeSpan SendBound = TimeSpan.FromSeconds(30);
 
+    // The engine stamps a step with its own clock; the margin keeps a message it took from reading as older than its send.
+    static readonly TimeSpan ClockSkew = TimeSpan.FromSeconds(1);
+
     // A resubscribe waits first, doubling up to the cap, so an engine that closes every stream right after its
     // snapshot is not resubscribed in a loop; a stream that stayed open past StableStream starts the delay over.
     static readonly TimeSpan FirstResubscribeDelay = TimeSpan.FromSeconds(1);
@@ -302,6 +305,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             _writer.Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), pending.Text) with { DispatchId = pending.DispatchId }, activity: null);
 
             Exception? failed = null;
+            var        sentAt = _time.GetUtcNow() - ClockSkew;
 
             try {
                 using var bound  = new CancellationTokenSource(SendBound, _time);
@@ -311,12 +315,12 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 failed = ex;
             }
 
-            // A refusal is definite, but a lost answer or a timeout may follow the engine accepting the message: the
-            // turn stays open while the engine is running it, so queued input and Escape still apply to that run.
+            // A refusal is definite, but a lost answer or a timeout may follow the engine taking the message: the turn
+            // then stays open, so queued input and Escape still apply to that run.
             if (failed is not null) {
-                var running = failed is LanguageServerRpcException ? false : await RunningAfterLostSendAsync(ct).ConfigureAwait(false);
+                var took = failed is LanguageServerRpcException ? false : await TookAfterLostSendAsync(pending.Text, sentAt, ct).ConfigureAwait(false);
 
-                if (running is null) {
+                if (took is null) {
                     _logger.LogError(failed, "Antigravity engine: the engine stopped answering (cascade={CascadeId}); failing the agent.", _cascadeId);
                     EmitDaemonNotice(new AcpEventEnvelope(
                         Kind: AcpEventKind.SystemNote,
@@ -327,7 +331,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                     return;
                 }
 
-                if (running == false) {
+                if (took == false) {
                     _logger.LogWarning(failed, "Antigravity engine: the engine refused a message (cascade={CascadeId}).", _cascadeId);
                     EmitDaemonNotice(new AcpEventEnvelope(
                         Kind: AcpEventKind.SystemNote,
@@ -339,7 +343,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                     return;
                 }
 
-                _logger.LogWarning(failed, "Antigravity engine: the engine is running a message whose send failed (cascade={CascadeId}).", _cascadeId);
+                _logger.LogWarning(failed, "Antigravity engine: the engine took a message whose send failed (cascade={CascadeId}).", _cascadeId);
             }
 
             TaskCompletionSource? cancel;
@@ -376,16 +380,16 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         }
     }
 
-    /// <summary>Whether the cascade is running, read once a send's answer was lost; null when the engine does not
-    /// answer that either.</summary>
-    async Task<bool?> RunningAfterLostSendAsync(CancellationToken ct) {
+    /// <summary>Whether the engine took a message whose send's answer was lost; null when the engine does not answer
+    /// that either.</summary>
+    async Task<bool?> TookAfterLostSendAsync(string text, DateTimeOffset since, CancellationToken ct) {
         try {
             using var bound  = new CancellationTokenSource(AnswerBound, _time);
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
 
-            return await _client.GetRunStatusAsync(_cascadeId, linked.Token).WaitAsync(AnswerBound, _time, ct).ConfigureAwait(false) == RunningStatus;
+            return await _client.TookMessageAsync(_cascadeId, text, since, linked.Token).WaitAsync(AnswerBound, _time, ct).ConfigureAwait(false);
         } catch (Exception ex) when (!ct.IsCancellationRequested) {
-            _logger.LogWarning(ex, "Antigravity engine: could not read the cascade's run status (cascade={CascadeId}).", _cascadeId);
+            _logger.LogWarning(ex, "Antigravity engine: could not read the cascade after a lost send (cascade={CascadeId}).", _cascadeId);
 
             return null;
         }

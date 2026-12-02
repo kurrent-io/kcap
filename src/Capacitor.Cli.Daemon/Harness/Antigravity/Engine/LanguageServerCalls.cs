@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 
 namespace Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
@@ -126,8 +127,32 @@ internal static class LanguageServerCalls {
         return reply;
     }
 
-    public static async Task<string?> GetRunStatusAsync(this ILanguageServerClient client, string cascadeId, CancellationToken ct) =>
-        StringAt(await client.GetTrajectoryAsync(cascadeId, ct), "status");
+    /// <summary>Whether the engine took a message: the cascade is running, or holds a user input with this text
+    /// created at or after <paramref name="since"/>. A message is not taken until it is a step of the cascade.</summary>
+    public static async Task<bool> TookMessageAsync(
+            this ILanguageServerClient client,
+            string                     cascadeId,
+            string                     text,
+            DateTimeOffset             since,
+            CancellationToken          ct
+        ) {
+        var reply = await client.GetTrajectoryAsync(cascadeId, ct);
+
+        if (StringAt(reply, "status") == "CASCADE_RUN_STATUS_RUNNING") return true;
+        if (!reply.GetProperty("trajectory").TryGetProperty("steps", out var steps) || steps.ValueKind != JsonValueKind.Array) return false;
+
+        foreach (var step in steps.EnumerateArray()) {
+            if (StringAt(step, "type") != "CORTEX_STEP_TYPE_USER_INPUT") continue;
+            if (!step.TryGetProperty("metadata", out var metadata)
+             || !DateTimeOffset.TryParse(StringAt(metadata, "createdAt"), CultureInfo.InvariantCulture, DateTimeStyles.RoundtripKind, out var created)
+             || created < since) continue;
+            if (!step.TryGetProperty("userInput", out var input) || !input.TryGetProperty("items", out var items) || items.ValueKind != JsonValueKind.Array) continue;
+
+            if (string.Concat(items.EnumerateArray().Select(item => StringAt(item, "text"))) == text) return true;
+        }
+
+        return false;
+    }
 
     public static async Task<string> GetTrajectoryIdAsync(this ILanguageServerClient client, string cascadeId, CancellationToken ct) =>
         StringAt((await client.GetTrajectoryAsync(cascadeId, ct)).GetProperty("trajectory"), "trajectoryId")!;

@@ -1,5 +1,6 @@
 using System.Runtime.CompilerServices;
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
@@ -563,19 +564,22 @@ public class AntigravityEngineRuntimeTests {
         await Idle(rt);
     }
 
-    /// <summary>A send whose answer is lost may still have reached the engine: while the engine runs it, it is the
-    /// turn, so the next message waits for it and Escape cancels it.</summary>
+    /// <summary>A send whose answer is lost may still have reached the engine. The engine running, or holding the
+    /// message as a step, shows it did: the message is the turn, so the next one waits for it and Escape cancels it.</summary>
     [Test]
-    public async Task A_lost_send_the_engine_is_running_stays_the_turn() {
+    [Arguments("""{"status":"CASCADE_RUN_STATUS_RUNNING","trajectory":{"trajectoryId":"traj-1"}}""")]
+    [Arguments("""{"status":"CASCADE_RUN_STATUS_IDLE","trajectory":{"trajectoryId":"traj-1","steps":[{"type":"CORTEX_STEP_TYPE_USER_INPUT","metadata":{"createdAt":"NOW"},"userInput":{"items":[{"text":"first"}]}}]}}""")]
+    public async Task A_lost_send_the_engine_took_stays_the_turn(string trajectory) {
+        var time   = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-02T10:00:00Z", CultureInfo.InvariantCulture));
         var lost   = 1;
         var client = new FakeEngineClient {
             Handler = (method, _, _) => method switch {
                 "SendUserCascadeMessage" when Interlocked.Decrement(ref lost) >= 0 => Task.FromException<JsonElement>(new IOException("reset")),
-                "GetCascadeTrajectory" => Task.FromResult(EngineFrames.Json("""{"status":"CASCADE_RUN_STATUS_RUNNING","trajectory":{"trajectoryId":"traj-1"}}""")),
+                "GetCascadeTrajectory" => Task.FromResult(EngineFrames.Json(trajectory.Replace("NOW", time.GetUtcNow().ToString("o")))),
                 _ => FakeEngineClient.Default(method),
             },
         };
-        await using var rt = Runtime(new FakeEngineProcess(), client);
+        await using var rt = Runtime(new FakeEngineProcess(), client, time: time);
         var stream = await client.NextSubscription();
 
         await rt.SendUserInputAndWaitForWriteAsync("first");
@@ -589,6 +593,29 @@ public class AntigravityEngineRuntimeTests {
         await second;
 
         await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(2);
+    }
+
+    /// <summary>Only the message itself counts: an idle engine holding an earlier input with the same text did not
+    /// take this one, and the user is told it was not delivered.</summary>
+    [Test]
+    [Arguments("""{"trajectory":{"trajectoryId":"traj-1"}}""")]
+    [Arguments("""{"status":"CASCADE_RUN_STATUS_IDLE","trajectory":{"trajectoryId":"traj-1","steps":[{"type":"CORTEX_STEP_TYPE_USER_INPUT","metadata":{"createdAt":"2026-12-02T09:59:00Z"},"userInput":{"items":[{"text":"go"}]}}]}}""")]
+    public async Task A_lost_send_the_engine_did_not_take_is_reported_undelivered(string trajectory) {
+        var time   = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-02T10:00:00Z", CultureInfo.InvariantCulture));
+        var client = new FakeEngineClient {
+            Handler = (method, _, _) => method switch {
+                "SendUserCascadeMessage" => Task.FromException<JsonElement>(new IOException("reset")),
+                "GetCascadeTrajectory"   => Task.FromResult(EngineFrames.Json(trajectory)),
+                _                        => FakeEngineClient.Default(method),
+            },
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client, time: time);
+        await client.NextSubscription();
+
+        await Assert.That(async () => await rt.SendUserInputAndWaitForWriteAsync("go")).Throws<IOException>();
+
+        await Assert.That(rt.HasExited).IsFalse();
+        await Idle(rt);
     }
 
     /// <summary>When the engine answers neither the send nor the status read, whether the message reached it cannot
