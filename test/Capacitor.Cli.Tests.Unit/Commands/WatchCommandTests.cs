@@ -20,6 +20,21 @@ public class CountFileLinesTests {
 }
 
 public class WatchCommandTests {
+    /// <summary>A watcher asked to stop posts no end, so it never reaches the successor its end paths arm. When another
+    /// process has claimed the session meanwhile (a relaunch's SessionStart found this watcher still draining and
+    /// spawned none), it arms one for that process; with no other claimant, or after an end of its own, it does not.</summary>
+    [Test]
+    [Arguments(true, null, "codex", null, 200, 100, true)]
+    [Arguments(true, null, "codex", null, 100, 100, false)]
+    [Arguments(true, null, "codex", null, null, 100, false)]
+    [Arguments(false, null, "codex", null, 200, 100, false)]
+    [Arguments(true, "parent_exited", "codex", null, 200, 100, false)]
+    [Arguments(true, null, "codex", "sub-1", 200, 100, false)]
+    [Arguments(true, null, "claude", null, 200, 100, false)]
+    public async Task A_stopped_watcher_arms_a_successor_only_for_another_claimed_process(
+            bool stopRequested, string? endReason, string vendor, string? agentId, int? claimant, int? parentPid, bool arms) =>
+        await Assert.That(WatchCommand.ArmsSuccessorOnStop(stopRequested, endReason, vendor, agentId, claimant, parentPid)).IsEqualTo(arms);
+
     /// <summary>A successor watcher can carry another run's identity, so a handed end is judged only as the run its hook
     /// named: against a ledger running epoch-2, the live run's own end goes through. An end that names no run is placed
     /// by its session, as an end with no epoch, so after a resume it is held rather than posted as the live run's.</summary>
