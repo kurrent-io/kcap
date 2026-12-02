@@ -45,7 +45,8 @@ class ErrorsCommand(ISessionsApi sessionsApi) {
     /// same indent, so a multi-line error stays inside its entry.</summary>
     internal static string Render(ErrorEntry error) {
         var sb       = new StringBuilder();
-        var label    = error.SessionSlug ?? SessionIds.Display(error.SessionId);
+        var id       = SessionIds.Display(error.SessionId);
+        var label    = error.SessionSlug is { Length: > 0 } slug && slug != id ? $"{slug} {id}" : id;
         var agentTag = error.AgentId is not null ? $" (agent {error.AgentId})" : "";
 
         sb.AppendLine($"  [{label}]{agentTag} #{error.EventNumber} {error.ToolName ?? "unknown"}");
