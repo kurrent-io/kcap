@@ -82,7 +82,8 @@ public class ShutdownAgentReportTests {
         orch.ShutdownIntent = ShutdownIntent.EndAgents;
 
         var tools = new ContextServerLaunch("ctx", "/bridge", ["read_log"], "/config");
-        AgentOrchestratorHarness.SeedAcpAgent(orch, "participant", new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: false), contextServer: tools);
+        var participant = AgentOrchestratorHarness.SeedAcpAgent(
+            orch, "participant", new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: false), contextServer: tools);
         AgentOrchestratorHarness.SeedAcpAgent(orch, "own", new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: false));
 
         await orch.DisposeAsync();
@@ -90,7 +91,31 @@ public class ShutdownAgentReportTests {
         await Assert.That(server.ShutdownSessionEnds).IsEquivalentTo(new[] { "own" });
         await Assert.That(server.ShutdownUnregisterReasons).Contains(("participant", AgentOrchestrator.KeptSessionStopDetail));
         await Assert.That(server.ShutdownUnregisterReasons).Contains(("own", AgentOrchestrator.DaemonShutdownStopReason));
-        await Assert.That(server.EndSessionReasons).IsEmpty();
+        await Assert.That(participant.PendingEndReason).IsEqualTo(AgentOrchestrator.StoppedKeepingSessionReason);
+    }
+
+    /// <summary>A private participant, one whose vendor cannot resume in place, and one a stop already reached are not kept:
+    /// nothing could resume the first two, and the stop under way decides the third's end.</summary>
+    [Test]
+    [Arguments("private")]
+    [Arguments("no-resume")]
+    [Arguments("stopping")]
+    public async Task An_end_agents_shutdown_keeps_no_participant_session_nothing_resumes(string exclusion) {
+        var server = new CaptureServerConnection();
+        var orch   = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            extraRuntimeFactories: [new InPlaceResumeFactory(resumes: exclusion != "no-resume")]);
+        orch.ShutdownIntent = ShutdownIntent.EndAgents;
+
+        var agent = AgentOrchestratorHarness.SeedAcpAgent(orch, "participant", new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: false),
+            isPrivate: exclusion == "private", contextServer: new ContextServerLaunch("ctx", "/bridge", ["read_log"], "/config"));
+        if (exclusion == "stopping") agent.StopRequested = true;
+
+        await orch.DisposeAsync();
+
+        await Assert.That(agent.PendingEndReason).IsNotEqualTo(AgentOrchestrator.StoppedKeepingSessionReason);
+        await Assert.That(agent.StopDetail).IsNotEqualTo(AgentOrchestrator.KeptSessionStopDetail);
+        if (exclusion != "private") await Assert.That(server.ShutdownSessionEnds).Contains("participant");
     }
 
     /// <summary>An agent whose own finalizer already ran has reported its real ending; a second stop
