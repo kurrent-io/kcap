@@ -1320,8 +1320,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             try {
                 var discarded = await _input.DiscardQueuedAsync(id, _lifetimeToken);
                 if (_lifetimeToken.IsCancellationRequested) return;
-                if (discarded) {
+                if (discarded != QueuedDiscard.Kept) {
                     if (_intakeNotice.Value == DiscardFailedNotice) Notice(null);
+                    if (discarded == QueuedDiscard.Taken)
+                        foreach (var (old, _) in _superseded.Where(pair => ReferenceEquals(pair.Replacement, message)).ToList()) AbsorbSuperseded(old);
                     RetireDiscarded(message);
                 } else if (_queueKey == queueKey) Notice(DiscardFailedNotice);
             } finally {

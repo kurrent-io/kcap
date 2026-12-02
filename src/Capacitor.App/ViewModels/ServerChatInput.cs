@@ -87,24 +87,23 @@ internal sealed class ServerChatInput : ChatInput {
     public override string? SenderUserId => SenderIdentity?.UserId;
     public override bool CanDiscardQueued => !_disposed && _laneState == ServerLaneState.Connected && _access == SessionAccessState.Established;
 
-    public override async Task<bool> DiscardQueuedAsync(Guid dispatchId, CancellationToken ct) {
-        if (!CanDiscardQueued || ct.IsCancellationRequested) return false;
+    public override async Task<QueuedDiscard> DiscardQueuedAsync(Guid dispatchId, CancellationToken ct) {
+        if (!CanDiscardQueued || ct.IsCancellationRequested) return QueuedDiscard.Kept;
         try {
             var outcome = await _lane.DiscardQueuedInputAsync(_agentId, dispatchId, ct);
-            if (outcome.Result == HubCallResult.Ok || IsAlreadyTaken(outcome)) return true;
+            if (outcome.Result == HubCallResult.Ok) return QueuedDiscard.Discarded;
+            if (IsAlreadyTaken(outcome)) return QueuedDiscard.Taken;
             Console.Error.WriteLine($"kcap: discard {dispatchId} failed: {outcome.Result}: {outcome.Reason}");
-            return false;
-        } catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
+            return QueuedDiscard.Kept;
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) { return QueuedDiscard.Kept; }
         catch (Exception ex) {
             Console.Error.WriteLine($"kcap: discard {dispatchId} failed: {ex.Message}");
-            return false;
+            return QueuedDiscard.Kept;
         }
     }
 
-    /// The server refuses to retire a message a hosted agent already has, since it still credits that message's
-    /// transcript line to its sender. Discard here only stops tracking, so the refusal is no reason to keep the row.
-    /// An attached agent's refusal is worded differently and keeps the row: its later delivery state, a rejection
-    /// among them, still has to reach the sender.
+    /// A hosted agent's refusal only. An attached agent's is worded differently and keeps the row: its later delivery
+    /// state, a rejection among them, still has to reach the sender.
     static bool IsAlreadyTaken(HubCallOutcome outcome) =>
         outcome is { Result: HubCallResult.Failed, Reason: { } reason } && reason.Contains(AlreadyTaken, StringComparison.Ordinal);
 

@@ -106,6 +106,43 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// <summary>A withdrawn retry hands the tray back the attempt it replaced; one the agent already has settles it
+    /// instead, since a resend of that attempt would reach the agent twice.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Discarding_a_retry_restores_its_predecessor_only_when_the_retry_was_withdrawn(bool taken) {
+        await RunOnUiAsync(async () => {
+            var lane = new FakeServerLane();
+            lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "u2"));
+            var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+            var session = new BehaviorSubject<ChatSessionInfo>(Session("s1"));
+            var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
+            var input = new ServerChatInput("a1", lane, access, session, hasTerminal: true, senderIdentity: Viewer("u2"));
+            var chat = new ChatTabViewModel(
+                "a1", AgentOrigin.Remote, session, Observable.Return<string[]?>(null), input, new NoAttachmentUploader(), _ => new ScriptedFeed { ResetNext = true },
+                new RecordingOpener(), new FakeTimeProvider(), new FakePermissionService(), new SessionRuns(new FakeTimeProvider()), serverQueue: queue);
+            await WaitUntilAsync(() => chat.HasSeed, what: "the seed");
+            chat.ComposerText = "same prompt";
+            await chat.SendCommand.Execute();
+            var original = chat.QueuedMessages.Single();
+            queue.OnNext([Item("same prompt", Guid.NewGuid())]);
+            queue.OnNext([]);
+            await chat.SendQueuedCommand.Execute(original);
+            var retry = Item("same prompt", Guid.NewGuid());
+            queue.OnNext([retry]);
+            lane.DiscardHandler = _ => Task.FromResult(taken
+                ? HubCallOutcome.Failed("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The agent already has that message, so it can no longer be discarded")
+                : HubCallOutcome.Ok);
+
+            await chat.DiscardQueuedCommand.Execute(chat.QueuedMessages.Single(q => q.DispatchId == retry.DispatchId));
+
+            await Assert.That(chat.QueuedMessages.Count).IsEqualTo(taken ? 0 : 1);
+            await chat.TeardownAsync();
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task A_held_send_is_discarded_through_the_server_and_an_unlisted_one_here() {
