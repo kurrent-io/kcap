@@ -1,4 +1,5 @@
 using System.Reactive;
+using System.Text.Json;
 using Capacitor.Remote.Models;
 using ReactiveUI.Reactive;
 
@@ -10,6 +11,10 @@ public sealed class InboxItemViewModel : ReactiveObject {
     public const string ReplyAnswer = "reply";
 
     readonly Func<InboxItemViewModel, string, string?, Task<InboxAnswerOutcome>> _answer;
+    // What the card was built from. The server renders a card per viewer and tracks read state outside the version, so
+    // only the whole item tells whether a re-read changed it.
+    readonly string _source;
+    readonly DateTimeOffset _updatedAt;
 
     public string                         LogicalId     { get; }
     public long                           Version       { get; }
@@ -24,7 +29,10 @@ public sealed class InboxItemViewModel : ReactiveObject {
     public string?                        StatusLine    { get; }
     public IReadOnlyList<InboxButtonViewModel> Buttons  { get; }
     public string?                        ReplyLabel    { get; }
-    public string                         When          { get; }
+    public string When {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
     public string?                        LinkUrl       { get; }
     public string                         LinkText      { get; }
     public bool                           LinkExternal  { get; }
@@ -88,6 +96,8 @@ public sealed class InboxItemViewModel : ReactiveObject {
             Func<InboxItemViewModel, Task> markRead, Func<InboxItemViewModel, Task> dismiss,
             Func<InboxItemViewModel, string, string?, Task<InboxAnswerOutcome>> answer, Action<string> open) {
         _answer      = answer;
+        _source      = JsonSerializer.Serialize(dto, RemoteModelsJsonContext.Default.NotificationItemDto);
+        _updatedAt   = dto.UpdatedAt;
         LogicalId    = dto.LogicalId;
         Version      = dto.Version;
         Type         = dto.Type;
@@ -131,6 +141,11 @@ public sealed class InboxItemViewModel : ReactiveObject {
         if (expanded) IsExpanded = true;
     }
 
+    /// <summary>Whether this card was built from exactly this item, so a re-read can keep it.</summary>
+    public bool Renders(NotificationItemDto dto) => _source == JsonSerializer.Serialize(dto, RemoteModelsJsonContext.Default.NotificationItemDto);
+
+    public void Retime(DateTimeOffset now) => When = RelativeTime.Format(_updatedAt, now);
+
     /// <summary>Ends the answer this card took over from the card it replaced.</summary>
     public void AnswerSettled() => IsAnswering = false;
 
@@ -140,8 +155,9 @@ public sealed class InboxItemViewModel : ReactiveObject {
         try {
             var outcome = await _answer(this, answer, text);
             Note = outcome.Note;
-            // A refused or unsent reply keeps its draft, so the person can try again without retyping it.
-            if (text is not null && outcome.Accepted) ReplyText = null;
+            // A refused or unsent reply keeps its draft, so the person can try again without retyping it; so does one typed
+            // since this reply went out.
+            if (text is not null && outcome.Accepted && ReplyText == text) ReplyText = null;
         } finally {
             IsAnswering = false;
         }

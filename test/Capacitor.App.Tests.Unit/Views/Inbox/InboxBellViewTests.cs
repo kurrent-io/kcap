@@ -70,6 +70,37 @@ public class InboxBellViewTests {
         }
     });
 
+    /// A full page builds views only for the cards in sight: laying out every card each time the panel opens is too slow.
+    [Test]
+    public Task A_full_panel_lays_out_only_the_cards_in_view() => AvaloniaSession.RunWithNativePopupRootsAsync(async () => {
+        var items = Enumerable.Range(0, InboxBellViewModel.PageSize).Select(i => new NotificationItemDto {
+            LogicalId = $"n{i}", Version = 1, IsUnread = true, Type = "pass_received", Title = $"Pass {i}",
+            UpdatedAt = DateTimeOffset.UtcNow, LinkUrl = $"/passes/p{i}", LinkLabel = "Open pass" }).ToList();
+        var api = new FakeInboxApi {
+            Count = new(InboxReadKind.Ready, new() { Count = items.Count }),
+            Page = new(InboxReadKind.Ready, new() { UnreadCount = items.Count, Items = items }),
+        };
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
+        using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => { });
+        var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System) { Inbox = bell };
+        var window = new MainWindow { DataContext = vm, Height = 800 };
+        try {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var button = window.FindDescendantOfType<SessionRailView>()!.FindControl<Button>("RailInboxButton")!;
+            var flyout = (Flyout)button.Flyout!;
+            flyout.ShowAt(button);
+            Dispatcher.UIThread.RunJobs();
+
+            var list = ((InboxPanelView)flyout.Content!).FindControl<ScrollViewer>("InboxList")!.FindDescendantOfType<ItemsControl>()!;
+            await Assert.That(bell.Items.Count).IsEqualTo(items.Count);
+            var realized = list.GetRealizedContainers().Count();
+            await Assert.That(realized).IsGreaterThan(0).And.IsLessThan(items.Count);
+        } finally {
+            window.Close();
+        }
+    });
+
     [Test]
     public Task Without_notifications_the_footer_keeps_only_help() => AvaloniaSession.RunOnUiAsync(async () => {
         var api = new FakeInboxApi { Surfaces = new(InboxReadKind.Ready, new UserSurfacesResponseDto { Notifications = false }) };

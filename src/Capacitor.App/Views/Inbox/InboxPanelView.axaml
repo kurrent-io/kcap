@@ -102,7 +102,11 @@
                 <TextBlock Text="New activity on your sessions shows up here." Foreground="{StaticResource KcapFaintBrush}" HorizontalAlignment="Center" />
             </StackPanel>
             <ScrollViewer x:Name="InboxList" HorizontalScrollBarVisibility="Disabled" IsVisible="{Binding HasItems}">
+                <!-- Virtualized: a full page of cards, link buttons and all, is too slow to lay out every time the panel opens. -->
                 <ItemsControl ItemsSource="{Binding Items}">
+                    <ItemsControl.ItemsPanel>
+                        <ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate>
+                    </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="inbox:InboxItemViewModel">
                             <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource KcapBorderBrush}" Padding="12">

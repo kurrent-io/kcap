@@ -217,7 +217,7 @@ public sealed class InboxBellViewModel : ReactiveObject, IDisposable {
         _notes.Clear();
         _dismissing.Clear();
         _answering.Clear();
-        Replace([]);
+        Sync([]);
     }
 
     // A push to a hidden bell retries admission, so one failed first read does not hide it for the rest of the connection.
@@ -276,7 +276,7 @@ public sealed class InboxBellViewModel : ReactiveObject, IDisposable {
                 var shown = page.Items.Except(hidden).ToList();
                 foreach (var id in _notes.Keys.Except(shown.Select(i => i.LogicalId)).ToList()) _notes.Remove(id);
                 var previous = _items.ToDictionary(i => i.LogicalId, StringComparer.Ordinal);
-                Replace(shown.Select(i => Card(i, now, previous.GetValueOrDefault(i.LogicalId))).ToList());
+                Sync(shown.Select(i => Card(i, now, previous.GetValueOrDefault(i.LogicalId))).ToList());
                 UnreadCount = Math.Max(0, page.UnreadCount - hidden.Count(i => i.IsUnread));
                 ListLoaded = true;
                 ListFailed = false;
@@ -291,8 +291,13 @@ public sealed class InboxBellViewModel : ReactiveObject, IDisposable {
         }
     }
 
-    // A re-read replaces every card; the one it replaces hands over what the person has typed and the last answer's sentence.
+    // A card whose item is unchanged survives the re-read, so its view is not rebuilt. A changed one is replaced, and the
+    // card it replaces hands over what the person has typed and the last answer's sentence.
     InboxItemViewModel Card(NotificationItemDto dto, DateTimeOffset now, InboxItemViewModel? previous) {
+        if (previous is not null && previous.Renders(dto)) {
+            previous.Retime(now);
+            return previous;
+        }
         var card = new InboxItemViewModel(dto, now, _api.Resolve, MarkReadAsync, DismissAsync, AnswerAsync, Open);
         card.Carry(_notes.GetValueOrDefault(dto.LogicalId), previous?.ReplyText, _answering.Contains(dto.LogicalId), previous?.IsExpanded ?? false);
         return card;
@@ -361,9 +366,18 @@ public sealed class InboxBellViewModel : ReactiveObject, IDisposable {
         _open(url);
     }
 
-    void Replace(IReadOnlyList<InboxItemViewModel> next) {
-        _items.Clear();
-        _items.AddRange(next);
+    // Moves cards into place rather than clearing the list: a cleared list throws away every card's view, and building
+    // a full page of them again is what makes the panel slow to open.
+    void Sync(IReadOnlyList<InboxItemViewModel> next) {
+        var keep = next.ToHashSet();
+        for (var i = _items.Count - 1; i >= 0; i--)
+            if (!keep.Contains(_items[i])) _items.RemoveAt(i);
+        for (var i = 0; i < next.Count; i++) {
+            if (i < _items.Count && ReferenceEquals(_items[i], next[i])) continue;
+            var at = _items.IndexOf(next[i]);
+            if (at >= 0) _items.Move(at, i);
+            else _items.Insert(i, next[i]);
+        }
         this.RaisePropertyChanged(nameof(HasItems));
         this.RaisePropertyChanged(nameof(IsEmpty));
     }
