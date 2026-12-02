@@ -7,8 +7,12 @@ namespace Capacitor.Cli.Core.Telemetry;
 /// session ends, and the past days' rollups are sent when it starts. Tool arguments are never recorded.
 /// </summary>
 public sealed class McpTelemetry : IAsyncDisposable {
+    /// <summary>How often pending calls reach disk: a killed server runs no exit handler.</summary>
+    public static readonly TimeSpan SaveEvery = TimeSpan.FromMinutes(5);
+
     readonly CliTelemetry    _telemetry;
     readonly McpUsageLedger? _ledger;
+    readonly ITimer?         _saver;
     readonly EventHandler    _closeOnExit;
 
     /// <param name="declaredTools">The server's own tools; a call to any other name is counted as <c>other</c>.</param>
@@ -17,7 +21,8 @@ public sealed class McpTelemetry : IAsyncDisposable {
 
         if (Live(telemetry)) {
             _ledger = new McpUsageLedger(config, server, declaredTools, time);
-            if (SendDue(telemetry, config, time) > 0) _ = telemetry.FlushAndClose();
+            _saver  = time.CreateTimer(_ => _ledger.Save(), null, SaveEvery, SaveEvery);
+            SendDue(telemetry, config, time);
         }
 
         // A signalled server is still parked in its read when the runtime exits, so disposal never runs.
@@ -27,13 +32,15 @@ public sealed class McpTelemetry : IAsyncDisposable {
 
     public async ValueTask DisposeAsync() {
         AppDomain.CurrentDomain.ProcessExit -= _closeOnExit;
+        if (_saver is not null) await _saver.DisposeAsync();
 
         await Close();
     }
 
     public void ToolCalled(string tool, bool ok, TimeSpan duration) => _ledger?.Record(tool, ok, duration);
 
-    /// <summary>Captures every rollup of a day before today on <paramref name="telemetry"/>, when it is live.</summary>
+    /// <summary>Captures every rollup of a day before today on <paramref name="telemetry"/>, when it is live, and starts
+    /// a flush: the files are already gone, and a long-lived command would otherwise hold them until it exits.</summary>
     /// <returns>How many it captured.</returns>
     public static int SendDue(CliTelemetry telemetry, ConfigRoot config, TimeProvider time) {
         try {
@@ -41,6 +48,7 @@ public sealed class McpTelemetry : IAsyncDisposable {
 
             var due = McpUsageLedger.TakeDue(config, DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime));
             foreach (var e in due) telemetry.Capture(e, e.Timestamp);
+            if (due.Count > 0) _ = telemetry.FlushAndClose();
 
             return due.Count;
         } catch {

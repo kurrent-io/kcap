@@ -73,6 +73,30 @@ public class McpTelemetryTests {
             .IsEquivalentTo([new McpToolsDailyEvent(Day, "kcap-memory", "get_turn", 1, 0, DurationBucket.OneToFiveSeconds)]);
     }
 
+    /// <summary>A killed server runs no exit handler, so pending calls reach disk every few minutes.</summary>
+    [Test]
+    public async Task Pending_calls_are_saved_periodically() {
+        var probe = StartCapturing();
+        await using var mcp = Mcp(probe);
+        mcp.ToolCalled("get_turn", ok: true, TimeSpan.Zero);
+
+        _time.Advance(McpTelemetry.SaveEvery);
+
+        await Assert.That(Directory.EnumerateFiles(Config.PathTo(McpUsageLedger.DirectoryName), "*.json", SearchOption.AllDirectories)).Count().IsEqualTo(1);
+    }
+
+    /// <summary>A long-lived command such as the daemon would otherwise hold the taken rollups, already deleted from
+    /// disk, until it exits.</summary>
+    [Test]
+    public async Task Sending_due_rollups_flushes_them_at_once() {
+        RecordYesterday();
+        var probe = TelemetryProbe.Live("daemon", Config.Root, time: _time);
+
+        await Assert.That(McpTelemetry.SendDue(probe.Telemetry, Config.Root, _time)).IsEqualTo(1);
+
+        await Assert.That(probe.Sink.Flushes).IsEqualTo(1);
+    }
+
     [Test]
     public async Task A_facade_that_is_off_records_and_sends_nothing() {
         RecordYesterday();

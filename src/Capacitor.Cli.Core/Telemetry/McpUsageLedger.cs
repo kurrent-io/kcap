@@ -25,18 +25,27 @@ public sealed class McpUsageLedger(ConfigRoot config, string server, IReadOnlySe
 
     Dictionary<(DateOnly Day, string Tool), Counts> _counts = [];
 
+    DateOnly? _lastDay;
+
     public void Record(string tool, bool ok, TimeSpan duration) {
         try {
-            var key = (DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime), declaredTools.Contains(tool) ? tool : "other");
+            var day = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
+            var key = (day, declaredTools.Contains(tool) ? tool : "other");
+            bool newDay;
 
             lock (_gate) {
                 if (!_counts.TryGetValue(key, out var counts)) _counts[key] = counts = new Counts();
                 counts.Add(ok, DurationBuckets.From(duration));
+                newDay   = _lastDay is { } last && last != day;
+                _lastDay = day;
             }
+
+            if (newDay) Save();
         } catch { /* ignored */ }
     }
 
-    /// <summary>Writes what was recorded since the last save, one file per day.</summary>
+    /// <summary>Writes what was recorded since the last save, one file per day; drops it on a device that has opted
+    /// out, whose saved use an opt-out has already deleted.</summary>
     public void Save() {
         try {
             Dictionary<(DateOnly Day, string Tool), Counts> taken;
@@ -44,6 +53,8 @@ public sealed class McpUsageLedger(ConfigRoot config, string server, IReadOnlySe
                 if (_counts.Count == 0) return;
                 (taken, _counts) = (_counts, []);
             }
+
+            if (TelemetryState.TryRead(config)?.Enabled == false) return;
 
             foreach (var day in taken.GroupBy(c => c.Key.Day)) {
                 var tools = new JsonObject();

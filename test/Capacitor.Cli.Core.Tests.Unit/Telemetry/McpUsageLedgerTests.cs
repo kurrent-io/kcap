@@ -95,6 +95,31 @@ public class McpUsageLedgerTests {
         await Assert.That(McpUsageLedger.TakeDue(Config.Root, Day.AddDays(1)).Single().Calls).IsEqualTo(2);
     }
 
+    /// <summary>The first call of a new UTC day puts the previous day on disk, so a later kill loses at most today.</summary>
+    [Test]
+    public async Task The_first_call_after_midnight_saves_the_day_before() {
+        var ledger = Ledger();
+        ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+        _time.Advance(TimeSpan.FromHours(10));
+        ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+
+        await Assert.That(McpUsageLedger.TakeDue(Config.Root, Day.AddDays(1)).Select(e => (e.Day, e.Calls))).IsEquivalentTo([(Day, 1)]);
+    }
+
+    /// <summary>A server still running across an opt-out must not recreate what the opt-out deleted.</summary>
+    [Test]
+    public async Task Nothing_is_saved_once_the_device_has_opted_out() {
+        var ledger = Ledger();
+        ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+        TelemetryState.SetEnabled(false, Config.Root);
+
+        ledger.Save();
+        TelemetryState.SetEnabled(true, Config.Root);
+        ledger.Save();
+
+        await Assert.That(SavedFiles).IsEmpty();
+    }
+
     [Test]
     public async Task A_corrupt_file_is_deleted_and_skipped() {
         var ledger = Ledger();
