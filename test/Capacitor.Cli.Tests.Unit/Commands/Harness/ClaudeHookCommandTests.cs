@@ -2165,17 +2165,27 @@ public class ClaudeHookCommandTests {
     }
 
     /// <summary>The host kills a Stop hook at its manifest timeout, so a post that outlives the hook's own
-    /// ceiling loses the turn's end and holds the agent for nothing; one bounded attempt spools it instead.</summary>
+    /// ceiling loses the turn's end and holds the agent for nothing; one bounded attempt spools it instead.
+    /// Timed on a clock only the test moves, so a loaded runner's stalls cannot spend the budget.</summary>
     [Test]
     public async Task stop_against_a_server_that_never_answers_returns_inside_its_ceiling_and_spools() {
         using var fx = new Fixture(Config.Root) { HoldOnPost = TimeSpan.FromSeconds(60) };
-        var started = System.Diagnostics.Stopwatch.StartNew();
+        var time = new TickingTimeProvider(TimeSpan.Zero);
 
-        var exit = await fx.HandleAsync($$"""{"hook_event_name":"Stop","session_id":"{{Sid}}","transcript_path":"/none","cwd":"/tmp"}""",
-            clock: new HookClock(TimeProvider.System));
+        var hook = fx.HandleAsync($$"""{"hook_event_name":"Stop","session_id":"{{Sid}}","transcript_path":"/none","cwd":"/tmp"}""",
+            clock: new HookClock(time));
+        var posted = Task.Run(async () => { while (time.TimerAtSend is null) await Task.Delay(10); });
+        await Task.WhenAny(posted, hook).WaitAsync(TimeSpan.FromSeconds(30));
+        await Assert.That(time.TimerAtSend).IsNotNull();
+
+        // The attempt gives up with the hook's reserve still left to spool and exit before the host's kill.
+        var attempt = time.TimerAtSend!.Value;
+        await Assert.That(attempt).IsLessThanOrEqualTo(TimeSpan.FromSeconds(5) - HookBudget.Safety);
+
+        time.Advance(attempt);
+        var exit = await hook.WaitAsync(TimeSpan.FromSeconds(30));
 
         await Assert.That(exit).IsEqualTo(0);
-        await Assert.That(started.Elapsed).IsLessThan(TimeSpan.FromSeconds(5));
         await Assert.That(string.Concat(fx.SpoolFiles.Select(File.ReadAllText))).Contains("\"route\":\"stop\"");
     }
 
