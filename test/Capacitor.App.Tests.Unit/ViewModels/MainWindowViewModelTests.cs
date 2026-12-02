@@ -366,7 +366,9 @@ public class MainWindowViewModelTests {
             var service = new FakeDaemonClientService();
             service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, ["input/1"]));
             var transcript = tmp.CreateFile("t.jsonl", ["""{"type":"assistant","message":{"content":[{"type":"text","text":"Ready"}]}}"""]);
-            var dto = WorkspaceFixtures.Agent("a1", "claude", hasTerminal: false, "/repos/kcap-cli", sessionId: "s1") with { TranscriptPath = transcript };
+            var dto = WorkspaceFixtures.Agent("a1", "claude", hasTerminal: false, "/repos/kcap-cli", sessionId: "s1") with {
+                TranscriptPath = transcript, TranscriptFormat = TranscriptFormats.Vendor,
+            };
             service.Agents.AddOrUpdate(dto);
             var localRow = AgentRow.FromLocal(dto, new RepoIdentity("path:/repos/kcap-cli", "kcap-cli"));
             if (!startRemote) host.Directory.Rows.AddOrUpdate(localRow);
