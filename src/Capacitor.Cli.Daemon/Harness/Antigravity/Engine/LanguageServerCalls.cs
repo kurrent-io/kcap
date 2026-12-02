@@ -127,8 +127,8 @@ internal static class LanguageServerCalls {
         return reply;
     }
 
-    /// <summary>Whether the engine took a message: the cascade is running, or holds a user input with this text
-    /// created at or after <paramref name="since"/>. A message is not taken until it is a step of the cascade.</summary>
+    /// <summary>Whether the engine took a message: the cascade holds a user input with this text created at or after
+    /// <paramref name="since"/>. A running cascade proves nothing, since the engine also starts runs of its own.</summary>
     public static async Task<bool> TookMessageAsync(
             this ILanguageServerClient client,
             string                     cascadeId,
@@ -138,7 +138,6 @@ internal static class LanguageServerCalls {
         ) {
         var reply = await client.GetTrajectoryAsync(cascadeId, ct);
 
-        if (StringAt(reply, "status") == "CASCADE_RUN_STATUS_RUNNING") return true;
         if (!reply.GetProperty("trajectory").TryGetProperty("steps", out var steps) || steps.ValueKind != JsonValueKind.Array) return false;
 
         foreach (var step in steps.EnumerateArray()) {

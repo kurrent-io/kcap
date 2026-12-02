@@ -564,10 +564,10 @@ public class AntigravityEngineRuntimeTests {
         await Idle(rt);
     }
 
-    /// <summary>A send whose answer is lost may still have reached the engine. The engine running, or holding the
-    /// message as a step, shows it did: the message is the turn, so the next one waits for it and Escape cancels it.</summary>
+    /// <summary>A send whose answer is lost may still have reached the engine. The engine holding the message as a
+    /// step shows it did: the message is the turn, so the next one waits for it and Escape cancels it.</summary>
     [Test]
-    [Arguments("""{"status":"CASCADE_RUN_STATUS_RUNNING","trajectory":{"trajectoryId":"traj-1"}}""")]
+    [Arguments("""{"status":"CASCADE_RUN_STATUS_RUNNING","trajectory":{"trajectoryId":"traj-1","steps":[{"type":"CORTEX_STEP_TYPE_USER_INPUT","metadata":{"createdAt":"NOW"},"userInput":{"items":[{"text":"first"}]}}]}}""")]
     [Arguments("""{"status":"CASCADE_RUN_STATUS_IDLE","trajectory":{"trajectoryId":"traj-1","steps":[{"type":"CORTEX_STEP_TYPE_USER_INPUT","metadata":{"createdAt":"NOW"},"userInput":{"items":[{"text":"first"}]}}]}}""")]
     public async Task A_lost_send_the_engine_took_stays_the_turn(string trajectory) {
         var time   = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-02T10:00:00Z", CultureInfo.InvariantCulture));
@@ -595,10 +595,11 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(2);
     }
 
-    /// <summary>Only the message itself counts: an idle engine holding an earlier input with the same text did not
-    /// take this one, and the user is told it was not delivered.</summary>
+    /// <summary>Only the message itself counts: an engine running a run of its own, or holding an earlier input with
+    /// the same text, did not take this one, and the user is told it was not delivered.</summary>
     [Test]
     [Arguments("""{"trajectory":{"trajectoryId":"traj-1"}}""")]
+    [Arguments("""{"status":"CASCADE_RUN_STATUS_RUNNING","trajectory":{"trajectoryId":"traj-1"}}""")]
     [Arguments("""{"status":"CASCADE_RUN_STATUS_IDLE","trajectory":{"trajectoryId":"traj-1","steps":[{"type":"CORTEX_STEP_TYPE_USER_INPUT","metadata":{"createdAt":"2026-12-02T09:59:00Z"},"userInput":{"items":[{"text":"go"}]}}]}}""")]
     public async Task A_lost_send_the_engine_did_not_take_is_reported_undelivered(string trajectory) {
         var time   = new FakeTimeProvider(DateTimeOffset.Parse("2026-12-02T10:00:00Z", CultureInfo.InvariantCulture));
