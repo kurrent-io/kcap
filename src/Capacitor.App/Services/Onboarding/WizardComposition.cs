@@ -425,6 +425,13 @@ internal static class WizardComposition {
             .Merge(install.WhenAnyValue(x => x.Outcome).Select(_ => Unit.Default))
             .Merge(durable.Select(_ => Unit.Default))
             .Select(_ => Connected());
+        // The facade started before any server was chosen. The telemetry host is fixed for the process.
+        var retarget = canFinishLater.Where(connected => connected).Subscribe(connected => {
+            if (options.ResolveIdentity() is not { } id) return;
+
+            _ = DesktopTelemetryLogin.RetargetAsync(
+                options.Bridges.Telemetry, options.TokenStore, id.Profile, id.Server, TelemetryEditions.For(id.Server, LocalEndpoints.Read(root)));
+        });
         // Someone coming back from kcap.ai's sign-up already has a workspace; everyone else chooses first.
         var startAt = options.ResumeWebSignUp && !signedInAtStart && !OnLocalPath() && !Installed()
             ? WizardStepId.SignIn
@@ -452,6 +459,7 @@ internal static class WizardComposition {
             if (options.Prefetch is not null) options.Prefetch.NotPublishedFound -= OnNotPublishedFound;
             installStep.Detach();
             funnel.Dispose();
+            retarget.Dispose();
         };
 
         return new WizardGraph(wizard, auth, steps, history, connect, daemon, install, pathFix);

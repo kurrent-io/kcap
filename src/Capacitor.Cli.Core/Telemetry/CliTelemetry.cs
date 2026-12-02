@@ -31,7 +31,7 @@ public sealed class CliTelemetry {
     // Whether the id came off disk: an in-memory fallback id has no file to be replaced.
     bool                    _deviceIdSaved;
     readonly object         _deviceIdGate = new();
-    readonly string?        _orgGroup;
+    string?                 _orgGroup;
     readonly bool           _debug;
     readonly bool           _desktop;
 
@@ -222,15 +222,17 @@ public sealed class CliTelemetry {
         try {
             if (!StillEnabled()) return;
 
+            string? org;
             lock (_sharedGate) {
                 foreach (var (key, value) in _shared)
                     properties[key] ??= value?.DeepClone();
+                org = _orgGroup;
             }
 
             // Stamped here rather than at flush, so a spooled event keeps the org it was captured under.
-            if (_orgGroup is not null) {
-                properties["org"]     = _orgGroup;
-                properties["$groups"] = new JsonObject { ["organization"] = _orgGroup };
+            if (org is not null) {
+                properties["org"]     = org;
+                properties["$groups"] = new JsonObject { ["organization"] = org };
             }
 
             var e = new TelemetryEvent(name, properties, at ?? _time.GetUtcNow());
@@ -250,6 +252,22 @@ public sealed class CliTelemetry {
             if (!Enabled) return;
 
             lock (_sharedGate) _shared[name] = value;
+        } catch { /* ignored */ }
+    }
+
+    /// <summary>
+    /// The server this run talks to changed after start: events captured from here on carry its org, edition and
+    /// login state, while those already captured keep theirs. The endpoint and spool are not re-targeted.
+    /// </summary>
+    public void Retarget(string? serverUrl, TelemetryEdition edition, bool loggedIn) {
+        try {
+            if (!Enabled) return;
+
+            lock (_sharedGate) {
+                _orgGroup            = PostHogPayload.OrgGroup(serverUrl);
+                _shared["edition"]   = edition.Wire();
+                _shared["logged_in"] = loggedIn;
+            }
         } catch { /* ignored */ }
     }
 

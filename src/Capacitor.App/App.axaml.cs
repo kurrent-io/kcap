@@ -158,7 +158,10 @@ public partial class App : Application {
             _config, _time);
         _usageNotice = new UsageDataNotice(_telemetry, _config);
         _foreignHttp = new ServiceCollection().AddAppForeignHttp(_config, _serverEnv).BuildValidated();
-        AddLoggedIn(_telemetry, telemetryProfile);
+        if (_telemetry.Enabled)
+            _telemetry.AddSharedProperty("logged_in",
+                DesktopTelemetryLogin.LoggedInAsync(_foreignHttp.GetRequiredService<TokenStore>(), telemetryProfile.ProfileName)
+                    .GetAwaiter().GetResult());
 #pragma warning disable RS0030 // the one store the ban points every other site at
         _appState = new AppStateStore(_config.Path("app-state.json"));
 #pragma warning restore RS0030
@@ -170,19 +173,6 @@ public partial class App : Application {
         _betaUpdates = BetaUpdatesSetting.From(_appState, state);
         _progressiveDisclosure = state.ProgressiveDisclosure;
         _startupState = state;
-    }
-
-    // The local token read only: a request on the start path would make launch wait on the network.
-    void AddLoggedIn(CliTelemetry telemetry, DesktopTelemetryProfile profile) {
-        if (!telemetry.Enabled) return;
-
-        var loggedIn = false;
-        try {
-            loggedIn = profile.ServerUrl is not null && profile.ProfileName is { } name
-                && _foreignHttp.GetRequiredService<TokenStore>().LoadForProfileAsync(name).GetAwaiter().GetResult() is not null;
-        } catch { /* ignored */ }
-
-        telemetry.AddSharedProperty("logged_in", loggedIn);
     }
 
     internal static TelemetryStartup DesktopTelemetry(

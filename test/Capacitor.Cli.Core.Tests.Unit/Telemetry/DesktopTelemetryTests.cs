@@ -26,20 +26,41 @@ public class DesktopTelemetryTests {
     }
 
     [Test]
-    public async Task Desktop_events_carry_edition_org_and_logged_in() {
+    public async Task Desktop_events_carry_edition_and_org_of_the_profiles_server() {
         var startup = TelemetryStartup.ForDesktopApp(
             "https://acme.kcap.ai", AuthEndpoints.DefaultSignupUrl, UnsavedConsent.Share, HostsSettings.DefaultTelemetry, TelemetryEdition.Cloud);
         var sink      = new RecordingTelemetrySink();
         var telemetry = CliTelemetry.Start(startup, Config.Root, TimeProvider.System, () => sink);
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
-        telemetry.AddSharedProperty("logged_in", true);
 
         telemetry.Funnel.EditionOffered();
 
         var e = sink.Events[^1];
         await Assert.That(e.Properties["edition"]!.GetValue<string>()).IsEqualTo("cloud");
-        await Assert.That(e.Properties["logged_in"]!.GetValue<bool>()).IsTrue();
         await Assert.That(e.Properties["org"]!.GetValue<string>()).IsEqualTo("acme");
+    }
+
+    /// <summary>The app starts before a server is chosen; a server connected later re-targets what follows, and what was
+    /// captured before keeps the values it was captured under.</summary>
+    [Test]
+    public async Task A_server_connected_after_start_retargets_later_events_only() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        telemetry.AddSharedProperty("logged_in", false);
+        telemetry.Funnel.EditionOffered();
+
+        telemetry.Retarget("https://acme.kcap.ai", TelemetryEdition.Cloud, loggedIn: true);
+        telemetry.Funnel.WorkspaceOffered();
+
+        var before = sink.Events[^2].Properties;
+        var after  = sink.Events[^1].Properties;
+        await Assert.That(before["edition"]!.GetValue<string>()).IsEqualTo("none");
+        await Assert.That(before["logged_in"]!.GetValue<bool>()).IsFalse();
+        await Assert.That(before.ContainsKey("org")).IsFalse();
+        await Assert.That(after["edition"]!.GetValue<string>()).IsEqualTo("cloud");
+        await Assert.That(after["logged_in"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(after["org"]!.GetValue<string>()).IsEqualTo("acme");
+        await Assert.That(after["$groups"]!["organization"]!.GetValue<string>()).IsEqualTo("acme");
     }
 
     [Test]
