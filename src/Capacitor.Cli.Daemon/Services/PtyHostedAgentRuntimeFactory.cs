@@ -155,6 +155,8 @@ internal sealed partial class PtyHostedAgentRuntimeFactory(
             env[HostedAgent.BridgeUrlVar] = ctx.DaemonBridgeUrl!;
         }
 
+        if (ctx is { RerunsCutTurn: true, ResumeSessionId: not null } && launcher.CutTurnRerunVariable is { } rerun) env[rerun] = "1";
+
         if (ctx is { IsReview: true, Review: { } reviewEnv }) {
             env["KCAP_REVIEW_PR"] = reviewEnv.PrNumber.ToString();
         }

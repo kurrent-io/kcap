@@ -259,5 +259,7 @@ internal sealed record RuntimeStartContext(
         // The reserved context server, set only for a runtime claiming reserved-mcp/1.
         ContextLog.ContextServerLaunch? ContextServer = null,
         // An AgentPostures token; a launch that names none runs at write.
-        string              Posture = Core.GroupChats.AgentPostures.Write
+        string              Posture = Core.GroupChats.AgentPostures.Write,
+        // A restart resume whose vendor should answer again a prompt the restart cut before it was answered.
+        bool                RerunsCutTurn = false
     );

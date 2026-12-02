@@ -59,6 +59,10 @@ internal interface IHostedAgentLauncher {
     /// <summary>See <see cref="IHostedAgentRuntimeFactory.ReportsLostWork"/>.</summary>
     bool ReportsLostWork(string? transcriptPath) => false;
 
+    /// <summary>The environment switch that makes a resumed session answer the prompt its transcript ends on
+    /// unanswered, or null when the vendor has none.</summary>
+    string? CutTurnRerunVariable => null;
+
     /// <summary>Whether a reviewer launched by this launcher in an owned worktree reopens its session
     /// across a daemon restart. Declared only once a live probe of the reviewer shape has passed.</summary>
     bool SupportsReviewerResume => false;

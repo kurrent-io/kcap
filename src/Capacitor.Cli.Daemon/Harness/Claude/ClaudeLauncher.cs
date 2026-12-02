@@ -133,6 +133,10 @@ internal sealed partial class ClaudeLauncher(
 
     public bool ReportsLostWork(string? transcriptPath) => transcriptPath is not null && ClaudeLostWork.IsReported(transcriptPath);
 
+    /// <summary>Without it a resumed session that ends on an unanswered prompt comes back idle, and writes
+    /// "No response requested." in the prompt's place once the next prompt arrives.</summary>
+    public string? CutTurnRerunVariable => "CLAUDE_CODE_RESUME_INTERRUPTED_TURN";
+
     public bool SupportsReviewerResume => true;
 
     /// <summary>The plugin carries Claude's hooks, so a launch without it reports nothing. Read after

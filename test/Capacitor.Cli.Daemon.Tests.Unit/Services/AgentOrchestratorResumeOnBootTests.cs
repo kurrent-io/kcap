@@ -737,6 +737,22 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(agent.ActivityClock.AwaitingInput).IsTrue();
     }
 
+    /// <summary>A group member's turn cut by the restart is still the group's turn in flight, so its vendor is asked to
+    /// answer it again; any other agent learns of a cut turn from the nudge.</summary>
+    [Test]
+    [Arguments(true, true)]
+    [Arguments(false, false)]
+    public async Task Only_a_group_member_resumes_set_to_rerun_a_turn_the_restart_cut(bool grouped, bool reruns) {
+        var f = Build(new ResumableFactory { PtyStyle = true, ResumesIdle = true });
+        await using var _ = f.Orch;
+        Entry(f, "resume-cut", awaitingInput: false, contextTools: grouped ? ["read_log", "post_reply"] : null);
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+
+        await Assert.That(f.Factory.Contexts.Single().RerunsCutTurn).IsEqualTo(reruns);
+    }
+
     /// <summary>The vendor records the work a restart cut off but starts no turn on it, and only it knows about
     /// background shells, so the nudge goes out after all.</summary>
     [Test]

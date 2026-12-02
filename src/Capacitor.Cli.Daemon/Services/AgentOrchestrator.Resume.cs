@@ -826,6 +826,9 @@ internal partial class AgentOrchestrator {
         /// waiting, before anything can deliver it input.</summary>
         public bool StartsWaiting { get; init; }
 
+        /// <summary>Its vendor answers again a prompt the restart cut before it was answered.</summary>
+        public bool RerunsCutTurn { get; init; }
+
         /// <summary>A failure keeps no worktree, ledger entry or PID record for a later resume.</summary>
         public bool KeepsNothing { get; init; }
 
@@ -1653,7 +1656,8 @@ internal partial class AgentOrchestrator {
         // Once the agent publishes it holds the lease alone, so its stop ends the lease before the server hears of it.
         IAsyncDisposable? ownHold = lease;
 
-        var resume  = new ResumeLaunch(entry, ResumedWorktree(entry)) { Token = ct, StartsWaiting = silent, Lease = lease };
+        // A member's cut turn is still its group's turn in flight, which only an answer settles.
+        var resume  = new ResumeLaunch(entry, ResumedWorktree(entry)) { Token = ct, StartsWaiting = silent, Lease = lease, RerunsCutTurn = grouped };
 
         try {
             var command = BuildResumeCommand(entry, InterruptedAt(entry), _server.CurrentConnectionId) is var built && (silent || grouped)
