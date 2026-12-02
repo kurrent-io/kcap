@@ -169,6 +169,7 @@ public class AgentOrchestratorContinueTests : IDisposable {
         await Assert.That(reportsBefore).IsEqualTo(0);
         await Assert.That(ctx.AgentId).IsNotEqualTo(OldAgent);
         await Assert.That(ctx.ResumeSessionId).IsNull();
+        await Assert.That(ctx.RequestedTransport).IsEqualTo(entry.Transport);
         await Assert.That(ctx.Worktree.Path).IsEqualTo(entry.Launch.WorktreePath);
         await Assert.That(ctx.Prompt).StartsWith("build the thing");
         await Assert.That(ctx.Prompt).Contains($"This session continues {OldSession}, which was interrupted (native_resume_unsupported).");

@@ -6,6 +6,7 @@ using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
+using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -1852,9 +1853,10 @@ public class AgentOrchestratorResumeOnBootTests {
     }
 
     /// <summary>The boot sweep runs before any ledgered agent publishes, so the ledger alone has to keep
-    /// the attachment directories a resumed vendor session still refers to.</summary>
+    /// the attachment directories a resumed vendor session still refers to, a continuation's predecessor's
+    /// included. Vendor resume state is reopened only by the agent itself, so a predecessor's goes.</summary>
     [Test]
-    public async Task The_attachment_sweep_keeps_ledgered_agents_and_removes_unknown_ones() {
+    public async Task The_boot_sweep_keeps_ledgered_agents_stores_and_removes_unknown_ones() {
         var f = Build();
         await using var _ = f.Orch;
         Entry(f, "attach-1");
@@ -1864,14 +1866,18 @@ public class AgentOrchestratorResumeOnBootTests {
         var candidate   = Directory.CreateDirectory(f.Orch.AttachmentStore.DirectoryFor("attach-1")).FullName;
         var interrupted = Directory.CreateDirectory(f.Orch.AttachmentStore.DirectoryFor("attach-2")).FullName;
         var unknown     = Directory.CreateDirectory(f.Orch.AttachmentStore.DirectoryFor("unknown-1")).FullName;
+        var stateDir    = f.Config.Store.StateDirectory(f.Config.Name);
+        var homes       = new[] { "attach-0", "attach-1", "attach-2", "unknown-1" }
+            .ToDictionary(id => id, id => AntigravityReviewerHome.CreateAt(stateDir, AntigravityAgentHome.PathFor(stateDir, id), [], false, reuse: false));
 
         f.Orch.LoadResumeLedger();
-        f.Orch.AttachmentStore.SweepOrphans(f.Orch.IsLiveAgentStem, NullLogger.Instance);
+        DaemonRunner.SweepOrphanedAgentStores(f.Orch, stateDir, NullLogger.Instance);
 
         await Assert.That(Directory.Exists(candidate)).IsTrue();
         await Assert.That(Directory.Exists(interrupted)).IsTrue();
         await Assert.That(Directory.Exists(inheritedDir)).IsTrue();
         await Assert.That(Directory.Exists(unknown)).IsFalse();
+        await Assert.That(homes.Where(h => Directory.Exists(h.Value)).Select(h => h.Key)).IsEquivalentTo(["attach-1", "attach-2"]);
     }
 
     [Test]

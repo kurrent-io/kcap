@@ -168,6 +168,7 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
         var resume   = AntigravityHostedAgentRuntimeFactory.IsResume(ctx) ? ctx.ResumeSessionId : null;
         var home = AntigravityHostedAgentRuntimeFactory.CreateLaunchHome(
             config, ctx.AgentId, injected, ctx.IsReviewFlow, resume is not null, _macHost, windowsHost: false, _logger);
+        JsonElement? history = null;
 
         ILanguageServerProcess?   proc    = null;
         AntigravityEngineRuntime? runtime = null;
@@ -186,10 +187,15 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
             var (modelId, model) = await ResolveModelAsync(proc, client, ctx, engine.AppVersion, ct).ConfigureAwait(false);
 
-            var cascadeId = resume is not null
-                ? await ReopenAsync(proc, client, resume, engine.AppVersion, ct).ConfigureAwait(false)
-                : await Call(proc, engine.AppVersion, "StartCascade",
+            string cascadeId;
+
+            if (resume is not null) {
+                history   = await ReopenAsync(proc, client, resume, engine.AppVersion, ct).ConfigureAwait(false);
+                cascadeId = resume;
+            } else {
+                cascadeId = await Call(proc, engine.AppVersion, "StartCascade",
                     t => client.StartCascadeAsync(new Uri(ctx.Worktree.Path).AbsoluteUri, t), time, ct).ConfigureAwait(false);
+            }
 
             ctx.Journal?.Open(ctx.Worktree.Path, model);
 
@@ -202,7 +208,7 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
                 loggers.CreateLogger<AntigravityEngineRuntime>(), time,
                 onDisposed: AntigravityHostedAgentRuntimeFactory.HomeDisposal(ctx, home, stateDir, _logger),
                 journal: ctx.Journal,
-                resumed: resume is not null) {
+                history: history) {
                 // Before the first turn: a clock assigned later stamps nothing for it.
                 ActivityClock = ctx.ActivityClock
             };
@@ -216,6 +222,7 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
             } else {
                 if (proc is not null) await StopAsync(proc).ConfigureAwait(false);
                 if (ctx.IsReviewFlow) AntigravityReviewerHome.Delete(home, stateDir, _logger);
+                else AntigravityAgentHome.Vacate(home);
             }
 
             // A failed resume keeps the agent's home: the agent is still ledgered, and a later resume or its real end decides.
@@ -225,17 +232,15 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
         }
     }
 
-    /// <summary>The cascade a resume continues, once the engine has shown it can load it. A conversation it cannot find
-    /// fails the launch, which the orchestrator then continues as a new agent.</summary>
-    async Task<string> ReopenAsync(
+    /// <summary>The trajectory of the cascade a resume continues, once the engine has shown it can load it. A conversation
+    /// it cannot find fails the launch, which the orchestrator then continues as a new agent.</summary>
+    async Task<JsonElement> ReopenAsync(
             ILanguageServerProcess proc, ILanguageServerClient client, string cascadeId, string appVersion, CancellationToken ct) {
         using var bound  = new CancellationTokenSource(CallBound, time);
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
 
         try {
-            await client.GetTrajectoryIdAsync(cascadeId, linked.Token).ConfigureAwait(false);
-
-            return cascadeId;
+            return await client.GetTrajectoryAsync(cascadeId, linked.Token).ConfigureAwait(false);
         } catch (Exception ex) when (ex is LanguageServerRpcException or HttpRequestException or JsonException
                                         || ex is OperationCanceledException && !ct.IsCancellationRequested) {
             throw new AppEngineLaunchException(

@@ -330,17 +330,12 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
 
     /// <summary>What a runtime does with its home once its children are confirmed gone: a reviewer's goes, since it
     /// holds review context; a hosted agent's stays for <see cref="AntigravityAgentHome.Release"/>.</summary>
-    internal static Action HomeDisposal(RuntimeStartContext ctx, string home, string stateDir, ILogger log) {
-        if (ctx.IsReviewFlow) return () => AntigravityReviewerHome.Delete(home, stateDir, log);
-
-        AntigravityAgentHome.Occupy(home);
-
-        return () => AntigravityAgentHome.Vacate(home);
-    }
+    internal static Action HomeDisposal(RuntimeStartContext ctx, string home, string stateDir, ILogger log) =>
+        ctx.IsReviewFlow ? () => AntigravityReviewerHome.Delete(home, stateDir, log) : () => AntigravityAgentHome.Vacate(home);
 
     /// <summary>The launch's home, ready for a turn: a reviewer's per launch, a hosted agent's per agent and reused
-    /// when <paramref name="resume"/>. The launch and the live containment check both build it here, so the check
-    /// certifies the home a launch actually gets.</summary>
+    /// when <paramref name="resume"/>, and in use until its runtime vacates it. The launch and the live containment
+    /// check both build it here, so the check certifies the home a launch actually gets.</summary>
     internal static string CreateLaunchHome(
             DaemonConfig config, string agentId, IReadOnlyList<AcpMcpServerSpec> injected, bool reviewFlow,
             bool resume, bool macHost, bool windowsHost, ILogger log) {
@@ -361,6 +356,8 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         foreach (var dir in LaunchDirectoriesIn(home, windowsHost)) Directory.CreateDirectory(dir);
 
         if (macHost && !Path.Exists(Path.Combine(home, "Library", "Keychains"))) AntigravityHomeKeychain.Apply(config.Home.Path, home, log);
+
+        if (!reviewFlow) AntigravityAgentHome.Occupy(home);
 
         return home;
     }

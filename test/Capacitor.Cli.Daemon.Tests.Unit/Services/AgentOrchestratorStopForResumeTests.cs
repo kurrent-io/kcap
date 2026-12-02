@@ -150,6 +150,43 @@ public class AgentOrchestratorStopForResumeTests {
         await Assert.That(vendor.Released).IsEquivalentTo(["end-1", "end-2"]);
     }
 
+    /// <summary>An end-agents shutdown also ends a resume no agent is running yet: its entry goes with its attachments
+    /// and vendor resume state. An interrupted entry is the operator's to resume, so it keeps everything.</summary>
+    [Test]
+    public async Task EndAgents_releases_what_a_pending_resume_kept_but_not_an_interrupted_one() {
+        var vendor = new SpyHostedAgentRuntimeFactory("cursor");
+        var orch   = Build(new CaptureServerConnection(), vendor);
+        orch.ShutdownIntent = ShutdownIntent.EndAgents;
+        LedgerOnly("pending-1", ResumeState.Resuming);
+        LedgerOnly("interrupted-1", ResumeState.Interrupted);
+        var pending     = Directory.CreateDirectory(orch.AttachmentStore.DirectoryFor("pending-1")).FullName;
+        var interrupted = Directory.CreateDirectory(orch.AttachmentStore.DirectoryFor("interrupted-1")).FullName;
+
+        await orch.DisposeAsync();
+
+        await Assert.That(Ledger().TryRead("pending-1")).IsNull();
+        await Assert.That(vendor.Released).IsEquivalentTo(["pending-1"]);
+        await Assert.That(Directory.Exists(pending)).IsFalse();
+        await Assert.That(Ledger().TryRead("interrupted-1")).IsNotNull();
+        await Assert.That(Directory.Exists(interrupted)).IsTrue();
+    }
+
+    void LedgerOnly(string agentId, ResumeState state) {
+        var stamp  = TimeProvider.System.GetUtcNow();
+        var launch = new ResumeLaunchDescriptor(
+            Prompt: "build the thing", Model: "auto", Effort: null, RepoPath: "/repo",
+            WorktreePath: $"/nonexistent/{agentId}", Work: WorkLocation.OwnedWorktree,
+            GitRelativeCwd: null, SandboxPolicy: null, ApprovalPolicy: null, PermissionPreset: null,
+            McpConfigPath: null, Title: "the thing", IsPrivate: false, Origin: "server",
+            RequesterUserId: "user-1", RequesterDisplay: "User One", ConsentSource: "default",
+            ConsentAt: stamp.ToString("O"), FlowRunId: null, FlowRole: null,
+            WorktreeBranch: null, WorktreeIsStandalone: false, WorktreeSourceRepo: null);
+        Ledger().Write(new ResumeLedgerEntry(
+            ResumeLedgerEntry.CurrentSchemaVersion, agentId, "daemon-1", stamp, stamp, "cursor", "acp",
+            $"session-{agentId}", "vendor-session-1", launch, state, Attempts: 0, LastError: null,
+            PredecessorInstanceId: "instance-old", ResumingAt: state == ResumeState.Resuming ? stamp : null, DaemonInstanceId: null));
+    }
+
     [Test]
     public async Task A_resumable_reviewer_is_parked_not_prepared() {
         var server = new CaptureServerConnection { ParkOutcome = ParkAck.Parked };

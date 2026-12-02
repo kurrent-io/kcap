@@ -27,6 +27,8 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
 
     bool _reportedShape;
 
+    uint _historyEnd;
+
     /// <summary>
     /// Settles every call that has no result yet as interrupted, for a turn ended by a cancel; a result the engine
     /// reports for one of them later is dropped.
@@ -46,11 +48,25 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
 
     public IReadOnlyList<AcpEventEnvelope> Apply(JsonElement update) => Apply(update, interrupting: false);
 
-    /// <summary>Takes in a resumed conversation's history without emitting it. Its calls are not left open: the cancel
-    /// that settles open calls must not answer one an earlier daemon already recorded.</summary>
-    public void Absorb(JsonElement update) {
-        _ = Apply(update, interrupting: false);
-        _openCalls.Clear();
+    /// <summary>
+    /// Takes a resumed cascade's <c>GetCascadeTrajectory</c> reply as the conversation so far, which the server already
+    /// holds. No step below its length is emitted, whatever status it reaches later, so a call the restart cut off is
+    /// never answered a second time; none of its usage is emitted either.
+    /// </summary>
+    public void MarkHistory(JsonElement reply) {
+        if (reply.ValueKind != JsonValueKind.Object) {
+            ReportShape("trajectory", null);
+            return;
+        }
+
+        var trajectory = Obj(reply, "trajectory");
+        var listed     = trajectory is { } t && Arr(t, "steps") is { } steps ? steps.GetArrayLength() : 0;
+        _historyEnd = (uint)Math.Clamp(Math.Max(Count(reply, "numTotalSteps"), listed), 0, uint.MaxValue);
+
+        if (trajectory is not { } tr || Arr(tr, "generatorMetadata") is not { } generators) return;
+
+        foreach (var generator in generators.EnumerateArray())
+            if (Str(Obj(generator, "chatModel", "usage"), "responseId") is { Length: > 0 } responseId) _usageSeen.Add(responseId);
     }
 
     /// <param name="interrupting">Whether the turn in flight is being cancelled by the user: the engine reports both
@@ -117,6 +133,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         }
 
         _pending.Remove(index);
+        if (index < _historyEnd) return;
         if (status is not (Prefix + "STATUS_DONE" or Prefix + "STATUS_ERROR" or Prefix + "STATUS_CANCELED")) return;
         if (_emitted.Contains(index)) return;
 

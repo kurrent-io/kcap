@@ -42,13 +42,16 @@ public class AntigravityEngineLaunchTests {
         /// <summary>Answers a call in place of the healthy engine when it returns non-null.</summary>
         public Func<string, Task<JsonElement>?>? Override;
 
+        /// <summary>Runs as the engine is started on a home, before it serves anything.</summary>
+        public Action<string>? OnStart;
+
         public Rig() =>
             Client.Handler = (method, _, _) => Override?.Invoke(method) ?? Task.FromResult(method switch {
                 "GetAuthStatus"             => EngineFrames.Json(SignedIn ? """{"authResult":{"hasValidAuth":true}}""" : """{"authResult":{}}"""),
                 "GetCascadeModelConfigData" => EngineFrames.Json(Models),
                 "GetMcpServerStates"        => EngineFrames.Json("""{"states":[{"spec":{"serverName":"kcap-flow-result"},"tools":[{}]}]}"""),
                 "StartCascade"              => EngineFrames.Json("""{"cascadeId":"cascade-new"}"""),
-                "GetCascadeTrajectory"      => EngineFrames.Json("""{"trajectory":{"trajectoryId":"traj-1"}}"""),
+                "GetCascadeTrajectory"      => EngineFrames.Json("""{"numTotalSteps":1,"trajectory":{"trajectoryId":"traj-1"}}"""),
                 _                           => EngineFrames.Json("{}")
             });
 
@@ -64,6 +67,7 @@ public class AntigravityEngineLaunchTests {
             startProcess: (engine, home, port, csrf, env) => {
                 Starts.Add(new(engine, home, port, csrf, env));
                 AtStart = HomeSnapshot.Of(home);
+                OnStart?.Invoke(home);
 
                 return Proc;
             },
@@ -253,7 +257,9 @@ public class AntigravityEngineLaunchTests {
         var factory = rig.Factory(Config());
         await Assert.That(factory.SupportsRestartResume(AntigravityEngineRuntime.Transport)).IsTrue();
 
-        await (await Launch(rig, Config(), Ctx())).DisposeAsync();
+        var first = await Launch(rig, Config(), Ctx());
+        await rig.Client.NextSubscription();
+        await first.DisposeAsync();
         var home = rig.Starts[0].Home;
         File.WriteAllText(Path.Combine(home, ".gemini", "cascade.db"), "history");
         rig.Proc.HasExited = false;
@@ -265,6 +271,29 @@ public class AntigravityEngineLaunchTests {
         await Assert.That(rig.Client.CallCount("StartCascade")).IsEqualTo(1);
         await Assert.That((await rig.Client.NextCall("GetCascadeTrajectory")).GetProperty("cascadeId").GetString()).IsEqualTo("cascade-old");
         await Assert.That(rt.AcpSessionId).IsEqualTo("cascade-old");
+
+        // The reopened trajectory's one step is history; the step after it is the resume's own.
+        var stream = await rig.Client.NextSubscription();
+        stream.TryWrite(EngineFrames.Planner(0, "old answer"));
+        stream.TryWrite(EngineFrames.Planner(1, "new answer"));
+
+        using var guard = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var texts = new List<string?>();
+        while (texts.LastOrDefault() != "new answer") texts.Add((await rt.Envelopes.ReadAsync(guard.Token)).Text);
+        await Assert.That(texts).DoesNotContain("old answer");
+    }
+
+    /// <summary>The engine writes into the agent's home from the moment it starts, so the home is in use before then:
+    /// an agent ended meanwhile leaves it to the boot sweep rather than deleting it under the engine.</summary>
+    [Test]
+    public async Task The_home_is_in_use_before_the_engine_starts_on_it() {
+        await using var rig = new Rig();
+        var stateDir = AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(Config());
+        rig.OnStart = _ => AntigravityAgentHome.Release(stateDir, "agent-1", NullLogger.Instance);
+
+        await using var rt = await Launch(rig, Config(), Ctx());
+
+        await Assert.That(Directory.Exists(rig.Starts.Single().Home)).IsTrue();
     }
 
     /// <summary>A cascade the engine cannot load fails the resume with its own code, so the orchestrator continues the

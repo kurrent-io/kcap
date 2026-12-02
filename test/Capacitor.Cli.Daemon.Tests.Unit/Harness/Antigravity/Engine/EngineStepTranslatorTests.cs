@@ -48,22 +48,48 @@ public class EngineStepTranslatorTests {
         await Assert.That(envelopes[7].ContextUsedTokens).IsEqualTo(2324);
     }
 
-    /// <summary>A resumed conversation's history is already on the server: absorbing it emits nothing, later frames
-    /// repeating it emit nothing either, and a cancel settles none of its calls, the one the restart cut off included.</summary>
+    /// <summary>The trajectory a resume reopened, as <c>GetCascadeTrajectory</c> returns it: two steps and one
+    /// response's usage.</summary>
+    static readonly JsonElement Reopened = Update(
+        "{'numTotalSteps':2,'trajectory':{'trajectoryId':'t1','steps':[{},{}],"
+      + "'generatorMetadata':[{'chatModel':{'usage':{'responseId':'r-old','inputTokens':'10'}}}]}}");
+
+    static JsonElement Steps(params (int Index, string Step)[] steps) =>
+        Update("{'status':'CASCADE_RUN_STATUS_RUNNING','mainTrajectoryUpdate':{'stepsUpdate':{'indices':["
+             + string.Join(",", steps.Select(s => s.Index)) + "],'steps':[" + string.Join(",", steps.Select(s => s.Step)) + "]},"
+             + "'generatorMetadatasUpdate':{'generatorMetadatas':[{'chatModel':{'usage':{'responseId':'r-old','inputTokens':'10'}}}]}}}");
+
+    static string Planner(string text) =>
+        "{'type':'CORTEX_STEP_TYPE_PLANNER_RESPONSE','status':'CORTEX_STEP_STATUS_DONE','plannerResponse':{'response':'" + text + "'}}";
+
+    /// <summary>The history boundary is the reopened trajectory's length, not any frame: a bare-status first frame
+    /// followed by the full snapshot emits nothing, and a late frame carrying history beside the new turn's step emits
+    /// only that step.</summary>
     [Test]
-    public async Task Absorbed_history_is_never_emitted_and_leaves_no_call_open() {
-        var cutOff     = StepFrame("CORTEX_STEP_STATUS_DONE", "CORTEX_STEP_TYPE_PLANNER_RESPONSE",
-            "'plannerResponse':{'toolCalls':[{'id':'cut-off','name':'run_command','argumentsJson':'{}'}]}", index: 50);
-        var frames     = Frames("stream-hosted.jsonl").Append(cutOff).ToList();
+    public async Task Only_steps_past_the_reopened_trajectory_are_emitted_whichever_frame_carries_them() {
         var translator = new EngineStepTranslator(null);
+        translator.MarkHistory(Reopened);
 
-        foreach (var frame in frames) translator.Absorb(frame);
+        await Assert.That(translator.Apply(Update("{'status':'CASCADE_RUN_STATUS_IDLE'}"))).IsEmpty();
+        await Assert.That(translator.Apply(Steps((0, Planner("old one")), (1, Planner("old two"))))).IsEmpty();
 
-        await Assert.That(frames.SelectMany(translator.Apply).Count()).IsEqualTo(0);
+        var late = translator.Apply(Steps((1, Planner("old two")), (2, Planner("nudge reply"))));
+        await Assert.That(late.Select(e => (e.Kind, e.Text ?? ""))).IsEquivalentTo([(AcpEventKind.AssistantText, "nudge reply")]);
+    }
+
+    /// <summary>A tool step the restart cut off is history, whatever it ends as after the reload: the predecessor
+    /// already recorded its call, and a cancel settles nothing for it.</summary>
+    [Test]
+    [Arguments("CORTEX_STEP_STATUS_CANCELED")]
+    [Arguments("CORTEX_STEP_STATUS_DONE")]
+    public async Task A_tool_step_running_when_the_restart_cut_it_off_is_never_answered_again(string endsAs) {
+        var translator = new EngineStepTranslator(null);
+        translator.MarkHistory(Reopened);
+        const string call = "'metadata':{'toolCall':{'id':'cut-off','name':'run_command'}},'runCommand':{'exitCode':0,'combinedOutput':{'full':'x'}}";
+
+        await Assert.That(translator.Apply(Steps((1, "{'type':'CORTEX_STEP_TYPE_RUN_COMMAND','status':'CORTEX_STEP_STATUS_RUNNING'," + call + "}")))).IsEmpty();
+        await Assert.That(translator.Apply(Steps((1, "{'type':'CORTEX_STEP_TYPE_RUN_COMMAND','status':'" + endsAs + "'," + call + "}")), interrupting: true)).IsEmpty();
         await Assert.That(translator.SettleOpenCalls()).IsEmpty();
-
-        var next = translator.Apply(StepFrame("CORTEX_STEP_STATUS_DONE", "CORTEX_STEP_TYPE_PLANNER_RESPONSE", "'plannerResponse':{'response':'new'}", index: 99));
-        await Assert.That(next.Select(e => e.Text ?? "")).IsEquivalentTo(["new"]);
     }
 
     [Test]

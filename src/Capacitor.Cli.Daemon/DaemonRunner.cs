@@ -907,10 +907,7 @@ public static partial class DaemonRunner {
                 startupWatch.Entering("sweeping transcripts, attachments and worktrees");
                 await host.Services.GetRequiredService<TranscriptJournalSweep>().RunOnceAsync(lifetime.ApplicationStopping);
 
-                if (ledgerReadable) {
-                    orchestrator.AttachmentStore.SweepOrphans(orchestrator.IsLiveAgentStem, logger);
-                    AntigravityAgentHome.SweepOrphans(coverageStateDir, orchestrator.IsLiveAgentStem, logger);
-                }
+                if (ledgerReadable) SweepOrphanedAgentStores(orchestrator, coverageStateDir, logger);
 
                 // Before connecting: a launch the server sends during the sweep would create a worktree
                 // the sweep does not know is live.
@@ -1555,6 +1552,13 @@ public static partial class DaemonRunner {
     /// <summary>The advertised subset of a <see cref="ClassifyUnattendedVendors"/> result.</summary>
     internal static string[] AdvertisedUnattendedVendors(IEnumerable<UnattendedVendorStatus> statuses) =>
         statuses.Where(s => s.Advertised).Select(s => s.Vendor).ToArray();
+
+    /// <summary>The boot sweep of per-agent stores no live or ledgered agent owns. Runs only against a readable ledger: an
+    /// unreadable one leaves the keep-sets empty, and the sweep would delete what they protect.</summary>
+    internal static void SweepOrphanedAgentStores(AgentOrchestrator orchestrator, string stateDir, ILogger logger) {
+        orchestrator.AttachmentStore.SweepOrphans(orchestrator.IsLiveAgentStem, logger);
+        AntigravityAgentHome.SweepOrphans(stateDir, orchestrator.IsResumableAgentStem, logger);
+    }
 
     /// <summary>
     /// Vendor tokens this daemon can run fully unattended — a strict subset of

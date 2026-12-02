@@ -199,9 +199,11 @@ internal partial class AgentOrchestrator {
 
     /// <summary>An end-agents shutdown ends what recovery holds too: every live agent loses its pending
     /// resume, so its teardown removes its entry and worktree, and every queued or in-flight resume is
-    /// withdrawn with its entry and ring.</summary>
+    /// withdrawn with its entry, ring, attachments and vendor resume state. Their worktrees are left to the
+    /// next boot's sweep: removing one runs git, which the shutdown's exit budget cannot wait for.</summary>
     void WithdrawRecoveryForEndAgents() {
-        List<ResumeAttempt> withdrawn = [];
+        List<ResumeAttempt>                      withdrawn = [];
+        List<(ResumeLedgerEntry Entry, bool InFlight)> ended = [];
 
         lock (_ledgerLock) {
             foreach (var agent in _agents.Values) {
@@ -210,32 +212,54 @@ internal partial class AgentOrchestrator {
             }
 
             foreach (var agentId in _resumeCandidates.Keys.Concat(_resumeAttempts.Keys).Distinct(StringComparer.Ordinal).ToList()) {
-                _resumeCandidates.TryRemove(agentId, out _);
+                _resumeCandidates.TryRemove(agentId, out var candidate);
 
-                if (_resumeAttempts.TryGetValue(agentId, out var attempt)) {
-                    attempt.Withdrawn = true;
+                var inFlight = _resumeAttempts.TryGetValue(agentId, out var attempt);
+
+                if (inFlight) {
+                    attempt!.Withdrawn = true;
                     withdrawn.Add(attempt);
                 }
 
                 // A resumed agent already live under this id deletes its own entry in its teardown.
-                if (!_agents.ContainsKey(agentId)) DeleteLedger(agentId);
+                if (_agents.ContainsKey(agentId)) continue;
+
+                if ((TryReadLedger(agentId) ?? candidate) is { } entry) ended.Add((entry, inFlight));
+                DeleteLedger(agentId);
             }
 
             // A resume the host stop already cancelled left neither candidate nor attempt behind, only its
             // entry, which nothing live would delete and the next start would resume.
-            foreach (var entry in LedgerEntriesForEndAgents())
-                if (entry.State != ResumeState.Interrupted && !_agents.ContainsKey(entry.AgentId)) DeleteLedger(entry.AgentId);
+            foreach (var entry in LedgerEntriesForEndAgents()) {
+                if (entry.State == ResumeState.Interrupted || _agents.ContainsKey(entry.AgentId)) continue;
+
+                ended.Add((entry, false));
+                DeleteLedger(entry.AgentId);
+            }
 
             // A tombstone stays: it holds a worktree until its process is proven gone.
             foreach (var entry in ParticipantEntriesForEndAgents()) {
                 if (IsTombstone(entry) || _agents.ContainsKey(entry.AgentId)) continue;
 
                 _participantEntries[entry.AgentId] = 0;
+                ended.Add((entry, false));
                 DeleteLedger(entry.AgentId);
             }
         }
 
         foreach (var attempt in withdrawn) attempt.Cancel();
+
+        // An attempt in flight may still have a runtime using its attachments; its home is skipped while one does.
+        foreach (var (entry, inFlight) in ended) {
+            ReleaseResumeState(entry.Vendor, entry.AgentId);
+            if (inFlight) continue;
+
+            try {
+                _attachmentStore.Remove(entry.AgentId);
+            } catch (Exception ex) {
+                LogCleanupStepFailed(ex, "removing a withdrawn resume's attachments", entry.AgentId);
+            }
+        }
     }
 
     IReadOnlyList<ResumeLedgerEntry> ParticipantEntriesForEndAgents() {
@@ -755,6 +779,7 @@ internal partial class AgentOrchestrator {
     readonly List<(ResumeLedgerEntry Entry, string Reason)> _interruptedAtBoot = [];
     string[] _ledgerWorktrees = [];
     string[] _ledgerAgentIds  = [];
+    string[] _ledgerOwnIds    = [];
 
     SemaphoreSlim? _resumeLane;
 
@@ -824,6 +849,7 @@ internal partial class AgentOrchestrator {
         _resumeOrder.InsertRange(0, queue);
         _ledgerWorktrees = [.. _ledgerWorktrees, .. entries.Where(KeepsItsDirectory).Select(e => e.Launch.WorktreePath)];
         _ledgerAgentIds  = [.. _ledgerAgentIds.Concat(entries.Select(e => e.AgentId)).Distinct(StringComparer.Ordinal)];
+        _ledgerOwnIds    = [.. _ledgerOwnIds.Concat(entries.Select(e => e.AgentId)).Distinct(StringComparer.Ordinal)];
 
         return true;
     }
@@ -1076,6 +1102,7 @@ internal partial class AgentOrchestrator {
 
         _ledgerWorktrees = [.. entries.Where(KeepsItsDirectory).Select(e => e.Launch.WorktreePath)];
         _ledgerAgentIds  = [.. entries.SelectMany(e => (e.InheritedAgentIds ?? []).Append(e.AgentId)).Distinct(StringComparer.Ordinal)];
+        _ledgerOwnIds    = [.. entries.Select(e => e.AgentId).Distinct(StringComparer.Ordinal)];
 
         foreach (var entry in entries) {
             if (entry.State == ResumeState.Interrupted) continue;

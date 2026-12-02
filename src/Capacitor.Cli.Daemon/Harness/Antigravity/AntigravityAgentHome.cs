@@ -25,11 +25,11 @@ internal static class AntigravityAgentHome {
     internal static void Vacate(string home) => Occupied.TryRemove(home, out _);
 
     /// <summary>Deletes the agent's home unless a runtime may still be writing into it, which the boot sweep then
-    /// collects. Never throws.</summary>
+    /// collects. The agent has ended either way, so the home is no longer tracked. Never throws.</summary>
     internal static void Release(string stateDir, string agentId, ILogger log) {
         var home = PathFor(stateDir, agentId);
 
-        if (Occupied.ContainsKey(home)) {
+        if (Occupied.TryRemove(home, out _)) {
             log.LogWarning("Antigravity: agent {AgentId} ended but its engine or turn children were not confirmed gone; "
                          + "leaving its home {Home} for the startup sweep", agentId, home);
             return;

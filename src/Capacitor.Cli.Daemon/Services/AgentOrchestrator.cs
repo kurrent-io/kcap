@@ -1174,12 +1174,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// Antigravity turn's child exiting and the next one starting, when no PID record exists.
     internal bool IsLiveJournalStem(string stem) => _agents.Keys.Any(id => AgentFileNames.For(id) == stem);
 
-    /// The boot sweeps' live-agent check for per-agent stores (<see cref="AttachmentStore.SweepOrphans"/>, an
-    /// Antigravity agent's home), same hash as the journal stem. An
+    /// <see cref="AttachmentStore.SweepOrphans"/>'s live-agent check, same hash as the journal stem. An
     /// agent the loaded resume ledger names, or one whose files a ledgered continuation still uses, is
     /// live too: the sweep runs before any of them publishes.
     internal bool IsLiveAgentStem(string stem) =>
         _agents.Keys.Concat(_ledgerAgentIds).Any(id => AgentFileNames.For(id) == stem);
+
+    /// The boot sweep's check for vendor resume state, which only the agent itself reopens: a continuation's
+    /// predecessor is not kept for it.
+    internal bool IsResumableAgentStem(string stem) =>
+        _agents.Keys.Concat(_ledgerOwnIds).Any(id => AgentFileNames.For(id) == stem);
 
     /// Mutation FIRST, Pulse() second — always (a pulse published before its mutation lets a
     /// subscriber read the new version, snapshot the OLD state, and wait forever). These

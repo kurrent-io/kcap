@@ -94,28 +94,29 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That(rt.HasExited).IsFalse();
     }
 
-    /// <summary>A resumed runtime's first update is the conversation the server already holds: none of it is emitted,
-    /// and the resume's own turn is sent only once it is in, so that turn's steps are never taken for history.</summary>
+    /// <summary>A resumed runtime sends the resume's turn at once and records that turn's output even when the
+    /// subscription's first frame arrives late and carries it beside the reopened conversation.</summary>
     [Test]
-    public async Task A_resumed_runtime_emits_no_history_and_sends_its_turn_only_after_it() {
+    public async Task A_resumed_runtime_records_its_turn_from_a_late_first_frame_and_none_of_the_history() {
         var client = new FakeEngineClient();
         await using var rt = new AntigravityEngineRuntime(
             new FakeEngineProcess(), client, "cascade-1", "MODEL_ID", "gemini-pro", "/work", Hosted,
-            NullLogger.Instance, new FakeTimeProvider(), onDisposed: null, journal: null, resumed: true);
+            NullLogger.Instance, new FakeTimeProvider(), onDisposed: null, journal: null,
+            history: EngineFrames.Json("""{"numTotalSteps":1,"trajectory":{"trajectoryId":"t1"}}"""));
         var stream = await client.NextSubscription();
         await Assert.That((await Next(rt)).Kind).IsEqualTo(AcpEventKind.SessionStarted);
 
         await rt.SendUserInputAsync("carry on");
-        await Task.Delay(200);
-        await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(0);
-
-        stream.TryWrite(EngineFrames.Planner(0, "old answer", status: "IDLE"));
         await client.NextCall("SendUserCascadeMessage");
-        stream.TryWrite(EngineFrames.Planner(0, "old answer"));
-        stream.TryWrite(EngineFrames.Planner(1, "new answer"));
-
         await Assert.That((await Next(rt)).Text).IsEqualTo("carry on");
-        await Assert.That((await Next(rt)).Text).IsEqualTo("new answer");
+
+        stream.TryWrite(EngineFrames.Json("""
+            {"update":{"status":"CASCADE_RUN_STATUS_RUNNING","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[0,1],"steps":[
+              {"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"old answer"}},
+              {"type":"CORTEX_STEP_TYPE_PLANNER_RESPONSE","status":"CORTEX_STEP_STATUS_DONE","plannerResponse":{"response":"nudge reply"}}]}}}}
+            """));
+
+        await Assert.That((await Next(rt)).Text).IsEqualTo("nudge reply");
     }
 
     [Test]
