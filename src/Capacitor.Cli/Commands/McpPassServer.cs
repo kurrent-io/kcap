@@ -206,12 +206,22 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
 
         return result switch {
             PassSendResult.Sent sent => McpResponses.ToolResult(
-                id, (await FollowUpAsync(Outcome("sent", sent.Pass.PassId, "Sent.", sent.Pass.Grants), body, sent.Pass.FollowUpNotBefore)).ToJsonString()),
+                id, (await FollowUpAsync(Sent(sent.Pass), body, sent.Pass.FollowUpNotBefore)).ToJsonString()),
             PassSendResult.AwaitingApproval awaiting => NeedsApproval(id, awaiting.Pass, body),
             PassSendResult.Refused refused => Refusal(id, refused.Refusal),
             PassSendResult.NotFound => McpResponses.ToolResult(id, "Not sent: no such item, or not one you can see.", isError: true),
             _ => throw new InvalidOperationException("Unknown send result")
         };
+    }
+
+    static JsonObject Sent(StartPassResponseDto pass) =>
+        KcapOnly(Outcome("sent", pass.PassId, pass.KcapOnly ? "Sent. The recipient hasn't connected Slack, so they'll see this in kcap only." : "Sent.", pass.Grants),
+                 pass.KcapOnly);
+
+    static JsonObject KcapOnly(JsonObject result, bool kcapOnly) {
+        if (kcapOnly) result["kcap_only"] = true;
+
+        return result;
     }
 
     string SendUnknown(JsonNode id, string reason) =>
@@ -323,9 +333,10 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
         var message   = $"Needs approval: {colleague} can't see this item, so nothing is shared or sent until the user approves. " +
                         "Ask the user the question below, quoted exactly, with your question tool (AskUserQuestion in Claude Code, plain chat " +
                         "elsewhere). Only on their explicit yes, call approve_pass with this approval_id. Until they answer, the pass waits for " +
-                        $"them, here or in kcap: {SentLink}";
+                        $"them, here or in kcap: {SentLink}" +
+                        (pass.KcapOnly ? " Once approved, the recipient will see it in kcap only, since they haven't connected Slack." : "");
 
-        var result = Outcome(pass.State, pass.PassId, message, pass.Grants);
+        var result = KcapOnly(Outcome(pass.State, pass.PassId, message, pass.Grants), pass.KcapOnly);
 
         result["needs_approval"] = true;
         result["approval_id"]    = pass.PassId;

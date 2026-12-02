@@ -325,6 +325,33 @@ public class McpPassServerTests {
         await Assert.That(Text(response)).Contains("/sessions/s-1");
     }
 
+    /// <summary>A recipient the server says has no chat DM is named as seeing the pass in kcap only, as a sent pass or as
+    /// one waiting for approval, and the outcome carries <c>kcap_only</c> for the agent; without it the answer is unchanged.</summary>
+    [Test]
+    [Arguments(HttpStatusCode.OK, true)]
+    [Arguments(HttpStatusCode.OK, false)]
+    [Arguments(HttpStatusCode.Accepted, true)]
+    [Arguments(HttpStatusCode.Accepted, false)]
+    public async Task Pass_KcapOnly_SaysTheRecipientSeesItInKcapOnly(HttpStatusCode status, bool kcapOnly) {
+        using var stub = WireMockServer.Start();
+        var state = status == HttpStatusCode.OK ? "sent" : "awaiting_approval";
+        stub.Given(WireMock.RequestBuilders.Request.Create().WithPath("/api/passes").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(status).WithHeader("Content-Type", "application/json")
+                                 .WithBody($$"""{"pass_id":"p1","state":"{{state}}","grants":[],"kcap_only":{{(kcapOnly ? "true" : "false")}}}"""));
+
+        var result  = JsonNode.Parse(Text(await Server(Api(stub.Urls[0]), stub.Urls[0]).HandleToolCallAsync(9, Call("pass", PassArguments()))))!.AsObject();
+        var message = result["message"]!.GetValue<string>();
+
+        await Assert.That(result["kcap_only"]?.GetValue<bool>()).IsEqualTo(kcapOnly ? true : null);
+
+        if (status == HttpStatusCode.OK)
+            await Assert.That(message).IsEqualTo(kcapOnly ? "Sent. The recipient hasn't connected Slack, so they'll see this in kcap only." : "Sent.");
+        else if (kcapOnly)
+            await Assert.That(message).EndsWith(" Once approved, the recipient will see it in kcap only, since they haven't connected Slack.");
+        else
+            await Assert.That(message).DoesNotContain("kcap only");
+    }
+
     /// <summary>Two people match the name: both come back, and the agent is told to ask rather than pick.</summary>
     [Test]
     public async Task FindColleague_Ambiguous_ReturnsCandidates() {
