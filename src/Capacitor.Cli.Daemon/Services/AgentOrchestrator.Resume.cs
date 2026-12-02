@@ -1044,38 +1044,24 @@ internal partial class AgentOrchestrator {
     }
 
     /// An entry from an older daemon has no transcript path; a Claude one is found by its session where its CLI
-    /// writes it, so the chat of an agent that stays interrupted can still open. The write finds it again from the
-    /// entry as it stands under its lock, which the CLI may have changed since boot read it.
+    /// writes it, so the chat of an agent that stays interrupted can still open. UpdatedAt is kept: it times retention.
+    /// A newer-schema entry is left alone, as rewriting it would drop the fields this version does not know.
     ResumeLedgerEntry WithTranscriptPath(ResumeLedgerEntry entry) {
-        if (WithFoundTranscript(entry) is not { } filled) return entry;
-
-        lock (_ledgerLock) {
-            try {
-                StoreFor(entry.AgentId)?.TryUpdateUnderLock(entry.AgentId, WithFoundTranscript, EntryLockWait);
-            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-                LogResumeLedgerFailed(ex, "writing", entry.AgentId);
-            }
-        }
-
-        return filled;
-    }
-
-    /// Null for an entry that names its transcript, is not a Claude one, or whose transcript cannot be found. A
-    /// newer-schema entry counts as found nowhere: rewriting it would drop the fields this version does not know.
-    /// UpdatedAt is kept: it times retention.
-    ResumeLedgerEntry? WithFoundTranscript(ResumeLedgerEntry entry) {
         if (entry is not { TranscriptPath: null, Vendor: "claude", TranscriptFormat: null or TranscriptFormats.Vendor }
          || entry.SchemaVersion > ResumeLedgerEntry.CurrentSchemaVersion
          || (entry.VendorSession ?? entry.SessionId) is not { } session)
-            return null;
+            return entry;
 
         var paths = entry.Launch.AccountDirectory is { } directory
             ? AccountLayouts.Claude(_config.Home, directory)
             : _harnesses.Of<ClaudeHarness>().Paths;
+        if (SessionTranscriptLocator.TryLocateSession(paths.ProjectDir(entry.Launch.WorktreePath), session) is not { } found)
+            return entry;
 
-        return SessionTranscriptLocator.TryLocateSession(paths.ProjectDir(entry.Launch.WorktreePath), session) is { } found
-            ? entry with { TranscriptPath = found.Path }
-            : null;
+        var filled = entry with { TranscriptPath = found.Path };
+        lock (_ledgerLock) TryWriteLedger(entry.AgentId, () => filled);
+
+        return filled;
     }
 
     void SortResumeLedger(IReadOnlyList<ResumeLedgerEntry> entries) {
