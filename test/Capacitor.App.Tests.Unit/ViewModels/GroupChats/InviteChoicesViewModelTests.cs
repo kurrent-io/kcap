@@ -22,11 +22,11 @@ public class InviteChoicesViewModelTests {
 
         public readonly BehaviorSubject<bool> ContinueWithOffered = new(true);
 
-        public Fixture(IReadOnlyList<DaemonInfo> daemons, bool plain = false) {
+        public Fixture(IReadOnlyList<DaemonInfo> daemons, bool plain = false, IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>? serverCatalog = null) {
             Rig = new GroupChatRig(plain ? null : "g1");
             Daemons = new(daemons);
             Vm = new InviteChoicesViewModel(Rig.Session, Rig.Client, Daemons, Observable.Return<string?>("me"),
-                Observable.Return<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>>(FrozenDictionary<string, IReadOnlyList<ModelChoice>>.Empty),
+                Observable.Return(serverCatalog ?? FrozenDictionary<string, IReadOnlyList<ModelChoice>>.Empty),
                 plain ? new PlainSessionInvite("a1", ContinueWithOffered, Observable.Return("mac-mini")) : null);
         }
 
@@ -54,13 +54,30 @@ public class InviteChoicesViewModelTests {
         HostedVendorCapabilities = capabilities,
     };
 
-    static Task Run(Func<Fixture, Task> body, params DaemonInfo[] daemons) => AvaloniaSession.WithImmediateRxScheduler(async () => {
-        using var fixture = new Fixture(daemons.Length == 0 ? [Daemon()] : daemons);
+    static Task Run(Func<Fixture, Task> body, params DaemonInfo[] daemons) => Run(body, null, daemons);
+
+    static Task Run(Func<Fixture, Task> body, IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>? serverCatalog, params DaemonInfo[] daemons) =>
+        AvaloniaSession.WithImmediateRxScheduler(async () => {
+        using var fixture = new Fixture(daemons.Length == 0 ? [Daemon()] : daemons, serverCatalog: serverCatalog);
         await fixture.Rig.ReadyAsync();
         await Until(() => fixture.Vm.IsOffered);
         fixture.Vm.Opened();
         await body(fixture);
     });
+
+    /// The pinned daemon's models are the ones its account can launch, so they win over the server's list for each vendor it
+    /// lists; a vendor it lists nothing for keeps the server's.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task The_pinned_daemons_models_win_over_the_servers() => Run(async f => {
+        await Until(() => f.Vm.ModelChoicesFor("codex").Count == 1);
+
+        await Assert.That(f.Vm.ModelChoicesFor("codex").Select(m => m.Slug)).IsEquivalentTo(["gpt-6-astra"]);
+        await Assert.That(f.Vm.ModelChoicesFor("claude").Select(m => m.Slug)).IsEquivalentTo(["opus"]);
+    }, new Dictionary<string, IReadOnlyList<ModelChoice>> {
+        ["codex"] = [new("gpt-6-astra-healthcare", "GPT-6 Astra Healthcare"), new("gpt-6-astra", "GPT-6 Astra")],
+        ["claude"] = [new("opus", "Opus")],
+    }, Daemon() with { VendorModels = new() { ["codex"] = [new() { Value = "gpt-6-astra", Label = "GPT-6 Astra" }] } });
 
     [Test]
     [NotInParallel("AvaloniaSession")]

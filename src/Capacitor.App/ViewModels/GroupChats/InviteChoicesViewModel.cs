@@ -232,6 +232,7 @@ public sealed class InviteChoicesViewModel : PinnedHarnessChoices {
         var daemonName = DaemonName;
         _pinned = daemonName.Length == 0 ? null
             : _daemons.FirstOrDefault(d => d.Name == daemonName && (_owner is null || d.OwnerUserId == _owner));
+        OfferModels(VendorModelMaps.FromRegistry(_pinned?.VendorModels));
         var vendors = _pinned?.SupportedVendors;
         if ((_offered is null) != (vendors is null) || (vendors is not null && !vendors.SequenceEqual(_offered!, StringComparer.Ordinal))) {
             _offered = vendors;
