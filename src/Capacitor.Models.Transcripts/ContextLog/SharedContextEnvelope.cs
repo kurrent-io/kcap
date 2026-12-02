@@ -54,6 +54,7 @@ public static class SharedContextEnvelope {
      || line.StartsWith("[kcap: ");
 
     static (int Start, int Length) Trimmed(string text, int start, int end) {
+        while (start < end && char.IsWhiteSpace(text[start])) start++;
         while (end > start && char.IsWhiteSpace(text[end - 1])) end--;
 
         return (start, end - start);

@@ -44,6 +44,7 @@ public class SharedContextEnvelopeTests {
     [Arguments(Note, "lets create some script\nand ask codex")]
     [Arguments(Envelope, "what now?")]
     [Arguments("[kcap: from the group chat]\nplain one", "plain one")]
+    [Arguments("[kcap: from the group chat]\n\nroman's question:\nis it right?", "roman's question:\nis it right?")]
     [Arguments("[kcap: context from the shared conversation follows]\n\n<shared-context>\nroman:\nhi\n</shared-context>\n\nan update", "an update")]
     public async Task The_message_is_what_follows_the_envelope(string text, string message) {
         await Assert.That(UserPromptDisplay.AskText(text)).IsEqualTo(message);
