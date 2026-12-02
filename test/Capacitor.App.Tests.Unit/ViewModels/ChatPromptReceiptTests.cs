@@ -86,9 +86,10 @@ public class ChatPromptReceiptTests {
     /// line still reads as the person's literal text rather than the harness block it resembles, and a later send of the
     /// same text waits for a line of its own.</summary>
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public Task A_discarded_retry_the_agent_already_has_still_shows_its_literal_line(bool laterSendRetried) => RunOnUiAsync(async () => {
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public Task A_discarded_retry_the_agent_already_has_still_shows_its_literal_line(bool laterSendRetried, bool feedReset) => RunOnUiAsync(async () => {
         using var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
         await using var h = new ChatPromptHarness("claude", queue);
         await h.ReadyAsync();
@@ -103,6 +104,10 @@ public class ChatPromptReceiptTests {
 
         await h.Chat.DiscardQueuedCommand.Execute(h.Chat.QueuedMessages.Single());
         await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+        if (feedReset) {
+            h.Feed.Reset();
+            await h.TickAsync();
+        }
         await h.SendAsync(text);
         if (laterSendRetried) {
             queue.OnNext([new() { DispatchId = Guid.NewGuid(), Text = text, SenderUserId = "u2" }]);

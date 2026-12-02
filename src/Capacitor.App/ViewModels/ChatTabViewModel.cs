@@ -1709,6 +1709,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             old.Rebase(_inputGeneration, offset);
             replacement.Rebase(_inputGeneration, offset);
         }
+        foreach (var taken in _takenUnechoed) taken.Rebase(_inputGeneration, offset);
         RefreshQueue();
     }
 
