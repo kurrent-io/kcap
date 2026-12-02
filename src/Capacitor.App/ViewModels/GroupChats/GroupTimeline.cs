@@ -193,13 +193,16 @@ public static class GroupTimeline {
         new(new ChatProjectionResult([new AcpEventEnvelope(
             Kind: AcpEventKind.SystemNote, Text: label, ToolKind: ChatDisplayKind.ReplyAuthor, ToolName: vendor, TimestampIso: Iso(at))], [], []), 0);
 
-    /// The name each participant goes by: the server's display on its messages ("Claude 2" for a second Claude), else
-    /// its vendor's label. The server numbers by join order, which the detail does not carry, so it is never re-derived here.
+    /// The name each participant goes by ("Claude 2" for a second Claude): the detail's display, else the display on its
+    /// messages, else its vendor's label. The server numbers by join order, which the detail does not carry, so it is never
+    /// re-derived here. An author display equal to its id is the server's fallback for an unknown vendor, never a name.
     public static Func<GroupChatParticipantDto, string> Names(IReadOnlyList<GroupChatEntryDto> entries, Func<string, string> agentLabel) {
         var displays = new Dictionary<string, string>(StringComparer.Ordinal);
         foreach (var entry in entries)
-            if (entry.Author is { Kind: LogAuthorKinds.Agent, Id.Length: > 0, Display.Length: > 0 } author) displays[author.Id] = author.Display;
-        return participant => displays.GetValueOrDefault(participant.ParticipantId) ?? agentLabel(participant.Vendor);
+            if (entry.Author is { Kind: LogAuthorKinds.Agent, Id.Length: > 0, Display.Length: > 0 } author && author.Display != author.Id)
+                displays[author.Id] = author.Display;
+        return participant => participant.Display is { Length: > 0 } listed ? listed
+            : displays.GetValueOrDefault(participant.ParticipantId) ?? agentLabel(participant.Vendor);
     }
 
     static ProjectedLine? EntryLine(GroupChatEntryDto entry, GroupChatDetailDto detail, Func<GroupChatParticipantDto, string> name,
@@ -209,7 +212,8 @@ public static class GroupTimeline {
                 var guest = Find(detail, entry.ParticipantId)
                     ?? Find(detail, detail.Turns.FirstOrDefault(t => t.TurnId == turnId)?.ParticipantId);
                 var vendor = guest?.Vendor ?? entry.Author?.Vendor ?? "";
-                var answerer = entry.Author?.Display is { Length: > 0 } display ? display : guest is null ? agentLabel(vendor) : name(guest);
+                var answerer = guest is not null ? name(guest)
+                    : entry.Author is { Display.Length: > 0 } author && author.Display != author.Id ? author.Display : agentLabel(vendor);
                 return new(new ChatProjectionResult([new AcpEventEnvelope(
                     Kind: AcpEventKind.AssistantText, Text: answer, ToolKind: ChatDisplayKind.GuestAnswer, ToolName: vendor,
                     ToolResult: answerer, ToolCallId: turnId.ToString(),

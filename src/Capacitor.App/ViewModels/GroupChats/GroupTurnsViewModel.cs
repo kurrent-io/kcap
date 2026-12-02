@@ -1,3 +1,4 @@
+using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
@@ -40,6 +41,11 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
     readonly HashSet<string> _acting = new(StringComparer.Ordinal);
     /// Turns whose agent was seen working; an idle agent only reads as finished after that, never from a stale prompt wait.
     readonly HashSet<Guid> _sawWorking = [];
+    /// Turns whose agent went idle after working, to the count of states read by then. The server says nothing when an
+    /// agent raises a prompt, so idle reads as answered only once a later read shows the turn unblocked.
+    readonly Dictionary<Guid, int> _idleSince = [];
+    int _reads;
+    readonly GroupChatSession _group;
     readonly GroupChatSeam? _seam;
     GroupChatState? _state;
 
@@ -49,6 +55,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
     public GroupTurnsViewModel(GroupChatSession group, IGroupChatClient client, Func<string, string> agentLabel, Action<string> draft,
             GroupChatSeam? seam = null) {
         _client = client;
+        _group = group;
         _seam = seam;
         _agentLabel = agentLabel;
         _draft = draft;
@@ -59,6 +66,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
                     _actionFailures.Clear();
                 }
                 _state = state;
+                _reads++;
                 Observe();
                 Rebuild();
             })
@@ -85,16 +93,35 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
 
     void Observe() {
         if (_seam is null || _state is not { } state) return;
+        var reread = false;
         foreach (var turn in state.Detail.Turns.Where(t => t.State is GroupChatStates.Running or GroupChatStates.Waiting)) {
-            if (state.Detail.Participants.FirstOrDefault(p => p.ParticipantId == turn.ParticipantId) is { } participant
-                && _seam.IsIdle(participant) == false)
-                _sawWorking.Add(turn.TurnId);
+            if (state.Detail.Participants.FirstOrDefault(p => p.ParticipantId == turn.ParticipantId) is not { } participant) continue;
+            switch (_seam.IsIdle(participant)) {
+                case false:
+                    _sawWorking.Add(turn.TurnId);
+                    _idleSince.Remove(turn.TurnId);
+                    break;
+                case true when _sawWorking.Contains(turn.TurnId) && _idleSince.TryAdd(turn.TurnId, _reads):
+                    reread = true;
+                    break;
+            }
         }
+        if (reread) _ = RereadAsync();
+    }
+
+    /// A reread that reads the same publishes nothing, so its completion counts as a read of the state already held. Counted
+    /// on the UI scheduler, behind the state the reread published if it changed.
+    async Task RereadAsync() {
+        if (!await _group.RereadAsync().ConfigureAwait(false)) return;
+        RxSchedulers.MainThreadScheduler.Schedule(() => {
+            _reads++;
+            Rebuild();
+        });
     }
 
     /// The agent answered and is back at its prompt; the server settles the turn shortly, so the line is already done.
     bool Answered(GroupChatState state, GroupChatTurnDto turn) =>
-        _seam is not null && _sawWorking.Contains(turn.TurnId)
+        _seam is not null && turn.BlockedOn is null && _idleSince.TryGetValue(turn.TurnId, out var since) && _reads > since
         && state.Detail.Participants.FirstOrDefault(p => p.ParticipantId == turn.ParticipantId) is { } participant
         && _seam.IsIdle(participant) == true;
 
@@ -147,9 +174,8 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
                 actionName: $"Retry {agent}'s turn", fallbackName: continueWith is null ? null : $"{continueWith} in place of {agent}");
         }
 
-        // An agent holding a permission prompt or question sits idle at it, so only an unblocked turn reads as answered.
         if (turn.State is GroupChatStates.Running || (turn.State == GroupChatStates.Waiting && (isAsk || !anotherRunning))) {
-            if (turn.BlockedOn is null && Answered(state, turn)) return null;
+            if (Answered(state, turn)) return null;
         }
 
         if (turn is { State: GroupChatStates.Running, BlockedOn: { } blocker })

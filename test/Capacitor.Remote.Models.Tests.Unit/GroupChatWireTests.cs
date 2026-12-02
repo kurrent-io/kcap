@@ -119,6 +119,15 @@ public class GroupChatWireTests {
     }
 
     [Test]
+    public async Task A_participants_display_reads_when_present_and_null_when_absent() {
+        var literal = GroupChatWireLiterals.Detail.Replace("\"participant_id\":\"p2\",", "\"participant_id\":\"p2\",\"display\":\"Codex 2\",", StringComparison.Ordinal);
+        var dto = JsonSerializer.Deserialize(literal, RemoteModelsJsonContext.Default.GroupChatDetailDto)!;
+
+        await Assert.That(dto.Participants[1].Display).IsEqualTo("Codex 2");
+        await Assert.That(dto.Participants[0].Display).IsNull();
+    }
+
+    [Test]
     public async Task A_turn_from_a_server_without_blocked_on_reads_as_not_blocked() {
         var literal = GroupChatWireLiterals.Detail.Replace(",\"blocked_on\":\"permission\"", "", StringComparison.Ordinal);
         var dto = JsonSerializer.Deserialize(literal, RemoteModelsJsonContext.Default.GroupChatDetailDto)!;
