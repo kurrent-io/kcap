@@ -1323,7 +1323,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 if (discarded != QueuedDiscard.Kept) {
                     if (_intakeNotice.Value == DiscardFailedNotice) Notice(null);
                     if (discarded == QueuedDiscard.Taken)
-                        foreach (var (old, _) in _superseded.Where(pair => ReferenceEquals(pair.Replacement, message)).ToList()) AbsorbSuperseded(old);
+                        foreach (var (old, _) in _superseded.Where(pair => ReferenceEquals(pair.Replacement, message)).ToList()) {
+                            AbsorbSuperseded(old);
+                            RetireDiscarded(old, restorePredecessors: false);
+                        }
                     RetireDiscarded(message);
                 } else if (_queueKey == queueKey) Notice(DiscardFailedNotice);
             } finally {
