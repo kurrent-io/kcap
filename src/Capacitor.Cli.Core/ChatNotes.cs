@@ -17,6 +17,10 @@ public static class ChatNotes {
         };
     }
 
+    /// A group chat envelope that passed the shared conversation on with no message of the person's.
+    public static AcpEventEnvelope? Unspoken(AcpEventEnvelope envelope, UserMessageClass cls) =>
+        cls.Label == UserMessageClassifier.SharedConversation ? envelope with { Kind = AcpEventKind.SystemNote, Text = cls.Label } : null;
+
     public static AcpEventEnvelope Interrupted(AcpEventEnvelope envelope) =>
         envelope with { Kind = AcpEventKind.SystemNote, Text = "", ToolKind = ChatDisplayKind.Interrupted };
 }

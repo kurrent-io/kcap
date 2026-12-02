@@ -1,4 +1,5 @@
 using System.Text.Json;
+using Capacitor.Models.Transcripts.UserMessages;
 using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Harness.Claude;
@@ -790,6 +791,20 @@ public class ClaudeChatRulesTests {
 
     static string User(string content, string flags = "") =>
         JsonSerializer.Serialize(new { type = "user", message = new { content } })[..^1] + (flags.Length > 0 ? "," + flags : "") + "}";
+
+    const string GroupEnvelope = "[kcap: context from the shared conversation follows]\nYou are Claude, continuing as the main agent.\n\n"
+        + "<shared-context>\nroman:\n@Codex2 hey\n</shared-context>\n\n";
+
+    /// A group chat turn, pasted whole as a PTY records it, shows only the person's own message; one carrying no message of
+    /// theirs is a note that the shared conversation was passed on.
+    [Test]
+    [Arguments("what now?", AcpEventKind.UserMessage, "what now?")]
+    [Arguments("", AcpEventKind.SystemNote, UserMessageClassifier.SharedConversation)]
+    public async Task A_group_chat_envelope_shows_only_the_persons_message(string message, string kind, string shown) {
+        var row = R(User("<pasted_content id=\"04ab\">\n" + GroupEnvelope + message + "\n</pasted_content id=\"04ab\">")).Envelopes.Single();
+
+        await Assert.That((row.Kind, row.Text)).IsEqualTo((kind, shown));
+    }
 
     /// A trigger is labelled as what it is, never as the person, and its frame is left out.
     [Test]

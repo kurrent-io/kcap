@@ -1,3 +1,4 @@
+using Capacitor.Models.Transcripts.ContextLog;
 using Capacitor.Models.Transcripts.Harness.Claude;
 using Capacitor.Models.Transcripts.Harness.Codex;
 using Capacitor.Models.Transcripts.Harness.Kiro;
@@ -35,6 +36,8 @@ public static class UserMessageClassifier {
     /// checks again on read. A line recorded as the person's is never a firing, so it is final as stored.</param>
     public static UserMessageClass Classify(string text, UserMessageOrigin? origin, string? vendor, ScheduledPrompts? scheduled, out bool byText) {
         byText = false;
+
+        if (SharedContextEnvelope.MessageRange(text) is { Length: 0 }) return Continue(SharedConversation);
 
         // Kiro Crew wraps every prompt in its own context; the request inside decides.
         if (KiroCrewPromptEnvelope.IsCutOff(text)) return new(UserMessageKind.Person, CrewRequestCutOff);
@@ -117,6 +120,9 @@ public static class UserMessageClassifier {
     public const string Compacted = "Conversation compacted";
 
     public const string SessionContext = "Session context";
+
+    /// The label of a group chat envelope that carries the shared conversation and no message of the person's.
+    public const string SharedConversation = "Shared conversation update";
 
     public const string PeerSession = "Message from another session";
 

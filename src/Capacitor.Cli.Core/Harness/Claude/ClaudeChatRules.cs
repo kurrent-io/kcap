@@ -131,12 +131,12 @@ public sealed partial class ClaudeChatRules : IChatDisplayRules {
             case UserMessageKind.Person when cls is { IsCommand: true, Label: { Length: > 0 } line }:
                 return envelope with { Text = line };
             case UserMessageKind.Person:
-                var text = StripWrappers(raw);
+                var text = StripWrappers(UserPromptDisplay.AskText(raw));
                 return text.Length == 0 ? null : envelope with { Text = text };
             case UserMessageKind.Trigger:
                 return ChatNotes.Trigger(envelope, cls, StripWrappers(raw));
             default:
-                return cls.IsInterrupt ? ChatNotes.Interrupted(envelope) : null;
+                return cls.IsInterrupt ? ChatNotes.Interrupted(envelope) : ChatNotes.Unspoken(envelope, cls);
         }
     }
 
