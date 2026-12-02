@@ -1861,9 +1861,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         return true;
     }
 
+    // Lines arrive in send order, so a send still waiting that went out first owns this one.
     bool TakeTakenEcho(string text, long offset) {
         var taken = _takenUnechoed.FindIndex(q => q.Matches(text, _inputGeneration, offset));
         if (taken < 0) return false;
+        var order = _takenUnechoed[taken].SendOrder;
+        bool Earlier(QueuedChatMessage q) => !q.Acknowledged && q.SendOrder < order && q.Matches(text, _inputGeneration, offset);
+        if (Tracked.Any(q => !q.IsForeign && Earlier(q)) || _superseded.Any(pair => Earlier(pair.Old) || Earlier(pair.Replacement))) return false;
         _takenUnechoed.RemoveAt(taken);
         return true;
     }
@@ -2204,9 +2208,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             cursor.Restored.Add(projected);
             if (matchSends) {
                 foreach (var text in projected.SubmittedInputs) {
-                    if (TakeSupersededEcho(text, offset)) continue;
-                    // A taken row went out before any send still waiting, so its line comes first.
                     if (TakeTakenEcho(text, offset)) continue;
+                    if (TakeSupersededEcho(text, offset)) continue;
                     var acknowledged = Tracked.FirstOrDefault(q => !q.Acknowledged && q.Matches(text, _inputGeneration, offset));
                     if (acknowledged is null) continue;
                     acknowledged.EchoLine = offset;
