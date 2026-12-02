@@ -23,6 +23,7 @@
 7. `AgentRegistered` and `AgentRegisteredResponse` are JSON records on both sides, so a trailing optional field is safe.
 8. The record-only path exits 0 when its post fails.
 9. The hosted bridge's `HttpListener` cannot see a hook that goes away. Its own doc comment says so.
+10. The server already settles a tracked prompt from the transcript. When the tool call's result arrives, `PermissionRequestTracker.Settle` resolves the prompt as allowed, or as denied when the result carries Claude's rejection text. It records the prompt as answered at the terminal (`EndedPrompt.AtTerminal`). In the probe, both a terminal No and an Esc wrote that rejection text. So a prompt the terminal denied does settle, once its transcript arrives.
 
 **Proven by the probe** (Step 1, Claude Code 2.1.334 on macOS, real terminal sessions):
 
@@ -72,8 +73,8 @@
    The route then waits for an answer.
 5. Meanwhile Claude shows its dialog, and the first answer wins.
    - **A remote answer first:** the server pushes the answer and the broker settles. The route replies with the decision, and the hook prints it. Claude closes the dialog and allows or denies. A deny carries the message "Denied in kcap", which the model sees.
-   - **The terminal allows first:** Claude runs the tool and leaves the hook waiting. kcap's `post-tool-use` hook posts `/settled` with the tool's name and input. The broker withdraws the prompt, the daemon reports `terminal` to the server, and the route replies with no decision. The hook exits 0 with no output.
-   - **The terminal denies first:** Claude ends the turn and sends the hook SIGTERM, and no other hook fires. The route sees its connection close, withdraws the prompt and reports `terminal`.
+   - **The terminal allows first:** Claude runs the tool and leaves the hook waiting. kcap's `post-tool-use` hook posts `/settled` with the tool's name and input. The broker withdraws the prompt, the daemon tells the server that the terminal allowed it, and the route replies with no decision. The hook exits 0 with no output.
+   - **The terminal denies first:** Claude ends the turn and sends the hook SIGTERM, and no other hook fires. The route sees its connection close, withdraws the prompt, and tells the server that the terminal denied it.
 6. On this path the hook never exits 2 and never prints a decision that nobody gave. If anything fails, the dialog stays with the terminal.
 
 Why the command hook rather than a mod hook on `classic.PermissionRequest`:
@@ -115,15 +116,15 @@ Only the owner can answer, with or without shared agent privileges, because atta
 | A remote answer arrives after the terminal allowed | There is a short window between the terminal's allow and the `/settled` notice. A remote answer can win on the server in that window. The hook prints it, and Claude ignores it (proven by the probe). The card then shows the remote answer, although the terminal decided. The transcript shows what really happened. The window is as long as `post-tool-use` takes to post. |
 | A remote answer arrives after the terminal denied | Claude has already sent the hook SIGTERM, so the route's reply has nowhere to go. The route withdraws the prompt as soon as the connection closes. |
 | A remote Interrupt arrives after the terminal allowed | The deny with `interrupt: true` stops the tool that is running, and the turn. This is what an Interrupt is for. |
-| Claude exits with a prompt held | The hook's connection closes, and the route reports `terminal`, unless the daemon already knows the attachment ended. In that case it reports `cancel`. |
+| Claude exits with a prompt held | The hook's connection closes, and the route reports a terminal deny, unless the daemon already knows the attachment ended. In that case it reports `cancel`. |
 | An older daemon, server or mod | Older daemon: `/permission` returns 404, so the hook records the prompt only. Older server: the registration reply has no remote-approvals field, so the daemon replies `taken: false` and the hook records only. Older mod: it declares no controls, so Interrupt stays blocked. |
-| A web user resolves a prompt as "terminal" | Refused. Only the daemon connection that owns the agent may record a prompt as answered at the terminal. |
+| Anyone but the owning daemon reports a terminal answer | Refused. The hub method takes the call only from the daemon connection that owns the agent. |
 
 ## Decisions
 
 The owner agreed to all three.
 
-1. **Hosted agents too.** Hosted and attached agents share the relay that reports a terminal answer as a deny. For both, a prompt withdrawn because the tool finished is reported as `terminal`, and one withdrawn because the agent or the daemon went away is reported as `cancel`. This fixes the hosted cards too. A steered prompt whose hook went away is reported as `terminal`, because that is how a terminal deny looks. The hosted bridge cannot see that, so a hosted prompt the terminal denied stays open. That is a loose end.
+1. **Hosted agents too.** Hosted and attached agents share the relay that reports a terminal answer as a deny. For both, a prompt withdrawn because the tool finished is reported as allowed at the terminal, and one withdrawn because the agent or the daemon went away is reported as cancelled. This fixes the hosted cards too. A steered prompt whose hook went away is reported as denied at the terminal, because that is how a terminal deny looks. The hosted bridge cannot see its hook go away, so a hosted prompt the terminal denied waits for the transcript to settle it, as it does today.
 2. **Mobile** is in the server branch, limited to reading the per-request flag. Anything more becomes a loose end.
 3. **The probe** runs real Claude processes on this Mac. They load only the probe's plugins and no user settings, and run with none of this session's environment, so neither the installed kcap nor its daemon sees them.
 
@@ -176,8 +177,11 @@ The server branch merges first.
 ### Server branch
 
 - [ ] **S1. The owner answers prompts the daemon raised.**
-  - `StartHostedPermissionFlowAsync` stamps `ClaudeCodePermissionExtension.RaisedByDaemon` (nullable) on the event and on the tracked entry.
-  - The pending request the clients read gets `TerminalOnly`. It is true for a record-only prompt of an attached session, false for one the daemon raised, and absent from an older server.
+  - `StartPermissionFlowAsync`, which both waiting flows share, stamps `ClaudeCodePermissionExtension.Answerable` on the event. It means a hook is waiting for this prompt's answer, so kcap can answer it. A record-only event has no stamp.
+  - `PendingPermission` and the clients' `PendingInterrupt` carry `Answerable`. An older server sends false, so a client keeps an attached agent's prompt at the terminal.
+  - `AgentActivityShaping` counts only prompts that are not answerable towards `AwaitsTerminalApproval`.
+  - The decision push goes to the request's own agent, not to whichever entry the session lookup finds first.
+  - Questions stay terminal-only for an attached agent. The owner now gets notified of its permission prompts, as for a hosted agent.
   - In `PendingRequestAuthorization`, `AtTerminal` applies only to prompts the daemon did not raise. A prompt the daemon raised for an attached agent is answered by its owner only, whether shared privileges are on or off.
   - `PersistedInterruptResolver.IsReachable` drops its `IsAttached` check for a marked prompt.
   - Check that the decision push finds an attached agent's connection.
@@ -186,11 +190,14 @@ The server branch merges first.
     - a participant who holds approve-tool-use is refused;
     - nobody can answer a record-only prompt, live or restored.
   - Commit: `[AI-6367] Let an attached agent's owner answer its daemon-raised prompts`
-- [ ] **S2. Record a prompt the terminal answered.**
-  - Add `InterruptOutcomes.Terminal = "terminal"`. The server accepts it only from the daemon connection that owns the agent.
-  - The card ends with "Answered at the terminal".
-  - Tests: the daemon's `terminal` resolves the card, and a web user's is refused.
-  - Commit: `[AI-6367] Record a prompt its terminal answered`
+- [ ] **S2. Let the daemon report a terminal answer.**
+  - The transcript already settles a tracked prompt as answered at the terminal, but the daemon knows sooner. A daemon-only hub method, `PermissionAnsweredAtTerminal`, settles the prompt the same way through `PermissionRequestTracker`, with the allow or deny the daemon saw.
+  - Only the daemon connection that owns the agent may call it.
+  - Tests:
+    - the owning daemon's call settles the prompt as a terminal answer;
+    - another connection's call is refused;
+    - a call after the transcript has settled the prompt changes nothing.
+  - Commit: `[AI-6367] Let the daemon report a prompt its terminal answered`
 - [ ] **S3. Cancel the prompts of a registration that ended.**
   - When an attached registration ends, or a new attach replaces it, the server resolves its open daemon-raised prompts as `cancel`.
   - Tests: one for the daemon disconnecting, one for a replacing attach.
@@ -202,12 +209,12 @@ The server branch merges first.
   - Tests: Escape from the owner passes, Escape from anyone else is refused, other keys stay refused, and an agent without the control refuses Escape.
   - Commit: `[AI-6367] Let an attached agent's owner interrupt it when its mod can`
 - [ ] **S5. Web.**
-  - In `AgentInputSlot.razor`, the terminal-approval arm shows only for a `TerminalOnly` prompt. A prompt the daemon raised gets the hosted card, with "Also waiting at the terminal".
+  - In `AgentInputSlot.razor`, the terminal-approval arm shows only for a prompt that is not `Answerable`. A prompt the daemon raised gets the hosted card, with "Also waiting at the terminal".
   - `InterruptBlocked` applies only when the agent has no `CanInterrupt`.
   - Tests in the UI test project.
   - Commit: `[AI-6367] Answer and interrupt a steered session from the web`
 - [ ] **S6. Mobile** (if the owner agrees).
-  - `MobilePermissionState`, `NowRows.AwaitsTerminalApproval` and `AgentViewModel` read `TerminalOnly`.
+  - `MobilePermissionState`, `NowRows.AwaitsTerminalApproval` and `AgentViewModel` read `Answerable`.
   - Commit: `[AI-6367] Answer a steered session's prompts from the mobile app`
 
 ### CLI branch
@@ -219,9 +226,10 @@ The server branch merges first.
     - reply with the decision, or with none;
     - watch the connection, and withdraw the prompt when it closes. A closed connection is how a terminal deny shows: Claude sends the hook SIGTERM and runs no other hook.
   - What the daemon reports to the server for a prompt, hosted or attached:
-    - withdrawn because the tool finished (`tool_settled`): `terminal`;
-    - a steered hook's connection closed: `terminal`, unless the attachment already ended;
-    - the agent went away, or the daemon shut down: `cancel`.
+    - withdrawn because the tool finished (`tool_settled`): allowed at the terminal, through `PermissionAnsweredAtTerminal`;
+    - a steered hook's connection closed: denied at the terminal, unless the attachment already ended;
+    - the agent went away, or the daemon shut down: `cancel`;
+    - a server without `PermissionAnsweredAtTerminal`: nothing is reported, and the transcript settles the prompt.
   - Tests in `Capacitor.Cli.Daemon.Tests.Unit`, for the steering routes and the bridge.
   - Commit: `Hold a steered session's prompt for a remote answer`
 - [ ] **C2. `/settled`.**
@@ -252,7 +260,7 @@ The server branch merges first.
   - Commit: `Abort the turn when kcap interrupts a steered session`
 - [ ] **C6. The desktop app.**
   - `PendingCardViewModel.OffersAnswers` follows the request:
-    - on the server lane, its `TerminalOnly`, or the agent's `IsAttached` when an older server sends no flag;
+    - on the server lane, its `Answerable` (an older server sends none, so an attached agent's prompt stays at the terminal);
     - on the local lane, always answerable.
   - The card shows "Also waiting at the terminal", and ends with "Answered at the terminal".
   - Interrupt follows `CanInterrupt`.
@@ -271,4 +279,3 @@ The server branch merges first.
 
 - Answering a steered session's questions (`AskUserQuestion`) remotely. They keep the record-only path. This is a loose end.
 - Steering on Linux, a macOS VM and Windows (AI-6366).
-- A hosted prompt that the terminal denied stays open on the server. The hosted bridge's `HttpListener` cannot see its hook get SIGTERM, and no `Stop` fires. This is a loose end.
