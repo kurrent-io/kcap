@@ -239,7 +239,6 @@ public class ChatPromptReceiptTests {
     public Task An_old_literal_receipt_does_not_acknowledge_its_queued_resend() => RunOnUiAsync(async () => {
         await using var h = new ChatPromptHarness("claude");
         await h.ReadyAsync();
-        h.SetIdle();
         const string text = "Explain <system-reminder>literal</system-reminder>\nKeep it.";
         var receipt = Project("claude", "plain", text);
         await h.SendAsync(text);
@@ -261,7 +260,6 @@ public class ChatPromptReceiptTests {
     public Task A_topic_send_after_a_retry_of_the_same_text_starts_at_its_own_echo() => RunOnUiAsync(async () => {
         await using var h = new ChatPromptHarness("claude");
         await h.ReadyAsync();
-        h.SetIdle();
         await h.SendAsync("Point 1");
         await h.Chat.SendQueuedCommand.Execute(h.Chat.QueuedMessages.Single());
         h.Chat.SendMode = ChatSendMode.NewTopic;
@@ -282,7 +280,6 @@ public class ChatPromptReceiptTests {
     public Task A_retried_topic_send_starts_its_topic_at_the_retrys_echo() => RunOnUiAsync(async () => {
         await using var h = new ChatPromptHarness("claude");
         await h.ReadyAsync();
-        h.SetIdle();
         h.Chat.SendMode = ChatSendMode.NewTopic;
         await h.SendAsync("Point 1");
         var old = h.Chat.QueuedMessages.Single();

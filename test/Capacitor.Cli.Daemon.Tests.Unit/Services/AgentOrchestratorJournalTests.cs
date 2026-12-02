@@ -22,6 +22,7 @@ public class AgentOrchestratorJournalTests {
         await Assert.That(ctx.Journal!.Path).IsEqualTo(Path.Combine(orch.PidRecordRootForTest, "transcripts", AgentFileNames.For("agent-journal") + ".jsonl"));
         var row = orch.SnapshotAgentsForStatus().Single();
         await Assert.That(row.TranscriptPath).IsEqualTo(ctx.Journal.Path);
+        await Assert.That(orch.ResumeLedger!.TryRead("agent-journal")!.TranscriptPath).IsEqualTo(ctx.Journal.Path);
         await Assert.That(row.TranscriptFormat).IsEqualTo(TranscriptFormats.Envelopes);
         await Assert.That(row.SessionId).IsEqualTo("acp-sess-1");
         await Assert.That(File.Exists(ctx.Journal.Path)).IsTrue();
