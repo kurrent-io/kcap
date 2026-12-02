@@ -716,6 +716,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     // entry per launch segment. Launches never coalesce (two launches for one id are two distinct
     // instances), so their key is a fixed placeholder the processor ignores for that kind.
     const string UnsequencedStopPayloadKey   = "stop";
+    // Apart from "stop", so neither kind of stop is coalesced into the other.
+    const string UnsequencedKeepingStopPayloadKey = "stop-keeping-session";
     const string UnsequencedLaunchPayloadKey = "launch";
 
     // The only thing a caller can say when the lane has stopped accepting. There is no reply surface
@@ -1036,6 +1038,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // stops deliberately keep calling HandleStopAgent directly — routing them through the lane
         // would let a parked consent prompt delay reviewer reaping, the exact inversion of its purpose.
         _server.OnStopAgent              += HandleUnsequencedStopAgent;
+        _server.OnStopAgentKeepingSession += HandleStopAgentKeepingSession;
         _server.OnSendInput              += HandleSendInput;
         _server.OnSendSpecialKey         += HandleSendSpecialKey;
         _server.OnSendRawInput           += HandleSendRawInput;
@@ -1516,6 +1519,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// <see cref="AgentInstance.PendingEndReason"/> that tells <see cref="FinalizeAgentRunAsync"/> to
     /// SUPPRESS the hosted session-end — so it must match on both sides. Do not vary it.</summary>
     internal const string ReviewerParkedResumableReason = "reviewer_parked_resumable";
+
+    /// <summary>The end reason of a server stop that keeps the session for a relaunch; like a park, the finalizer sends no
+    /// <c>EndAgentSession</c> for it.</summary>
+    internal const string StoppedKeepingSessionReason = "agent_stopped_keeping_session";
 
     /// <summary>The end reason stamped when the server REJECTS a park — the reviewer is
     /// then ended normally (session-end fires) rather than parked, so this must NOT be
@@ -4539,7 +4546,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // ReviewerParkedResumableReason here) skips only this hosted session-end: its Codex app-server thread has to
             // survive for a later thread/resume, and the server closes it. Every other teardown step still runs, so the
             // slot is freed exactly as a reap frees it.
-            if (!agent.IsServerSilent && agent.PendingEndReason != ReviewerParkedResumableReason) {
+            if (!agent.IsServerSilent && agent.PendingEndReason is not (ReviewerParkedResumableReason or StoppedKeepingSessionReason)) {
                 var endTask = _server.EndAgentSessionAsync(agent.Id, agent.PendingEndReason);
 
                 try {
@@ -4756,6 +4763,40 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             a.ParkAttemptInFlight = false;
             LogParkFailed(ex, candidate.Id, candidate.Reason);
         }
+    }
+
+    /// <summary>The server's stop for a relaunch into the same session, on the lane every server stop takes.</summary>
+    async Task HandleStopAgentKeepingSession(StopAgentKeepingSessionCommand cmd) {
+        var proc = SnapshotProcessorReservingInlineSlot();
+
+        if (proc is null) {
+            try { await StopKeepingSessionAsync(cmd.AgentId); }
+            finally { ReleaseInlineSlot(); }
+            return;
+        }
+
+        var outcome = proc.SubmitUnsequenced(new UnsequencedItem(
+            UnsequencedKind.Stop, cmd.AgentId, UnsequencedKeepingStopPayloadKey, () => StopKeepingSessionAsync(cmd.AgentId)));
+
+        if (outcome is SubmitOutcome.Refused) LogUnsequencedStopRefused(cmd.AgentId);
+    }
+
+    /// <summary>An ordinary stop that sends no <c>EndAgentSession</c>, so the server can claim the session for a resume;
+    /// the worktree a group holds outlives the agent as it does for any stop. Only a vendor that reopens a session on
+    /// resume keeps it: any other would leave an active session nothing can continue. An end a stop or reap already
+    /// stamped stands.</summary>
+    Task StopKeepingSessionAsync(string agentId) {
+        if (_agents.TryGetValue(agentId, out var agent) && !agent.IsPrivate
+         && _runtimeFactories.TryGetValue(agent.Vendor, out var factory) && factory.SupportsRestartResume(agent.RuntimeTransport)) {
+            lock (_ledgerLock) {
+                if (!agent.StopRequested && agent.PendingEndReason == "agent_exited") {
+                    agent.PendingEndReason = StoppedKeepingSessionReason;
+                    agent.StopDetail     ??= "agent_stopped";
+                }
+            }
+        }
+
+        return HandleStopAgent(agentId);
     }
 
     /// <summary>The stop half of a WON claim, split out from <see cref="ReapReviewerAsync"/> so the
@@ -8012,6 +8053,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// above. Waits for the lane to drain, so a caller can assert on the stop's side effects.</summary>
     internal async Task HandleServerStopAgentForTest(string agentId) {
         await HandleUnsequencedStopAgent(agentId);
+        await DrainLaneForTest();
+    }
+
+    internal async Task HandleStopAgentKeepingSessionForTest(StopAgentKeepingSessionCommand cmd) {
+        await HandleStopAgentKeepingSession(cmd);
         await DrainLaneForTest();
     }
 

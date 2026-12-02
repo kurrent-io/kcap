@@ -1236,6 +1236,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(MarkerScanState))]
 // Command / ack side wire DTOs.
 [JsonSerializable(typeof(StopAgentV2))]
+[JsonSerializable(typeof(StopAgentKeepingSessionCommand))]
 [JsonSerializable(typeof(CommandAck))]
 [JsonSerializable(typeof(CommandAckState))]
 [JsonSerializable(typeof(CommandOutcomeKind))]
