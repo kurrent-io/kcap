@@ -2393,9 +2393,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// Asks the feed for the lines before the oldest one shown; false when it has none or cannot page.
     public bool RequestOlder() => _lease?.Feed is RemoteTranscriptFeed remote && remote.RequestOlder();
 
-    // A page already on its way counts as asked for: its rows come back through the bookmarks' outline.
+    // A page already on its way counts as asked for, fetched but not yet shown included: its rows come back
+    // through the bookmarks' outline.
     bool LoadOlderForBookmark() {
-        if (_lease?.Feed is not RemoteTranscriptFeed { HasOlder: true } remote) return false;
+        if (_lease?.Feed is not RemoteTranscriptFeed remote) return false;
+        if (!remote.HasOlder) return remote.HasUndrainedOlder;
         remote.RequestOlder();
         return true;
     }

@@ -5,19 +5,20 @@ using Microsoft.Extensions.Logging.Abstractions;
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
 /// <summary>The server keeps an ACP interaction open until something answers it. When this side stops
-/// waiting, the entry has to be resolved from here or the pending card outlives the request.</summary>
+/// waiting, the entry has to be resolved from here or the pending card outlives the request, and the
+/// server is told why, so nobody is named as having answered it.</summary>
 public class ServerConnectionAbandonedInteractionTests {
     sealed class CapturingServerConnection() : ServerConnection(
             new() { Name = "test", ServerUrl = "http://127.0.0.1:1" },
             new FixedCredentialSource(),
             NullLoggerFactory.Instance,
             NullLogger<ServerConnection>.Instance, TimeProvider.System) {
-        public readonly List<(string SessionId, string RequestId, string Behavior)> Responded = [];
-        public readonly TaskCompletionSource RespondedOnce = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly List<(string SessionId, string RequestId, string Behavior, string SettledBy)> Settled = [];
+        public readonly TaskCompletionSource SettledOnce = new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-        public override Task<RespondOutcome> RespondToPermissionAsync(string sessionId, string serverRequestId, PermissionDecision decision) {
-            Responded.Add((sessionId, serverRequestId, decision.Behavior));
-            RespondedOnce.TrySetResult();
+        public override Task<RespondOutcome> SettleAsync(string sessionId, string serverRequestId, PermissionDecision decision, string settledBy) {
+            Settled.Add((sessionId, serverRequestId, decision.Behavior, settledBy));
+            SettledOnce.TrySetResult();
             return Task.FromResult(new RespondOutcome(RespondOutcomeKind.Applied, null));
         }
     }
@@ -27,20 +28,26 @@ public class ServerConnectionAbandonedInteractionTests {
             ToolInput: null, ToolCallId: "item-1", Prompt: null, Options: [], IsMultiSelect: false);
 
     [Test]
-    public async Task A_wait_that_is_cancelled_resolves_the_server_side_interaction_as_cancelled() {
+    [Arguments(false, ServerConnection.AbandonedCancelled)]
+    [Arguments(true,  ServerConnection.AbandonedAtDeadline)]
+    public async Task A_wait_this_side_stops_settles_the_server_side_interaction_naming_why(bool deadlinePassed, string settledBy) {
         await using var connection = new CapturingServerConnection();
-        using var cts = new CancellationTokenSource(TimeSpan.FromMilliseconds(100));
+        using var caller   = new CancellationTokenSource();
+        using var deadline = new CancellationTokenSource();
+        using var linked   = CancellationTokenSource.CreateLinkedTokenSource(caller.Token, deadline.Token);
 
-        await Assert.That(async () => await connection.AwaitInteractionDecisionAsync(
-                Interaction("01a08e07-957d-7b13-a935-093cb48cb814"), "sid:4", cts.Token))
-            .Throws<OperationCanceledException>();
+        var waiting = connection.AwaitInteractionDecisionAsync(Interaction("01a08e07-957d-7b13-a935-093cb48cb814"), "sid:4", linked.Token, deadline.Token);
+        (deadlinePassed ? deadline : caller).Cancel();
 
-        await connection.RespondedOnce.Task.WaitAsync(TimeSpan.FromSeconds(5));
-        await Assert.That(connection.Responded).HasSingleItem();
-        var (sessionId, requestId, behavior) = connection.Responded[0];
+        await Assert.That(async () => await waiting).Throws<OperationCanceledException>();
+
+        await connection.SettledOnce.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        await Assert.That(connection.Settled).HasSingleItem();
+        var (sessionId, requestId, behavior, cause) = connection.Settled[0];
         // The thread id travels in UUID form; the server keys interactions by the canonical 32-hex id.
         await Assert.That(sessionId).IsEqualTo("01a08e07957d7b13a935093cb48cb814");
         await Assert.That(requestId).IsEqualTo("sid:4");
         await Assert.That(behavior).IsEqualTo(ServerConnection.AbandonedInteractionOutcome);
+        await Assert.That(cause).IsEqualTo(settledBy);
     }
 }

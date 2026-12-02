@@ -140,7 +140,9 @@ public partial class ChatTabViewModelTests {
         } finally { await second.TeardownAsync(); }
     });
 
-    /// Going to a bookmark whose message is on a page still to load pages back until it is shown.
+    /// Going to a bookmark whose message is on a page still to load pages back until it is shown. Each
+    /// layout waits for the page it asked for to be fetched, so the last page is always fetched before
+    /// the chat lays out again and shows it: the seek must not end while that page is on its way.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Going_to_a_bookmark_on_an_unloaded_page_pages_back_to_it() => RunOnUiAsync(async () => {
@@ -165,6 +167,7 @@ public partial class ChatTabViewModelTests {
         try {
             await WaitUntilAsync(() => second.Items.Count > 0, what: "the seed");
             var bookmark = second.Bookmarks.All.Single();
+            second.Topics.Laid += () => feed!.PendingOlderForTesting?.Wait(TimeSpan.FromSeconds(5));
             second.Bookmarks.RevealCommand.Execute(bookmark).Subscribe();
             await WaitUntilAsync(() => second.Items.OfType<AssistantTextItem>().Any(static row => row.Text == "m5"), what: "the bookmark's page");
             await Assert.That(second.Topics.TakeReveal()?.Row).IsSameReferenceAs(second.Items.OfType<AssistantTextItem>().Single(static row => row.Text == "m5"));

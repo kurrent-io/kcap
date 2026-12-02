@@ -20,7 +20,7 @@ public class CodexApprovalBridgeTests {
     static CodexApprovalBridge Bridge(
             Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>> requestInteraction,
             TimeSpan? timeout = null) =>
-        new(requestInteraction, AgentId, NullLogger.Instance, timeout ?? LongTimeout, TimeProvider.System);
+        new((request, ct, _) => requestInteraction(request, ct), AgentId, NullLogger.Instance, timeout ?? LongTimeout, TimeProvider.System);
 
     static CodexApprovalBridge Deciding(AcpInteractionDecision decision, TimeSpan? timeout = null) =>
         Bridge((_, _) => Task.FromResult(decision), timeout);
@@ -96,6 +96,26 @@ public class CodexApprovalBridgeTests {
         var bridge = Bridge(async (_, ct) => { await Task.Delay(Timeout.Infinite, ct); return default; }, TimeSpan.FromMilliseconds(50));
         var result = await bridge.HandleAsync(ApprovalRequest(CommandMethod, CommandParams), CancellationToken.None);
         await Assert.That(await Decision(result)).IsEqualTo("decline");
+    }
+
+    /// <summary>The wait is ended by the bridge's own deadline, which the delegate is handed, so the server is told the
+    /// request timed out; a caller's cancellation leaves the deadline untouched.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task The_delegate_learns_whether_the_bridges_deadline_ended_the_wait(bool timesOut) {
+        using var caller = new CancellationTokenSource();
+        var ended = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var bridge = new CodexApprovalBridge(async (_, ct, deadline) => {
+                try { await Task.Delay(Timeout.Infinite, ct); } finally { ended.TrySetResult(deadline.IsCancellationRequested); }
+                return default;
+            }, AgentId, NullLogger.Instance, timesOut ? TimeSpan.FromMilliseconds(50) : LongTimeout, TimeProvider.System);
+
+        var handled = bridge.HandleAsync(ApprovalRequest(CommandMethod, CommandParams), caller.Token);
+        if (!timesOut) caller.CancelAfter(50);
+
+        await Assert.That(await Decision(await handled)).IsEqualTo("decline");
+        await Assert.That(await ended.Task.WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo(timesOut);
     }
 
     [Test]
