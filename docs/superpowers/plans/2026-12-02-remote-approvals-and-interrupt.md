@@ -176,18 +176,18 @@ The server branch merges first.
 
 ### Server branch
 
-- [ ] **S1. The owner answers prompts the daemon raised.**
+- [x] **S1. The owner answers prompts the daemon raised.**
   - `StartPermissionFlowAsync`, which both waiting flows share, stamps `ClaudeCodePermissionExtension.Answerable` on the event. It means a hook is waiting for this prompt's answer, so kcap can answer it. A record-only event has no stamp.
   - `PendingPermission` and the clients' `PendingInterrupt` carry `Answerable`. An older server sends false, so a client keeps an attached agent's prompt at the terminal.
   - `AgentActivityShaping` counts only prompts that are not answerable towards `AwaitsTerminalApproval`.
-  - The decision push goes to the request's own agent, not to whichever entry the session lookup finds first.
+  - The decision push goes to the request's own agent, not to whichever entry the session lookup finds first. `RequestPermission2` likewise takes the calling daemon's live agent on the session: a session keeps the entries of agents that ended on it, such as the hosted agent an attachment took over.
   - Questions stay terminal-only for an attached agent. The owner now gets notified of its permission prompts, as for a hosted agent.
-  - In `PendingRequestAuthorization`, `AtTerminal` applies only to prompts the daemon did not raise. A prompt the daemon raised for an attached agent is answered by its owner only, whether shared privileges are on or off.
-  - `PersistedInterruptResolver.IsReachable` drops its `IsAttached` check for a marked prompt.
-  - Check that the decision push finds an attached agent's connection.
-  - Tests in `AttachedAgentTests`, `AgentPrivilegeAnswerPathTests`, `CapacitorHubRespondAfterRestartTests` and `AgentStoreDataServiceRespondAfterRestartTests`:
+  - In `PendingRequestAuthorization`, an attached session's permission prompt is answered by its owner only, whether shared privileges are on or off. The tracker holds only prompts a hook waits on, so a record-only prompt is never live there.
+  - `PersistedInterruptResolver.IsReachable` lets a restored prompt reach an attached agent only when it is marked `Answerable`.
+  - Tests in `AttachedAgentTests`, `AgentPrivilegeAnswerPathTests` (every answer route), `AgentInstanceActivityTests`, `PendingInterruptMappingTests`, `StartHostedPermissionFlowTests` and `CapacitorHubRequestPermissionTests`:
     - the owner answers a prompt the daemon raised, live and after a restart;
-    - a participant who holds approve-tool-use is refused;
+    - a participant who holds both privileges is refused;
+    - an attached session's question stays the terminal's;
     - nobody can answer a record-only prompt, live or restored.
   - Commit: `[AI-6367] Let an attached agent's owner answer its daemon-raised prompts`
 - [ ] **S2. Let the daemon report a terminal answer.**
