@@ -2477,7 +2477,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 // Apply its current verdict here, just before the new rows become visible.
                 foreach (var call in cursor.Fresh.OfType<ToolGroupItem>().SelectMany(static group => group.Calls))
                     call.SessionOver = _ended;
-                _items.AddRange(cursor.Fresh);
+                // A send still waiting for its echo stays below what the agent wrote before it.
+                var at = _items.Count;
+                while (at > 0 && _items[at - 1] is PendingCardItem or UserTurnItem { IsSending: true }) at--;
+                _items.InsertRange(at, cursor.Fresh);
                 _senders?.Track(SenderLabels(cursor.Fresh, candidates));
             }
         }
