@@ -121,24 +121,37 @@ public class LocalBundleCacheTests {
         await Assert.That(File.ReadAllBytes(CachedArchive)).IsEquivalentTo(File.ReadAllBytes(Tmp.PathTo("bundle.tar.gz")));
     }
 
-    /// <summary>A setup rollback deletes <c>bin/</c>, where the stage unpacks, but keeps <c>cache/</c>.</summary>
-    [Test, ExcludeOn(OS.Windows)]
-    public async Task A_stage_cancelled_after_the_archive_is_verified_keeps_it_for_a_retry_that_does_not_download_it() {
+    /// <summary>A setup rollback deletes <c>bin/</c>, staging included, but keeps <c>cache/</c>. Nothing is unpacked
+    /// before the cancellation, so this runs on every platform.</summary>
+    [Test]
+    public async Task A_stage_cancelled_after_the_archive_is_verified_leaves_it_in_the_cache() {
         Root.EnsureCreated();
 
-        using var cts      = new CancellationTokenSource();
-        var       progress = new SyncProgress<LocalInstallEvent>(e => {
-            if (e is LocalInstallEvent.Verified) cts.Cancel();
-        });
+        await Assert.That(() => CancelledOnVerifiedAsync()).Throws<OperationCanceledException>();
 
-        await Assert.That(() => Stager().StageAsync(Version, "0123456789abcdef", progress, cts.Token)).Throws<OperationCanceledException>();
-
+        await Assert.That(ArchiveRequests).IsEqualTo(1);
         await Assert.That(File.ReadAllBytes(CachedArchive)).IsEquivalentTo(File.ReadAllBytes(Tmp.PathTo("bundle.tar.gz")));
+    }
+
+    [Test, ExcludeOn(OS.Windows)]
+    public async Task A_retry_after_a_stage_cancelled_once_the_archive_is_verified_does_not_download_it() {
+        Root.EnsureCreated();
+
+        await Assert.That(() => CancelledOnVerifiedAsync()).Throws<OperationCanceledException>();
 
         await Stager().StageAsync(Version, "0123456789abcdef", _events, CancellationToken.None);
 
         await Assert.That(ArchiveRequests).IsEqualTo(1);
         await Assert.That(Directory.Exists(Path.Combine(Root.Directory, "bin", Version))).IsTrue();
+    }
+
+    async Task CancelledOnVerifiedAsync() {
+        using var cts      = new CancellationTokenSource();
+        var       progress = new SyncProgress<LocalInstallEvent>(e => {
+            if (e is LocalInstallEvent.Verified) cts.Cancel();
+        });
+
+        await Stager().StageAsync(Version, "0123456789abcdef", progress, cts.Token);
     }
 
     [Test, ExcludeOn(OS.Windows)]
