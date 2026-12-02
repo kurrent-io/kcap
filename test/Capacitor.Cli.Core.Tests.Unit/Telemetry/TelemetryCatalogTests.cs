@@ -65,7 +65,7 @@ public partial class TelemetryCatalogTests {
         await Assert.That(TelemetryEditions.For(serverUrl, local).Wire()).IsEqualTo(wire);
     }
 
-    static bool ClosedWithoutOther(PropertySpec p) => p.Name is "result" or "duration_bucket";
+    static bool ClosedWithoutOther(PropertySpec p) => p.Name is "result" or "duration_bucket" or "p50_bucket";
 
     [GeneratedRegex("^[a-z]+(_[a-z0-9]+)+$")]
     private static partial Regex SnakeCase();

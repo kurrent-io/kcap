@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
@@ -64,7 +65,7 @@ public class SpawnMarkerTests {
 
         var probe = TelemetryProbe.Start(startup with { Command = "mcp-server" }, Config.Root);
 
-        probe.Telemetry.Capture("mcp_tool_called", []);
+        probe.Telemetry.Capture(new FirstRunEvent());
 
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
         await Assert.That(probe.Events).IsEmpty();

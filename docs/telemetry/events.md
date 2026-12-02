@@ -225,3 +225,20 @@ No properties beyond the shared ones.
 | `result` | enum | `success`, `error`, `cancelled` | Exit 0 is `success`, 130 `cancelled`, anything else `error`. |
 | `exit_code` | int | 0 to 255 | The process exit code. |
 | `duration_bucket` | enum | `lt_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `gt_10m` | How long the command ran. |
+
+## `mcp_tools_daily`
+
+- **Question:** Which kcap MCP tools do agents use, and which fail?
+- **Sources:** cli
+- **Fires:** Once per device, server and tool per UTC day, sent by the next kcap run.
+- **Must not fire:** Per call.
+- **Volume:** One per tool used per day
+- **Read by:** MCP tool usage
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `server` | enum | `kcap-sessions`, `kcap-judge`, `kcap-flow-result`, `kcap-pass`, `kcap-flows`, `kcap-memory`, `kcap-workitems`, `kcap-plans`, `kcap-handoff`, `kcap-analytics`, `kcap-pages`, `kcap-sharing`, `kcap-knowledge`, `kcap-review`, `other` | The kcap MCP server. |
+| `tool` | enum | `adjust_skill_members`, `append_memory_entry`, `approve_pass`, `archive_memory`, `await_page_responses`, `cancel_wakeup`, `cancel_work_item_eval`, `catch_me_up`, `claim_loose_end`, `close_flow`, `close_loose_end`, `close_page_responses`, `close_review_flow`, `continue_session`, `curate_fact_cluster`, `declare_loose_end`, `declare_plan_document`, `declare_work_breakdown`, `declare_work_incomplete`, `declare_work_item`, `declare_work_relation`, `detach_work_item`, `dismiss_next_work`, `edit_skill_body`, `find_colleague`, `get_analytics_schema`, `get_connection`, `get_declared_plans`, `get_eval_report`, `get_file_context`, `get_flow_definition`, `get_flow_status`, `get_memory`, `get_next_work`, `get_page`, `get_page_guide`, `get_page_results`, `get_plan`, `get_pr_summary`, `get_review_flow_status`, `get_session_errors`, `get_session_evals`, `get_session_recap`, `get_session_summary`, `get_session_transcript`, `get_session_work_items`, `get_skill`, `get_tool_result`, `get_transcript`, `get_turn`, `get_work_item_eval`, `get_work_item_topology`, `list_authorizations`, `list_calls`, `list_dismissed_next_work`, `list_eval_runs`, `list_facts`, `list_flow_definitions`, `list_loose_ends`, `list_memory_entries`, `list_my_pages`, `list_pr_files`, `list_repo_plans`, `list_repo_sessions`, `list_reviewer_vendors`, `list_sessions`, `list_sharing_grants`, `list_skills`, `list_sources`, `list_start_agent_options`, `list_turns`, `list_wakeups`, `list_work_item_evals`, `merge_work_item`, `message`, `open_page`, `pass`, `pass_status`, `publish_page`, `query_analytics`, `read_body`, `read_events`, `release_loose_end`, `remove_sharing_grant`, `reopen_loose_end`, `reopen_memory_entry`, `request_work_item_eval`, `rescope_memory`, `restore_next_work`, `retract_work_breakdown`, `retract_work_relation`, `save_memory`, `schedule_wakeup`, `search_context`, `search_facts`, `search_memories`, `search_pages`, `search_session`, `search_sessions`, `search_sharing_candidates`, `send_flow_message`, `send_to_participant`, `set_plan_tasks`, `set_sharing_grant`, `settle_memory_entry`, `start_agent`, `start_flow`, `start_review_flow`, `submit_review_result`, `submit_review_round`, `summarize_calls`, `transition_skill`, `update_memory`, `update_plan_task`, `what_else`, `other` | The tool called. |
+| `calls` | int | 0 to 1000000 | Calls that day, capped at the maximum. |
+| `errors` | int | 0 to 1000000 | Calls that returned an error. |
+| `p50_bucket` | enum | `lt_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `gt_10m` | The duration bucket holding the median call. |

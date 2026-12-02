@@ -1,6 +1,6 @@
-using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
@@ -29,7 +29,7 @@ public class DesktopTelemetryTests {
         var (telemetry, sink) = Start(new HeldSink());
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
 
-        await Task.Run(() => telemetry.CaptureNow("probe", new JsonObject())).WaitAsync(TimeSpan.FromSeconds(10));
+        await Task.Run(() => telemetry.CaptureNow(new FirstRunEvent())).WaitAsync(TimeSpan.FromSeconds(10));
 
         await Assert.That(await sink.FlushStarted.Task.WaitAsync(TimeSpan.FromSeconds(10))).IsTrue();
         sink.Release.SetResult(true);
@@ -78,10 +78,10 @@ public class DesktopTelemetryTests {
     public async Task An_opt_out_saved_while_the_app_runs_stops_it_sending() {
         var (telemetry, sink) = Start(new RecordingTelemetrySink());
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
-        telemetry.Capture("before", new JsonObject());
+        telemetry.Capture(new FirstRunEvent());
 
         TelemetryState.SetEnabled(false, Config.Root);
-        telemetry.Capture("after", new JsonObject());
+        telemetry.Capture(new FirstRunEvent());
         await telemetry.FlushAndClose();
 
         await Assert.That(sink.Events).IsEmpty();
@@ -97,13 +97,13 @@ public class DesktopTelemetryTests {
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
 
         await File.WriteAllTextAsync(Config.Root.Path("telemetry.json"), "{not json");
-        telemetry.Capture("unreadable", new JsonObject());
+        telemetry.Capture(new SetupEditionOfferedEvent());
         await Assert.That(sink.Events).IsEmpty();
         await Assert.That(telemetry.Enabled).IsTrue();
 
         TelemetryState.SetEnabled(true, Config.Root);
-        telemetry.Capture("readable", new JsonObject());
-        await Assert.That(sink.Events.Select(e => e.Name).ToList()).IsEquivalentTo(new List<string> { "readable" });
+        telemetry.Capture(new SetupWorkspaceOfferedEvent());
+        await Assert.That(sink.Events.Select(e => e.Name).ToList()).IsEquivalentTo(new List<string> { "setup_workspace_offered" });
     }
 
     /// <summary>An opt-out and an opt-in made elsewhere between two captures replace the device id; sending on
@@ -116,7 +116,7 @@ public class DesktopTelemetryTests {
         TelemetryState.SetEnabled(false, Config.Root);
         TelemetryState.SetEnabled(true, Config.Root);
         TelemetryDeviceId.GetOrCreate(Config.Root);
-        telemetry.Capture("after", new JsonObject());
+        telemetry.Capture(new FirstRunEvent());
 
         await Assert.That(sink.Events).IsEmpty();
         await Assert.That(telemetry.Enabled).IsFalse();
@@ -135,12 +135,12 @@ public class DesktopTelemetryTests {
         var saved = await File.ReadAllTextAsync(path);
 
         await File.WriteAllTextAsync(path, "{not json");
-        telemetry.Capture("unreadable", new JsonObject());
+        telemetry.Capture(new SetupEditionOfferedEvent());
         await Assert.That(telemetry.Enabled).IsTrue();
 
         await File.WriteAllTextAsync(path, saved);
-        telemetry.Capture("readable", new JsonObject());
-        await Assert.That(sink.Events.Select(e => e.Name).ToList()).IsEquivalentTo(new List<string> { "readable" });
+        telemetry.Capture(new SetupWorkspaceOfferedEvent());
+        await Assert.That(sink.Events.Select(e => e.Name).ToList()).IsEquivalentTo(new List<string> { "setup_workspace_offered" });
     }
 
     /// <summary>The once-per-device event goes only with the marker that says it went. A file that cannot be read

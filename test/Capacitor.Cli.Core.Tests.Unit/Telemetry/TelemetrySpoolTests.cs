@@ -31,6 +31,18 @@ public class TelemetrySpoolTests {
         await Assert.That(Directory.EnumerateFiles(Config.Directory, "telemetry-*.jsonl")).IsEmpty();
     }
 
+    /// <summary>An opt-out also deletes the MCP tool use waiting for its day to end.</summary>
+    [Test]
+    public async Task Clearing_all_deletes_the_saved_mcp_tool_use() {
+        var ledger = new McpUsageLedger(Config.Root, "kcap-memory", new HashSet<string> { "get_memory" }, TimeProvider.System);
+        ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+        ledger.Save();
+
+        TelemetrySpool.ClearAll(Config.Root);
+
+        await Assert.That(Directory.Exists(Config.PathTo(McpUsageLedger.DirectoryName))).IsFalse();
+    }
+
     [Test]
     public async Task Drain_of_missing_file_is_empty() {
         using var tmp = TempDir.WithPathTo("telemetry-spool.jsonl", out var spoolPath);

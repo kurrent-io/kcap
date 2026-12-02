@@ -31,8 +31,10 @@ public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
     }
 
     /// <summary>Deletes every endpoint's spool and unreachable marker, including the <c>telemetry-spool*</c> files
-    /// older builds still write, which this build never reads.</summary>
+    /// older builds still write, which this build never reads, and the MCP tool use not yet sent.</summary>
     public static void ClearAll(ConfigRoot config) {
+        try { Directory.Delete(config.Path(McpUsageLedger.DirectoryName), recursive: true); } catch { /* ignored */ }
+
         try {
             var dir = Path.GetDirectoryName(config.Path(DefaultName))!;
             if (!Directory.Exists(dir)) return;

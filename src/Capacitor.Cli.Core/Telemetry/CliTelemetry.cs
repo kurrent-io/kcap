@@ -204,6 +204,13 @@ public sealed class CliTelemetry {
         } catch { /* ignored */ }
     }
 
+    /// <summary>Queue an event stamped at <paramref name="at"/> rather than now, for one that reports a period already over.</summary>
+    public void Capture(ITelemetryEvent e, DateTimeOffset at) {
+        try {
+            Capture(e.Name, e.Properties(), at);
+        } catch { /* ignored */ }
+    }
+
     /// <summary>Queue an event and flush it now; see <see cref="CaptureNow(string, JsonObject)"/>.</summary>
     public void CaptureNow(ITelemetryEvent e) {
         try {
@@ -211,8 +218,7 @@ public sealed class CliTelemetry {
         } catch { /* ignored */ }
     }
 
-    // Internal only while string-named events remain; the payload drops any name the catalog does not declare.
-    internal void Capture(string name, JsonObject properties) {
+    void Capture(string name, JsonObject properties, DateTimeOffset? at = null) {
         try {
             if (!StillEnabled()) return;
 
@@ -227,7 +233,7 @@ public sealed class CliTelemetry {
                 properties["$groups"] = new JsonObject { ["organization"] = _orgGroup };
             }
 
-            var e = new TelemetryEvent(name, properties, _time.GetUtcNow());
+            var e = new TelemetryEvent(name, properties, at ?? _time.GetUtcNow());
 
             if (_debug) Console.Error.WriteLine($"[telemetry] {name} {DebugRender(properties)}");
 
@@ -273,7 +279,7 @@ public sealed class CliTelemetry {
     /// fire-and-forget. The desktop app is the exception: its callers sit on the UI thread, where
     /// the wait could deadlock, and the process outlives the step, so the flush runs off-thread.
     /// </summary>
-    internal void CaptureNow(string name, JsonObject properties) {
+    void CaptureNow(string name, JsonObject properties) {
         Capture(name, properties);
 
         if (_desktop) _ = Task.Run(FlushAndClose);
@@ -465,7 +471,7 @@ public sealed class CliTelemetry {
     }
 
     /// <summary>
-    /// Debug render with the join key redacted. <see cref="Capture(string, JsonObject)"/> prints the whole merged
+    /// Debug render with the join key redacted. <see cref="Capture(string, JsonObject, DateTimeOffset?)"/> prints the whole merged
     /// properties object, so without this a <c>KCAP_TELEMETRY_DEBUG=1</c> run would emit the
     /// bridge key to stderr on every event — and an access log holding that key is a
     /// copy of the join.

@@ -292,6 +292,7 @@ if (telemetry.Enabled) {
 // After the bag is complete and before dispatch: this shows the one-time privacy notice and queues
 // first_run, which is once per device — a property missing from it is missing for good.
 telemetry.Announce(config);
+McpTelemetry.SendDue(telemetry, config, time);
 HookTiming.Mark("services");
 
 AppDomain.CurrentDomain.ProcessExit += (_, _) => {

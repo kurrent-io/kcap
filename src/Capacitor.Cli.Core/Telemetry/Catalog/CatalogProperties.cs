@@ -11,6 +11,6 @@ static class CatalogProperties {
     public static PropertySpec Result(string description) =>
         new("result", PropertyKind.Enum, ["success", "error", "cancelled"], Description: description);
 
-    public static PropertySpec Duration(string description) =>
-        new("duration_bucket", PropertyKind.Enum, [.. System.Enum.GetValues<DurationBucket>().Select(b => b.Wire())], Description: description);
+    public static PropertySpec Duration(string description, string name = "duration_bucket") =>
+        new(name, PropertyKind.Enum, [.. System.Enum.GetValues<DurationBucket>().Select(b => b.Wire())], Description: description);
 }

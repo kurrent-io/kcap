@@ -34,16 +34,12 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
         var loggedIn = false;
         try { loggedIn = await tokens.LoadForProfileAsync(profiles.Name) is not null; } catch { /* ignored */ }
 
-        // MCP servers are long-lived and denylisted under the top-level "mcp" command
-        // (CommandEvents.Denylisted) — a second facade under the reportable pseudo-command
-        // "mcp-server" is what lets per-tool-call events leave at all.
+        // The top-level "mcp" command is denylisted; the reportable "mcp-server" is what lets tool use leave.
         var telemetry = CliTelemetry.Start(startup with { Command = "mcp-server" }, config, time);
         telemetry.AddSharedProperty("logged_in", loggedIn);
 
-        await using var mcp = new McpTelemetry(telemetry);
+        await using var mcp = new McpTelemetry(telemetry, config, "kcap-sessions", tools.Select(t => t.Name).ToHashSet(), time);
 
-        // Records which MCP tools agents actually reach for. Never touches the response path:
-        // the result (or the exception) is returned exactly as DispatchToolCallAsync produced it.
         async Task<string> TimedDispatchToolCallAsync(JsonNode callId, JsonObject callRequest) {
             var start = time.GetTimestamp();
             var tool  = McpTelemetry.SafeToolName(callRequest);
@@ -54,7 +50,7 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
                 ok = McpTelemetry.ResponseOk(response);
                 return response;
             } finally {
-                mcp.ToolCalled("kcap-sessions", tool, ok, CommandTiming.ElapsedMs(start, time));
+                mcp.ToolCalled(tool, ok, time.GetElapsedTime(start));
             }
         }
 

@@ -1,5 +1,4 @@
 using Capacitor.Cli.Core;
-using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
@@ -101,7 +100,7 @@ public class CliTelemetryTests {
         TelemetryState.SetEnabled(false, Config.Root);
         var probe = TelemetryProbe.Start("setup", Config.Root);
 
-        probe.Telemetry.Capture("cli_setup_started", new JsonObject());
+        probe.Telemetry.Capture(new FirstRunEvent());
         probe.Telemetry.RecordCommand("setup", ["setup"], 0, 1);
 
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
@@ -114,7 +113,7 @@ public class CliTelemetryTests {
     public async Task A_disabled_facade_is_inert() {
         var telemetry = CliTelemetry.Disabled(TimeProvider.System);
 
-        telemetry.Capture("orphan", new JsonObject());
+        telemetry.Capture(new FirstRunEvent());
         telemetry.RecordCommand("status", ["status"], 0, 1);
         await telemetry.FlushAndClose();
 

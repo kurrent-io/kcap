@@ -37,6 +37,7 @@ public sealed class TelemetryCatalog(IReadOnlyList<PropertySpec> shared, IReadOn
             SetupWorkspaceOfferedEvent.Spec, SetupWorkspaceAnsweredEvent.Spec, SetupWorkspaceFinishedEvent.Spec,
             SetupDaemonFinishedEvent.Spec, SetupFinishedEvent.Spec,
             CliCommandRanEvent.Spec,
+            McpToolsDailyEvent.Spec,
         ]);
 
     readonly FrozenDictionary<string, EventSpec> _events = events.ToFrozenDictionary(e => e.Name, StringComparer.Ordinal);

@@ -1,0 +1,192 @@
+using System.Globalization;
+using System.Text.Json.Nodes;
+using Capacitor.Cli.Core.Skills;
+using Capacitor.Cli.Core.Telemetry.Catalog;
+
+namespace Capacitor.Cli.Core.Telemetry;
+
+/// <summary>
+/// One MCP server process's tool calls, counted per UTC day and tool, saved under
+/// <c>telemetry-mcp/&lt;day&gt;/</c> for a later run to send once the day is over.
+/// <para>Each save writes a new file holding only what was recorded since the last, so concurrent servers never share
+/// a file and nothing is counted twice. A taker claims each file by renaming it before reading it, so two runs taking
+/// the same day send each file once between them.</para>
+/// </summary>
+public sealed class McpUsageLedger(ConfigRoot config, string server, IReadOnlySet<string> declaredTools, TimeProvider time) {
+    public const string DirectoryName = "telemetry-mcp";
+
+    const string DayFormat = "yyyy-MM-dd";
+
+    static readonly DurationBucket[] Buckets = Enum.GetValues<DurationBucket>();
+
+    readonly Lock _gate = new();
+
+    readonly string _server = McpServerTools.Servers.Contains(server) ? server : "other";
+
+    Dictionary<(DateOnly Day, string Tool), Counts> _counts = [];
+
+    public void Record(string tool, bool ok, TimeSpan duration) {
+        try {
+            var key = (DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime), declaredTools.Contains(tool) ? tool : "other");
+
+            lock (_gate) {
+                if (!_counts.TryGetValue(key, out var counts)) _counts[key] = counts = new Counts();
+                counts.Add(ok, DurationBuckets.From(duration));
+            }
+        } catch { /* ignored */ }
+    }
+
+    /// <summary>Writes what was recorded since the last save, one file per day.</summary>
+    public void Save() {
+        try {
+            Dictionary<(DateOnly Day, string Tool), Counts> taken;
+            lock (_gate) {
+                if (_counts.Count == 0) return;
+                (taken, _counts) = (_counts, []);
+            }
+
+            foreach (var day in taken.GroupBy(c => c.Key.Day)) {
+                var tools = new JsonObject();
+                foreach (var ((_, tool), counts) in day) tools[tool] = counts.ToJson();
+
+                var file = config.Path(DirectoryName, day.Key.ToString(DayFormat, CultureInfo.InvariantCulture),
+                                       $"{_server}-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
+                var json = new JsonObject { ["server"] = _server, ["tools"] = tools }.ToJsonString();
+
+                // A second try, for a taker that removed the day's directory between the two steps.
+                for (var attempt = 0; attempt < 2; attempt++) {
+                    try {
+                        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+                        AtomicFile.Replace(file, json);
+                        break;
+                    } catch { /* ignored */ }
+                }
+            }
+        } catch { /* ignored */ }
+    }
+
+    /// <summary>Takes every saved day before <paramref name="today"/>: one event per day, server and tool, with the
+    /// files deleted. A file that cannot be read is deleted and skipped.</summary>
+    public static IReadOnlyList<McpToolsDailyEvent> TakeDue(ConfigRoot config, DateOnly today) {
+        var totals = new Dictionary<(DateOnly Day, string Server, string Tool), Counts>();
+
+        try {
+            var root = config.Path(DirectoryName);
+            if (!Directory.Exists(root)) return [];
+
+            foreach (var dir in Directory.EnumerateDirectories(root)) {
+                if (!DateOnly.TryParseExact(Path.GetFileName(dir), DayFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
+                 || day >= today) continue;
+
+                foreach (var file in Directory.EnumerateFiles(dir, "*.json")) {
+                    if (Claim(file) is not { } claimed) continue;
+
+                    try {
+                        if (Read(claimed) is not { } read) continue;
+
+                        foreach (var (tool, counts) in read.Tools) {
+                            var key = (day, read.Server, tool);
+                            if (!totals.TryGetValue(key, out var total)) totals[key] = total = new Counts();
+                            total.Add(counts);
+                        }
+                    } finally {
+                        try { File.Delete(claimed); } catch { /* ignored */ }
+                    }
+                }
+
+                // Fails while another process still writes into the day, which leaves it for a later run.
+                try { Directory.Delete(dir); } catch { /* ignored */ }
+            }
+        } catch { /* ignored */ }
+
+        return [
+            .. totals.OrderBy(t => t.Key.Day).ThenBy(t => t.Key.Server, StringComparer.Ordinal).ThenBy(t => t.Key.Tool, StringComparer.Ordinal)
+                     .Select(t => new McpToolsDailyEvent(
+                         t.Key.Day, t.Key.Server, t.Key.Tool, Capped(t.Value.Calls), Capped(t.Value.Errors), t.Value.Median())),
+        ];
+    }
+
+    /// <summary>Renames the file out of every other taker's view; null when another got there first.</summary>
+    static string? Claim(string file) {
+        var claimed = $"{file}.{Guid.NewGuid():N}.taking";
+        try {
+            File.Move(file, claimed);
+            return claimed;
+        } catch {
+            return null;
+        }
+    }
+
+    static (string Server, List<(string Tool, Counts Counts)> Tools)? Read(string file) {
+        try {
+            if (JsonNode.Parse(File.ReadAllText(file)) is not JsonObject o
+             || o["server"]?.GetValue<string>() is not { } fileServer
+             || o["tools"] is not JsonObject tools) return null;
+
+            var read = new List<(string, Counts)>();
+            foreach (var (tool, node) in tools) {
+                if (node is not JsonObject counts || Counts.FromJson(counts) is not { } parsed) return null;
+                read.Add((tool, parsed));
+            }
+            return (fileServer, read);
+        } catch {
+            return null;
+        }
+    }
+
+    static int Capped(long count) => (int)Math.Min(count, McpToolsDailyEvent.MaxCount);
+
+    sealed class Counts {
+        readonly long[] _buckets = new long[Buckets.Length];
+
+        public long Calls { get; private set; }
+
+        public long Errors { get; private set; }
+
+        public void Add(bool ok, DurationBucket bucket) {
+            Calls++;
+            if (!ok) Errors++;
+            _buckets[(int)bucket]++;
+        }
+
+        public void Add(Counts other) {
+            Calls  += other.Calls;
+            Errors += other.Errors;
+            for (var i = 0; i < _buckets.Length; i++) _buckets[i] += other._buckets[i];
+        }
+
+        public DurationBucket Median() {
+            var middle = (_buckets.Sum() - 1) / 2;
+            long seen  = 0;
+            for (var i = 0; i < _buckets.Length; i++) {
+                seen += _buckets[i];
+                if (seen > middle) return Buckets[i];
+            }
+            return DurationBucket.UnderOneSecond;
+        }
+
+        public JsonObject ToJson() {
+            var buckets = new JsonObject();
+            for (var i = 0; i < _buckets.Length; i++)
+                if (_buckets[i] > 0) buckets[Buckets[i].Wire()] = _buckets[i];
+
+            return new JsonObject { ["calls"] = Calls, ["errors"] = Errors, ["buckets"] = buckets };
+        }
+
+        public static Counts? FromJson(JsonObject o) {
+            var counts = new Counts {
+                Calls  = o["calls"]?.GetValue<long>() ?? -1,
+                Errors = o["errors"]?.GetValue<long>() ?? -1,
+            };
+            if (counts.Calls < 0 || counts.Errors < 0 || counts.Errors > counts.Calls || o["buckets"] is not JsonObject buckets) return null;
+
+            foreach (var (wire, node) in buckets) {
+                var index = Array.FindIndex(Buckets, b => b.Wire() == wire);
+                var n     = node?.GetValue<long>() ?? -1;
+                if (index < 0 || n < 0) return null;
+                counts._buckets[index] = n;
+            }
+            return counts._buckets.Sum() == counts.Calls ? counts : null;
+        }
+    }
+}

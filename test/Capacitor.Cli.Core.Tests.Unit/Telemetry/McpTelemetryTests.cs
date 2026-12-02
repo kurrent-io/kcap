@@ -1,76 +1,89 @@
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
 public class McpTelemetryTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
-    TelemetryProbe StartCapturing() => TelemetryProbe.Live("mcp-server", Config.Root);
+    static readonly DateOnly Day = new(2026, 11, 30);
+
+    static readonly HashSet<string> Declared = ["search_memories", "get_turn"];
+
+    readonly FakeTimeProvider _time = new(new DateTimeOffset(2026, 11, 30, 15, 0, 0, TimeSpan.Zero));
+
+    TelemetryProbe StartCapturing() => TelemetryProbe.Live("mcp-server", Config.Root, time: _time);
+
+    McpTelemetry Mcp(TelemetryProbe probe, string server = "kcap-memory") =>
+        new(probe.Telemetry, Config.Root, server, Declared, _time);
+
+    void RecordYesterday() {
+        var ledger = new McpUsageLedger(Config.Root, "kcap-memory", Declared, _time);
+        ledger.Record("search_memories", ok: false, TimeSpan.FromMilliseconds(120));
+        ledger.Save();
+        _time.Advance(TimeSpan.FromDays(1));
+    }
 
     [Test]
-    public async Task Tool_call_records_server_tool_and_outcome() {
+    public async Task A_server_start_sends_the_past_days_rollups_stamped_at_their_days_end() {
+        RecordYesterday();
         var probe = StartCapturing();
 
-        await using var mcp = new McpTelemetry(probe.Telemetry);
-        mcp.ToolCalled("kcap-memory", "search_memories", ok: true, durationMs: 120);
+        await using (Mcp(probe)) { }
 
-        var e = probe.Events.Single();
-        await Assert.That(e.Name).IsEqualTo("mcp_tool_called");
+        var e = probe.Only("mcp_tools_daily");
+        await Assert.That(e.Timestamp).IsEqualTo(new DateTimeOffset(2026, 11, 30, 23, 59, 59, TimeSpan.Zero));
         await Assert.That(e.Properties["server"]!.GetValue<string>()).IsEqualTo("kcap-memory");
         await Assert.That(e.Properties["tool"]!.GetValue<string>()).IsEqualTo("search_memories");
-        await Assert.That(e.Properties["ok"]!.GetValue<bool>()).IsTrue();
-        await Assert.That(e.Properties["duration_ms"]!.GetValue<long>()).IsEqualTo(120L);
+        await Assert.That(e.Properties["calls"]!.GetValue<int>()).IsEqualTo(1);
+        await Assert.That(e.Properties["errors"]!.GetValue<int>()).IsEqualTo(1);
+        await Assert.That(e.Properties["p50_bucket"]!.GetValue<string>()).IsEqualTo("lt_1s");
+        await Assert.That(probe.Sink.Flushes).IsGreaterThanOrEqualTo(1);
     }
 
-    [Test]
-    public async Task Failed_tool_call_is_recorded_as_not_ok() {
-        var probe = StartCapturing();
-
-        await using var mcp = new McpTelemetry(probe.Telemetry);
-        mcp.ToolCalled("kcap-sessions", "get_turn", ok: false, durationMs: 5);
-
-        await Assert.That(probe.Events.Single().Properties["ok"]!.GetValue<bool>()).IsFalse();
-    }
-
-    // Tool arguments can contain repo paths, prompts, and session ids. An allowlist, not a check
-    // for absent literal names (arguments/params/input), so argument data leaked under any OTHER
-    // key still fails the test.
+    /// <summary>Tool arguments can carry repo paths, prompts and session ids. An allowlist, so data leaked under
+    /// any other key still fails.</summary>
     [Test]
     public async Task No_argument_data_is_carried() {
+        RecordYesterday();
         var probe = StartCapturing();
 
-        await using var mcp = new McpTelemetry(probe.Telemetry);
-        mcp.ToolCalled("kcap-memory", "save_memory", ok: true, durationMs: 1);
+        await using (Mcp(probe)) { }
 
-        // The four event-specific properties, plus every shared property CliTelemetry.Capture
-        // merges in — nothing else may appear.
-        var allowed = new HashSet<string> {
-            "server", "tool", "ok", "duration_ms",
-            "source", "app_version", "build_channel", "os", "os_major", "arch", "edition", "is_ci", "is_headless",
-            "logged_in"
-        };
-
-        var keys = probe.Events.Single().Properties.Select(p => p.Key).ToArray();
-        await Assert.That(keys.All(allowed.Contains)).IsTrue();
+        HashSet<string> allowed = [
+            "server", "tool", "calls", "errors", "p50_bucket",
+            "source", "app_version", "build_channel", "os", "os_major", "arch", "edition", "is_ci", "is_headless", "logged_in",
+        ];
+        await Assert.That(probe.Only("mcp_tools_daily").Properties.Select(p => p.Key).Where(k => !allowed.Contains(k))).IsEmpty();
     }
 
-    // A server exits when its harness closes stdin, which for most sessions is long before the
-    // periodic flush interval. Everything queued by then would otherwise be neither sent nor
-    // spooled: the process-exit flush belongs to the facade the top-level command built, and the
-    // top-level "mcp" command is denylisted, so that facade is off and has nothing to ship.
+    /// <summary>Calls reach disk when the session ends, for the next run to send once their day is over.</summary>
     [Test]
-    public async Task Ending_a_session_ships_what_it_queued() {
+    public async Task Ending_a_session_saves_its_calls_for_a_later_run() {
         var probe = StartCapturing();
 
-        await using (var mcp = new McpTelemetry(probe.Telemetry)) {
-            mcp.ToolCalled("kcap-memory", "search_memories", ok: true, durationMs: 1);
-
-            await Assert.That(probe.Sink.Flushes).IsEqualTo(0)
-                .Because("one call is far short of the periodic flush interval");
+        await using (var mcp = Mcp(probe)) {
+            mcp.ToolCalled("get_turn", ok: true, TimeSpan.FromSeconds(2));
         }
 
-        await Assert.That(probe.Sink.Flushes).IsEqualTo(1);
+        await Assert.That(probe.Captured("mcp_tools_daily")).IsEmpty();
+        await Assert.That(McpUsageLedger.TakeDue(Config.Root, Day.AddDays(1)))
+            .IsEquivalentTo([new McpToolsDailyEvent(Day, "kcap-memory", "get_turn", 1, 0, DurationBucket.OneToFiveSeconds)]);
+    }
+
+    [Test]
+    public async Task A_facade_that_is_off_records_and_sends_nothing() {
+        RecordYesterday();
+        var probe = TelemetryProbe.Start("mcp-server", Config.Root, suppressed: true, time: _time);
+
+        await using (var mcp = Mcp(probe)) {
+            mcp.ToolCalled("get_turn", ok: true, TimeSpan.Zero);
+        }
+
+        await Assert.That(probe.Events).IsEmpty();
+        await Assert.That(McpUsageLedger.TakeDue(Config.Root, Day.AddDays(2)).Select(e => e.Day)).IsEquivalentTo([Day]);
     }
 
     [Test]
