@@ -49,6 +49,9 @@ public class AgentOrchestratorResumeOnBootTests {
 
         public ConcurrentQueue<RuntimeStartContext> Contexts { get; } = new();
         public TaskCompletionSource? Gate { get; set; }
+
+        /// <summary>How many starts pass before the <see cref="Gate"/> holds the rest.</summary>
+        public int UngatedStarts { get; init; }
         public bool ExitBeforeHandshake { get; init; }
         public bool PtyStyle { get; init; }
         public bool Unkillable { get; init; }
@@ -73,7 +76,7 @@ public class AgentOrchestratorResumeOnBootTests {
 
             try {
                 if (ctx.ContextServer is { } contextServer) ContextServerConfigFiles.WriteClaude(contextServer, "kcap");
-                if (Gate is { } gate) await (IgnoresCancellation ? gate.Task : gate.Task.WaitAsync(ct));
+                if (Gate is { } gate && Contexts.Count > UngatedStarts) await (IgnoresCancellation ? gate.Task : gate.Task.WaitAsync(ct));
                 if (ExitBeforeHandshake) throw new InvalidOperationException("the agent exited before its handshake");
 
                 if (ExitImmediatelyWith is { } code) {
@@ -1458,6 +1461,25 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(factory.MaxInFlight).IsEqualTo(2);
     }
 
+    /// <summary>A resumed agent is back once it publishes: its readiness window holds no lane slot, so ten kept agents
+    /// are all back while the first one's window is still open.</summary>
+    [Test]
+    public async Task Ten_kept_agents_are_all_back_inside_one_readiness_window() {
+        var f = Build(configure: c => {
+            c.ResumeReadinessWindow = TimeSpan.FromMinutes(2);
+            c.MaxConcurrentAgents   = 0;
+        });
+        await using var _ = f.Orch;
+        for (var i = 1; i <= 10; i++) Entry(f, $"kept-{i}");
+
+        f.Orch.LoadResumeLedger();
+        var lane = f.Orch.ResumeOnBootAsync(CancellationToken.None);
+
+        await WaitHarness.PollUntilAsync(() => Enumerable.Range(1, 10).All(i => f.Orch.GetAgentForTest($"kept-{i}") is not null));
+
+        await Assert.That(lane.IsCompleted).IsFalse();
+    }
+
     /// <summary>Concurrent resumes reach the capacity check before either publishes, so the check has
     /// to reserve the slot it grants.</summary>
     [Test]
@@ -1646,27 +1668,32 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Server.LaunchFailedCalls).IsEmpty();
     }
 
-    /// <summary>An end-agents shutdown ends a resumed agent still inside its readiness window and a
-    /// candidate still waiting for the lane, so neither comes back on the next start.</summary>
+    /// <summary>An end-agents shutdown ends a resumed agent still inside its readiness window, one still starting and a
+    /// candidate still waiting for the lane, so none comes back on the next start. The host cancels the lane before the
+    /// orchestrator's own shutdown, as it does in the daemon.</summary>
     [Test]
     public async Task An_end_agents_shutdown_during_recovery_leaves_no_ledger_entries() {
-        var f = Build(configure: c => {
+        var factory = new ResumableFactory { Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously), UngatedStarts = 1 };
+        var f = Build(factory, c => {
             c.ResumeConcurrency     = 1;
             c.ResumeReadinessWindow = TimeSpan.FromSeconds(30);
         });
         Entry(f, "ending-1");
         Entry(f, "ending-2");
+        Entry(f, "ending-3");
+        using var stopping = new CancellationTokenSource();
 
         f.Orch.LoadResumeLedger();
-        var lane = f.Orch.ResumeOnBootAsync(CancellationToken.None);
-        await WaitHarness.PollUntilAsync(() => f.Orch.GetAgentForTest("ending-1") is not null || f.Orch.GetAgentForTest("ending-2") is not null);
+        var lane = f.Orch.ResumeOnBootAsync(stopping.Token);
+        await WaitHarness.PollUntilAsync(() => factory.Contexts.Count == 2 && factory.InFlight == 1);
 
         f.Orch.ShutdownIntent = ShutdownIntent.EndAgents;
+        await stopping.CancelAsync();
         await f.Orch.DisposeAsync();
         await WaitHarness.WaitBoundedAsync(lane, "the resume lane");
 
         await Assert.That(f.Orch.ResumeLedger!.ReadAll()).IsEmpty();
-        await Assert.That(f.Factory.Contexts.Count).IsEqualTo(1);
+        await Assert.That(f.Factory.Contexts.Count).IsEqualTo(2);
     }
 
     [Test]

@@ -79,8 +79,9 @@ internal partial class AgentOrchestrator {
 
     /// <summary>One resume in flight, keyed by its entry's agent id. A stop of that id or an end-agents
     /// shutdown withdraws it: it then publishes no agent and writes no entry.</summary>
-    sealed class ResumeAttempt(CancellationToken outer) : IDisposable {
+    sealed class ResumeAttempt(CancellationToken outer, SemaphoreSlim lane) : IDisposable {
         readonly CancellationTokenSource _cts = CancellationTokenSource.CreateLinkedTokenSource(outer);
+        int _laneHeld = 1;
 
         /// <summary>Read and set under the ledger lock.</summary>
         public bool Withdrawn { get; set; }
@@ -90,6 +91,12 @@ internal partial class AgentOrchestrator {
         public bool Discarded { get; set; }
 
         public CancellationToken Token => _cts.Token;
+
+        /// <summary>Gives the attempt's lane slot back, once: the agent counts as back as soon as it publishes, so its
+        /// readiness window does not hold a slot another kept agent waits on.</summary>
+        public void ReleaseLane() {
+            if (Interlocked.Exchange(ref _laneHeld, 0) == 1) lane.Release();
+        }
 
         /// <summary>Called outside the ledger lock: cancellation runs its callbacks inline.</summary>
         public void Cancel() {
@@ -1382,7 +1389,7 @@ internal partial class AgentOrchestrator {
 
     static bool KeepsItsDirectory(ResumeLedgerEntry entry) => entry.Launch.Work is WorkLocation.OwnedWorktree or WorkLocation.InPlace or WorkLocation.Shared;
 
-    /// <summary>The boot resume lane: reports the entries interrupted at boot, then resumes the
+    /// <summary>The boot resume lane: reports the entries interrupted at boot, then launches the
     /// candidates at most <see cref="DaemonConfig.ResumeConcurrency"/> at a time. Never throws.</summary>
     internal async Task ResumeOnBootAsync(CancellationToken ct) {
         // Ahead of the resumes, whose launches claim these same sources.
@@ -1440,11 +1447,11 @@ internal partial class AgentOrchestrator {
                 // A stop while the entry waited for the lane withdrew it.
                 if (!_resumeCandidates.ContainsKey(entry.AgentId)) return;
 
-                attempt = new ResumeAttempt(ct);
+                attempt = new ResumeAttempt(ct, ResumeLane);
                 _resumeAttempts[entry.AgentId] = attempt;
             }
 
-            var outcome = await ResumeEntryAsync(entry, attempt.Token);
+            var outcome = await ResumeEntryAsync(entry, attempt.Token, attempt.ReleaseLane);
             LogResumeOutcome(entry.AgentId, DescribeResume(outcome, outcome == ResumeOutcome.Interrupted ? TryReadLedger(entry.AgentId)?.LastError : null));
         } catch (OperationCanceledException) when (attempt is not null && IsWithdrawn(entry.AgentId) && !ct.IsCancellationRequested) {
             // The withdrawal already removed the entry.
@@ -1478,8 +1485,9 @@ internal partial class AgentOrchestrator {
             // Whatever the attempt had started is ended by now, so nothing still runs in the worktree.
             if (discarded) await RemoveDiscardedResourcesAsync(entry);
 
+            if (attempt is null) ResumeLane.Release();
+            else attempt.ReleaseLane();
             attempt?.Dispose();
-            ResumeLane.Release();
         }
     }
 
@@ -1520,7 +1528,8 @@ internal partial class AgentOrchestrator {
       : null;
 
     /// <summary>Native resume, then kcap continue, then interrupted.</summary>
-    internal async Task<ResumeOutcome> ResumeEntryAsync(ResumeLedgerEntry entry, CancellationToken ct) {
+    /// <param name="back">Called once the resumed agent has published, before its readiness window.</param>
+    internal async Task<ResumeOutcome> ResumeEntryAsync(ResumeLedgerEntry entry, CancellationToken ct, Action? back = null) {
         var participant = entry.Participant is not null;
         var native = entry.VendorSession is not null
                   && _runtimeFactories.TryGetValue(entry.Vendor, out var factory)
@@ -1530,7 +1539,7 @@ internal partial class AgentOrchestrator {
         int?   exitCode = null;
 
         if (native) {
-            if (await NativeResumeAsync(entry, ct) is not { } failure) return ResumeOutcome.Resumed;
+            if (await NativeResumeAsync(entry, ct, back) is not { } failure) return ResumeOutcome.Resumed;
 
             (reason, exitCode) = failure;
 
@@ -1593,7 +1602,7 @@ internal partial class AgentOrchestrator {
 
     /// <summary>Relaunches the entry under its own agent id. Null when it registered and its runtime
     /// stayed alive through <see cref="DaemonConfig.ResumeReadinessWindow"/>, else why not.</summary>
-    async Task<(string Reason, int? ExitCode)?> NativeResumeAsync(ResumeLedgerEntry entry, CancellationToken ct) {
+    async Task<(string Reason, int? ExitCode)?> NativeResumeAsync(ResumeLedgerEntry entry, CancellationToken ct, Action? back) {
         ct.ThrowIfCancellationRequested();
 
         using var admission = _admission.TryAdmit();
@@ -1685,6 +1694,8 @@ internal partial class AgentOrchestrator {
                 return (outcome.RejectReason == CommandRejectedReason.DaemonCapacity ? "daemon_capacity" : "launch_rejected", null);
 
             if (resume.Agent is not { } agent) return ("runtime_exited", null);
+
+            back?.Invoke();
 
             var survived = outcome.Kind == CommandOutcomeKind.LaunchExecuted && await SurvivesReadinessAsync(agent, ct, judgeTranscript: true);
 

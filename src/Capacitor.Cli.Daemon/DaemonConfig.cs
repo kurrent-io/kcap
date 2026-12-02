@@ -27,8 +27,8 @@ public class DaemonConfig {
     /// <summary>How long a self-detected restart waits for interactive agents to reach a turn boundary.</summary>
     public TimeSpan RestartTurnWait { get; set; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>How many ledgered agents a booting daemon relaunches at once.</summary>
-    public int ResumeConcurrency { get; set; } = 2;
+    /// <summary>How many ledgered agents a booting daemon launches at once; an agent's readiness window holds no slot.</summary>
+    public int ResumeConcurrency { get; set; } = 8;
 
     /// <summary>A ledgered agent last alive longer ago than this is interrupted rather than resumed.</summary>
     public TimeSpan ResumeMaxAge { get; set; } = TimeSpan.FromHours(24);
