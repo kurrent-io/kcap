@@ -27,13 +27,13 @@ public class PostHogPayloadTests {
         new(name, properties ?? new JsonObject { ["source"] = "cli" }, DateTimeOffset.UnixEpoch);
 
     static JsonArray Batch(params TelemetryEvent[] events) =>
-        JsonNode.Parse(PostHogPayload.Build(events, "phc_test", "device-1", Catalog))!["batch"]!.AsArray();
+        JsonNode.Parse(PostHogPayload.Build(events, "phc_test", "device-1", Catalog)!)!["batch"]!.AsArray();
 
     static JsonObject Properties(params TelemetryEvent[] events) => Batch(events)[0]!["properties"]!.AsObject();
 
     [Test]
     public async Task Batch_carries_token_and_events() {
-        var root = JsonNode.Parse(PostHogPayload.Build([Event()], "phc_test", "device-1", Catalog))!.AsObject();
+        var root = JsonNode.Parse(PostHogPayload.Build([Event()], "phc_test", "device-1", Catalog)!)!.AsObject();
 
         await Assert.That(root["api_key"]!.GetValue<string>()).IsEqualTo("phc_test");
         await Assert.That(root["batch"]!.AsArray().Count).IsEqualTo(1);
@@ -86,6 +86,7 @@ public class PostHogPayloadTests {
         var batch = Batch(Event("cli_setup_tenant_none"), Event());
 
         await Assert.That(batch.Select(e => e!["event"]!.GetValue<string>())).IsEquivalentTo([Declared]);
+        await Assert.That(PostHogPayload.Build([Event("cli_setup_tenant_none")], "phc_test", "device-1", Catalog)).IsNull();
     }
 
     [Test]
@@ -107,7 +108,7 @@ public class PostHogPayloadTests {
 
         var spool = TelemetrySpool.For(Config.Root);
         spool.Append(probe.Events);
-        var props = JsonNode.Parse(PostHogPayload.Build(spool.DrainAll(), "phc_test", "device-1", TelemetryCatalog.Current))!
+        var props = JsonNode.Parse(PostHogPayload.Build(spool.DrainAll(), "phc_test", "device-1", TelemetryCatalog.Current)!)!
             ["batch"]![0]!["properties"]!.AsObject();
 
         await Assert.That(props["org"]!.GetValue<string>()).IsEqualTo("acme");

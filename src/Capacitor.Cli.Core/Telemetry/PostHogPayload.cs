@@ -35,9 +35,9 @@ public static class PostHogPayload {
     /// <summary>
     /// The batch body, holding only what <paramref name="catalog"/> declares: an undeclared event or property is
     /// dropped, an enum value outside its list becomes <c>other</c>, and an int out of range, an id of the wrong
-    /// shape or a non-scalar value is dropped.
+    /// shape or a non-scalar value is dropped. Null when no event survives.
     /// </summary>
-    public static string Build(
+    public static string? Build(
             IReadOnlyList<TelemetryEvent> events, string token, string distinctId, TelemetryCatalog catalog) {
         var batch = new JsonArray();
 
@@ -67,6 +67,8 @@ public static class PostHogPayload {
             };
             batch.Add(entry);
         }
+
+        if (batch.Count == 0) return null;
 
         return new JsonObject {
             ["api_key"] = token,

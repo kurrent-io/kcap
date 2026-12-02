@@ -140,7 +140,11 @@ public sealed class TelemetryClient(
                 return false;
             }
 
-            var body = PostHogPayload.Build(pending, token, distinctId, TelemetryCatalog.Current);
+            // Nothing the catalog declares: nothing to send, and nothing worth keeping to retry.
+            if (PostHogPayload.Build(pending, token, distinctId, TelemetryCatalog.Current) is not { } body) {
+                spool.Clear();
+                return true;
+            }
 
             // Whatever the drain + build above already spent comes out of the budget before the
             // HTTP phase gets any of it. If that alone exhausted it, a request could not finish

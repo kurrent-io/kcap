@@ -25,6 +25,7 @@ public partial class TelemetryCatalogTests {
         await Assert.That(properties.Where(p => p.Kind == PropertyKind.Id && string.IsNullOrEmpty(p.Pattern)).Select(p => p.Name)).IsEmpty();
         await Assert.That(properties.Where(p => p.Kind == PropertyKind.Enum && (p.Values is null || p.Values.Count == 0)).Select(p => p.Name)).IsEmpty();
         await Assert.That(properties.Where(p => p.Kind == PropertyKind.Enum && !ClosedWithoutOther(p) && !p.Values!.Contains("other")).Select(p => p.Name)).IsEmpty();
+        await Assert.That(properties.Where(p => p.Kind == PropertyKind.Int && p.Max <= p.Min).Select(p => p.Name)).IsEmpty();
     }
 
     /// <summary>The guard keeps a shared property only when the catalog declares it.</summary>

@@ -212,9 +212,10 @@ var serverEnv = museHook.Apply(ProfileOverrides.FromEnvironment());
 var machineEnv = MachineAuth.FromEnvironment();
 var endpoints  = AuthEndpoints.FromEnvironment();
 
-var localRoot = LocalRoot.FromEnvironment(home);
+var localRoot      = LocalRoot.FromEnvironment(home);
+var localEndpoints = LocalEndpoints.Read(localRoot);
 
-var profiles = museHook.Bind(await AppConfig.ResolveForRepo(args, config, serverEnv, LocalEndpoints.Read(localRoot), workdir, gitTimeoutMs: isHook || isRefreshHandoff ? 1000 : 5000));
+var profiles = museHook.Bind(await AppConfig.ResolveForRepo(args, config, serverEnv, localEndpoints, workdir, gitTimeoutMs: isHook || isRefreshHandoff ? 1000 : 5000));
 HookTiming.Mark("profile");
 
 if (museHook.MissingProfileWarning(profiles) is { } missingProfile) {
@@ -231,7 +232,7 @@ var baseUrl  = profiles.Resolution.ServerUrl;
 var telemetryStartup = TelemetryStartup.FromEnvironment(command, baseUrl, endpoints.SignupUrl) with {
     Unsaved  = CommandUsageData.For(command, args, config, localRoot, Capacitor.Cli.LocalEdition.LocalPlatform.Current().SupportsLocalEdition),
     Endpoint = HostsSettings.EffectiveTelemetry(profiles.Effective?.Hosts),
-    Edition  = TelemetryEditions.For(baseUrl, LocalEndpoints.Read(localRoot)),
+    Edition  = TelemetryEditions.For(baseUrl, localEndpoints),
 };
 
 // Composition root. Every context resolved above is registered once here; the dispatch switch below

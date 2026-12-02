@@ -23,8 +23,11 @@ public class TelemetryClientTests {
         }
     }
 
-    static TelemetryEvent Event(string name, DateTimeOffset? at = null) =>
-        new(name, new JsonObject { ["source"] = "cli" }, at ?? DateTimeOffset.UnixEpoch);
+    /// <summary>A catalog event, so a flush carrying it makes a request; the label tells spooled events apart.</summary>
+    static TelemetryEvent Event(string label = "", DateTimeOffset? at = null) =>
+        new("first_run", new JsonObject { ["source"] = "cli", ["label"] = label }, at ?? DateTimeOffset.UnixEpoch);
+
+    static string Label(TelemetryEvent e) => e.Properties["label"]!.GetValue<string>();
 
     static IEnumerable<DateTimeOffset> Timestamps(string body) =>
         JsonNode.Parse(body)!["batch"]!.AsArray().Select(e => DateTimeOffset.Parse(e!["timestamp"]!.GetValue<string>(), CultureInfo.InvariantCulture));
@@ -62,12 +65,27 @@ public class TelemetryClientTests {
         await Assert.That(handler.Calls).IsEqualTo(0);
     }
 
+    /// <summary>Events the catalog does not declare are never sent, and are not kept to be retried.</summary>
+    [Test]
+    public async Task Flush_of_only_undeclared_events_makes_no_request_and_clears_the_spool() {
+        var handler = new StubHandler(HttpStatusCode.OK);
+        using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
+        var client  = Client(handler, spoolPath, out var spool);
+        spool.Append([new TelemetryEvent("cli_command", [], DateTimeOffset.UnixEpoch)]);
+        client.Enqueue(new TelemetryEvent("mcp_tool_called", [], DateTimeOffset.UnixEpoch));
+
+        await Assert.That(await client.FlushAsync("device-1", TimeSpan.FromSeconds(2))).IsTrue();
+
+        await Assert.That(handler.Calls).IsEqualTo(0);
+        await Assert.That(spool.DrainAll()).IsEmpty();
+    }
+
     [Test]
     public async Task Flush_posts_queued_events() {
         var handler = new StubHandler(HttpStatusCode.OK);
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var client  = Client(handler, spoolPath, out _);
-        client.Enqueue(Event("first_run"));
+        client.Enqueue(Event());
 
         var ok = await client.FlushAsync("device-1", TimeSpan.FromSeconds(2));
 
@@ -82,7 +100,7 @@ public class TelemetryClientTests {
         var handler = new StubHandler(HttpStatusCode.OK);
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var client  = Client(handler, spoolPath, out _);
-        client.Enqueue(Event("cli_command"));
+        client.Enqueue(Event());
 
         await client.FlushAsync("device-1", TimeSpan.FromSeconds(2));
         await client.FlushAsync("device-1", TimeSpan.FromSeconds(2));
@@ -95,7 +113,7 @@ public class TelemetryClientTests {
         var handler = new StubHandler(HttpStatusCode.ServiceUnavailable);
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var client  = Client(handler, spoolPath, out var spool);
-        client.Enqueue(Event("cli_command"));
+        client.Enqueue(Event());
 
         var ok = await client.FlushAsync("device-1", TimeSpan.FromSeconds(2));
 
@@ -108,7 +126,7 @@ public class TelemetryClientTests {
         var handler = new StubHandler(HttpStatusCode.OK, new HttpRequestException("offline"));
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var client  = Client(handler, spoolPath, out var spool);
-        client.Enqueue(Event("cli_command"));
+        client.Enqueue(Event());
 
         var ok = await client.FlushAsync("device-1", TimeSpan.FromSeconds(2));
 
@@ -123,12 +141,12 @@ public class TelemetryClientTests {
         var spool   = new TelemetrySpool(spoolPath);
 
         var first = new TelemetryClient(failing, spool, "phc_test", "https://phog.example", TimeProvider.System);
-        first.Enqueue(Event("first_run", Offline));
+        first.Enqueue(Event(at: Offline));
         await first.FlushAsync("device-1", TimeSpan.FromSeconds(2));
 
         var ok      = new StubHandler(HttpStatusCode.OK);
         var second  = new TelemetryClient(ok, spool, "phc_test", "https://phog.example", TimeProvider.System);
-        second.Enqueue(Event("first_run", Fresh));
+        second.Enqueue(Event(at: Fresh));
         var flushed = await second.FlushAsync("device-1", TimeSpan.FromSeconds(2));
 
         await Assert.That(flushed).IsTrue();
@@ -142,7 +160,7 @@ public class TelemetryClientTests {
         var handler = new StubHandler(HttpStatusCode.ServiceUnavailable);
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var client  = Client(handler, spoolPath, out var spool);
-        client.Enqueue(Event("cli_command"));
+        client.Enqueue(Event());
 
         await client.FlushAsync("device-1", TimeSpan.FromSeconds(2));
         await client.FlushAsync("device-1", TimeSpan.FromSeconds(2));
@@ -159,7 +177,7 @@ public class TelemetryClientTests {
         var spool   = new TelemetrySpool(spoolPath);
         var clock   = new FakeTimeProvider(TimeSpan.FromSeconds(1));
         var client  = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", clock);
-        client.Enqueue(Event("cli_command"));
+        client.Enqueue(Event());
 
         var ok = await client.FlushAsync("device-1", TimeSpan.FromSeconds(1.5));
 
@@ -178,7 +196,7 @@ public class TelemetryClientTests {
         var spool   = new TelemetrySpool(spoolPath);
         var clock   = new FakeTimeProvider(TimeSpan.FromMilliseconds(1));
         var client  = new TelemetryClient(handler, spool, "phc_test", "https://phog.example", clock);
-        client.Enqueue(Event("cli_command"));
+        client.Enqueue(Event());
 
         var ok = await client.FlushAsync("device-1", TimeSpan.FromSeconds(2));
 
@@ -216,7 +234,7 @@ public class TelemetryClientTests {
 
         await Assert.That(await held).IsTrue();
         await Assert.That(await failing).IsFalse();
-        await Assert.That(spool.DrainAll().Select(e => e.Name)).IsEquivalentTo(["spilled"]);
+        await Assert.That(spool.DrainAll().Select(Label)).IsEquivalentTo(["spilled"]);
     }
 
     [Test]
@@ -236,7 +254,7 @@ public class TelemetryClientTests {
         await Assert.That(await held).IsTrue();
         await Assert.That(await waited).IsFalse();
         await Assert.That(handler.Requests).IsEqualTo(1);
-        await Assert.That(spool.DrainAll().Select(e => e.Name)).IsEquivalentTo(["waited"]);
+        await Assert.That(spool.DrainAll().Select(Label)).IsEquivalentTo(["waited"]);
     }
 
     /// <summary>An opt-out leaves nothing for a later flush to send: neither what was queued nor what an
@@ -343,7 +361,7 @@ public class TelemetryClientTests {
         using var tmp  = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var spool  = new TelemetrySpool(spoolPath);
         var client = new TelemetryClient(FailFastConnect.Handler(), spool, "phc_test", host.HttpsUrl, TimeProvider.System);
-        client.Enqueue(Event("cli_command"));
+        client.Enqueue(Event());
 
         var clock = Stopwatch.StartNew();
         await Assert.That(await client.FlushAsync("device-1", TimeSpan.FromSeconds(5))).IsFalse();
@@ -361,7 +379,7 @@ public class TelemetryClientTests {
         using var tmp = TempDir.WithPathTo("spool.jsonl", out var spoolPath);
         var client  = Client(handler, spoolPath, out var spool);
         spool.MarkUnreachable(DateTimeOffset.UtcNow.AddMinutes(-minutesAgo));
-        client.Enqueue(Event("cli_command"));
+        client.Enqueue(Event());
 
         await client.FlushAsync("device-1", TimeSpan.FromSeconds(2));
 
