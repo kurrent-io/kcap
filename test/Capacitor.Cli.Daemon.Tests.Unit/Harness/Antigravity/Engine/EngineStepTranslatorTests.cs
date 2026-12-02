@@ -11,7 +11,7 @@ public class EngineStepTranslatorTests {
         Frames(fixture).SelectMany(translator.Apply).ToList();
 
     // Single quotes stand for JSON double quotes so a frame reads without escapes.
-    static JsonElement Update(string json) => JsonDocument.Parse(json.Replace('\'', '"')).RootElement.Clone();
+    static JsonElement Update(string json) => JsonElement.Parse(json.Replace('\'', '"'));
 
     static JsonElement StepFrame(string status, string type, string payload, int index = 7) =>
         Update("{'status':'CASCADE_RUN_STATUS_RUNNING','mainTrajectoryUpdate':{'stepsUpdate':{'indices':[" + index
@@ -82,8 +82,8 @@ public class EngineStepTranslatorTests {
     /// length is emitted, the nudge's and the message's replies and their usage, and nothing before it.</summary>
     [Test]
     public async Task A_real_resume_snapshot_emits_exactly_the_steps_past_the_reopened_trajectory() {
-        var reopened = JsonDocument.Parse(File.ReadAllText(Path.Combine(
-            AppContext.BaseDirectory, "Harness", "Antigravity", "Engine", "Fixtures", "resume-trajectory.json"))).RootElement.Clone();
+        var reopened = JsonElement.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "Harness", "Antigravity", "Engine", "Fixtures", "resume-trajectory.json")));
         var snapshot = Frames("resume-snapshot.jsonl").Single();
         var steps    = snapshot.GetProperty("mainTrajectoryUpdate").GetProperty("stepsUpdate").GetProperty("steps").EnumerateArray().ToList();
         var oldUsage = reopened.GetProperty("trajectory").GetProperty("generatorMetadata").EnumerateArray()
@@ -129,8 +129,8 @@ public class EngineStepTranslatorTests {
         await Assert.That(running.GetProperty("taskDetails").TryGetProperty("movedToBackgroundAt", out _)).IsTrue();
 
         var translator = new EngineStepTranslator(null);
-        translator.MarkHistory(JsonDocument.Parse(
-            "{\"trajectory\":{\"steps\":[" + planner.GetRawText() + "," + running.GetRawText() + "]}}").RootElement.Clone());
+        translator.MarkHistory(JsonElement.Parse(
+            "{\"trajectory\":{\"steps\":[" + planner.GetRawText() + "," + running.GetRawText() + "]}}"));
 
         await Assert.That(translator.HistoryHadWorkInFlight).IsTrue();
     }
@@ -144,8 +144,8 @@ public class EngineStepTranslatorTests {
     [Test]
     public async Task The_live_capture_had_no_work_in_flight() {
         var translator = new EngineStepTranslator(null);
-        translator.MarkHistory(JsonDocument.Parse(File.ReadAllText(Path.Combine(
-            AppContext.BaseDirectory, "Harness", "Antigravity", "Engine", "Fixtures", "resume-trajectory.json"))).RootElement.Clone());
+        translator.MarkHistory(JsonElement.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "Harness", "Antigravity", "Engine", "Fixtures", "resume-trajectory.json"))));
 
         await Assert.That(translator.HistoryHadWorkInFlight).IsFalse();
     }

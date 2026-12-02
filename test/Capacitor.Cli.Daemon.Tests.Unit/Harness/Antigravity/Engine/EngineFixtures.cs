@@ -7,9 +7,9 @@ internal static class EngineFixtures {
     public static IEnumerable<JsonElement> Updates(string fixture) =>
         File.ReadLines(Path.Combine(AppContext.BaseDirectory, "Harness", "Antigravity", "Engine", "Fixtures", fixture))
             .Where(line => line.Length > 0)
-            .Select(line => JsonDocument.Parse(line).RootElement.Clone());
+            .Select(line => JsonElement.Parse(line));
 
     /// <summary>The update wrapped the way the stream delivers it.</summary>
     public static JsonElement Frame(JsonElement update) =>
-        JsonDocument.Parse($$"""{"update":{{update.GetRawText()}}}""").RootElement.Clone();
+        JsonElement.Parse($$"""{"update":{{update.GetRawText()}}}""");
 }

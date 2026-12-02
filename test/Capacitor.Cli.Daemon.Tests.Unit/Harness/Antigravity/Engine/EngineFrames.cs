@@ -4,7 +4,7 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity.Engine;
 
 /// <summary><c>StreamAgentStateUpdates</c> frames in the engine's wire shape, each wrapped in <c>{"update": …}</c>.</summary>
 internal static class EngineFrames {
-    public static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement.Clone();
+    public static JsonElement Json(string json) => JsonElement.Parse(json);
 
     public static JsonElement Status(string status) =>
         Json($$$"""{"update":{"status":"CASCADE_RUN_STATUS_{{{status}}}"}}""");

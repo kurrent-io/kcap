@@ -9,7 +9,7 @@ public class LanguageServerStartupTests {
 
     static readonly TimeSpan Deadline = TimeSpan.FromSeconds(60);
 
-    static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement.Clone();
+    static JsonElement Json(string json) => JsonElement.Parse(json);
 
     static string Catalog(bool any) =>
         any ? """{"clientModelConfigs":[{"label":"Gemini","modelOrAlias":{"model":"M1"}}]}""" : "{}";

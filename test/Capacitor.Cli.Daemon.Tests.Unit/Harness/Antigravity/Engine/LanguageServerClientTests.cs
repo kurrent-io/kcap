@@ -8,7 +8,7 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity.Engine;
 public class LanguageServerClientTests {
     const string Csrf = "tok-123";
 
-    static JsonElement Json(string json) => JsonDocument.Parse(json).RootElement.Clone();
+    static JsonElement Json(string json) => JsonElement.Parse(json);
 
     static byte[] Frame(byte flag, string json) {
         var payload = Encoding.UTF8.GetBytes(json);
