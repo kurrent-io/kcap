@@ -1,6 +1,5 @@
 using Capacitor.Cli.Recording;
 using System.Diagnostics;
-using System.Runtime.InteropServices;
 using System.Text.Json;
 using Capacitor.Cli.Recording.Capture;
 using Capacitor.Cli.Commands;
@@ -346,7 +345,7 @@ public sealed partial class WatcherManager(
 
                 // Ask first so the watcher runs its shutdown path (final drain, tail spool): SIGTERM
                 // on Unix, the stop event on Windows. Process.Kill skips all of it.
-                if (!TrySignalTerm(parsed) && !WatcherStopSignal.TryRequest(parsed)) {
+                if (!WatcherStop.Signal(parsed)) {
                     process.Kill(entireProcessTree: false);
                 }
 
@@ -385,20 +384,7 @@ public sealed partial class WatcherManager(
     /// Asks the watcher for <paramref name="key"/> to stop and returns without waiting for it to go, for a caller
     /// that hands the wait to someone else. Signals nothing a claim or a recycled pid would make wrong.
     /// </summary>
-    public void RequestWatcherStop(string key) {
-        if (_claims.Read(key) is not RecorderClaimState.None) return;
-
-        try {
-            var lines = File.ReadAllLines(paths.PidFile(key));
-
-            if (lines.Length == 0 || !int.TryParse(lines[0].Trim(), out var pid)) return;
-            if (lines.Length > 1 && lines[1].Trim() is { Length: > 0 } token && ProcessStartToken.Matches(pid, token) == false) return;
-
-            if (!TrySignalTerm(pid)) WatcherStopSignal.TryRequest(pid);
-        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-            // No pid file, or one that cannot be read: there is no watcher to ask.
-        }
-    }
+    public void RequestWatcherStop(string key) => WatcherStop.Request(paths, key, time);
 
     /// <summary>
     /// Stops every watcher in <paramref name="keys"/> concurrently (a session watcher's
@@ -423,22 +409,6 @@ public sealed partial class WatcherManager(
             DeleteHeartbeatFiles(key);
         } catch {
             /* best-effort — a missing/unreadable file means there is nothing to retire */
-        }
-    }
-
-    const int Sigterm = 15;
-
-    [LibraryImport("libc", EntryPoint = "kill", SetLastError = true)]
-    private static partial int sys_kill(int pid, int sig);
-
-    /// <summary>SIGTERM on Unix; false on Windows or when the signal can't be delivered.</summary>
-    static bool TrySignalTerm(int pid) {
-        if (OperatingSystem.IsWindows()) return false;
-
-        try {
-            return sys_kill(pid, Sigterm) == 0;
-        } catch {
-            return false;
         }
     }
 

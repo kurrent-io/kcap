@@ -40,6 +40,28 @@ public class AgentOrchestratorStopKeepingSessionTests {
         await Assert.That(server.AgentUnregisteredStopReasons["keep"]).IsEqualTo(AgentOrchestrator.KeptSessionStopDetail);
     }
 
+    /// <summary>A kept session's hook-started watcher is asked to stop before the agent is, so it neither sees its parent
+    /// exit and posts <c>parent_exited</c> nor tails the transcript the relaunched agent goes on writing. Any other stop
+    /// leaves the watcher to its own parent-exit end.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Only_a_kept_stop_stops_the_sessions_watcher_and_before_the_agent(bool keep) {
+        var server = new CaptureServerConnection();
+        await using var orch = Build(server);
+        var runtime = new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: false);
+        var agent = Seed(orch, "host", runtime);
+        agent.SessionId = "01a23566-f474-7f30-9a1c-727096da71ac";
+        List<(string Key, int StopsBefore)> asked = [];
+        orch.RequestSessionWatcherStop = key => { lock (runtime.StopCalls) asked.Add((key, runtime.StopCalls.Count)); };
+
+        if (keep) await Keep(orch, "host");
+        else await orch.HandleServerStopAgentForTest("host").WaitAsync(HangGuard);
+
+        List<(string, int)> expected = keep ? [("01a23566f4747f309a1c727096da71ac", 0)] : [];
+        await Assert.That(asked).IsEquivalentTo(expected);
+    }
+
     /// <summary>A session its vendor cannot reopen would otherwise stay active with nothing to resume it.</summary>
     [Test]
     public async Task A_vendor_that_cannot_resume_ends_its_session_like_any_stop() {

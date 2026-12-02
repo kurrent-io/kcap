@@ -1,16 +1,16 @@
-namespace Capacitor.Cli;
+namespace Capacitor.Cli.Core;
 
 /// <summary>
 /// Windows' stand-in for the SIGTERM a watcher gets on Unix: a named event per watcher pid that asks it
 /// to run its shutdown path (final drain, tail spool) before the stopper's hard kill.
 /// The name is session-local, so a stopper in another logon session finds nothing and kills hard.
 /// </summary>
-static class WatcherStopSignal {
+public static class WatcherStopSignal {
     internal static string Name(int pid) => $@"Local\kcap-watcher-stop-{pid}";
 
     /// <summary>Calls <paramref name="onStop"/> once a stopper signals this pid; null off Windows or when
     /// the event cannot be created.</summary>
-    internal static IDisposable? Listen(int pid, Action onStop) {
+    public static IDisposable? Listen(int pid, Action onStop) {
         if (!OperatingSystem.IsWindows()) return null;
 
         try {
@@ -29,7 +29,7 @@ static class WatcherStopSignal {
     }
 
     /// <summary>True when a watcher is listening on <paramref name="pid"/> and was asked to stop.</summary>
-    internal static bool TryRequest(int pid) {
+    public static bool TryRequest(int pid) {
         if (!OperatingSystem.IsWindows()) return false;
 
         try {
