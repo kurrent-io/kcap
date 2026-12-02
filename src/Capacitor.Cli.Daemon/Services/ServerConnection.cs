@@ -179,6 +179,9 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// proof (SYNCHRONOUS — the processor's <c>AckPrefix</c> is void); <see cref="OnRequestStatusReport"/> is
     /// a zero-argument server→daemon nudge answered by an immediate out-of-band <c>DaemonStatusReport</c>.</summary>
     public event Func<StopAgentV2, Task>?    OnStopAgentV2;
+    /// <summary>A stop that leaves the agent's session resumable; <see cref="DaemonCapabilities.StopKeepingSession"/> is
+    /// claimed only while it is handled.</summary>
+    public event Func<StopAgentKeepingSessionCommand, Task>? OnStopAgentKeepingSession;
     public event Action<AckProcessedPrefix>? OnAckProcessedPrefix;
     public event Func<Task>?                 OnRequestStatusReport;
     /// <summary>The correlated variant: the server's <c>RequestStatusReport2</c> hands over a nonce
@@ -235,6 +238,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
                 .. AdoptSharedWorkspaceHandler is not null && ReleaseSharedWorkspaceHandler is not null
                     ? [DaemonCapabilities.SharedWorkspace, DaemonCapabilities.SharedWorkspaceResume] : Array.Empty<string>(),
                 .. SetAgentPostureHandler is not null ? [DaemonCapabilities.AgentPosture] : Array.Empty<string>(),
+                .. OnStopAgentKeepingSession is not null ? [DaemonCapabilities.StopKeepingSession] : Array.Empty<string>(),
             ];
 
             return advertised.Length == 0 ? null : advertised;
@@ -397,6 +401,8 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         // handler is logged, not surfaced to the hub); AckProcessedPrefix is a synchronous void state
         // mutation, so it invokes inline and returns a completed task.
         _hub.On<StopAgentV2>("StopAgentV2", cmd => SafeInvoke("StopAgentV2", () => OnStopAgentV2?.Invoke(cmd)));
+        _hub.On<StopAgentKeepingSessionCommand>("StopAgentKeepingSession",
+            cmd => SafeInvoke("StopAgentKeepingSession", () => OnStopAgentKeepingSession?.Invoke(cmd)));
         _hub.On<AckProcessedPrefix>("AckProcessedPrefix", ack => { OnAckProcessedPrefix?.Invoke(ack); return Task.CompletedTask; });
         // Offloaded via Task.Run, same as the delivery site's report in AgentOrchestrator.DeliverInputAsync:
         // OnRequestStatusReport ends in the same gated SendDaemonStatusReportOnceAsync, and awaiting it
