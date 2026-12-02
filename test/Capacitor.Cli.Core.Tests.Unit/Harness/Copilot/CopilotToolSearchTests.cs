@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Copilot;
 
@@ -33,6 +34,71 @@ public class CopilotToolSearchTests {
 
         await Assert.That(CopilotToolSearch.Enable(path)).IsEqualTo(SettingsEdit.Malformed);
         await Assert.That(File.ReadAllText(path)).IsEqualTo(content);
+    }
+
+    [Test]
+    public async Task Marks_the_value_only_when_it_writes_it() {
+        var written = Tmp.PathTo("written", "settings.json");
+        var users   = Tmp.CreateFile(["users", "settings.json"], """{"toolSearch":true}""");
+
+        CopilotToolSearch.Enable(written);
+        CopilotToolSearch.Enable(users);
+
+        await Assert.That(File.Exists(CopilotToolSearch.MarkerPath(written))).IsTrue();
+        await Assert.That(File.Exists(CopilotToolSearch.MarkerPath(users))).IsFalse();
+    }
+
+    [Test]
+    public async Task Release_takes_out_a_value_kcap_set_and_keeps_the_rest() {
+        var path = Tmp.CreateFile("settings.json", """{"banner":"never"}""");
+        CopilotToolSearch.Enable(path);
+
+        await Assert.That(CopilotToolSearch.Release(path)).IsEqualTo(CopilotToolSearchRelease.Reverted);
+
+        var root = JsonNode.Parse(File.ReadAllText(path))!.AsObject();
+        await Assert.That(root.ContainsKey("toolSearch")).IsFalse();
+        await Assert.That(root["banner"]!.GetValue<string>()).IsEqualTo("never");
+        await Assert.That(File.Exists(CopilotToolSearch.MarkerPath(path))).IsFalse();
+    }
+
+    /// <summary>An install from before the marker, or a user who set it, look the same: kcap cannot show it wrote
+    /// the value, so it stays and remove names it.</summary>
+    [Test]
+    public async Task Release_leaves_on_a_value_kcap_did_not_mark() {
+        const string content = """{"toolSearch":true}""";
+        var path = Tmp.CreateFile("settings.json", content);
+
+        await Assert.That(CopilotToolSearch.Release(path)).IsEqualTo(CopilotToolSearchRelease.LeftOn);
+        await Assert.That(File.ReadAllText(path)).IsEqualTo(content);
+    }
+
+    [Test]
+    public async Task Release_leaves_a_value_the_user_changed_and_drops_the_marker() {
+        var path = Tmp.PathTo("settings.json");
+        CopilotToolSearch.Enable(path);
+        Tmp.CreateFile("settings.json", """{"toolSearch":false}""");
+
+        await Assert.That(CopilotToolSearch.Release(path)).IsEqualTo(CopilotToolSearchRelease.NotSet);
+        await Assert.That(File.ReadAllText(path)).IsEqualTo("""{"toolSearch":false}""");
+        await Assert.That(File.Exists(CopilotToolSearch.MarkerPath(path))).IsFalse();
+    }
+
+    [Test]
+    public async Task Release_keeps_the_marker_when_it_cannot_parse_the_file() {
+        var path = Tmp.PathTo("settings.json");
+        CopilotToolSearch.Enable(path);
+        Tmp.CreateFile("settings.json", "{ not json");
+
+        await Assert.That(CopilotToolSearch.Release(path)).IsEqualTo(CopilotToolSearchRelease.Failed);
+        await Assert.That(File.Exists(CopilotToolSearch.MarkerPath(path))).IsTrue();
+    }
+
+    [Test]
+    public async Task Release_of_nothing_set_is_a_no_op() {
+        var path = Tmp.PathTo("settings.json");
+
+        await Assert.That(CopilotToolSearch.Release(path)).IsEqualTo(CopilotToolSearchRelease.NotSet);
+        await Assert.That(File.Exists(path)).IsFalse();
     }
 
     [Test]
