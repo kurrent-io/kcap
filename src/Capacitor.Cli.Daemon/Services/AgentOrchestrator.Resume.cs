@@ -818,6 +818,9 @@ internal partial class AgentOrchestrator {
         /// <summary>The held workspace the resumed session joins as a holder before it starts.</summary>
         public SharedWorkspaceLaunch? Joins { get; init; }
 
+        /// <summary>The source's lease, which the published agent holds until a stop or its readiness verdict lets go.</summary>
+        public SourceLeaseKeeper? Lease { get; init; }
+
         /// <summary>The server's reason, empty when it gave none, once it refused the registration.</summary>
         public string? RefusedRegistration { get; set; }
 
@@ -1339,6 +1342,7 @@ internal partial class AgentOrchestrator {
             if (IsWithdrawn(resume.AttemptOf)) return false;
 
             resume.Agent = agent;
+            if (resume.Lease is { } lease) agent.ReadinessLease = lease.Retain();
             ReplayPersistedRing(agent);
             if (resume.StartsWaiting) agent.ActivityClock.SetAwaitingInput(true);
             capacity.Publish(agent);
@@ -1626,79 +1630,100 @@ internal partial class AgentOrchestrator {
                     return ($"{SourceLeaseRefusedReason}: {refused}", null);
             }
         }
-        await using var lease = leaseToken is not null ? KeepSourceLease(leaseToken, entry.SessionId!) : null;
+        var lease = leaseToken is not null ? KeepSourceLease(leaseToken, entry.SessionId!) : null;
+        // Once the agent publishes it holds the lease alone, so its stop ends the lease before the server hears of it.
+        IAsyncDisposable? ownHold = lease;
 
-        var resume  = new ResumeLaunch(entry, ResumedWorktree(entry)) { Token = ct, StartsWaiting = silent };
-        var command = BuildResumeCommand(entry, InterruptedAt(entry), _server.CurrentConnectionId) is var built && silent
-            ? built with { Prompt = "" }
-            : built;
-        var outcome = await LaunchAdmittedAsync(command, consent, hold, resume, cancel: CancellationToken.None); // the resume's own token ends its start
+        var resume  = new ResumeLaunch(entry, ResumedWorktree(entry)) { Token = ct, StartsWaiting = silent, Lease = lease };
 
-        if (resume.Agent is null && IsWithdrawn(entry.AgentId)) return (StoppedDuringResume, null);
+        try {
+            var command = BuildResumeCommand(entry, InterruptedAt(entry), _server.CurrentConnectionId) is var built && silent
+                ? built with { Prompt = "" }
+                : built;
+            var outcome = await LaunchAdmittedAsync(command, consent, hold, resume, cancel: CancellationToken.None); // the resume's own token ends its start
 
-        // With no live runtime left, a lease lost while the launch ran may already have let a hand-off in, so no
-        // continuation may follow; a live one is settled below once it is confirmed gone.
-        // A captured survivor outranks a disposed runtime's HasExited, which can read true while its process lives.
-        if (lease?.IsLost == true && resume.Survivor is null && resume.Agent?.Runtime is not { HasExited: false })
-            return (SourceLeaseLostReason, null);
+            if (resume.Agent is not null && Interlocked.Exchange(ref ownHold, null) is { } handed) await handed.DisposeAsync();
 
-        if (resume.AccountRefusal is { } refusal) return (refusal, null);
+            if (resume.Agent is null && IsWithdrawn(entry.AgentId)) return (StoppedDuringResume, null);
 
-        // The server holds no live entry under this id, so the resume goes on under a new one, unless a stop
-        // came first: it gave up the worktree, and the teardown has removed it.
-        if (resume.RefusedRegistration is { } registrationRefusal) {
-            if (resume.Agent?.StopRequested == true) return (StoppedDuringResume, null);
+            // With no live runtime left, a lease lost while the launch ran may already have let a hand-off in, so no
+            // continuation may follow; a live one is settled below once it is confirmed gone.
+            // A captured survivor outranks a disposed runtime's HasExited, which can read true while its process lives.
+            if (lease?.IsLost == true && resume.Survivor is null && resume.Agent?.Runtime is not { HasExited: false })
+                return (SourceLeaseLostReason, null);
 
-            // The server holds no live agent on the source, so only the lease fences a runtime that will not die, and a
-            // continuation would run beside it.
-            if (resume.Survivor is { } survivor) {
-                LogInPlaceRetireUnconfirmed(entry.AgentId);
-                lease?.KeepUntilExit(survivor);
+            if (resume.AccountRefusal is { } refusal) return (refusal, null);
 
-                return (RuntimeUnstoppedReason, null);
+            // The server holds no live entry under this id, so the resume goes on under a new one, unless a stop
+            // came first: it gave up the worktree, and the teardown has removed it.
+            if (resume.RefusedRegistration is { } registrationRefusal) {
+                if (resume.Agent?.StopRequested == true) return (StoppedDuringResume, null);
+
+                // The server holds no live agent on the source, so only the lease fences a runtime that will not die, and a
+                // continuation would run beside it.
+                if (resume.Survivor is { } survivor) {
+                    LogInPlaceRetireUnconfirmed(entry.AgentId);
+                    lease?.KeepUntilExit(survivor);
+
+                    return (RuntimeUnstoppedReason, null);
+                }
+
+                return registrationRefusal == RunEndedRefusal ? (RunEndedRefusal, null) : (RegistrationRefusedReason, null);
             }
 
-            return registrationRefusal == RunEndedRefusal ? (RunEndedRefusal, null) : (RegistrationRefusedReason, null);
-        }
+            if (outcome.Kind == CommandOutcomeKind.LaunchRejected)
+                return (outcome.RejectReason == CommandRejectedReason.DaemonCapacity ? "daemon_capacity" : "launch_rejected", null);
 
-        if (outcome.Kind == CommandOutcomeKind.LaunchRejected)
-            return (outcome.RejectReason == CommandRejectedReason.DaemonCapacity ? "daemon_capacity" : "launch_rejected", null);
+            if (resume.Agent is not { } agent) return ("runtime_exited", null);
 
-        if (resume.Agent is not { } agent) return ("runtime_exited", null);
+            var survived = outcome.Kind == CommandOutcomeKind.LaunchExecuted && await SurvivesReadinessAsync(agent, ct, judgeTranscript: true);
 
-        var survived = outcome.Kind == CommandOutcomeKind.LaunchExecuted && await SurvivesReadinessAsync(agent, ct, judgeTranscript: true);
+            if (agent.StopRequested) return (StoppedDuringResume, null);
 
-        if (agent.StopRequested) return (StoppedDuringResume, null);
+            // A lapsed lease may already have let a hand-off take the session over, so the resume fails once its runtime is
+            // gone. One that will not die stays registered on the source, which refuses a takeover, and carries on.
+            if (lease?.IsLost == true) {
+                if (await TerminateConfirmedAsync(agent)) return (SourceLeaseLostReason, null);
 
-        // A lapsed lease may already have let a hand-off take the session over, so the resume fails once its runtime is
-        // gone. One that will not die stays registered on the source, which refuses a takeover, and carries on.
-        if (lease?.IsLost == true) {
-            if (await TerminateConfirmedAsync(agent)) return (SourceLeaseLostReason, null);
-
-            LogInPlaceRetireUnconfirmed(agent.Id);
-        } else if (!survived) {
-            // Settled as failed, and so continued, only once the runtime is gone; until then the lease fences it.
-            if (!await TerminateConfirmedAsync(agent) && SurvivorOf(agent) is { } survivor) {
                 LogInPlaceRetireUnconfirmed(agent.Id);
-                lease?.KeepUntilExit(survivor);
+            } else if (!survived) {
+                // Settled as failed, and so continued, only once the runtime is gone; until then the lease fences it.
+                if (!await TerminateConfirmedAsync(agent) && SurvivorOf(agent) is { } survivor) {
+                    LogInPlaceRetireUnconfirmed(agent.Id);
+                    lease?.KeepUntilExit(survivor);
 
-                return (RuntimeUnstoppedReason, null);
+                    return (RuntimeUnstoppedReason, null);
+                }
+
+                // A refused transcript's first turn was never sent, so kcap continue repeats nothing; still pending its
+                // resume, the teardown keeps the worktree for it.
+                return TranscriptRefused(agent) ? (TranscriptRefusedReason, null) : ("runtime_exited", agent.Runtime.ExitCode);
             }
 
-            // A refused transcript's first turn was never sent, so kcap continue repeats nothing; still pending its
-            // resume, the teardown keeps the worktree for it.
-            return TranscriptRefused(agent) ? (TranscriptRefusedReason, null) : ("runtime_exited", agent.Runtime.ExitCode);
-        }
+            lock (_ledgerLock) {
+                // A shutdown that began meanwhile has marked the agent for its own resume.
+                if (!agent.IsCleanupStarted && !_shutdownCts.IsCancellationRequested) agent.ResumePending = false;
+            }
 
+            await ReleaseHeldInputAsync(entry.AgentId);
+            if (silent) _ = NudgeIfWorkWasLostAsync(agent, entry);
+
+            return null;
+        } finally {
+            // A stop inside the readiness window let go of the agent's hold already.
+            if (resume.Agent is { } published) await ReleaseReadinessHoldAsync(published);
+            if (ownHold is not null) await ownHold.DisposeAsync();
+        }
+    }
+
+    async Task ReleaseReadinessHoldAsync(AgentInstance agent) {
+        IAsyncDisposable? held;
         lock (_ledgerLock) {
-            // A shutdown that began meanwhile has marked the agent for its own resume.
-            if (!agent.IsCleanupStarted && !_shutdownCts.IsCancellationRequested) agent.ResumePending = false;
+            held                 = agent.ReadinessLease;
+            agent.ReadinessLease = null;
         }
 
-        await ReleaseHeldInputAsync(entry.AgentId);
-        if (silent) _ = NudgeIfWorkWasLostAsync(agent, entry);
-
-        return null;
+        if (held is not null) await held.DisposeAsync();
     }
 
     /// <summary>Scans for lost work, half a readiness window apart: a slow start writes its notices, and discovery links

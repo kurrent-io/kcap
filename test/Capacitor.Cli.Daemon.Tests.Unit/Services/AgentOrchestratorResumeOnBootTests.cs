@@ -267,6 +267,33 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Orch.ResumeLedger!.TryRead("leased-1")!.State).IsEqualTo(ResumeState.Running);
     }
 
+    /// <summary>The server relaunches a stopped agent's session as soon as it hears of the stop, and refuses that relaunch
+    /// while the restart resume's lease is held: a stop inside the readiness window ends the lease first.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_stop_inside_a_restart_resumes_readiness_window_ends_the_lease_before_the_stop_is_reported(bool keep) {
+        var order  = new ConcurrentQueue<string>();
+        var server = new CaptureServerConnection {
+            BeginResume         = _ => new HandoffTakeoverAdmission("lease-1", null, 60),
+            OnAgentUnregistered = () => order.Enqueue("unregistered"),
+        };
+        server.EndHandoff = _ => { order.Enqueue("lease ended"); return Task.CompletedTask; };
+        var f = Build(new ResumableFactory { PtyStyle = true }, c => c.ResumeReadinessWindow = TimeSpan.FromMinutes(2), server: server);
+        await using var _ = f.Orch;
+        Entry(f, "leased-1");
+
+        f.Orch.LoadResumeLedger();
+        var resuming = f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        await WaitHarness.PollUntilAsync(() => f.Orch.GetAgentForTest("leased-1") is not null);
+        if (keep) await f.Orch.HandleStopAgentKeepingSessionForTest(new StopAgentKeepingSessionCommand("leased-1"));
+        else await f.Orch.SubmitServerStopAgentForTest("leased-1");
+        await WaitHarness.PollUntilAsync(() => order.Contains("unregistered"));
+        await resuming.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(order.ToArray()).IsEquivalentTo(["lease ended", "unregistered"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
     /// <summary>A private agent's session is unknown to the server, so its restart resume takes no lease and resumes.</summary>
     [Test]
     public async Task A_private_restart_resume_takes_no_lease() {
