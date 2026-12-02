@@ -390,7 +390,7 @@ public class MainWindowViewModelTests {
                 }, what: "a chat ready to send");
                 if (!startRemote) ops.QueueSendText(new SendTextResult(true, null, null, null));
                 ChatOf(before)!.ComposerText = "Reply with the word cobalt.";
-                await ChatOf(before)!.SendCommand.Execute();
+                await ChatOf(before)!.SendCommand.Execute().ToTask();
                 await Assert.That(ChatOf(before)!.QueuedMessages.Count).IsEqualTo(1);
 
                 if (startRemote) {
