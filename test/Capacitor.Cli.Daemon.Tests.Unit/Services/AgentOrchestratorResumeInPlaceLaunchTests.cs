@@ -195,12 +195,12 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await Assert.That(File.Exists(Path.Combine(f.Checkout, "work.txt"))).IsTrue();
     }
 
-    /// <summary>The runtime exits after the launch has returned, while the readiness window judges it.</summary>
+    /// <summary>The runtime exits after the launch has returned, while the readiness window polls it.</summary>
     [Test]
     public async Task A_runtime_that_exits_inside_the_readiness_window_is_reported_and_leaves_nothing() {
         var factory = new LoadableFactory("claude");
         await using var f = new Fixture(Tmp, factory);
-        f.Orch.ReadinessWindowOpenedHookForTest = _ => factory.PtyRuntime!.ExitGate.TrySetResult();
+        f.Orch.ReadinessPollHookForTest = _ => factory.PtyRuntime!.ExitGate.TrySetResult();
 
         await f.Orch.HandleLaunchAgentForTest(f.Launch());
 
