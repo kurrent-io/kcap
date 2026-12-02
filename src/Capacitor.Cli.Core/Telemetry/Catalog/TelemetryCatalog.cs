@@ -30,7 +30,13 @@ public sealed class TelemetryCatalog(IReadOnlyList<PropertySpec> shared, IReadOn
             new("web_device_id_www", PropertyKind.Id, Pattern: WebDeviceId,
                 Description: "The browser's device id on the marketing site."),
         ],
-        [FirstRunEvent.Spec]);
+        [
+            FirstRunEvent.Spec,
+            SetupStartedEvent.Spec, SetupStepViewedEvent.Spec, SetupEditionOfferedEvent.Spec, SetupEditionChosenEvent.Spec,
+            SetupLocalInstallFinishedEvent.Spec, SetupSigninStartedEvent.Spec, SetupSigninFinishedEvent.Spec,
+            SetupWorkspaceOfferedEvent.Spec, SetupWorkspaceAnsweredEvent.Spec, SetupWorkspaceFinishedEvent.Spec,
+            SetupDaemonFinishedEvent.Spec, SetupFinishedEvent.Spec,
+        ]);
 
     readonly FrozenDictionary<string, EventSpec> _events = events.ToFrozenDictionary(e => e.Name, StringComparer.Ordinal);
 

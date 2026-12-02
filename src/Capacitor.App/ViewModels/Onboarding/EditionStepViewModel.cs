@@ -130,7 +130,7 @@ public sealed class EditionStepViewModel : ReactiveObject, IWizardStep {
         if (choice != EditionChoice.Local) _prefetch?.Cancel();
         Notice = null;
         Choice = choice;
-        _funnel.EditionChosen(choice.Wire());
+        _funnel.EditionChosen(choice.Telemetry());
         AdvanceRequested?.Invoke();
     }
 }

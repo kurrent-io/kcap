@@ -34,3 +34,177 @@ Every event may carry these.
 - **Read by:** Install and activation insights.
 
 No properties beyond the shared ones.
+
+## `setup_started`
+
+- **Question:** How many start setup, and from what state?
+- **Sources:** cli, desktop
+- **Fires:** `kcap setup` begins; the desktop wizard opens.
+- **Must not fire:** For `kcap login`; again on Back.
+- **Volume:** < 1 per device per day.
+- **Read by:** Install and setup funnel.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `has_existing_profile` | bool | `true`, `false` | Whether a profile was already configured (cli). |
+| `server_url_provided` | bool | `true`, `false` | Whether the server was named on the command line (cli). |
+| `no_prompt` | bool | `true`, `false` | Whether the run may ask nothing (cli). |
+
+## `setup_step_viewed`
+
+- **Question:** Where in the wizard do people drop off?
+- **Sources:** desktop
+- **Fires:** A wizard page is shown.
+- **Must not fire:** Twice in a row for the same page.
+- **Volume:** < 10 per wizard run, once per page shown.
+- **Read by:** Wizard step funnel.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `step` | enum | `edition`, `install`, `signin`, `harnesses`, `intelligence`, `import`, `privacy`, `done`, `other` | The page shown. |
+| `entry` | enum | `nav`, `restore`, `other` | `restore` when the wizard opened on a page other than its first, else `nav`. |
+| `direction` | enum | `forward`, `back`, `other` | `back` when the page comes before the previous one, else `forward`. |
+
+## `setup_edition_offered`
+
+- **Question:** Denominator for the edition choice.
+- **Sources:** cli, desktop
+- **Fires:** The edition picker is shown, once per run.
+- **Must not fire:** When the edition came from a flag or an existing profile.
+- **Volume:** < 1 per device per day.
+- **Read by:** Edition choice.
+
+No properties beyond the shared ones.
+
+## `setup_edition_chosen`
+
+- **Question:** Which edition do people pick?
+- **Sources:** cli, desktop
+- **Fires:** An edition is picked, again after Back.
+- **Must not fire:** Without a picker shown.
+- **Volume:** < 1 per device per day.
+- **Read by:** Edition choice.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `edition` | enum | `local`, `cloud`, `existing_workspace`, `other` | The edition picked. |
+
+## `setup_local_install_finished`
+
+- **Question:** Does the local install work, and why not?
+- **Sources:** desktop
+- **Fires:** A local install attempt settles.
+- **Must not fire:** When the app's own quit ended it.
+- **Volume:** < 3 per wizard run, once per attempt.
+- **Read by:** Local install health.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `result` | enum | `success`, `error`, `cancelled` | Whether the install committed. |
+| `plan` | enum | `fresh`, `reused`, `recovered`, `other` | What a committed install did. |
+| `error_kind` | enum | `unsupported_platform`, `musl_unsupported`, `socket_path_too_long`, `unsafe_root`, `registry_unreadable`, `config_unreadable`, `other_server`, `leftover_state`, `answer_required`, `invalid_arguments`, `lifecycle_busy`, `bundle_not_published`, `download_failed`, `verification_failed`, `start_failed`, `not_our_server`, `commit_failed`, `recovery_failed`, `cancelled`, `client_below_floor`, `server_missing`, `service_missing`, `recovery_restart_failed`, `cli_missing`, `spawn_failed`, `no_failure_line`, `other` | The installer's failure code, or what the app saw instead. |
+| `locked` | bool | `true`, `false` | Whether the wizard can no longer go back to the edition choice. |
+| `attempt` | enum | `1`, `2`, `3_plus`, `other` | Which attempt this was in the app run. |
+| `duration_bucket` | enum | `lt_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `gt_10m` | How long the attempt took. |
+
+## `setup_signin_started`
+
+- **Question:** Denominator for sign-in.
+- **Sources:** cli, desktop
+- **Fires:** Sign-in opens.
+- **Must not fire:** On a token refresh.
+- **Volume:** < 1 per device per day.
+- **Read by:** Sign-in health.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `mode` | enum | `browser`, `device`, `paste`, `other` | How the sign-in authenticates. |
+| `provider` | enum | `github`, `workos`, `other` | The identity provider; `other` while a pasted server has not said. |
+
+## `setup_signin_finished`
+
+- **Question:** Does sign-in succeed, per provider, and do people land with a workspace?
+- **Sources:** cli, desktop
+- **Fires:** Sign-in settles.
+- **Must not fire:** On a token refresh.
+- **Volume:** < 1 per device per day.
+- **Read by:** Sign-in health.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `result` | enum | `success`, `error`, `cancelled` | Whether the user signed in. |
+| `provider` | enum | `github`, `workos`, `other` | The identity provider. |
+| `error_kind` | enum | `denied`, `failed`, `other` | Why sign-in did not succeed. |
+| `has_workspace` | bool | `true`, `false` | Whether the account has a workspace to land in; absent when listing them failed. |
+| `duration_bucket` | enum | `lt_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `gt_10m` | How long sign-in took from opening. |
+
+## `setup_workspace_offered`
+
+- **Question:** Denominator for creating a workspace.
+- **Sources:** cli
+- **Fires:** Setup offers to create a workspace.
+- **Must not fire:** —
+- **Volume:** < 1 per device per day.
+- **Read by:** Workspace creation.
+
+No properties beyond the shared ones.
+
+## `setup_workspace_answered`
+
+- **Question:** Do people create one, decline, or point at an existing one?
+- **Sources:** cli
+- **Fires:** The offer is answered.
+- **Must not fire:** —
+- **Volume:** < 1 per device per day.
+- **Read by:** Workspace creation.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `choice` | enum | `create`, `decline`, `existing`, `other` | The answer. |
+
+## `setup_workspace_finished`
+
+- **Question:** Does creating a workspace work, and why not?
+- **Sources:** cli
+- **Fires:** Provisioning settles, including failures before the request.
+- **Must not fire:** —
+- **Volume:** < 1 per device per day.
+- **Read by:** Workspace creation.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `result` | enum | `success`, `error`, `cancelled` | Whether the workspace was created. |
+| `error_kind` | enum | `invalid_name`, `name_taken`, `name_reserved`, `invite_required`, `invalid_code`, `code_exhausted`, `free_unavailable`, `forbidden`, `unreachable`, `timeout`, `server_error`, `other` | Why it was not. |
+| `duration_bucket` | enum | `lt_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `gt_10m` | How long provisioning took from the request. |
+
+## `setup_daemon_finished`
+
+- **Question:** Does the wizard get the daemon running?
+- **Sources:** desktop
+- **Fires:** The wizard's daemon step settles.
+- **Must not fire:** Outside the wizard.
+- **Volume:** < 1 per device per day.
+- **Read by:** Wizard step funnel.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `result` | enum | `success`, `error`, `cancelled` | Whether the daemon came up enabled. |
+| `already_running` | bool | `true`, `false` | Whether it was enabled before setup and setup changed nothing. |
+| `error_kind` | enum | `cli_missing`, `requires_sign_in`, `no_server_configured`, `binary_unresolved`, `status_unknown`, `transaction_active`, `identity_mismatch`, `orphan_label`, `stale_marker`, `running_unconfirmed`, `stopped`, `not_installed`, `other` | The state the wizard left an unsatisfied daemon in. |
+
+## `setup_finished`
+
+- **Question:** How does setup end, where, and how long does it take?
+- **Sources:** cli, desktop
+- **Fires:** `kcap setup` exits however it exits; the wizard closes.
+- **Must not fire:** Twice for one run.
+- **Volume:** < 1 per device per day.
+- **Read by:** Install and setup funnel.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `result` | enum | `success`, `error`, `cancelled` | How setup ended: a wizard closed before its last page is `cancelled`. |
+| `edition` | enum | `cloud`, `self_hosted`, `local`, `none`, `other` | The edition of the server setup ended on. |
+| `step` | enum | `edition`, `install`, `signin`, `harnesses`, `intelligence`, `import`, `privacy`, `done`, `other` | The wizard page it closed on (desktop). |
+| `agents_configured` | int | 0 to 50 | How many coding agents setup connected. |
+| `duration_bucket` | enum | `lt_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `gt_10m` | How long setup took from its start. |

@@ -40,8 +40,8 @@ public class EditionStepViewModelTests {
 
         await Assert.That(current).IsEqualTo(WizardStepId.SignIn);
         await Assert.That(probe.Names).IsEquivalentTo(
-            ["cli_setup_edition_offered", "cli_setup_edition_chosen"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
-        await Assert.That(Edition(probe.Only("cli_setup_edition_chosen"))).IsEqualTo(wire);
+            ["setup_edition_offered", "setup_edition_chosen"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(Edition(probe.Only("setup_edition_chosen"))).IsEqualTo(wire);
     }
 
     [Test]
@@ -63,7 +63,7 @@ public class EditionStepViewModelTests {
         });
 
         await Assert.That(current).IsEqualTo(WizardStepId.Install);
-        await Assert.That(Edition(probe.Only("cli_setup_edition_chosen"))).IsEqualTo("local");
+        await Assert.That(Edition(probe.Only("setup_edition_chosen"))).IsEqualTo("local");
     }
 
     [Test]
@@ -128,8 +128,8 @@ public class EditionStepViewModelTests {
         });
 
         await Assert.That(current).IsEqualTo(WizardStepId.SignIn);
-        await Assert.That(probe.Captured("cli_setup_edition_offered").Count).IsEqualTo(1);
-        await Assert.That(probe.Captured("cli_setup_edition_chosen").Select(Edition).ToList())
+        await Assert.That(probe.Captured("setup_edition_offered").Count).IsEqualTo(1);
+        await Assert.That(probe.Captured("setup_edition_chosen").Select(Edition).ToList())
             .IsEquivalentTo(["cloud", "existing_workspace"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 

@@ -80,7 +80,7 @@ public sealed class CliTelemetry {
         _shared   = shared;
         Enabled   = enabled;
         Join      = new SetupJoin(this, signupUrl);
-        Funnel    = new SetupFunnel(this);
+        Funnel    = new SetupFunnel(this, time);
     }
 
     public bool Enabled { get; private set; }

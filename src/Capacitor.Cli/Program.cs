@@ -301,6 +301,7 @@ AppDomain.CurrentDomain.ProcessExit += (_, _) => {
     // once, so a leg that already sent stays silent and a process with none armed is a no-op.
     FirstRunInterruptRelinquish.RunBeforeExit(InteractiveLifetime.ExitNoticeBudget);
 
+    telemetry.Funnel.Interrupted(Environment.ExitCode);
     telemetry.RecordCommand(command, args, Environment.ExitCode, CommandTiming.ElapsedMs(commandStart, time));
     telemetry.FlushAndClose().GetAwaiter().GetResult();
     HookTiming.Mark("telemetry-flush");

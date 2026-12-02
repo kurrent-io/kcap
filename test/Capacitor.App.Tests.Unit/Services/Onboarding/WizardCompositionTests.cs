@@ -323,13 +323,13 @@ public class WizardSignInOperationPreconditionTests {
 
     /// The paste path counts sign-ins as the CLI does, so desktop and CLI funnels compare.
     [Test]
-    [Arguments("committed", "cli_setup_signin_completed")]
+    [Arguments("committed", "success/github/")]
     [Arguments("committed-none", "")]
-    [Arguments("denied", "cli_setup_signin_failed")]
+    [Arguments("denied", "error/other/denied")]
     [Arguments("unreachable", "")]
     [Arguments("other", "")]
     [Arguments("unsaved", "")]
-    [Arguments("cancelled", "")]
+    [Arguments("cancelled", "cancelled/other/")]
     public async Task A_paste_outcome_reaches_the_funnel_as_the_cli_counts_it(string outcome, string expected) {
         var probe = TelemetryProbe.Start(TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl), Config.Root);
         TelemetryTestGuards.AssertEnabled("app", Config.Root, probe.Telemetry);
@@ -345,7 +345,8 @@ public class WizardSignInOperationPreconditionTests {
 
         WizardSignInOperation.Recorded(result, probe.Funnel);
 
-        await Assert.That(string.Join(",", probe.Names.Where(n => n.StartsWith("cli_setup_signin", StringComparison.Ordinal)))).IsEqualTo(expected);
+        await Assert.That(string.Join(",", probe.Captured("setup_signin_finished")
+            .Select(e => $"{e.Properties["result"]}/{e.Properties["provider"]}/{e.Properties["error_kind"]}"))).IsEqualTo(expected);
     }
 }
 

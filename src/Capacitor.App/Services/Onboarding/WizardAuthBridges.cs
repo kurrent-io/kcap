@@ -1,6 +1,7 @@
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.App.Services.Onboarding;
 
@@ -127,27 +128,38 @@ public sealed class WizardBridges {
 /// carries <see cref="OnboardingGate"/> to Complete.
 /// </summary>
 public static class WizardSignInOperation {
-    /// <param name="funnel">Where a paste sign-in's outcome is recorded; discovery records its own.</param>
+    /// <param name="funnel">Where a sign-in's start, and a paste sign-in's outcome, is recorded; discovery records
+    /// its own outcome.</param>
     public static Func<ConnectIntent, CancellationToken, Task<AuthResult>> For(
             OnboardingFacade facade, string profile, CommitPrecondition? precondition = null, SetupFunnel? funnel = null) =>
-        async (intent, ct) => intent switch {
-            ConnectIntent.Paste paste => Recorded(await facade.LoginAsync(
-                ResolveServer(paste.ServerInput), forceDevice: false, profile, ct, adoptServer: true, precondition: precondition), funnel),
-            ConnectIntent.Discover discover =>
-                await facade.DiscoverAsync(AuthProvider.WorkOS, discover.ForceDevice, ct, discover.ConfirmPick),
-            _ => new AuthResult.Failed("No connection was chosen.")
+        async (intent, ct) => {
+            switch (intent) {
+                case ConnectIntent.Paste paste:
+                    // The pasted server names its provider only once asked, inside the sign-in.
+                    funnel?.SigninStarted(SigninMode.Paste, SigninProvider.Other);
+                    return Recorded(await facade.LoginAsync(
+                        ResolveServer(paste.ServerInput), forceDevice: false, profile, ct, adoptServer: true, precondition: precondition), funnel);
+                case ConnectIntent.Discover discover:
+                    funnel?.SigninStarted(discover.ForceDevice ? SigninMode.Device : SigninMode.Browser, SigninProvider.WorkOS);
+                    return await facade.DiscoverAsync(AuthProvider.WorkOS, discover.ForceDevice, ct, discover.ConfirmPick);
+                default:
+                    return new AuthResult.Failed("No connection was chosen.");
+            }
         };
 
-    /// A paste outcome as the CLI's funnel counts one: only a real sign-in completes and only a refused one
-    /// fails. A server that could not be reached, that needs no sign-in, or whose credential could not be
-    /// saved records nothing: the wizard does not count that last one as signed in either.
+    /// A paste outcome as the CLI's funnel counts one: only a real sign-in succeeds, a refused one is denied and a
+    /// cancelled one is cancelled. A server that could not be reached, that needs no sign-in, or whose credential
+    /// could not be saved records nothing: the wizard does not count that last one as signed in either.
     internal static AuthResult Recorded(AuthResult result, SetupFunnel? funnel) {
         switch (result) {
             case AuthResult.Committed { Provider: not AuthProvider.None, CredentialSaved: true } committed:
-                funnel?.SigninCompleted(committed.Provider);
+                funnel?.SigninFinished(EventResult.Success, SigninProviders.From(committed.Provider), null, hasWorkspace: true);
                 break;
             case AuthResult.Failed { Reason: AuthFailureReason.SigninDenied }:
-                funnel?.SigninFailed("signin_denied");
+                funnel?.SigninFinished(EventResult.Error, SigninProvider.Other, SigninErrorKind.Denied, hasWorkspace: false);
+                break;
+            case AuthResult.Cancelled:
+                funnel?.SigninFinished(EventResult.Cancelled, SigninProvider.Other, null, hasWorkspace: false);
                 break;
         }
 

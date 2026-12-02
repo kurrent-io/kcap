@@ -79,6 +79,12 @@ public class SetupFacadeParityTests {
 
     TelemetryProbe StartCapturingFunnel() => TelemetryProbe.Live("setup", Config.Root);
 
+    static string Finished(TelemetryProbe probe) {
+        var props = probe.Only("setup_signin_finished").Properties;
+
+        return $"{props["result"]},{props["error_kind"]},{props["has_workspace"]}";
+    }
+
     SetupCommand Command(CliTelemetry telemetry, IOnboardingFacadeFactory facades) =>
         new(Config.Root, Resolutions.None(Config.Root),
             NewTokenStore(Config.Root), new RecordingBrowser(),
@@ -116,7 +122,7 @@ public class SetupFacadeParityTests {
     }
 
     [Test]
-    public async Task RunDiscoveryAsync_github_committed_fires_signin_opened_then_signin_completed() {
+    public async Task RunDiscoveryAsync_github_committed_reports_a_sign_in_with_a_workspace() {
         var probe = StartCapturingFunnel();
 
         using var handler = AuthHttp.Script(
@@ -130,11 +136,12 @@ public class SetupFacadeParityTests {
 
         await Assert.That(discovered).IsNotNull();
         await Assert.That(probe.Names).IsEquivalentTo(
-            new[] { "cli_setup_signin_opened", "cli_setup_signin_completed" }, CollectionOrdering.Matching);
+            new[] { "setup_signin_started", "setup_signin_finished" }, CollectionOrdering.Matching);
+        await Assert.That(Finished(probe)).IsEqualTo("success,,true");
     }
 
     [Test]
-    public async Task RunDiscoveryAsync_github_zero_tenants_emits_signin_completed_and_tenant_none() {
+    public async Task RunDiscoveryAsync_github_zero_tenants_reports_a_sign_in_without_a_workspace() {
         var probe = StartCapturingFunnel();
 
         using var handler = AuthHttp.Script(proxyConfig: """{"github_client_id":"cid"}""", tenants: "[]");
@@ -144,15 +151,13 @@ public class SetupFacadeParityTests {
         var discovered = await Command(probe.Telemetry, facades).RunDiscoveryAsync(["--github"], forceDevice: true);
 
         await Assert.That(discovered).IsNull();
-        // Today's setup fires SigninCompleted unconditionally once the token is acquired, and
-        // TenantNone additionally when discovery then finds nothing — the two co-occur here.
         await Assert.That(probe.Names).IsEquivalentTo(
-            new[] { "cli_setup_signin_opened", "cli_setup_signin_completed", "cli_setup_tenant_none" },
-            CollectionOrdering.Matching);
+            new[] { "setup_signin_started", "setup_signin_finished" }, CollectionOrdering.Matching);
+        await Assert.That(Finished(probe)).IsEqualTo("success,,false");
     }
 
     [Test]
-    public async Task RunDiscoveryAsync_github_post_acquisition_discovery_error_still_emits_signin_completed() {
+    public async Task RunDiscoveryAsync_github_post_acquisition_discovery_error_still_reports_a_sign_in() {
         var probe = StartCapturingFunnel();
 
         // No `tenants:` stub — /discover-tenants 500s AFTER the device flow already handed out a
@@ -165,11 +170,12 @@ public class SetupFacadeParityTests {
 
         await Assert.That(discovered).IsNull();
         await Assert.That(probe.Names).IsEquivalentTo(
-            new[] { "cli_setup_signin_opened", "cli_setup_signin_completed" }, CollectionOrdering.Matching);
+            new[] { "setup_signin_started", "setup_signin_finished" }, CollectionOrdering.Matching);
+        await Assert.That(Finished(probe)).IsEqualTo("success,,");
     }
 
     [Test]
-    public async Task RunDiscoveryAsync_github_signin_denied_emits_signin_failed() {
+    public async Task RunDiscoveryAsync_github_signin_denied_reports_a_denied_sign_in() {
         var probe = StartCapturingFunnel();
 
         using var handler = AuthHttp.Script(
@@ -182,7 +188,8 @@ public class SetupFacadeParityTests {
 
         await Assert.That(discovered).IsNull();
         await Assert.That(probe.Names).IsEquivalentTo(
-            new[] { "cli_setup_signin_opened", "cli_setup_signin_failed" }, CollectionOrdering.Matching);
+            new[] { "setup_signin_started", "setup_signin_finished" }, CollectionOrdering.Matching);
+        await Assert.That(Finished(probe)).IsEqualTo("error,denied,false");
     }
 
     [Test]
@@ -196,10 +203,47 @@ public class SetupFacadeParityTests {
         var discovered = await Command(probe.Telemetry, facades).RunDiscoveryAsync(["--github"], forceDevice: true);
 
         await Assert.That(discovered).IsNull();
-        // Other/Unreachable failures map to nothing beyond SigninOpened — only SigninDenied and
-        // NoTenantsFound get a second event.
+        // An unreachable proxy never opened a sign-in, so nothing settles one.
         await Assert.That(probe.Names).IsEquivalentTo(
-            new[] { "cli_setup_signin_opened" }, CollectionOrdering.Matching);
+            new[] { "setup_signin_started" }, CollectionOrdering.Matching);
+    }
+
+    /// <summary>A run that throws past its start still reports how it ended, once.</summary>
+    [Test]
+    [Arguments(true, "cancelled")]
+    [Arguments(false, "error")]
+    public async Task A_setup_run_that_throws_reports_how_it_ended(bool cancelled, string result) {
+        var probe   = StartCapturingFunnel();
+        Exception failure = cancelled ? new OperationCanceledException() : new InvalidOperationException("discovery broke");
+        var facades = new FakeFacadeFactory(_ => throw failure);
+
+        var console = SpectreCapture.Start();
+        Exception? thrown = null;
+        try {
+            await Command(probe.Telemetry, facades).HandleAsync(["setup", "--github"]);
+        } catch (Exception ex) {
+            thrown = ex;
+        } finally {
+            console.Restore();
+        }
+
+        await Assert.That(thrown).IsNotNull();
+        await Assert.That(probe.Names[0]).IsEqualTo("setup_started");
+        var finished = probe.Only("setup_finished").Properties;
+        await Assert.That(finished["result"]!.GetValue<string>()).IsEqualTo(result);
+        await Assert.That(finished["edition"]!.GetValue<string>()).IsEqualTo("none");
+    }
+
+    /// <summary>A run refused before it starts reports neither its start nor its end.</summary>
+    [Test]
+    public async Task A_setup_run_refused_at_its_arguments_reports_nothing() {
+        var probe = StartCapturingFunnel();
+
+        var exit = await Command(probe.Telemetry, new FakeFacadeFactory(_ => throw new InvalidOperationException()))
+            .HandleAsync(["setup", "--no-prompt"]);
+
+        await Assert.That(exit).IsEqualTo(SetupExit.Refused);
+        await Assert.That(probe.Names.Where(n => n.StartsWith("setup_", StringComparison.Ordinal))).IsEmpty();
     }
 
     // The façade owns the reason line; setup still owns the guidance tail its old single line carried.

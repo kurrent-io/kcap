@@ -26,13 +26,14 @@ public sealed class TelemetryProbe {
 
     public static TelemetryProbe Start(
             string command, ConfigRoot config, string? serverUrl = null, bool loggedIn = false,
-            bool suppressed = false, bool debug = false, string? signupUrl = null) =>
+            bool suppressed = false, bool debug = false, string? signupUrl = null, TimeProvider? time = null) =>
         Start(new TelemetryStartup(command, serverUrl, signupUrl ?? AuthEndpoints.DefaultSignupUrl,
-                                   suppressed, debug), config, loggedIn);
+                                   suppressed, debug), config, loggedIn, time);
 
-    public static TelemetryProbe Start(TelemetryStartup startup, ConfigRoot config, bool loggedIn = false) {
+    public static TelemetryProbe Start(
+            TelemetryStartup startup, ConfigRoot config, bool loggedIn = false, TimeProvider? time = null) {
         var sink      = new RecordingTelemetrySink();
-        var telemetry = CliTelemetry.Start(startup, config, TimeProvider.System, () => sink);
+        var telemetry = CliTelemetry.Start(startup, config, time ?? TimeProvider.System, () => sink);
 
         // Program.cs completes the bag before announcing, so a probe does too — every event a test
         // reads back then carries what a real run's would.
@@ -50,8 +51,8 @@ public sealed class TelemetryProbe {
     /// </summary>
     public static TelemetryProbe Live(
             string command, ConfigRoot config, string? serverUrl = null, bool loggedIn = false,
-            bool debug = false, string? signupUrl = null) {
-        var probe = Start(command, config, serverUrl, loggedIn, suppressed: false, debug, signupUrl);
+            bool debug = false, string? signupUrl = null, TimeProvider? time = null) {
+        var probe = Start(command, config, serverUrl, loggedIn, suppressed: false, debug, signupUrl, time);
 
         TelemetryTestGuards.AssertEnabled(command, config, probe.Telemetry);
         probe.Sink.Discard();

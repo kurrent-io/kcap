@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
@@ -27,7 +28,7 @@ public class UnsavedConsentTests {
 
         await Assert.That(probe.Telemetry.AwaitingChoice).IsTrue();
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(0);
-        await Assert.That(probe.Names).Contains("cli_setup_edition_offered");
+        await Assert.That(probe.Names).Contains("setup_edition_offered");
         await Assert.That(probe.Names).DoesNotContain("first_run");
         await Assert.That(probe.Telemetry.NoticeDue(Config.Root)).IsFalse();
         await Assert.That(TelemetryState.Read(Config.Root)).IsEqualTo(default(TelemetryStateFile));
@@ -56,7 +57,7 @@ public class UnsavedConsentTests {
 
         await Assert.That(probe.Telemetry.AwaitingChoice).IsFalse();
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(1);
-        await Assert.That(probe.Names).Contains("cli_setup_edition_offered");
+        await Assert.That(probe.Names).Contains("setup_edition_offered");
         await Assert.That(probe.Names).Contains("first_run");
     }
 
@@ -78,7 +79,7 @@ public class UnsavedConsentTests {
         var probe = Start(UnsavedConsent.Pending);
         probe.Telemetry.SettleEdition(local: false);
         probe.Telemetry.SettleEdition(local: true);
-        probe.Funnel.LocalInstallStarted();
+        probe.Funnel.LocalInstallFinished(EventResult.Success, LocalInstallPlan.Fresh, null, false, 1, TimeSpan.Zero);
 
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(0);
 
@@ -86,7 +87,7 @@ public class UnsavedConsentTests {
 
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(1);
         await Assert.That(probe.Telemetry.AwaitingChoice).IsFalse();
-        await Assert.That(probe.Names).Contains("cli_setup_local_install_started");
+        await Assert.That(probe.Names).Contains("setup_local_install_finished");
     }
 
     [Test]
