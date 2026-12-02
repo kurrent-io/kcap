@@ -258,6 +258,19 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await Assert.That(f.Server.HandoffEnds.ToArray()).IsEquivalentTo([Token]);
     }
 
+    /// <summary>A sequenced launch's outcome is its ack, so its readiness is still judged on the lane: a runtime that exits
+    /// inside the window settles the command as failed and cleaned, never as executed.</summary>
+    [Test]
+    public async Task A_sequenced_resume_settles_its_command_with_the_readiness_verdict() {
+        await using var f = new Fixture(Tmp, new LoadableFactory("claude") { ExitsLater = true }, readiness: TimeSpan.FromMinutes(2));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch() with { Epoch = f.Orch.DaemonEpochForTest, Seq = 1, CommandId = "cmd-1" });
+
+        var settled = f.Orch.ProcessorForTest!.EnumerateUnretiredProcessedEntries().Single();
+        await Assert.That(settled.Outcome.Kind).IsEqualTo(CommandOutcomeKind.LaunchFailedCleaned);
+        await Assert.That(f.Failures()).Contains($"{ResumeInPlaceRefusals.Failed}: runtime_exited");
+    }
+
     [Test]
     public async Task A_refused_registration_reports_resume_failed() {
         var server = new CaptureServerConnection { RegistrationResponse = _ => new AgentRegisteredResponse(false, "not_yours") };
