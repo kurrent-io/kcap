@@ -168,6 +168,30 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await Assert.That(f.Server.HandoffEnds).IsEmpty();
     }
 
+    /// <summary>A stop of the resumed agent inside its readiness window ends the source lease before the server hears the
+    /// agent is gone: the server refuses a relaunch on a source whose lease this daemon still holds. Nothing is reported
+    /// as a failed resume, and a keep is honoured.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_stop_inside_the_readiness_window_ends_the_lease_before_the_stop_is_reported(bool keep) {
+        var order  = new System.Collections.Concurrent.ConcurrentQueue<string>();
+        var server = new CaptureServerConnection { OnAgentUnregistered = () => order.Enqueue("unregistered") };
+        server.EndHandoff = _ => { order.Enqueue("lease ended"); return Task.CompletedTask; };
+        await using var f = new Fixture(Tmp, new LoadableFactory("claude"), server, readiness: TimeSpan.FromMinutes(2));
+
+        await f.Orch.SubmitLaunchAgentForTest(f.Launch());
+        await WaitHarness.PollUntilAsync(() => f.Orch.GetAgentForTest(AgentId) is not null);
+        if (keep) await f.Orch.HandleStopAgentKeepingSessionForTest(new StopAgentKeepingSessionCommand(AgentId));
+        else await f.Orch.SubmitServerStopAgentForTest(AgentId);
+        await WaitHarness.PollUntilAsync(() => order.Contains("unregistered"));
+        await f.Orch.ReadinessJudgedForTest().WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(order.ToArray()).IsEquivalentTo(["lease ended", "unregistered"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(f.Failures()).IsEmpty();
+        await Assert.That(server.AgentUnregisteredStopReasons[AgentId]).IsEqualTo(keep ? AgentOrchestrator.KeptSessionStopDetail : "agent_stopped");
+    }
+
     [Test]
     public async Task The_lease_is_renewed_until_readiness_and_ended_after() {
         await using var f = new Fixture(Tmp, new LoadableFactory("claude"), readiness: TimeSpan.FromMilliseconds(400));
