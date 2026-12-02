@@ -91,7 +91,7 @@ internal sealed class ServerChatInput : ChatInput {
         if (!CanDiscardQueued || ct.IsCancellationRequested) return false;
         try {
             var outcome = await _lane.DiscardQueuedInputAsync(_agentId, dispatchId, ct);
-            if (outcome.Result == HubCallResult.Ok) return true;
+            if (outcome.Result == HubCallResult.Ok || IsAlreadyTaken(outcome)) return true;
             Console.Error.WriteLine($"kcap: discard {dispatchId} failed: {outcome.Result}: {outcome.Reason}");
             return false;
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) { return false; }
@@ -100,6 +100,14 @@ internal sealed class ServerChatInput : ChatInput {
             return false;
         }
     }
+
+    /// The server refuses to retire a message the agent already has, since it still credits that message's transcript
+    /// line to its sender. Discard here only stops tracking, so the refusal is no reason to keep the row.
+    static bool IsAlreadyTaken(HubCallOutcome outcome) =>
+        outcome is { Result: HubCallResult.Failed, Reason: { } reason } && reason.Contains(AlreadyTaken, StringComparison.Ordinal);
+
+    /// The hub's wording for that refusal, to a hosted and an attached agent alike.
+    internal const string AlreadyTaken = "already has that message";
 
     /// Escape is a PTY keystroke; a frame-driven harness has nothing it would reach.
     public override bool CanInterrupt => _hasTerminal && CanAcceptText && _viewer.CanPressKeys;

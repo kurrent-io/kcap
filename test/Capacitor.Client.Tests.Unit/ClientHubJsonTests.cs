@@ -29,10 +29,10 @@ public class ClientHubJsonTests {
     public async Task A_hub_argument_serializes_as_object_through_the_generated_contexts() {
         var options = new JsonSerializerOptions { TypeInfoResolver = null };
         ServerConnectionService.ConfigureHubPayload(options);
-        var discard = new DiscardQueuedInputRequest("a1", Guid.Parse("eec4b9d3-0178-5f89-8c98-46d56ff494d4"), TrackingOnly: true);
+        var discard = new DiscardQueuedInputRequest("a1", Guid.Parse("eec4b9d3-0178-5f89-8c98-46d56ff494d4"));
 
         await Assert.That(JsonSerializer.Serialize<object>(discard, options))
-            .IsEqualTo("""{"agent_id":"a1","dispatch_id":"eec4b9d3-0178-5f89-8c98-46d56ff494d4","tracking_only":true}""");
+            .IsEqualTo("""{"agent_id":"a1","dispatch_id":"eec4b9d3-0178-5f89-8c98-46d56ff494d4"}""");
         await Assert.That(JsonSerializer.Serialize<object>(34318975935UL, options)).IsEqualTo("34318975935");
     }
 

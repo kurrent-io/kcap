@@ -74,6 +74,37 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// <summary>The server refuses to retire a message the agent already has, but Discard only stops tracking it, so
+    /// that refusal retires the row here and a later listing does not bring it back. Any other refusal keeps it.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The agent already has that message, so it can no longer be discarded", true)]
+    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The terminal session already has that message, so it can no longer be discarded", true)]
+    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. NotReadyException: Could not record the discard; try again shortly", false)]
+    public async Task Discard_stops_tracking_a_message_the_server_says_the_agent_already_has(string refusal, bool retired) {
+        await RunOnUiAsync(async () => {
+            var lane = new FakeServerLane();
+            lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "u2"));
+            var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+            var session = new BehaviorSubject<ChatSessionInfo>(Session("s1"));
+            var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
+            var input = new ServerChatInput("a1", lane, access, session, hasTerminal: true, senderIdentity: Viewer("u2"));
+            var chat = new ChatTabViewModel(
+                "a1", AgentOrigin.Remote, session, Observable.Return<string[]?>(null), input, new NoAttachmentUploader(), _ => new ScriptedFeed { ResetNext = true },
+                new RecordingOpener(), new FakeTimeProvider(), new FakePermissionService(), new SessionRuns(new FakeTimeProvider()), serverQueue: queue);
+            await WaitUntilAsync(() => chat.HasSeed, what: "the seed");
+            var taken = Item("! dotnet build", Guid.NewGuid());
+            queue.OnNext([taken]);
+            lane.DiscardHandler = _ => Task.FromResult(HubCallOutcome.Failed(refusal));
+
+            await chat.DiscardQueuedCommand.Execute(chat.QueuedMessages.Single());
+            queue.OnNext([taken]);
+
+            await Assert.That(chat.QueuedMessages.Count).IsEqualTo(retired ? 0 : 1);
+            await chat.TeardownAsync();
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task A_held_send_is_discarded_through_the_server_and_an_unlisted_one_here() {
