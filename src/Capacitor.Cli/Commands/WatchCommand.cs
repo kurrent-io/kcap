@@ -650,6 +650,9 @@ class WatchCommand(
                     else await PostSessionEndOnParentExitAsync(sessionId, transcriptPath, cwd, vendor, state.Repository, endReason);
                     break;
             }
+        } else if (Volatile.Read(ref stopRequested) == 1 && LiveClaimant(sessionId) is var claimant
+                && ArmsSuccessorOnStop(stopRequested: true, endReason, vendor, agentId, claimant, parentPid)) {
+            await ArmSuccessorAsync(sessionId, transcriptPath, cwd, vendor, claimant);
         }
 
         await logWriter.DisposeAsync();
@@ -837,6 +840,11 @@ class WatchCommand(
     /// do not claim the process that resumes a session.</summary>
     internal static bool SessionRunsOnElsewhere(string vendor, string? agentId, int? liveClaimant) =>
         vendor is "muse" or "codex" && agentId is null && liveClaimant is not null;
+
+    /// <summary>Whether a watcher asked to stop arms a successor: its stop posts no end, so none of the end paths that arm
+    /// one run, and a relaunch's hook that found it still draining spawned none for the process now claimed.</summary>
+    internal static bool ArmsSuccessorOnStop(bool stopRequested, string? endReason, string vendor, string? agentId, int? claimant, int? parentPid) =>
+        stopRequested && endReason is null && claimant != parentPid && SessionRunsOnElsewhere(vendor, agentId, claimant);
 
     /// <summary>A live process claimed for the session on this watcher's server. One claimed while recording elsewhere
     /// does not carry this server's session on: its own hooks arm the watcher it needs once this one is gone.</summary>
