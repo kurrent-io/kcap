@@ -639,8 +639,15 @@ public class PiRpcHostedAgentRuntimeTests {
     [Test]
     public async Task A_timed_dialog_withdraws_the_question_when_pi_stops_waiting() {
         var withdrawn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        // Signalled from the cancelled wait, not a registration on ct: the wait's own cancellation can
+        // resume this lambda and dispose such a registration before the token gets to run it.
         var (rt, proc) = NewRuntime(requestInteraction: async (_, ct) => {
-            await using (ct.Register(withdrawn.SetResult)) await Task.Delay(Timeout.Infinite, ct);
+            try {
+                await Task.Delay(Timeout.Infinite, ct);
+            } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+                withdrawn.SetResult();
+                throw;
+            }
             return default;
         });
         await using var _ = rt;
