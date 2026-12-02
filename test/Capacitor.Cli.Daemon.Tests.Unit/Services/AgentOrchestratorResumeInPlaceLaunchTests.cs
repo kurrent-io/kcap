@@ -149,6 +149,25 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await Assert.That(f.Orch.GetAgentForTest(AgentId)!.ActivityClock.AwaitingInput).IsTrue();
     }
 
+    /// <summary>Server launches and stops share one serial lane, so a resume judged on it would hold another agent's
+    /// launch or stop for the whole readiness window.</summary>
+    [Test]
+    public async Task The_readiness_window_does_not_hold_the_lane() {
+        await using var f = new Fixture(Tmp, new LoadableFactory("claude"), readiness: TimeSpan.FromMinutes(2));
+        var bystander = new FakeHostedAgentRuntime("cursor", emitsTerminalOutput: false);
+        AgentOrchestratorHarness.SeedAcpAgent(f.Orch, "bystander", bystander);
+
+        await f.Orch.SubmitLaunchAgentForTest(f.Launch());
+        await WaitHarness.PollUntilAsync(() => f.Orch.GetAgentForTest(AgentId) is not null);
+        await f.Orch.SubmitServerStopAgentForTest("bystander");
+
+        bool Stopped() { lock (bystander.StopCalls) return bystander.StopCalls.Contains("terminate"); }
+        await WaitHarness.PollUntilAsync(Stopped);
+
+        await Assert.That(Stopped()).IsTrue();
+        await Assert.That(f.Server.HandoffEnds).IsEmpty();
+    }
+
     [Test]
     public async Task The_lease_is_renewed_until_readiness_and_ended_after() {
         await using var f = new Fixture(Tmp, new LoadableFactory("claude"), readiness: TimeSpan.FromMilliseconds(400));

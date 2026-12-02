@@ -8080,15 +8080,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// Method exposed for unit tests so they can drive <see cref="HandleLaunchAgent"/>
     /// without going through SignalR. Keeps the private handler private to everyone else.
     ///
-    /// <para>A launch no longer executes on the caller's stack (it is committed to the serial lane),
-    /// so this seam ALSO waits for the lane to go quiescent — every caller asserts on the launch's side
-    /// effects immediately after it returns, and that is what they mean. Use
+    /// <para>A launch executes on the serial lane, not the caller's stack, so this seam also waits for the
+    /// lane to go quiescent and for an in-place resume's readiness verdict, which is judged off the lane —
+    /// every caller asserts on the launch's side effects immediately after it returns. Use
     /// <see cref="SubmitLaunchAgentForTest"/> when the point of the test is that the handler returns
     /// WITHOUT execution (a consent-parked launch would never drain).</para>
     /// </summary>
     internal async Task HandleLaunchAgentForTest(LaunchAgentCommand cmd) {
         await HandleLaunchAgent(cmd);
         await DrainLaneForTest();
+        await ReadinessJudgedForTest();
     }
 
     /// <summary>Test-only: drive the launch handler and return the moment IT returns — no waiting for
