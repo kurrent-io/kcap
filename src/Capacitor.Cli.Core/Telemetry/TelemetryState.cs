@@ -57,10 +57,17 @@ public static class TelemetryState {
     /// <returns>Whether the choice was written: every write failure is swallowed, so a caller that must
     /// not report an unsaved choice as saved reads it here.</returns>
     public static bool SetEnabled(bool enabled, ConfigRoot config) {
-        var saved = Mutate(config, state => (state ?? default) with { Enabled = enabled });
+        bool? was = null;
+        var saved = Mutate(config, state => {
+            was = state?.Enabled;
+            return (state ?? default) with { Enabled = enabled };
+        });
+        // Events another process spooled before the opt-out would otherwise go out after a later opt-in. Cleared again
+        // when the opt-out ends, for one saved by an older build that knew only its own spool.
         if (!enabled) {
             TelemetryDeviceId.Delete(config);
-            // Events another process spooled before the opt-out would otherwise go out after a later opt-in.
+            TelemetrySpool.ClearAll(config);
+        } else if (saved && was == false) {
             TelemetrySpool.ClearAll(config);
         }
 

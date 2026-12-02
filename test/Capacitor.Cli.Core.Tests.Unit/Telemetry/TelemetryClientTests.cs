@@ -95,6 +95,29 @@ public class TelemetryClientTests {
         await Assert.That(handler.LastBody!.Contains("device-1")).IsTrue();
     }
 
+    /// <summary>What older builds spooled under their own names is never read by this one, so a send that reaches the
+    /// host deletes it; this build's own spools for other hosts stay.</summary>
+    [Test]
+    public async Task A_successful_flush_deletes_the_spools_older_builds_left() {
+        using var tmp = new TempDir();
+        string[] legacy = [
+            tmp.CreateFile("telemetry-spool.jsonl", "{}\n"), tmp.CreateFile("telemetry-spool-0123456789abcdef.jsonl", "{}\n"),
+            tmp.CreateFile("telemetry-spool.jsonl.unreachable", "x"),
+        ];
+        var other = tmp.CreateFile("telemetry-events-0123456789abcdef.jsonl", "{}\n");
+        var failing = Client(new StubHandler(HttpStatusCode.ServiceUnavailable), tmp.PathTo("telemetry-events.jsonl"), out _);
+        failing.Enqueue(Event());
+        await failing.FlushAsync("device-1", TimeSpan.FromSeconds(2));
+        await Assert.That(legacy.All(File.Exists)).IsTrue();
+
+        var client = Client(new StubHandler(HttpStatusCode.OK), tmp.PathTo("telemetry-events.jsonl"), out _);
+        client.Enqueue(Event());
+        await Assert.That(await client.FlushAsync("device-1", TimeSpan.FromSeconds(2))).IsTrue();
+
+        await Assert.That(legacy.Where(File.Exists)).IsEmpty();
+        await Assert.That(File.Exists(other)).IsTrue();
+    }
+
     [Test]
     public async Task Successful_flush_empties_the_queue() {
         var handler = new StubHandler(HttpStatusCode.OK);

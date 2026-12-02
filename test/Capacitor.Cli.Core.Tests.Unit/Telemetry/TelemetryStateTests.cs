@@ -79,6 +79,32 @@ public class TelemetryStateTests {
         await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
     }
 
+    /// <summary>An opt-out saved by an older build deletes only its own spool, so the opt-in that ends it deletes this
+    /// build's: nothing captured before the opt-out goes out after it.</summary>
+    [Test]
+    public async Task Opting_back_in_clears_what_an_older_build_s_opt_out_left() {
+        TelemetryState.SetEnabled(false, Config.Root);
+        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)]);
+        TelemetrySpool.For(Config.Root, "https://ph.example").Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)]);
+        var mcp = Config.CreateFile(Path.Combine(McpUsageLedger.DirectoryName, "default", "2026-11-30", "kcap-memory-1-x.json"), "{}");
+
+        TelemetryState.SetEnabled(true, Config.Root);
+
+        await Assert.That(Directory.EnumerateFiles(Config.Directory, "telemetry-events*")).IsEmpty();
+        await Assert.That(File.Exists(mcp)).IsFalse();
+    }
+
+    /// <summary>Only the change from an opt-out clears: an opt-in over no saved choice keeps what waits to be sent.</summary>
+    [Test]
+    public async Task Opting_in_over_no_saved_choice_keeps_the_spool() {
+        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)]);
+
+        TelemetryState.SetEnabled(true, Config.Root);
+        TelemetryState.SetEnabled(true, Config.Root);
+
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).Count().IsEqualTo(1);
+    }
+
     [Test]
     public async Task Mark_notice_shown_preserves_enabled() {
         TelemetryState.SetEnabled(true, Config.Root);

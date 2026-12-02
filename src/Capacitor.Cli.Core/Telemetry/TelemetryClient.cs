@@ -21,6 +21,7 @@ public sealed class TelemetryClient(
     readonly Lock                    _discardLock = new();
     volatile bool                    _discarded;
     CancellationTokenSource?         _sending;
+    bool                             _legacyCleared;
 
     readonly TimeProvider _clock = timeProvider;
 
@@ -198,6 +199,10 @@ public sealed class TelemetryClient(
 
             spool.Clear();
             spool.ClearUnreachable();
+            if (!_legacyCleared) {
+                _legacyCleared = true;
+                spool.ClearLegacy();
+            }
             return true;
         } catch {
             // Telemetry code must NEVER throw: under NativeAOT this becomes SIGABRT. Any exception —

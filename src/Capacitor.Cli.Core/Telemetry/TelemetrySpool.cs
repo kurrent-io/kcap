@@ -15,6 +15,8 @@ namespace Capacitor.Cli.Core.Telemetry;
 public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
     const string DefaultName = "telemetry-events.jsonl";
 
+    const string LegacyPattern = "telemetry-spool*";
+
     /// <summary>
     /// The spool every kcap process sharing this config directory and sending to
     /// <paramref name="endpoint"/> reads and writes. One per endpoint, so an event captured under one
@@ -39,8 +41,20 @@ public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
             var dir = Path.GetDirectoryName(config.Path(DefaultName))!;
             if (!Directory.Exists(dir)) return;
 
-            foreach (var pattern in (string[])["telemetry-spool*", "telemetry-events*"])
+            foreach (var pattern in (string[])[LegacyPattern, "telemetry-events*"])
             foreach (var file in Directory.EnumerateFiles(dir, pattern))
+                try { File.Delete(file); } catch { /* ignored */ }
+        } catch { /* ignored */ }
+    }
+
+    /// <summary>Deletes the <c>telemetry-spool*</c> files older builds wrote beside this spool, which this build never
+    /// reads.</summary>
+    public void ClearLegacy() {
+        try {
+            var dir = Path.GetDirectoryName(path)!;
+            if (!Directory.Exists(dir)) return;
+
+            foreach (var file in Directory.EnumerateFiles(dir, LegacyPattern))
                 try { File.Delete(file); } catch { /* ignored */ }
         } catch { /* ignored */ }
     }
