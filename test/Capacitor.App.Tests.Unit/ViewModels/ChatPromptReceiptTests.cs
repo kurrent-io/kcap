@@ -150,24 +150,35 @@ public class ChatPromptReceiptTests {
         await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
     });
 
-    /// A send whose line lands while its discard is in flight owes no further line, so a later identical send takes the next.
+    /// A send whose line lands while its discard is in flight owes no further line, so a later identical send takes the
+    /// next. One the server settles as delivered in that time still owes its line.
     [Test]
-    public Task A_send_echoed_during_its_discard_owes_no_later_line() => RunOnUiAsync(async () => {
+    [Arguments(false)]
+    [Arguments(true)]
+    public Task A_send_echoed_during_its_discard_owes_no_later_line(bool settledByServer) => RunOnUiAsync(async () => {
         using var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
         await using var h = new ChatPromptHarness("claude", queue);
         await h.ReadyAsync();
         await h.SendAsync("Point 1");
-        queue.OnNext([new() { DispatchId = Guid.NewGuid(), Text = "Point 1", SenderUserId = "u2" }]);
+        var id = Guid.NewGuid();
+        queue.OnNext([new() { DispatchId = id, Text = "Point 1", SenderUserId = "u2" }]);
         h.Input.PendingDiscard = new();
         var discard = h.Chat.DiscardQueuedCommand.Execute(h.Chat.QueuedMessages.Single()).ToTask();
-        await h.DeliverAsync(Project("claude", "plain", "Point 1"));
+        if (settledByServer) {
+            queue.OnNext([new() { DispatchId = id, Text = "Point 1", SenderUserId = "u2", DeliveryState = "delivered" }]);
+            queue.OnNext([]);
+        } else await h.DeliverAsync(Project("claude", "plain", "Point 1"));
         await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
         h.Input.PendingDiscard.SetResult(QueuedDiscard.Taken);
         await discard;
 
         await h.SendAsync("Point 1");
         await h.DeliverAsync(Project("claude", "plain", "Point 1"));
-        await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+        await Assert.That(h.Chat.QueuedMessages.Count).IsEqualTo(settledByServer ? 1 : 0);
+        if (settledByServer) {
+            await h.DeliverAsync(Project("claude", "plain", "Point 1"));
+            await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+        }
     });
 
     /// A topic send the agent already had starts its topic at its echo, though Discard took it off the tray first.
