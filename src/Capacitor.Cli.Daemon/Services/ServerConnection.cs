@@ -1855,11 +1855,9 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
                 try {
                     var outcome = await InvokeAcpSessionStartedRawAsync(agentId, bind.Vendor, bind.AcpSessionId, bind.Cwd, bind.Model, bind.Metadata, _ct);
 
-                    // a Rejected outcome is a terminal stand-down, not a transient failure —
-                    // the server declined a stale/foreign/conflicting binding. Drop the binding (so a
-                    // later reconnect doesn't replay it) and move on WITHOUT retrying; the agent's
-                    // forwarder terminalizes independently on the matching AcpSessionEvents rejection
-                    // ack. An old server (void return) decodes as Bound, preserving today's behaviour.
+                    // A Rejected outcome is a stand-down, not a transient failure: drop the binding so a later
+                    // reconnect doesn't replay it, without retrying. The agent's forwarder fails the agent once its
+                    // own rejection bound passes. An old server (void return) decodes as Bound.
                     if (outcome == AcpBindOutcome.Rejected) {
                         LogAcpRebindRejected(agentId, bind.AcpSessionId);
                         UnregisterAcpBinding(agentId);

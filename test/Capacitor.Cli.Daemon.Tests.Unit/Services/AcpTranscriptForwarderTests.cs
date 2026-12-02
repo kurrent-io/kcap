@@ -289,17 +289,49 @@ public class AcpTranscriptForwarderTests {
         await Assert.That(callCount).IsEqualTo(2); // never retried/resent once terminal
     }
 
-    // ── server rejection ack terminalizes the forwarder ────────────────────
+    // ── server rejection ack ───────────────────────────────────────────────────────────
 
-    /// <summary>
-    /// the server returns the canonical rejection ack for a stale/foreign/unbound binding.
-    /// The forwarder must stop on the very first such ack — via the explicit <see cref="AcpBatchAck.Rejected"/>
-    /// flag — without retrying.
-    /// </summary>
+    /// <summary>A rejection can be a binding still landing (a resume's claim after a daemon reconnect), so the forwarder
+    /// resends the refused batch, keeps draining what the agent says meanwhile, and forwards all of it once the server
+    /// takes it.</summary>
     [Test]
-    public async Task Rejected_ack_stops_the_loop_on_the_first_ack() {
+    public async Task A_rejected_batch_is_resent_and_everything_said_meanwhile_is_forwarded_once_the_binding_lands() {
         var channel = NewChannel();
-        channel.Writer.TryWrite(NewTextEnvelope("a")); // seq 1 (never completed — a still-looping forwarder would hang)
+        channel.Writer.TryWrite(NewTextEnvelope("a")); // seq 1
+
+        var rejections = 0;
+        var accepted   = new List<long>();
+
+        Task<AcpBatchAck> Send(AcpEventEnvelope[] batch, CancellationToken _) {
+            if (rejections < 3) {
+                rejections++;
+                channel.Writer.TryWrite(NewTextEnvelope($"during-{rejections}"));
+
+                return Task.FromResult(new AcpBatchAck(-1, -1, ExpectedNextSeq: null, Rejected: true));
+            }
+
+            accepted.AddRange(batch.Select(e => e.Seq));
+            if (accepted.Count == 5) channel.Writer.Complete();
+
+            return Task.FromResult(new AcpBatchAck(batch[^1].Seq, batch[^1].Seq));
+        }
+
+        var forwarder = NewForwarder(Send, channel.Reader);
+
+        await forwarder.RunAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        await Assert.That(forwarder.IsTerminal).IsFalse();
+        await Assert.That(forwarder.RefusedByServer).IsFalse();
+        await Assert.That(await forwarder.FirstEventAccepted).IsTrue();
+        await Assert.That(accepted).IsEquivalentTo(new long[] { 0, 1, 2, 3, 4 }, CollectionOrdering.Matching);
+    }
+
+    /// <summary>A binding the server still refuses once the retry bound has passed stops the forwarder, marked as refused
+    /// by the server, so its owner can report the agent rather than let it run unrecorded.</summary>
+    [Test]
+    public async Task A_binding_refused_past_the_retry_bound_stops_the_forwarder_as_refused() {
+        var channel = NewChannel();
+        channel.Writer.TryWrite(NewTextEnvelope("a")); // never completed: a forwarder that kept retrying would hang
 
         var callCount = 0;
 
@@ -309,13 +341,17 @@ public class AcpTranscriptForwarderTests {
             return Task.FromResult(new AcpBatchAck(-1, -1, ExpectedNextSeq: null, Rejected: true));
         }
 
-        var forwarder = NewForwarder(Send, channel.Reader);
+        var forwarder = new AcpTranscriptForwarder(
+            Send, InitialEnvelope, channel.Reader, NullLogger.Instance, TimeProvider.System,
+            FastRetryDelay, FastRetryDelay, rejectionRetryBound: TimeSpan.FromMilliseconds(100));
 
         await forwarder.RunAsync(CancellationToken.None).WaitAsync(HangGuard);
 
         await Assert.That(forwarder.IsTerminal).IsTrue();
+        await Assert.That(forwarder.RefusedByServer).IsTrue();
         await Assert.That(forwarder.UnackedCount).IsEqualTo(0);
-        await Assert.That(callCount).IsEqualTo(1); // stopped immediately, no retry
+        await Assert.That(callCount).IsGreaterThan(1);
+        await Assert.That(await forwarder.FirstEventAccepted).IsFalse();
     }
 
     /// <summary>

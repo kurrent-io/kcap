@@ -6337,7 +6337,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             envelopes: transcript.Envelopes,
             logger: _logger,
             time: _time,
-            resumeFromSeq: isRebind ? acceptedSeq : null
+            resumeFromSeq: isRebind ? acceptedSeq : null,
+            rejectionRetryBound: AcpRejectionRetryBound
         );
 
         var runTask = ForwardAcpTranscriptAsync(agent, forwarder, acpCts.Token);
@@ -6514,7 +6515,18 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         } catch (Exception ex) {
             LogAcpForwarderFaulted(ex, agent.Id);
         }
+
+        // An agent left running unrecorded would hold its turns open until the server's inactivity bound; failing it lets
+        // the server see it stopped. A reopened transcript still awaiting acceptance is its resume's to refuse. Run apart,
+        // since the teardown waits for this forwarder's own task.
+        if (forwarder.RefusedByServer && !ct.IsCancellationRequested && !agent.TryRefuseReopenedTranscript()) {
+            LogAcpTranscriptRejected(agent.Id);
+            _ = Task.Run(() => FailEnvelopeSourcedLaunchAsync(agent.Id, TranscriptRejectedReason), CancellationToken.None);
+        }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Failing agent {AgentId}: the server kept rejecting its transcript")]
+    partial void LogAcpTranscriptRejected(string agentId);
 
     /// <summary>
     /// Time budget for the ACP bounded final-drain — how long
@@ -6527,6 +6539,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// Settable so tests don't wait for the real value.
     /// </summary>
     internal TimeSpan AcpFinalDrainBudget { get; set; } = TimeSpan.FromSeconds(5);
+
+    /// <summary>How long a transcript forwarder resends batches the server rejects before it gives up. Settable so tests
+    /// don't wait the real value.</summary>
+    internal TimeSpan AcpRejectionRetryBound { get; set; } = AcpTranscriptForwarder.DefaultRejectionRetryBound;
+
+    /// <summary>The failure reported for an agent whose transcript the server still refused after that bound.</summary>
+    internal const string TranscriptRejectedReason = "The server refused this agent's transcript, so nothing it did could be recorded.";
 
     /// <summary>Paced retry cadence for the background <c>ConfirmSessionLaunch</c> loop
     /// (transient failures only; it runs for the agent's lifetime and never tears it down). Settable so

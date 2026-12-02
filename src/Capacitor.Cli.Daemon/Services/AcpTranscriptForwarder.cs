@@ -16,6 +16,8 @@ namespace Capacitor.Cli.Daemon.Services;
 /// and clear the buffer;</item>
 /// <item>otherwise every buffered envelope at or below <c>AcceptedSeq</c> is dropped.</item>
 /// </list>
+/// A rejection ack can come from a binding still landing — a resumed agent's claim after a daemon reconnect — so the
+/// refused batch is resent with backoff, and new envelopes are drained meanwhile, until the rejection bound passes.
 /// A multi-envelope batch against an already-terminal binding reads as a gap that never advances, so a
 /// hot-loop guard treats repeated no-progress resends of one <c>ExpectedNextSeq</c> as terminal.
 /// <para>Never emits <c>session_ended</c>; the server's <c>EndAgentSession</c> owns it. A rebind passes no
@@ -27,6 +29,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
     static readonly TimeSpan DefaultMaxSendRetryDelay     = TimeSpan.FromSeconds(30);
     static readonly TimeSpan DefaultStalledGapResendDelay = TimeSpan.FromSeconds(1);
     const int                DefaultMaxStalledGapResends  = 5;
+    internal static readonly TimeSpan DefaultRejectionRetryBound = TimeSpan.FromMinutes(2);
 
     // One invocation shares the daemon's single SignalR connection with DaemonPing, whose deadline is
     // 5 s: a multi-megabyte batch queues the ping behind it, the deadline forces a reconnect, and the
@@ -43,6 +46,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
     readonly int                                                           _maxStalledGapResends;
     readonly TimeSpan                                                      _stalledGapResendDelay;
     readonly int                                                           _maxBatchBytes;
+    readonly TimeSpan                                                      _rejectionRetryBound;
 
     /// <summary>Drained envelopes, seq already assigned, not yet sent.</summary>
     readonly Queue<AcpEventEnvelope> _pending = new();
@@ -70,6 +74,10 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
     /// forwarder".
     /// </summary>
     public bool IsTerminal { get; private set; }
+
+    /// <summary>Set when the server still rejected the binding once the rejection bound passed: the agent runs, but
+    /// nothing it says is recorded.</summary>
+    public bool RefusedByServer { get; private set; }
 
     readonly long _firstCanonicalSeq;
     readonly TaskCompletionSource<bool> _firstAccepted = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -165,7 +173,8 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
             int?                                                           maxStalledGapResends = null,
             TimeSpan?                                                      stalledGapResendDelay = null,
             long?                                                          resumeFromSeq = null,
-            int?                                                           maxBatchBytes = null
+            int?                                                           maxBatchBytes = null,
+            TimeSpan?                                                      rejectionRetryBound = null
         ) {
         _send                   = send;
         _envelopes              = envelopes;
@@ -186,6 +195,7 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
         _maxStalledGapResends   = maxStalledGapResends ?? DefaultMaxStalledGapResends;
         _stalledGapResendDelay  = stalledGapResendDelay ?? DefaultStalledGapResendDelay;
         _maxBatchBytes          = maxBatchBytes ?? DefaultMaxBatchBytes;
+        _rejectionRetryBound    = rejectionRetryBound ?? DefaultRejectionRetryBound;
     }
 
     /// <summary>
@@ -206,6 +216,8 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
             // envelopes straight from _nextSeq (== resumeFromSeq+1); a fresh session sends SessionStarted@0.
             var    pendingInitial = _initialEnvelope is not null;
             long?  resendFrom     = null;
+            DateTimeOffset? rejectedSince = null;
+            var    rejectionDelay = _initialSendRetryDelay;
 
             while (true) {
                 ct.ThrowIfCancellationRequested();
@@ -257,17 +269,37 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
 
                 var ack = await SendWithRetryAsync(batch, ct).ConfigureAwait(false);
 
-                // the server explicitly rejected this binding (stale/foreign/unbound). Stop
-                // BEFORE interpreting the gap/cursor fields — the rejection ack deliberately carries a
-                // -1 AcceptedSeq that would otherwise read as a terminal-drop anyway, but checking the
-                // flag first keeps the intent explicit. An old server never sets this; that path still
-                // stops via the AcceptedSeq < _highestSent terminal-drop below.
+                // Checked before the cursor fields: a rejection carries AcceptedSeq -1, which would read as a
+                // terminal-drop. An old server never sets the flag and stops through that terminal-drop instead.
                 if (ack.Rejected) {
-                    LogRejectedBinding();
-                    _unacked.Clear();
-                    IsTerminal = true;
+                    var now = _time.GetUtcNow();
+                    if (rejectedSince is null) LogRejectedBindingRetrying(_rejectionRetryBound.TotalSeconds);
+                    rejectedSince ??= now;
 
-                    return;
+                    var left = _rejectionRetryBound - (now - rejectedSince.Value);
+                    if (left <= TimeSpan.Zero) {
+                        LogRejectedBinding(_rejectionRetryBound.TotalSeconds);
+                        _unacked.Clear();
+                        IsTerminal      = true;
+                        RefusedByServer = true;
+
+                        return;
+                    }
+
+                    await Task.Delay(rejectionDelay < left ? rejectionDelay : left, _time, ct).ConfigureAwait(false);
+                    rejectionDelay = TimeSpan.FromMilliseconds(Math.Min(rejectionDelay.TotalMilliseconds * 2, _maxSendRetryDelay.TotalMilliseconds));
+
+                    // The agent keeps talking while the binding lands; its bounded channel must not fill behind us.
+                    if (DrainAvailable() is { } more) foreach (var envelope in more) _pending.Enqueue(envelope);
+
+                    resendFrom = _unacked.Count > 0 ? _unacked.Keys.First() : null;
+                    continue;
+                }
+
+                if (rejectedSince is { } since) {
+                    LogRejectedBindingRecovered((_time.GetUtcNow() - since).TotalSeconds);
+                    rejectedSince  = null;
+                    rejectionDelay = _initialSendRetryDelay;
                 }
 
                 if (ack.ExpectedNextSeq is { } expectedNextSeq) {
@@ -342,6 +374,11 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
         if (!await _envelopes.WaitToReadAsync(ct).ConfigureAwait(false))
             return null;
 
+        return DrainAvailable();
+    }
+
+    /// <summary>Everything the channel holds right now, seq assigned, without waiting; null when it holds nothing.</summary>
+    AcpEventEnvelope[]? DrainAvailable() {
         List<AcpEventEnvelope>? batch = null;
 
         while (_envelopes.TryRead(out var raw)) {
@@ -479,9 +516,18 @@ internal sealed class AcpTranscriptForwarder : IAcpPersistenceProbe {
             "ACP transcript forwarder: terminal-drop ack (AcceptedSeq={AcceptedSeq} < highest-sent={HighestSent}) — the server-side binding is terminal; stopping.",
             acceptedSeq, highestSent);
 
-    void LogRejectedBinding() =>
+    void LogRejectedBindingRetrying(double boundSeconds) =>
         _logger.LogInformation(
-            "ACP transcript forwarder: server returned a rejection ack (stale/foreign/unbound binding) — stopping.");
+            "ACP transcript forwarder: server rejected the binding; resending for up to {BoundSeconds}s in case it is still landing.",
+            boundSeconds);
+
+    void LogRejectedBindingRecovered(double afterSeconds) =>
+        _logger.LogInformation("ACP transcript forwarder: server accepted the binding after {AfterSeconds:0.#}s of rejections.", afterSeconds);
+
+    void LogRejectedBinding(double boundSeconds) =>
+        _logger.LogWarning(
+            "ACP transcript forwarder: server still rejected the binding after {BoundSeconds}s — stopping; the agent's transcript is not recorded.",
+            boundSeconds);
 
     void LogSendFailed(Exception ex, long firstSeq, long lastSeq, TimeSpan delay) =>
         _logger.LogDebug(

@@ -1669,7 +1669,8 @@ public readonly record struct AcpEventEnvelope(
 /// <para>
 /// <see cref="Rejected"/> is set on a stale-binding rejection (missing agent, foreign
 /// connection, or unbound/terminal session). The server returns the canonical rejection ack
-/// <c>(-1, -1, null, true)</c> instead of throwing; the forwarder terminalizes on it. An old daemon
+/// <c>(-1, -1, null, true)</c> instead of throwing; the forwarder resends for a bounded time, since the binding may
+/// still be landing, then stops. An old daemon
 /// (no <see cref="Rejected"/> field) still stops because <see cref="AcceptedSeq"/> == -1 is below any
 /// real max-sent seq, which trips the terminal-drop path above.
 /// </para>

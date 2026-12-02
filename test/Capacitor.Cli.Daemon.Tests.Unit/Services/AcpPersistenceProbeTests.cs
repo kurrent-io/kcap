@@ -15,7 +15,8 @@ public class AcpPersistenceProbeTests {
 
     static AcpTranscriptForwarder Forwarder(Channel<AcpEventEnvelope> channel, Func<AcpEventEnvelope[], AcpBatchAck> ack) =>
         new((batch, _) => Task.FromResult(ack(batch)), new AcpEventEnvelope { Kind = AcpEventKind.SessionStarted }, channel.Reader,
-            NullLogger.Instance, TimeProvider.System, TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(5));
+            NullLogger.Instance, TimeProvider.System, TimeSpan.FromMilliseconds(5), TimeSpan.FromMilliseconds(5),
+            rejectionRetryBound: TimeSpan.FromMilliseconds(50));
 
     [Test]
     public async Task A_user_message_is_persisted_once_an_ack_reaches_its_seq() {
