@@ -73,7 +73,8 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
                 if (!_rows.TryGetValue(participant.ParticipantId, out var row))
                     _rows[participant.ParticipantId] = row = new GroupParticipantRow(participant.ParticipantId, MakeMainAsync, LeaveAsync,
                         (sessionId, title) => LinkedSessionOpened?.Invoke(sessionId, title));
-                row.Update(participant, _agentLabel(participant.Vendor), Joining(state, participant), state.IsOpen);
+                row.Update(participant, participant.Display is { Length: > 0 } display ? display : _agentLabel(participant.Vendor),
+                    Joining(state, participant), state.IsOpen);
             }
             foreach (var gone in _rows.Keys.Except(ordered.Select(p => p.ParticipantId)).ToList()) _rows.Remove(gone);
             if (!Rows.Select(r => r.ParticipantId).SequenceEqual(ordered.Select(p => p.ParticipantId)))

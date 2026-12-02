@@ -172,6 +172,39 @@ public class GroupParticipantsViewModelTests {
         await Assert.That(vm.Rows[1].Refusal).IsEqualTo(expected);
     });
 
+    /// A guest goes by its group name, as the timeline and the picker show it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_guest_row_shows_its_group_name() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Detail = With(guests: [
+            Guest("codex", "codex", GroupChatStates.Live, model: "gpt-5") with { Display = "Codex" },
+            Guest("codex2", "codex", GroupChatStates.Live, model: "gpt-5") with { Display = "Codex 2" },
+        ]);
+        using var vm = await ReadyAsync(rig);
+
+        await Assert.That(vm.Rows[2].Label).IsEqualTo("Codex 2 · gpt-5");
+        await Assert.That(vm.Rows[2].LeaveName).IsEqualTo("Remove Codex 2 from this conversation");
+    });
+
+    /// A remove that could not reach the server may still land, as a later click does; once a re-read shows the guest gone,
+    /// the stale refusal goes with it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_failed_remove_says_nothing_once_the_guest_has_left() => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Unknown)));
+        using var vm = await ReadyAsync(rig);
+        await vm.Rows[1].LeaveCommand.Execute();
+        await Assert.That(vm.Rows[1].Refusal).IsNotNull();
+
+        rig.Detail = rig.Detail with { Participants = [.. rig.Detail.Participants.Select(p => p.ParticipantId == "codex" ? p with { State = GroupChatStates.Left } : p)] };
+        rig.Nudge();
+        await Until(() => vm.Rows[1].StateText == "Left");
+
+        await Assert.That(vm.Rows[1].Refusal).IsNull();
+    });
+
     /// A re-read that lands while Make main is in flight keeps the row: its button stays disabled and the refusal lands on it.
     [Test]
     [NotInParallel("AvaloniaSession")]

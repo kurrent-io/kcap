@@ -47,13 +47,14 @@ public sealed class GroupParticipantRow : ReactiveObject {
             sessions.Add(new(participant.EarlierSessionIds[i], label, label, $"Open {agentLabel}'s earlier session {i + 1}"));
         }
         if (!sessions.SequenceEqual(Sessions)) Sessions = sessions;
+        if (participant.State == GroupChatStates.Left) Refusal = null;
     }
 
     public string ParticipantId { get; }
     public string Vendor { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
-    /// The harness's display name alone.
+    /// The name the participant goes by in the group, else its harness's display name.
     public string AgentLabel { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
-    /// The harness's display name, then its model when it has one.
+    /// <see cref="AgentLabel"/>, then its model when it has one.
     public string Label { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
     public bool IsMain { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
 
