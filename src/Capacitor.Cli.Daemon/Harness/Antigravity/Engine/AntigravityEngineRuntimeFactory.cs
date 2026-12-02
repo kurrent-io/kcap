@@ -198,7 +198,7 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
                 cascadeId = resume;
             } else {
                 cascadeId = await Call(proc, engine.AppVersion, "StartCascade",
-                    t => client.StartCascadeAsync(new Uri(ctx.Worktree.Path).AbsoluteUri, t), time, ct).ConfigureAwait(false);
+                    t => client.StartCascadeAsync(new Uri(Path.GetFullPath(ctx.Worktree.Path)).AbsoluteUri, t), time, ct).ConfigureAwait(false);
             }
 
             ctx.Journal?.Open(ctx.Worktree.Path, model);

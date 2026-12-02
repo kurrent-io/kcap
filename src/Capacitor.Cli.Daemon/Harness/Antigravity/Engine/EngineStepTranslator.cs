@@ -280,7 +280,8 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
 
         if (cwd is { Length: > 0 }) {
             var relative = Path.GetRelativePath(cwd, path);
-            if (!relative.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(relative)) return relative;
+            if (!relative.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(relative))
+                return relative.Replace(Path.DirectorySeparatorChar, '/');
         }
 
         return Path.GetFileName(path) is { Length: > 0 } name ? name : null;

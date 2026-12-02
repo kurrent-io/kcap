@@ -179,7 +179,7 @@ public class AntigravityEngineLaunchTests {
         await using var rt = await Launch(rig, Config(), Ctx());
 
         var started = await rig.Client.NextCall("StartCascade");
-        await Assert.That(started.GetProperty("workspaceUris")[0].GetString()).IsEqualTo("file:///abs/wt");
+        await Assert.That(started.GetProperty("workspaceUris")[0].GetString()).IsEqualTo(new Uri(Path.GetFullPath("/abs/wt")).AbsoluteUri);
 
         var sent = await rig.Client.NextCall("SendUserCascadeMessage");
         await Assert.That(sent.GetProperty("cascadeId").GetString()).IsEqualTo("cascade-new");
