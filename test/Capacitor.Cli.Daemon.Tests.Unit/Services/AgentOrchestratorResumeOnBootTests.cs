@@ -1744,6 +1744,31 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Orch.ResumeLedger!.TryRead("reopen-1")!.State).IsEqualTo(ResumeState.Running);
     }
 
+    /// <summary>A reopened agent the server refuses on a reconnect before it accepted the session's first event keeps
+    /// running with nothing recorded, so its held first turn goes out rather than waiting for an acceptance that
+    /// cannot come.</summary>
+    [Test]
+    public async Task A_reopened_agent_refused_on_reconnect_releases_its_first_turn() {
+        var server = new CaptureServerConnection {
+            AcpEventsAckOverride = batch => batch.Length == 0 ? new AcpBatchAck(41, 41) : new AcpBatchAck(batch[^1].Seq, batch[^1].Seq)
+        };
+        var f = Build(new ResumableFactory { ReopensSession = true }, c => c.ResumeReadinessWindow = TimeSpan.FromSeconds(3), server: server);
+        await using var _ = f.Orch;
+        Entry(f, "refused-1");
+
+        f.Orch.LoadResumeLedger();
+        var lane = f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        await WaitHarness.PollUntilAsync(() => f.Orch.GetAgentForTest("refused-1")?.AcpForwarder is not null);
+        var runtime = f.Factory.LastAcpRuntime!;
+        await Assert.That(runtime.ReleaseFirstTurnCalls).IsEqualTo(0);
+
+        server.RegistrationResponse = _ => new AgentRegisteredResponse(false, "superseded");
+        await f.Orch.ReRegisterAgentsAsync();
+
+        await WaitHarness.PollUntilAsync(() => runtime.ReleaseFirstTurnCalls == 1);
+        await WaitHarness.WaitBoundedAsync(lane, "the resume lane");
+    }
+
     /// <summary>A server that takes nothing the reopened session says — a rejected cursor, a terminal
     /// binding dropping its first event, or no answer inside the readiness window — fails the native resume
     /// before its first turn is sent, so kcap continue cannot repeat anything it did.</summary>

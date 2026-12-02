@@ -6437,6 +6437,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                             try { await acpCts.CancelAsync(); } catch { /* best-effort */ }
                         }
 
+                        // Nothing will accept a refused agent's events, and it keeps running.
+                        if (agent.Runtime is IAcpTranscriptSource { Reopened: true } held && !agent.Runtime.RequiresSourceClaimBeforeFirstTurn)
+                            held.ReleaseFirstTurn();
+
                         // Readiness returns once this pass ends, and a live sink would then mirror under the refused id.
                         if (agent.CloudSink is { } cloud) {
                             try {
