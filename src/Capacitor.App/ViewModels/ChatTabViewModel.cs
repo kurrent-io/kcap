@@ -71,6 +71,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     readonly AvaloniaList<QueuedChatMessage> _queuedMessages = new();
     // Keep retired sends eligible for late echoes without letting them consume a later send's receipt.
     readonly List<(QueuedChatMessage Old, QueuedChatMessage Replacement)> _superseded = new();
+    // Rows retired as already taken by the agent. They are never listed or resent, but their transcript line still has
+    // to be told from a harness block it resembles.
+    readonly List<QueuedChatMessage> _takenUnechoed = new();
     int _nextSendOrder;
     /// The send the channel has not answered yet. It is tracked like a queued message but kept out
     /// of the strip: the composer still holds its text, and one prompt must not show in both.
@@ -1320,8 +1323,17 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             try {
                 var discarded = await _input.DiscardQueuedAsync(id, _lifetimeToken);
                 if (_lifetimeToken.IsCancellationRequested) return;
-                if (discarded) {
+                if (discarded != QueuedDiscard.Kept) {
                     if (_intakeNotice.Value == DiscardFailedNotice) Notice(null);
+                    if (discarded == QueuedDiscard.Taken) {
+                        // One line is owed: the agent has this attempt, and those it replaced may never have arrived.
+                        // Its line may have been read while the server answered; a delivered listing reads none.
+                        if (message.EchoLine is null && _queueKey == queueKey) _takenUnechoed.Add(message);
+                        foreach (var (old, _) in _superseded.Where(pair => ReferenceEquals(pair.Replacement, message)).ToList()) {
+                            AbsorbSuperseded(old);
+                            RetireDiscarded(old, restorePredecessors: false);
+                        }
+                    }
                     RetireDiscarded(message);
                 } else if (_queueKey == queueKey) Notice(DiscardFailedNotice);
             } finally {
@@ -1657,6 +1669,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _literalInputHistory.Clear();
         _unechoed.Clear();
         _superseded.Clear();
+        _takenUnechoed.Clear();
         _pendingTools.Clear();
         _settledTools.Clear();
         _questionAsks.Clear();
@@ -1697,6 +1710,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             old.Rebase(_inputGeneration, offset);
             replacement.Rebase(_inputGeneration, offset);
         }
+        foreach (var taken in _takenUnechoed) taken.Rebase(_inputGeneration, offset);
         RefreshQueue();
     }
 
@@ -1846,6 +1860,18 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         if (earliest is null) return false;
         earliest.EchoLine = offset;
         Acknowledge(earliest);
+        return true;
+    }
+
+    // Lines arrive in send order, so a send still waiting that went out first owns this one.
+    bool TakeTakenEcho(string text, long offset) {
+        if (_takenUnechoed.Where(q => q.Matches(text, _inputGeneration, offset)).MinBy(q => q.SendOrder) is not { } taken) return false;
+        bool Earlier(QueuedChatMessage q) => !q.Acknowledged && q.SendOrder < taken.SendOrder && q.Matches(text, _inputGeneration, offset);
+        if (Tracked.Any(q => !q.IsForeign && Earlier(q)) || _superseded.Any(pair => Earlier(pair.Old) || Earlier(pair.Replacement))) return false;
+        _takenUnechoed.Remove(taken);
+        // Not Acknowledge: the row has left the tray, and the composer may hold a new draft.
+        taken.EchoLine = offset;
+        taken.Acknowledged = true;
         return true;
     }
 
@@ -2108,7 +2134,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     // screen, and a pending call is the same row a later result settles. Those stay on the UI
     // thread: settling raises the group's bound lists.
     bool CanProjectAway() =>
-        _openGroup is null && _openShell is null && _superseded.Count == 0
+        _openGroup is null && _openShell is null && _superseded.Count == 0 && _takenUnechoed.Count == 0
         && _pendingTools.Count == 0
         && !Tracked.Any(static q => q is { IsForeign: false, Acknowledged: false });
 
@@ -2177,13 +2203,15 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             var projected = line.RestoreSubmittedInputs(text => {
                 if (!matchSends) return false;
                 if (!Tracked.Any(q => q is { IsForeign: false, Acknowledged: false } && q.Matches(text, _inputGeneration, offset))
-                    && !_superseded.Any(pair => !pair.Old.Acknowledged && pair.Old.Matches(text, _inputGeneration, offset))) return false;
+                    && !_superseded.Any(pair => !pair.Old.Acknowledged && pair.Old.Matches(text, _inputGeneration, offset))
+                    && !_takenUnechoed.Any(q => q.Matches(text, _inputGeneration, offset))) return false;
                 _literalInputHistory.Add((offset, text));
                 return true;
             }, text => history.Contains((offset, text)));
             cursor.Restored.Add(projected);
             if (matchSends) {
                 foreach (var text in projected.SubmittedInputs) {
+                    if (TakeTakenEcho(text, offset)) continue;
                     if (TakeSupersededEcho(text, offset)) continue;
                     var acknowledged = Tracked.FirstOrDefault(q => !q.Acknowledged && q.Matches(text, _inputGeneration, offset));
                     if (acknowledged is null) continue;
