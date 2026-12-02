@@ -299,8 +299,9 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             // The ordering guarantee. SendUserInputAsync returns as soon as the turn is enqueued, and
             // WaitForTurnIdleAsync is not a substitute (its enqueue→gate hand-off is itself async), so
             // this barrier is the only thing standing between the orchestrator and a transcript bound
-            // to "".
-            await runtime.WaitForConversationIdAsync(launchDeadline.Token).ConfigureAwait(false);
+            // to "". A resume already knows its id, and its turn is held until the orchestrator
+            // releases it, so waiting here would never end.
+            if (!resume) await runtime.WaitForConversationIdAsync(launchDeadline.Token).ConfigureAwait(false);
         } catch (Exception ex) {
             // The launch is over either way; leaving the child alive would leave an unreapable reviewer
             // holding a daemon slot, and leaving the home would leave review context on disk that

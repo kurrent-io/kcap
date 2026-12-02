@@ -1440,8 +1440,12 @@ public class AntigravityReviewerLaunchTests {
         File.WriteAllText(Path.Combine(home, "conversation.db"), "turn 1");
         await first.Runtime.DisposeAsync();
 
-        await using var resumed = (await factory.StartAsync(Ctx(isReviewFlow: false, resume: FixedConversationId), CancellationToken.None)
-            .WaitAsync(HangGuard)).Runtime;
+        var reopened = await factory.StartAsync(Ctx(isReviewFlow: false, resume: FixedConversationId), CancellationToken.None)
+            .WaitAsync(HangGuard);
+        await using var resumed = reopened.Runtime;
+        await Assert.That(reopened.Transcript!.Reopened).IsTrue();
+        reopened.Transcript.ReleaseFirstTurn();
+        await SpawnedAtLeast(spy, 2);
 
         var turn = spy.Spawns[1];
         await Assert.That(turn.Environment["HOME"]).IsEqualTo(home);
@@ -1466,24 +1470,19 @@ public class AntigravityReviewerLaunchTests {
         await Assert.That(spy.Spawns).IsEmpty();
     }
 
-    /// <summary>A first launch that fails leaves nothing to resume, so its home goes; a resume that fails keeps the
-    /// conversation, which the agent's ledger entry still names.</summary>
+    /// <summary>A first launch that fails leaves nothing to resume, so its home goes. A resume cannot fail here: its
+    /// turn waits for the orchestrator's release.</summary>
     [Test]
-    [Arguments(false, false)]
-    [Arguments(true, true)]
-    public async Task A_failed_launch_removes_the_agents_home_unless_it_was_a_resume(bool resume, bool kept) {
+    public async Task A_failed_first_launch_removes_the_agents_home() {
         var config = EnabledConfig();
-        var state  = AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(config);
-        var home   = AntigravityAgentHome.PathFor(state, "agent-1");
-        if (resume) AntigravityReviewerHome.CreateAt(state, home, [], false, reuse: false);
+        var home   = AntigravityAgentHome.PathFor(AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(config), "agent-1");
 
         var factory = Factory(config, (_, _) => Task.FromResult<IAgyTurnProcess>(new DyingTurnProcess(null)));
 
         await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            factory.StartAsync(Ctx(isReviewFlow: false, resume: resume ? FixedConversationId : null), CancellationToken.None)
-                .WaitAsync(HangGuard));
+            factory.StartAsync(Ctx(isReviewFlow: false), CancellationToken.None).WaitAsync(HangGuard));
 
-        await Assert.That(Directory.Exists(home)).IsEqualTo(kept);
+        await Assert.That(Directory.Exists(home)).IsFalse();
     }
 
     /// <summary>A turn child that prints an auth error and exits — no <c>init</c>, so the conversation

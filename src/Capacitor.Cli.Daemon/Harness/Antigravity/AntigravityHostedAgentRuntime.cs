@@ -48,7 +48,8 @@ internal sealed record AgyPidRecordCallbacks(Action<int> Record, Action Clear);
 /// it.</para>
 /// <para>(e) A factory must await <see cref="WaitForConversationIdAsync"/> before returning, or the
 /// transcript binds to <c>""</c> permanently. The barrier faults on every route to Terminal and when a
-/// turn settles without a <c>conversation_id</c>.</para>
+/// turn settles without a <c>conversation_id</c>. A resume is the exception: its id is known, and it is
+/// <see cref="Reopened"/>, so no turn runs before <see cref="ReleaseFirstTurn"/>.</para>
 /// <para>No reconnect, no terminal output, and no <c>session_ended</c>.</para>
 /// </summary>
 internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscriptSource {
@@ -261,6 +262,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     readonly Task _turnWorkerTask = Task.CompletedTask;
 
+    readonly TaskCompletionSource? _firstTurnRelease;
+
     const int DefaultTranscriptCapacity  = 2000;
     const int DefaultPendingTurnsCapacity = 64;
 
@@ -314,8 +317,23 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             new BoundedChannelOptions(_pendingTurnsCapacity)
                 { SingleReader = false, SingleWriter = false, FullMode = BoundedChannelFullMode.Wait });
 
+        if (resumeConversationId is not null) {
+            _firstTurnRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // The server already holds the session's start; this note is the event whose acceptance proves it
+            // records the session again.
+            _sessionStartedEmitted = true;
+            EmitEnvelope(new AcpEventEnvelope(
+                Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart.",
+                TimestampIso: _time.GetUtcNow().ToString("o")));
+        }
+
         _turnWorkerTask = RunTurnWorkerAsync();
     }
+
+    public bool Reopened => _firstTurnRelease is not null;
+
+    public void ReleaseFirstTurn() => _firstTurnRelease?.TrySetResult();
 
     public string Vendor              => "antigravity";
     public int    Pid                 => _current?.Pid ?? 0;
@@ -493,6 +511,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         var firstTurn = true;
 
         try {
+            if (_firstTurnRelease is { } release) await release.Task.WaitAsync(ownerCt).ConfigureAwait(false);
+
             while (await _pendingTurns.Reader.WaitToReadAsync(ownerCt).ConfigureAwait(false)) {
                 while (_pendingTurns.Reader.TryRead(out var turn)) {
                     if (Phase == RuntimePhase.Terminal) {
