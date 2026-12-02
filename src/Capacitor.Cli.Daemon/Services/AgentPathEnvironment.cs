@@ -4,7 +4,7 @@ using Capacitor.Cli.Core.Setup;
 namespace Capacitor.Cli.Daemon.Services;
 
 /// <summary>The daemon user's current terminal PATH, shared by discovery and child processes.</summary>
-internal sealed class AgentPathEnvironment(IProcessRunner runner, TimeProvider? time = null) {
+internal sealed class AgentPathEnvironment(IProcessRunner runner, TimeProvider? time = null) : IAgentPathEnvironment {
     static readonly TimeSpan TotalProbeTimeout = TimeSpan.FromSeconds(12);
     readonly object _probeLock = new();
     Task<string?>? _pendingProbe;
@@ -14,7 +14,7 @@ internal sealed class AgentPathEnvironment(IProcessRunner runner, TimeProvider? 
         ["PATH"] = Environment.GetEnvironmentVariable("PATH") ?? "/usr/bin:/bin",
     };
 
-    internal async Task RefreshAsync(CancellationToken ct) {
+    public async Task RefreshAsync(CancellationToken ct) {
         ct.ThrowIfCancellationRequested();
         Task<string?> probe;
         lock (_probeLock) {
