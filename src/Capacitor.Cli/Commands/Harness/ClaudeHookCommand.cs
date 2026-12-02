@@ -413,7 +413,7 @@ public sealed class ClaudeHookCommand(
             return;
         }
 
-        if (sessionId is null || ClaudeHelperRun.IsHelperSessionId(sessionId) || SessionEndFence.ShouldHold(hosted, sessionId)) return;
+        if (sessionId is null || ClaudeHelperRun.IsHelperSessionId(sessionId) || SessionEndFence.ShouldHold(hosted, sessionId, WatcherPaths.FromEnvironment(config))) return;
 
         await new WorkspaceSpanHook(config, profiles, http, clock.Time)
             .EndAsync(sessionId, Min(clock.Budget(Ceiling("session-end")).Remaining, WorkspaceEndCap), drain: false);
@@ -456,7 +456,7 @@ public sealed class ClaudeHookCommand(
             }
         } catch { /* ignored */ }
 
-        if (command == "session-end" && SessionEndFence.ShouldHold(hosted, sessionId)) return 0;
+        if (command == "session-end" && SessionEndFence.ShouldHold(hosted, sessionId, WatcherPaths.FromEnvironment(config))) return 0;
 
         // Ahead of the disabled, exclusion and auth gates, each of which can return before HandleCore. A start
         // clears it too: only an accepting ack sets it again.
@@ -794,7 +794,7 @@ public sealed class ClaudeHookCommand(
         // route convention (`SessionStart` → `session-start`).
         var command = ToKebab(eventName);
 
-        if (command == "session-end" && SessionEndFence.ShouldHold(hosted, nativeSessionId)) return 0;
+        if (command == "session-end" && SessionEndFence.ShouldHold(hosted, nativeSessionId, WatcherPaths.FromEnvironment(config))) return 0;
 
         // Taken out here, where the event is finally known. Its own rather than the caller's: this is
         // an entry point in its own right, and a budget is nothing but a ceiling read off the shared

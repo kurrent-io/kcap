@@ -14,6 +14,15 @@ static class SessionEndFence {
     public static bool ShouldHold(HostedAgent hosted, string? endingSession = null, bool soft = false) =>
         ShouldHold(hosted.AgentId, hosted.DaemonEpoch, endingSession, LocateInEnvironmentStore, TimeProvider.System, soft: soft);
 
+    /// <summary>Also holds the end of an agent the daemon stopped keeping its session for a relaunch: the session runs on.
+    /// A kept stop deletes the agent's ledger entry, so only the daemon's mark says so.</summary>
+    public static bool ShouldHold(HostedAgent hosted, string? endingSession, WatcherPaths watchers) =>
+        WasStoppedKeeping(hosted, endingSession, watchers) || ShouldHold(hosted, endingSession);
+
+    static bool WasStoppedKeeping(HostedAgent hosted, string? endingSession, WatcherPaths watchers) =>
+        hosted.AgentId is { } agentId && SessionIds.Canonical(endingSession) is { } key
+     && string.Equals(WatcherStop.KeptAgent(watchers, key), agentId, StringComparison.Ordinal);
+
     public static bool ShouldHold(ExitedSession exited) => ShouldHold(exited, DaemonStore.FromEnvironment(), TimeProvider.System);
 
     internal static bool ShouldHold(ExitedSession exited, DaemonStore store, TimeProvider time) =>
