@@ -255,14 +255,18 @@ public partial class ChatTabViewModelTests {
     public Task A_panel_receipts_only_the_latest_idle_command(string text, bool? awaitingInput, bool retired) => RunOnUiAsync(async () => {
         var input = new KeyRecordingInput();
         var h = new Harness(TranscriptChat.For("claude"), input: input);
+        // A send an idle agent takes waits as a chat turn; any other waits in the queue banner.
+        bool Tracked() => awaitingInput == true
+            ? h.Chat.Items.OfType<UserTurnItem>().Any(t => t.IsSending && t.Text == text)
+            : h.Chat.HasQueuedMessages;
         try {
             var agent = Agent("a1", "claude", hasTerminal: true) with { Status = "Running", AwaitingInput = awaitingInput };
             await h.PushAsync(agent);
             h.Chat.ComposerText = text;
             await h.Chat.SendCommand.Execute().ToTask();
-            await Assert.That(h.Chat.HasQueuedMessages).IsTrue();
+            await Assert.That(Tracked()).IsTrue();
             await h.PushAsync(agent with { TerminalDialog = new TerminalDialogDto("Status", "", [], -1, "Version: 2.1.310") });
-            await Assert.That(h.Chat.HasQueuedMessages).IsEqualTo(!retired);
+            await Assert.That(Tracked()).IsEqualTo(!retired);
         } finally { await h.TeardownAsync(); }
     });
 
