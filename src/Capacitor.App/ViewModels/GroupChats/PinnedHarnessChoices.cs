@@ -16,7 +16,10 @@ public abstract class PinnedHarnessChoices : ReactiveObject, ILaunchChoices, IDi
     protected PinnedHarnessChoices(IObservable<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>> modelCatalog) {
         Harnesses = HostedHarnessCatalog.Build(null);
         modelCatalog.ObserveOn(RxSchedulers.MainThreadScheduler)
-            .Subscribe(catalog => EffectiveModelCatalog = catalog).DisposeWith(Disposables);
+            .Subscribe(catalog => {
+                _serverCatalog = catalog;
+                EffectiveModelCatalog = HomeViewModel.MergeCatalogs(_machineCatalog, catalog);
+            }).DisposeWith(Disposables);
         RetryAccountsCommand = ReactiveCommand.Create(() => { });
         Disposables.Add(RetryAccountsCommand);
     }
@@ -29,6 +32,16 @@ public abstract class PinnedHarnessChoices : ReactiveObject, ILaunchChoices, IDi
 
     /// The selection or the offered harnesses changed.
     protected abstract void ChoicesChanged();
+
+    IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>> _serverCatalog = FrozenDictionary<string, IReadOnlyList<ModelChoice>>.Empty;
+    IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>? _machineCatalog;
+
+    /// The pinned daemon's own models, checked against what its account can launch: they replace the server's list for each
+    /// vendor they name. Null for a daemon that advertises none.
+    protected void OfferModels(IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>? machine) {
+        _machineCatalog = machine;
+        EffectiveModelCatalog = HomeViewModel.MergeCatalogs(machine, _serverCatalog);
+    }
 
     /// null = a daemon that predates the list, which offers every harness.
     protected void Offer(string[]? vendors) {
