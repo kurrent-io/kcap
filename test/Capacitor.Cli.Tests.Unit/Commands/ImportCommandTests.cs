@@ -174,6 +174,15 @@ public class ImportCommandTests {
         ], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
+    /// <summary>Pins the dashed id, the one the session's file is named by and the Loading lines print.</summary>
+    [Test]
+    public async Task TooShortLines_names_a_guid_session_by_its_dashed_id() {
+        var lines = ImportCommand.TooShortLines(
+            [Short("5eed5407000040008000000000000002", 6)], 15, _ => null, FrozenSet<string>.Empty);
+
+        await Assert.That(lines[1]).IsEqualTo("  5eed5407-0000-4000-8000-000000000002, 6 lines");
+    }
+
     [Test]
     public async Task TooShortLines_is_empty_when_every_too_short_session_is_excluded() =>
         await Assert.That(ImportCommand.TooShortLines(

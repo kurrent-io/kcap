@@ -588,7 +588,7 @@ class ImportCommand(
 
         foreach (var c in tooShort.Take(limit)) {
             var folder = folderOf(c.SessionId) ?? c.Meta.Cwd;
-            lines.Add($"  {c.SessionId}{(folder is null ? "" : $" in {folder}")}, {c.TotalLines} line{(c.TotalLines == 1 ? "" : "s")}");
+            lines.Add($"  {SessionIds.Display(c.SessionId)}{(folder is null ? "" : $" in {folder}")}, {c.TotalLines} line{(c.TotalLines == 1 ? "" : "s")}");
         }
 
         if (tooShort.Count > limit) lines.Add($"  and {tooShort.Count - limit} more");
