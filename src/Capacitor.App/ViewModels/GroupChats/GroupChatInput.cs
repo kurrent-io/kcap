@@ -138,7 +138,7 @@ public sealed class GroupChatInput : ChatInput {
             }
             return;
         }
-        var token = "@" + recipient.Display;
+        var token = "@" + MentionHandles.Of(recipient.Display);
         if (recipient.Length == token.Length && recipient.Start >= 0 && recipient.Start + recipient.Length <= text.Length
             && string.CompareOrdinal(text, recipient.Start, token, 0, token.Length) == 0) return;
         Recipient = null;
@@ -178,16 +178,26 @@ public sealed class GroupChatInput : ChatInput {
         return [.. state.Detail.Participants
             .Where(p => !p.IsMain && p.State is not (GroupChatStates.Left or GroupChatStates.Failed))
             .Select(p => new ParticipantMention(p.ParticipantId, name(p), p.Vendor,
-                _vendorCapabilities?.GetValueOrDefault(p.Vendor)?.Contains(HostedVendorCapabilities.AskReadOnly) == true))];
+                _vendorCapabilities?.GetValueOrDefault(p.Vendor)?.Contains(HostedVendorCapabilities.AskReadOnly) == true, DetailOf(p)))];
     }
 
-    /// Who a text opening with a typed "@name" addresses, by label or vendor id, ignoring case: the main as <see cref="TheMain"/>,
-    /// a guest as its <see cref="ParticipantMention"/>, an invitable harness as its <see cref="InviteMention"/>. The longest
-    /// name wins; on a tie the main does, then a guest.
+    /// Model and effort, each left out when unknown; the "default" effort says nothing.
+    static string? DetailOf(GroupChatParticipantDto p) {
+        string?[] parts = [p.Model, string.Equals(p.Effort, "default", StringComparison.OrdinalIgnoreCase) ? null : p.Effort];
+        var shown = parts.Where(part => !string.IsNullOrWhiteSpace(part)).ToList();
+
+        return shown.Count == 0 ? null : string.Join(" · ", shown);
+    }
+
+    /// Who a text opening with a typed "@handle" addresses: the whole token after the @, less trailing punctuation, matched
+    /// exactly, ignoring case, against each name's handle and vendor id. The main is <see cref="TheMain"/>, a guest its
+    /// <see cref="ParticipantMention"/>, an invitable harness its <see cref="InviteMention"/>; on a tie the main wins, then a
+    /// guest. A token nobody has addresses nobody, never a shorter name it starts with.
     object? Addressed(string text) {
         var trimmed = text.TrimStart();
         if (!trimmed.StartsWith('@')) return null;
-        var rest = trimmed.AsSpan(1);
+        var end = trimmed.IndexOfAny([' ', '\t', '\n', '\r']);
+        var token = (end < 0 ? trimmed[1..] : trimmed[1..end]).TrimEnd(',', ':', ';', '.', '!', '?');
         List<(string Name, object Target)> names = [];
         if (Read is { IsOpen: true, Main: { } main } read) {
             names.Add((GroupTimeline.Names(read.Entries, _agentLabel)(main), TheMain));
@@ -202,15 +212,8 @@ public sealed class GroupChatInput : ChatInput {
             names.Add((invite.Display, invite));
             names.Add((invite.Vendor, invite));
         }
-        object? best = null;
-        var bestLength = 0;
-        foreach (var (name, target) in names) {
-            if (name.Length <= bestLength || !rest.StartsWith(name, StringComparison.OrdinalIgnoreCase)) continue;
-            if (rest.Length > name.Length && char.IsLetterOrDigit(rest[name.Length])) continue;
-            best = target;
-            bestLength = name.Length;
-        }
-        return best;
+        return token.Length == 0 ? null
+            : names.FirstOrDefault(n => string.Equals(MentionHandles.Of(n.Name), token, StringComparison.OrdinalIgnoreCase)).Target;
     }
 
     static readonly object TheMain = new();
