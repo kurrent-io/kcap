@@ -71,12 +71,13 @@ public class MainWindowViewModelTests {
         return (vm, home, tmp);
     }
 
-    static WorkspaceViewModel NewWorkspace(FakeDaemonClientService service, string agentId, IPullRequestSource? pullRequests = null, ComposerDrafts? drafts = null) {
+    static WorkspaceViewModel NewWorkspace(FakeDaemonClientService service, string agentId, IPullRequestSource? pullRequests = null, ComposerDrafts? drafts = null,
+            ScriptedLocalControlOps? ops = null, FakeTimeProvider? time = null) {
         var (actions, _) = NewActions(service);
         var attach = new FakeTerminalAttachClientFactory();
         return new WorkspaceViewModel(
-            agentId, service, actions, attach.Factory, () => new FakeTerminalSurface(), new FakeTimeProvider(), new RecordingOpener(),
-            new FakePermissionService(), new FakeWorkContextSource(), new ScriptedLocalControlOps(), new NoAttachmentUploader(), pullRequests: pullRequests, drafts: drafts);
+            agentId, service, actions, attach.Factory, () => new FakeTerminalSurface(), time ?? new FakeTimeProvider(), new RecordingOpener(),
+            new FakePermissionService(), new FakeWorkContextSource(), ops ?? new ScriptedLocalControlOps(), new NoAttachmentUploader(), pullRequests: pullRequests, drafts: drafts);
     }
 
     static HistoryImportRun ImportRun(int expected, int passes) =>
@@ -339,6 +340,75 @@ public class MainWindowViewModelTests {
                 await Assert.That(ChatOf(vm.CurrentWorkspace)!.ComposerText).IsEqualTo("half a thought");
                 var left = startRemote ? AgentOrigin.Remote : AgentOrigin.Local;
                 await Assert.That(drafts.Get(left, "a1")).IsEqualTo("");
+            } finally {
+                var current = vm.CurrentWorkspace;
+                vm.CloseWorkspace();
+                if (current is not null) await current.TeardownAsync();
+            }
+        });
+    }
+
+    /// Pins that a send the lane it went out on never confirmed comes back to the composer when the open session
+    /// rebinds to its other lane, with the notice that says why, instead of leaving with the disposed tab.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_origin_handoff_returns_an_unconfirmed_send_to_the_composer(bool startRemote) {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            using var host = new RemoteHost();
+            using var tmp = new TempDir();
+            host.Lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.Connected, Subject: "u1", Epoch: 1));
+            host.Detail = new(RemoteFixtures.Detail());
+            var drafts = new ComposerDrafts();
+            var ops = new ScriptedLocalControlOps();
+            var time = new FakeTimeProvider();
+            var service = new FakeDaemonClientService();
+            service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, ["input/1"]));
+            var transcript = tmp.CreateFile("t.jsonl", ["""{"type":"assistant","message":{"content":[{"type":"text","text":"Ready"}]}}"""]);
+            var dto = WorkspaceFixtures.Agent("a1", "claude", hasTerminal: false, "/repos/kcap-cli", sessionId: "s1") with { TranscriptPath = transcript };
+            service.Agents.AddOrUpdate(dto);
+            var localRow = AgentRow.FromLocal(dto, new RepoIdentity("path:/repos/kcap-cli", "kcap-cli"));
+            if (!startRemote) host.Directory.Rows.AddOrUpdate(localRow);
+            var vm = NewVm(service,
+                workspaceFactory: id => NewWorkspace(service, id, drafts: drafts, ops: ops, time: time),
+                originOf: _ => startRemote ? AgentOrigin.Remote : AgentOrigin.Local,
+                remoteWorkspaceFactory: id => host.New(id, "s1", drafts: drafts),
+                trackWorkspaceTeardown: teardown => _ = teardown(), directory: host.Directory);
+            static ChatTabViewModel? ChatOf(ISessionWorkspace? workspace) => workspace switch {
+                WorkspaceViewModel local => local.Chat,
+                RemoteSessionViewModel remote => remote.Chat,
+                _ => null,
+            };
+            try {
+                vm.OpenSession("a1", startRemote ? AgentOrigin.Remote : AgentOrigin.Local);
+                var before = vm.CurrentWorkspace!;
+                await WorkspaceFixtures.WaitUntilAsync(() => {
+                    host.Time.Advance(ChatTabViewModel.PollInterval);
+                    time.Advance(ChatTabViewModel.PollInterval);
+                    return ChatOf(before) is { HasSeed: true } chat && chat.ComposerHint.StartsWith("Enter sends", StringComparison.Ordinal);
+                }, what: "a chat ready to send");
+                if (!startRemote) ops.QueueSendText(new SendTextResult(true, null, null, null));
+                ChatOf(before)!.ComposerText = "Reply with the word cobalt.";
+                await ChatOf(before)!.SendCommand.Execute();
+                await Assert.That(ChatOf(before)!.QueuedMessages.Count).IsEqualTo(1);
+
+                if (startRemote) {
+                    host.Directory.ProvenTwins.Add("a1");
+                    host.Directory.Rows.AddOrUpdate(localRow);
+                    host.Directory.Rows.Remove("remote:a1");
+                } else {
+                    host.Directory.Rows.AddOrUpdate(AgentRow.FromRemote(new AgentInstanceDto {
+                        AgentId = "a1", SessionId = "s1", Status = "Running", DaemonName = "work-mac", OwnerUserId = "u1", Vendor = "claude",
+                    }));
+                    host.Directory.Rows.Remove("local:a1");
+                }
+
+                await WorkspaceFixtures.WaitUntilAsync(() => !ReferenceEquals(vm.CurrentWorkspace, before) && ChatOf(vm.CurrentWorkspace) is not null,
+                    what: "rebound chat tab");
+                var after = ChatOf(vm.CurrentWorkspace)!;
+                await WorkspaceFixtures.WaitUntilAsync(() => after.ComposerHint == QueuedChatMessage.ReturnedNote, what: "the returned-send notice");
+                await Assert.That(after.ComposerText).IsEqualTo("Reply with the word cobalt.");
             } finally {
                 var current = vm.CurrentWorkspace;
                 vm.CloseWorkspace();
