@@ -1,10 +1,11 @@
+using System.Text.RegularExpressions;
 using Capacitor.Client.GroupChats;
 using Capacitor.Remote.Models;
 
 namespace Capacitor.App.ViewModels.GroupChats;
 
 /// App-owned group chat copy; a refusal code never reaches the user as is.
-public static class GroupChatCopy {
+public static partial class GroupChatCopy {
     /// Empty for a refusal that means the change already happened: the caller re-reads and treats it as done.
     /// <param name="recipientLabel">The guest a question went to.</param>
     public static string Refusal(string? code, string agentLabel, string daemonName, string? recipientLabel = null) => code switch {
@@ -77,7 +78,7 @@ public static class GroupChatCopy {
     };
 
     public static string AskFailed(string agentLabel, string? reason) =>
-        string.IsNullOrWhiteSpace(reason) ? $"{agentLabel} couldn't answer" : $"{agentLabel} couldn't answer: {reason}";
+        Quotable(reason) is { } quoted ? $"{agentLabel} couldn't answer: {quoted}" : $"{agentLabel} couldn't answer";
 
     public static string AskNotResumable(string agentLabel) => $"{agentLabel}'s session couldn't be resumed to answer. Retry once it can.";
 
@@ -100,8 +101,34 @@ public static class GroupChatCopy {
     public static string WaitingOnUser(string agentLabel, string blocker) => blocker == GroupChatTurnBlockers.Question
         ? $"{agentLabel} is waiting for your answer" : $"{agentLabel} is waiting for your approval";
 
-    public static string TurnFailed(string agentLabel, string? reason) =>
-        string.IsNullOrWhiteSpace(reason) ? $"{agentLabel} couldn't finish" : $"{agentLabel} couldn't finish: {reason}";
+    /// A bare failure code the server sends when it has no detail reads as its own sentence; a code this app doesn't know
+    /// reads as the generic one, never as the code.
+    public static string TurnFailed(string agentLabel, string? reason) => reason switch {
+        GroupChatTurnFailureCodes.NotDelivered => $"Your message didn't reach {agentLabel}",
+        GroupChatTurnFailureCodes.AgentStopped => $"{agentLabel} stopped before answering",
+        GroupChatTurnFailureCodes.SessionMoved => $"{agentLabel} moved to another session before answering",
+        GroupChatTurnFailureCodes.GroupClosed => $"The conversation closed before {agentLabel} answered",
+        GroupChatTurnFailureCodes.MessageTooLargeForTransport => $"Your message is too large to send to {agentLabel}. Shorten it and try again.",
+        GroupChatTurnFailureCodes.SliceUnavailable => $"kcap couldn't prepare the conversation for {agentLabel}. Try again.",
+        GroupChatTurnFailureCodes.HostNotResumable => NotResumable(agentLabel),
+        GroupChatTurnFailureCodes.RecipientBecameMain => AskRecipientBecameMain(agentLabel),
+        _ => Quotable(reason) is { } quoted ? $"{agentLabel} couldn't finish: {quoted}" : $"{agentLabel} couldn't finish",
+    };
+
+    /// The reason to quote after a colon: null when blank or a bare snake_case code, which is never user-facing.
+    static string? Quotable(string? reason) =>
+        string.IsNullOrWhiteSpace(reason) || BareCode().IsMatch(reason) ? null : reason;
+
+    [GeneratedRegex("^[a-z0-9]+(_[a-z0-9]+)+$")]
+    private static partial Regex BareCode();
+
+    /// Why a turn that has waited past 20 s has not been sent; null for a reason this app doesn't know.
+    public static string? WaitingBecause(string agentLabel, string? reason) => reason switch {
+        GroupChatTurnWaitReasons.AgentBusy => $"{agentLabel} is still finishing its last turn",
+        GroupChatTurnWaitReasons.QuestionOpen => $"Waiting for your answer to {agentLabel}'s question",
+        GroupChatTurnWaitReasons.DaemonOffline => "Your daemon is offline",
+        _ => null,
+    };
 
     public static string NotResumable(string agentLabel) =>
         $"{agentLabel} couldn't be resumed with the conversation's tools, so it kept its own session. Send again to use it as it is.";

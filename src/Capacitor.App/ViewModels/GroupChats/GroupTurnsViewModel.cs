@@ -183,7 +183,7 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
 
         if (isAsk)
             return turn.State switch {
-                GroupChatStates.Waiting => Cancel($"Waiting for {agent} to answer"),
+                GroupChatStates.Waiting => Cancel(GroupChatCopy.WaitingBecause(agent, turn.Reason) ?? $"Waiting for {agent} to answer"),
                 GroupChatStates.Running => Cancel($"{agent} is answering", StopAction, running: true),
                 GroupChatStates.Held => Cancel("Waiting for approval"),
                 GroupChatStates.Unclear => Unclear($"{agent} stopped without a clear answer"),
@@ -203,7 +203,8 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
             };
 
         return turn.State switch {
-            GroupChatStates.Waiting => Cancel(anotherRunning ? $"Queued for {agent}" : $"Waiting for {agent}"),
+            GroupChatStates.Waiting => Cancel(GroupChatCopy.WaitingBecause(agent, turn.Reason)
+                ?? (anotherRunning ? $"Queued for {agent}" : $"Waiting for {agent}")),
             GroupChatStates.Running => Cancel($"{agent} is working", StopAction, running: true),
             GroupChatStates.Held => Cancel("Waiting for approval"),
             GroupChatStates.Unclear => Unclear($"{agent} stopped without a clear finish"),

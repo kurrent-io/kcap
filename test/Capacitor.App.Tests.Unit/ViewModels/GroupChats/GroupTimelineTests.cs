@@ -369,6 +369,27 @@ public class GroupTimelineTests {
     }
 
     [Test]
+    [Arguments(GroupChatTurnFailureCodes.AgentStopped, "Codex stopped before answering")]
+    [Arguments(GroupChatTurnFailureCodes.GroupClosed, "The conversation closed before Codex answered")]
+    [Arguments(GroupChatTurnFailureCodes.MessageTooLargeForTransport, "Your message is too large to send to Codex. Shorten it and try again.")]
+    public async Task A_failure_entry_that_is_a_bare_code_reads_as_its_copy(string code, string expected) {
+        var turnId = Guid.NewGuid();
+        var detail = Detail() with {
+            Turns = [new() {
+                TurnId = turnId, ParticipantId = "codex", Kind = GroupChatTurnKinds.Main, MessageId = Guid.NewGuid(),
+                State = GroupChatStates.Failed, Reason = code, RequestedAt = T0,
+            }],
+        };
+        var failed = new GroupChatEntryDto {
+            Cursor = "3", Kind = GroupChatEntryKinds.TurnFailed, At = T0.AddSeconds(10), TurnId = turnId, Text = code,
+        };
+        var built = GroupTimeline.Build(new(detail, [failed],
+            new Dictionary<string, IReadOnlyList<ProjectedLine>> { [HostSession] = [], [CodexSession] = [] }), Label);
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { expected }, CollectionOrdering.Matching);
+    }
+
+    [Test]
     [Arguments(true, "codex: command not found", "Codex couldn't start: codex: command not found")]
     [Arguments(true, GroupChatTurnFailureCodes.LaunchFailed, "Codex couldn't start")]
     [Arguments(false, "codex: command not found", "An agent couldn't start: codex: command not found")]
