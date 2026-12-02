@@ -62,6 +62,32 @@ public class AgentOrchestratorStopKeepingSessionTests {
         await Assert.That(asked).IsEquivalentTo(expected);
     }
 
+    /// <summary>The daemon reaches the watcher where a hook under its config root put it, the <c>watchers</c> directory
+    /// beside its config: it marks the kept agent there and the watcher process gets SIGTERM.</summary>
+    [Test, ExcludeOn(TUnit.Core.Enums.OS.Windows)]
+    public async Task A_kept_stop_signals_the_watcher_the_hook_started_under_the_config_root() {
+        ConfigRoot? root = null;
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            extraRuntimeFactories: [new InPlaceResumeFactory(true)], configure: c => { c.Store = Store.Store; root = c.ConfigRoot; });
+        var agent = Seed(orch, "host");
+        agent.SessionId = "01a23566-f474-7f30-9a1c-727096da71ac";
+        const string key = "01a23566f4747f309a1c727096da71ac";
+        var watchers = Directory.CreateDirectory(root!.Path("watchers")).FullName;
+        using var watcher = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("/bin/sleep", "30") { UseShellExecute = false })!;
+
+        try {
+            await File.WriteAllTextAsync(Path.Combine(watchers, $"{key}.pid"), $"{watcher.Id}\n{PidIdentity.Capture(watcher.Id)}\n");
+
+            await Keep(orch, "host");
+            await watcher.WaitForExitAsync().WaitAsync(HangGuard);
+
+            await Assert.That(await File.ReadAllTextAsync(Path.Combine(watchers, $"{key}.kept-stop"))).IsEqualTo("host");
+        } finally {
+            if (!watcher.HasExited) watcher.Kill();
+        }
+    }
+
     /// <summary>A keep whose agent survives its terminate falls back to an ordinary stop: its watcher is already asked to
     /// stop, so a session left kept would stay open with nothing recording or ending it. The daemon's own end covers it
     /// once the agent goes.</summary>
