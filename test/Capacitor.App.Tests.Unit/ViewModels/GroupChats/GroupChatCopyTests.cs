@@ -74,8 +74,13 @@ public class GroupChatCopyTests {
     [Arguments(GroupChatTurnWaitReasons.AgentBusy, "Codex is still finishing its last turn")]
     [Arguments(GroupChatTurnWaitReasons.QuestionOpen, "Waiting for your answer to Codex's question")]
     [Arguments(GroupChatTurnWaitReasons.DaemonOffline, "Your daemon is offline")]
+    [Arguments(GroupChatTurnWaitReasons.Queued, "Queued behind another turn")]
     [Arguments("some_future_reason", null)]
     [Arguments(null, null)]
     public async Task A_waiting_turns_reason_reads_in_plain_words(string? reason, string? expected) =>
         await Assert.That(GroupChatCopy.WaitingBecause("Codex", reason)).IsEqualTo(expected);
+
+    [Test]
+    public async Task A_queued_turn_names_the_agent_whose_turn_it_waits_behind() =>
+        await Assert.That(GroupChatCopy.WaitingBecause("Codex", GroupChatTurnWaitReasons.Queued, ahead: "Claude 2")).IsEqualTo("Queued behind Claude 2's current turn");
 }
