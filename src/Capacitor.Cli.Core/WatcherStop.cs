@@ -30,6 +30,26 @@ public static partial class WatcherStop {
         }
     }
 
+    /// <summary>Records that the daemon stopped <paramref name="agentId"/> keeping its session for a relaunch, so an end the
+    /// agent's own hook hands over as it exits is not taken for the session's.</summary>
+    public static void MarkKept(WatcherPaths paths, string key, string agentId) {
+        try {
+            Directory.CreateDirectory(paths.Directory);
+            File.WriteAllText(paths.KeptStopFile(key), agentId);
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            // Without the mark that end is posted, as it is for any stop.
+        }
+    }
+
+    /// <summary>The agent last stopped keeping <paramref name="key"/>'s session, or null.</summary>
+    public static string? KeptAgent(WatcherPaths paths, string key) {
+        try {
+            return File.ReadAllText(paths.KeptStopFile(key)).Trim() is { Length: > 0 } agentId ? agentId : null;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+            return null;
+        }
+    }
+
     static bool SignalTerm(int pid) {
         if (OperatingSystem.IsWindows()) return false;
 

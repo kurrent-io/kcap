@@ -53,12 +53,12 @@ public class AgentOrchestratorStopKeepingSessionTests {
         var agent = Seed(orch, "host", runtime);
         agent.SessionId = "01a23566-f474-7f30-9a1c-727096da71ac";
         List<(string Key, int StopsBefore)> asked = [];
-        orch.RequestSessionWatcherStop = key => { lock (runtime.StopCalls) asked.Add((key, runtime.StopCalls.Count)); };
+        orch.RequestSessionWatcherStop = (key, agentId) => { lock (runtime.StopCalls) asked.Add(($"{key}/{agentId}", runtime.StopCalls.Count)); };
 
         if (keep) await Keep(orch, "host");
         else await orch.HandleServerStopAgentForTest("host").WaitAsync(HangGuard);
 
-        List<(string, int)> expected = keep ? [("01a23566f4747f309a1c727096da71ac", 0)] : [];
+        List<(string, int)> expected = keep ? [("01a23566f4747f309a1c727096da71ac/host", 0)] : [];
         await Assert.That(asked).IsEquivalentTo(expected);
     }
 

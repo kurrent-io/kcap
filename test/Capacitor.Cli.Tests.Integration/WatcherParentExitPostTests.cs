@@ -475,6 +475,29 @@ public class WatcherParentExitPostTests : IDisposable {
         await Assert.That(successor.ParentPid).IsEqualTo(Environment.ProcessId);
     }
 
+    /// <summary>An end the Codex hook hands over as the daemon stops its agent keeping the session is that run's exit, not
+    /// the session's: the relaunched agent carries the session on. An end another run of the session hands over is still
+    /// posted.</summary>
+    [Test]
+    [Arguments("agent-1", false)]
+    [Arguments("agent-2", true)]
+    public async Task A_handed_end_of_an_agent_stopped_keeping_its_session_is_dropped(string kept, bool posted) {
+        AnswerAuth();
+        _server.Given(Request.Create().WithPath("/hooks/session-end/codex").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"generate_whats_done":false}"""));
+        var sessionId = Guid.NewGuid().ToString("N");
+        var paths     = WatcherPaths.FromEnvironment(Config.Root);
+        WatcherStop.MarkKept(paths, sessionId, kept);
+        Core.Harness.HandedSessionEndRequest.Write(paths, sessionId,
+            """{"hook_event_name":"SessionEnd","reason":"other","agent_host_id":"agent-1"}""", _server.Url, vendor: "codex");
+        var handed = Core.Harness.HandedSessionEndRequest.TryClaim(paths, sessionId, "test")!;
+
+        await Watch().SettleHandedEndsAsync(sessionId, "/tmp/fake.jsonl", cwd: null, "codex", repository: null, run: null, handed);
+
+        await Assert.That(_server.FindLogEntries(Request.Create().WithPath("/hooks/session-end/codex").UsingPost()).Count).IsEqualTo(posted ? 1 : 0);
+        await Assert.That(File.Exists(handed.ClaimedPath)).IsFalse();
+    }
+
     /// <summary>A person who disabled the session gets neither its children's stops nor its end: the claim just goes.</summary>
     [Test]
     public async Task A_handed_end_of_a_disabled_session_is_dropped_unsent() {
