@@ -243,7 +243,7 @@ internal partial class AgentOrchestrator {
         if (agentId.Length == 0) {
             var all       = _agents.Values.ToList();
             var eligible  = all.Where(a => force || a.Kind == LaunchKind.Default).ToList();
-            var results   = await Task.WhenAll(eligible.Select(StopAgentCoreAsync));
+            var results   = await Task.WhenAll(eligible.Select(a => StopAgentCoreAsync(a)));
             var stopped   = eligible.Zip(results, (a, ok) => $"{a.Id}\t{StatusText(ok)}");
 
             // The exact negation of the eligible predicate above — not a set difference.

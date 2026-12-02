@@ -32,15 +32,17 @@ internal partial class AgentOrchestrator {
         }
     }
 
+    /// <summary>Whether this daemon can reopen a session of <paramref name="vendor"/> in place; a stop keeping a session for
+    /// the server's relaunch asks the same.</summary>
+    bool ResumesInPlace(string vendor) =>
+        _runtimeFactories.TryGetValue(vendor.ToLowerInvariant(), out var factory) && factory.SupportsRestartResume(null) && factory.IsAvailable();
+
     /// <summary>Why the session cannot be resumed natively in <paramref name="directory"/> under the store it was
     /// recorded with, or null when it can. The probe and the launch run this same check. A group's held tree is not the
     /// user's checkout: holding it, not the borrow allow-list, admits it, so <paramref name="authorizeDirectory"/> is false.</summary>
     internal async Task<string?> InPlaceResumeRefusalAsync(
             string vendor, string sessionId, string directory, string? accountId, string? configDir, bool authorizeDirectory = true) {
-        if (NativeResumeId.For(vendor, sessionId) is null
-         || !_runtimeFactories.TryGetValue(vendor.ToLowerInvariant(), out var factory)
-         || !factory.SupportsRestartResume(null) || !factory.IsAvailable())
-            return ResumeInPlaceRefusals.UnsupportedVendor;
+        if (NativeResumeId.For(vendor, sessionId) is null || !ResumesInPlace(vendor)) return ResumeInPlaceRefusals.UnsupportedVendor;
 
         if (SessionId.Parse(SessionIds.Canonical(sessionId)) is { } session && HostsSession(session)) return ResumeInPlaceRefusals.SourceActive;
 

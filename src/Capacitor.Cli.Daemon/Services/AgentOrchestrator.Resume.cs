@@ -294,7 +294,8 @@ internal partial class AgentOrchestrator {
         if (StoreFor(agent.Id) is not { } ledger || !IsLedgered(agent)) return false;
 
         lock (_ledgerLock) {
-            if (agent.IsCleanupStarted) return false;
+            // A kept agent's entry is gone; the server relaunches it.
+            if (agent.IsCleanupStarted || agent.PendingEndReason == StoppedKeepingSessionReason) return false;
 
             var now         = _time.GetUtcNow();
             var clock       = agent.ActivityClock.Snapshot();

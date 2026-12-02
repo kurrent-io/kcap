@@ -1159,6 +1159,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     bool IsKnownStopTarget(string agentId) =>
         !string.IsNullOrEmpty(agentId)
      && (_agents.ContainsKey(agentId)
+      || _keptSessions.ContainsKey(agentId)
       || _attachments?.Holds(agentId) == true
       || (_pidRecords?.Exists(agentId) ?? false)
       || _resumeCandidates.ContainsKey(agentId)
@@ -1523,6 +1524,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// <summary>The end reason of a server stop that keeps the session for a relaunch; like a park, the finalizer sends no
     /// <c>EndAgentSession</c> for it.</summary>
     internal const string StoppedKeepingSessionReason = "agent_stopped_keeping_session";
+
+    /// <summary>The stop code an agent whose session was kept unregisters with, so the server can tell a keep from an end.</summary>
+    internal const string KeptSessionStopDetail = "kept_session";
 
     /// <summary>The end reason stamped when the server REJECTS a park — the reviewer is
     /// then ended normally (session-end fires) rather than parked, so this must NOT be
@@ -4546,7 +4550,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // ReviewerParkedResumableReason here) skips only this hosted session-end: its Codex app-server thread has to
             // survive for a later thread/resume, and the server closes it. Every other teardown step still runs, so the
             // slot is freed exactly as a reap frees it.
-            if (!agent.IsServerSilent && agent.PendingEndReason is not (ReviewerParkedResumableReason or StoppedKeepingSessionReason)) {
+            // A later ordinary stop decides under the same lock, so it either turns the keep back before this check or finds
+            // the kept session here afterwards and ends it itself.
+            bool kept;
+            lock (_ledgerLock) {
+                kept = agent.PendingEndReason == StoppedKeepingSessionReason;
+                if (kept) _keptSessions[agent.Id] = agent.SessionId;
+            }
+
+            if (!agent.IsServerSilent && !kept && agent.PendingEndReason != ReviewerParkedResumableReason) {
                 var endTask = _server.EndAgentSessionAsync(agent.Id, agent.PendingEndReason);
 
                 try {
@@ -4767,6 +4779,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
     /// <summary>The server's stop for a relaunch into the same session, on the lane every server stop takes.</summary>
     async Task HandleStopAgentKeepingSession(StopAgentKeepingSessionCommand cmd) {
+        if (string.IsNullOrEmpty(cmd.AgentId)) {
+            LogKeepingStopWithoutAgent();
+            return;
+        }
+
         var proc = SnapshotProcessorReservingInlineSlot();
 
         if (proc is null) {
@@ -4782,22 +4799,35 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     }
 
     /// <summary>An ordinary stop that sends no <c>EndAgentSession</c>, so the server can claim the session for a resume;
-    /// the worktree a group holds outlives the agent as it does for any stop. Only a vendor that reopens a session on
-    /// resume keeps it: any other would leave an active session nothing can continue. An end a stop or reap already
-    /// stamped stands.</summary>
-    Task StopKeepingSessionAsync(string agentId) {
-        if (_agents.TryGetValue(agentId, out var agent) && !agent.IsPrivate
-         && _runtimeFactories.TryGetValue(agent.Vendor, out var factory) && factory.SupportsRestartResume(agent.RuntimeTransport)) {
-            lock (_ledgerLock) {
-                if (!agent.StopRequested && agent.PendingEndReason == "agent_exited") {
-                    agent.PendingEndReason = StoppedKeepingSessionReason;
-                    agent.StopDetail     ??= "agent_stopped";
-                }
-            }
+    /// the worktree a group holds outlives the agent as it does for any stop. Only a vendor that resumes in place keeps it:
+    /// any other would leave an active session nothing can continue. An end a stop or reap already decided stands.</summary>
+    Task StopKeepingSessionAsync(string? agentId) {
+        if (string.IsNullOrEmpty(agentId)) {
+            LogKeepingStopWithoutAgent();
+            return Task.CompletedTask;
         }
 
-        return HandleStopAgent(agentId);
+        return HandleStopAgent(agentId, keepSession: true);
     }
+
+    /// <summary>Agents whose kept session the finalizer let go without an end, to the session they ran.</summary>
+    readonly ConcurrentDictionary<string, string?> _keptSessions = new(StringComparer.Ordinal);
+
+    /// <summary>A later ordinary stop of an agent whose session was kept ends that session, unless an agent on this daemon
+    /// has resumed it since. Started, not awaited: the end retries across reconnects and must not hold the lane.</summary>
+    void EndKeptSession(string agentId) {
+        string? sessionId;
+        lock (_ledgerLock) {
+            if (!_keptSessions.TryRemove(agentId, out sessionId)) return;
+        }
+
+        if (sessionId is not null && SessionId.Parse(SessionIds.Canonical(sessionId)) is { } session && HostsSession(session)) return;
+
+        ObserveEndSessionInBackground(_server.EndAgentSessionAsync(agentId, "agent_stopped"), agentId);
+    }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "StopAgentKeepingSession named no agent; ignored")]
+    partial void LogKeepingStopWithoutAgent();
 
     /// <summary>The stop half of a WON claim, split out from <see cref="ReapReviewerAsync"/> so the
     /// re-check below is independently testable. <see cref="HandleStopAgent"/> re-resolves
@@ -4996,10 +5026,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// The internal callers deliberately bypass the lane: they already run off-pump and are
     /// concurrency-safe via the per-agent single-flight teardown latch, and routing them through the lane
     /// would let a parked consent prompt delay reviewer reaping — the exact inversion of its purpose.</summary>
-    internal async Task HandleStopAgent(string agentId) {
+    internal async Task HandleStopAgent(string agentId, bool keepSession = false) {
         if (_attachments?.Stop(agentId) == true) return;
 
         if (!_agents.TryGetValue(agentId, out var agent)) {
+            if (!keepSession) EndKeptSession(agentId);
+
             // An agent a restart left resuming or interrupted has only its ledger entry; a private one is
             // never the server's to stop. One whose resume published since the miss is stopped as live.
             var discard = TryReadLedger(agentId) is { Launch.IsPrivate: false } ? DiscardResumeEntry(agentId) : default;
@@ -5025,7 +5057,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // comes from the owner of the 0600 socket, not from the server.
         if (agent.IsPrivate) return;
 
-        await StopAgentCoreAsync(agent);
+        await StopAgentCoreAsync(agent, keepSession);
     }
 
     /// <summary>Test-only: awaited inside <see cref="DeliverInputAsync"/>'s section in the window between
@@ -5053,15 +5085,35 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// <see cref="IHostedAgentRuntime.TerminateAsync"/>; false if that confirmation never lands
     /// or any step above throws.
     /// </summary>
-    async Task<bool> StopAgentCoreAsync(AgentInstance agent) {
+    async Task<bool> StopAgentCoreAsync(AgentInstance agent, bool keepSession = false) {
         var agentId = agent.Id;
+        var endKept = false;
+        // Probed outside the lock: availability can look for the vendor's binary.
+        var keeps   = keepSession && ResumesInPlace(agent.Vendor);
 
         // A resume still being judged ends like any stopped agent; a shutdown's own resume mark stays.
         lock (_ledgerLock) {
+            if (keepSession) {
+                // The server relaunches a kept agent itself, so no later daemon may resume it from its entry.
+                if (keeps && !agent.StopRequested && agent.PendingEndReason == "agent_exited") {
+                    agent.PendingEndReason = StoppedKeepingSessionReason;
+                    agent.StopDetail       = KeptSessionStopDetail;
+                    DeleteLedger(agentId);
+                }
+            } else if (_keptSessions.ContainsKey(agentId)) {
+                // Any other stop ends a kept session: after the finalizer let it go, here; before, by turning the keep back.
+                endKept = true;
+            } else if (agent.PendingEndReason == StoppedKeepingSessionReason) {
+                agent.PendingEndReason = "agent_exited";
+                if (agent.StopDetail == KeptSessionStopDetail) agent.StopDetail = null;
+            }
+
             agent.StopRequested = true;
             if (!_shutdownCts.IsCancellationRequested) agent.ResumePending = false;
             agent.StopsInFlight++;
         }
+
+        if (endKept) EndKeptSession(agentId);
 
         try {
             LogStopping(agentId);
