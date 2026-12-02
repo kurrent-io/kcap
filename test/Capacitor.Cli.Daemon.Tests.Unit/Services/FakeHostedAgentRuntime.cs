@@ -87,6 +87,7 @@ sealed class FakeHostedAgentRuntime(string vendor, bool emitsTerminalOutput) : I
     public bool NeverExitsOnItsOwn { get; init; }
 
     public bool LostWorkAtResume { get; init; }
+    public bool RequiresSourceClaimBeforeFirstTurn { get; init; }
 
     public Task RequestGracefulStopAsync() {
         lock (StopCalls) StopCalls.Add("graceful");
