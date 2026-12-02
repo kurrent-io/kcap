@@ -13,6 +13,8 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 /// long-lived engine process holding one cascade, driven over its local API. Turns run one at a time, and a turn
 /// is over when the cascade reports IDLE after having reported RUNNING, or after the engine acknowledged a cancel
 /// of that turn.
+/// <para>The engine also runs the model on its own, when a command it put in the background finishes. A RUNNING with
+/// no turn open is such a run: it is a turn like any other, and queued input waits for it.</para>
 /// <para>Every permission prompt is answered exactly once: the engine never times one out, so a prompt left
 /// unanswered holds the turn forever.</para>
 /// </summary>
@@ -21,6 +23,7 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
     sealed class TurnState {
         public readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool SelfStarted;
         public bool SawRunning;
         public bool Accepted;
         public bool InterruptWanted;
@@ -70,6 +73,9 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     readonly Channel<PendingTurn>      _pendingTurns;
     readonly Lock                      _writeLock   = new();
     readonly Lock                      _stateLock   = new();
+    // Held across deciding a turn edge and stamping it on the clock, so two edges cannot reach the clock in the
+    // opposite order to the one they were decided in. Taken before _stateLock, never after.
+    readonly Lock                      _clockLock   = new();
     readonly SemaphoreSlim             _turnGate    = new(1, 1);
     readonly CancellationTokenSource   _ownerCts    = new();
     readonly TaskCompletionSource      _terminalTcs = new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -179,6 +185,12 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     public async Task WaitForTurnIdleAsync(CancellationToken ct) {
         await _turnGate.WaitAsync(ct).ConfigureAwait(false);
         _turnGate.Release();
+
+        while (SelfStartedTurn() is { } running) await running.Done.Task.WaitAsync(ct).ConfigureAwait(false);
+    }
+
+    TurnState? SelfStartedTurn() {
+        lock (_stateLock) return _turn is { SelfStarted: true } turn ? turn : null;
     }
 
     Task EnqueueTurn(string text, bool acknowledgeWrite, Guid? dispatchId = null) {
@@ -234,19 +246,36 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     async Task RunTurnAsync(PendingTurn pending, CancellationToken ct) {
         var turn = new TurnState();
 
-        lock (_stateLock) {
-            if (_terminal) {
-                pending.Written?.TrySetException(new InputNotAdmittedException("Antigravity engine runtime is terminal; this input was dropped."));
-                return;
+        try {
+            // The gate keeps user turns apart, so a turn already open here is one the engine started itself.
+            while (true) {
+                TurnState? ahead;
+
+                lock (_clockLock) {
+                    lock (_stateLock) {
+                        if (_terminal) {
+                            pending.Written?.TrySetException(new InputNotAdmittedException("Antigravity engine runtime is terminal; this input was dropped."));
+                            return;
+                        }
+
+                        ahead = _turn;
+                        if (ahead is null) _turn = turn;
+                    }
+
+                    if (ahead is null) ActivityClock?.SetTurnInFlight(true);
+                }
+
+                if (ahead is null) break;
+
+                await ahead.Done.Task.WaitAsync(ct).ConfigureAwait(false);
+
+                Task? aheadCancelling;
+                lock (_stateLock) aheadCancelling = ahead.CancelDone?.Task;
+
+                if (aheadCancelling is not null) await aheadCancelling.WaitAsync(ct).ConfigureAwait(false);
             }
 
-            _turn = turn;
-        }
-
-        Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), pending.Text) with { DispatchId = pending.DispatchId }, agentActivity: false);
-
-        try {
-            ActivityClock?.SetTurnInFlight(true);
+            Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), pending.Text) with { DispatchId = pending.DispatchId }, agentActivity: false);
 
             try {
                 using var bound  = new CancellationTokenSource(SendBound, _time);
@@ -283,12 +312,18 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
             if (cancelling is not null) await cancelling.WaitAsync(ct).ConfigureAwait(false);
         } finally {
-            lock (_stateLock) {
-                if (ReferenceEquals(_turn, turn)) _turn = null;
-            }
-
             pending.Written?.TrySetException(new InvalidOperationException("Antigravity engine runtime stopped before this input was delivered."));
-            ActivityClock?.SetTurnInFlight(false);
+
+            lock (_clockLock) {
+                bool settled;
+
+                lock (_stateLock) {
+                    if (ReferenceEquals(_turn, turn)) _turn = null;
+                    settled = _turn is null;
+                }
+
+                if (settled) ActivityClock?.SetTurnInFlight(false);
+            }
         }
     }
 
@@ -430,15 +465,28 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     void NoteRunStatus(string? status) {
         TurnState? finished = null;
 
-        lock (_stateLock) {
-            if (_turn is not { } turn) return;
+        lock (_clockLock) {
+            var opened = false;
 
-            if (status == RunningStatus) {
-                turn.SawRunning = true;
-            } else if (status == IdleStatus && (turn.SawRunning || turn.CancelLanded)) {
-                finished = turn;
-                _turn    = null;
+            lock (_stateLock) {
+                if (_terminal) return;
+
+                if (_turn is not { } turn) {
+                    if (status != RunningStatus) return;
+
+                    _turn  = new TurnState { SelfStarted = true, SawRunning = true, Accepted = true };
+                    opened = true;
+                } else if (status == RunningStatus) {
+                    turn.SawRunning = true;
+                } else if (status == IdleStatus && (turn.SawRunning || turn.CancelLanded)) {
+                    finished = turn;
+                    _turn    = null;
+                }
             }
+
+            // A user turn's end is stamped by its worker, once the turn's outstanding cancel has returned.
+            if (opened) ActivityClock?.SetTurnInFlight(true);
+            else if (finished is { SelfStarted: true }) ActivityClock?.SetTurnInFlight(false);
         }
 
         if (finished is null) return;
@@ -473,19 +521,21 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     bool EnterTerminal(int exitCode) {
         TurnState? turn;
 
-        lock (_stateLock) {
-            if (_terminal) return false;
+        lock (_clockLock) {
+            lock (_stateLock) {
+                if (_terminal) return false;
 
-            _terminal = true;
-            _exitCode = exitCode;
-            turn      = _turn;
-            _turn     = null;
-        }
+                _terminal = true;
+                _exitCode = exitCode;
+                turn      = _turn;
+                _turn     = null;
+            }
 
-        try {
-            ActivityClock?.SetTurnInFlight(false);
-        } catch (Exception ex) {
-            _logger.LogWarning(ex, "Antigravity engine: activity-clock callback threw while going terminal.");
+            try {
+                ActivityClock?.SetTurnInFlight(false);
+            } catch (Exception ex) {
+                _logger.LogWarning(ex, "Antigravity engine: activity-clock callback threw while going terminal.");
+            }
         }
 
         turn?.Done.TrySetResult();

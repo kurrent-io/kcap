@@ -661,4 +661,89 @@ public class AntigravityEngineRuntimeTests {
         await Assert.ThrowsAsync<NotSupportedException>(() => rt.SendRawInputAsync([1]));
         await Assert.That((rt.Vendor, rt.EmitsTerminalOutput, rt.Pid, rt.AcpSessionId)).IsEqualTo(("antigravity", false, 4242, "cascade-1"));
     }
+
+    static async Task Until(Func<bool> condition) {
+        var wall = Stopwatch.StartNew();
+
+        while (!condition()) {
+            if (wall.Elapsed > TimeSpan.FromSeconds(10)) throw new TimeoutException("Condition never held.");
+
+            await Task.Delay(10);
+        }
+    }
+
+    /// <summary>A RUNNING with no turn open is the engine re-invoking the model after a background command finished:
+    /// it must read as working, then as waiting once IDLE arrives. The user turn first makes the agent wait, so the
+    /// self-started run has a wait to clear.</summary>
+    [Test]
+    public async Task A_run_the_engine_starts_itself_is_a_turn_until_idle() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var clock  = new AgentActivityClock(new FakeTimeProvider());
+        rt.ActivityClock = clock;
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("build in the background");
+        stream.TryWrite(EngineFrames.CommandCall(1, "bg-1"));
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        await Idle(rt);
+        await Until(() => clock.AwaitingInput);
+
+        stream.TryWrite(EngineFrames.CommandResult(2, "bg-1", "DONE", "built"));
+        await Until(() => clock.TurnInFlight);
+        await Assert.That(clock.AwaitingInput).IsFalse();
+
+        stream.TryWrite(EngineFrames.Planner(3, "The build finished."));
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        await Until(() => !clock.TurnInFlight);
+        await Assert.That(clock.AwaitingInput).IsTrue();
+        await Assert.That(rt.HasExited).IsFalse();
+    }
+
+    [Test]
+    public async Task Escape_during_a_run_the_engine_started_itself_cancels_it() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var clock  = new AgentActivityClock(new FakeTimeProvider());
+        rt.ActivityClock = clock;
+        var stream = await client.NextSubscription();
+
+        stream.TryWrite(EngineFrames.CommandCall(1, "call-1"));
+        await Assert.That((await NextOf(rt, AcpEventKind.ToolCall)).ToolCallId).IsEqualTo("call-1");
+        await Until(() => clock.TurnInFlight);
+
+        await rt.SendSpecialKeyAsync("Escape");
+
+        var cancel = await client.NextCall("CancelCascadeInvocation");
+        await Assert.That(cancel.GetProperty("cascadeId").GetString()).IsEqualTo("cascade-1");
+
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        var settled = await NextOf(rt, AcpEventKind.ToolResult);
+        await Assert.That((settled.ToolCallId, settled.ToolIsError)).IsEqualTo(("call-1", true));
+        await Until(() => clock.AwaitingInput);
+        await Assert.That(clock.TurnInFlight).IsFalse();
+        await Assert.That(rt.HasExited).IsFalse();
+    }
+
+    [Test]
+    public async Task Input_sent_during_a_run_the_engine_started_itself_waits_for_it() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var clock  = new AgentActivityClock(new FakeTimeProvider());
+        rt.ActivityClock = clock;
+        var stream = await client.NextSubscription();
+        stream.TryWrite(EngineFrames.Status("RUNNING"));
+        await Until(() => clock.TurnInFlight);
+
+        var written = rt.SendUserInputAndWaitForWriteAsync("next");
+        var idle    = rt.WaitForTurnIdleAsync(CancellationToken.None);
+        await Task.Delay(200);
+        await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(0);
+        await Assert.That(written.IsCompleted).IsFalse();
+        await Assert.That(idle.IsCompleted).IsFalse();
+
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        await written.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(client.CallCount("SendUserCascadeMessage")).IsEqualTo(1);
+        await Assert.That(clock.TurnInFlight).IsTrue();
+    }
 }
