@@ -284,30 +284,10 @@ public sealed class CliTelemetry {
         try {
             if (!Enabled || !CommandEvents.IsReportable(command)) return;
 
-            var props = new JsonObject {
-                ["command"]     = CommandEvents.ReportableCommand(command),
-                ["exit_code"]   = exitCode,
-                ["duration_ms"] = durationMs,
-            };
-
-            if (CommandEvents.Subcommand(command, args) is { } sub) props["subcommand"] = sub;
-
-            var flags = CommandEvents.Flags(args);
-            if (flags.Length > 0) {
-                var arr = new JsonArray();
-                foreach (var f in flags) {
-                    // Not a collection expression, and not arr.Add(f) either: JsonArray.Add<T>(T)
-                    // binds whenever the argument's static type is narrower than JsonNode?, which
-                    // "f: string" is — so a bare Add(f) still pulls in the AOT-unsafe generic
-                    // overload. Only an argument statically typed JsonNode? selects the plain
-                    // Add(JsonNode?) instance method.
-                    JsonNode? node = JsonValue.Create(f);
-                    arr.Add(node);
-                }
-                props["flags"] = arr;
-            }
-
-            Capture("cli_command", props);
+            Capture(new CliCommandRanEvent(
+                CommandEvents.ReportableCommand(command), CommandEvents.Subcommand(command, args),
+                CliCommandRanEvent.ResultOf(exitCode), exitCode,
+                DurationBuckets.From(TimeSpan.FromMilliseconds(durationMs))));
         } catch { /* ignored */ }
     }
 

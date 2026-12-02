@@ -41,16 +41,33 @@ public class CliTelemetryTests {
     }
 
     [Test]
-    public async Task Record_command_emits_cli_command_with_exit_code() {
+    public async Task Record_command_emits_cli_command_ran_without_flags_or_milliseconds() {
         var probe = StartCapturing("daemon");
 
         probe.Telemetry.RecordCommand("daemon", ["daemon", "start", "--foreground"], exitCode: 0, durationMs: 42);
 
-        var e = probe.Only("cli_command");
+        var e = probe.Only("cli_command_ran");
         await Assert.That(e.Properties["command"]!.GetValue<string>()).IsEqualTo("daemon");
         await Assert.That(e.Properties["subcommand"]!.GetValue<string>()).IsEqualTo("start");
+        await Assert.That(e.Properties["result"]!.GetValue<string>()).IsEqualTo("success");
         await Assert.That(e.Properties["exit_code"]!.GetValue<int>()).IsEqualTo(0);
-        await Assert.That(e.Properties["duration_ms"]!.GetValue<long>()).IsEqualTo(42L);
+        await Assert.That(e.Properties["duration_bucket"]!.GetValue<string>()).IsEqualTo("lt_1s");
+        await Assert.That(e.Properties.ContainsKey("flags")).IsFalse();
+        await Assert.That(e.Properties.ContainsKey("duration_ms")).IsFalse();
+    }
+
+    [Test]
+    [Arguments(0, "success")]
+    [Arguments(130, "cancelled")]
+    [Arguments(1, "error")]
+    public async Task Record_command_maps_the_exit_code_to_a_result(int exitCode, string result) {
+        var probe = StartCapturing("status");
+
+        probe.Telemetry.RecordCommand("status", ["status"], exitCode, durationMs: 6_000);
+
+        var e = probe.Only("cli_command_ran");
+        await Assert.That(e.Properties["result"]!.GetValue<string>()).IsEqualTo(result);
+        await Assert.That(e.Properties["duration_bucket"]!.GetValue<string>()).IsEqualTo("5_30s");
     }
 
     // Started under a REPORTABLE command so the facade stays live, which means RecordCommand's own
@@ -67,7 +84,7 @@ public class CliTelemetryTests {
         probe.Telemetry.RecordCommand(
             "/Users/me/work/acme-private", ["/Users/me/work/acme-private"], exitCode: 1, durationMs: 3);
 
-        await Assert.That(probe.Only("cli_command").Properties["command"]!.GetValue<string>()).IsEqualTo("unknown");
+        await Assert.That(probe.Only("cli_command_ran").Properties["command"]!.GetValue<string>()).IsEqualTo("unknown");
     }
 
     [Test]
@@ -76,7 +93,7 @@ public class CliTelemetryTests {
 
         probe.Telemetry.RecordCommand("hook", ["hook", "--claude"], exitCode: 0, durationMs: 5);
 
-        await Assert.That(probe.Names.Contains("cli_command")).IsFalse();
+        await Assert.That(probe.Names.Contains("cli_command_ran")).IsFalse();
     }
 
     [Test]

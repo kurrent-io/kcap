@@ -208,3 +208,20 @@ No properties beyond the shared ones.
 | `step` | enum | `edition`, `install`, `signin`, `harnesses`, `intelligence`, `import`, `privacy`, `done`, `other` | The wizard page it closed on (desktop). |
 | `agents_configured` | int | 0 to 50 | How many coding agents setup connected. |
 | `duration_bucket` | enum | `lt_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `gt_10m` | How long setup took from its start. |
+
+## `cli_command_ran`
+
+- **Question:** Which commands are used, by version and OS, and which fail?
+- **Sources:** cli
+- **Fires:** A reportable command exits.
+- **Must not fire:** For hooks, `watch`, MCP servers or anything the desktop app spawns.
+- **Volume:** 5–30 per device per day; a dashboard check flags devices over 50
+- **Read by:** Command usage by version and OS
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `command` | enum | `--help`, `--version`, `-h`, `-v`, `agent`, `allow`, `artefact`, `cleanup`, `config`, `copilot-finalize`, `curate`, `cursor`, `cursor-verify-appendonly`, `daemon`, `disable`, `errors`, `eval`, `feedback`, `generate-title`, `generate-whats-done`, `grok-bot`, `help`, `hide`, `hook`, `ide`, `ignore`, `import`, `local`, `login`, `logout`, `mcp`, `muse-assistant`, `page`, `permission-request`, `plugin`, `profile`, `project`, `projects`, `recap`, `refresh-token`, `remap`, `repos`, `review`, `sessions`, `set-title`, `setup`, `sharing`, `status`, `uninstall`, `update`, `use`, `validate-plan`, `watch`, `whoami`, `unknown`, `other` | The command's verb. |
+| `subcommand` | enum | `add`, `apply`, `candidates`, `consent`, `delete`, `help`, `install`, `list`, `logs`, `open`, `publish`, `remove`, `restart`, `reviewer`, `set`, `share`, `show`, `start`, `status`, `stop`, `unset`, `other` | The subcommand, for verbs that take a fixed one. |
+| `result` | enum | `success`, `error`, `cancelled` | Exit 0 is `success`, 130 `cancelled`, anything else `error`. |
+| `exit_code` | int | 0 to 255 | The process exit code. |
+| `duration_bucket` | enum | `lt_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `gt_10m` | How long the command ran. |
