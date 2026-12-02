@@ -1,4 +1,5 @@
 using Capacitor.App.ViewModels.GroupChats;
+using Capacitor.Remote.Models;
 
 namespace Capacitor.App.Tests.Unit.ViewModels.GroupChats;
 
@@ -54,4 +55,27 @@ public class GroupChatCopyTests {
     [Test]
     public async Task A_failed_turn_without_a_reason_names_its_agent() =>
         await Assert.That(GroupChatCopy.TurnFailed("Codex", null)).IsEqualTo("Codex couldn't finish");
+
+    [Test]
+    [Arguments(GroupChatTurnFailureCodes.NotDelivered, "Your message didn't reach Codex")]
+    [Arguments(GroupChatTurnFailureCodes.AgentStopped, "Codex stopped before answering")]
+    [Arguments(GroupChatTurnFailureCodes.SessionMoved, "Codex moved to another session before answering")]
+    [Arguments(GroupChatTurnFailureCodes.GroupClosed, "The conversation closed before Codex answered")]
+    [Arguments(GroupChatTurnFailureCodes.MessageTooLargeForTransport, "Your message is too large to send to Codex. Shorten it and try again.")]
+    [Arguments(GroupChatTurnFailureCodes.SliceUnavailable, "kcap couldn't prepare the conversation for Codex. Try again.")]
+    [Arguments(GroupChatTurnFailureCodes.HostNotResumable, "Codex couldn't be resumed with the conversation's tools, so it kept its own session. Send again to use it as it is.")]
+    [Arguments(GroupChatTurnFailureCodes.RecipientBecameMain, "Codex became the main agent, so this question wasn't asked. Send it as a message instead.")]
+    [Arguments(GroupChatTurnFailureCodes.TurnFailed, "Codex couldn't finish")]
+    [Arguments("some_future_code", "Codex couldn't finish")]
+    public async Task A_failure_code_as_the_reason_reads_as_its_copy_never_the_code(string code, string expected) =>
+        await Assert.That(GroupChatCopy.TurnFailed("Codex", code)).IsEqualTo(expected);
+
+    [Test]
+    [Arguments(GroupChatTurnWaitReasons.AgentBusy, "Codex is still finishing its last turn")]
+    [Arguments(GroupChatTurnWaitReasons.QuestionOpen, "Waiting for your answer to Codex's question")]
+    [Arguments(GroupChatTurnWaitReasons.DaemonOffline, "Your daemon is offline")]
+    [Arguments("some_future_reason", null)]
+    [Arguments(null, null)]
+    public async Task A_waiting_turns_reason_reads_in_plain_words(string? reason, string? expected) =>
+        await Assert.That(GroupChatCopy.WaitingBecause("Codex", reason)).IsEqualTo(expected);
 }

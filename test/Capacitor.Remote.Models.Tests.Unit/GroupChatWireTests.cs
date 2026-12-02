@@ -128,6 +128,17 @@ public class GroupChatWireTests {
     }
 
     [Test]
+    [Arguments(GroupChatTurnWaitReasons.AgentBusy)]
+    [Arguments(GroupChatTurnWaitReasons.QuestionOpen)]
+    [Arguments(GroupChatTurnWaitReasons.DaemonOffline)]
+    public async Task A_waiting_turn_reads_the_reason_it_waits_on(string reason) {
+        var literal = GroupChatWireLiterals.Detail.Replace("\"state\":\"waiting\",\"reason\":null", $"\"state\":\"waiting\",\"reason\":\"{reason}\"", StringComparison.Ordinal);
+        var dto = JsonSerializer.Deserialize(literal, RemoteModelsJsonContext.Default.GroupChatDetailDto)!;
+
+        await Assert.That(dto.Turns[0].Reason).IsEqualTo(reason);
+    }
+
+    [Test]
     public async Task A_turn_from_a_server_without_blocked_on_reads_as_not_blocked() {
         var literal = GroupChatWireLiterals.Detail.Replace(",\"blocked_on\":\"permission\"", "", StringComparison.Ordinal);
         var dto = JsonSerializer.Deserialize(literal, RemoteModelsJsonContext.Default.GroupChatDetailDto)!;

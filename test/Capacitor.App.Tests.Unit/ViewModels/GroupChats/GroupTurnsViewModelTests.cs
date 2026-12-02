@@ -89,6 +89,21 @@ public class GroupTurnsViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    [Arguments(GroupChatTurnKinds.Main, GroupChatTurnWaitReasons.AgentBusy, "Codex is still finishing its last turn")]
+    [Arguments(GroupChatTurnKinds.Main, GroupChatTurnWaitReasons.QuestionOpen, "Waiting for your answer to Codex's question")]
+    [Arguments(GroupChatTurnKinds.Main, GroupChatTurnWaitReasons.DaemonOffline, "Your daemon is offline")]
+    [Arguments(GroupChatTurnKinds.Ask, GroupChatTurnWaitReasons.AgentBusy, "Codex is still finishing its last turn")]
+    [Arguments(GroupChatTurnKinds.Main, "some_future_reason", "Waiting for Codex")]
+    public Task A_waiting_turn_says_why_it_waits(string kind, string reason, string expected) => Run(async f => {
+        await f.ShowAsync(Turn(GroupChatStates.Waiting, kind: kind, reason: reason, messageId: Sent));
+
+        var row = f.Vm.Rows.Single();
+        await Assert.That(row.Text).IsEqualTo(expected);
+        await Assert.That(row.ActionLabel).IsEqualTo("Cancel");
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     [Arguments(GroupChatTurnKinds.Main, GroupChatTurnBlockers.Permission, "Codex is waiting for your approval")]
     [Arguments(GroupChatTurnKinds.Main, GroupChatTurnBlockers.Question, "Codex is waiting for your answer")]
     [Arguments(GroupChatTurnKinds.Ask, GroupChatTurnBlockers.Permission, "Codex is waiting for your approval")]
