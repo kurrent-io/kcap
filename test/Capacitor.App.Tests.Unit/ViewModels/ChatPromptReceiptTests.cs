@@ -181,6 +181,28 @@ public class ChatPromptReceiptTests {
         }
     });
 
+    /// A Taken answer that lands after the tab moved to another feed leaves no line owed in that feed.
+    [Test]
+    public Task A_discard_answered_after_a_feed_switch_owes_nothing_in_the_new_feed() => RunOnUiAsync(async () => {
+        using var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
+        await using var h = new ChatPromptHarness("claude", queue);
+        await h.ReadyAsync();
+        await h.SendAsync("Point 1");
+        queue.OnNext([new() { DispatchId = Guid.NewGuid(), Text = "Point 1", SenderUserId = "u2" }]);
+        h.Input.PendingDiscard = new();
+        var discard = h.Chat.DiscardQueuedCommand.Execute(h.Chat.QueuedMessages.Single()).ToTask();
+        h.SwitchFeed("other");
+        await h.ReadyAsync();
+        h.Input.PendingDiscard.SetResult(QueuedDiscard.Taken);
+        await discard;
+        h.Feed.Reset();
+        await h.TickAsync();
+
+        await h.SendAsync("Point 1");
+        await h.DeliverAsync(Project("claude", "plain", "Point 1"));
+        await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+    });
+
     /// A topic send the agent already had starts its topic at its echo, though Discard took it off the tray first.
     [Test]
     public Task A_discarded_topic_send_the_agent_already_has_starts_its_topic_at_its_echo() => RunOnUiAsync(async () => {

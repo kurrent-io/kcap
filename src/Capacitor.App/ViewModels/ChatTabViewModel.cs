@@ -1328,7 +1328,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     if (discarded == QueuedDiscard.Taken) {
                         // One line is owed: the agent has this attempt, and those it replaced may never have arrived.
                         // Its line may have been read while the server answered; a delivered listing reads none.
-                        if (message.EchoLine is null) _takenUnechoed.Add(message);
+                        if (message.EchoLine is null && _queueKey == queueKey) _takenUnechoed.Add(message);
                         foreach (var (old, _) in _superseded.Where(pair => ReferenceEquals(pair.Replacement, message)).ToList()) {
                             AbsorbSuperseded(old);
                             RetireDiscarded(old, restorePredecessors: false);
