@@ -177,6 +177,50 @@ public partial class ResumeLedgerStoreTests {
         await Assert.That(File.Exists(store.EntryPath("agent-1") + ".corrupt")).IsTrue();
     }
 
+    /// <summary>An entry a newer writer added a value to is still that writer's record: a reader that cannot bind it
+    /// leaves it in place, so the daemon that wrote it can still keep or resume its agent.</summary>
+    [Test]
+    public async Task TryRead_leaves_a_well_formed_entry_it_cannot_bind_in_place() {
+        using var tmp   = new TempDaemonStore();
+        var       store = ResumeLedgerStore.For(tmp.Store, "d1");
+        store.Write(Entry("agent-1"));
+        var path = store.EntryPath("agent-1");
+        File.WriteAllText(path, File.ReadAllText(path).Replace("\"work\":\"OwnedWorktree\"", "\"work\":\"Teleported\"", StringComparison.Ordinal));
+
+        await Assert.That(store.TryRead("agent-1")).IsNull();
+        await Assert.That(store.ReadAll()).IsEmpty();
+        await Assert.That(File.Exists(path)).IsTrue();
+        await Assert.That(File.Exists(path + ".corrupt")).IsFalse();
+    }
+
+    /// <summary>Hooks and watchers can run a kcap older than the daemon, and one that cannot bind a value reads the entry
+    /// as absent: the shared location, added after the others, must stay bindable by a reader that predates it.</summary>
+    [Test]
+    public async Task A_shared_entry_binds_for_a_reader_that_predates_the_shared_location() {
+        using var tmp   = new TempDaemonStore();
+        var       store = ResumeLedgerStore.For(tmp.Store, "d1");
+        var       entry = Entry("agent-1");
+        store.Write(entry with { Launch = entry.Launch with { Work = WorkLocation.Shared } });
+
+        var json = File.ReadAllText(store.EntryPath("agent-1"));
+
+        await Assert.That(store.TryRead("agent-1")!.Launch.Work).IsEqualTo(WorkLocation.Shared);
+        await Assert.That(System.Text.Json.JsonSerializer.Deserialize<OlderReaderEntry>(json, OlderReaderOptions)!.Launch.Work)
+            .IsEqualTo((OlderWorkLocation) WorkLocation.Shared);
+    }
+
+    enum OlderWorkLocation { BorrowedCwd, OwnedWorktree, InPlace }
+
+    sealed record OlderReaderLaunch(OlderWorkLocation Work);
+
+    sealed record OlderReaderEntry(string AgentId, OlderReaderLaunch Launch);
+
+    static readonly System.Text.Json.JsonSerializerOptions OlderReaderOptions = new() {
+        PropertyNamingPolicy = System.Text.Json.JsonNamingPolicy.SnakeCaseLower,
+        Converters           = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+        TypeInfoResolver     = new System.Text.Json.Serialization.Metadata.DefaultJsonTypeInfoResolver(),
+    };
+
     [Test]
     public async Task ReadAll_ignores_unknown_members() {
         using var tmp   = new TempDaemonStore();

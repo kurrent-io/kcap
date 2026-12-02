@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core.Handoff;
+using System.Text.Json.Serialization;
 using Capacitor.Cli.Core.LocalIpc;
 
 namespace Capacitor.Cli.Core.Resume;
@@ -9,7 +10,7 @@ public sealed record ResumeLaunchDescriptor(
     string? Effort,
     string RepoPath,
     string WorktreePath,
-    WorkLocation Work,
+    [property: JsonConverter(typeof(LedgerWorkLocationConverter))] WorkLocation Work,
     string? GitRelativeCwd,
     string? SandboxPolicy,
     string? ApprovalPolicy,
