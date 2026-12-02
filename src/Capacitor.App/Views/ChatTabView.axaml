@@ -1436,7 +1436,7 @@
                                 </DataTemplate>
                             </ContentControl.ContentTemplate>
                         </ContentControl>
-                        <Grid x:Name="ComposerActions" ColumnDefinitions="Auto,Auto,Auto,*,Auto,Auto,Auto">
+                        <Grid x:Name="ComposerActions" ColumnDefinitions="Auto,Auto,*,Auto,Auto,Auto">
                             <!-- The hint exists only while the gate is shut, which is exactly when a tooltip
                                  is suppressed by default. -->
                             <Button x:Name="AttachButton" Classes="kcapGhost kcapIcon composerIcon" IsVisible="{Binding ShowsComposer}"
@@ -1447,27 +1447,13 @@
                             </Button>
                             <!-- The account and its quota describe the next message, so Limits leaves with the composer. -->
                             <views:ComposerAccountButton x:Name="ComposerAccount" Grid.Column="1" IsVisible="{Binding ShowsAccountStrip}" />
-                            <Button x:Name="ContinueWithChip" Grid.Column="2" Classes="kcapChip" Margin="0,0,4,0"
-                                    IsVisible="{Binding ContinueWith.IsOffered, FallbackValue=False}"
-                                    AutomationProperties.Name="Continue with another agent"
-                                    Height="28" MinHeight="28" Padding="11,0" VerticalContentAlignment="Center">
-                                <StackPanel Orientation="Horizontal" Spacing="6">
-                                    <views:AppIcon Kind="ArrowLeftRight" Size="14" VerticalAlignment="Center" />
-                                    <TextBlock Text="Continue with…" FontSize="{StaticResource KcapFontSizeBody}" VerticalAlignment="Center" />
-                                </StackPanel>
-                                <Button.Flyout>
-                                    <Flyout Placement="TopEdgeAlignedLeft" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel">
-                                        <views:ContinueWithFlyout DataContext="{Binding ContinueWith}" />
-                                    </Flyout>
-                                </Button.Flyout>
-                            </Button>
-                            <Button x:Name="InterruptButton" Grid.Column="4" Classes="kcapChip" Content="{Binding InterruptLabel}"
+                            <Button x:Name="InterruptButton" Grid.Column="3" Classes="kcapChip" Content="{Binding InterruptLabel}"
                                     Command="{Binding InterruptCommand}"
                                     ToolTip.Tip="{Binding InterruptTip}" ToolTip.ShowOnDisabled="True" Margin="8,0,0,0"
                                     Height="28" MinHeight="28" Padding="11,0" VerticalContentAlignment="Center"
                                     FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
                             <!-- On a narrow pane Interrupt folds in here, so Send never loses its room. -->
-                            <Button x:Name="ComposerMoreButton" Grid.Column="5" Classes="kcapGhost kcapIcon composerIcon" Margin="8,0,0,0"
+                            <Button x:Name="ComposerMoreButton" Grid.Column="4" Classes="kcapGhost kcapIcon composerIcon" Margin="8,0,0,0"
                                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                     ToolTip.Tip="More composer actions" AutomationProperties.Name="More composer actions">
                                 <views:AppIcon Kind="Ellipsis" Size="16" />
@@ -1481,7 +1467,7 @@
                                     </Flyout>
                                 </Button.Flyout>
                             </Button>
-                            <StackPanel Grid.Column="6" Orientation="Horizontal" Spacing="1" Margin="8,0,0,0" IsVisible="{Binding ShowsComposer}">
+                            <StackPanel Grid.Column="5" Orientation="Horizontal" Spacing="1" Margin="8,0,0,0" IsVisible="{Binding ShowsComposer}">
                                 <Button x:Name="SendButton" Classes="kcapPrimary" Classes.alone="{Binding !ShowsMarks}" Content="{Binding SendLabel}" Command="{Binding SendCommand}"
                                         Click="OnComposerActionClick"
                                         Height="28" MinHeight="28" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
