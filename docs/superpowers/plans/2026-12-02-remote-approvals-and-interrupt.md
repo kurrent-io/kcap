@@ -105,11 +105,13 @@ Only the owner can answer, with or without shared agent privileges, because atta
 | An older daemon, server or mod | Older daemon: `/permission` returns 404, so the hook records the prompt only. Older server: the registration reply has no remote-approvals field, so the daemon replies `taken: false` and the hook records only. Older mod: it declares no controls, so Interrupt stays blocked. |
 | A web user resolves a prompt as "terminal" | Refused. Only the daemon connection that owns the agent may record a prompt as answered at the terminal. |
 
-## Decisions for the owner
+## Decisions
 
-1. **Hosted agents too.** Hosted and attached agents share the relay that reports a terminal answer as a deny. My recommendation is to report "answered at the terminal" for hosted agents as well, which fixes their cards. The alternative leaves hosted agents unchanged and adds a branch for attached ones.
-2. **Mobile.** My recommendation is to include it in the server branch, limited to reading the per-request flag. Anything more becomes a loose end.
-3. **The probe** starts real Claude processes on this Mac. Each one gets a scratch config directory, a stub daemon on its own socket and no kcap plugin, so neither the installed kcap nor its daemon is touched. It may need a sign-in in that config directory.
+The owner agreed to all three.
+
+1. **Hosted agents too.** Hosted and attached agents share the relay that reports a terminal answer as a deny. For both, a prompt withdrawn because the tool finished is reported as `terminal`, and one withdrawn because the agent, the daemon or the hook went away is reported as `cancel`. This fixes the hosted cards too.
+2. **Mobile** is in the server branch, limited to reading the per-request flag. Anything more becomes a loose end.
+3. **The probe** runs real Claude processes on this Mac. They load only the probe's plugins and no user settings, and run with none of this session's environment, so neither the installed kcap nor its daemon sees them.
 
 ## Steps
 
@@ -199,7 +201,7 @@ The server branch merges first.
     - register the prompt, publish it to the desktop app and start the server leg;
     - reply with the decision, or with none;
     - watch the connection, and withdraw the prompt when the hook goes away.
-  - What the daemon reports to the server for an attached agent's prompt:
+  - What the daemon reports to the server for a prompt, hosted or attached:
     - withdrawn because the tool finished (`tool_settled`): `terminal`;
     - the agent went away, the daemon shut down, or the hook went away: `cancel`.
   - Tests in `Capacitor.Cli.Daemon.Tests.Unit`, for the steering routes and the bridge.
