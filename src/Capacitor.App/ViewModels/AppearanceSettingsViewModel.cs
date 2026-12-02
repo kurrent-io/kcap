@@ -1,6 +1,7 @@
 using System.Reactive;
 using System.Reactive.Linq;
 using Capacitor.App.Services;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -14,14 +15,20 @@ public sealed class AppearanceSettingsViewModel : ReactiveObject, IDisposable {
     public DesktopColorSchemeSettings? ColorScheme { get; }
     public DesktopAppearanceSettings? Reading { get; }
 
-    public AppearanceSettingsViewModel(UiScaleSetting setting, DesktopColorSchemeSettings? colorScheme = null, DesktopAppearanceSettings? reading = null) {
+    public AppearanceSettingsViewModel(UiScaleSetting setting, DesktopColorSchemeSettings? colorScheme = null, DesktopAppearanceSettings? reading = null,
+            DesktopUsage? usage = null) {
         ColorScheme = colorScheme;
         Reading = reading;
         _scale = setting.Current;
+        var used = usage ?? DesktopUsage.Off;
+        Task Set(double next) {
+            if (UiScale.Normalize(next) != setting.Current) used.SettingChanged(SettingId.UiScale);
+            return setting.SetAsync(next);
+        }
         var scale = this.WhenAnyValue(x => x.Scale);
-        SmallerCommand = ReactiveCommand.CreateFromTask(() => setting.SetAsync(UiScale.Smaller(Scale)), scale.Select(s => s > UiScale.Min));
-        LargerCommand  = ReactiveCommand.CreateFromTask(() => setting.SetAsync(UiScale.Larger(Scale)), scale.Select(s => s < UiScale.Max));
-        ResetCommand   = ReactiveCommand.CreateFromTask(() => setting.SetAsync(UiScale.Default), scale.Select(s => s != UiScale.Default));
+        SmallerCommand = ReactiveCommand.CreateFromTask(() => Set(UiScale.Smaller(Scale)), scale.Select(s => s > UiScale.Min));
+        LargerCommand  = ReactiveCommand.CreateFromTask(() => Set(UiScale.Larger(Scale)), scale.Select(s => s < UiScale.Max));
+        ResetCommand   = ReactiveCommand.CreateFromTask(() => Set(UiScale.Default), scale.Select(s => s != UiScale.Default));
         _subscription  = setting.Changes.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(s => Scale = s);
     }
 

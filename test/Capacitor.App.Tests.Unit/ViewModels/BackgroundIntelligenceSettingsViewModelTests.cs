@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.App.Services;
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.ViewModels;
@@ -30,7 +31,7 @@ public class BackgroundIntelligenceSettingsViewModelTests {
         public readonly LocalSearchController Search;
         public readonly BackgroundIntelligenceSettingsViewModel Vm;
 
-        public Rig(IntelligenceSettings? server = null) {
+        public Rig(IntelligenceSettings? server = null, DesktopUsage? usage = null) {
             Server = server ?? Settings();
             Cli.IntelligenceStatusBehavior = () => Answer(Server);
             Cli.IntelligencePreferencesBehavior = (outcomes, limit) => {
@@ -42,7 +43,7 @@ public class BackgroundIntelligenceSettingsViewModelTests {
             // As the app wires them: each start is held while the other, or a tab operation, runs.
             Upgrade = new LocalUpgradeController(() => Cli, action => action(), held: () => Search!.Running || Vm!.Busy);
             Search  = new LocalSearchController(() => Cli, action => action(), held: () => Upgrade.Running || Vm!.Busy);
-            Vm      = new BackgroundIntelligenceSettingsViewModel(Cli, _ => Task.FromResult(Found), Upgrade, Search);
+            Vm      = new BackgroundIntelligenceSettingsViewModel(Cli, _ => Task.FromResult(Found), Upgrade, Search, usage);
         }
 
         public BackgroundIntelligenceOption Option(string token) => Vm.Options.Single(o => o.Token == token);
@@ -374,4 +375,31 @@ public class BackgroundIntelligenceSettingsViewModelTests {
         await shown;
         await Assert.That(rig.Vm.Busy).IsFalse();
     });
+
+    /// The limit is a number, so it sends the setting alone; a refused save sends nothing.
+    [Test]
+    public Task Each_saved_change_reports_its_setting() => AvaloniaSession.WithImmediateRxScheduler(async () => {
+        using var probe = new UsageProbe();
+        using var rig = new Rig(usage: probe.Usage);
+        await rig.Vm.ShownAsync();
+        rig.Cli.IntelligenceBehavior = answer => {
+            rig.Server = Settings(harness: answer.Harness);
+            return Task.FromResult<IntelligenceSetupOutcome>(new IntelligenceSetupOutcome.Applied(new(answer.Mode, answer.Harness, null, true, 300, [])));
+        };
+
+        await rig.Vm.SetImportOutcomesAsync(false);
+        rig.Vm.DailyLimitText = "900";
+        await rig.Vm.SaveLimitAsync();
+        rig.Option("codex").IsSelected = true;
+        await rig.Vm.SaveModeAsync();
+        rig.Cli.IntelligencePreferencesBehavior = (_, _) =>
+            Task.FromResult<IntelligenceSettingsOutcome>(new IntelligenceSettingsOutcome.Refused("import_outcomes_pinned_above_store"));
+        await rig.Vm.SetImportOutcomesAsync(true);
+
+        await Assert.That(probe.Values("settings_changed", "setting")).IsEquivalentTo(
+            ["import_outcomes", "background_limit", "background_mode"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(probe.Values("settings_changed", "value")).IsEquivalentTo(
+            ["off", UsageProbe.Absent, "local_agent"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    });
 }
+

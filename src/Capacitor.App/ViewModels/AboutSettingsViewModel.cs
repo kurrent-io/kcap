@@ -6,6 +6,7 @@ using Capacitor.App.Services;
 using Capacitor.App.Services.Update;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -16,12 +17,14 @@ public sealed class AboutSettingsViewModel : ReactiveObject, IDisposable {
     readonly CancellationTokenSource _lifetime;
     readonly Func<CancellationToken, Task<string?>> _cliVersion;
     readonly Func<bool, Task>? _setBetaUpdates;
+    readonly DesktopUsage _usage;
     bool _betaUpdates;
 
     public AboutSettingsViewModel(IDaemonClientService service, Func<CancellationToken, Task<string?>> cliVersion,
             LocalStackViewModel? localStack = null, IObservable<UpdateMenuItem>? updateMenu = null, Func<Task>? updateAction = null,
             IUrlOpener? opener = null, Func<bool>? followsBetas = null, Func<bool, Task>? setBetaUpdates = null,
-            CancellationToken appLifetime = default) {
+            CancellationToken appLifetime = default, DesktopUsage? usage = null) {
+        _usage = usage ?? DesktopUsage.Off;
         _cliVersion = cliVersion;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(appLifetime);
         LocalStack = localStack;
@@ -111,6 +114,7 @@ public sealed class AboutSettingsViewModel : ReactiveObject, IDisposable {
         set {
             if (_setBetaUpdates is null || value == _betaUpdates) return;
             this.RaiseAndSetIfChanged(ref _betaUpdates, value);
+            _usage.SettingChanged(SettingId.BetaUpdates, value);
             _ = _setBetaUpdates(value);
         }
     }

@@ -565,4 +565,20 @@ public class HarnessesSettingsViewModelTests {
 
         await Assert.That(HarnessesSettingsViewModel.Completed(row, record, tools)).IsEqualTo(string.Format(System.Globalization.CultureInfo.InvariantCulture, expected, identity.Label));
     }
+
+    [Test]
+    public Task Switching_grok_bot_recording_reports_its_new_state() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        using var vm = new HarnessesSettingsViewModel(Seed(), Substitute.For<IKcapCli>(),
+            _ => Task.FromResult<IReadOnlyDictionary<HarnessId, DetectedAgent>>(new Dictionary<HarnessId, DetectedAgent>()),
+            grokBotFound: () => true, usage: probe.Usage);
+        await vm.RescanAsync();
+
+        await vm.ToggleGrokBotAsync();
+        await vm.ToggleGrokBotAsync();
+
+        await Assert.That(probe.Values("settings_changed", "setting")).IsEquivalentTo(["grok_bot", "grok_bot"]);
+        await Assert.That(probe.Values("settings_changed", "value")).IsEquivalentTo(["on", "off"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    });
 }
+

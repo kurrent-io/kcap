@@ -242,3 +242,90 @@ No properties beyond the shared ones.
 | `calls` | int | 0 to 1000000 | Calls that day, capped at the maximum. |
 | `errors` | int | 0 to 1000000 | Calls that returned an error. |
 | `p50_bucket` | enum | `lt_1s`, `1_5s`, `5_30s`, `30s_2m`, `2_10m`, `gt_10m` | The duration bucket holding the median call. |
+
+## `app_opened`
+
+- **Question:** How many people use the desktop app day to day, and how do they get back to it?
+- **Sources:** desktop
+- **Fires:** The main window comes to the front after being hidden or closed, or on its first show.
+- **Must not fire:** When the window is already visible.
+- **Volume:** 1–10 per device per day.
+- **Read by:** Desktop active use.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `is_cold_start` | bool | `true`, `false` | Whether this is the window's first show since the app started. |
+| `entry` | enum | `launch`, `tray`, `dock`, `second_launch`, `notification`, `menu`, `update_finished`, `other` | What brought the window to the front. |
+
+## `tab_viewed`
+
+- **Question:** Which session tabs are used?
+- **Sources:** desktop
+- **Fires:** The user switches a session's tab.
+- **Must not fire:** On programmatic tab changes, or when the tab is already active.
+- **Volume:** 10–50 per device per day.
+- **Read by:** Desktop feature use.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `tab` | enum | `chat`, `terminal`, `pull_request`, `artefacts`, `other` | The tab switched to. |
+| `origin` | enum | `this_machine`, `other_machine`, `server`, `other` | Where the session runs. |
+
+## `agent_attached`
+
+- **Question:** Do people use the app to watch and steer agents, their own or others'?
+- **Sources:** desktop
+- **Fires:** A session is opened in the app.
+- **Must not fire:** When it is already open, on reconnect, or on the lane hand-off.
+- **Volume:** 1–20 per device per day.
+- **Read by:** Desktop feature use.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `origin` | enum | `this_machine`, `other_machine`, `server`, `other` | Where the session runs. |
+| `is_own` | bool | `true`, `false` | Whether the session belongs to the signed-in account; absent while unknown. |
+| `is_live` | bool | `true`, `false` | Whether the session is still running. |
+| `vendor` | enum | `claude`, `codex`, `cursor`, `copilot`, `gemini`, `kiro`, `pi`, `opencode`, `antigravity`, `mistral-vibe`, `grok`, `muse`, `other` | The coding agent, by the vendor id a daemon advertises. |
+| `entry` | enum | `rail`, `notification`, `search`, `pull_request`, `restore`, `other` | Where the session was opened from. |
+
+## `transcript_tool_used`
+
+- **Question:** Are find-in-chat and bookmarks worth keeping?
+- **Sources:** desktop
+- **Fires:** A find with a query closes, or a bookmark is added.
+- **Must not fire:** Per keystroke, on an empty find, or on removing a bookmark.
+- **Volume:** 0–10 per device per day.
+- **Read by:** Desktop feature use.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `tool` | enum | `find`, `bookmark`, `other` | The tool used. |
+| `via` | enum | `keyboard`, `button`, `menu`, `other` | `keyboard` for find; `button` or `menu` for a bookmark. |
+| `result` | enum | `success`, `empty` | Whether the find matched anything; absent for a bookmark. |
+
+## `settings_changed`
+
+- **Question:** Which defaults do people change?
+- **Sources:** desktop
+- **Fires:** A setting is saved with a new value.
+- **Must not fire:** On opening Settings, on a save that changes nothing, or for the usage-data switch.
+- **Volume:** < 1 per device per day.
+- **Read by:** Desktop defaults.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `setting` | enum | `capacity`, `auto_resume`, `daemon_name`, `notify_permissions`, `notify_questions`, `notify_idle`, `default_visibility`, `capture_repos`, `capture_paths`, `grok_bot`, `experimental_codex_app_server`, `experimental_in_app_pages`, `experimental_launcher_next_work`, `experimental_chat_marks`, `experimental_simplified_sidebar`, `ui_scale`, `color_scheme`, `look_and_feel`, `density`, `reading_font`, `high_contrast`, `reduce_motion`, `background_mode`, `import_outcomes`, `background_limit`, `beta_updates`, `other` | The setting changed. |
+| `value` | enum | `on`, `off`, `light`, `dark`, `auto`, `classic`, `modern`, `comfortable`, `compact`, `inter`, `monospace`, `local_agent`, `provider`, `none`, `private`, `project`, `org_public`, `public`, `other` | The new value of a switch or a closed choice; absent otherwise. |
+
+## `tray_action`
+
+- **Question:** Is the tray menu used, and for what?
+- **Sources:** desktop
+- **Fires:** A tray menu item is chosen.
+- **Must not fire:** On the tray icon click; that is `app_opened`.
+- **Volume:** 0–5 per device per day.
+- **Read by:** Desktop feature use.
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `action` | enum | `stop_agent`, `open_in_web`, `review_pending`, `open_kcap`, `launch_approvals`, `pause_launches`, `resume_launches`, `settings`, `install_cli`, `finish_switching`, `check_updates`, `restart_to_update`, `quit`, `other` | The menu item chosen. |

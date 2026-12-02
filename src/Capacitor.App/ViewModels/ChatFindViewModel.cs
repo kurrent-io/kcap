@@ -3,6 +3,7 @@ using System.Reactive;
 using System.Runtime.CompilerServices;
 using Avalonia.Collections;
 using Capacitor.App.GitHubHtml;
+using Capacitor.App.Services;
 using Markdig;
 using ReactiveUI.Reactive;
 
@@ -17,12 +18,15 @@ public sealed class ChatFindViewModel : ReactiveObject {
     bool _isOpen;
     string _query = "";
     readonly Action<ChatFindState?>? _remember;
+    readonly DesktopUsage _usage;
     (int ItemIndex, int Ordinal)? _returnTo;
 
     /// <param name="remember">Told the open find after every change, and null once it closes.</param>
-    public ChatFindViewModel(IAvaloniaReadOnlyList<ChatItemViewModel> items, Action<ChatFindState?>? remember = null) {
+    public ChatFindViewModel(IAvaloniaReadOnlyList<ChatItemViewModel> items, Action<ChatFindState?>? remember = null,
+            DesktopUsage? usage = null) {
         _items = items;
         _remember = remember;
+        _usage = usage ?? DesktopUsage.Off;
         _items.CollectionChanged += OnItemsChanged;
         NextCommand = ReactiveCommand.Create(Next);
         PreviousCommand = ReactiveCommand.Create(Previous);
@@ -97,6 +101,7 @@ public sealed class ChatFindViewModel : ReactiveObject {
 
     public void Close() {
         if (!_isOpen) return;
+        if (ActiveQuery is not null) _usage.FindClosed(matched: MatchCount > 0);
         _returnTo = null;
         IsOpen = false;
         SetMatches([], -1);

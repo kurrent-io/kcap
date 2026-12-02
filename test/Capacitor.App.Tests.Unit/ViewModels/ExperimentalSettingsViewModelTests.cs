@@ -385,4 +385,19 @@ public class ExperimentalSettingsViewModelTests {
         await Assert.That(row.StatusText).IsEqualTo("");
         await Assert.That(row.StatusIsWarning).IsFalse();
     });
+
+    [Test]
+    public Task Toggling_reports_the_feature_and_its_new_state() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        var store = new ExperimentalSettingsStore(Config.Root);
+        using var vm = new ExperimentalSettingsViewModel(store, "work", Connected(), OffByDefault, usage: probe.Usage);
+        await vm.Loaded;
+
+        vm.Features.Single().IsEnabled = true;
+
+        await Until(() => probe.Sent("settings_changed").Count == 1, "the report");
+        await Assert.That(probe.Values("settings_changed", "setting")).IsEquivalentTo(["experimental_codex_app_server"]);
+        await Assert.That(probe.Values("settings_changed", "value")).IsEquivalentTo(["on"]);
+    });
 }
+

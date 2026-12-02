@@ -71,4 +71,18 @@ public class AboutSettingsViewModelTests {
 
         await Assert.That(saved).IsEquivalentTo([false]);
     });
+
+    [Test]
+    public Task Changing_the_beta_switch_reports_its_new_state() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        using var vm = new AboutSettingsViewModel(new FakeDaemonClientService(), _ => Task.FromResult<string?>(null),
+            followsBetas: () => false, setBetaUpdates: _ => Task.CompletedTask, usage: probe.Usage);
+
+        vm.BetaUpdates = false;
+        vm.BetaUpdates = true;
+
+        await Assert.That(probe.Values("settings_changed", "setting")).IsEquivalentTo(["beta_updates"]);
+        await Assert.That(probe.Values("settings_changed", "value")).IsEquivalentTo(["on"]);
+    });
 }
+

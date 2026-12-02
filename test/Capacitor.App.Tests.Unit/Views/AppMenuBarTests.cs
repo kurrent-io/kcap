@@ -6,6 +6,7 @@ using Capacitor.App.ViewModels;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core.Commands;
 using TUnit.Core.Enums;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.App.Tests.Unit.Views;
 
@@ -205,9 +206,9 @@ public class AppMenuBarTests {
         var live = new MainWindowCoordinator(() => throw new InvalidOperationException("factory"));
         var latched = new MainWindowCoordinator(() => throw new InvalidOperationException("factory")) { QuitInProgress = true };
 
-        await Assert.That(App.MainWindowAction(live) is not null).IsTrue();
-        await Assert.That(App.MainWindowAction(latched) is null).IsTrue();
-        await Assert.That(App.MainWindowAction(null) is null).IsTrue();
+        await Assert.That(App.MainWindowAction(live, AppOpenEntry.Other) is not null).IsTrue();
+        await Assert.That(App.MainWindowAction(latched, AppOpenEntry.Other) is null).IsTrue();
+        await Assert.That(App.MainWindowAction(null, AppOpenEntry.Other) is null).IsTrue();
     }
 
     [Test]
