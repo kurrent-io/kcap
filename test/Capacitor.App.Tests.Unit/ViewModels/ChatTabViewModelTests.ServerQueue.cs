@@ -74,12 +74,13 @@ public partial class ChatTabViewModelTests {
         });
     }
 
-    /// <summary>The server refuses to retire a message the agent already has, but Discard only stops tracking it, so
-    /// that refusal retires the row here and a later listing does not bring it back. Any other refusal keeps it.</summary>
+    /// <summary>The server refuses to retire a message a hosted agent already has, but Discard only stops tracking it, so
+    /// that refusal retires the row here and a later listing does not bring it back. Any other refusal keeps it, an
+    /// attached agent's among them, whose later delivery state the sender still needs.</summary>
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The agent already has that message, so it can no longer be discarded", true)]
-    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The terminal session already has that message, so it can no longer be discarded", true)]
+    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The terminal session already has that message, so it can no longer be discarded", false)]
     [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. NotReadyException: Could not record the discard; try again shortly", false)]
     public async Task Discard_stops_tracking_a_message_the_server_says_the_agent_already_has(string refusal, bool retired) {
         await RunOnUiAsync(async () => {

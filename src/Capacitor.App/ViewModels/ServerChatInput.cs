@@ -101,13 +101,14 @@ internal sealed class ServerChatInput : ChatInput {
         }
     }
 
-    /// The server refuses to retire a message the agent already has, since it still credits that message's transcript
-    /// line to its sender. Discard here only stops tracking, so the refusal is no reason to keep the row.
+    /// The server refuses to retire a message a hosted agent already has, since it still credits that message's
+    /// transcript line to its sender. Discard here only stops tracking, so the refusal is no reason to keep the row.
+    /// An attached agent's refusal is worded differently and keeps the row: its later delivery state, a rejection
+    /// among them, still has to reach the sender.
     static bool IsAlreadyTaken(HubCallOutcome outcome) =>
         outcome is { Result: HubCallResult.Failed, Reason: { } reason } && reason.Contains(AlreadyTaken, StringComparison.Ordinal);
 
-    /// The hub's wording for that refusal, to a hosted and an attached agent alike.
-    internal const string AlreadyTaken = "already has that message";
+    internal const string AlreadyTaken = "The agent already has that message";
 
     /// Escape is a PTY keystroke; a frame-driven harness has nothing it would reach.
     public override bool CanInterrupt => _hasTerminal && CanAcceptText && _viewer.CanPressKeys;
