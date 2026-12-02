@@ -1599,8 +1599,10 @@ internal partial class AgentOrchestrator {
         var consent = _consentGate.GrantResume(entry.AgentId, input, entry.Launch.ConsentSource ?? "");
 
         // An agent with nothing in flight comes back waiting: a nudge would start a turn nobody asked for. A participant
-        // always gets its nudge, which is how it learns it was relaunched mid-flow.
-        var silent  = entry.Participant is null && entry.AwaitingInput == true
+        // always gets its nudge, which is how it learns it was relaunched mid-flow. A group member never does: its group
+        // gives it every turn, and would read the nudge as the user's message.
+        var grouped = entry.Participant is null && entry.Launch.ContextTools is not null;
+        var silent  = entry.Participant is null && (entry.AwaitingInput == true || grouped)
                    && _runtimeFactories.TryGetValue(entry.Vendor, out var factory) && factory.ResumesIdleWithoutPrompt(entry.Transport);
         // Authorized again, as the in-place launch was: the directory may have been replaced while the daemon was down.
         if (entry.Launch.Work == WorkLocation.InPlace) {
@@ -1637,7 +1639,7 @@ internal partial class AgentOrchestrator {
         var resume  = new ResumeLaunch(entry, ResumedWorktree(entry)) { Token = ct, StartsWaiting = silent, Lease = lease };
 
         try {
-            var command = BuildResumeCommand(entry, InterruptedAt(entry), _server.CurrentConnectionId) is var built && silent
+            var command = BuildResumeCommand(entry, InterruptedAt(entry), _server.CurrentConnectionId) is var built && (silent || grouped)
                 ? built with { Prompt = "" }
                 : built;
             var outcome = await LaunchAdmittedAsync(command, consent, hold, resume, cancel: CancellationToken.None); // the resume's own token ends its start
@@ -1706,7 +1708,7 @@ internal partial class AgentOrchestrator {
             }
 
             await ReleaseHeldInputAsync(entry.AgentId);
-            if (silent) _ = NudgeIfWorkWasLostAsync(agent, entry);
+            if (silent && !grouped) _ = NudgeIfWorkWasLostAsync(agent, entry);
 
             return null;
         } finally {

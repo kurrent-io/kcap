@@ -714,6 +714,26 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Orch.GetAgentForTest("resume-busy")!.ActivityClock.AwaitingInput).IsFalse();
     }
 
+    /// <summary>A group participant's turns are the group's to give: a restart nudge would run a turn nobody asked for, and
+    /// its group would read the nudge as the user's message. Mid-turn or idle, it comes back with no prompt.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_group_participant_resumes_without_a_nudge(bool awaitingInput) {
+        var f = Build(new ResumableFactory { PtyStyle = true, ResumesIdle = true, LostWork = true });
+        await using var _ = f.Orch;
+        Entry(f, "participant-1", awaitingInput: awaitingInput, contextTools: ["read_log", "post_reply"]);
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        var agent = f.Orch.GetAgentForTest("participant-1")!;
+        await Task.Delay(f.Config.ResumeReadinessWindow * 2);
+
+        await Assert.That(f.Factory.Contexts.Single().Prompt).IsEqualTo("");
+        await Assert.That(((FakeHostedAgentRuntime) agent.Runtime).UserInputs).IsEmpty();
+        await Assert.That(agent.ActivityClock.AwaitingInput).IsTrue();
+    }
+
     /// <summary>The vendor records the work a restart cut off but starts no turn on it, and only it knows about
     /// background shells, so the nudge goes out after all.</summary>
     [Test]
