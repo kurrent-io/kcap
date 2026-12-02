@@ -267,8 +267,12 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
         var slug = AntigravityHostedAgentRuntimeFactory.ResolveModel(config, ctx);
 
         if (string.IsNullOrEmpty(slug)) {
+            // An engine with no default of its own runs the first model it offers; one whose default it does not offer is broken.
             var defaultId = await Call(proc, appVersion, catalogMethod, client.GetDefaultModelIdAsync, time, ct).ConfigureAwait(false);
-            var label     = catalog.Where(m => m.ModelId == defaultId).Select(m => m.Label).FirstOrDefault() ?? catalog[0].Label;
+            var label     = defaultId is null
+                ? catalog[0].Label
+                : catalog.Where(m => m.ModelId == defaultId).Select(m => m.Label).FirstOrDefault()
+               ?? throw Unsupported(proc, appVersion, catalogMethod, $"the default model {defaultId} is not in the catalog");
             slug = EngineModelCatalog.SlugFor(label);
         }
 

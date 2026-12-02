@@ -37,7 +37,8 @@ internal static class LanguageServerCalls {
     public static async Task<string?> GetDefaultModelIdAsync(this ILanguageServerClient client, CancellationToken ct) {
         var reply = await client.CallAsync("GetCascadeModelConfigData", Empty, ct);
 
-        return reply.TryGetProperty("defaultOverrideModelConfig", out var config)
+        return reply.ValueKind == JsonValueKind.Object
+         && reply.TryGetProperty("defaultOverrideModelConfig", out var config)
          && config.ValueKind == JsonValueKind.Object
          && config.TryGetProperty("modelOrAlias", out var alias)
             ? StringAt(alias, "model")
@@ -121,7 +122,7 @@ internal static class LanguageServerCalls {
             ct
         );
 
-        if ((reply.TryGetProperty("trajectory", out var t) ? StringAt(t, "trajectoryId") : null) is null)
+        if ((reply.ValueKind == JsonValueKind.Object && reply.TryGetProperty("trajectory", out var t) ? StringAt(t, "trajectoryId") : null) is null)
             throw new LanguageServerRpcException("GetCascadeTrajectory", 200, reply.GetRawText());
 
         return reply;

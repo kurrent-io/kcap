@@ -310,14 +310,17 @@ public class AntigravityEngineLaunchTests {
         await Assert.That(Directory.Exists(rig.Starts.Single().Home)).IsTrue();
     }
 
-    /// <summary>A cascade the engine cannot load fails the resume with its own code, so the orchestrator continues the
-    /// agent under a new id; the home stays, since the agent's ledger entry still names it.</summary>
+    /// <summary>A cascade the engine cannot load, whether it refuses it or answers in a shape that is not a
+    /// trajectory, fails the resume with its own code, so the orchestrator continues the agent under a new id; the
+    /// home stays, since the agent's ledger entry still names it.</summary>
     [Test]
-    public async Task A_resume_the_engine_cannot_load_fails_coded_and_keeps_the_home() {
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_resume_the_engine_cannot_load_fails_coded_and_keeps_the_home(bool unexpectedShape) {
         await using var rig = new Rig {
-            Override = method => method == "GetCascadeTrajectory"
-                ? Task.FromException<JsonElement>(new LanguageServerRpcException("GetCascadeTrajectory", 404, "trajectory not found"))
-                : null
+            Override = method => method != "GetCascadeTrajectory" ? null
+                : unexpectedShape ? Task.FromResult(EngineFrames.Json("[]"))
+                : Task.FromException<JsonElement>(new LanguageServerRpcException("GetCascadeTrajectory", 404, "trajectory not found"))
         };
         var stateDir = AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(Config());
         var home     = AntigravityReviewerHome.CreateAt(stateDir, AntigravityAgentHome.PathFor(stateDir, "agent-1"), [], false, reuse: false);
@@ -362,6 +365,23 @@ public class AntigravityEngineLaunchTests {
         await Assert.That(failure!.Code).IsEqualTo("antigravity_app_engine_unsupported");
         await Assert.That(failure.Details).Contains("method=GetCascadeModelConfigData; the model catalog was empty");
         await Assert.That(rig.Proc.Terminations).IsEqualTo(1);
+    }
+
+    /// <summary>With no model requested the engine's own default runs; a default its catalog does not offer fails the
+    /// launch rather than running another model in its place.</summary>
+    [Test]
+    public async Task A_default_the_catalog_does_not_offer_fails_as_unsupported() {
+        var reads = 0;
+        await using var rig = new Rig {
+            Override = method => method == "GetCascadeModelConfigData" && ++reads > 1
+                ? Task.FromResult(EngineFrames.Json(Catalog.Replace("\"model\":\"M_CARBON_HIGH\"}}}", "\"model\":\"M_ELSEWHERE\"}}}")))
+                : null
+        };
+
+        var failure = await Assert.ThrowsAsync<AppEngineLaunchException>(async () => await Launch(rig, Config(), Ctx()));
+
+        await Assert.That(failure!.Code).IsEqualTo("antigravity_app_engine_unsupported");
+        await Assert.That(failure.Details).Contains("the default model M_ELSEWHERE is not in the catalog");
     }
 
     [Test]
