@@ -13,10 +13,12 @@ public sealed class DesktopUsage(CliTelemetry telemetry) {
 
     public void TabViewed(SessionTab tab, AgentOpenOrigin origin) => Send(() => new TabViewedEvent(tab, origin));
 
-    /// A pending agent's lane is not known yet, so it sends nothing.
-    public void AgentAttached(AgentOrigin lane, AgentRow? row, AgentEntry entry) => Send(() => OriginOf(lane) is { } origin
-        ? new AgentAttachedEvent(origin, row?.OwnerIsViewer, row?.IsEndedSession != true, AgentVendorIds.FromId(row?.Vendor), entry)
-        : null);
+    /// <paramref name="row"/> is read inside the guard, so a failed lookup costs the event and nothing else.
+    public void AgentAttached(AgentOrigin lane, Func<AgentRow?> row, AgentEntry entry) => Send(() => {
+        var listed = row();
+        return new AgentAttachedEvent(OriginOf(lane), listed?.OwnerIsViewer, listed?.IsEndedSession != true,
+            AgentVendorIds.FromId(listed?.Vendor), entry);
+    });
 
     public void FindClosed(bool matched) =>
         Send(() => new TranscriptToolUsedEvent(TranscriptTool.Find, ActionVia.Keyboard, matched ? EventResult.Success : EventResult.Empty));
@@ -29,11 +31,11 @@ public sealed class DesktopUsage(CliTelemetry telemetry) {
 
     public void TrayAction(TrayActionKind action) => Send(() => new TrayActionEvent(action));
 
-    public static AgentOpenOrigin? OriginOf(AgentOrigin lane) => lane switch {
-        AgentOrigin.Local  => AgentOpenOrigin.ThisMachine,
+    /// A pending agent is a local one still starting.
+    public static AgentOpenOrigin OriginOf(AgentOrigin lane) => lane switch {
         AgentOrigin.Remote => AgentOpenOrigin.OtherMachine,
         AgentOrigin.Server => AgentOpenOrigin.Server,
-        _                  => null,
+        _                  => AgentOpenOrigin.ThisMachine,
     };
 
     void Send(Func<ITelemetryEvent?> build) {

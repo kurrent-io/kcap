@@ -314,7 +314,7 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
 
             switch (await _cli.LocalIntelligenceAsync(answer, model, key, null, ct).ConfigureAwait(true)) {
                 case IntelligenceSetupOutcome.Applied { Response: var applied }:
-                    _usage.SettingChanged(SettingId.BackgroundMode, answer.Mode switch {
+                    if (answer.Mode != shown.Mode) _usage.SettingChanged(SettingId.BackgroundMode, answer.Mode switch {
                         IntelligenceModes.LocalAgent => SettingValue.LocalAgent,
                         IntelligenceModes.Provider   => SettingValue.Provider,
                         _                            => SettingValue.None,

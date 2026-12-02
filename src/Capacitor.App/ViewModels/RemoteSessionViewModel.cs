@@ -779,7 +779,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         pane = new SubagentPaneViewModel(
             _runs, row, Title, AgentOrigin.Remote, AgentId, vendor, $"{sessionId}/{subagentId}",
             _ => new RemoteSubagentFeed(sessionId, subagentId, vendor, read, () => pane?.IsRunning ?? row.IsRunning, _time, Log),
-            _opener, _time, _permissions, CloseSubagent);
+            _opener, _time, _permissions, CloseSubagent, _usage);
         ReplaceSubagent(pane);
         ActiveTab = RemoteTab.Chat;
     }

@@ -940,7 +940,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
 
         SwapTo(next);
         if (revealInRail) Rail?.NotifySessionOpened(agentId, lane);
-        if (entry is { } opened) _usage.AgentAttached(lane, RowOf(next), opened);
+        if (entry is { } opened) _usage.AgentAttached(lane, () => RowOf(next), opened);
         return true;
     }
 

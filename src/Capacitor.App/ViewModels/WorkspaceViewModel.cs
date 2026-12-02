@@ -620,7 +620,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             _runs, row, Title, AgentOrigin.Local, AgentId, dto.Vendor, path,
             key => new LocalTranscriptFeed(key, projection, subagentId, _time,
                 reason => { if (logged.TryAdd(reason, 0)) Console.Error.WriteLine($"kcap: subagent transcript: {reason}"); }),
-            _opener, _time, _permissions, CloseSubagent));
+            _opener, _time, _permissions, CloseSubagent, _usage));
         ActiveTab = WorkspaceTab.Chat;
     }
 

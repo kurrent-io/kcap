@@ -376,14 +376,15 @@ public class BackgroundIntelligenceSettingsViewModelTests {
         await Assert.That(rig.Vm.Busy).IsFalse();
     });
 
-    /// The limit is a number, so it sends the setting alone; a refused save sends nothing.
+    /// The limit is a number, so it sends the setting alone; a refused save, and a mode save that keeps the mode,
+    /// send nothing.
     [Test]
     public Task Each_saved_change_reports_its_setting() => AvaloniaSession.WithImmediateRxScheduler(async () => {
         using var probe = new UsageProbe();
         using var rig = new Rig(usage: probe.Usage);
         await rig.Vm.ShownAsync();
         rig.Cli.IntelligenceBehavior = answer => {
-            rig.Server = Settings(harness: answer.Harness);
+            rig.Server = Settings(answer.Mode, answer.Harness);
             return Task.FromResult<IntelligenceSetupOutcome>(new IntelligenceSetupOutcome.Applied(new(answer.Mode, answer.Harness, null, true, 300, [])));
         };
 
@@ -392,6 +393,8 @@ public class BackgroundIntelligenceSettingsViewModelTests {
         await rig.Vm.SaveLimitAsync();
         rig.Option("codex").IsSelected = true;
         await rig.Vm.SaveModeAsync();
+        rig.Option("none").IsSelected = true;
+        await rig.Vm.SaveModeAsync();
         rig.Cli.IntelligencePreferencesBehavior = (_, _) =>
             Task.FromResult<IntelligenceSettingsOutcome>(new IntelligenceSettingsOutcome.Refused("import_outcomes_pinned_above_store"));
         await rig.Vm.SetImportOutcomesAsync(true);
@@ -399,7 +402,7 @@ public class BackgroundIntelligenceSettingsViewModelTests {
         await Assert.That(probe.Values("settings_changed", "setting")).IsEquivalentTo(
             ["import_outcomes", "background_limit", "background_mode"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(probe.Values("settings_changed", "value")).IsEquivalentTo(
-            ["off", UsageProbe.Absent, "local_agent"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            ["off", UsageProbe.Absent, "none"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     });
 }
 

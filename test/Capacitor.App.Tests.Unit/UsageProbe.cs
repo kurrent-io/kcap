@@ -4,7 +4,8 @@ using Capacitor.Cli.Core.Telemetry;
 
 namespace Capacitor.App.Tests.Unit;
 
-/// A live desktop facade over a config root of its own, recording what <see cref="Usage"/> sends.
+/// A live desktop facade over a config root of its own, recording what <see cref="Usage"/> sends. Throws when
+/// the environment turns telemetry off, so a test expecting nothing cannot pass on a dead facade.
 sealed class UsageProbe : IDisposable {
     readonly TempConfigRoot _config = new("usage");
 
@@ -15,6 +16,7 @@ sealed class UsageProbe : IDisposable {
     public UsageProbe() {
         var telemetry = CliTelemetry.Start(
             TelemetryStartup.ForDesktopApp(null, "https://signup.example"), _config.Root, TimeProvider.System, () => Sink);
+        TelemetryTestGuards.AssertEnabled("app", _config.Root, telemetry);
         Usage = new DesktopUsage(telemetry);
     }
 
