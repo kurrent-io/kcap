@@ -334,6 +334,34 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await Assert.That(server.AgentUnregisteredStopReasons[AgentId]).IsEqualTo(AgentOrchestrator.KeptSessionStopDetail);
     }
 
+    /// <summary>A shutdown waits for a readiness verdict still being settled off the lane, as it waits for the lane itself,
+    /// rather than tearing down the connection under it.</summary>
+    [Test]
+    public async Task A_shutdown_waits_for_a_readiness_verdict_in_flight() {
+        var factory = new LoadableFactory("claude");
+        DateTimeOffset? failFrom = null;
+        var server = new CaptureServerConnection {
+            RenewHandoff = (_, _) => {
+                if (factory.Starts == 0) return Task.FromResult(true);
+                failFrom ??= DateTimeOffset.UtcNow + TimeSpan.FromMilliseconds(300);
+
+                return Task.FromResult(DateTimeOffset.UtcNow < failFrom);
+            },
+        };
+        await using var f = new Fixture(Tmp, factory, server, readiness: TimeSpan.FromSeconds(3));
+        var retiring = new TaskCompletionSource();
+        f.Orch.BeforeRetireHookForTest = async () => {
+            retiring.TrySetResult();
+            await Task.Delay(500);
+        };
+
+        await f.Orch.SubmitLaunchAgentForTest(f.Launch());
+        await retiring.Task.WaitAsync(TimeSpan.FromSeconds(30));
+        await f.Orch.DisposeAsync();
+
+        await Assert.That(f.Orch.ReadinessJudgedForTest().IsCompleted).IsTrue();
+    }
+
     /// <summary>A failure is reported only once the runtime is confirmed gone; one that will not stop stays registered
     /// on the source, which keeps a hand-off off it.</summary>
     [Test]

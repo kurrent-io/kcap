@@ -7582,6 +7582,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 LogDisposeStepFailed(ex, "processor-drain");
             }
 
+            // A verdict judged off the lane talks to the hub, which DaemonRunner disposes after this method returns.
+            try {
+                await ReadinessJudged().WaitAsync(ReadinessJudgedShutdownWait, _time);
+            } catch (Exception ex) {
+                LogDisposeStepFailed(ex, "readiness-verdicts");
+            }
+
             await StopAgentsForShutdownAsync([.. _agents.Values.Where(a => a.Status is "Starting" or "Running")]);
 
             // Children are gone; tell the server so before the registry is torn down. Without this the
