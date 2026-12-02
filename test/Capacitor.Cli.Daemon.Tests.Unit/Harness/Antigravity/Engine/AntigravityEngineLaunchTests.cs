@@ -268,6 +268,7 @@ public class AntigravityEngineLaunchTests {
         await using var rig = new Rig();
         var factory = rig.Factory(Config());
         await Assert.That(factory.SupportsRestartResume(AntigravityEngineRuntime.Transport)).IsTrue();
+        await Assert.That(factory.ResumesIdleWithoutPrompt(AntigravityEngineRuntime.Transport)).IsTrue();
 
         var first = await Launch(rig, Config(), Ctx());
         await rig.Client.NextSubscription();
@@ -283,6 +284,7 @@ public class AntigravityEngineLaunchTests {
         await Assert.That(rig.Client.CallCount("StartCascade")).IsEqualTo(1);
         await Assert.That((await rig.Client.NextCall("GetCascadeTrajectory")).GetProperty("cascadeId").GetString()).IsEqualTo("cascade-old");
         await Assert.That(rt.AcpSessionId).IsEqualTo("cascade-old");
+        await Assert.That(rt.Reopened).IsTrue();
 
         // The reopened trajectory's one step is history; the step after it is the resume's own.
         var stream = await rig.Client.NextSubscription();

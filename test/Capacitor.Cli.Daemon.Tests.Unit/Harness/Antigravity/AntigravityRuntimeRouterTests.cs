@@ -106,6 +106,10 @@ public class AntigravityRuntimeRouterTests {
         await Assert.That(rig.Launched).IsEqualTo("engine");
         await Assert.That(((IHostedAgentRuntimeFactory)router).SupportsRestartResume(AntigravityEngineRuntime.Transport)).IsTrue();
         await Assert.That(((IHostedAgentRuntimeFactory)router).SupportsReviewerRestartResume(AntigravityEngineRuntime.Transport, WorkLocation.OwnedWorktree)).IsFalse();
+
+        // The engine judges a resume by loading the cascade, so a waiting agent comes back waiting; agy, like Pi, is nudged.
+        await Assert.That(((IHostedAgentRuntimeFactory)router).ResumesIdleWithoutPrompt(AntigravityEngineRuntime.Transport)).IsTrue();
+        await Assert.That(((IHostedAgentRuntimeFactory)router).ResumesIdleWithoutPrompt("pty")).IsFalse();
     }
 
     [Test]

@@ -77,6 +77,10 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
     /// (<see cref="AntigravityAgentHome"/>), so an engine started on it again reopens the cascade.</summary>
     public bool SupportsRestartResume(string? runtimeTransport) => true;
 
+    /// <summary>A resume is judged by the engine loading the cascade, not by a first turn, so an agent that was
+    /// waiting comes back waiting.</summary>
+    public bool ResumesIdleWithoutPrompt(string? runtimeTransport) => true;
+
     public void ReleaseResumeState(string agentId) =>
         AntigravityAgentHome.Release(AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(config), agentId, _logger);
 

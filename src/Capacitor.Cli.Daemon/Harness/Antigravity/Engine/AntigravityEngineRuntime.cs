@@ -17,7 +17,9 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 /// no turn open is such a run: it is a turn like any other, and queued input waits for it.</para>
 /// <para>Every permission prompt is answered exactly once: the engine never times one out, so a prompt left
 /// unanswered holds the turn forever.</para>
-/// <para>A resumed runtime never emits a step of the conversation it reopened (<see cref="EngineStepTranslator.MarkHistory"/>).</para>
+/// <para>A resumed runtime never emits a step of the conversation it reopened (<see cref="EngineStepTranslator.MarkHistory"/>),
+/// and is <see cref="Reopened"/>: the server already holds the session, and no turn reaches the engine before
+/// <see cref="ReleaseFirstTurn"/>.</para>
 /// </summary>
 internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTranscriptSource {
     sealed record PendingTurn(string Text, TaskCompletionSource? Written, Guid? DispatchId);
@@ -88,6 +90,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     readonly Task _streamTask;
     readonly Task _turnWorkerTask;
 
+    readonly TaskCompletionSource? _firstTurnRelease;
+
     TurnState?            _turn;
     TurnState?            _cancelling;
     bool                  _terminal;
@@ -123,7 +127,10 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         _journal       = journal;
         _translator    = new EngineStepTranslator(model, cwd, logger);
         _subscribeBody = SubscribeBody(cascadeId);
-        if (history is { } reopened) _translator.MarkHistory(reopened);
+        if (history is { } reopened) {
+            _translator.MarkHistory(reopened);
+            _firstTurnRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        }
 
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(TranscriptCapacity)
@@ -134,7 +141,10 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             new BoundedChannelOptions(PendingTurnsCapacity)
                 { SingleReader = false, SingleWriter = false, FullMode = BoundedChannelFullMode.Wait });
 
-        EmitEnvelope(new AcpEventEnvelope(Kind: AcpEventKind.SessionStarted, Cwd: cwd, Model: model, RawSessionId: cascadeId));
+        // A reopened session's note is the event whose acceptance proves the server records it again.
+        EmitEnvelope(_firstTurnRelease is null
+            ? new AcpEventEnvelope(Kind: AcpEventKind.SessionStarted, Cwd: cwd, Model: model, RawSessionId: cascadeId)
+            : new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart.", TimestampIso: NowIso()));
 
         _streamTask     = Task.Run(RunStreamAsync);
         _turnWorkerTask = Task.Run(RunTurnWorkerAsync);
@@ -163,6 +173,10 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             return _proc.HasExited ? _proc.ExitCode : null;
         }
     }
+
+    public bool Reopened => _firstTurnRelease is not null;
+
+    public void ReleaseFirstTurn() => _firstTurnRelease?.TrySetResult();
 
     public string  AcpSessionId  => _cascadeId;
     public string  Cwd           => _cwd;
@@ -230,6 +244,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         var ct = _ownerCts.Token;
 
         try {
+            if (_firstTurnRelease is { } release) await release.Task.WaitAsync(ct).ConfigureAwait(false);
+
             while (await _pendingTurns.Reader.WaitToReadAsync(ct).ConfigureAwait(false)) {
                 while (_pendingTurns.Reader.TryRead(out var turn)) {
                     await _turnGate.WaitAsync(ct).ConfigureAwait(false);

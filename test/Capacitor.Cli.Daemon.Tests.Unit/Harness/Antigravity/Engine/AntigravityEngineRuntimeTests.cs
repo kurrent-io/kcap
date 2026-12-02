@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using System.Diagnostics;
 using System.Text.Json;
 using Capacitor.Cli.Core;
@@ -63,6 +64,7 @@ public class AntigravityEngineRuntimeTests {
         var started = await Next(rt);
         await Assert.That((started.Kind, started.Cwd, started.Model, started.RawSessionId))
             .IsEqualTo((AcpEventKind.SessionStarted, "/work", "gemini-pro", "cascade-1"));
+        await Assert.That(rt.Reopened).IsFalse();
 
         var dispatch = Guid.NewGuid();
         await await rt.SendDispatchedInputAsync("hello", dispatch);
@@ -94,20 +96,39 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That(rt.HasExited).IsFalse();
     }
 
-    /// <summary>A resumed runtime sends the resume's turn at once and records that turn's output even when the
-    /// subscription's first frame arrives late and carries it beside the reopened conversation.</summary>
+    /// <summary>A resumed runtime is a reopened session: it announces itself with a note instead of a session start,
+    /// holds every turn until the orchestrator has seen the server record that note, and then records its turn's
+    /// output even from a late first frame that carries it beside the reopened conversation.</summary>
     [Test]
-    public async Task A_resumed_runtime_records_its_turn_from_a_late_first_frame_and_none_of_the_history() {
-        var client = new FakeEngineClient();
+    public async Task A_resumed_runtime_holds_its_turn_until_released_and_records_none_of_the_history() {
+        var client  = new FakeEngineClient();
+        var release = new StrongBox<bool>();
+        var early   = new StrongBox<bool>();
+        client.Handler = (method, _, _) => {
+            if (method == "SendUserCascadeMessage" && !Volatile.Read(ref release.Value)) early.Value = true;
+            return FakeEngineClient.Default(method);
+        };
         await using var rt = new AntigravityEngineRuntime(
             new FakeEngineProcess(), client, "cascade-1", "MODEL_ID", "gemini-pro", "/work", Hosted,
             NullLogger.Instance, new FakeTimeProvider(), onDisposed: null, journal: null,
             history: EngineFrames.Json("""{"numTotalSteps":1,"trajectory":{"trajectoryId":"t1"}}"""));
         var stream = await client.NextSubscription();
-        await Assert.That((await Next(rt)).Kind).IsEqualTo(AcpEventKind.SessionStarted);
 
-        await rt.SendUserInputAsync("carry on");
-        await client.NextCall("SendUserCascadeMessage");
+        await Assert.That(rt.Reopened).IsTrue();
+        await Assert.That((await Next(rt)).Kind).IsEqualTo(AcpEventKind.SystemNote);
+
+        var written = rt.SendUserInputAndWaitForWriteAsync("carry on");
+        // A full engine round trip on the stream's side, so a turn the hold failed to stop has had its chance to go out.
+        stream.TryWrite(EngineFrames.Json("""
+            {"update":{"status":"CASCADE_RUN_STATUS_IDLE","mainTrajectoryUpdate":{"stepsUpdate":{"indices":[5],"steps":[
+              {"type":"CORTEX_STEP_TYPE_GENERIC","status":"CORTEX_STEP_STATUS_WAITING","requestedInteraction":{"permission":{"resource":{"action":"command","target":"ls"}}}}]}}}}
+            """));
+        await client.NextCall("HandleCascadeUserInteraction");
+
+        Volatile.Write(ref release.Value, true);
+        rt.ReleaseFirstTurn();
+        await written.WaitAsync(TimeSpan.FromSeconds(10));
+        await Assert.That(early.Value).IsFalse();
         await Assert.That((await Next(rt)).Text).IsEqualTo("carry on");
 
         stream.TryWrite(EngineFrames.Json("""

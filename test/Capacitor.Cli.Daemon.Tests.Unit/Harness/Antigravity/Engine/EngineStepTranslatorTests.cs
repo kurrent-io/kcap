@@ -77,6 +77,34 @@ public class EngineStepTranslatorTests {
         await Assert.That(late.Select(e => (e.Kind, e.Text ?? ""))).IsEquivalentTo([(AcpEventKind.AssistantText, "nudge reply")]);
     }
 
+    /// <summary>Captured from a live engine resumed for the second time: the trajectory as it reopened (11 steps), then
+    /// the subscription's snapshot after the nudge and one more message (16 steps). Everything past the reopened
+    /// length is emitted, the nudge's and the message's replies and their usage, and nothing before it.</summary>
+    [Test]
+    public async Task A_real_resume_snapshot_emits_exactly_the_steps_past_the_reopened_trajectory() {
+        var reopened = JsonDocument.Parse(File.ReadAllText(Path.Combine(
+            AppContext.BaseDirectory, "Harness", "Antigravity", "Engine", "Fixtures", "resume-trajectory.json"))).RootElement.Clone();
+        var snapshot = Frames("resume-snapshot.jsonl").Single();
+        var steps    = snapshot.GetProperty("mainTrajectoryUpdate").GetProperty("stepsUpdate").GetProperty("steps").EnumerateArray().ToList();
+        var oldUsage = reopened.GetProperty("trajectory").GetProperty("generatorMetadata").EnumerateArray()
+            .Select(g => g.GetProperty("chatModel").GetProperty("usage").GetProperty("responseId").GetString()).ToHashSet();
+        var newUsage = snapshot.GetProperty("mainTrajectoryUpdate").GetProperty("generatorMetadatasUpdate").GetProperty("generatorMetadatas")
+            .EnumerateArray().Count(g => !oldUsage.Contains(g.GetProperty("chatModel").GetProperty("usage").GetProperty("responseId").GetString()));
+
+        var translator = new EngineStepTranslator(null);
+        translator.MarkHistory(reopened);
+        var envelopes = translator.Apply(snapshot);
+
+        await Assert.That(reopened.GetProperty("numTotalSteps").GetInt32()).IsEqualTo(11);
+        await Assert.That(steps.Count).IsEqualTo(16);
+        await Assert.That(envelopes.Where(e => e.Kind == AcpEventKind.AssistantText).Select(e => e.Text ?? ""))
+            .IsEquivalentTo([Response(steps[13]), Response(steps[15])], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(envelopes.Count(e => e.Kind == AcpEventKind.Usage)).IsEqualTo(newUsage);
+        await Assert.That(newUsage).IsGreaterThan(0);
+    }
+
+    static string Response(JsonElement step) => step.GetProperty("plannerResponse").GetProperty("response").GetString()!;
+
     /// <summary>A tool step the restart cut off is history, whatever it ends as after the reload: the predecessor
     /// already recorded its call, and a cancel settles nothing for it.</summary>
     [Test]
