@@ -129,6 +129,22 @@ public class UsageDataSettingsTests {
         await Assert.That(privacy.Overridden).IsEqualTo(PrivacySettingsViewModel.DevBuildOff);
     }
 
+    /// <summary>KCAP_TELEMETRY decides in a dev build or CI run, but unsetting it there locks the switch off rather than
+    /// handing the choice to the tab, so the tab names the variable as the only way to send.</summary>
+    [Test, NotInParallel]
+    [Arguments(true, false, PrivacySettingsViewModel.DevBuildEnvOnly)]
+    [Arguments(false, true, PrivacySettingsViewModel.CiEnvOnly)]
+    public async Task Kcap_telemetry_in_a_dev_build_or_ci_says_it_is_the_only_way_to_send(bool devBuild, bool ci, string expected) {
+        using var tel   = EnvScope.Exclusive("KCAP_TELEMETRY", "1");
+        using var noDnt = EnvScope.Exclusive("DO_NOT_TRACK", null);
+        var telemetry = CliTelemetry.Disabled(TimeProvider.System, host: new TelemetryHost(devBuild, ci));
+
+        using var privacy = new PrivacySettingsViewModel(telemetry, Config.Root, new UsageDataNotice(telemetry, Config.Root));
+
+        await Assert.That(privacy.Overridden).IsEqualTo(expected);
+        await Assert.That(privacy.CanChange).IsFalse();
+    }
+
     void Unwritable() {
         var path = Config.Root.Path("telemetry.json");
         if (File.Exists(path)) File.Delete(path);

@@ -14,6 +14,10 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
         "This is a development build of kcap, so it sends no usage data. Set KCAP_TELEMETRY=1 where kcap starts to send it.";
     internal const string CiOff                 =
         "kcap is running in CI, so it sends no usage data. Set KCAP_TELEMETRY=1 where kcap starts to send it.";
+    internal const string DevBuildEnvOnly       =
+        "KCAP_TELEMETRY is set where kcap was started, so it decides this. This is a development build of kcap, so without it no usage data is sent.";
+    internal const string CiEnvOnly             =
+        "KCAP_TELEMETRY is set where kcap was started, so it decides this. kcap is running in CI, so without it no usage data is sent.";
 
     readonly CliTelemetry    _telemetry;
     readonly ConfigRoot      _config;
@@ -31,6 +35,9 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
             TelemetryState.TryRead(config) is { } saved ? saved.Enabled : false, telemetry.Host, telemetry.Unsaved);
         _send      = decision.Enabled;
         Overridden = decision.Reason switch {
+            // Unset in a dev build or CI run, the switch stays locked off, so it is the only way to send.
+            "KCAP_TELEMETRY" when telemetry.Host.DevBuild => DevBuildEnvOnly,
+            "KCAP_TELEMETRY" when telemetry.Host.Ci       => CiEnvOnly,
             "KCAP_TELEMETRY" or "DO_NOT_TRACK" =>
                 $"{decision.Reason} is set where kcap was started, so it decides this. Unset it and relaunch kcap to choose here.",
             TelemetrySettings.DevBuildReason => DevBuildOff,
