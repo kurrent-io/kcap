@@ -1597,10 +1597,15 @@ internal partial class AgentOrchestrator {
         }
     }
 
+    /// <summary>Test-only: invoked once the launch has returned and the readiness window opens on its agent. Null in
+    /// production. No timer can place an exit there: on a loaded machine it lands inside the launch instead.</summary>
+    internal Action<AgentInstance>? ReadinessWindowOpenedHookForTest;
+
     /// <summary>Whether the resumed runtime is still running, and still this agent, once the readiness
     /// window has passed since it published. <paramref name="judgeTranscript"/> also fails it unless the
     /// server has accepted the session it reopened by then.</summary>
     async Task<bool> SurvivesReadinessAsync(AgentInstance agent, CancellationToken ct, bool judgeTranscript = false) {
+        ReadinessWindowOpenedHookForTest?.Invoke(agent);
         var started = _time.GetTimestamp();
 
         while (!agent.Runtime.HasExited && _agents.TryGetValue(agent.Id, out var live) && ReferenceEquals(live, agent)
