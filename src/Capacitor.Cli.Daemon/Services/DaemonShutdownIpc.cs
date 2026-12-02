@@ -34,6 +34,7 @@ internal sealed partial class DaemonShutdownIpc(
         if (held && !await WaitForTurnBoundaryAsync(stream, ct)) return;
 
         orchestrator.ShutdownIntent = request.Agents == "end" ? ShutdownIntent.EndAgents : ShutdownIntent.KeepAgents;
+        orchestrator.ShutdownReason = request.Exit == "final" ? "stop" : "restart";
         LogShutdown(request.Agents, request.Exit);
 
         if (request.Exit == "final") {

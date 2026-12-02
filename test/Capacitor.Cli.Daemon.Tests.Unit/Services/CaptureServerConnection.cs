@@ -504,6 +504,17 @@ sealed class CaptureServerConnection : ServerConnection {
         return Task.CompletedTask;
     }
 
+    public List<DaemonShutdownReport> ShutdownNotices { get; } = [];
+
+    public Action? OnShutdownNotice { get; set; }
+
+    public override Task ReportDaemonShuttingDownAsync(DaemonShutdownReport report) {
+        lock (ShutdownNotices) ShutdownNotices.Add(report);
+        OnShutdownNotice?.Invoke();
+
+        return Task.CompletedTask;
+    }
+
     public override Task SendInputRejectedAsync(Guid dispatchId, string agentId, string reason) {
         lock (InputRejections) InputRejections.Add((dispatchId, agentId, reason));
 

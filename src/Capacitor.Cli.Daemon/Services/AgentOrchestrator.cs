@@ -1042,6 +1042,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         if (!deferProcessorPublication) PublishSequencedProcessor();
 
         // Wire up server commands
+        _server.SendsShutdownNotice      = true;
         _server.OnLaunchAgent            += HandleLaunchAgent;
         // The un-sequenced legacy stop is committed onto the same serial lane
         // as everything else rather than executed inline on the pump. Internal reaping and local-socket
@@ -2681,6 +2682,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// inside one launch delays subsequent launch/stop EXECUTIONS exactly as the shipped pump serialized
     /// them — relocated off the pump, never refused for its format.</para></summary>
     async Task HandleLaunchAgent(LaunchAgentCommand cmd) {
+        if (ShutdownAnnounced) {
+            await _server.LaunchFailedAsync(cmd.AgentId, ShutdownRefusedLaunchReason);
+            return;
+        }
+
         var anySeq = cmd.Epoch is not null || cmd.Seq is not null || cmd.CommandId is not null;
         var launch = TrackCancellableLaunch(cmd.AgentId, cmd.Kind);
 
@@ -5423,6 +5429,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         public const string ReaperClaimedLate = "reaper_claimed_late";
         public const string QueueFull         = "queue_full";
         public const string DeliveryFailed    = "delivery_failed";
+        /// <summary>The daemon has told the server it is shutting down, and takes no new input.</summary>
+        public const string DaemonShuttingDown = "daemon_shutting_down";
         /// <summary>Written, but the agent started no turn from it: the input never reached the model.</summary>
         public const string TurnNotStarted    = "turn_not_started";
         /// <summary>A question, permission prompt or terminal dialog is open that a compaction could reach.</summary>
@@ -5510,6 +5518,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
     async Task HandleSendInput(SendInputCommand cmd) {
         if (!await AdmitDispatchAsync(cmd)) return;
+
+        if (ShutdownAnnounced) {
+            await ReportInputDroppedAsync(cmd, SendInputDropReason.DaemonShuttingDown);
+            return;
+        }
 
         // Held for the mod and returned at once: this runs on the daemon's one sequential server dispatch.
         if (_attachments?.TakeInput(cmd) == true) return;
@@ -7530,6 +7543,21 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         }
     }
 
+    int _shutdownAnnounced;
+
+    bool ShutdownAnnounced => Volatile.Read(ref _shutdownAnnounced) == 1;
+
+    /// <summary>Why this daemon is going, as its shutdown notice says.</summary>
+    internal string ShutdownReason { get; set; } = "shutdown";
+
+    /// <summary>The first step of a shutdown: from here the daemon refuses input and launches, and the server, told so,
+    /// routes it nothing more. Once only.</summary>
+    internal async Task AnnounceShutdownAsync() {
+        if (Interlocked.Exchange(ref _shutdownAnnounced, 1) == 1) return;
+
+        await _server.ReportDaemonShuttingDownAsync(new DaemonShutdownReport(ShutdownReason, ShutdownIntent == ShutdownIntent.KeepAgents));
+    }
+
     public virtual async ValueTask DisposeAsync() {
         if (Interlocked.Exchange(ref _disposeOnce, 1) != 0) return;
 
@@ -7547,6 +7575,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // race. The drain and the terminal settlement of accepted sequenced items happen in the processor's
             // own DisposeAsync at the very end of this method.
             Processor?.StopAcceptingForShutdown();
+
+            // Before any agent is stopped or kept, and before the token below cuts the server calls short.
+            try {
+                await AnnounceShutdownAsync();
+            } catch (Exception ex) {
+                LogDisposeStepFailed(ex, "shutdown-notice");
+            }
 
             try {
                 await _shutdownCts.CancelAsync();

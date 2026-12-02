@@ -252,6 +252,37 @@ public class ServerConnectionAdvertisementTests {
     }
 
     [Test]
+    public async Task DaemonConnect_advertises_the_shutdown_notice_only_once_the_daemon_sends_it() {
+        var config = new DaemonConfig { Name = "test", ServerUrl = "http://127.0.0.1:1", ConfigRoot = Config.Root };
+        await using var conn = new ServerConnection(config, new FixedCredentialSource(), NullLoggerFactory.Instance,
+            NullLogger<ServerConnection>.Instance, TimeProvider.System);
+        var before = conn.AdvertisedCapabilities ?? [];
+
+        conn.SendsShutdownNotice = true;
+
+        await Assert.That(before).DoesNotContain(DaemonCapabilities.ShutdownNotice);
+        await Assert.That(conn.AdvertisedCapabilities ?? []).Contains(DaemonCapabilities.ShutdownNotice);
+    }
+
+    /// <summary>An older server has no such hub method, and a daemon whose connection is down cannot send it: either way
+    /// the shutdown carries on.</summary>
+    [Test]
+    public async Task The_shutdown_notice_never_throws_when_it_cannot_be_delivered() {
+        var config = new DaemonConfig { Name = "test", ServerUrl = "http://127.0.0.1:1", ConfigRoot = Config.Root };
+        await using var conn = new ServerConnection(config, new FixedCredentialSource(), NullLoggerFactory.Instance,
+            NullLogger<ServerConnection>.Instance, TimeProvider.System);
+
+        await conn.ReportDaemonShuttingDownAsync(new DaemonShutdownReport("stop", KeepAgents: true)).WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    [Test]
+    public async Task The_shutdown_notice_carries_the_servers_field_names() {
+        var json = System.Text.Json.JsonSerializer.Serialize(new DaemonShutdownReport("stop", KeepAgents: true), CapacitorJsonContext.Default.DaemonShutdownReport);
+
+        await Assert.That(json).IsEqualTo("""{"reason":"stop","keep_agents":true}""");
+    }
+
+    [Test]
     public async Task DaemonConnect_without_a_compaction_handler_does_not_advertise_it() {
         var config = new DaemonConfig { Name = "test", ServerUrl = "http://127.0.0.1:1", ConfigRoot = Config.Root };
         await using var conn = new ServerConnection(config, new FixedCredentialSource(), NullLoggerFactory.Instance,

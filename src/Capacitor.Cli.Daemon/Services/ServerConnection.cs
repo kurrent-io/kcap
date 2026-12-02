@@ -229,6 +229,9 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         return HostedVendorCapabilityMatrix.Build(available, versions, ContextServerReady?.Invoke() == true);
     }
 
+    /// <summary>Set by the orchestrator, which sends <see cref="ReportDaemonShuttingDownAsync"/> at its shutdown.</summary>
+    internal bool SendsShutdownNotice { get; set; }
+
     internal string[]? AdvertisedCapabilities {
         get {
             string[] advertised = [
@@ -239,6 +242,7 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
                     ? [DaemonCapabilities.SharedWorkspace, DaemonCapabilities.SharedWorkspaceResume] : Array.Empty<string>(),
                 .. SetAgentPostureHandler is not null ? [DaemonCapabilities.AgentPosture] : Array.Empty<string>(),
                 .. OnStopAgentKeepingSession is not null ? [DaemonCapabilities.StopKeepingSession] : Array.Empty<string>(),
+                .. SendsShutdownNotice ? [DaemonCapabilities.ShutdownNotice] : Array.Empty<string>(),
             ];
 
             return advertised.Length == 0 ? null : advertised;
@@ -1431,8 +1435,9 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// talking to an older server has to behave exactly as it did before this existed.</para></summary>
     public virtual async Task SendInputRejectedAsync(Guid dispatchId, string agentId, string reason) {
         try {
-            await _hub.InvokeAsync("SendInputRejected", dispatchId, agentId, reason, cancellationToken: _ct)
-                .WaitAsync(SendInputRejectedBudget, _time, _ct);
+            var token = ReportToken;
+            await _hub.InvokeAsync("SendInputRejected", dispatchId, agentId, reason, cancellationToken: token)
+                .WaitAsync(SendInputRejectedBudget, _time, token);
         } catch (Exception ex) {
             _logger.LogDebug(ex, "Could not report the dropped input for agent {AgentId} ({Reason})", agentId, reason);
         }
@@ -1571,7 +1576,42 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     }
 
     public virtual Task LaunchFailedAsync(string agentId, string reason)
-        => _hub.InvokeAsync("LaunchFailed", new LaunchFailed(agentId, reason), cancellationToken: _ct);
+        => _hub.InvokeAsync("LaunchFailed", new LaunchFailed(agentId, reason), cancellationToken: ReportToken);
+
+    static readonly TimeSpan ShutdownNoticeBudget = TimeSpan.FromSeconds(2);
+
+    /// <summary>Tells the server this daemon is going, before any agent is stopped or kept. Never throws: an older server
+    /// has no such method, and the shutdown goes on whatever the answer.</summary>
+    public virtual async Task ReportDaemonShuttingDownAsync(DaemonShutdownReport report) {
+        try {
+            var token = ReportToken;
+            await _hub.InvokeAsync("ReportDaemonShuttingDown", report, cancellationToken: token).WaitAsync(ShutdownNoticeBudget, _time, token);
+        } catch (Exception ex) {
+            _logger.LogDebug(ex, "Could not tell the server this daemon is shutting down");
+        }
+    }
+
+    static readonly TimeSpan ShutdownReportWindow = TimeSpan.FromSeconds(10);
+
+    CancellationTokenSource? _shutdownReports;
+
+    /// <summary><c>_ct</c> is <c>ApplicationStopping</c>, cancelled before teardown begins: a report the daemon still owes
+    /// the server after that, such as a refusal, gets a short window of its own.</summary>
+    CancellationToken ReportToken {
+        get {
+            if (!_ct.IsCancellationRequested) return _ct;
+
+            if (Volatile.Read(ref _shutdownReports) is { } open) return open.Token;
+
+            var fresh = new CancellationTokenSource(ShutdownReportWindow, _time);
+            if (Interlocked.CompareExchange(ref _shutdownReports, fresh, null) is { } won) {
+                fresh.Dispose();
+                return won.Token;
+            }
+
+            return fresh.Token;
+        }
+    }
 
     /// <summary>
     /// Tells the server to end the AgentSession for a daemon-hosted agent. Used when
@@ -2255,6 +2295,8 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
             } catch (Exception ex) {
                 LogDisposeStepFailed(ex, "hub");
             }
+
+            Interlocked.Exchange(ref _shutdownReports, null)?.Dispose();
         }
     }
 
