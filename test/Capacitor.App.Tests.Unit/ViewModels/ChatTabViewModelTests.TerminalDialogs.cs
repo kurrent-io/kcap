@@ -295,7 +295,7 @@ public partial class ChatTabViewModelTests {
             await h.PushAsync(Dto(first) with { AwaitingInput = true });
             h.Chat.ComposerText = "/status";
             await h.Chat.SendCommand.Execute().ToTask();
-            await Assert.That(h.Chat.HasQueuedMessages).IsTrue();
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Any(t => t is { IsSending: true, Text: "/status" })).IsTrue();
             var next = Tmp.CreateFile("panel-next.jsonl", [AssistantLine]);
             var agent = Dto(next) with { AwaitingInput = true };
             if (!arrivesWithSwitch) await h.PushAsync(agent);
@@ -316,7 +316,8 @@ public partial class ChatTabViewModelTests {
                 await h.Chat.SendCommand.Execute().ToTask();
             }
             await h.PushAsync(agent with { TerminalDialog = new TerminalDialogDto("Status", "", [], -1, "Version: 2.1.310") });
-            await Assert.That(h.Chat.QueuedMessages.Count).IsEqualTo(2);
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Where(t => t.IsSending).Select(t => t.Text))
+                .IsEquivalentTo(new[] { "/status", "hello" }, CollectionOrdering.Matching);
         } finally { await h.TeardownAsync(); }
     });
 

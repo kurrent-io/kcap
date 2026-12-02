@@ -193,6 +193,27 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// What still waits for the agent.
     public IAvaloniaReadOnlyList<QueuedChatMessage> QueuedMessages => _waiting;
     public bool HasQueuedMessages => _waiting.Count > 0;
+    // A send an idle agent takes at once shows as its turn at the end of the chat, until the echo replaces it. One
+    // that turns out to wait, or whose echo can no longer be told from history, goes to the banner instead.
+    readonly Dictionary<QueuedChatMessage, UserTurnItem> _sendingTurns = new(ReferenceEqualityComparer.Instance);
+
+    bool ShowsInChat(QueuedChatMessage queued) => !_ended
+        && queued is { SentIdle: true, IsForeign: false, Acknowledged: false, IsUnconfirmed: false, IsNotPickedUp: false, IsServerHeld: false, DeliveryState: null };
+
+    void SyncSendingTurns() {
+        foreach (var (queued, row) in _sendingTurns.ToList()) {
+            if (ShowsInChat(queued) && _queuedMessages.Contains(queued)) continue;
+            _sendingTurns.Remove(queued);
+            _items.Remove(row);
+        }
+        foreach (var queued in _queuedMessages.Where(q => ShowsInChat(q) && !_sendingTurns.ContainsKey(q)).ToList()) {
+            var row = new UserTurnItem(queued.Text, [.. queued.Files.Select(static f => new UserAttachment(f.FileName, null))]) { IsSending = true };
+            _sendingTurns.Add(queued, row);
+            var at = _items.Count;
+            while (at > 0 && _items[at - 1] is PendingCardItem) at--;
+            _items.Insert(at, row);
+        }
+    }
     /// Messages to an attached agent the server has settled, delivered or not, which wait for nothing.
     public IAvaloniaReadOnlyList<QueuedChatMessage> DeliveryNotices => _deliveryNotices;
     public bool HasDeliveryNotices => _deliveryNotices.Count > 0;
@@ -210,8 +231,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     }
 
     void SyncQueueViews() {
-        Mirror(_waiting, [.. _queuedMessages.Where(q => !q.IsSettled)]);
+        Mirror(_waiting, [.. _queuedMessages.Where(q => !q.IsSettled && !ShowsInChat(q))]);
         Mirror(_deliveryNotices, [.. _queuedMessages.Where(q => q.IsSettled)]);
+        SyncSendingTurns();
         this.RaisePropertyChanged(nameof(HasQueuedMessages));
         this.RaisePropertyChanged(nameof(HasDeliveryNotices));
         this.RaisePropertyChanged(nameof(QueueSummary));
@@ -1989,17 +2011,23 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             && !HasTerminalMenu && !IsReadOnlyParticipant && _input.CanResubmit && _sending is null;
         var now = _time.GetTimestamp();
         var resubmit = false;
+        var notPickedUp = false;
         foreach (var queued in _queuedMessages) {
             if (queued.IsForeign || queued.Acknowledged || queued.IsUnconfirmed || queued.IsServerHeld || queued.IsNotPickedUp || queued.TurnSeen) continue;
             if (!idle) { queued.IdleSince = null; continue; }
             if (queued.IdleSince is not { } since) { queued.IdleSince = now; continue; }
             if (_time.GetElapsedTime(since, now) < PickupWait) continue;
-            if (queued.Resubmitted) { queued.MarkNotPickedUp(); continue; }
+            if (queued.Resubmitted) {
+                queued.MarkNotPickedUp();
+                notPickedUp = true;
+                continue;
+            }
             queued.Resubmitted = true;
             queued.IdleSince = now;
             // Files go through the daemon, which presses its own Enter, not this paste's.
             resubmit |= queued.AttachmentIds.Count == 0;
         }
+        if (notPickedUp) SyncQueueViews();
         if (resubmit && !_resubmitting) _ = ResubmitAsync();
     }
 
@@ -2187,14 +2215,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             _failureNote = null;
             RefreshActivityNote();
         }
-        // A send made before the transcript existed has no safe baseline. Its first successful
-        // read establishes one; that initial history cannot acknowledge the send.
-        var rebased = false;
-        foreach (var queued in Tracked.Where(q => q is { HasBaseline: false, IsForeign: false })) {
-            queued.Rebase(_inputGeneration, read.SnapshotOffset ?? CurrentOffset ?? 0);
-            rebased = true;
-        }
-        if (rebased) RefreshQueue();
+        // A send made before the transcript existed is measured from the first line it delivers:
+        // an agent that creates the file on its first prompt writes that prompt's echo there.
+        if (read.Lines is [{ Offset: var start }, ..])
+            foreach (var queued in Tracked.Where(q => q is { HasBaseline: false, IsForeign: false }))
+                queued.Anchor(_inputGeneration, start);
         return true;
     }
 
@@ -2440,7 +2465,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     }
 
     /// Pending cards always sit last and are not part of the transcript.
-    bool ShowsNoTranscriptRows() => _items.All(static item => item is PendingCardItem);
+    bool ShowsNoTranscriptRows() => _items.All(static item => item is PendingCardItem or UserTurnItem { IsSending: true });
 
     /// A remote feed's offset is the line's number in the session's root stream; a local one's is a file
     /// position, so only the envelope's own keys name it there. A journaled message with no dispatch is the

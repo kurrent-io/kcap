@@ -476,6 +476,12 @@
                                                 </DataTemplate>
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding IsSending}">
+                                            <views:AppIcon Kind="Clock" Size="14" VerticalAlignment="Center"
+                                                           Foreground="{StaticResource KcapMutedBrush}" />
+                                            <TextBlock Grid.Column="1" Text="{x:Static vm:UserTurnItem.SendingNote}" FontSize="{StaticResource KcapFontSizeSmall}"
+                                                       VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
+                                        </Grid>
                                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding IsUndelivered}">
                                             <views:AppIcon Kind="CircleMinus" Size="14" VerticalAlignment="Center"
                                                            Foreground="{StaticResource KcapMutedBrush}" />
