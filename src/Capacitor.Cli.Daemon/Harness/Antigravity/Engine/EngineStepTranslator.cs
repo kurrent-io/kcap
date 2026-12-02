@@ -18,6 +18,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
     readonly HashSet<uint>                   _emitted   = [];
     readonly HashSet<string>                 _usageSeen = [];
     readonly List<string>                    _openCalls = [];
+    readonly HashSet<string>                 _settled   = [];
     readonly SortedDictionary<uint, PendingPermission> _pending = [];
 
     public IReadOnlyList<PendingPermission> PendingPermissions => [.. _pending.Values];
@@ -25,18 +26,16 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
     public string? RunStatus { get; private set; }
 
     bool _reportedShape;
-    volatile bool _interrupting;
 
-    /// <summary>While set, a cancelled tool step settles as interrupted by the user rather than as an ordinary
-    /// result: the engine reports both a user's interrupt and a denied permission as a cancelled step.</summary>
-    public bool Interrupting {
-        get => _interrupting;
-        set => _interrupting = value;
-    }
-
-    /// <summary>Settles every call that has no result yet as interrupted, so none reads as still running.</summary>
+    /// <summary>
+    /// Settles every call that has no result yet as interrupted, for a turn ended by a cancel; a result the engine
+    /// reports for one of them later is dropped.
+    /// <para>Only a cancel settles calls: a command the engine moved to the background stays open past an ordinary
+    /// turn end and reports its result later, while the cancel also kills background tasks, earlier turns' too.</para>
+    /// </summary>
     public IReadOnlyList<AcpEventEnvelope> SettleOpenCalls() {
         var settled = _openCalls.Select(Interrupted).ToList();
+        _settled.UnionWith(_openCalls);
         _openCalls.Clear();
 
         return settled;
@@ -45,7 +44,11 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
     static AcpEventEnvelope Interrupted(string id) =>
         new(Kind: AcpEventKind.ToolResult, ToolCallId: id, ToolResult: AntigravityStepAccumulator.InterruptedResult, ToolIsError: true);
 
-    public IReadOnlyList<AcpEventEnvelope> Apply(JsonElement update) {
+    public IReadOnlyList<AcpEventEnvelope> Apply(JsonElement update) => Apply(update, interrupting: false);
+
+    /// <param name="interrupting">Whether the turn in flight is being cancelled by the user: the engine reports both
+    /// that and a denied permission as a cancelled step, and only the first reads as an interrupt.</param>
+    public IReadOnlyList<AcpEventEnvelope> Apply(JsonElement update, bool interrupting) {
         if (update.ValueKind != JsonValueKind.Object) {
             ReportShape("update", null);
             return [];
@@ -60,13 +63,13 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         }
 
         var envelopes = new List<AcpEventEnvelope>();
-        if (main.TryGetProperty("stepsUpdate", out var steps)) ApplySteps(steps, envelopes);
+        if (main.TryGetProperty("stepsUpdate", out var steps)) ApplySteps(steps, interrupting, envelopes);
         if (main.TryGetProperty("generatorMetadatasUpdate", out var generators)) ApplyUsage(generators, envelopes);
 
         return envelopes;
     }
 
-    void ApplySteps(JsonElement stepsUpdate, List<AcpEventEnvelope> envelopes) {
+    void ApplySteps(JsonElement stepsUpdate, bool interrupting, List<AcpEventEnvelope> envelopes) {
         if (Arr(stepsUpdate, "indices") is not { } indices || Arr(stepsUpdate, "steps") is not { } steps) {
             ReportShape("stepsUpdate", null);
             return;
@@ -80,7 +83,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
             var before = envelopes.Count;
 
             try {
-                ApplyStep(index, step.Current, envelopes);
+                ApplyStep(index, step.Current, interrupting, envelopes);
             } catch (Exception ex) when (ex is InvalidOperationException or FormatException or ArgumentException or IndexOutOfRangeException) {
                 envelopes.RemoveRange(before, envelopes.Count - before);
                 ReportShape($"step {index}", ex);
@@ -88,7 +91,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         }
     }
 
-    void ApplyStep(uint index, JsonElement step, List<AcpEventEnvelope> envelopes) {
+    void ApplyStep(uint index, JsonElement step, bool interrupting, List<AcpEventEnvelope> envelopes) {
         var status = Str(step, "status");
         if (status == Prefix + "STATUS_WAITING") {
             TrackPermission(index, step);
@@ -100,7 +103,7 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
         if (_emitted.Contains(index)) return;
 
         var before = envelopes.Count;
-        Emit(step, status == Prefix + "STATUS_ERROR", status == Prefix + "STATUS_CANCELED" && Interrupting, envelopes);
+        Emit(step, status == Prefix + "STATUS_ERROR", status == Prefix + "STATUS_CANCELED" && interrupting, envelopes);
         if (envelopes.Count > before) _emitted.Add(index);
     }
 
@@ -161,6 +164,8 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
 
     void ToolResult(JsonElement step, string type, bool errored, bool interrupted, List<AcpEventEnvelope> envelopes) {
         if (Obj(step, "metadata", "toolCall") is not { } call || Str(call, "id") is not { } id) return;
+
+        if (_settled.Contains(id)) return;
 
         _openCalls.Remove(id);
 

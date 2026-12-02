@@ -257,7 +257,104 @@ public class AntigravityEngineRuntimeTests {
         await Assert.That(rt.HasExited).IsFalse();
     }
 
-    /// <summary>An engine holding a prompt sends no further frames, so the retry cannot wait for one.</summary>
+    /// <summary>The cancel names the cascade, so a turn that ended while its cancel was out must hold the next turn
+    /// back until the cancel returns; and the next turn's cancelled step is an ordinary result, not an interrupt.</summary>
+    [Test]
+    public async Task The_next_turn_waits_for_an_outstanding_cancel_and_reads_its_cancelled_steps_as_ordinary() {
+        var release = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var cancels = 0;
+        var client  = new FakeEngineClient {
+            // Only the interrupt's cancel is held, so the dispose's own cancel cannot hang a failing run.
+            Handler = (method, _, _) => method == "CancelCascadeInvocation" && Interlocked.Increment(ref cancels) == 1
+                ? release.Task
+                : FakeEngineClient.Default(method),
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("first");
+        stream.TryWrite(EngineFrames.Status("RUNNING"));
+
+        var escape = rt.SendSpecialKeyAsync("Escape");
+        await client.NextCall("CancelCascadeInvocation");
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        var second = rt.SendUserInputAndWaitForWriteAsync("second");
+
+        await Task.Delay(200);
+        var sentWhileCancelling = client.CallCount("SendUserCascadeMessage");
+        release.TrySetResult(EngineFrames.Json("{}"));
+        await Assert.That(sentWhileCancelling).IsEqualTo(1);
+
+        await escape;
+        await second.WaitAsync(TimeSpan.FromSeconds(10));
+        stream.TryWrite(EngineFrames.CommandCall(4, "call-2"));
+        stream.TryWrite(EngineFrames.CommandResult(5, "call-2", "CANCELED", "partial"));
+
+        var result = await NextOf(rt, AcpEventKind.ToolResult);
+        await Assert.That((result.ToolCallId, result.ToolResult, result.ToolIsError)).IsEqualTo(("call-2", "partial", false));
+    }
+
+    [Test]
+    public async Task A_permission_answer_failing_after_an_interrupt_does_not_fail_the_agent() {
+        var time   = new FakeTimeProvider();
+        var client = new FakeEngineClient {
+            Handler = (method, _, _) => method == "HandleCascadeUserInteraction"
+                ? Task.FromException<JsonElement>(new IOException("step cancelled"))
+                : FakeEngineClient.Default(method),
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client, Reviewer, time);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("review");
+        stream.TryWrite(EngineFrames.Status("RUNNING"));
+        stream.TryWrite(EngineFrames.Waiting(3, "command", "sleep 120"));
+        await client.NextCall("HandleCascadeUserInteraction");
+
+        await rt.SendSpecialKeyAsync("Escape");
+        await Drive(time, () => client.CallCount("HandleCascadeUserInteraction") >= 2);
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+
+        await Idle(rt);
+        await Assert.That(rt.HasExited).IsFalse();
+        await Assert.That(client.CallCount("HandleCascadeUserInteraction")).IsEqualTo(2);
+    }
+
+    [Test]
+    public async Task An_escape_before_the_engine_accepts_the_message_cancels_once_it_does() {
+        var accept = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var client = new FakeEngineClient {
+            Handler = (method, _, _) => method == "SendUserCascadeMessage" ? accept.Task : FakeEngineClient.Default(method),
+        };
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        await client.NextSubscription();
+        var written = rt.SendUserInputAndWaitForWriteAsync("work");
+        await client.NextCall("SendUserCascadeMessage");
+
+        await rt.SendSpecialKeyAsync("Escape");
+        await Assert.That(client.CallCount("CancelCascadeInvocation")).IsEqualTo(0);
+
+        accept.TrySetResult(EngineFrames.Json("{}"));
+        await written;
+        await client.NextCall("CancelCascadeInvocation");
+    }
+
+    /// <summary>The engine runs a long command in the background: the turn ends while it runs, and its result
+    /// arrives later. An ordinary turn end must leave that call open for it.</summary>
+    [Test]
+    public async Task A_command_still_running_at_an_ordinary_turn_end_keeps_its_call_open_for_its_result() {
+        var client = new FakeEngineClient();
+        await using var rt = Runtime(new FakeEngineProcess(), client);
+        var stream = await client.NextSubscription();
+        await rt.SendUserInputAndWaitForWriteAsync("build");
+        stream.TryWrite(EngineFrames.CommandCall(1, "bg-1"));
+        stream.TryWrite(EngineFrames.Status("IDLE"));
+        await Idle(rt);
+
+        stream.TryWrite(EngineFrames.CommandResult(2, "bg-1", "DONE", "built"));
+
+        var result = await NextOf(rt, AcpEventKind.ToolResult);
+        await Assert.That((result.ToolCallId, result.ToolResult, result.ToolIsError)).IsEqualTo(("bg-1", "built", false));
+    }
+
+
     [Test]
     public async Task A_failed_permission_answer_is_retried_without_another_frame() {
         var time     = new FakeTimeProvider();

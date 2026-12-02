@@ -66,6 +66,50 @@ public class AntigravityInterruptTests {
         await Assert.That(rt.HasExited).IsFalse();
     }
 
+    /// <summary>An interrupt that lands after the turn's own <c>result</c> loses the race: the turn ends as an
+    /// ordinary finished one, with nothing settled as interrupted.</summary>
+    [Test]
+    public async Task An_escape_after_the_turns_result_leaves_an_ordinary_finished_turn() {
+        var spawns = new Spawns(FakeTurn.ResultThenNeverEnds);
+        await using var rt = Runtime(spawns);
+
+        await rt.SendUserInputAsync("work").WaitAsync(HangGuard);
+        await NextOf(rt, AcpEventKind.ToolCall);
+        await spawns.Seen[0].Process.Blocked.WaitAsync(HangGuard);
+
+        await rt.SendSpecialKeyAsync("Escape").WaitAsync(HangGuard);
+        await rt.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        await Assert.That(rt.HasExited).IsFalse();
+        await Assert.That(rt.Envelopes.TryRead(out var extra)).IsFalse().Because($"unexpected {extra.Kind} {extra.ToolResult}");
+
+        await rt.TerminateAsync(TimeSpan.FromSeconds(5)).WaitAsync(HangGuard);
+        await Assert.That(rt.ExitCode).IsEqualTo(0);
+    }
+
+    [Test]
+    public async Task A_second_escape_and_one_after_the_interrupted_turn_ended_are_harmless() {
+        var spawns = new Spawns(FakeTurn.ToolCallNeverEnds, FakeTurn.Normal);
+        await using var rt = Runtime(spawns);
+
+        await rt.SendUserInputAsync("sleep 120").WaitAsync(HangGuard);
+        await NextOf(rt, AcpEventKind.ToolCall);
+
+        await rt.SendSpecialKeyAsync("Escape").WaitAsync(HangGuard);
+        await rt.SendSpecialKeyAsync("escape").WaitAsync(HangGuard);
+        await NextOf(rt, AcpEventKind.ToolResult);
+        await rt.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await rt.SendSpecialKeyAsync("Escape").WaitAsync(HangGuard);
+
+        await rt.SendUserInputAsync("next").WaitAsync(HangGuard);
+        await NextOf(rt, AcpEventKind.UserMessage);
+        await rt.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        await Assert.That(spawns.Count).IsEqualTo(2);
+        await Assert.That(spawns.Seen[1].Process.TerminateCalls).IsEqualTo(0);
+        await Assert.That(rt.HasExited).IsFalse();
+    }
+
     [Test]
     public async Task Escape_while_idle_is_a_no_op() {
         var spawns = new Spawns(FakeTurn.Normal);

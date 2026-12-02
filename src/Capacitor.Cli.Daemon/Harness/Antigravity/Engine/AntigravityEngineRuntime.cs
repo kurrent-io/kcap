@@ -11,7 +11,8 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 /// <summary>
 /// <see cref="IHostedAgentRuntime"/> for an Antigravity agent running on the desktop app's bundled engine: one
 /// long-lived engine process holding one cascade, driven over its local API. Turns run one at a time, and a turn
-/// is over when the cascade reports IDLE after having reported RUNNING.
+/// is over when the cascade reports IDLE after having reported RUNNING, or after the engine acknowledged a cancel
+/// of that turn.
 /// <para>Every permission prompt is answered exactly once: the engine never times one out, so a prompt left
 /// unanswered holds the turn forever.</para>
 /// </summary>
@@ -22,8 +23,10 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         public readonly TaskCompletionSource Done = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool SawRunning;
         public bool Accepted;
+        public bool InterruptWanted;
         public bool Interrupted;
         public bool CancelLanded;
+        public TaskCompletionSource? CancelDone;
     }
 
     const string RunningStatus        = "CASCADE_RUN_STATUS_RUNNING";
@@ -261,10 +264,24 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
                 return;
             }
 
-            lock (_stateLock) turn.Accepted = true;
+            TaskCompletionSource? cancel;
+
+            lock (_stateLock) {
+                turn.Accepted = true;
+                cancel        = turn.InterruptWanted ? BeginCancelLocked(turn) : null;
+            }
 
             pending.Written?.TrySetResult();
+
+            if (cancel is not null) _ = CancelTurnAsync(turn, cancel);
+
             await turn.Done.Task.WaitAsync(ct).ConfigureAwait(false);
+
+            // The cancel names the cascade, not the turn: the next turn starts only once this turn's has returned.
+            Task? cancelling;
+            lock (_stateLock) cancelling = turn.CancelDone?.Task;
+
+            if (cancelling is not null) await cancelling.WaitAsync(ct).ConfigureAwait(false);
         } finally {
             lock (_stateLock) {
                 if (ReferenceEquals(_turn, turn)) _turn = null;
@@ -344,7 +361,10 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
     async Task HandleFrameAsync(JsonElement frame, CancellationToken ct) {
         if (!frame.TryGetProperty("update", out var update)) return;
 
-        foreach (var envelope in _translator.Apply(update)) EmitEnvelope(envelope);
+        bool interrupting;
+        lock (_stateLock) interrupting = _turn is { Interrupted: true };
+
+        foreach (var envelope in _translator.Apply(update, interrupting)) EmitEnvelope(envelope);
 
         if (update.TryGetProperty("status", out _)) NoteRunStatus(_translator.RunStatus);
 
@@ -377,6 +397,14 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
                 return true;
             } catch (Exception ex) when (!ct.IsCancellationRequested) {
+                // The engine may refuse an answer for a step its cancel already ended; the turn ends with the cancel.
+                if (TurnInterrupted()) {
+                    _logger.LogDebug(ex, "Antigravity engine: the permission prompt on step {Step} was not answered; its turn was interrupted (cascade={CascadeId}).",
+                        permission.StepIndex, _cascadeId);
+
+                    return true;
+                }
+
                 if (attempt == AnswerBackoff.Length) {
                     _logger.LogError(ex, "Antigravity engine: could not answer the permission prompt on step {Step} (cascade={CascadeId}); failing the agent.",
                         permission.StepIndex, _cascadeId);
@@ -390,6 +418,10 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
             await Task.Delay(AnswerBackoff[attempt], _time, ct).ConfigureAwait(false);
         }
+    }
+
+    bool TurnInterrupted() {
+        lock (_stateLock) return _turn is { Interrupted: true };
     }
 
     /// <summary>A turn whose cancel the engine acknowledged ends on the next IDLE even if no RUNNING was seen: that
@@ -410,10 +442,8 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
 
         if (finished is null) return;
 
-        if (finished.Interrupted) {
+        if (finished.Interrupted)
             foreach (var envelope in _translator.SettleOpenCalls()) EmitEnvelope(envelope);
-            _translator.Interrupting = false;
-        }
 
         finished.Done.TrySetResult();
     }
@@ -469,18 +499,20 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
         return true;
     }
 
-    /// <summary>Escape cancels the turn in flight, which then ends like any other; every other key is ignored.</summary>
+    /// <summary>Escape cancels the turn in flight, which then ends like any other; every other key is ignored. An
+    /// Escape before the engine accepted the turn's message is held and sent once it has.</summary>
     public async Task SendSpecialKeyAsync(string key) {
         if (!string.Equals(key, "escape", StringComparison.OrdinalIgnoreCase)) {
             _logger.LogDebug("Antigravity engine runtime ignoring SendSpecialKeyAsync({Key}).", key);
             return;
         }
 
-        TurnState? turn;
+        TurnState?            turn;
+        TaskCompletionSource? cancel = null;
 
         lock (_stateLock) {
-            turn = _terminal || _turn is not { Accepted: true } accepted ? null : accepted;
-            if (turn is not null) turn.Interrupted = true;
+            turn = _terminal ? null : _turn;
+            if (turn is not null) cancel = BeginCancelLocked(turn);
         }
 
         if (turn is null) {
@@ -488,8 +520,26 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             return;
         }
 
-        _translator.Interrupting = true;
+        if (cancel is not null) await CancelTurnAsync(turn, cancel).ConfigureAwait(false);
+    }
 
+    /// <summary>Under <see cref="_stateLock"/>. Returns the signal to complete when the caller must send the cancel
+    /// itself; null when the Escape is held for acceptance or a cancel is already out.</summary>
+    static TaskCompletionSource? BeginCancelLocked(TurnState turn) {
+        if (!turn.Accepted) {
+            turn.InterruptWanted = true;
+            return null;
+        }
+
+        if (turn.Interrupted) return null;
+
+        turn.Interrupted = true;
+
+        return turn.CancelDone = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    }
+
+    /// <summary>A failed cancel leaves the turn running, and a later Escape may try again.</summary>
+    async Task CancelTurnAsync(TurnState turn, TaskCompletionSource done) {
         try {
             using var bound = new CancellationTokenSource(CancelBound, _time);
             await _client.CancelAsync(_cascadeId, bound.Token).WaitAsync(CancelBound, _time).ConfigureAwait(false);
@@ -497,8 +547,9 @@ internal sealed class AntigravityEngineRuntime : IHostedAgentRuntime, IAcpTransc
             lock (_stateLock) turn.CancelLanded = true;
         } catch (Exception ex) {
             lock (_stateLock) turn.Interrupted = false;
-            _translator.Interrupting = false;
             _logger.LogDebug(ex, "Antigravity engine: interrupting the turn failed or timed out (cascade={CascadeId}).", _cascadeId);
+        } finally {
+            done.TrySetResult();
         }
     }
 

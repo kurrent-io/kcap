@@ -84,10 +84,11 @@ public class EngineStepTranslatorTests {
     [Arguments(true, "[Request interrupted by user for tool use]", true)]
     [Arguments(false, "partial", false)]
     public async Task Canceled_command_reads_as_interrupted_only_while_interrupting(bool interrupting, string result, bool isError) {
-        var translator = new EngineStepTranslator(null) { Interrupting = interrupting };
+        var translator = new EngineStepTranslator(null);
 
         var envelopes = translator.Apply(StepFrame("CORTEX_STEP_STATUS_CANCELED", "CORTEX_STEP_TYPE_RUN_COMMAND",
-            "'metadata':{'toolCall':{'id':'c5','name':'run_command','argumentsJson':'{}'}},'runCommand':{'combinedOutput':{'full':'partial'}}"));
+            "'metadata':{'toolCall':{'id':'c5','name':'run_command','argumentsJson':'{}'}},'runCommand':{'combinedOutput':{'full':'partial'}}"),
+            interrupting);
 
         await Assert.That(envelopes.Count).IsEqualTo(1);
         await Assert.That((envelopes[0].ToolCallId, envelopes[0].ToolResult, envelopes[0].ToolIsError)).IsEqualTo(("c5", result, isError));
@@ -107,6 +108,23 @@ public class EngineStepTranslatorTests {
         await Assert.That(settled.Select(e => (e.Kind, e.ToolCallId, e.ToolResult, e.ToolIsError)))
             .IsEquivalentTo([(AcpEventKind.ToolResult, (string?)"b", (string?)"[Request interrupted by user for tool use]", true)]);
         await Assert.That(translator.SettleOpenCalls().Count).IsEqualTo(0);
+    }
+
+    /// <summary>A later frame or a resubscribe snapshot can still report the step of a call the interrupt settled.</summary>
+    [Test]
+    [Arguments("CORTEX_STEP_STATUS_CANCELED")]
+    [Arguments("CORTEX_STEP_STATUS_DONE")]
+    public async Task A_settled_call_gets_no_second_result(string status) {
+        var translator = new EngineStepTranslator(null);
+        translator.Apply(Update("{'mainTrajectoryUpdate':{'stepsUpdate':{'indices':[1],'steps':[{'type':'CORTEX_STEP_TYPE_PLANNER_RESPONSE',"
+                              + "'status':'CORTEX_STEP_STATUS_DONE','plannerResponse':{'toolCalls':[{'id':'a','name':'run_command','argumentsJson':'{}'}]}}]}}}"));
+        var settled = translator.SettleOpenCalls();
+
+        var late = translator.Apply(StepFrame(status, "CORTEX_STEP_TYPE_RUN_COMMAND",
+            "'metadata':{'toolCall':{'id':'a','name':'run_command'}},'runCommand':{'exitCode':0}", index: 2));
+
+        await Assert.That(settled.Count).IsEqualTo(1);
+        await Assert.That(late.Count).IsEqualTo(0);
     }
 
     [Test]

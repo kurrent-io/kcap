@@ -36,8 +36,9 @@ internal sealed record AgyPidRecordCallbacks(Action<int> Record, Action Clear);
 /// <summary>
 /// <see cref="IHostedAgentRuntime"/> for Antigravity's CLI (<c>agy</c>). Each turn is its own
 /// <c>agy -p</c> process with nothing running between turns, so liveness is a phase machine:
-/// <para>(a) Executing becomes Idle only when the child exits after a terminal <c>result</c> event. EOF
-/// without one goes Terminal; reading it as Idle would park <see cref="ReadOutputAsync"/> forever.</para>
+/// <para>(a) Executing becomes Idle in two ways only: the child exits after a terminal <c>result</c> event, or
+/// the user interrupts the turn (Escape) and its child is killed. Any other EOF without a <c>result</c> goes
+/// Terminal; reading it as Idle would park <see cref="ReadOutputAsync"/> forever.</para>
 /// <para>(b) <see cref="HasExited"/> is false while Idle, or <c>StopAgentCoreAsync</c> would trivially
 /// succeed between turns.</para>
 /// <para>(c) <see cref="ReadOutputAsync"/> parks on one constructor-owned signal; a per-turn one would
@@ -564,7 +565,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// Processes exactly one turn: spawns its process (bounded by <see cref="_launchDeadline"/> for
     /// turn 1 only), reads its NDJSON lines until EOF (bounded by <see cref="_turnDeadline"/>),
     /// translates them into transcript envelopes, and decides the turn's outcome per rule (a) — Idle
-    /// only on "child exited after a terminal <c>result</c>", Terminal on every other ending. Never
+    /// on "child exited after a terminal <c>result</c>" or on a user interrupt, Terminal on every
+    /// other ending. Never
     /// throws: every failure path reports through <paramref name="turn"/>'s ack and/or
     /// <see cref="EnterTerminal"/> instead, so <see cref="RunTurnWorkerAsync"/>'s loop never sees an
     /// unexpected exception from a turn that merely failed (as opposed to the worker itself faulting).
