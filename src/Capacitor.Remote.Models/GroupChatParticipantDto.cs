@@ -9,6 +9,8 @@ public sealed record GroupChatParticipantDto {
     /// The name the group gives the participant ("Claude 2"); null from a server that does not send it.
     [JsonPropertyName("display")]             public string? Display { get; init; }
     [JsonPropertyName("model")]               public required string Model { get; init; }
+    /// The reasoning effort it runs at; null when unknown or from a server that does not send it.
+    [JsonPropertyName("effort")]              public string? Effort { get; init; }
     [JsonPropertyName("is_host")]             public bool IsHost { get; init; }
     [JsonPropertyName("is_main")]             public bool IsMain { get; init; }
     [JsonPropertyName("state")]               public required string State { get; init; }

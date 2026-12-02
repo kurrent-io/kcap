@@ -4,6 +4,7 @@ using System.Reactive.Linq;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Client.GroupChats;
+using Capacitor.App.ViewModels.Composer;
 using Capacitor.Remote.Models;
 using ReactiveUI.Reactive;
 
@@ -195,7 +196,8 @@ public sealed class InviteChoicesViewModel : PinnedHarnessChoices {
     /// names the guest alone asks nothing and stays in the composer.
     async Task<bool> AskAsync((Func<string> Text, Action<string> Sent) ask, (string GroupId, string ParticipantId) joined, string label) {
         var text = ask.Text();
-        if (text.Replace("@" + label, "", StringComparison.Ordinal).Trim().Length == 0) return true;
+        if (text.Replace("@" + label, "", StringComparison.Ordinal).Replace("@" + MentionHandles.Of(label), "", StringComparison.Ordinal).Trim().Length == 0)
+            return true;
         var posted = await _client.PostAsync(joined.GroupId, new() {
             MessageId = _askId, Text = text, RecipientParticipantId = joined.ParticipantId,
         }, CancellationToken.None);

@@ -44,10 +44,21 @@ public class ParticipantCompletionTests {
         await Assert.That(completion.Rows("@codex now", 10)).IsNull();
     }
 
+    /// The pick replaces the whole token the caret is in, so an @ typed in front of a name already there, or a caret moved
+    /// into one, never leaves a second name behind; a space already after the token is kept rather than doubled.
     [Test]
-    public async Task A_guest_replaces_its_query_with_its_name_and_a_space() {
-        await Assert.That(ComposerPicker.Insert(Guest("Codex"), "hey @co there", 7))
-            .IsEqualTo(("hey @Codex  there", 11));
+    [Arguments("hey @co there", 7, "hey @Codex there", 11)]
+    [Arguments("hey @co", 7, "hey @Codex ", 11)]
+    [Arguments("@@Codex hey", 1, "@Codex hey", 7)]
+    [Arguments("@Co hey", 2, "@Codex hey", 7)]
+    public async Task A_guest_replaces_the_token_at_the_caret_with_its_handle_and_a_space(string text, int caret, string expected, int expectedCaret) {
+        await Assert.That(ComposerPicker.Insert(Guest("Codex"), text, caret)).IsEqualTo((expected, expectedCaret));
+    }
+
+    /// The handle is the group name without its spaces, so a typed "@Codex2 2 files" cannot be read as "@Codex" asking "2 2 files".
+    [Test]
+    public async Task A_guest_whose_name_has_a_space_is_inserted_by_its_handle() {
+        await Assert.That(ComposerPicker.Insert(Guest("Codex 2"), "@co", 3)).IsEqualTo(("@Codex2 ", 8));
     }
 
     [Test]
@@ -62,5 +73,19 @@ public class ParticipantCompletionTests {
         picker.Picked(Guest("Codex"), caret);
 
         await Assert.That(reported).IsEqualTo((Guest("Codex"), 4, 6));
+    }
+
+    [Test]
+    public async Task A_picked_guest_with_a_spaced_name_is_reported_with_its_handles_span() {
+        (ParticipantMention Row, int Start, int Length)? reported = null;
+        using var picker = new ComposerPicker(Observable.Return<ComposerContext?>(null),
+            new CommandCompletion(_ => Task.FromResult<IReadOnlyList<Capacitor.Cli.Core.HostedAgentCommand>>([]), _ => '/'),
+            new MentionCompletion(_ => Task.FromResult<IReadOnlyList<string>>([]), (_, _) => Task.FromResult<IReadOnlyList<string>>([])),
+            new ParticipantCompletion(() => []), (row, start, length) => reported = (row, start, length));
+
+        var (_, caret) = ComposerPicker.Insert(Guest("Codex 2"), "@co hey", 3);
+        picker.Picked(Guest("Codex 2"), caret);
+
+        await Assert.That(reported).IsEqualTo((Guest("Codex 2"), 0, 7));
     }
 }

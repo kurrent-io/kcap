@@ -109,8 +109,50 @@ public class GroupChatInputRecipientTests {
         await Assert.That(input.Participants.Rows("@", 1)!.Cast<ParticipantMention>().Select(p => p.Display))
             .IsEquivalentTo(["Codex", "Codex 2"], CollectionOrdering.Matching);
 
-        await Assert.That(await input.SendAsync("@Codex 2 is this right?", [], default)).IsEqualTo(ChatSendOutcome.Accepted);
+        await Assert.That(await input.SendAsync("@Codex2 is this right?", [], default)).IsEqualTo(ChatSendOutcome.Accepted);
         await Assert.That(Posts(rig).Single().RecipientParticipantId).IsEqualTo("codex2");
+    });
+
+    /// A typed handle is one whole token matched exactly: a guest that left takes its handle with it, and no shorter name
+    /// stands in for it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("@Codex2 hello")]
+    [Arguments("@Codex 2 hello")]
+    public Task A_handle_of_a_guest_that_left_addresses_nobody(string text) => Run(async () => {
+        var detail = DetailWith("host");
+        using var rig = new GroupChatRig {
+            Detail = detail with {
+                Participants = [.. detail.Participants.Where(p => p.ParticipantId != "codex"),
+                    new() { ParticipantId = "codex2", Vendor = "codex", Model = "gpt-5", State = GroupChatStates.Left, Display = "Codex 2" }],
+            },
+        };
+        using var input = await Grouped(rig);
+
+        await Assert.That(await input.SendAsync(text, [], default)).IsEqualTo(ChatSendOutcome.Accepted);
+
+        await Assert.That(Posts(rig).Single().RecipientParticipantId).IsNull();
+    });
+
+    /// A guest in the picker shows its model and effort beside its name; an unknown model, an empty effort and the
+    /// "default" effort show nothing.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("gpt-5", "high", "gpt-5 · high")]
+    [Arguments("gpt-5", "default", "gpt-5")]
+    [Arguments("gpt-5", null, "gpt-5")]
+    [Arguments("", "high", "high")]
+    [Arguments("", null, null)]
+    public Task A_guest_is_offered_with_its_model_and_effort(string model, string? effort, string? expected) => Run(async () => {
+        var detail = DetailWith("host");
+        using var rig = new GroupChatRig {
+            Detail = detail with {
+                Participants = [.. detail.Participants.Select(p => p.ParticipantId == "codex" ? p with { Model = model, Effort = effort } : p)],
+            },
+        };
+        using var input = await Grouped(rig);
+
+        await Assert.That(input.Participants.Rows("@", 1)!.Cast<ParticipantMention>().Single().Detail).IsEqualTo(expected);
     });
 
     /// A text opening with a guest's name typed after @, by label or vendor id in any case, asks that guest as a pick would;
@@ -122,6 +164,8 @@ public class GroupChatInputRecipientTests {
     [Arguments("  @CODEX, is this right?", "codex")]
     [Arguments("@Claude Code is this right?", null)]
     [Arguments("@claude is this right?", null)]
+    [Arguments("@ClaudeCode is this right?", null)]
+    [Arguments("@Codex: is this right?", "codex")]
     [Arguments("@Codexy is this right?", null)]
     [Arguments("so @Codex is this right?", null)]
     [Arguments("@Gemini is this right?", null)]
