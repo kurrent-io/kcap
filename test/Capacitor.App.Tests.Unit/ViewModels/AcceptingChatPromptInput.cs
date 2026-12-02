@@ -13,7 +13,9 @@ sealed class AcceptingChatPromptInput(string senderUserId = "u2") : ChatInput {
     public override string? AttachHint => null;
     public QueuedDiscard DiscardResult { get; set; }
     public override bool CanDiscardQueued => true;
-    public override Task<QueuedDiscard> DiscardQueuedAsync(Guid dispatchId, CancellationToken ct) => Task.FromResult(DiscardResult);
+    public TaskCompletionSource<QueuedDiscard>? PendingDiscard { get; set; }
+    public override Task<QueuedDiscard> DiscardQueuedAsync(Guid dispatchId, CancellationToken ct) =>
+        PendingDiscard?.Task ?? Task.FromResult(DiscardResult);
     public override Task<ChatSendOutcome> SendAsync(string text, IReadOnlyList<string> attachmentIds, CancellationToken ct) { Sends++; return Task.FromResult(ChatSendOutcome.Accepted); }
     public override void Dispose() { }
 }

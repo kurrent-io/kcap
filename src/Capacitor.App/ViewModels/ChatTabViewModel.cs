@@ -1327,7 +1327,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     if (_intakeNotice.Value == DiscardFailedNotice) Notice(null);
                     if (discarded == QueuedDiscard.Taken) {
                         // One line is owed: the agent has this attempt, and those it replaced may never have arrived.
-                        _takenUnechoed.Add(message);
+                        // Its line may have landed while the server answered.
+                        if (!message.Acknowledged) _takenUnechoed.Add(message);
                         foreach (var (old, _) in _superseded.Where(pair => ReferenceEquals(pair.Replacement, message)).ToList()) {
                             AbsorbSuperseded(old);
                             RetireDiscarded(old, restorePredecessors: false);

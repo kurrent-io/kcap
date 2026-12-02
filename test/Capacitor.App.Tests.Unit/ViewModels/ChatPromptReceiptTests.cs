@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using System.Reactive.Threading.Tasks;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
@@ -146,6 +147,26 @@ public class ChatPromptReceiptTests {
         await h.DeliverAsync(Project("claude", "plain", text));
         await h.SendAsync(text);
         await h.DeliverAsync(Project("claude", "plain", text));
+        await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+    });
+
+    /// A send whose line lands while its discard is in flight owes no further line, so a later identical send takes the next.
+    [Test]
+    public Task A_send_echoed_during_its_discard_owes_no_later_line() => RunOnUiAsync(async () => {
+        using var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
+        await using var h = new ChatPromptHarness("claude", queue);
+        await h.ReadyAsync();
+        await h.SendAsync("Point 1");
+        queue.OnNext([new() { DispatchId = Guid.NewGuid(), Text = "Point 1", SenderUserId = "u2" }]);
+        h.Input.PendingDiscard = new();
+        var discard = h.Chat.DiscardQueuedCommand.Execute(h.Chat.QueuedMessages.Single()).ToTask();
+        await h.DeliverAsync(Project("claude", "plain", "Point 1"));
+        await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+        h.Input.PendingDiscard.SetResult(QueuedDiscard.Taken);
+        await discard;
+
+        await h.SendAsync("Point 1");
+        await h.DeliverAsync(Project("claude", "plain", "Point 1"));
         await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
     });
 
