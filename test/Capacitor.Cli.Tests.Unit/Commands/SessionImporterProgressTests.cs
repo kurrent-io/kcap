@@ -5,6 +5,7 @@ using Capacitor.Cli.Recording.Capture;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Transcripts;
+using TUnit.Assertions.Enums;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -497,21 +498,49 @@ public class SessionImporterProgressTests : IDisposable {
         await Assert.That(events.OfType<BatchDropped>().Count()).IsEqualTo(1);
     }
 
-    [Test]
-    public async Task A_codex_import_sends_raw_lines_only() {
-        ServeCanonical();
+    static readonly string[] Rollout = [
+        """{"timestamp":"2026-05-07T15:50:21.989Z","type":"session_meta","payload":{"id":"0199a000-0000-7000-8000-000000000001","cwd":"/x"}}""",
+        """{"timestamp":"2026-05-07T15:50:22.989Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]}}""",
+    ];
 
+    async Task ImportRolloutAsync() {
         using var tmp = TempDir.WithPathTo("rollout.jsonl", out var path);
-        await File.WriteAllLinesAsync(path, [
-            """{"timestamp":"2026-05-07T15:50:21.989Z","type":"session_meta","payload":{}}""",
-            """{"timestamp":"2026-05-07T15:50:22.989Z","type":"response_item","payload":{"type":"message","role":"user","content":[]}}""",
-        ]);
+        await File.WriteAllLinesAsync(path, Rollout);
 
         using var client = new HttpClient();
         await SessionImporter.ImportSessionAsync(
             client, _server.Url!, path, sessionId: "s1", new SessionMetadata { Cwd = "/x" }, encodedCwd: null,
             TimeProvider.System, vendor: HarnessId.Codex, canonical: new IngestCapability(client, _server.Url!, TimeProvider.System));
+    }
 
-        await Assert.That(TranscriptPosts()).IsEquivalentTo(["/hooks/transcript"]);
+    [Test]
+    public async Task A_codex_import_sends_canonical_batches_under_line_hash_ids() {
+        ServeCanonical();
+
+        await ImportRolloutAsync();
+
+        await Assert.That(TranscriptPosts()).IsEquivalentTo([CanonicalRoute.HttpPath]);
+        var sent = JsonElement.Parse(_server.LogEntries.Single(e => e.RequestMessage.Path == CanonicalRoute.HttpPath).RequestMessage.Body!);
+        await Assert.That(sent.GetProperty("vendor").GetString()).IsEqualTo("codex");
+        await Assert.That(sent.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("event_id").GetGuid())).IsEquivalentTo(
+            [TranscriptIds.CodexRecord(Rollout[0]), TranscriptIds.CodexRecord(Rollout[1])], CollectionOrdering.Matching);
+    }
+
+    /// <summary>A server that takes canonical batches but not Codex's refuses the first, and the rollout goes raw.</summary>
+    [Test]
+    public async Task A_codex_import_goes_raw_when_the_server_refuses_codex_batches() {
+        _server.Given(Request.Create().WithPath("/api/ingest/capabilities").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
+                .WithBody("""{"canonical_format":1,"canonical_vendors":["claude","opencode"]}"""));
+        _server.Given(Request.Create().WithPath(CanonicalRoute.HttpPath).UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(422).WithHeader("Content-Type", "application/json")
+                .WithBody("""{"error":"canonical_unsupported","reason":"vendor"}"""));
+        _server.Given(Request.Create().WithPath("/hooks/transcript").UsingPost()).RespondWith(Response.Create().WithStatusCode(200));
+
+        await ImportRolloutAsync();
+
+        await Assert.That(string.Join(" ", TranscriptPosts())).IsEqualTo($"{CanonicalRoute.HttpPath} /hooks/transcript");
+        var raw = JsonElement.Parse(_server.LogEntries.Single(e => e.RequestMessage.Path == "/hooks/transcript").RequestMessage.Body!);
+        await Assert.That(raw.GetProperty("lines").EnumerateArray().Select(l => l.GetString()!)).IsEquivalentTo(Rollout, CollectionOrdering.Matching);
     }
 }

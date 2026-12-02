@@ -34,11 +34,40 @@ public class CanonicalRouteTests {
 
     [Test]
     public async Task Only_a_supported_canonical_vendor_gets_a_route() {
-        await Assert.That(CanonicalRoute.For("codex", Session, null, true)).IsNull();
+        await Assert.That(CanonicalRoute.For("cursor", Session, null, true)).IsNull();
         await Assert.That(CanonicalRoute.For("claude", Session, null, false)).IsNull();
         await Assert.That(CanonicalRoute.For("claude", Session, null, true)).IsNotNull();
         await Assert.That(CanonicalRoute.For(null, Session, null, true)).IsNotNull();
         await Assert.That(CanonicalRoute.For("opencode", Session, null, true)).IsNotNull();
+        await Assert.That(CanonicalRoute.For("codex", Session, null, true)).IsNotNull();
+    }
+
+    /// <summary>A Codex rollout goes canonical under its line-hash ids: a user message carries its turn facts as the
+    /// metadata the server reads, a token count lands on the empty final answer it counts, each line keeps its record
+    /// type and timestamp, and nothing rides as a title or a turn end.</summary>
+    [Test]
+    public async Task A_codex_batch_carries_turn_facts_usage_and_line_records() {
+        const string meta   = """{"timestamp":"2026-11-16T08:00:00Z","type":"session_meta","payload":{"id":"5cdc4fcc-ff9e-4fdc-8d93-cf47ff5a140a","cwd":"/w"}}""";
+        const string user   = """{"timestamp":"2026-11-16T08:00:01Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"go"}],"internal_chat_message_metadata_passthrough":{"turn_id":"t1","content_item_kinds":["user.text"]}}}""";
+        const string answer = """{"timestamp":"2026-11-16T08:00:02Z","type":"response_item","payload":{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":""}]}}""";
+        const string tokens = """{"timestamp":"2026-11-16T08:00:03Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":10,"cached_input_tokens":0,"output_tokens":5,"reasoning_output_tokens":0,"total_tokens":15}}}}""";
+
+        var batch = CanonicalRoute.For("codex", Session, null, true)!.Encode(Raw(0, meta, user, answer, tokens) with { Vendor = "codex" }, null, Received);
+
+        await Assert.That(batch.Vendor).IsEqualTo("codex");
+        await Assert.That(batch.Events.Select(e => (e.Line, e.EventId))).IsEquivalentTo(
+            [(0, TranscriptIds.CodexRecord(meta)), (1, TranscriptIds.CodexRecord(user)), (2, TranscriptIds.CodexRecord(answer))], CollectionOrdering.Matching);
+
+        var metadata = batch.Events[1].VendorMetadata!.ToDictionary(m => m.Key, m => m.Value.GetString());
+        await Assert.That(metadata).IsEquivalentTo(new Dictionary<string, string?> { ["$codexTurnId"] = "t1", ["$codexContentItemKinds"] = "user.text" });
+        await Assert.That(batch.Events[2].Usage).IsNotNull();
+        await Assert.That(batch.Events[2].UsageIsEcho).IsFalse();
+
+        await Assert.That(batch.Lines.Select(l => $"{l.Number} {l.RecordType} {l.Timestamp}")).IsEquivalentTo(
+            ["0 session_meta 2026-11-16T08:00:00Z", "1 response_item 2026-11-16T08:00:01Z",
+             "2 response_item 2026-11-16T08:00:02Z", "3 event_msg 2026-11-16T08:00:03Z"], CollectionOrdering.Matching);
+        await Assert.That(batch.Titles ?? []).IsEmpty();
+        await Assert.That(batch.TurnEndLine).IsNull();
     }
 
     /// <summary>An OpenCode stream goes canonical whichever OpenCode wrote it: a v1 and a v2 message are both projected,

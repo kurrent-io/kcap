@@ -82,7 +82,23 @@ public class CodexRolloutEventsTests {
 
         await Assert.That(E(Item("""{"type":"message","role":"developer","content":[{"type":"input_text","text":"x"}]}"""))).IsEmpty();
         await Assert.That(E(Item("""{"type":"message","role":"system","content":[{"type":"input_text","text":"x"}]}"""))).IsEmpty();
-        await Assert.That(E(Item("""{"type":"message","role":"assistant","content":[]}"""))).IsEmpty();
+    }
+
+    /// The server keeps a message with no text, whether its blocks are empty or its content is missing or not an array.
+    [Test]
+    public async Task A_message_with_no_text_is_kept_with_empty_content() {
+        foreach (var payload in new[] {
+                     """{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":""}]}""",
+                     """{"type":"message","role":"assistant","content":[]}""",
+                     """{"type":"message","role":"assistant"}""",
+                 }) {
+            var e = E(Item(payload));
+            await Assert.That(e).Count().IsEqualTo(1).Because(payload);
+            await Assert.That(((AssistantTextGenerated)e[0].Payload).Content).IsEqualTo("").Because(payload);
+        }
+
+        var user = E(Item("""{"type":"message","role":"user","content":"not-an-array"}"""));
+        await Assert.That(((UserMessageReceived)user.Single().Payload).Content).IsEqualTo("");
     }
 
     [Test]
@@ -175,7 +191,6 @@ public class CodexRolloutEventsTests {
             await Assert.That(r.Rejected).IsNull().Because(type);
         }
         await Assert.That(E(Item("""{"type":"unknown_item","content":[{"type":"input_text","text":"x"}]}"""))).IsEmpty();
-        await Assert.That(E(Item("""{"type":"message","role":"user","content":"not-an-array"}"""))).IsEmpty();
         await Assert.That(E("""{"payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"x"}]}}""")).IsEmpty();
 
         foreach (var line in new[] { "", "garbage", "[1]" }) {

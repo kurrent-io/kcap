@@ -260,6 +260,17 @@ public class CodexServerParityTests {
         await Assert.That(Ids(Applied(P(Tokens(20), ctx)))).IsEqualTo(next.EventId.ToString());
     }
 
+    /// Codex ends a turn with an empty final answer that is its response's only member, so the response's usage is its.
+    [Test]
+    public async Task An_empty_final_answer_takes_its_responses_usage() {
+        var ctx    = Ctx();
+        var answer = P(Item("""{"type":"message","role":"assistant","phase":"final_answer","content":[{"type":"output_text","text":""}]}"""), ctx).Events.Single();
+
+        var applied = Applied(P(Tokens(10), ctx));
+        await Assert.That(applied.Targets.Single().EventId).IsEqualTo(answer.EventId);
+        await Assert.That(Echoes(applied)).IsEqualTo("False");
+    }
+
     [Test]
     public async Task A_thinking_only_cluster_makes_its_first_member_canonical() {
         var ctx = Ctx();
