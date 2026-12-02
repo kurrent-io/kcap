@@ -1228,7 +1228,12 @@ sealed class SetupCommand(
                 _                                => SettingsEdit.Failed,
             },
             RegisterVibeMcp:          () => MistralVibeConfigToml.RegisterKcapMcpServers(vibe.ConfigToml),
-            InstallGrokHooks:         path => Edited(GrokHooksInstaller.Install(path)),
+            InstallGrokHooks:         path => {
+                var edit = Edited(GrokHooksInstaller.Install(path));
+                if (edit != SettingsEdit.Failed && GrokKcapMcp.Disable(harnesses.Of<GrokHarness>().Paths) == TomlConfigFile.Outcome.Failed)
+                    WriteLine($"    [yellow]![/] {Markup.Escape(PluginCommand.GrokMcpNotDisabled(harnesses.Of<GrokHarness>().Paths))}");
+                return edit;
+            },
             // Muse's hooks and MCP servers share one JSON settings.json; an unparseable file is a failure, not a success.
             InstallMuseHooks:         p => InstallMuseHooks(p, home, muse, WriteLine),
             RegisterMuseMcp:          () => MuseSettingsJson.RegisterKcapMcpServers(muse.SettingsJson, home),

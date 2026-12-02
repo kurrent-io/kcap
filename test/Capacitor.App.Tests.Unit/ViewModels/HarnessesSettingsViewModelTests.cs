@@ -365,6 +365,35 @@ public class HarnessesSettingsViewModelTests {
         await Assert.That(reopened.Rows[0].Tools).IsFalse();
     });
 
+    /// <summary>Cursor and Grok found together are one Cursor/Grok Build row: it records only once both do, and its
+    /// switch sets up both, Grok without tools of its own.</summary>
+    [Test]
+    public Task One_row_for_cursor_and_grok_switches_both() => AvaloniaSession.RunOnUiAsync(async () => {
+        var wired = new HashSet<HarnessId> { HarnessId.Grok };
+        var cli = new FakeKcapCli {
+            PluginInstallBehavior = (flag, _) => {
+                wired.Add(flag == "--grok" ? HarnessId.Grok : HarnessId.Cursor);
+                return Task.FromResult(new ProcessResult(0, "", "", false));
+            },
+        };
+        using var vm = new HarnessesSettingsViewModel(Seed(), cli,
+            _ => Task.FromResult<IReadOnlyDictionary<HarnessId, DetectedAgent>>(new Dictionary<HarnessId, DetectedAgent> {
+                [HarnessId.Cursor] = new(true, true), [HarnessId.Grok] = new(true, true),
+            }),
+            isWired: id => wired.Contains(id));
+        await vm.RescanAsync();
+
+        var row = vm.Rows.Single(r => r.Label == "Cursor/Grok Build");
+        await Assert.That(vm.Rows.Count).IsEqualTo(1);
+        await Assert.That(row.IsConfigured).IsFalse();
+
+        await vm.ToggleConnectionAsync(row);
+
+        await Assert.That(cli.PluginInstallCalls).IsEquivalentTo(new string?[] { "--grok", "--cursor" });
+        await Assert.That(row.IsConfigured).IsTrue();
+        await Assert.That(row.ConnectionLabel).IsEqualTo("Recording");
+    });
+
     [Test]
     [Arguments(1, false)]
     [Arguments(0, true)]

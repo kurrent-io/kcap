@@ -93,7 +93,7 @@ public class PluginCommandToolsOnlyTests {
 
         await Assert.That(await Run(Env(stdout: stdout), "plugin", "install", "--cursor", "--tools-only")).IsEqualTo(0);
 
-        await Assert.That(stdout.ToString()).Contains("Cursor capture unchanged (--tools-only)");
+        await Assert.That(stdout.ToString()).Contains("Cursor/Grok Build capture unchanged (--tools-only)");
         await Assert.That(stdout.ToString()).DoesNotContain("hooks installed");
     }
 

@@ -320,7 +320,7 @@ static partial class DocsShotScenes {
             declined: () => FrozenSet<HarnessId>.Empty, stampOffered: _ => { }, config.Root, pathFix: null,
             providerKeys: _ => Task.FromResult<IReadOnlySet<string>?>(null), "maya-mbp", onLocalPath: () => localEdition);
         return WizardAsync(config, WizardStepId.Harnesses, harnesses, () => {
-            harnesses.Rows.Single(r => r.Label == "Cursor").Tools = false;
+            harnesses.Rows.Single(r => r.Label == "Cursor/Grok Build").Tools = false;
             harnesses.Visibility = "private";
             return Task.CompletedTask;
         });

@@ -172,8 +172,12 @@ Options:
   --grok              Target Grok Build: write kcap's own ~/.grok/hooks/kcap.json
                       (honours $GROK_HOME) for SessionStart/Stop and install the
                       agent skills. Writes the bare `kcap hook --grok` command, so
-                      kcap must be on PATH. Grok loads hooks at startup — restart
-                      any running `grok` session.
+                      kcap must be on PATH. Also turns kcap's MCP servers off for
+                      Grok (disabled_mcp_servers in ~/.grok/config.toml), since Grok
+                      stalls when it starts eight or more; a list that already names
+                      a kcap server is left as it is, and remove --grok takes back
+                      only the names kcap added. Grok loads hooks at startup —
+                      restart any running `grok` session.
   --skip-grok-skills  With --grok: skip installing the kcap skills into
                       ~/.agents/skills.
   --muse              Target Muse Code: merge kcap's hooks (one group per lifecycle

@@ -96,7 +96,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                 return RefuseToolsOnlyAsync("Codex", "its hooks and skills install as one unit");
 
             if (args.Contains("--grok"))
-                return RefuseToolsOnlyAsync("Grok", "kcap installs no tools for it; Grok loads the ones set up for Claude Code");
+                return RefuseToolsOnlyAsync("Grok", "kcap installs no tools for it, and turns its own MCP servers off there: Grok stalls when it starts eight or more");
 
             if (!ExclusiveTargetFlags.Any(args.Contains))
                 return RefuseToolsOnlyAsync("Claude Code", "its MCP servers and skills ship inside the plugin that records sessions");
@@ -988,7 +988,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
         await SharedSkillsAsync(HarnessId.Cursor, args, refreshOnly);
 
-        if (toolsOnly && !refreshOnly) await NoteCaptureSkippedAsync("Cursor");
+        if (toolsOnly && !refreshOnly) await NoteCaptureSkippedAsync(CursorHarness.Label);
 
         return 0;
     }
@@ -1669,7 +1669,7 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
     static string ConsumerNames(IEnumerable<string> consumers) =>
         string.Join(", ", consumers.Select(c => HarnessNames.From(c) is { } id
             ? HarnessRegistry.LabelOf(id)
-            : c == SharedSkillsConsumers.Explicit ? "the standalone `kcap plugin install --skills`" : c));
+            : c == SharedSkillsConsumers.Explicit ? "the standalone `kcap plugin install --skills`" : c).Distinct());
 
     /// <summary>
     /// A skills tree only one vendor reads, under that vendor's skip flag: a fresh install with the flag
@@ -2740,6 +2740,16 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
 
         await env.Stdout.WriteLineAsync(refreshOnly ? $"Grok hooks refreshed ({hooksPath})" : $"Grok hooks installed ({hooksPath})");
 
+        var grok = env.Harnesses.Of<GrokHarness>().Paths;
+        switch (GrokKcapMcp.Disable(grok)) {
+            case TomlConfigFile.Outcome.Updated:
+                await env.Stdout.WriteLineAsync($"kcap's MCP servers turned off for Grok ({grok.ConfigToml}): Grok stalls when it starts eight or more.");
+                break;
+            case TomlConfigFile.Outcome.Failed:
+                await env.Stderr.WriteLineAsync(GrokMcpNotDisabled(grok));
+                break;
+        }
+
         await SharedSkillsAsync(HarnessId.Grok, args, refreshOnly);
 
         return 0;
@@ -2758,10 +2768,26 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             hooksFailed = true;
         }
 
+        var grok      = env.Harnesses.Of<GrokHarness>().Paths;
+        var mcpFailed = false;
+        switch (GrokKcapMcp.Restore(grok)) {
+            case TomlConfigFile.Outcome.Updated:
+                await env.Stdout.WriteLineAsync($"kcap's MCP servers turned back on for Grok ({grok.ConfigToml}).");
+                break;
+            case TomlConfigFile.Outcome.Failed:
+                await env.Stderr.WriteLineAsync($"Could not update {grok.ConfigToml} to turn kcap's MCP servers back on for Grok.");
+                mcpFailed = true;
+                break;
+        }
+
         var skills = await ReleaseSharedSkillsAsync(HarnessId.Grok);
 
-        return hooksFailed || skills.HadErrors ? 1 : 0;
+        return hooksFailed || mcpFailed || skills.HadErrors ? 1 : 0;
     }
+
+    internal static string GrokMcpNotDisabled(GrokPaths grok) =>
+        $"Could not turn kcap's MCP servers off for Grok in {grok.ConfigToml}. Grok stalls when it starts eight or more; "
+      + "run `grok mcp disable <name>` for kcap's servers until a few are left.";
 
     async Task<int> InstallVibe(string[] args) {
         var vibe        = env.Harnesses.Of<MistralVibeHarness>().Paths;

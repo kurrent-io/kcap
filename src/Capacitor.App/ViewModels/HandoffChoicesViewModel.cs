@@ -361,8 +361,10 @@ public sealed class HandoffChoicesViewModel : ReactiveObject, ILaunchChoices, ID
     }
 
     void Revalidate(IReadOnlyList<HarnessOption> options) {
-        var current = options.FirstOrDefault(o => string.Equals(o.Vendor, SelectedVendor, StringComparison.OrdinalIgnoreCase));
-        if (current is { Available: true }) return;
+        if (HostedHarnessCatalog.OptionFor(options, SelectedVendor) is { Available: true } current) {
+            SetVendor(current.Vendor);
+            return;
+        }
         SetVendor(options.Any(o => o is { Available: true, Vendor: HomeViewModel.DefaultVendor })
             ? HomeViewModel.DefaultVendor
             : options.FirstOrDefault(o => o.Available)?.Vendor ?? HomeViewModel.DefaultVendor);

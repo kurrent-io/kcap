@@ -878,7 +878,7 @@ public class BrowserFirstRunFlowTests {
         await Assert.That(string.Join(" | ", h.Progress.Settles
                                                 .Where(x => x.Step == FirstRunFlowStep.Agents)
                                                 .Select(x => x.Detail)))
-                    .IsEqualTo("Claude Code | Cursor");
+                    .IsEqualTo("Claude Code | Cursor/Grok Build");
     }
 
     [Test]

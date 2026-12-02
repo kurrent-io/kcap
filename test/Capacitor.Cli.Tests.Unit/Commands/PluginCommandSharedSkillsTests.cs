@@ -115,7 +115,7 @@ public class PluginCommandSharedSkillsTests {
 
         await Assert.That(SkillsPresent).IsTrue();
         await Assert.That(output).Contains("still used by Codex");
-        await Assert.That(output).Contains("Cursor reads the same shared folder");
+        await Assert.That(output).Contains("Cursor/Grok Build reads the same shared folder");
     }
 
     [Test]
@@ -165,7 +165,7 @@ public class PluginCommandSharedSkillsTests {
         var output = await Run("plugin", "remove", "--skills");
 
         await Assert.That(NoBundledSkills).IsTrue();
-        await Assert.That(output).Contains("Cursor also used them");
+        await Assert.That(output).Contains("Cursor/Grok Build also used them");
     }
 
     [Test]

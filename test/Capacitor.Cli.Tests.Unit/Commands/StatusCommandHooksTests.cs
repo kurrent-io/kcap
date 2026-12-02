@@ -226,7 +226,7 @@ public class StatusCommandHooksTests {
 
         await Assert.That(line).Contains("Claude ✓");
         await Assert.That(line).Contains("Codex ✗");
-        await Assert.That(line).Contains("Cursor ✗");
+        await Assert.That(line).Contains("Cursor/Grok Build ✗");
         await Assert.That(line).Contains("Copilot ✗");
         await Assert.That(line).Contains("Gemini ✓");
         await Assert.That(line).Contains("Kiro ✓");

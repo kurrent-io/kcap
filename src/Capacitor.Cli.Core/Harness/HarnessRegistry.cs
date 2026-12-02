@@ -46,6 +46,7 @@ public sealed class HarnessRegistry : IReadOnlyList<IHarness>, IHarnessDetection
     public static IReadOnlyList<HarnessIdentity> Identities { get; } = [
         IdentityOf<ClaudeHarness>(),
         IdentityOf<CodexHarness>(),
+        IdentityOf<GrokHarness>(),
         IdentityOf<CursorHarness>(),
         IdentityOf<CopilotHarness>(),
         IdentityOf<GeminiHarness>(),
@@ -54,9 +55,14 @@ public sealed class HarnessRegistry : IReadOnlyList<IHarness>, IHarnessDetection
         IdentityOf<OpenCodeHarness>(),
         IdentityOf<AntigravityHarness>(),
         IdentityOf<MistralVibeHarness>(),
-        IdentityOf<GrokHarness>(),
         IdentityOf<MuseHarness>(),
     ];
+
+    /// <summary>Every product a user picks from, in display order: the harnesses sharing a label form one.</summary>
+    public static IReadOnlyList<HarnessEntry> Entries { get; } =
+        [.. Identities.GroupBy(i => i.Label).Select(g => new HarnessEntry(g.Key, [.. g.Select(i => i.Id)]))];
+
+    public static HarnessEntry EntryOf(HarnessId id) => Entries.First(e => e.Contains(id));
 
     static HarnessIdentity IdentityOf<TSelf>() where TSelf : IHarness<TSelf> => new(TSelf.Id, TSelf.Label);
 

@@ -20,11 +20,40 @@ public class HostedHarnessCatalogTests {
         await Assert.That(options.All(o => o.Available)).IsTrue();
     }
 
-    /// <summary>A daemon too old to host Grok advertises nothing for it, so silence must not offer it.</summary>
+    /// <summary>Cursor/Grok Build is one option that launches Grok where the daemon hosts it and Cursor
+    /// otherwise; a daemon too old to host Grok says nothing about it, so its silence launches Cursor.</summary>
     [Test]
-    public async Task Grok_is_listed_only_when_a_daemon_advertises_it() {
-        await Assert.That(HostedHarnessCatalog.Build(null).Select(o => o.Vendor)).DoesNotContain("grok");
-        await Assert.That(HostedHarnessCatalog.Build(["grok"]).Single(o => o.Vendor == "grok").Available).IsTrue();
+    [Arguments(new[] { "claude", "cursor", "grok" }, "grok", true)]
+    [Arguments(new[] { "grok" }, "grok", true)]
+    [Arguments(new[] { "claude", "cursor" }, "cursor", true)]
+    [Arguments(new[] { "claude" }, "cursor", false)]
+    [Arguments(null, "cursor", true)]
+    public async Task Cursor_and_Grok_are_one_option_launching_grok_where_advertised(string[]? advertised, string vendor, bool available) {
+        var options = HostedHarnessCatalog.Build(advertised).Where(o => o.Label == "Cursor/Grok Build").ToList();
+
+        await Assert.That(options.Count).IsEqualTo(1);
+        await Assert.That(options[0].Vendor).IsEqualTo(vendor);
+        await Assert.That(options[0].Available).IsEqualTo(available);
+        await Assert.That(options[0].TransportFamily).IsEqualTo("acp");
+    }
+
+    /// <summary>Neither member is an unknown extra, so an advertised pair is never listed under its raw tokens.</summary>
+    [Test]
+    public async Task Advertised_members_are_not_listed_again_as_extras() {
+        var options = HostedHarnessCatalog.Build(["cursor", "grok", "newvendor"]);
+
+        await Assert.That(options.Count(o => o.Vendor is "cursor" or "grok")).IsEqualTo(1);
+        await Assert.That(options.Select(o => o.Label)).Contains("newvendor");
+    }
+
+    /// <summary>A remembered member token finds the entry's option, whichever member it now launches.</summary>
+    [Test]
+    public async Task A_member_token_finds_its_entrys_option() {
+        var options = HostedHarnessCatalog.Build(["claude", "cursor", "grok"]);
+
+        await Assert.That(HostedHarnessCatalog.OptionFor(options, "cursor")!.Vendor).IsEqualTo("grok");
+        await Assert.That(HostedHarnessCatalog.OptionFor(options, "claude")!.Vendor).IsEqualTo("claude");
+        await Assert.That(HostedHarnessCatalog.OptionFor(options, "newvendor")).IsNull();
     }
 
     [Test]

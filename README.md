@@ -30,7 +30,7 @@ Install and sign in to at least one supported coding agent before setting up kca
 
 - **Claude Code**
 - **Codex CLI**
-- **Cursor**
+- **Cursor/Grok Build**
 - **GitHub Copilot CLI**
 - **Gemini CLI**
 - **AWS Kiro CLI**
@@ -38,7 +38,6 @@ Install and sign in to at least one supported coding agent before setting up kca
 - **Pi**
 - **Google Antigravity**
 - **Mistral Vibe**
-- **Grok**
 - **Muse Code**
 
 `kcap setup` detects installed agents and configures their hooks, extensions, and MCP servers automatically.

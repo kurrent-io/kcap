@@ -424,13 +424,16 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
         _unmatched = report.UnmatchedSessions;
 
         // Registry order. A vendor id this build does not know has no flag to import it with.
-        Sources = [.. report.Repos
+        var found = report.Repos
             .SelectMany(r => r.Vendors ?? [])
             .Select(v => (Id: HarnessId.From(v.Vendor), v.Sessions))
             .Where(v => v is { Id: not null, Sessions: > 0 })
             .GroupBy(v => v.Id!.Value)
-            .OrderBy(g => g.Key)
-            .Select(g => new HistorySourceOption(g.Key, g.Sum(v => v.Sessions)))];
+            .ToDictionary(g => g.Key, g => g.Sum(v => v.Sessions));
+        Sources = [.. HarnessRegistry.Entries
+            .Select(e => (Entry: e, Members: e.Members.Where(found.ContainsKey).ToList()))
+            .Where(e => e.Members.Count > 0)
+            .Select(e => new HistorySourceOption(e.Entry, e.Members, e.Members.Sum(id => found[id])))];
         foreach (var source in Sources) {
             source.PropertyChanged += (_, e) => {
                 if (e.PropertyName == nameof(HistorySourceOption.IsSelected)) Regroup();
@@ -463,12 +466,12 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
         if (Sources.Count == 0 || folder.Vendors is null or { Count: 0 })
             return new HistoryFolderRow(path, folder.Sessions, folder.Windows, null, _discoveredLocal);
 
-        return Share(folder.Vendors, id => Sources.Any(s => s.Id == id)) is { } offered
+        return Share(folder.Vendors, id => Sources.Any(s => s.Contains(id))) is { } offered
             ? new HistoryFolderRow(path, offered.Sessions, offered.Windows, folder.Vendors, _discoveredLocal)
             : null;
     }
 
-    bool Selected(HarnessId id) => Sources.Any(s => s.Id == id && s.IsSelected);
+    bool Selected(HarnessId id) => Sources.Any(s => s.Contains(id) && s.IsSelected);
 
     /// The repositories the selected harnesses wrote to. A repository keeps the choices made on it, even
     /// across its harness being unchecked and checked again.
@@ -596,7 +599,7 @@ public sealed class HistoryStepViewModel : ReactiveObject, IWizardStep {
         var selected = Groups.SelectMany(g => g.Repos).Where(r => r.Level != ImportLevel.Skip).ToList();
         var window   = SelectedWindow;
         // Only the harnesses left checked, or no flag at all when the report did not name them.
-        var vendors  = Sources.Where(s => s.IsSelected).Select(s => s.Id.Flag).ToList();
+        var vendors  = Sources.Where(s => s.IsSelected).SelectMany(s => s.Members).Select(id => id.Flag).ToList();
         var skip     = !Naming;
 
         List<ImportRequest> passes = [];

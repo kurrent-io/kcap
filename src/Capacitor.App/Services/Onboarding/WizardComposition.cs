@@ -334,7 +334,7 @@ internal static class WizardComposition {
         var offers = new HarnessOfferStore(options.Root, options.Time);
         var harnesses = new HarnessesStepViewModel(
             cli, detect,
-            declined: () => AgentVendors.All.Where(v => offers.Load().Entry(v.Id)?.Declined == true).Select(v => v.Id).ToHashSet(),
+            declined: () => HarnessRegistry.Identities.Where(h => offers.Load().Entry(h.Id)?.Declined == true).Select(h => h.Id).ToHashSet(),
             stampOffered: ids => offers.StampOffered(ids, options.Time.GetUtcNow()),
             options.Root, pathFix,
             ct => options.Probe.SetVariablesAsync(HarnessesStepViewModel.ProviderKeys, ct),
@@ -345,7 +345,7 @@ internal static class WizardComposition {
             signedInAtStart: signedInAtStart);
         var intelligence = new IntelligenceStepViewModel(
             cli, options.Bridges.Post, OnLocalPath,
-            () => [.. harnesses.Rows.Where(r => r.Selected).Select(r => r.Id)],
+            () => [.. harnesses.Rows.Where(r => r.Selected).SelectMany(r => r.Members)],
             ct => options.HeadlessHarnesses is { } read
                 ? read(options.ResolveIdentity()?.DaemonName ?? options.DefaultDaemonName ?? "daemon", ct)
                 : Task.FromResult<string[]>([]));

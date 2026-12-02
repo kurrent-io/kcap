@@ -1736,24 +1736,26 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// A remote pick lands on the remembered harness while the machine offers it, else keeps the
     /// selected one; see RevalidateVendor.
     string RemoteRepoVendor(string? remembered, IReadOnlyList<HarnessOption> harnesses) =>
-        IsAvailable(harnesses, remembered) ? remembered!
-            : IsAvailable(harnesses, SelectedVendor) ? SelectedVendor
-            : harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor;
+        AvailableVendor(harnesses, remembered)
+            ?? AvailableVendor(harnesses, SelectedVendor)
+            ?? harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor;
 
     /// The harness picking a local repository lands on, so its menu entry never names one the pick
     /// would not use: the remembered harness while it is available, then DefaultVendor, then the
     /// selected one, then the first available. With nothing available it is the remembered one or
     /// DefaultVendor, and the menu shows no badge.
-    string RepoVendor(string? remembered, IReadOnlyList<HarnessOption> harnesses) {
-        if (IsAvailable(harnesses, remembered)) return remembered!;
-        if (IsAvailable(harnesses, DefaultVendor)) return DefaultVendor;
-        if (IsAvailable(harnesses, SelectedVendor)) return SelectedVendor;
-        return harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? remembered ?? DefaultVendor;
-    }
-
+    string RepoVendor(string? remembered, IReadOnlyList<HarnessOption> harnesses) =>
+        AvailableVendor(harnesses, remembered)
+            ?? AvailableVendor(harnesses, DefaultVendor)
+            ?? AvailableVendor(harnesses, SelectedVendor)
+            ?? harnesses.FirstOrDefault(o => o.Available)?.Vendor ?? remembered ?? DefaultVendor;
 
     internal static bool IsAvailable(IReadOnlyList<HarnessOption> harnesses, string? vendor) =>
-        vendor is not null && harnesses.Any(o => o.Available && string.Equals(o.Vendor, vendor, StringComparison.OrdinalIgnoreCase));
+        AvailableVendor(harnesses, vendor) is not null;
+
+    /// The vendor the available option for this token launches: a merged entry's may be a sibling member.
+    static string? AvailableVendor(IReadOnlyList<HarnessOption> harnesses, string? vendor) =>
+        HostedHarnessCatalog.OptionFor(harnesses, vendor) is { Available: true } option ? option.Vendor : null;
 
     /// The path-gathering half of ListRepositoriesAsync's local branch, split out so
     /// ListMachinesAsync can reuse it for the local MachineOption's RepoPaths without a second
@@ -1869,9 +1871,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     void RevalidateVendorAgainst(string[]? supportedVendors) => RevalidateVendor(HostedHarnessCatalog.Build(supportedVendors));
 
     void RevalidateVendor(IReadOnlyList<HarnessOption> options) {
-        var current = options.FirstOrDefault(o => string.Equals(o.Vendor, SelectedVendor, StringComparison.OrdinalIgnoreCase));
-        if (current is not { Available: true })
-            SetVendor(options.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor);
+        var vendor = AvailableVendor(options, SelectedVendor) ?? options.FirstOrDefault(o => o.Available)?.Vendor ?? DefaultVendor;
+        if (!string.Equals(vendor, SelectedVendor, StringComparison.OrdinalIgnoreCase)) SetVendor(vendor);
     }
 
     void SetMachineSelection(string name, bool remote) {
@@ -2054,6 +2055,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             : _currentLocalVendors);
         var harness = options.FirstOrDefault(o => string.Equals(o.Vendor, draft.Vendor, StringComparison.OrdinalIgnoreCase));
         if (harness is { Available: true }) return null;
+        harness ??= HostedHarnessCatalog.OptionFor(options, draft.Vendor);
         return options.Any(o => o.Available)
             ? HarnessUnavailableMessage(harness?.Label ?? draft.Vendor, draft.Remote ? draft.Machine : null)
             : NoHarnessesNotice(draft.Remote ? draft.Machine : null);

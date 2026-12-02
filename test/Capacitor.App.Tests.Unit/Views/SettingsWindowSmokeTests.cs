@@ -668,7 +668,7 @@ public class SettingsWindowSmokeTests {
             Click(window, window.FindControl<TabItem>("HarnessesTab")!);
             var view = window.GetVisualDescendants().OfType<HarnessesSettingsView>().Single();
             var tools = view.GetVisualDescendants().OfType<CheckBox>()
-                .Single(c => AutomationProperties.GetName(c) == "Agent tools for Cursor");
+                .Single(c => AutomationProperties.GetName(c) == "Agent tools for Cursor/Grok Build");
             await Assert.That(tools.IsChecked).IsTrue();
 
             Click(window, tools);

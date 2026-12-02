@@ -254,13 +254,13 @@ public partial class HomeViewModelTests {
 
             var local = vm.UnavailableHarnessTip(vm.Harnesses.Single(o => o.Vendor == "cursor"));
             await Assert.That(vm.UnavailableHarnessTip(vm.Harnesses.Single(o => o.Vendor == "claude"))).IsNull();
-            await Assert.That(local).IsEqualTo(HomeViewModel.HarnessUnavailableReason("Cursor", null));
+            await Assert.That(local).IsEqualTo(HomeViewModel.HarnessUnavailableReason("Cursor/Grok Build", null));
             await Assert.That(local!).Contains("this machine");
             await Assert.That(local).Contains("command");
 
             await vm.SelectMachineAsync("box", isLocal: false);
             var onBox = vm.UnavailableHarnessTip(vm.Harnesses.Single(o => o.Vendor == "cursor"));
-            await Assert.That(onBox).IsEqualTo(HomeViewModel.HarnessUnavailableReason("Cursor", "box"));
+            await Assert.That(onBox).IsEqualTo(HomeViewModel.HarnessUnavailableReason("Cursor/Grok Build", "box"));
             await Assert.That(onBox!).Contains("box");
             await Assert.That(onBox).DoesNotContain("this machine");
         });
