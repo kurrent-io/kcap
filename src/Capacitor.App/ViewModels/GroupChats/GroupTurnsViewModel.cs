@@ -136,16 +136,26 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
                         () => Task.CompletedTask));
             // A guest's question runs beside the main's work, so it neither queues a turn nor waits behind one.
             var anotherRunning = detail.Turns.Any(t => t.State == GroupChatStates.Running && t.Kind is not (GroupChatTurnKinds.Introduce or GroupChatTurnKinds.Ask));
-            // A queued turn names the agent it waits behind only when a single participant has a turn running.
-            var running = detail.Turns.Where(t => t.State == GroupChatStates.Running && t.Kind != GroupChatTurnKinds.Introduce)
-                .Select(t => t.ParticipantId).Distinct(StringComparer.Ordinal).ToList();
-            var ahead = running.Count == 1 && detail.Participants.FirstOrDefault(p => p.ParticipantId == running[0]) is { } runner ? name(runner) : null;
-            foreach (var turn in detail.Turns.OrderBy(t => t.RequestedAt)) {
-                if (RowOf(state, turn, anotherRunning, ahead, name) is { } row && !_dismissed.Contains(row.Key) && !_handedOff.Contains(row.Key)) rows.Add(row);
+            var ordered = detail.Turns.OrderBy(t => t.RequestedAt).ToList();
+            for (var i = 0; i < ordered.Count; i++) {
+                var ahead = RunningAhead(detail, ordered, i, name);
+                if (RowOf(state, ordered[i], anotherRunning, ahead, name) is { } row && !_dismissed.Contains(row.Key) && !_handedOff.Contains(row.Key)) rows.Add(row);
             }
         }
         Rows = rows;
         this.RaisePropertyChanged(nameof(HasRows));
+    }
+
+    /// The agent a queued turn waits behind, named only when every open turn ahead of it is that agent's running turn: the
+    /// wire does not say which turn it queues behind, and a held or waiting turn ahead may be the one.
+    static string? RunningAhead(GroupChatDetailDto detail, List<GroupChatTurnDto> ordered, int index, Func<GroupChatParticipantDto, string> name) {
+        var open = ordered.Take(index).Where(t => t.Kind != GroupChatTurnKinds.Introduce && GroupTimeline.IsOpen(t.State)).ToList();
+        if (open.Count == 0 || open.Any(t => t.State != GroupChatStates.Running)) return null;
+
+        var runner = open[0].ParticipantId;
+        if (open.Any(t => t.ParticipantId != runner)) return null;
+
+        return detail.Participants.FirstOrDefault(p => p.ParticipantId == runner) is { } participant ? name(participant) : null;
     }
 
     GroupTurnRow? RowOf(GroupChatState state, GroupChatTurnDto turn, bool anotherRunning, string? ahead, Func<GroupChatParticipantDto, string> name) {

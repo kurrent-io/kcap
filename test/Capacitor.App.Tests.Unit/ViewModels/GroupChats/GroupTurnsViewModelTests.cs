@@ -104,6 +104,22 @@ public class GroupTurnsViewModelTests {
         await Assert.That(row.ActionLabel).IsEqualTo("Cancel");
     });
 
+    /// <summary>A queued turn names an agent only when every open turn ahead of it is that agent's running turn: one held
+    /// for approval or still waiting ahead may be what it queues behind, whoever else happens to be running.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(GroupChatStates.Held, "Queued behind another turn")]
+    [Arguments(GroupChatStates.Waiting, "Queued behind another turn")]
+    [Arguments(GroupChatStates.Running, "Queued behind Claude's current turn")]
+    public Task A_queued_turn_names_only_the_running_turn_it_waits_behind(string aheadState, string expected) => Run(async f => {
+        await f.ShowAsync(
+            Turn(GroupChatStates.Running, participant: "host", kind: GroupChatTurnKinds.Ask),
+            Turn(aheadState, participant: "host"),
+            Turn(GroupChatStates.Waiting, reason: GroupChatTurnWaitReasons.Queued, messageId: Sent));
+
+        await Assert.That(f.Vm.Rows[^1].Text).IsEqualTo(expected);
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     [Arguments(GroupChatTurnKinds.Main, GroupChatTurnBlockers.Permission, "Codex is waiting for your approval")]
