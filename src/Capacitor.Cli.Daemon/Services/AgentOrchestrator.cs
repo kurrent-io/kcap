@@ -5216,10 +5216,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             var shuttingDown = _shutdownCts.IsCancellationRequested;
             Task graceful = Task.CompletedTask;
 
+            // Not yet registered, the agent has no session for a graceful exit to save, and the window would hold the lane.
+            var handshaking = !shuttingDown && !keeping && !agent.IsPrivate && !agent.Registration.IsCompleted;
+
             try {
                 if (shuttingDown) {
                     await AwaitGracefulExitAsync(agent, ShutdownStopGrace, CancellationToken.None);
-                } else {
+                } else if (!handshaking) {
                     graceful = agent.Runtime.RequestGracefulStopAsync();
                     await graceful.WaitAsync(GracefulExitWait, _time);
                     await agent.Runtime.WaitForExitAsync(GracefulExitWait);
@@ -5238,7 +5241,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // so a graceful-exit *timeout* doesn't throw. Check HasExited explicitly
             // so we can tell from logs whether the graceful path is actually working
             // in production or if this vendor's CLI is consistently being SIGTERMed instead.
-            if (!agent.Runtime.HasExited) {
+            if (handshaking) {
+                LogStoppedBeforeRegistration(agentId);
+            } else if (!agent.Runtime.HasExited) {
                 LogGracefulExitTimedOut(agentId, (shuttingDown ? ShutdownStopGrace : GracefulExitWait).TotalSeconds, agent.Vendor);
             }
 
@@ -8056,6 +8061,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
     [LoggerMessage(Level = LogLevel.Error, Message = "Error stopping agent {AgentId}")]
     partial void LogStopError(Exception ex, string agentId);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Agent {AgentId} was stopped before the server registered it; terminating it without a graceful exit")]
+    partial void LogStoppedBeforeRegistration(string agentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Graceful /exit failed for agent {AgentId}; falling back to SIGTERM")]
     partial void LogGracefulExitFailed(Exception ex, string agentId);

@@ -23,6 +23,7 @@ public class AgentOrchestratorPiStopTests {
         process.ExitsOnInputClose = true;
         await runtime.WaitForSessionReadyAsync(CancellationToken.None);
         var agent = AgentOrchestratorHarness.SeedAcpAgent(orch, "pi-stop-1", runtime, status: "Running");
+        agent.AcceptRegistration();
         agent.SessionId = PiRpcRuntimeFakes.PiSessionId;
 
         await orch.HandleStopAgentForTest("pi-stop-1");
