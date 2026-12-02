@@ -198,8 +198,8 @@ internal partial class AgentOrchestrator {
         async Task JudgeDetachedAsync() {
             try {
                 await JudgeInPlaceResumeAsync(cmd, inPlace, lease, agent, outcome);
-            } catch (OperationCanceledException) when (_shutdownCts.IsCancellationRequested) {
-                // The shutdown settles the agent.
+            } catch (Exception) when (_shutdownCts.IsCancellationRequested) {
+                // The shutdown settles the agent, and tears down the connection a verdict would be sent on.
             } catch (Exception ex) {
                 LogInPlaceJudgmentFailed(ex, cmd.AgentId);
             } finally {
@@ -272,8 +272,13 @@ internal partial class AgentOrchestrator {
         _ = judgment.ContinueWith(done => _readinessJudgments.TryRemove(done, out _), TaskScheduler.Default);
     }
 
-    /// <summary>Test-only: completes once every in-place resume judged off the lane has its verdict.</summary>
-    internal Task ReadinessJudgedForTest() => Task.WhenAll(_readinessJudgments.Keys);
+    static readonly TimeSpan ReadinessJudgedShutdownWait = TimeSpan.FromSeconds(5);
+
+    /// <summary>Completes once every in-place resume judged off the lane has its verdict. Never faults: each judgment
+    /// contains its own failures.</summary>
+    Task ReadinessJudged() => Task.WhenAll(_readinessJudgments.Keys);
+
+    internal Task ReadinessJudgedForTest() => ReadinessJudged();
 
     /// <summary>Test-only: awaited once a failed resume's verdict is decided, just before its retire.</summary>
     internal Func<Task>? BeforeRetireHookForTest;
