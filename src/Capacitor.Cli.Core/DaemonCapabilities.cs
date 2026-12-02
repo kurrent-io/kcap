@@ -29,4 +29,8 @@ public static class DaemonCapabilities {
     /// <summary>The daemon handles <c>StopAgentKeepingSession</c>: it stops the agent without ending its session, so a
     /// resume can claim it.</summary>
     public const string StopKeepingSession = "stop-keeping-session/1";
+
+    /// <summary>The daemon calls <c>ReportDaemonShuttingDown</c> before it stops or keeps any agent, and from then on
+    /// refuses input and launches.</summary>
+    public const string ShutdownNotice = "shutdown-notice/1";
 }

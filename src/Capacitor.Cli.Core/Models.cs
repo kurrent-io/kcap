@@ -1173,6 +1173,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(BorrowProbeResult))]
 [JsonSerializable(typeof(SendInputCommand))]
 [JsonSerializable(typeof(SendInputAcked))]
+[JsonSerializable(typeof(DaemonShutdownReport))]
 [JsonSerializable(typeof(SendRawInputCommand))]
 [JsonSerializable(typeof(CompactAgentCommand))]
 [JsonSerializable(typeof(ResizeTerminalCommand))]
