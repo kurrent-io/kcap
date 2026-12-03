@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
@@ -206,10 +207,13 @@ public class AgentOrchestratorSourceClaimTests {
 
     }
 
-    /// <summary>An agent whose transcript the server still refuses after the forwarder's rejection bound runs unrecorded,
-    /// so its turns could never be seen to end: it is failed and torn down, which the server reads as a stopped agent.</summary>
+    /// <summary>A group participant whose transcript the server still refuses after the forwarder's rejection bound runs
+    /// unrecorded, so the group could never see its turns end: it is failed and torn down, which the server reads as a
+    /// stopped agent. A posture or the context tools are what mark a group launch.</summary>
     [Test]
-    public async Task An_agent_whose_transcript_the_server_keeps_refusing_is_failed_and_torn_down() {
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task A_group_participant_whose_transcript_the_server_keeps_refusing_is_failed_and_torn_down(bool posture, bool contextTools) {
         using var repoPath = GitRepo.CreateWithCommit();
         var launchFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var server = new CaptureServerConnection {
@@ -224,7 +228,10 @@ public class AgentOrchestratorSourceClaimTests {
         orch.AcpFinalDrainBudget     = TimeSpan.FromMilliseconds(200);
         orch.AcpRejectionRetryBound = TimeSpan.FromMilliseconds(200);
 
-        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-blind", repoPath));
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-blind", repoPath) with {
+            Posture      = posture ? AgentPostures.Write : null,
+            ContextTools = contextTools ? ["read_context"] : null,
+        });
 
         await launchFailed.Task.WaitAsync(WaitHarness.AcpHangGuard);
 
@@ -233,6 +240,33 @@ public class AgentOrchestratorSourceClaimTests {
             .IsEqualTo(AgentOrchestrator.TranscriptRejectedReason);
         await Assert.That(server.AgentUnregisteredCalls).Contains("agent-blind");
         await Assert.That(factory.LastRuntime!.DisposeCount).IsGreaterThan(0);
+    }
+
+    /// <summary>Outside a group nothing waits on the agent's turns, so a refused transcript only stops the recording:
+    /// the agent keeps running, as it did before group chat.</summary>
+    [Test]
+    public async Task An_agent_outside_a_group_keeps_running_when_its_transcript_is_refused() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var server = new CaptureServerConnection { AcpEventsAckOverride = _ => new AcpBatchAck(-1, -1, Rejected: true) };
+        var factory = DeferredFactory();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        orch.AcpFinalDrainBudget     = TimeSpan.FromMilliseconds(200);
+        orch.AcpRejectionRetryBound = TimeSpan.FromMilliseconds(200);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-solo", repoPath));
+        await server.AcpEventsCallSignal.Reader.ReadAsync().AsTask().WaitAsync(WaitHarness.AcpHangGuard);
+        var agent = orch.GetAgentForTest("agent-solo")!;
+
+        await agent.AcpForwarder!.RunTask.WaitAsync(WaitHarness.AcpHangGuard);
+        await Task.Delay(500);
+
+        await Assert.That(agent.AcpForwarder.Forwarder.RefusedByServer).IsTrue();
+        await Assert.That(server.LaunchFailedCalls.Where(c => c.AgentId == "agent-solo")).IsEmpty();
+        await Assert.That(factory.LastRuntime!.DisposeCount).IsEqualTo(0);
+        await Assert.That(orch.GetAgentForTest("agent-solo")).IsNotNull();
     }
 
     /// <summary>An agent already being stopped when the rejection bound passes is left to its stop, which may be keeping its
