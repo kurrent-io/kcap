@@ -664,6 +664,20 @@ public class SettingsViewModelTests {
         await Assert.That(vm.CanEdit).IsFalse();
     });
 
+    /// A notification switch whose save fails still applies for the run, but is not reported as a saved setting.
+    [Test]
+    public Task Notification_change_that_cannot_be_saved_reports_no_setting() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        Config.CreateFile("blocked");
+        using var notifications = new NotificationSettingsService(Config.PathTo("blocked", "notifications.json"));
+        using var vm = Make(Seed(), Connected(), notificationSettings: notifications, usage: probe.Usage);
+
+        vm.NotifyOnIdle = false;
+        await WaitUntilAsync(() => vm.NotificationMessage is not null);
+
+        await Assert.That(probe.Values("settings_changed", "setting")).IsEmpty();
+    });
+
     /// A capacity and a name send the setting alone; the switches send their new state.
     [Test]
     public Task Each_saved_daemon_and_notification_change_reports_its_setting() => AvaloniaSession.RunOnUiAsync(async () => {
@@ -676,6 +690,7 @@ public class SettingsViewModelTests {
         vm.AutoResume = false;
         await WaitUntilAsync(() => vm.AutoResumeMessage is not null);
         vm.NotifyOnIdle = false;
+        await WaitUntilAsync(() => probe.Values("settings_changed", "setting").Contains("notify_idle"));
         vm.Name = "renamed";
         await vm.RenameCommand.Execute().ToTask();
 

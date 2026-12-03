@@ -250,8 +250,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         set {
             if (!CanManageNotifications || value == _notifyOnPermissions) return;
             this.RaiseAndSetIfChanged(ref _notifyOnPermissions, value);
-            _usage.SettingChanged(SettingId.NotifyPermissions, value);
-            PersistNotificationPreferences();
+            PersistNotificationPreferences(SettingId.NotifyPermissions, value);
         }
     }
 
@@ -260,8 +259,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         set {
             if (!CanManageNotifications || value == _notifyOnQuestions) return;
             this.RaiseAndSetIfChanged(ref _notifyOnQuestions, value);
-            _usage.SettingChanged(SettingId.NotifyQuestions, value);
-            PersistNotificationPreferences();
+            PersistNotificationPreferences(SettingId.NotifyQuestions, value);
         }
     }
 
@@ -270,8 +268,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         set {
             if (!CanManageNotifications || value == _notifyOnIdle) return;
             this.RaiseAndSetIfChanged(ref _notifyOnIdle, value);
-            _usage.SettingChanged(SettingId.NotifyIdle, value);
-            PersistNotificationPreferences();
+            PersistNotificationPreferences(SettingId.NotifyIdle, value);
         }
     }
 
@@ -530,12 +527,12 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         this.RaiseAndSetIfChanged(ref _notifyOnIdle, preferences.Idle, nameof(NotifyOnIdle));
     }
 
-    void PersistNotificationPreferences() {
+    void PersistNotificationPreferences(SettingId changed, bool on) {
         var preferences = new NotificationPreferences(_notifyOnPermissions, _notifyOnQuestions, _notifyOnIdle);
-        _ = PersistNotificationPreferencesAsync(preferences);
+        _ = PersistNotificationPreferencesAsync(preferences, changed, on);
     }
 
-    async Task PersistNotificationPreferencesAsync(NotificationPreferences preferences) {
+    async Task PersistNotificationPreferencesAsync(NotificationPreferences preferences, SettingId changed, bool on) {
         if (_notificationSettings is null) return;
         var saved = false;
         try {
@@ -543,6 +540,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         } catch {
             // ignored
         }
+        if (saved) _usage.SettingChanged(changed, on);
         if (_lifetime.IsCancellationRequested) return;
         NotificationMessage = saved ? null : "Could not save notification settings. The change still applies for this run.";
     }

@@ -397,8 +397,9 @@ public class BackgroundIntelligenceSettingsViewModelTests {
         await rig.Vm.SaveModeAsync();
         rig.Cli.IntelligencePreferencesBehavior = (_, _) =>
             Task.FromResult<IntelligenceSettingsOutcome>(new IntelligenceSettingsOutcome.Refused("import_outcomes_pinned_above_store"));
-        await rig.Vm.SetImportOutcomesAsync(true);
+        await rig.Vm.SetImportOutcomesAsync(false);
 
+        await Assert.That(rig.Vm.OutcomesError).IsEqualTo("The server's own environment decides whether imported sessions get outcomes");
         await Assert.That(probe.Values("settings_changed", "setting")).IsEquivalentTo(
             ["import_outcomes", "background_limit", "background_mode"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(probe.Values("settings_changed", "value")).IsEquivalentTo(
