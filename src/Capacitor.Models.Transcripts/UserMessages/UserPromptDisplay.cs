@@ -115,9 +115,13 @@ public static class UserPromptDisplay {
         return true;
     }
 
+    /// The marker Claude Code writes after Esc, which the server reads as the turn over and the agent waiting. Other
+    /// vendors' interrupted turns record it too.
+    public const string InterruptMarker = "[Request interrupted by user]";
+
     // Claude Code writes these after Esc or a declined prompt.
     static readonly string[] InterruptMarkers = [
-        "[Request interrupted by user]",
+        InterruptMarker,
         "[Request interrupted by user for tool use]",
     ];
 

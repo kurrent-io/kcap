@@ -204,6 +204,14 @@ public class CodexChatRulesTests {
         await Assert.That(note.ToolKind).IsEqualTo(ChatDisplayKind.Interrupted);
     }
 
+    /// The marker an interrupted turn records reads in a Codex chat as it does in a Claude one.
+    [Test]
+    public async Task The_interrupt_marker_an_aborted_turn_records_is_an_interrupted_note() {
+        var note = P("""{"timestamp":"2026-08-25T00:00:00Z","type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted"}}""").Single();
+        await Assert.That(note.Kind).IsEqualTo(AcpEventKind.SystemNote);
+        await Assert.That(note.ToolKind).IsEqualTo(ChatDisplayKind.Interrupted);
+    }
+
     /// Context Codex wrote ahead of the person's words in the same message is left out, the words kept.
     [Test]
     public async Task A_prelude_ahead_of_the_persons_words_shows_only_the_words() {

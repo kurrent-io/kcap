@@ -318,10 +318,19 @@ public class CodexNotificationMapperTests {
     }
 
     [Test]
-    [Arguments("completed")]
-    [Arguments("interrupted")]
-    public async Task A_turn_that_did_not_fail_records_nothing(string status) =>
-        await Assert.That(Run(NewMapper(), "turn/completed", $$$"""{"turn":{"id":"u","status":"{{{status}}}"}}""")).IsEmpty();
+    public async Task A_completed_turn_records_nothing() =>
+        await Assert.That(Run(NewMapper(), "turn/completed", """{"turn":{"id":"u","status":"completed"}}""")).IsEmpty();
+
+    /// <summary>An interrupted turn writes no item, so without a marker the session reads busy: it records the one an
+    /// interrupted Claude turn writes, which the server reads as the turn over and the agent waiting.</summary>
+    [Test]
+    public async Task An_interrupted_turn_records_the_interrupt_marker() {
+        var e = Single(Run(NewMapper(), "turn/completed", """{"turn":{"id":"u","status":"interrupted"}}"""));
+
+        await Assert.That(e.Kind).IsEqualTo(AcpEventKind.UserMessage);
+        await Assert.That(e.Text).IsEqualTo("[Request interrupted by user]");
+        await Assert.That(e.Ephemeral).IsFalse();
+    }
 
     [Test]
     public async Task Unmapped_methods_and_malformed_params_yield_nothing() {
