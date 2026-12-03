@@ -290,7 +290,7 @@ public static partial class DaemonRunner {
         // the server can refuse a second daemon claiming the same
         // (owner, name) slot.
         var daemonLock = awaitLock
-            ? await DaemonLock.TryAcquireAsync(config.Store, config.Name, TimeSpan.FromSeconds(5), time, config.Version)
+            ? await DaemonLock.TryAcquireAsync(config.Store, config.Name, SuccessorLockWait, time, config.Version)
             : DaemonLock.TryAcquire(config.Store, config.Name, config.Version);
 
         if (daemonLock is null) {
@@ -1131,6 +1131,10 @@ public static partial class DaemonRunner {
             IHost             host)
         => RunTeardownAsync(logger, BuildDaemonTeardownSteps(daemonLock, orchestrator, connection, host));
 
+    /// <summary>How long a self-respawned successor waits for its predecessor's lock, which is held until the
+    /// predecessor has stopped its agents; 30 seconds covers a keep-agents shutdown with room to spare.</summary>
+    internal static readonly TimeSpan SuccessorLockWait = TimeSpan.FromSeconds(30);
+
     /// <summary>
     /// Builds the production teardown steps. Do not reorder: disposing explicitly before host stop retires
     /// the spawner thread (<c>DaemonHostDisposalTests</c>). <paramref name="orchestrator"/> is null when
@@ -1151,8 +1155,11 @@ public static partial class DaemonRunner {
             IAsyncDisposable? orchestrator,
             IAsyncDisposable  connection,
             IHost             host) => [
-        ("daemon-lock",       () => { daemonLock.Dispose(); return ValueTask.CompletedTask; }),
+        // The lock is released only once the orchestrator has stopped the agents it keeps: a successor
+        // waiting on it reaps every leftover record at boot, and one it finds mid-exit it can neither
+        // compare nor resume.
         ("orchestrator",      () => orchestrator?.DisposeAsync() ?? ValueTask.CompletedTask),
+        ("daemon-lock",       () => { daemonLock.Dispose(); return ValueTask.CompletedTask; }),
         ("server-connection", connection.DisposeAsync),
         // Retire the spawner thread EXPLICITLY, before host disposal, so even a DI walk aborted
         // partway by some other singleton's throwing Dispose cannot strand its foreground thread

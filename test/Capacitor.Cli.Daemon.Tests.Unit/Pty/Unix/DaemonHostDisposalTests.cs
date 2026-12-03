@@ -87,10 +87,11 @@ public class DaemonHostDisposalTests {
     // step list RunAsync executes (BuildDaemonTeardownSteps via RunDaemonTeardownAsync), so a
     // production divergence — a reordered or removed step — fails them.
 
-    /// <summary>The production teardown step names, in the load-bearing order (explicit
-    /// dispose + spawner retirement before host stop/dispose — pinned by the tests above).</summary>
+    /// <summary>The production teardown step names, in the load-bearing order: the lock outlives the
+    /// orchestrator, whose dispose stops the kept agents, so a successor waiting on it never reaps one
+    /// mid-exit; explicit dispose and spawner retirement precede host stop/dispose.</summary>
     static readonly string[] ProductionSteps =
-        ["daemon-lock", "orchestrator", "server-connection", "spawner-retire", "host-stop", "host-dispose"];
+        ["orchestrator", "daemon-lock", "server-connection", "spawner-retire", "host-stop", "host-dispose"];
 
     sealed class CaptureLogger : ILogger {
         public List<string> Messages { get; } = [];
@@ -160,14 +161,17 @@ public class DaemonHostDisposalTests {
         }
     }
 
-    static Task<bool> RunProductionTeardownAsync(ILogger logger, List<string> ran, int throwAt = -1)
-        => DaemonRunner.RunDaemonTeardownAsync(
+    static Task<bool> RunProductionTeardownAsync(ILogger logger, List<string> ran, int throwAt = -1) {
+        bool Throws(string step) => throwAt >= 0 && ProductionSteps[throwAt] == step;
+
+        return DaemonRunner.RunDaemonTeardownAsync(
             logger,
-            new SpyLock(ran, throws: throwAt == 0),
-            new SpyAsyncDisposable(ran, "orchestrator", throws: throwAt == 1),
-            new SpyAsyncDisposable(ran, "server-connection", throws: throwAt == 2),
-            new SpyHost(ran, new SpyServiceProvider(ran, throws: throwAt == 3),
-                stopThrows: throwAt == 4, disposeThrows: throwAt == 5));
+            new SpyLock(ran, throws: Throws("daemon-lock")),
+            new SpyAsyncDisposable(ran, "orchestrator", throws: Throws("orchestrator")),
+            new SpyAsyncDisposable(ran, "server-connection", throws: Throws("server-connection")),
+            new SpyHost(ran, new SpyServiceProvider(ran, throws: Throws("spawner-retire")),
+                stopThrows: Throws("host-stop"), disposeThrows: Throws("host-dispose")));
+    }
 
     [Test]
     public async Task Production_teardown_runs_the_six_real_steps_in_order() {
