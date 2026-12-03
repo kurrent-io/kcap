@@ -3631,7 +3631,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 AttachmentsDirectory: attachmentsDirectory,
                 ContextServer: contextServer,
                 Posture: PostureOf(cmd),
-                RerunsCutTurn: resume?.RerunsCutTurn == true
+                RerunsCutTurn: resume?.RerunsCutTurn == true,
+                CutTurnId: resume?.Entry.CutTurnId
             );
 
             HostedRuntimeStart start;

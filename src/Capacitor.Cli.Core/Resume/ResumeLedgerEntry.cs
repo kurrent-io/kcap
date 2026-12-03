@@ -54,7 +54,10 @@ public sealed record ResumeLedgerEntry(
     bool? AwaitingInput = null,
     // The session's kcap id, so a resume and a restarted daemon's row keep it. Null until the session is found, for a
     // session that takes its derived id, and in an entry from an older daemon.
-    string? KcapSessionId = null
+    string? KcapSessionId = null,
+    // The turn a keep stop cut, as the vendor names it, while its interrupt may not have reached the server; its
+    // successor records the interruption once. Null when nothing was in flight, and after the resume.
+    string? CutTurnId = null
 ) {
     public const int CurrentSchemaVersion = 1;
 }

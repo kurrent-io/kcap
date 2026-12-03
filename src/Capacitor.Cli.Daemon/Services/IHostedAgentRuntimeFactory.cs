@@ -274,5 +274,7 @@ internal sealed record RuntimeStartContext(
         // An AgentPostures token; a launch that names none runs at write.
         string              Posture = Core.GroupChats.AgentPostures.Write,
         // A restart resume whose vendor should answer again a prompt the restart cut before it was answered.
-        bool                RerunsCutTurn = false
+        bool                RerunsCutTurn = false,
+        // A restart resume: the turn the keep stop cut, which the resumed session records as interrupted.
+        string?             CutTurnId = null
     );
