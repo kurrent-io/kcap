@@ -191,7 +191,8 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             logger: logger, ct: _cts.Token, onTurnInFlight: flip => _clock?.SetTurnInFlight(flip),
             // Deferring the first turn seals the dispatcher — externally-reachable input arriving during
             // the source-claim window enqueues and waits; BeginFirstTurnAsync unseals it.
-            sealedAtStart: deferFirstTurn, compact: IssueCompactAsync);
+            sealedAtStart: deferFirstTurn, compact: IssueCompactAsync,
+            onDeferredInterrupt: turnId => _ = TryInterruptTurnAsync(turnId));
         _mapper = new(() => ResolvedModel, logger);
         _submitted = new CodexSubmittedInputs(timeProvider);
         _forwardBuffer = new CodexForwardBuffer(
@@ -720,18 +721,20 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             return Task.CompletedTask;
         }
 
+        if (_dispatcher.TargetInterrupt() is not { } turnId) {
+            _logger.LogDebug("codex app-server: no started turn to interrupt now; a pending turn/start is interrupted once answered.");
+            return Task.CompletedTask;
+        }
+
         var written   = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        var interrupt = TryInterruptTurnAsync(() => written.TrySetResult());
+        var interrupt = TryInterruptTurnAsync(turnId, () => written.TrySetResult());
         return Task.WhenAny(written.Task, interrupt);
     }
 
-    /// <summary>Asks the app server to interrupt the active turn, which it then completes as interrupted.
-    /// False when there was no turn, or the request failed or went unanswered within the bound; never throws.</summary>
-    async Task<bool> TryInterruptTurnAsync(Action? onWritten = null) {
-        if (_connection is not { } connection || ThreadId is not { } threadId || _dispatcher.CurrentTurnId is not { } turnId) {
-            _logger.LogDebug("codex app-server: no active turn to interrupt.");
-            return false;
-        }
+    /// <summary>Asks the app server to interrupt <paramref name="turnId"/>, which it then completes as interrupted.
+    /// False when the request failed or went unanswered within the bound; never throws.</summary>
+    async Task<bool> TryInterruptTurnAsync(string turnId, Action? onWritten = null) {
+        if (_connection is not { } connection || ThreadId is not { } threadId) return false;
 
         try {
             using var bound  = new CancellationTokenSource(InterruptAnswerBound, _time);
@@ -739,6 +742,10 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             var interruptParams = ToElement(new JsonObject { ["threadId"] = threadId, ["turnId"] = turnId });
             await connection.RequestAsync("turn/interrupt", interruptParams, linked.Token, onWritten).ConfigureAwait(false);
             return true;
+        } catch (CodexAppServerRpcException rpc) {
+            // Expected when the turn ended before the interrupt reached it.
+            _logger.LogDebug("codex app-server: turn/interrupt for turn {TurnId} was rejected: {Message}", turnId, rpc.Message);
+            return false;
         } catch (Exception ex) {
             _logger.LogWarning(ex, "codex app-server: turn/interrupt for turn {TurnId} failed or went unanswered.", turnId);
             return false;
@@ -756,7 +763,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             return;
 
         // Interrupt a running turn so the app server is not mid-generation when asked to exit.
-        if (await TryInterruptTurnAsync().ConfigureAwait(false)) {
+        if (_dispatcher.CurrentTurnId is { } turnId && await TryInterruptTurnAsync(turnId).ConfigureAwait(false)) {
             try {
                 await WaitForTurnIdleAsync(_cts.Token).WaitAsync(TimeSpan.FromSeconds(5), _time).ConfigureAwait(false);
             } catch (Exception ex) {
