@@ -268,6 +268,8 @@ The server branch merges first.
   - Measured with the AOT binary on a loaded Mac, 60 runs each: the `PostToolUse` hook took a median of 27.6 ms with the socket listening and 27.1 ms with none. The hook also runs async in Claude, so the notice goes on every call, and no held-prompt marker was added.
   - Tests in `PermissionRequestSteeringTests` and `ClaudeHookSteeringSettledTests`, against `FakeSteeringSocket` on the temp daemons directory's steering socket. One checks that the hook keeps its side of the connection open while it waits, which the daemon would otherwise read as the terminal's deny. Each was seen failing against an inversion of the code it pins.
   - Commit: `Send a terminal session's prompts to its steering daemon`
+  - A question (`AskUserQuestion`) is never sent there, since a terminal answer would reach the server as a deny and the question would be recorded as denied. `PermissionRequestSteeringTests` covers it, and fails against an inversion.
+  - Commit: `Leave a steered session's questions to its terminal`
 - [x] **C4. The daemon interrupts.**
   - `/attach` takes `controls`: at most 16 tokens, each up to 32 letters, digits, `_`, `-` or `.`. With `interrupt` among them, the registration carries `Controls: ["interrupt"]` on every announcement, a restarted daemon's included. The attachment file keeps the flag; a file written before it reads as no controls until the mod attaches again.
   - The server's Escape for an attached agent goes to `ModAttachments.TakeKey`, ahead of the hosted agents. Every other key is dropped.
@@ -293,11 +295,9 @@ The server branch merges first.
   - Tests in `RemoteSessionViewModelTests` (through the chat tab it hosts), `PendingCardViewModelTests`, `PendingCardsViewModelTests`, `PermissionServiceTests`, `InterruptReconciliationTests`, `DesktopNotificationCoordinatorTests`, `AgentRowTests` and `WireShapeTests`. 15 inversions each failed their tests.
   - The web and mobile cards do not end with "Answered at the terminal": S5 and S6 left it out.
   - Commit: `Answer and interrupt a steered session from the desktop app`
-- [ ] **Before each PR:**
-  - the AOT publish check;
-  - `bash scripts/check-duplication.sh`;
-  - `scripts/check-comment-rules.sh`;
-  - the `help-*.txt` files, if one describes what steering can do.
+- [x] **Before each PR:**
+  - CLI branch: the AOT publish has no IL3050/IL2026 warnings; `scripts/check-duplication.sh` finds no family beyond the baseline; `scripts/check-comment-rules.sh` passes. The Steering section of `help-daemon.txt` says what the apps can answer and interrupt: `Describe remote approvals and interrupt in the steering help`.
+  - Server branch: its tests run again before it is pushed.
 
 ## Out of scope
 
