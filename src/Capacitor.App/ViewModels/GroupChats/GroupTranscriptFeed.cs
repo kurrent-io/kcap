@@ -95,6 +95,10 @@ internal sealed class GroupTranscriptFeed : IPagedTranscriptFeed {
         get { lock (_lock) return _feeds.Values.Any(f => f.HasOlder); }
     }
 
+    public bool HasUndrainedOlder {
+        get { lock (_lock) return _feeds.Values.Any(f => f.HasUndrainedOlder); }
+    }
+
     public bool PrefetchesOlder => false;
 
     /// Paging every linked session back to its start grows each rebuild toward the whole history, so only a scroll pages.

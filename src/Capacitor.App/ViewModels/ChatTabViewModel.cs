@@ -572,7 +572,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     /// empty chat the band under it leaves rather than reserving the space, unless it still holds
     /// messages the user can act on.
     public bool ShowsComposerBand =>
-        HasQueuedMessages || HasDeliveryNotices || Held is { HasItems: true }
+        HasQueuedMessages || HasDeliveryNotices || Held is { HasItems: true } || GroupTurns is { HasRows: true }
         || !(ShowsNotResumedNotice && _input.Availability != SendAvailability.Ready);
 
     UsageLimitNoticeDto? _usageLimit;
@@ -636,7 +636,18 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     /// The composer's "Continue with…" chip; null where the session cannot take another agent.
     public ContinueWithViewModel? ContinueWith { get; init; }
     /// The group's turn lines above the composer; null outside a workspace that can host a group.
-    public GroupTurnsViewModel? GroupTurns { get; init; }
+    public GroupTurnsViewModel? GroupTurns {
+        get => _groupTurns;
+        init {
+            _groupTurns = value;
+            if (value is null) return;
+            value.WhenAnyValue(t => t.HasRows)
+                .Subscribe(_ => this.RaisePropertyChanged(nameof(ShowsComposerBand)))
+                .DisposeWith(_disposables);
+        }
+    }
+
+    readonly GroupTurnsViewModel? _groupTurns;
 
     /// The group composer, while this chat's sends can go to a group.
     public GroupChatInput? GroupInput => _input as GroupChatInput;
@@ -2447,7 +2458,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     // through the bookmarks' outline.
     bool LoadOlderForBookmark() {
         if (_lease?.Feed is not IPagedTranscriptFeed paged) return false;
-        if (!paged.HasOlder) return paged is RemoteTranscriptFeed { HasUndrainedOlder: true };
+        if (!paged.HasOlder) return paged.HasUndrainedOlder;
         paged.RequestOlder();
         return true;
     }

@@ -3,6 +3,7 @@ using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
+using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Remote.Models;
@@ -454,6 +455,31 @@ public partial class ChatTabViewModelTests {
                 await Assert.That(h.Chat.PhaseNote).IsEqualTo("Waiting for chat…");
                 await Assert.That(h.Chat.EmptyState!.IsBusy).IsTrue();
                 await Assert.That(h.Chat.ShowsTerminalOffer).IsTrue();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// A group's turns on their way to a guest sit in the band too, so a host session the restart did not resume keeps
+    /// the band while any are listed.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Group_turns_keep_the_composer_band_of_a_session_not_resumed() {
+        await RunOnUiAsync(async () => {
+            using var rig = new GroupChats.GroupChatRig();
+            using var turns = new GroupTurnsViewModel(rig.Session, rig.Client, vendor => vendor, _ => { });
+            var h = new Harness(TranscriptChat.For("claude"), groupTurns: turns);
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Interrupted", Interruption = "worktree_missing" });
+                await Assert.That(h.Chat.ShowsComposerBand).IsFalse();
+                var raised = new List<string?>();
+                h.Chat.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+
+                rig.Detail = GroupChats.GroupChatRig.DetailWith("codex", GroupChatStates.Open, GroupChats.GroupChatRig.Turn(GroupChatStates.Waiting));
+                await rig.ReadyAsync();
+                await GroupChats.GroupChatRig.Until(() => turns.HasRows);
+
+                await Assert.That(raised).Contains(nameof(ChatTabViewModel.ShowsComposerBand));
+                await Assert.That(h.Chat.ShowsComposerBand).IsTrue();
             } finally { await h.TeardownAsync(); }
         });
     }

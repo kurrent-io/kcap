@@ -102,7 +102,7 @@ internal sealed class RemoteTranscriptFeed : IPagedTranscriptFeed {
     public bool HasOlder { get { lock (_lock) return _earliest > 0 && !_olderRefused; } }
 
     /// Older lines fetched that the pane has not taken yet.
-    internal bool HasUndrainedOlder { get { lock (_lock) return _older.Count > 0; } }
+    public bool HasUndrainedOlder { get { lock (_lock) return _older.Count > 0; } }
 
     /// Whether the next older page is loaded without the reader asking for it.
     public bool PrefetchesOlder { get { lock (_lock) return _earliest > 0 && !_olderRefused && _position - _oldest + 1 < _prefetch; } }

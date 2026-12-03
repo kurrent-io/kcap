@@ -9,6 +9,7 @@ internal sealed class LeasedTranscriptFeed(IPagedTranscriptFeed inner, IDisposab
 
     public bool HasPendingChanges => inner.HasPendingChanges;
     public bool HasOlder => inner.HasOlder;
+    public bool HasUndrainedOlder => inner.HasUndrainedOlder;
     public bool PrefetchesOlder => inner.PrefetchesOlder;
     public bool KeepsHistory => inner.KeepsHistory;
     public long? CurrentOffset => inner.CurrentOffset;
