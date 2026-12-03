@@ -187,6 +187,46 @@ public class WatcherManagerClaimTests : IDisposable {
 
     static readonly ProcessIncarnation Claude = new(4242, "mac:1:2");
 
+    /// <summary>Cursor's session-end hook sends what is left and posts the end itself after the daemon's drain, so it asks
+    /// the holder by name and names no process, which leaves that end to the hook.</summary>
+    [Test]
+    public async Task A_finish_ahead_of_a_hooks_own_drain_asks_the_holder_naming_no_process() {
+        Claims.TryTake(Key, "daemon-b", isHosted: false);
+
+        await Watchers.FinishWithDaemonAsync(Key, NewTranscript(), "cursor", TimeSpan.FromSeconds(1));
+
+        await Assert.That(_daemon.Asked).IsEquivalentTo([Key]);
+        await Assert.That(_daemon.Holders.Single()).IsEqualTo("daemon-b");
+        await Assert.That(_daemon.Froms.Single()).IsNull();
+    }
+
+    /// <summary>A stale claim may have nothing behind it, and the hook's own drain sends the session's tail either way.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_finish_ahead_of_a_hooks_own_drain_asks_nothing_without_a_fresh_claim(bool stale) {
+        if (stale) {
+            Claims.TryTake(Key, "daemon-b", isHosted: false);
+            GoStale();
+        }
+
+        await Watchers.FinishWithDaemonAsync(Key, NewTranscript(), "cursor", TimeSpan.FromSeconds(1));
+
+        await Assert.That(_daemon.Asked).IsEmpty();
+    }
+
+    /// <summary>The wait is what the hook can spare, short of the shared finish budget: the end post comes after it.</summary>
+    [Test]
+    public async Task A_finish_ahead_of_a_hooks_own_drain_waits_no_longer_than_it_is_given() {
+        Claims.TryTake(Key, "daemon-b", isHosted: false);
+        _daemon.Hangs = true;
+
+        var finish = Watchers.FinishWithDaemonAsync(Key, NewTranscript(), "cursor", TimeSpan.FromMilliseconds(400));
+        _time.Advance(TimeSpan.FromMilliseconds(400));
+
+        await finish.WithinDeadlineAsync("the hook's share of its budget to run out");
+    }
+
     /// <summary>A daemon whose source followed a process that has exited reads a hook from another process as a resumed
     /// run's, so the hook says which it runs under.</summary>
     [Test]
