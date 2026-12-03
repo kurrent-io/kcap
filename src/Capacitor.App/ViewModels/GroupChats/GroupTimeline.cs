@@ -39,9 +39,10 @@ public static class GroupTimeline {
         var introduced = Introductions(detail);
         var cutoff = detail.HostCutoffEventNumber ?? -1;
         var opening = new List<TimelineLine>();
-        // Author is the participant whose run a block is, null for the group's own entries.
+        // Author is the participant whose run a block is, null for the group's own entries. A fresh block carries its
+        // header even straight after the same author's run.
         var blocks = new List<(DateTimeOffset At, int Rank, string? Author, (string Key, ProjectedLine Line)? Header,
-            List<(string Key, ProjectedLine Line, DateTimeOffset At)> Lines)>();
+            List<(string Key, ProjectedLine Line, DateTimeOffset At)> Lines, bool Fresh)>();
 
         // The group's detail lists only turns still open or in trouble, so an ask is known by its own entry once it settles.
         var asks = input.Entries.Where(e => e is { Kind: GroupChatEntryKinds.Message, RecipientParticipantId: not null, MessageId: not null }).ToList();
@@ -52,7 +53,7 @@ public static class GroupTimeline {
             var rank = entry.Kind == GroupChatEntryKinds.Message ? PromptRank : NoteRank;
             // An answer sits right under its question, whatever the main did meanwhile.
             var at = entry.AnswersTurnId is { } answered && AskedAt(answered) is { } asked ? asked : entry.At;
-            blocks.Add((at, rank, null, null, [($"entry:{entry.Cursor}", line, entry.At)]));
+            blocks.Add((at, rank, null, null, [($"entry:{entry.Cursor}", line, entry.At)], false));
         }
         var entryTimes = blocks.Select(b => b.At).ToArray();
         var messages = input.Entries.Where(e => e is { Kind: GroupChatEntryKinds.Message, Text.Length: > 0, AnswersTurnId: null }).ToList();
@@ -87,6 +88,12 @@ public static class GroupTimeline {
                         if (message.At > at) at = message.At;
                     }
                     run = new(sessionId, owner, at, line.Offset, isPrompt && IsAsk(message, at, owner));
+                    runs.Add(run);
+                } else if (run is not null && IsWake(line)) {
+                    // The agent woke on its own after its turn, a background task finishing: no message prompted what
+                    // follows, so it is the reply of whoever was main there, after the settled turn. A guest woken after
+                    // an ask is still on that ask.
+                    run = new(sessionId, owner, at, line.Offset, owner is not null && MainAt(at) != owner.ParticipantId) { Unprompted = true };
                     runs.Add(run);
                 }
                 // Before its first prompt a participant's session holds only launch output and injected history.
@@ -135,6 +142,7 @@ public static class GroupTimeline {
 
             void Close() {
                 if (part.Count == 0) return;
+                var fresh = first && run.Unprompted;
                 if (first) {
                     var main = segments.LastOrDefault(s => s.StartsAt is not { } starts || starts <= run.At);
                     // A turn queued for the old main can run after the switch; its rows must not read as the new main's.
@@ -144,7 +152,7 @@ public static class GroupTimeline {
                 }
                 var header = run.Owner is not { } author ? default((string, ProjectedLine)?)
                     : ($"author:{run.SessionId}:{partStart}", Author(author.Vendor, name(author), partAt));
-                blocks.Add((partAt, RunRank, run.Owner?.ParticipantId, header, part));
+                blocks.Add((partAt, RunRank, run.Owner?.ParticipantId, header, part, fresh));
                 part = [];
             }
 
@@ -164,7 +172,7 @@ public static class GroupTimeline {
         string? previousAuthor = null;
         foreach (var block in blocks.OrderBy(b => b.At).ThenBy(b => b.Rank)) {
             // A run straight after the same agent's run continues its reply, so only the first carries the header.
-            if (block.Header is var (headerKey, header) && (block.Author != previousAuthor || shown?.Contains(headerKey) == true)) {
+            if (block.Header is var (headerKey, header) && (block.Author != previousAuthor || block.Fresh || shown?.Contains(headerKey) == true)) {
                 offset = GroupFeedOffsets.After(offset, block.At);
                 built.Add(new(headerKey, header with { Offset = offset }));
             }
@@ -191,7 +199,13 @@ public static class GroupTimeline {
     /// One prompt's run in one session; an ask's run is never shown.
     sealed record Run(string SessionId, GroupChatParticipantDto? Owner, DateTimeOffset At, long Start, bool IsAsk) {
         public List<(string Key, ProjectedLine Line, DateTimeOffset At)> Lines { get; } = [];
+        /// Started by the agent waking on its own, not by a message.
+        public bool Unprompted { get; init; }
     }
+
+    /// A row that wakes the agent with no one's message: a background task's or a scheduled loop's notice.
+    static bool IsWake(ProjectedLine line) =>
+        line.Projection.Envelopes.Any(e => e is { Kind: AcpEventKind.SystemNote, ToolKind: ChatDisplayKind.Trigger });
 
     static ProjectedLine Author(string vendor, string label, DateTimeOffset at) =>
         new(new ChatProjectionResult([new AcpEventEnvelope(

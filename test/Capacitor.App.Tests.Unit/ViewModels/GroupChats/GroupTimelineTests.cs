@@ -505,6 +505,51 @@ public class GroupTimelineTests {
         await Assert.That(GroupTimeline.Names(entries, Label)(detail.Participants[1])).IsEqualTo(expected);
     }
 
+    /// <summary>A main that answers, settles its turn, then wakes on its own (a background task finishing) writes a reply no
+    /// message prompted. The group log already gives it to whoever was main there; the chat shows it after the settled
+    /// turn, under that main's name, never dropped and never as the reply of a later turn.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_mains_reply_after_its_turn_settled_shows_as_its_message(bool askedMeanwhile) {
+        var wake = new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: "Background command finished", ToolKind: ChatDisplayKind.Trigger,
+            TimestampIso: T0.AddSeconds(40).ToString("O"));
+        List<GroupChatEntryDto> entries = [Message(1, T0.AddSeconds(10), "wait 30s then say 5")];
+        if (askedMeanwhile) entries.Add(Ask(2, T0.AddSeconds(20), "quick question", "codex"));
+        entries.Add(Message(3, T0.AddSeconds(60), "next"));
+        var built = Build(entries: entries,
+            host: [
+                Prompt(1, T0.AddSeconds(-60), "fix it"), Text(2, T0.AddSeconds(-59), "done"),
+                Prompt(3, T0.AddSeconds(11), "<envelope>…wait 30s then say 5"), Text(4, T0.AddSeconds(12), "started the wait"),
+                new ProjectedLine(new ChatProjectionResult([wake], [], []), 5), Text(6, T0.AddSeconds(41), "5"),
+                Prompt(7, T0.AddSeconds(61), "<envelope>…next"), Text(8, T0.AddSeconds(62), "on next"),
+            ]);
+
+        var texts = Shown(built);
+        var woke = texts.IndexOf("Background command finished");
+        await Assert.That(woke).IsGreaterThan(texts.IndexOf("started the wait"));
+        await Assert.That(texts.IndexOf("5")).IsEqualTo(woke + 1);
+        await Assert.That(texts.IndexOf("5")).IsLessThan(texts.IndexOf("next"));
+        await Assert.That(built[woke - 1].Key).IsEqualTo("author:h:5");
+        await Assert.That(texts[woke - 1]).IsEqualTo("Claude");
+    }
+
+    /// <summary>A guest that wakes after answering an ask is still working on that ask: its answer speaks for it, so its
+    /// own rows stay out of the chat.</summary>
+    [Test]
+    public async Task A_guest_waking_after_its_ask_stays_out_of_the_chat() {
+        var wake = new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: "Background command finished", ToolKind: ChatDisplayKind.Trigger,
+            TimestampIso: T0.AddSeconds(40).ToString("O"));
+        var built = Build(entries: [Ask(1, T0.AddSeconds(10), "look into it", "codex")],
+            codex: [
+                Prompt(1, T0.AddSeconds(11), "<envelope>…look into it"), Text(2, T0.AddSeconds(12), "looking"),
+                new ProjectedLine(new ChatProjectionResult([wake], [], []), 3), Text(4, T0.AddSeconds(41), "found it"),
+            ]);
+
+        await Assert.That(Shown(built)).DoesNotContain("found it");
+        await Assert.That(Shown(built)).DoesNotContain("Background command finished");
+    }
+
     [Test]
     public async Task Segments_follow_main_changes() {
         var segments = GroupTimeline.Segments(Detail(),
@@ -584,6 +629,9 @@ public class GroupTimelineTests {
         Cursor = cursor.ToString(System.Globalization.CultureInfo.InvariantCulture), Kind = GroupChatEntryKinds.Message, At = at, Text = text,
         Author = new() { Kind = "user", Id = "u1", Display = "Roman" }, MessageId = Guid.NewGuid(),
     };
+
+    static GroupChatEntryDto Ask(long cursor, DateTimeOffset at, string text, string recipient) =>
+        Message(cursor, at, text) with { RecipientParticipantId = recipient };
 
     static GroupChatEntryDto MainChanged(long cursor, DateTimeOffset at, string participantId) => Note(cursor, at, GroupChatEntryKinds.MainChanged, participantId);
 
