@@ -2,6 +2,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Acp;
+using Capacitor.Remote.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using TUnit.Assertions.Enums;
 
@@ -398,6 +399,45 @@ public class AcpHostedAgentRuntimeTests {
         var cancelCall = h.Fake.ReceivedCalls.SingleOrDefault(c => c.Method == "session/cancel");
         await Assert.That(cancelCall.Method).IsEqualTo("session/cancel");
         await Assert.That(cancelCall.Params!.Value.GetProperty("sessionId").GetString()).IsEqualTo(FakeAcpAgent.FixedSessionId);
+    }
+
+    /// <summary>Escape is the hosted UI's interrupt; ACP's one way to stop a running turn is session/cancel.</summary>
+    [Test]
+    public async Task Escape_on_a_running_turn_sends_session_cancel() {
+        await using var h = new Harness();
+        h.StartFakeAgentLoop();
+        await h.Runtime.StartAsync("/abs/worktree", "", h.Cts.Token).WaitAsync(HangGuard);
+        h.Fake.HoldPromptResponses = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await h.Runtime.SendUserInputAsync("work").WaitAsync(HangGuard);
+        await WaitForCallAsync(h, "session/prompt");
+
+        await h.Runtime.SendSpecialKeyAsync(SpecialKeys.Escape).WaitAsync(HangGuard);
+        await WaitForCallAsync(h, "session/cancel");
+
+        var cancelCall = h.Fake.ReceivedCalls.Single(c => c.Method == "session/cancel");
+        await Assert.That(cancelCall.Params!.Value.GetProperty("sessionId").GetString()).IsEqualTo(FakeAcpAgent.FixedSessionId);
+        h.Fake.HoldPromptResponses.TrySetResult();
+    }
+
+    /// <summary>With no turn running there is nothing to cancel; the prompt sent afterwards is the barrier, since
+    /// the connection writes frames in order.</summary>
+    [Test]
+    public async Task Escape_with_no_running_turn_sends_nothing() {
+        await using var h = new Harness();
+        h.StartFakeAgentLoop();
+        await h.Runtime.StartAsync("/abs/worktree", "", h.Cts.Token).WaitAsync(HangGuard);
+
+        await h.Runtime.SendSpecialKeyAsync(SpecialKeys.Escape).WaitAsync(HangGuard);
+        await h.Runtime.SendUserInputAsync("barrier").WaitAsync(HangGuard);
+        await WaitForCallAsync(h, "session/prompt");
+
+        await Assert.That(h.Fake.ReceivedCalls.Any(c => c.Method == "session/cancel")).IsFalse();
+    }
+
+    static async Task WaitForCallAsync(Harness h, string method) {
+        var deadline = DateTime.UtcNow + HangGuard;
+        while (h.Fake.ReceivedCalls.All(c => c.Method != method) && DateTime.UtcNow < deadline)
+            await Task.Delay(10);
     }
 
     [Test]
