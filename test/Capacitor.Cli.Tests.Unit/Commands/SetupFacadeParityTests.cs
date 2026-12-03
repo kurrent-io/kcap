@@ -466,7 +466,7 @@ public class SetupFacadeParityTests {
             forceDevice: true, activeProfile: "acme");
 
         await Assert.That(probe.Names.Where(n => n.StartsWith("setup_signin_", StringComparison.Ordinal)).ToList()).IsEquivalentTo(
-            ["setup_signin_started", "setup_signin_finished"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            ["setup_signin_started", "setup_signin_finished"], CollectionOrdering.Matching);
         await Assert.That(probe.Only("setup_signin_finished").Properties["has_workspace"]!.GetValue<bool>()).IsTrue();
     }
 
