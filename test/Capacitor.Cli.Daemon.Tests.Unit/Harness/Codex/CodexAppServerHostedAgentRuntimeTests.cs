@@ -346,6 +346,27 @@ public class CodexAppServerHostedAgentRuntimeTests {
         await runtime.DisposeAsync();
     }
 
+    /// The app-server restates a resumed thread's cumulative usage while answering thread/resume. That restatement
+    /// is the baseline, not new usage: emitting it would bill the whole thread again on every resume.
+    [Test]
+    public async Task Usage_restated_while_resuming_is_the_baseline_not_a_delta() {
+        var fake = new FakeCodexAppServer {
+            Model = "gpt-5.3-codex", EmitUsageOnResume = (input: 120, output: 40, total: 160), EmitUsageOnTurn = (input: 200, output: 70, total: 270),
+        };
+        var (runtime, _, _) = Build(_ => fake, Launch(resumeSessionId: "thread-parked-1"), emitEnvelopes: true);
+
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await runtime.SendUserInputAsync("next turn").WaitAsync(HangGuard);
+        await runtime.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        var usage = DrainAvailable(runtime).Where(e => e.Kind == AcpEventKind.TokenUsage).ToList();
+        await Assert.That(usage).Count().IsEqualTo(1);
+        await Assert.That(usage[0].UsageInputTokens).IsEqualTo(80L);
+        await Assert.That(usage[0].UsageOutputTokens).IsEqualTo(30L);
+
+        await runtime.DisposeAsync();
+    }
+
     [Test]
     public async Task Round_settles_from_turn_completed_and_pins_never_approval() {
         var fake = new FakeCodexAppServer();
