@@ -126,4 +126,29 @@ public class NpmRegistryClientTests : IDisposable {
 
         await Assert.That(result.Version).IsEqualTo("7.7.7");
     }
+
+    /// <summary>The registered client sends npm's own token for the profile's registry, read from the home's
+    /// <c>.npmrc</c>; the user-config variables are cleared so the developer's own file cannot answer.</summary>
+    [Test, NotInParallel]
+    public async Task The_registry_token_in_npmrc_goes_with_the_request() {
+        using var lower = EnvScope.Exclusive("npm_config_userconfig", null);
+        using var upper = EnvScope.Exclusive("NPM_CONFIG_USERCONFIG", null);
+        using var tmp   = new TempDir();
+        tmp.CreateFile(".npmrc", $"//{new Uri(_server.Url!).Authority}/mirror/:_authToken=npm_secret\n");
+        _server.Given(Request.Create().WithPath("/mirror/@kurrent/kcap/latest").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"version":"7.7.7"}"""));
+
+        var profile = new Profile { Hosts = new HostsSettings { NpmRegistry = _server.Url + "/mirror" } };
+        using var sp = new ServiceCollection()
+            .AddSingleton(Resolutions.Of(profile))
+            .AddSingleton(new UserHome(tmp.Path))
+            .AddCapacitorForeignClients()
+            .BuildServiceProvider();
+
+        await sp.GetRequiredService<NpmRegistryClient>().GetDistTagAsync("latest", CancellationToken.None);
+
+        var sent = _server.LogEntries.Single().RequestMessage;
+
+        await Assert.That(sent.Headers!["Authorization"].Single()).IsEqualTo("Bearer npm_secret");
+    }
 }

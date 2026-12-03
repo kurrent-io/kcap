@@ -293,7 +293,7 @@ public sealed class ConfigCommand(
         Console.Error.WriteLine("  skills.auto_sync            Background skills refresh at Claude session start (true/false, default false)");
         Console.Error.WriteLine("  grok_bot.record             The daemon records this computer's Grok Bot chats (true/false, default false)");
         Console.Error.WriteLine("  hosts.telemetry             PostHog host usage data is sent to (default https://phog.kurrent.io)");
-        Console.Error.WriteLine("  hosts.npm_registry          npm registry the update check reads (default https://registry.npmjs.org/)");
+        Console.Error.WriteLine("  hosts.npm_registry          npm registry the update check reads, with its _authToken from ~/.npmrc (default https://registry.npmjs.org/)");
         Console.Error.WriteLine("  hosts.docs                  Base of the documentation links kcap prints (default https://capacitor.kurrent.io/docs/)");
         Console.Error.WriteLine("  telemetry                   Anonymous CLI usage reporting, machine-wide (on/off)");
         Console.Error.WriteLine();

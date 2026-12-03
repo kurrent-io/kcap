@@ -5,7 +5,7 @@ namespace Capacitor.Cli.Core.Http;
 
 /// <summary>
 /// Reads published versions from an npm registry. Carries neither our credential nor our observation
-/// headers: the registry is not our server. Degrades rather than throws, on
+/// headers, since the registry is not our server; the registration adds npm's own token for it. Degrades rather than throws, on
 /// <see cref="Auth.TenantProvisioningClient"/>'s convention — an update check must never be able to
 /// break the command it is attached to.
 ///

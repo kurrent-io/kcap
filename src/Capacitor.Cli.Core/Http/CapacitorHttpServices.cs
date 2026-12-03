@@ -203,6 +203,11 @@ public static class CapacitorHttpServices {
             c.BaseAddress = Uri.TryCreate(registry, UriKind.Absolute, out var uri) ? uri : new Uri(HostsSettings.DefaultNpmRegistry);
             c.Timeout     = TimeSpan.FromSeconds(5);
             c.DefaultRequestHeaders.Add("User-Agent", "kcap-cli");
+
+            // npm's own token for the registry, so a private one answers the update check as it answers npm.
+            var home = sp.GetService<UserHome>() ?? UserHome.FromEnvironment();
+            if (NpmrcAuthToken.Read(c.BaseAddress, home, Environment.GetEnvironmentVariable) is { } token)
+                c.DefaultRequestHeaders.Authorization = new("Bearer", token);
         }).ConfigurePrimaryHttpMessageHandler(FailFastConnect.Handler);
 
         // Downloads a release archive, so the whole-request cap is generous; manifest reads carry their own.
