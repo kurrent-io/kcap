@@ -19,6 +19,10 @@ public sealed class CanonicalBatchAssembler(ITranscriptProjection projection, IL
     /// <summary>Projects a raw line the server already holds, as its capture sent it, and discards the output, so the
     /// lines after it project as one uninterrupted run would project them. Each replayed line is a batch of its own,
     /// acknowledged. A line its capture replaced with a capture-loss line projects nothing, as on the way out.</summary>
+    /// <remarks>Where the acknowledged batches ended is not known here, so state a projection clears at a batch boundary
+    /// is cleared after each line that produced an event. A Codex exec end acknowledged behind another event of its batch
+    /// therefore stays pending, and the output after the replay carries the exec's details where an uninterrupted run's
+    /// would not.</remarks>
     /// <param name="decide">The producer's capture. The raw line will not do: an id can hash the line's bytes, and a
     /// projection can carry a line's content into a later line's event, so a redacted value would come back.</param>
     /// <returns>False for a line whose capture stays undecided, or any line without <paramref name="decide"/>, which
