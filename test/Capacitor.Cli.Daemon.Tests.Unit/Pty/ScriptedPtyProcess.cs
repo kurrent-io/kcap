@@ -27,13 +27,7 @@ sealed class ScriptedPtyProcess : IPtyProcess {
     }
 
     public Task WriteAsync(string _) => Task.CompletedTask;
-    /// <summary>Every byte write, in order.</summary>
-    public System.Collections.Concurrent.ConcurrentQueue<byte[]> Written { get; } = new();
-
-    public Task WriteAsync(byte[] data) {
-        Written.Enqueue(data);
-        return Task.CompletedTask;
-    }
+    public Task WriteAsync(byte[] _) => Task.CompletedTask;
     public void Resize(ushort     _, ushort __) { }
     public void SendInterrupt() { }
 }

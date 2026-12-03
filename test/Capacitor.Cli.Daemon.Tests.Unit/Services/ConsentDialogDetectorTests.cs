@@ -23,24 +23,6 @@ public class ConsentDialogDetectorTests {
         "1. No, exit\n" +
         "2. Yes, I accept\n";
 
-    /// <summary>Claude 2.1.309's trust dialog: "Quick safety check", unnumbered options.</summary>
-    [Test]
-    public async Task The_current_trust_dialog_trips() {
-        var reason = new ConsentDialogDetector().Observe(Utf8(Harness.Claude.ClaudeTrustDialogAnswererTests.Current(onYes: false)));
-
-        await Assert.That(reason).IsNotNull();
-        await Assert.That(reason!).Contains("workspace-trust");
-    }
-
-    /// <summary>A launch whose trust dialog the daemon answers is not failed for it, but still is for the consent banner.</summary>
-    [Test]
-    public async Task A_detector_that_leaves_trust_to_the_daemon_still_trips_on_the_consent_banner() {
-        var detector = new ConsentDialogDetector(watchesTrust: false);
-
-        await Assert.That(detector.Observe(Utf8(Harness.Claude.ClaudeTrustDialogAnswererTests.Current(onYes: false)))).IsNull();
-        await Assert.That(detector.Observe(Utf8(BypassBanner))).IsNotNull();
-    }
-
     [Test]
     public async Task Bypass_permissions_banner_in_one_chunk_trips_with_the_coded_message() {
         var detector = new ConsentDialogDetector();

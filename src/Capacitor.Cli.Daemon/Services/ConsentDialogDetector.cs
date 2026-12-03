@@ -22,8 +22,7 @@ internal sealed partial class ConsentDialogDetector {
     /// <summary>A known blocking dialog: it trips when every marker is present in the window.</summary>
     /// <param name="Markers">Ordinal-ignore-case substrings that must ALL be present to trip.</param>
     /// <param name="Message">The actionable, human-readable failure reported to the server.</param>
-    /// <param name="Trust">The workspace-trust dialog, which the daemon answers itself for a tree it trusted.</param>
-    readonly record struct Signature(string[] Markers, string Message, bool Trust = false);
+    readonly record struct Signature(string[] Markers, string Message);
 
     static readonly Signature[] Signatures = [
         // Bypass-Permissions consent dialog. Requires the headline PLUS BOTH numbered menu options
@@ -40,24 +39,15 @@ internal sealed partial class ConsentDialogDetector {
         // numbered menu option keeps it structural (a numbered selection, not loose prose).
         new(
             ["do you trust the files in this", "1. yes, proceed"],
-            TrustBlocked, Trust: true),
-        // The same dialog from Claude 2.1.309 on: unnumbered options, "No, exit" first.
-        new(["quick safety check", "yes, i trust this folder"], TrustBlocked, Trust: true),
+            "Claude is blocked on the workspace-trust dialog and cannot be accepted unattended. Trust "
+          + "the folder once by launching Claude interactively in it, then retry the launch."),
     ];
-
-    const string TrustBlocked =
-        "Claude is blocked on the workspace-trust dialog and cannot be accepted unattended. Trust "
-      + "the folder once by launching Claude interactively in it, then retry the launch.";
 
     // The banner box is well under this; the whole dialog (headline + wrapped explanation + options)
     // fits, so both markers of a multi-line signature co-exist in the window at once. Cheap in memory.
     const int WindowChars = 16384;
 
     readonly StringBuilder _window = new();
-    readonly bool          _watchesTrust;
-
-    /// <param name="watchesTrust">False where the daemon answers the trust dialog itself.</param>
-    public ConsentDialogDetector(bool watchesTrust = true) => _watchesTrust = watchesTrust;
     string?                _tripped;
 
     /// <summary>True once a blocking dialog has been detected (latched).</summary>
@@ -80,7 +70,6 @@ internal sealed partial class ConsentDialogDetector {
         var window = _window.ToString();
 
         foreach (var sig in Signatures) {
-            if (!_watchesTrust && sig.Trust) continue;
             var all = true;
             foreach (var marker in sig.Markers) {
                 if (!window.Contains(marker, StringComparison.OrdinalIgnoreCase)) { all = false; break; }
