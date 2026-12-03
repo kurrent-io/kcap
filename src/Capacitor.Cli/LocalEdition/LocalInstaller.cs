@@ -403,7 +403,7 @@ sealed class LocalInstaller(
     string ActiveProfile() {
         var path = AppConfig.GetConfigPath(config);
 
-        if (!ConfigMutator.TryLoadPure(path, out var cfg))
+        if (!ConfigMutator.TryLoadEffective(config, out var cfg))
             throw new LocalInstallFailure(LocalInstallFailureCode.ConfigUnreadable,
                 $"The configuration file {path} cannot be read. Fix or remove it, then run setup again.");
 
