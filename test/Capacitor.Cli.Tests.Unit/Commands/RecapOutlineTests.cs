@@ -144,6 +144,22 @@ public class RecapOutlineTests {
         await Assert.That(hint).DoesNotContain("<sessionId>");
     }
 
+    /// <summary>The server reports a GUID id in its 32-hex form; the hint prints it dashed, as the vendor wrote it.</summary>
+    [Test]
+    public async Task DrillDownPointer_prints_a_guid_id_dashed() {
+        var hint = RecapCommand.DrillDownPointer(new List<string> { "5eed0006000040008000000000000006" });
+
+        await Assert.That(hint).Contains("--get-turn <N> 5eed0006-0000-4000-8000-000000000006 ");
+        await Assert.That(hint).DoesNotContain("5eed0006000040008000000000000006");
+    }
+
+    [Test]
+    public async Task DrillDownPointer_prints_a_slug_unchanged() {
+        var hint = RecapCommand.DrillDownPointer(new List<string> { "quiet-otter" });
+
+        await Assert.That(hint).Contains("--get-turn <N> quiet-otter ");
+    }
+
     [Test]
     public async Task DrillDownPointer_uses_placeholder_for_multiple_sessions() {
         var hint = RecapCommand.DrillDownPointer(new List<string> { "a", "b" });

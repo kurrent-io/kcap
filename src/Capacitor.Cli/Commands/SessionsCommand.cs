@@ -146,6 +146,8 @@ partial class SessionsCommand(
 
         if (options.Until is { } until) qs.Add($"until={Uri.EscapeDataString(WhenParser.Format(until))}");
 
+        if (options.Offset > 0) qs.Add($"offset={options.Offset}");
+
         return $"{route}?" + string.Join("&", qs);
     }
 
@@ -213,7 +215,7 @@ partial class SessionsCommand(
                 }
             }
 
-            if (page.Total > page.Items.Count) sb.AppendLine(Overflow(page, options));
+            if (page.Total > page.Items.Count) sb.AppendLine(Overflow(page, repoLabel, options));
         }
 
         if (page.Items.Count > 0) {
@@ -227,16 +229,36 @@ partial class SessionsCommand(
         return sb.ToString();
     }
 
-    /// <summary>Only a period listing pages, so a listing without one already at the largest limit names that
-    /// way rather than a --limit it cannot raise.</summary>
-    static string Overflow(RepoSessionsResponse page, SessionsOptions options) {
-        var showing = $"Showing {page.Items.Count} of {page.Total}";
+    /// <summary>A period listing pages by cursor (see <see cref="NextPage"/>); one without a period pages by offset.
+    /// The offset read is the server's echo, so a server that ignored it is not shown as having applied it.</summary>
+    static string Overflow(RepoSessionsResponse page, string repoLabel, SessionsOptions options) {
+        if (options.Windowed) return $"Showing {page.Items.Count} of {page.Total} in this period.";
 
-        if (options.Windowed) return $"{showing} in this period.";
+        var end     = page.Offset + page.Items.Count;
+        var showing = page.Offset == 0 ? $"Showing {page.Items.Count} of {page.Total}" : $"Showing {page.Offset + 1}-{end} of {page.Total}";
 
-        return options.Limit < SessionsArgs.MaxLimit
-            ? $"{showing}; raise --limit (up to {SessionsArgs.MaxLimit}), page by period with --since/--until, or narrow with --mine / --touching."
-            : $"{showing}; page by period with --since/--until, which prints the next page's command.";
+        if (end >= page.Total) return $"{showing}.";
+
+        var advice = options.Limit < SessionsArgs.MaxLimit
+            ? $"{showing}; raise --limit (up to {SessionsArgs.MaxLimit}) or narrow with --mine / --touching."
+            : $"{showing}.";
+
+        return advice + Environment.NewLine + NextOffset(options, repoLabel, end);
+    }
+
+    static string NextOffset(SessionsOptions options, string repoLabel, int offset) {
+        var repo = options.Repo ?? repoLabel;
+        var args = new List<string> { "kcap sessions" };
+
+        if (options.State != "active") args.Add($"--{options.State}");
+        args.Add($"--repo {repo}");
+        if (options.Mine) args.Add("--mine");
+        if (options.Touching is { } touching) args.Add($"--touching {touching}");
+        args.Add($"--offset {offset} --limit {options.Limit}");
+
+        return Token().IsMatch(repo) && (options.Touching is null || Token().IsMatch(options.Touching))
+            ? $"More: {string.Join(' ', args)}"
+            : $"More: rows follow; repeat this command with --offset {offset}.";
     }
 
     const int FewestTitleColumns = 12;
@@ -289,7 +311,7 @@ partial class SessionsCommand(
     }
 
     static string Empty(string repoLabel, SessionsOptions options) {
-        if (options.Cursor is not null) return "No sessions on this page.";
+        if (options.Cursor is not null || options.Offset > 0) return "No sessions on this page.";
 
         var what = options.State == "all" ? "sessions" : $"{options.State} sessions";
         var when = options.Windowed ? " in that period" : "";
