@@ -178,6 +178,53 @@ public class McpUsageLedgerTests {
         await Assert.That(SavedFiles).IsEmpty();
     }
 
+    /// <summary>A server running across an opt-out and the opt-in after it saves nothing it counted before the
+    /// opt-in, while one that saw no switch saves as usual.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task Calls_counted_across_an_opt_out_and_back_are_dropped(bool switched) {
+        var ledger = Ledger();
+        ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+        if (switched) {
+            TelemetryState.SetEnabled(false, Config.Root);
+            ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+            TelemetryState.SetEnabled(true, Config.Root);
+        }
+
+        ledger.Save();
+
+        await Assert.That(SavedFiles.Count()).IsEqualTo(switched ? 0 : 1);
+    }
+
+    /// <summary>A taker killed between claiming a file and deleting it, or a writer killed mid-write, leaves debris
+    /// that the next take of a due day sweeps once it is older than the grace period; the emptied day goes too.</summary>
+    [Test]
+    public async Task Stale_claims_and_partial_writes_are_swept_from_a_due_day() {
+        var dir   = Path.Combine(McpUsageLedger.DirectoryName, "default", "2026-11-30");
+        var stale = new[] {
+            Config.CreateFile(Path.Combine(dir, "kcap-memory-1-x.json.abc.taking"), "{}"),
+            Config.CreateFile(Path.Combine(dir, "kcap-memory-1-y.json.def.tmp"), "{"),
+        };
+        foreach (var file in stale) File.SetLastWriteTimeUtc(file, DateTime.UtcNow - McpUsageLedger.Grace - TimeSpan.FromMinutes(1));
+
+        McpUsageLedger.TakeDue(Config.Root, HostsSettings.DefaultTelemetry, DateTimeOffset.UtcNow);
+
+        await Assert.That(stale.Where(File.Exists)).IsEmpty();
+        await Assert.That(Directory.Exists(Config.PathTo(dir))).IsFalse();
+    }
+
+    /// <summary>A claim another taker holds right now is left to it.</summary>
+    [Test]
+    public async Task A_fresh_claim_is_left_alone() {
+        var fresh = Config.CreateFile(
+            Path.Combine(McpUsageLedger.DirectoryName, "default", "2026-11-30", "kcap-memory-1-x.json.abc.taking"), "{}");
+
+        McpUsageLedger.TakeDue(Config.Root, HostsSettings.DefaultTelemetry, DateTimeOffset.UtcNow);
+
+        await Assert.That(File.Exists(fresh)).IsTrue();
+    }
+
     [Test]
     public async Task A_corrupt_file_is_deleted_and_skipped() {
         var ledger = Ledger();

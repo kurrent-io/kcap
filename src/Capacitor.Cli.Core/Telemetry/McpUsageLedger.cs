@@ -38,6 +38,9 @@ public sealed class McpUsageLedger(
 
     DateOnly? _lastDay;
 
+    // The opt-out count when the unsaved counts began; null with nothing unsaved.
+    int? _optOutsAtStart;
+
     public void Record(string tool, bool ok, TimeSpan duration) {
         try {
             var day = DateOnly.FromDateTime(time.GetUtcNow().UtcDateTime);
@@ -45,6 +48,7 @@ public sealed class McpUsageLedger(
             bool newDay;
 
             lock (_gate) {
+                if (_counts.Count == 0) _optOutsAtStart = TelemetryState.TryRead(config)?.OptOuts ?? -1;
                 if (!_counts.TryGetValue(key, out var counts)) _counts[key] = counts = new Counts();
                 counts.Add(ok, DurationBuckets.From(duration));
                 newDay   = _lastDay is { } last && last != day;
@@ -55,17 +59,19 @@ public sealed class McpUsageLedger(
         } catch { /* ignored */ }
     }
 
-    /// <summary>Writes what was recorded since the last save, one file per day; drops it on a device that has opted
-    /// out, whose saved use an opt-out has already deleted.</summary>
+    /// <summary>Writes what was recorded since the last save, one file per day. Drops it when the device has opted
+    /// out, or opted out at any point since the counting began: none of it may be sent.</summary>
     public void Save() {
         try {
             Dictionary<(DateOnly Day, string Tool), Counts> taken;
+            int? optOutsAtStart;
             lock (_gate) {
                 if (_counts.Count == 0) return;
-                (taken, _counts) = (_counts, []);
+                (taken, _counts)                  = (_counts, []);
+                (optOutsAtStart, _optOutsAtStart) = (_optOutsAtStart, null);
             }
 
-            if (TelemetryState.TryRead(config)?.Enabled == false) return;
+            if (TelemetryState.TryRead(config) is not { Enabled: not false } state || state.OptOuts != optOutsAtStart) return;
 
             foreach (var day in taken.GroupBy(c => c.Key.Day)) {
                 var tools = new JsonObject();
@@ -102,6 +108,14 @@ public sealed class McpUsageLedger(
             foreach (var dir in Directory.EnumerateDirectories(root)) {
                 if (!DateOnly.TryParseExact(Path.GetFileName(dir), DayFormat, CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)
                  || new DateTimeOffset(day.AddDays(1).ToDateTime(TimeOnly.MinValue), TimeSpan.Zero) + Grace > now) continue;
+
+                // Left by a taker or a writer killed mid-step: a live one finishes well inside the grace period.
+                foreach (var pattern in (string[])["*.taking", "*.tmp"])
+                foreach (var debris in Directory.EnumerateFiles(dir, pattern)) {
+                    try {
+                        if (File.GetLastWriteTimeUtc(debris) < now.UtcDateTime - Grace) File.Delete(debris);
+                    } catch { /* ignored */ }
+                }
 
                 foreach (var file in Directory.EnumerateFiles(dir, "*.json")) {
                     if (Claim(file) is not { } claimed) continue;

@@ -3,7 +3,8 @@ using System.Text.Json;
 namespace Capacitor.Cli.Core.Telemetry;
 
 /// <summary>On-disk shape of <c>telemetry.json</c>.</summary>
-public readonly record struct TelemetryStateFile(bool? Enabled, bool NoticeShown);
+/// <param name="OptOuts">How many opt-outs were ever saved: a process counting across one sees it change.</param>
+public readonly record struct TelemetryStateFile(bool? Enabled, bool NoticeShown, int OptOuts = 0);
 
 /// <summary>
 /// Owns <c>telemetry.json</c> in the CLI config directory: the persisted enable flag and the
@@ -57,7 +58,8 @@ public static class TelemetryState {
         bool? was = null;
         var saved = Mutate(config, state => {
             was = state?.Enabled;
-            return (state ?? default) with { Enabled = enabled };
+            var current = state ?? default;
+            return current with { Enabled = enabled, OptOuts = enabled ? current.OptOuts : current.OptOuts + 1 };
         });
         // Cleared again when the opt-out ends: another process may have spooled during it.
         if (!enabled || (saved && was == false)) TelemetrySpool.ClearAll(config);
