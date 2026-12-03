@@ -31,6 +31,21 @@ public class CodexRolloutEventsTests {
         await Assert.That(e.Single().EventId).IsEqualTo(TranscriptIds.CodexRecord(line));
     }
 
+    /// <summary>Codex writes its `&lt;turn_aborted&gt;` history item, then the abort event: the pair records one marker, so an
+    /// Esc reads as one interruption, and the session still ends on the marker.</summary>
+    [Test]
+    public async Task An_interrupted_turns_history_item_and_abort_event_record_one_marker() {
+        var ctx   = CodexRolloutEvents.Instance.CreateContext("sess", null);
+        var item  = Item("""{"type":"message","role":"user","content":[{"type":"input_text","text":"<turn_aborted>\nThe user interrupted the previous turn on purpose.\n</turn_aborted>"}]}""");
+        var abort = """{"timestamp":"2026-08-25T00:00:01Z","type":"event_msg","payload":{"type":"turn_aborted","reason":"interrupted","turn_id":"t1"}}""";
+
+        var events = CodexRolloutEvents.Instance.Project(item, 1, Received, ctx).Events
+            .Concat(CodexRolloutEvents.Instance.Project(abort, 2, Received, ctx).Events).ToList();
+
+        await Assert.That(events.Select(e => ((UserMessageReceived)e.Payload).Content))
+            .IsEquivalentTo(["[Request interrupted by user]"]);
+    }
+
     [Test]
     public async Task User_and_assistant_messages_join_their_text_blocks_on_the_line_hash_id() {
         var line = Item("""{"type":"message","role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_text","text":"b"}]}""");
