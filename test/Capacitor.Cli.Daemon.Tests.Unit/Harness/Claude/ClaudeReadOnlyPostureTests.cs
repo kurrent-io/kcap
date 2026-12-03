@@ -24,9 +24,13 @@ public class ClaudeReadOnlyPostureTests {
         Home.CreateDir("state"), ContextBridgeFiles.Write(Home.CreateDir("state"), "http://127.0.0.1:1/t"),
         [ContextServerWire.ReadLog, ContextServerWire.PostReply]);
 
-    ClaudeLauncher NewLauncher() => new(
+    ClaudeLauncher NewLauncher(string? help = HelpWithNoChrome) => new(
         new DaemonConfig { ClaudePath = "claude", ServerUrl = "", CapacitorPath = OwnKcap }, TestHarnesses.Under(Home),
-        NullLogger<ClaudeLauncher>.Instance);
+        NullLogger<ClaudeLauncher>.Instance) { ReadHelp = _ => help };
+
+    /// <summary>Claude 2.1.309's own lines for the flag, from `claude --help`.</summary>
+    const string HelpWithNoChrome = "  --chrome                              Enable Claude in Chrome integration\n"
+                                  + "  --no-chrome                           Disable Claude in Chrome integration\n";
 
     LauncherContext Context(string? posture, string? permissionMode = null, bool contextServer = true) =>
         new(AgentId: "guest-1", SourceRepoPath: Worktree, Worktree: new WorktreeInfo(Worktree, "wt", Worktree),
@@ -47,6 +51,41 @@ public class ClaudeReadOnlyPostureTests {
 
     static string[] ValuesAfter(string[] args, string flag) =>
         [.. args.Select((a, i) => (a, i)).Where(p => p.a == flag && p.i + 1 < args.Length).Select(p => args[p.i + 1])];
+
+    /// <summary>Claude adds its built-in Chrome integration from the user's settings (`claudeInChromeDefaultEnabled`), and
+    /// `--strict-mcp-config` does not cover it: a read-only guest drove the owner's signed-in browser. The server-level
+    /// deny always applies; `--no-chrome` only where the installed Claude lists it, since an unknown flag fails the launch.</summary>
+    [Test]
+    [Arguments(HelpWithNoChrome, true)]
+    [Arguments("  --chrome    Enable Claude in Chrome integration\n", false)]
+    [Arguments(null, false)]
+    public async Task A_read_only_launch_turns_off_claude_in_chrome(string? help, bool noChrome) {
+        var args = NewLauncher(help).BuildArgs(Context(AgentPostures.ReadOnly)).Args;
+
+        await Assert.That(ValueAfter(args, "--disallowedTools")!.Split(',')).Contains("mcp__claude-in-chrome");
+        await Assert.That(args.Contains("--no-chrome")).IsEqualTo(noChrome);
+    }
+
+    /// <summary>The claude.ai connectors and an IDE connection are tool sources of their own: the guest's environment turns
+    /// both off.</summary>
+    [Test]
+    public async Task A_read_only_launch_turns_off_claude_ai_connectors_and_the_ide() {
+        var env = NewLauncher().BuildArgs(Context(AgentPostures.ReadOnly)).Env;
+
+        await Assert.That(env).IsNotNull();
+        await Assert.That(env!["ENABLE_CLAUDEAI_MCP_SERVERS"]).IsEqualTo("false");
+        await Assert.That(env["CLAUDE_CODE_AUTO_CONNECT_IDE"]).IsEqualTo("false");
+    }
+
+    /// <summary>A main or solo launch keeps everything the user set up.</summary>
+    [Test]
+    public async Task A_writing_launch_keeps_chrome_connectors_and_the_ide() {
+        var launch = NewLauncher().BuildArgs(Context(AgentPostures.Write));
+
+        await Assert.That(launch.Args).DoesNotContain("--no-chrome");
+        await Assert.That(launch.Args.Any(a => a.Contains("mcp__claude-in-chrome", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(launch.Env).IsNull();
+    }
 
     [Test]
     public async Task A_read_only_launch_denies_every_writing_tool() {

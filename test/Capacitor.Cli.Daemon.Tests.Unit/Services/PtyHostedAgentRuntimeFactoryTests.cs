@@ -172,6 +172,24 @@ public class PtyHostedAgentRuntimeFactoryTests {
         }
     }
 
+    /// <summary>What a launch asks for in its environment reaches the spawned process.</summary>
+    [Test]
+    public async Task A_read_only_launchs_environment_reaches_the_spawned_claude() {
+        var config   = new DaemonConfig { ClaudePath = "claude", ServerUrl = "", CapacitorPath = "kcap" };
+        var launcher = new ClaudeLauncher(config, TestHarnesses.Under(Home), NullLogger<ClaudeLauncher>.Instance);
+        var pty      = new SpyPtyProcessFactory();
+        var factory  = new PtyHostedAgentRuntimeFactory(launcher, pty, NullLogger<PtyHostedAgentRuntimeFactory>.Instance, TimeProvider.System, Home);
+
+        var start = await factory.StartAsync(BuildClaudeLaunchContext(null) with { Posture = Core.GroupChats.AgentPostures.ReadOnly }, CancellationToken.None);
+
+        try {
+            await Assert.That(pty.LastEnv!["ENABLE_CLAUDEAI_MCP_SERVERS"]).IsEqualTo("false");
+            await Assert.That(pty.LastEnv["CLAUDE_CODE_AUTO_CONNECT_IDE"]).IsEqualTo("false");
+        } finally {
+            await start.Runtime.DisposeAsync();
+        }
+    }
+
     [Test]
     public async Task An_interactive_launch_is_a_hosted_agent_with_no_role() {
         var config   = new DaemonConfig { ClaudePath = "claude", ServerUrl = "", CapacitorPath = "kcap" };

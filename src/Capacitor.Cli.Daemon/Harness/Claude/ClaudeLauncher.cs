@@ -59,6 +59,40 @@ internal sealed partial class ClaudeLauncher(
 
     public AgentPostureEnforcement PostureEnforcement { get; } = new(EnforcesReadOnly: true, AppliesLive: false);
 
+    /// <summary>The launched Claude's <c>--help</c> text, or null when it cannot be read.</summary>
+    internal Func<string, string?> ReadHelp { get; init; } = CliHelpText.Read;
+
+    readonly Lock _helpLock = new();
+    (string Path, DateTime? WrittenAt, bool NoChrome)? _noChrome;
+
+    /// <summary>Whether the launched Claude takes <c>--no-chrome</c>, read once per binary path and modification time.</summary>
+    bool OffersNoChrome() {
+        var path = CliPath;
+        DateTime? writtenAt;
+        try {
+            var resolved = Path.IsPathRooted(path) ? path : config.Binaries.Resolve(path);
+            writtenAt = resolved is not null && File.Exists(resolved) ? File.GetLastWriteTimeUtc(resolved) : null;
+        } catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) {
+            writtenAt = null;
+        }
+
+        lock (_helpLock) {
+            if (_noChrome is { } known && known.Path == path && known.WrittenAt == writtenAt) return known.NoChrome;
+        }
+        var offers = ReadHelp(path)?.Contains("--no-chrome", StringComparison.Ordinal) == true;
+        lock (_helpLock) _noChrome = (path, writtenAt, offers);
+        return offers;
+    }
+
+    /// <summary>Tool sources a read-only launch turns off that <c>--strict-mcp-config</c> does not cover: Claude in Chrome
+    /// (added from the user's settings), claude.ai connectors and an IDE connection.</summary>
+    static readonly IReadOnlyDictionary<string, string> ReadOnlyEnv = new Dictionary<string, string>(StringComparer.Ordinal) {
+        ["ENABLE_CLAUDEAI_MCP_SERVERS"]  = "false",
+        ["CLAUDE_CODE_AUTO_CONNECT_IDE"] = "false",
+    };
+
+    const string ChromeServer = "mcp__claude-in-chrome";
+
     public void Prepare(LauncherContext ctx) {
         if (ctx is { IsReviewFlow: true, Work: WorkLocation.BorrowedCwd })
             throw new UnattendedReviewPolicyException(
@@ -139,6 +173,7 @@ internal sealed partial class ClaudeLauncher(
     public LaunchArgs BuildArgs(LauncherContext ctx) {
         var args = new List<string>();
         string? mcpConfigPath = null;
+        IReadOnlyDictionary<string, string>? readOnlyEnv = null;
 
         if (ctx is { IsReview: true, ReviewLaunch: { } launch }) {
             mcpConfigPath = launch.McpConfigPath;
@@ -222,9 +257,12 @@ internal sealed partial class ClaudeLauncher(
                 args.Add("--tools");
                 args.Add(ReadingTools);
                 args.Add("--disallowedTools");
-                args.Add(WritingTools);
-                // Only the --mcp-config files load: no plugin, user or repository server.
+                args.Add($"{WritingTools},{ChromeServer}");
+                // Only the --mcp-config files load: no plugin, user or repository server. Claude in Chrome is not one of
+                // them, so it is denied above and, where the build takes it, switched off.
                 args.Add("--strict-mcp-config");
+                if (OffersNoChrome()) args.Add("--no-chrome");
+                readOnlyEnv = ReadOnlyEnv;
                 if (ctx.ContextServer is null) {
                     args.Add("--mcp-config");
                     args.Add(EmptyMcpConfig);
@@ -266,7 +304,7 @@ internal sealed partial class ClaudeLauncher(
             }
         }
 
-        return new LaunchArgs(args.ToArray(), mcpConfigPath);
+        return new LaunchArgs(args.ToArray(), mcpConfigPath, Env: readOnlyEnv);
     }
 
     /// <summary>Exact allow rules for the unattended-safe tools of the kcap servers a reviewer is

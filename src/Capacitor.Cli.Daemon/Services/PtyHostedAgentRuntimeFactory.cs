@@ -158,6 +158,9 @@ internal sealed partial class PtyHostedAgentRuntimeFactory(
 
         if (ctx is { RerunsCutTurn: true, ResumeSessionId: not null } && launcher.CutTurnRerunVariable is { } rerun) env[rerun] = "1";
 
+        if (launchArgs.Env is { } launchEnv)
+            foreach (var (name, value) in launchEnv) env[name] = value;
+
         if (ctx is { IsReview: true, Review: { } reviewEnv }) {
             env["KCAP_REVIEW_PR"] = reviewEnv.PrNumber.ToString();
         }
