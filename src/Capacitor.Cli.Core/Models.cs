@@ -2490,7 +2490,9 @@ public readonly record struct AgentRegistered(
         // agent that process carried on from after a session change. Null for any other agent.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SessionId       = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProcessKey      = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacesAgentId = null
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacesAgentId = null,
+        // What an attached agent's mod does besides taking text, from AttachedAgentControls.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string[]? Controls = null
     );
 
 public readonly record struct AgentStatusChanged(

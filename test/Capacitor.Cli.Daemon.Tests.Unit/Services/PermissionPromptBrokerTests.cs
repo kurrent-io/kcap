@@ -603,6 +603,30 @@ public class PermissionPromptBrokerTests {
         await Assert.That(broker.Register(Dto("r3", "a1")).IsCompleted).IsFalse();
     }
 
+    /// An interrupt refuses every prompt the agent holds, a subagent's as well, since the turn they hold up ends; the
+    /// refused calls never run, so nothing is owed, and the agent may prompt again.
+    [Test]
+    public async Task An_interrupt_refuses_the_agents_prompts_and_no_others() {
+        var broker = new PermissionPromptBroker();
+        var main   = broker.Register(Dto("r1", "a1", input: """{"command":"ls"}"""));
+        var sub    = broker.Register(Dto("r2", "a1"), subagentId: "sub-1");
+        var other  = broker.Register(Dto("r3", "a2"));
+
+        await Assert.That(broker.Interrupt("a1")).IsEqualTo(2);
+
+        foreach (var held in new[] { main, sub }) {
+            var settled = await WaitBounded(held, "interrupted");
+            await Assert.That(settled.Decision.Behavior).IsEqualTo("deny");
+            await Assert.That(settled.Outcome).IsEqualTo("deny");
+            await Assert.That(settled.Source).IsEqualTo("interrupted");
+        }
+
+        await Assert.That(other.IsCompleted).IsFalse();
+        await Assert.That(broker.OwedCountForTesting).IsEqualTo(0);
+        await Assert.That(broker.Interrupt("a1")).IsEqualTo(0);
+        await Assert.That(broker.Register(Dto("r4", "a1")).IsCompleted).IsFalse();
+    }
+
     /// A call whose hook went away was refused at its terminal and never runs, so no notice of it
     /// comes: the next identical call's notice is that call's own.
     [Test]

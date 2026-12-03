@@ -2,6 +2,7 @@ using System.Collections.Frozen;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Claude;
 
@@ -26,6 +27,9 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
 
     const int MaxReason = 100;
 
+    /// <summary>A control is a token the server knows by name, so a mod declares a few, each short.</summary>
+    const int MaxControls = 16, MaxControl = 32;
+
     /// <summary>How many prompts may wait here at once: half the socket's connections, so the mods' polls always find
     /// one.</summary>
     internal const int MaxHeldPrompts = 8;
@@ -41,6 +45,7 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
             ["/link"]        = LinkAsync,
             ["/undelivered"] = UndeliveredAsync,
             ["/detach"]      = DetachAsync,
+            ["/interrupted"] = InterruptedAsync,
             ["/permission"]  = PermissionAsync,
             ["/settled"]     = SettledAsync,
         }.ToFrozenDictionary(StringComparer.Ordinal);
@@ -48,10 +53,13 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
     async Task<SteeringHttpResponse> AttachAsync(SteeringHttpRequest request, CancellationToken ct) {
         if (Read(request, SteeringJsonContext.Default.SteeringAttachRequest) is not { SessionId: { } session, ProcessKey: { } process } body
          || !Guid.TryParse(session, out _) || !IsProcessKey(process)
-         || body.ReplacesAgentId is { } replaces && !ModAttachments.IsAgentId(replaces))
+         || body.ReplacesAgentId is { } replaces && !ModAttachments.IsAgentId(replaces)
+         || body.Controls is { } controls && (controls.Length > MaxControls || !controls.All(IsControl)))
             return Invalid;
 
-        return Json(await attachments.AttachAsync(session, process, body.ReplacesAgentId, ct), SteeringJsonContext.Default.SteeringAttachReply);
+        var interrupts = body.Controls?.Contains(AttachedAgentControls.Interrupt) == true;
+
+        return Json(await attachments.AttachAsync(session, process, body.ReplacesAgentId, ct, interrupts), SteeringJsonContext.Default.SteeringAttachReply);
     }
 
     async Task<SteeringHttpResponse> NextAsync(SteeringHttpRequest request, CancellationToken ct) {
@@ -107,6 +115,19 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
         await attachments.DetachAsync(agentId, body.ProcessKey);
 
         return new SteeringHttpResponse(200, Done);
+    }
+
+    /// <summary>What the mod made of an interrupt its poll carried: a turn it aborted takes the prompts held in it.</summary>
+    Task<SteeringHttpResponse> InterruptedAsync(SteeringHttpRequest request, CancellationToken ct) {
+        if (Read(request, SteeringJsonContext.Default.SteeringInterruptedRequest) is not {
+                AgentId: { } agentId, ProcessKey: { } process,
+                Outcome: SteeringInterruptedRequest.Aborted or SteeringInterruptedRequest.NoTurn } body
+         || !ModAttachments.IsAgentId(agentId) || !IsProcessKey(process))
+            return Task.FromResult(Invalid);
+
+        attachments.Interrupted(agentId, process, aborted: body.Outcome == SteeringInterruptedRequest.Aborted);
+
+        return Task.FromResult(new SteeringHttpResponse(200, Done));
     }
 
     /// <summary>Holds the prompt while the hook waits, when the session's owner may answer it remotely; the hook going
@@ -167,6 +188,9 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
     static SteeringHttpResponse Json<T>(T reply, JsonTypeInfo<T> type) => new(200, JsonSerializer.SerializeToUtf8Bytes(reply, type));
 
     static bool IsProcessKey(string key) => key.Length is > 0 and <= MaxProcessKey && key.All(c => c is >= ' ' and <= '~');
+
+    static bool IsControl(string? control) =>
+        control is { Length: > 0 and <= MaxControl } && control.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.');
 
     static bool IsReason(string reason) =>
         reason.Length is > 0 and <= MaxReason && reason.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.');

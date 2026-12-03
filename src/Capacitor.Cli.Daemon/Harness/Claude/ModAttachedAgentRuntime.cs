@@ -8,7 +8,7 @@ namespace Capacitor.Cli.Daemon.Harness.Claude;
 /// terminal, so this offers no output, keys, raw input or resize, and stopping it touches nothing in the process: no
 /// signal, no write. What it carries is the dispatches the server pushed for it, held in memory until the server
 /// confirms a handover to the mod, each with the connection it came on, since nothing pushed on another connection may
-/// be handed over.
+/// be handed over, and an interrupt waiting for the mod's next poll.
 /// </summary>
 /// <param name="connectionId">The server connection now open, read as each dispatch arrives.</param>
 internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Func<string?> connectionId, TimeProvider time) : IHostedAgentRuntime {
@@ -17,6 +17,8 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
     ModAttachmentRecord _attachment = attachment;
     long _lastBeat = time.GetTimestamp();
     int _handingOver;
+    bool? _idle;
+    long? _interruptedAt;
 
     public ModAttachmentRecord Attachment { get { lock (_gate) return _attachment; } }
 
@@ -86,6 +88,36 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
     }
 
     public void Beat() => Volatile.Write(ref _lastBeat, time.GetTimestamp());
+
+    /// <summary>What the mod's poll said of its turn. With none running, a queued interrupt has nothing left to stop.</summary>
+    public void Polled(bool idle) {
+        lock (_gate) {
+            _idle = idle;
+            if (idle) _interruptedAt = null;
+        }
+    }
+
+    /// <summary>Queues an interrupt for the mod's next poll; dropped, and false, when its last poll ran no turn.</summary>
+    public bool QueueInterrupt() {
+        lock (_gate) {
+            if (_idle == true) return false;
+
+            _interruptedAt = time.GetTimestamp();
+
+            return true;
+        }
+    }
+
+    /// <summary>Takes the queued interrupt, if it is younger than <paramref name="lifetime"/>.</summary>
+    public bool TakeInterrupt(TimeSpan lifetime) {
+        lock (_gate) {
+            if (_interruptedAt is not { } at) return false;
+
+            _interruptedAt = null;
+
+            return time.GetElapsedTime(at) < lifetime;
+        }
+    }
 
     public TimeSpan SilentFor => time.GetElapsedTime(Volatile.Read(ref _lastBeat));
 

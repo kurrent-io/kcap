@@ -5674,6 +5674,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 : StringComparison.Ordinal);
 
     async Task HandleSendSpecialKey(string agentId, string key) {
+        if (_attachments?.TakeKey(agentId, key) == true) return;
+
         if (!_agents.TryGetValue(agentId, out var agent)) {
             LogSendSpecialKeyUnknownAgent(agentId, key, _agents.Count);
             return;

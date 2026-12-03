@@ -677,7 +677,8 @@ public static partial class DaemonRunner {
                 sp.GetRequiredService<ServerConnection>(),
                 new ModAttachmentStore(config.Store.SteeringAttachmentsPath(config.Name), log),
                 () => consent.SteeringOn, time, log, sp.GetRequiredService<DaemonStatusNotifier>()) {
-                Ended = agentId => broker.WithdrawAttachment(agentId),
+                Ended         = agentId => broker.WithdrawAttachment(agentId),
+                InterruptHeld = agentId => broker.Interrupt(agentId) > 0,
             };
         });
 

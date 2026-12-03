@@ -2,7 +2,7 @@ using System.Text.Json;
 
 namespace Capacitor.Cli.Core.Tests.Unit;
 
-/// <summary>Pins the hub wire names of <see cref="AgentRegistered"/>'s start-title and vendor fields.</summary>
+/// <summary>Pins the hub wire names of <see cref="AgentRegistered"/>'s start-title, vendor and controls fields.</summary>
 public class AgentRegisteredWireFormatTests {
     [Test]
     public async Task Start_title_serializes_as_title_and_title_derived() {
@@ -21,6 +21,17 @@ public class AgentRegisteredWireFormatTests {
         var json = JsonSerializer.Serialize(reg, CapacitorJsonContext.Default.AgentRegistered);
 
         await Assert.That(json).Contains("\"vendor\":\"claude\"");
+    }
+
+    /// <summary>An older server reads a registration it does not know the controls of, so none are sent for an agent
+    /// that has none.</summary>
+    [Test]
+    public async Task Controls_serialize_as_controls_and_only_when_there_are_some() {
+        var attached = new AgentRegistered("a1", null, null, null, null, Controls: [AttachedAgentControls.Interrupt]);
+        var hosted   = new AgentRegistered("a1", null, null, null, null);
+
+        await Assert.That(JsonSerializer.Serialize(attached, CapacitorJsonContext.Default.AgentRegistered)).Contains("\"controls\":[\"interrupt\"]");
+        await Assert.That(JsonSerializer.Serialize(hosted, CapacitorJsonContext.Default.AgentRegistered)).DoesNotContain("controls");
     }
 
     [Test]

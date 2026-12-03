@@ -40,7 +40,10 @@ public class SteeringPermissionRouteTests {
             Hub.AttachedRegistrationAnswer = _ => new AgentRegisteredResponse(true, RemoteApprovals: remoteApprovals);
             Attachments = new ModAttachments(
                 Hub, new ModAttachmentStore(daemons.Store.SteeringAttachmentsPath("t"), NullLogger.Instance), () => true,
-                TimeProvider.System, NullLogger.Instance, offered: true) { Ended = agentId => Broker.WithdrawAttachment(agentId) };
+                TimeProvider.System, NullLogger.Instance, offered: true) {
+                Ended         = agentId => Broker.WithdrawAttachment(agentId),
+                InterruptHeld = agentId => Broker.Interrupt(agentId) > 0,
+            };
             var bridge = new LocalPermissionBridge(Server, NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance,
                 TimeProvider.System, Broker, new PermissionDecisionLog(tmp.Path, NullLogger.Instance));
             _socket   = daemons.Store.SteeringSocketPath("t");
@@ -49,7 +52,7 @@ public class SteeringPermissionRouteTests {
         }
 
         public async Task AttachAsync() {
-            var reply = await Attachments.AttachAsync(Session, ProcessKey, null, CancellationToken.None);
+            var reply = await Attachments.AttachAsync(Session, ProcessKey, null, CancellationToken.None, interrupts: true);
             if (reply.AgentId is null) throw new InvalidOperationException($"refused: {reply.Refused}");
         }
 
@@ -178,6 +181,55 @@ public class SteeringPermissionRouteTests {
         await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", """{"taken":true}"""));
         await Assert.That(rig.Server.TerminalAnswers).IsEmpty();
         await Assert.That(rig.Server.Responds).IsEmpty();
+    }
+
+    const string Interrupted =
+        """{"taken":true,"output":{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Interrupted in kcap","interrupt":true}}}}""";
+
+    /// <summary>With a prompt held, the hook's answer is what stops the turn, so the mod is told nothing. Nobody answered
+    /// the prompt itself, so its card is cancelled.</summary>
+    [Test]
+    public async Task An_interrupt_ends_the_turn_through_a_held_prompt() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        rig.Server.AwaitScript = (_, ct) => Never(ct);
+        await rig.AttachAsync();
+
+        using var hook = await rig.SendAsync(Prompt, cts.Token);
+        await rig.WaitHeldAsync();
+
+        await Assert.That(rig.Attachments.TakeKey(AgentId, "Escape")).IsTrue();
+
+        await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", Interrupted));
+        await WaitUntil(() => rig.Server.Responds.Count == 1, "the card is resolved");
+        await Assert.That(rig.Server.Responds[0].Decision.Behavior).IsEqualTo(ServerConnection.AbandonedInteractionOutcome);
+        await Assert.That(rig.Server.TerminalAnswers).IsEmpty();
+        await Assert.That(await rig.Attachments.NextAsync(AgentId, ProcessKey, idle: false, outstanding: null)).IsNull();
+    }
+
+    /// <summary>The mod aborted the turn, which leaves nothing for a prompt held in it to wait for.</summary>
+    [Test]
+    public async Task A_turn_the_mod_aborted_takes_its_held_prompts_with_it() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        rig.Server.AwaitScript = (_, ct) => Never(ct);
+        await rig.AttachAsync();
+
+        using var hook = await rig.SendAsync(Prompt, cts.Token);
+        await rig.WaitHeldAsync();
+
+        using (var noTurn = await rig.SendAsync($$"""{"agentId":"{{AgentId}}","processKey":"{{ProcessKey}}","outcome":"no_turn"}""", cts.Token, "/interrupted"))
+            await Assert.That(await AnswerOf(noTurn, cts.Token)).IsEqualTo(("200", "{}"));
+        using (var another = await rig.SendAsync($$"""{"agentId":"{{AgentId}}","processKey":"9999:other","outcome":"aborted"}""", cts.Token, "/interrupted"))
+            await Assert.That(await AnswerOf(another, cts.Token)).IsEqualTo(("200", "{}"));
+        await Assert.That(rig.Broker.PendingSnapshot().Count).IsEqualTo(1);
+
+        using var aborted = await rig.SendAsync($$"""{"agentId":"{{AgentId}}","processKey":"{{ProcessKey}}","outcome":"aborted"}""", cts.Token, "/interrupted");
+
+        await Assert.That(await AnswerOf(aborted, cts.Token)).IsEqualTo(("200", "{}"));
+        await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", Interrupted));
+        await WaitUntil(() => rig.Server.Responds.Count == 1, "the card is resolved");
+        await Assert.That(rig.Server.Responds[0].Decision.Behavior).IsEqualTo(ServerConnection.AbandonedInteractionOutcome);
     }
 
     [Test]

@@ -896,6 +896,8 @@ internal sealed partial class LocalPermissionBridge(
             el is { } e && Encoding.UTF8.GetByteCount(e.GetRawText()) > PermissionWire.MaxElementBytes ? (null, true) : (el, false);
     }
 
+    static readonly PermissionDecision InterruptDecision = PermissionSettlements.DenyDecision with { Message = "Interrupted in kcap" };
+
     /// <summary>Holds a steered session's prompt, which its terminal shows as well, until a person answers it through kcap
     /// or the terminal does. <c>Taken</c> false hands the prompt back to the terminal alone; a null <c>Output</c> leaves
     /// it there, with nothing for the hook to print.</summary>
@@ -935,6 +937,7 @@ internal sealed partial class LocalPermissionBridge(
         return settlement switch {
             { Source: PermissionSettlements.SourceApp or PermissionSettlements.SourceServer, Decision.Behavior: PermissionSettlements.Allow or PermissionSettlements.Deny }
                 => (true, BuildClaudeResponse(settlement.Decision, suggestions, toolName)),
+            { Source: PermissionSettlements.SourceInterrupted } => (true, BuildClaudeResponse(InterruptDecision, null, toolName, interrupt: true)),
             { Source: PermissionSettlements.SourceNoUi or PermissionSettlements.SourceDaemonShutdown } => (false, null),
             _ => (true, null),
         };
@@ -995,7 +998,8 @@ internal sealed partial class LocalPermissionBridge(
 
     /// A withdrawal is relayed only as what it proves. A finished call was allowed at the terminal, and a steered hook
     /// that went away was denied there; the end of a turn, or the call's result in the transcript, proves neither, so
-    /// the server settles those from the transcript. A server too old to take a terminal's answer does the same.
+    /// the server settles those from the transcript. A server too old to take a terminal's answer does the same. An
+    /// interrupt answers no prompt, so its card is cancelled, as when the agent goes away.
     async Task RelaySettlementAsync(PermissionPendingDto pending, string serverRequestId, PermissionSettlement settlement) {
         switch (settlement.Source) {
             case PermissionSettlements.SourceServer or PermissionSettlements.SourceTurnEnded or PermissionSettlements.SourceTranscript:
@@ -1008,6 +1012,7 @@ internal sealed partial class LocalPermissionBridge(
         }
 
         var decision = settlement.Source is PermissionSettlements.SourceAgentGone or PermissionSettlements.SourceDaemonShutdown
+                                         or PermissionSettlements.SourceInterrupted
             ? new PermissionDecision(ServerConnection.AbandonedInteractionOutcome, null, null)
             : settlement.Decision;
         var outcome = await server.RespondToPermissionAsync(pending.SessionId, serverRequestId, decision);
@@ -1444,7 +1449,9 @@ internal sealed partial class LocalPermissionBridge(
             _        => throw new InvalidOperationException($"Unsupported vendor: {vendor}")
         };
 
-    static string BuildClaudeResponse(PermissionDecision decision, JsonElement? suggestions, string? toolName) {
+    /// <param name="interrupt">A deny that also ends the turn; for an interrupt only, since a late one stops a call the
+    /// terminal has just allowed.</param>
+    static string BuildClaudeResponse(PermissionDecision decision, JsonElement? suggestions, string? toolName, bool interrupt = false) {
         // Mirrors the server-side BuildHookResponse. The camelCase keys are Claude's own hook contract, outside kcap's
         // snake_case convention.
         var decisionNode = new JsonObject { ["behavior"] = decision.Behavior };
@@ -1453,6 +1460,7 @@ internal sealed partial class LocalPermissionBridge(
             decisionNode["updatedPermissions"] = updates;
         if (decision.UpdatedInput is { } ui) decisionNode["updatedInput"]         = JsonNode.Parse(ui.GetRawText());
         AddDenyMessage(decisionNode, decision);
+        if (interrupt) decisionNode["interrupt"] = true;
 
         var payload = new JsonObject {
             ["hookSpecificOutput"] = new JsonObject {

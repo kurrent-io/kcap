@@ -1141,13 +1141,15 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// <summary>Registers an attached agent and returns the server's answer. Only <c>AgentRegisteredAcked</c> says
     /// whether the server took it, so a server without that method reads as one that takes no attached agents. A
     /// failed call throws.</summary>
+    /// <param name="interrupts">Whether the agent's mod stops the turn when kcap interrupts it.</param>
     public virtual async Task<AgentRegisteredResponse> AttachedAgentRegisteredAsync(
-            string agentId, string sessionId, string processKey, string? replacesAgentId) {
+            string agentId, string sessionId, string processKey, string? replacesAgentId, bool interrupts = false) {
         var activeCount  = GetActiveCount?.Invoke();
         var registration = new AgentRegistered(
             agentId, null, null, null, null, RuntimeTransport: ModTransport,
             ActiveCount: activeCount?.Count, ActiveCountVersion: activeCount?.Version, Vendor: "claude",
-            SessionId: sessionId, ProcessKey: processKey, ReplacesAgentId: replacesAgentId);
+            SessionId: sessionId, ProcessKey: processKey, ReplacesAgentId: replacesAgentId,
+            Controls: interrupts ? [AttachedAgentControls.Interrupt] : null);
 
         try {
             return await InvokeAgentRegisteredAckedRawAsync(registration)

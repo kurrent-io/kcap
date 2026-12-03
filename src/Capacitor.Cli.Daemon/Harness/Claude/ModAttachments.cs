@@ -49,6 +49,10 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// handover the server gives always reaches a mod still waiting for it.</summary>
     internal static readonly TimeSpan NextBudget = TimeSpan.FromSeconds(8);
 
+    /// <summary>How long a queued interrupt waits for the mod's poll. The mod polls every second, so an older one would
+    /// find a later turn than the one the owner interrupted.</summary>
+    internal static readonly TimeSpan InterruptLifetime = TimeSpan.FromSeconds(10);
+
     /// <summary>How many agents back a report about a dispatch is tried, as far as the server follows a link.</summary>
     const int MaxCarriedFrom = 16;
 
@@ -153,6 +157,10 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// the prompts its hooks raised. Runs under the attachments' lock, so it must not call back in.</summary>
     public Action<string> Ended { get; set; } = static _ => { };
 
+    /// <summary>Refuses the prompts held for an agent with an interrupt, which ends its turn through their hooks; true when
+    /// there were any.</summary>
+    public Func<string, bool> InterruptHeld { get; set; } = static _ => false;
+
     /// <summary>The live attachment of the session, by its canonical id, when its owner may answer its prompts.</summary>
     public (string AgentId, string ProcessKey)? SteeredBy(string canonicalSessionId) {
         lock (_gate)
@@ -195,7 +203,9 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
     /// <summary>Registers the mod's session with the server and answers with the agent id it attached as, or why not.
     /// The same process attaching again gets the same id and keeps what is held for it.</summary>
-    public async Task<SteeringAttachReply> AttachAsync(string sessionId, string processKey, string? replacesAgentId, CancellationToken ct) {
+    /// <param name="interrupts">Whether the mod stops the turn when kcap interrupts it.</param>
+    public async Task<SteeringAttachReply> AttachAsync(
+            string sessionId, string processKey, string? replacesAgentId, CancellationToken ct, bool interrupts = false) {
         var requested = _time.GetTimestamp();
 
         if (!SteeringOn) return SteeringAttachReply.Refusal(SteeringOffAnswer, retry: false);
@@ -226,7 +236,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
         // Past here the client going away changes nothing: an attachment the mod never learns of lapses.
         try {
-            answer = await _server.AttachedAgentRegisteredAsync(agentId, sessionId, processKey, replacesAgentId)
+            answer = await _server.AttachedAgentRegisteredAsync(agentId, sessionId, processKey, replacesAgentId, interrupts)
                 .WaitAsync(RegistrationBudget, _time, CancellationToken.None);
         } catch (Exception ex) {
             LogRegistrationFailed(agentId, ex.Message);
@@ -241,7 +251,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
             return SteeringAttachReply.Refusal(reason, retry);
         }
 
-        var record = new ModAttachmentRecord(agentId, sessionId, processKey, replacesAgentId, _time.GetUtcNow());
+        var record = new ModAttachmentRecord(agentId, sessionId, processKey, replacesAgentId, _time.GetUtcNow(), interrupts);
 
         if (Admit(record, answer.RemoteApprovals == true) is { } refused) {
             await UnregisterAsync(agentId);
@@ -440,6 +450,28 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         return true;
     }
 
+    /// <summary>A server push of a key for an attached agent. Escape interrupts its turn: a prompt held for it takes the
+    /// interrupt, or else the mod's next poll carries it, unless the mod's last poll ran no turn. Any other key is
+    /// dropped. False for an agent id this does not hold.</summary>
+    public bool TakeKey(string agentId, string key) {
+        ModAttachedAgentRuntime? runtime;
+        lock (_gate) _live.TryGetValue(agentId, out runtime);
+
+        if (runtime is null) return false;
+        if (!string.Equals(key, "escape", StringComparison.OrdinalIgnoreCase)) return true;
+
+        var outcome = InterruptHeld(agentId) ? "held_prompt" : runtime.QueueInterrupt() ? "queued" : "no_turn";
+        LogInterrupt(agentId, outcome);
+
+        return true;
+    }
+
+    /// <summary>What the mod made of an interrupt: a turn it aborted takes the prompts held in it, which nothing will
+    /// answer now.</summary>
+    public void Interrupted(string agentId, string processKey, bool aborted) {
+        if (aborted && HoldsAs(agentId, processKey)) InterruptHeld(agentId);
+    }
+
     /// <summary>
     /// One poll from <paramref name="processKey"/>. Any call is a beat; a call while a turn runs, or while the mod holds a
     /// dispatch, asks the server nothing. Otherwise the oldest held dispatch is offered to the server, and handed over
@@ -448,8 +480,9 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// mod records a dispatch before it submits one, so it is reported dropped and the next poll asks again. A report the
     /// mod made about it is that record: one that has not reached the server yet is sent instead, and one that went
     /// without reaching it still keeps the dispatch from being called lost. An idle poll that holds nothing proves the
-    /// same of a handover to its process that the mod never reported on, once the reply carrying it is written. Null when
-    /// there is nothing to hand over.
+    /// same of a handover to its process that the mod never reported on, once the reply carrying it is written. A poll
+    /// while a turn runs carries a queued interrupt, unless a prompt held since takes it. Null when there is nothing to
+    /// hand over.
     /// </summary>
     public async Task<SteeringNextReply?> NextAsync(string agentId, string processKey, bool idle, Guid? outstanding) {
         ModAttachedAgentRuntime? runtime;
@@ -461,11 +494,15 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         }
 
         if (!attached) return GoneReply(agentId, processKey);
-        if (!idle || outstanding is not null) return null;
+
+        runtime!.Polled(idle);
+
+        if (!idle) return runtime.TakeInterrupt(InterruptLifetime) && !InterruptHeld(agentId) ? SteeringNextReply.Interrupting : null;
+        if (outstanding is not null) return null;
 
         RejectUnheld(processKey);
 
-        if (!runtime!.TryBeginHandover()) return null;
+        if (!runtime.TryBeginHandover()) return null;
 
         var started = _time.GetTimestamp();
 
@@ -860,7 +897,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         AgentRegisteredResponse answer;
 
         try {
-            answer = await _server.AttachedAgentRegisteredAsync(record.AgentId, record.SessionId, record.ProcessKey, record.ReplacesAgentId)
+            answer = await _server.AttachedAgentRegisteredAsync(record.AgentId, record.SessionId, record.ProcessKey, record.ReplacesAgentId, record.Interrupts)
                 .WaitAsync(RegistrationBudget, _time, CancellationToken.None);
         } catch (Exception ex) {
             lock (_gate) if (_live.ContainsKey(agentId)) _unregistered.Add(agentId);
@@ -1119,6 +1156,9 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
         return _sweep.DisposeAsync();
     }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Interrupt for attached agent {AgentId}: {Outcome}")]
+    partial void LogInterrupt(string agentId, string outcome);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Attached agent {AgentId} registered (replacing {ReplacesAgentId})")]
     partial void LogAttached(string agentId, string? replacesAgentId);

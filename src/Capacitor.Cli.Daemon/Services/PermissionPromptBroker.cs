@@ -32,6 +32,9 @@ internal static class PermissionSettlements {
 
     /// <summary>A steered session's hook went away while it waited, which is how a terminal deny shows.</summary>
     public const string SourceHookGone = "hook_gone";
+
+    /// <summary>The owner interrupted the turn the prompt was held in: refused, and the refusal ends the turn.</summary>
+    public const string SourceInterrupted = "interrupted";
     public static readonly PermissionDecision DenyDecision = new("deny", null, null);
 }
 
@@ -220,6 +223,18 @@ internal sealed class PermissionPromptBroker {
             var settled = 0;
             foreach (var e in _pending.Values.Where(e => e.Dto.AgentId == agentId).ToList())
                 if (SettleLocked(e.Dto.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Withdrawn, PermissionSettlements.SourceAgentGone, owesCall: false)) settled++;
+            return settled;
+        }
+    }
+
+    /// <summary>Refuses every prompt the agent holds, its subagents' too, for an interrupt of its turn. The refused calls
+    /// never run, so nothing is owed for them.</summary>
+    /// <returns>How many prompts were held.</returns>
+    public int Interrupt(string agentId) {
+        lock (_gate) {
+            var settled = 0;
+            foreach (var e in _pending.Values.Where(e => e.Dto.AgentId == agentId).ToList())
+                if (SettleLocked(e.Dto.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Deny, PermissionSettlements.SourceInterrupted, owesCall: false)) settled++;
             return settled;
         }
     }
