@@ -127,4 +127,18 @@ public class ProfileRemovalTests {
         await Assert.That(result.Detail!).Contains(Path.Combine(TokensDir, "gone.json"));
         await Assert.That(ConfigMutator.LoadPure(ConfigPath).Profiles.ContainsKey("gone")).IsFalse();
     }
+
+    [Test]
+    public async Task A_profile_managed_settings_declare_is_refused_and_keeps_its_sign_in() {
+        await Seed();
+        Config.Manage("""{"profiles":{"gone":{"server_url":"https://gone.example"}}}""");
+        var store = AuthFixtures.NewTokenStore(Config.Root);
+        await store.SaveAsync("gone", Tokens("g"));
+
+        var result = await ProfileRemoval.RemoveAsync(Config.Root, store, "gone");
+
+        await Assert.That(result.Outcome).IsEqualTo(ProfileRemovalOutcome.Managed);
+        await Assert.That(ConfigMutator.LoadPure(ConfigPath).Profiles.ContainsKey("gone")).IsTrue();
+        await Assert.That(File.Exists(Path.Combine(TokensDir, "gone.json"))).IsTrue();
+    }
 }

@@ -76,8 +76,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             var gitHook = new GitHookInstaller(env.Home, env.ResolveMcpBinaryPath);
 
             if (!GitHookInstaller.Wanted(env.Profiles.Active)) {
-                if (gitHook.IsInstalled() && !gitHook.Remove())
+                if (gitHook.IsInstalled() && !gitHook.Remove()) {
+                    _refreshFailed = true;
                     await env.Stderr.WriteLineAsync("git_hook is off, but the installed git hook could not be removed.");
+                }
 
                 return exit;
             }

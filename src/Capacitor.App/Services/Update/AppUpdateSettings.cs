@@ -45,18 +45,24 @@ public sealed class AppUpdateSettings(ConfigRoot config, Func<string, string?> g
     }
 
     async Task<string?> WriteAsync(string key, Func<Profile, Profile> change) {
-        var state = Read();
-        if (state.ManagedKeys.Contains($"profiles.{state.ProfileName}.{key}"))
-            return "Your organization manages this setting.";
+        // Read() falls back to the default profile for display; a save must know the real active profile.
+        if (!ConfigMutator.TryLoadEffective(config, out var effective)) return "Could not read the settings file.";
+        if (effective.Managed.ManagesProfileKey(effective.ActiveName, key)) return "Your organization manages this setting.";
 
+        var managed = effective.Managed;
         try {
-            await ConfigMutator.MutateAsync(config, c => c with {
-                Profiles = new Dictionary<string, Profile>(c.Profiles) {
-                    [state.ProfileName] = change(c.Profiles.GetValueOrDefault(state.ProfileName) ?? new Profile())
-                }
+            await ConfigMutator.MutateStrictAsync(config, c => {
+                var name = managed.Apply(c).ActiveName;
+                return c with {
+                    Profiles = new Dictionary<string, Profile>(c.Profiles) {
+                        [name] = change(c.Profiles.GetValueOrDefault(name) ?? new Profile())
+                    }
+                };
             }).ConfigureAwait(false);
 
             return null;
+        } catch (ConfigUnreadableException) {
+            return "Could not read the settings file.";
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or TimeoutException) {
             return "Could not save this choice.";
         }

@@ -432,8 +432,9 @@ public sealed class CliTelemetry {
                 "kcap collects pseudonymous usage data — command and flag names only, never argument values,");
             Console.Error.WriteLine(
                 "file paths, or transcript content. It can be associated with your workspace and its creator.");
-            Console.Error.WriteLine(
-                "Opt out: kcap config set telemetry off (or DO_NOT_TRACK=1).");
+            Console.Error.WriteLine(TelemetryConfigured.From(config).Managed is not null
+                ? "Your organization manages this setting; ask your administrator to change it."
+                : "Opt out: kcap config set telemetry off (or DO_NOT_TRACK=1).");
             Console.Error.WriteLine("https://capacitor.kurrent.io/privacy");
 
             // Once per device only if the marker that says so was saved; otherwise the next run shows it again.

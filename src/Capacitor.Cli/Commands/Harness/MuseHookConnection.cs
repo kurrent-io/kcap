@@ -44,9 +44,11 @@ sealed record MuseHookConnection(string? ConfigDir, string? ServerUrl, string? P
         fromEnvironment with { Url = ServerUrl ?? fromEnvironment.Url, Profile = Profile ?? fromEnvironment.Profile };
 
     /// <summary>A URL outranks a profile and drops its credential. When the marker pins both, the URL stays
-    /// the destination and the profile still supplies the credential.</summary>
+    /// the destination and the profile still supplies the credential. A profile device management selects
+    /// is never swapped for the marker's.</summary>
     public ProfileContext Bind(ProfileContext resolved) =>
-        Profile is { } name && ServerUrl is not null && resolved.Snapshot.Profiles.TryGetValue(name, out var profile)
+        Profile is { } name && ServerUrl is not null && resolved.Snapshot.Managed.ActiveProfile is null
+     && resolved.Snapshot.Profiles.TryGetValue(name, out var profile)
             ? new(resolved.Resolution with { ProfileName = name, Profile = profile }, resolved.Snapshot)
             : resolved;
 

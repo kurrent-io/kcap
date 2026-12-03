@@ -36,6 +36,8 @@ public sealed class ManagedSettings {
 
         if (node is not JsonObject doc) return false;
 
+        NormalizeVisibilities(doc);
+
         var candidate = new ManagedSettings(doc, [origin]);
         // A value of the wrong type would fail every config read, so the whole source is refused.
         try {
@@ -46,6 +48,27 @@ public sealed class ManagedSettings {
 
         settings = candidate;
         return true;
+    }
+
+    // Writers store a server address canonicalised, so a managed one written back may differ from the managed text.
+    static bool IsManagedValue(string[] path, JsonNode? written, JsonNode? managed) =>
+        JsonNode.DeepEquals(written, managed)
+     || path is [.., "server_url"]
+     && written is JsonValue w && w.TryGetValue<string>(out var a)
+     && managed is JsonValue m && m.TryGetValue<string>(out var b)
+     && Auth.ServerIdentity.SameServer(a, b);
+
+    // The same coercion a user's own default_visibility gets on read, so the overlay cannot put back a value the
+    // server rejects, and the stored document stays what Apply writes, for Protect to recognise.
+    static void NormalizeVisibilities(JsonObject doc) {
+        if (doc["profiles"] is not JsonObject profiles) return;
+
+        foreach (var (_, profile) in profiles) {
+            if (profile is not JsonObject p || p["default_visibility"] is not JsonValue v || !v.TryGetValue<string>(out var raw)) continue;
+
+            var normalized = raw.ToLowerInvariant();
+            p["default_visibility"] = AppConfig.ValidVisibilities.Contains(normalized) ? normalized : "org_public";
+        }
     }
 
     /// <summary>These settings with <paramref name="later"/>'s values laid over them.</summary>
@@ -113,7 +136,7 @@ public sealed class ManagedSettings {
             var written  = At(will, path);
 
             // Only the managed value itself leaking back is put right; anything else was the caller's choice.
-            if (JsonNode.DeepEquals(original, written) || !JsonNode.DeepEquals(written, At(_doc, path))) continue;
+            if (JsonNode.DeepEquals(original, written) || !IsManagedValue(path, written, At(_doc, path))) continue;
 
             SetAt(will, path, (original ?? DefaultAt(path))?.DeepClone());
             changed = true;

@@ -9,12 +9,17 @@ public static class ProfileRemoval {
             ConfigRoot config, TokenStore tokens, string name, CancellationToken ct = default) {
         if (name == ProfileConfig.DefaultName) return new(ProfileRemovalOutcome.IsDefault);
 
+        // A profile device management declares stays listed whatever config.json says, so removing the user's entry
+        // would only sign it out.
+        var managed = config.Managed.Load();
+        if (managed.Manages("profiles", name)) return new(ProfileRemovalOutcome.Managed);
+
         // Decided on the locked config: a concurrent `kcap use --global` cannot make the profile
         // active between the check and the write.
         try {
             await ConfigMutator.MutateStrictAsync(config, current => {
                 if (!current.Profiles.ContainsKey(name)) throw new Refusal(ProfileRemovalOutcome.NotFound);
-                if (current.ActiveName == name) throw new Refusal(ProfileRemovalOutcome.IsActive);
+                if (managed.Apply(current).ActiveName == name) throw new Refusal(ProfileRemovalOutcome.IsActive);
 
                 var profiles = new Dictionary<string, Profile>(current.Profiles);
                 profiles.Remove(name);

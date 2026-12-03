@@ -131,4 +131,25 @@ public class ManagedSettingsTests {
 
         await Assert.That(loaded.Managed.IsEmpty).IsTrue();
     }
+
+    [Test]
+    public async Task A_managed_visibility_gets_the_same_coercion_as_the_users() {
+        var managed = Parse("""{"profiles":{"default":{"default_visibility":"Private"},"other":{"default_visibility":"nope"}}}""");
+
+        var effective = managed.Apply(ProfileConfig.Fresh());
+
+        await Assert.That(effective.Profiles["default"].DefaultVisibility).IsEqualTo("private");
+        await Assert.That(effective.Profiles["other"].DefaultVisibility).IsEqualTo("org_public");
+    }
+
+    /// Writers canonicalise a server address, so the managed one can come back without its trailing slash.
+    [Test]
+    public async Task Protect_recognises_a_managed_server_written_back_canonicalised() {
+        var managed = Parse("""{"profiles":{"default":{"server_url":"https://corp.example/"}}}""");
+        var before  = User(new() { ServerUrl = "https://mine.example" });
+
+        var after = managed.Protect(before, User(new() { ServerUrl = "https://corp.example" }));
+
+        await Assert.That(after.Profiles["default"].ServerUrl).IsEqualTo("https://mine.example");
+    }
 }

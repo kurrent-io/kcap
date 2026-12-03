@@ -115,7 +115,8 @@ public sealed class ConfigCommand(
                 "the server has the authoritative list and will reject an unknown vendor at start time.");
 
         if (key == "daemon.max_agents" && updated.Daemon is { } daemon) {
-            var name = DaemonNameResolver.Resolve([], daemon.Name);
+            // The running daemon is named by the effective profile, which a managed daemon.name can set.
+            var name = DaemonNameResolver.Resolve([], effective.Profiles.GetValueOrDefault(profileName)?.Daemon?.Name);
             await Console.Out.WriteLineAsync(
                 await ApplyCapacityLiveAsync(new LocalControlOps(daemons, name, time), name, daemon.MaxAgents ?? DaemonSettings.DefaultMaxAgents, CancellationToken.None));
         }

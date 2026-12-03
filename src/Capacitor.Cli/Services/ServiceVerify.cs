@@ -628,16 +628,6 @@ sealed class ServiceVerify(
         return null;
     }
 
-    /// <summary>The <c>KCAP_URL</c>-absent fallback for <see cref="EvaluateIdentity"/> — the
-    /// config-path resolution itself is shared with <c>DaemonCommands.BakedProfileServerUrl</c>
-    /// (the same lookup <c>service status --json</c> does for its UX-only evidence fields) via
-    /// <see cref="UnitIdentity.ConfigPathFromUnitEnv"/>; the failure contract on top is NOT
-    /// shared and must not be: this uses <see cref="ConfigMutator.TryLoadPure"/> rather than
-    /// <c>LoadPure</c>, because a config file that exists but cannot be read/parsed (a directory
-    /// sitting at the path, a permissions error) is unreadable EVIDENCE for a pre-mutation gate —
-    /// the caller's try/catch reports that as <see cref="StartGateReason.EvidenceUnreadable"/>,
-    /// never silently folded into the same "server unresolvable" outcome an absent/unconfigured
-    /// profile gets. <c>DaemonCommands</c>' UX-only counterpart fails soft to null instead.</summary>
     /// <summary>The server the unit's daemon resolves when device management fixes it, which outranks
     /// the baked <c>KCAP_URL</c>; null when nothing managed decides it. Unreadable config is unreadable
     /// evidence here too.</summary>
@@ -656,6 +646,9 @@ sealed class ServiceVerify(
         return resolved.Source == UrlSource.Managed ? resolved.ServerUrl : null;
     }
 
+    /// <summary>The <c>KCAP_URL</c>-absent fallback for <see cref="EvaluateIdentity"/>. A config file that exists but
+    /// cannot be read is unreadable evidence, which the caller reports as <see cref="StartGateReason.EvidenceUnreadable"/>
+    /// rather than as an unresolvable server.</summary>
     static string? BakedProfileServerUrl(
             IReadOnlyDictionary<string, string> unitEnv, string? profile, ConfigRoot root) {
         if (string.IsNullOrEmpty(profile)) return null;

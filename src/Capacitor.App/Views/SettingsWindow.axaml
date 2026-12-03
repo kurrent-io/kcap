@@ -745,7 +745,7 @@
                                         <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="Your organization manages this setting."
                                                    IsVisible="{Binding About.UpdateFeedManaged, FallbackValue=False}" />
                                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
-                                            <TextBox x:Name="UpdateFeedBox" AutomationProperties.Name="Update feed"
+                                            <TextBox x:Name="UpdateFeedBox" Classes="kcapField" AutomationProperties.Name="Update feed"
                                                      Watermark="{Binding About.UpdateFeedInUse, FallbackValue={x:Null}}"
                                                      IsEnabled="{Binding About.UpdateFeedEditable, FallbackValue=False}"
                                                      Text="{Binding About.UpdateFeedAddress, FallbackValue={x:Null}}" />

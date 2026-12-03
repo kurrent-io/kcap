@@ -119,6 +119,9 @@ public sealed class ProfileCommand(ConfigRoot config, ICapacitorHttpClient http,
             case ProfileRemovalOutcome.IsActive:
                 await Console.Error.WriteLineAsync($"Profile '{name}' is the active profile. Select another first: kcap use <other> --global");
                 return 1;
+            case ProfileRemovalOutcome.Managed:
+                await Console.Error.WriteLineAsync($"Profile '{name}' is managed by your organization and cannot be removed.");
+                return 1;
             default:
                 await Console.Error.WriteLineAsync("The configuration file could not be read; nothing was removed.");
                 return 1;

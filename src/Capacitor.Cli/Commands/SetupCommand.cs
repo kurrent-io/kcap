@@ -1555,7 +1555,8 @@ sealed class SetupCommand(
             Paths:               stepPaths,
             BrowserImport:       browserAnswers.Import,
             BrowserImportFailed: browserAnswers.ImportFailed,
-            BrowserFinished:     browserAnswers.FlowStillLive,
+            // The browser was not asked when import_past_sessions answers, so its finishing decides nothing.
+            BrowserFinished:     importPolicy is null && browserAnswers.FlowStillLive,
             BrowserHandoffPrompt: browserAnswers.HandoffPrompt,
             BrowserBackground:   browserAnswers.Background,
             // A skip flag replaces what an earlier setup of this installation left out; without one that is left out again.
@@ -2854,9 +2855,9 @@ sealed class SetupCommand(
                     config, harnesses,
                     Environment.MachineName, await LoginShellFindsCliAsync(time), time);
 
-                // import_past_sessions off leaves the browser nothing to offer.
+                // import_past_sessions answers whether to import, so the browser is not asked; the import step runs it.
                 var importPolicy = (await AppConfig.LoadProfileConfig(config)).Profiles.GetValueOrDefault(profileName)?.ImportPastSessions;
-                importing = importPolicy == false ? null : new SetupImportLane(
+                importing = importPolicy is not null ? null : new SetupImportLane(
                     config, ImportContext(profiles, serverUrl, LocalEndpoints.Read(localRoot)), home, flowHttp, harnesses, router, time,
                     spawner, serverUrl, profileName, defaultVisibility, workdir.Path, paths, accounts: accounts);
 

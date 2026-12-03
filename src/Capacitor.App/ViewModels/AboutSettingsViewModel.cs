@@ -167,13 +167,22 @@ public sealed class AboutSettingsViewModel : ReactiveObject, IDisposable {
 
     async Task SaveCheckAsync(bool enabled) {
         UpdateSettingsMessage = await _updateSettings!.SetCheckAsync(enabled).ConfigureAwait(true);
+        // A later toggle owns the switch; only an unchanged one goes back to what is saved.
+        if (UpdateSettingsMessage is not null && _automaticUpdateChecks == enabled) {
+            _automaticUpdateChecks = !enabled;
+            this.RaisePropertyChanged(nameof(AutomaticUpdateChecks));
+        }
     }
 
     async Task SaveUpdateFeedAsync() {
         if (_updateSettings is null || UpdateFeedManaged) return;
-        UpdateSettingsMessage = await _updateSettings.SetFeedAsync(UpdateFeedAddress).ConfigureAwait(true)
-            ?? "Saved. The app uses the new feed the next time it opens.";
+        UpdateSettingsMessage = await _updateSettings.SetFeedAsync(UpdateFeedAddress).ConfigureAwait(true) ?? SavedFeedMessage(_updateSettings.Read());
     }
+
+    static string SavedFeedMessage(AppUpdateSettingsState state) =>
+        string.Equals(state.EffectiveFeed, state.Feed ?? UpdateFeed.BaseUrl, StringComparison.Ordinal)
+            ? "Saved. The app uses the new feed the next time it opens."
+            : $"Saved. KCAP_APP_UPDATE_URL is set on this computer, so the app keeps using {state.EffectiveFeed} while it is.";
 
     public ReactiveCommand<Unit, Unit> UpdateCommand { get; }
     public ReactiveCommand<Unit, Unit> OpenDocsCommand { get; }

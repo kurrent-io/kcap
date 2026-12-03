@@ -252,6 +252,7 @@ public sealed class ProfilesSettingsViewModel : ReactiveObject, IDisposable {
                 ProfileRemovalOutcome.IsActive             => $"Profile {current.Name} is the active profile and cannot be removed.",
                 ProfileRemovalOutcome.IsDefault            => "The default profile cannot be removed.",
                 ProfileRemovalOutcome.NotFound             => $"Profile {current.Name} no longer exists.",
+                ProfileRemovalOutcome.Managed              => $"Profile {current.Name} is managed by your organization and cannot be removed.",
                 _                                          => "The profile configuration could not be read. Nothing was removed."
             };
             await RefreshAsync();
