@@ -23,6 +23,31 @@ public class ReplayCaptureTests {
         await Assert.That(ReplayCapture.With(_ => Outcome(loss))("{}", CancellationToken.None)).IsEqualTo(expected);
     }
 
+    const string Secret = """{"password":"hunter2hunter2"}""";
+
+    /// <summary>A holding producer sent a line its first try ran out of time on once a retry redacted it, so a replay
+    /// retries that line too.</summary>
+    [Test]
+    [Arguments(RedactionLossReason.RegexTimeout)]
+    [Arguments(RedactionLossReason.RecordBudget)]
+    public async Task A_line_whose_first_try_ran_out_of_time_is_captured_by_a_retry(RedactionLossReason loss) {
+        var retried = SecretRedactor.RedactLineWithOutcome(Secret).Line;
+
+        await Assert.That(retried).IsNotEqualTo(Secret);
+        await Assert.That(ReplayCapture.AsHeld(_ => Outcome(loss), TimeProvider.System)(Secret, CancellationToken.None))
+            .IsEqualTo(CapturedLine.Kept(retried));
+    }
+
+    /// <summary>A retry would redact the line for real, so the first try's own capture shows that none ran.</summary>
+    [Test]
+    [Arguments(null, LineCapture.Kept)]
+    [Arguments(RedactionLossReason.OutputLimit, LineCapture.Lost)]
+    public async Task A_line_its_first_try_settled_is_not_retried(RedactionLossReason? loss, LineCapture capture) {
+        var expected = new CapturedLine(capture, capture == LineCapture.Kept ? Redacted : null);
+
+        await Assert.That(ReplayCapture.AsHeld(_ => Outcome(loss), TimeProvider.System)(Secret, CancellationToken.None)).IsEqualTo(expected);
+    }
+
     /// <summary>The replay's own time ends the wait for a long redaction, which is left to finish by itself.</summary>
     [Test]
     public async Task A_redaction_still_running_when_the_replay_runs_out_of_time_leaves_the_line_undecided() {

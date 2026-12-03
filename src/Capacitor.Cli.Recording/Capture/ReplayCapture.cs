@@ -29,6 +29,16 @@ public static class ReplayCapture {
             return Of(redacting.Result);
         };
 
+    /// <summary>Captures a line as a producer that holds a line until its redaction finishes sent it: by
+    /// <paramref name="firstTry"/>, or, when that runs out of time, by a retry under the budget a hold's retries end at.
+    /// The retry runs the same patterns, so it sends the text the first try would have.</summary>
+    public static LineCaptureDecider AsHeld(Func<string, RedactionOutcome> firstTry, TimeProvider clock) =>
+        With(line => {
+            var first = firstTry(line);
+
+            return first.Loss is { } loss && loss.IsTransient() ? TranscriptCapture.RedactRecorded(line, clock) : first;
+        });
+
     static CapturedLine Of(RedactionOutcome outcome) =>
         outcome.Loss switch {
             null                                 => CapturedLine.Kept(outcome.Line),

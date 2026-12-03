@@ -47,7 +47,7 @@ public sealed class TranscriptRecorder(
     readonly SemaphoreSlim _rewindGate = new(1, 1);
 
     readonly RecorderCanonicalRoute _canonical = new(transport, source, time, context.Log,
-        ReplayCapture.With(raw => HeldLineRedaction.FirstTry(raw, context.RedactionClock)));
+        ReplayCapture.AsHeld(raw => HeldLineRedaction.FirstTry(raw, context.RedactionClock), context.RedactionClock));
 
     readonly CancellationTokenSource _stop     = new();
     readonly CancellationTokenSource _titleCts = new();

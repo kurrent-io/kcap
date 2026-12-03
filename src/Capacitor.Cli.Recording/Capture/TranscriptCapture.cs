@@ -64,7 +64,7 @@ public static class TranscriptCapture {
     // out-of-process regex deadline and the record budget a held line's retries end at.
     internal static readonly TimeSpan RecordingBudget = TimeSpan.FromSeconds(60);
 
-    static RedactionOutcome RedactRecorded(string rawLine, TimeProvider time) =>
+    internal static RedactionOutcome RedactRecorded(string rawLine, TimeProvider time) =>
         SecretRedactor.RedactLineWithOutcome(rawLine, new RedactionBudget(time, RecordingBudget), SecretRedactor.OutOfProcessPatterns);
 
     internal static RedactionOutcome Mark(RedactionOutcome outcome) {
