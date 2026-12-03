@@ -58,7 +58,7 @@ sealed class PostureRig : IAsyncDisposable {
         var harnesses = TestHarnesses.Under(home);
         IHostedAgentRuntimeFactory factory = name switch {
             "claude" => new PtyHostedAgentRuntimeFactory(
-                new ClaudeLauncher(new DaemonConfig { ClaudePath = "claude" }, harnesses, NullLogger<ClaudeLauncher>.Instance),
+                new ClaudeLauncher(new DaemonConfig { ClaudePath = "claude" }, harnesses, NullLogger<ClaudeLauncher>.Instance) { ReadHelp = static _ => null },
                 new SpyPtyProcessFactory(), NullLogger<PtyHostedAgentRuntimeFactory>.Instance, TimeProvider.System, home),
             "codex-app-server" => Codex(harnesses, home, appServer: true),
             "codex-pty"        => Codex(harnesses, home, appServer: false),

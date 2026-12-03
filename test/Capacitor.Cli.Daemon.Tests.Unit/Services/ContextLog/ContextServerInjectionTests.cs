@@ -45,7 +45,7 @@ public partial class ContextServerInjectionTests {
     async Task<(string[] Args, IReadOnlyDictionary<string, string> Env)> BuildPtyLaunch(string vendor, RuntimeStartContext ctx) {
         var harnesses = TestHarnesses.Under(Home);
         IHostedAgentLauncher launcher = vendor == "claude"
-            ? new ClaudeLauncher(Config, harnesses, NullLogger<ClaudeLauncher>.Instance)
+            ? new ClaudeLauncher(Config, harnesses, NullLogger<ClaudeLauncher>.Instance) { ReadHelp = static _ => null }
             : new CodexLauncher(Config, harnesses, NullLogger<CodexLauncher>.Instance) { ReadInheritedMcpServers = static _ => [] };
         if (vendor == "codex") CodexHooksWriter.Install(((CodexLauncher) launcher).Paths.UserHooksJson);
 
@@ -271,7 +271,7 @@ public partial class ContextServerInjectionTests {
     public async Task Claude_and_codex_claim_the_reserved_server() {
         var harnesses = TestHarnesses.Under(Home);
         var claude = new PtyHostedAgentRuntimeFactory(
-            new ClaudeLauncher(Config, harnesses, NullLogger<ClaudeLauncher>.Instance), new SpyPtyProcessFactory(),
+            new ClaudeLauncher(Config, harnesses, NullLogger<ClaudeLauncher>.Instance) { ReadHelp = static _ => null }, new SpyPtyProcessFactory(),
             NullLogger<PtyHostedAgentRuntimeFactory>.Instance, TimeProvider.System, Home);
         var codexLauncher = new CodexLauncher(Config, harnesses, NullLogger<CodexLauncher>.Instance);
         var codex = new CodexHostedAgentRuntimeFactory(

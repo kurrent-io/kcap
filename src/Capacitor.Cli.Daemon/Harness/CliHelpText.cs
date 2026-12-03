@@ -11,12 +11,17 @@ internal static class CliHelpText {
 
     /// <summary>Null when the binary cannot be run, exits non-zero or outlasts the bound.</summary>
     public static string? Read(string command) {
+        Process? process;
         try {
-            using var process = Process.Start(new ProcessStartInfo(command, ["--help"]) {
+            process = Process.Start(new ProcessStartInfo(command, ["--help"]) {
                 RedirectStandardOutput = true, RedirectStandardError = true, UseShellExecute = false, CreateNoWindow = true,
             });
-            if (process is null) return null;
+        } catch (Win32Exception) {
+            return null; // not a binary this host can start
+        }
+        if (process is null) return null;
 
+        using (process) {
             // Both pipes drain while waiting: a child blocked on a full one never exits.
             var output = process.StandardOutput.ReadToEndAsync();
             var error  = process.StandardError.ReadToEndAsync();
@@ -25,9 +30,10 @@ internal static class CliHelpText {
                 return null;
             }
 
-            return process.ExitCode == 0 && Task.WaitAll([output, error], TimeSpan.FromSeconds(1)) ? output.Result + error.Result : null;
-        } catch (Exception ex) when (ex is Win32Exception or InvalidOperationException or IOException or AggregateException) {
-            return null;
+            var drained = Task.WhenAll(output, error);
+            return process.ExitCode == 0 && ((IAsyncResult)drained).AsyncWaitHandle.WaitOne(TimeSpan.FromSeconds(1)) && drained.IsCompletedSuccessfully
+                ? output.Result + error.Result
+                : null;
         }
     }
 }
