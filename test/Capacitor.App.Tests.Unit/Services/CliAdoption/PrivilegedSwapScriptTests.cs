@@ -921,11 +921,15 @@ public class PrivilegedSwapScriptTests {
 
         public async Task WaitForAsync(string word) {
             var deadline = DateTime.UtcNow + StepWait;
-            while (!Words().Contains(word)) {
-                if (exit.IsCompleted) {
+            while (true) {
+                // Exit is read before the words, so a word written just before the script exits still counts.
+                var exited = exit.IsCompleted;
+                var words  = Words();
+                if (words.Contains(word)) return;
+                if (exited) {
                     var result = await exit;
                     throw new InvalidOperationException(
-                        $"The script exited {result.ExitCode} before '{word}', having written [{string.Join(", ", Words())}]: {result.Stderr}");
+                        $"The script exited {result.ExitCode} before '{word}', having written [{string.Join(", ", words)}]: {result.Stderr}");
                 }
                 if (DateTime.UtcNow > deadline) throw new TimeoutException($"No '{word}' in {spec.StatusFile}.");
                 await Task.Delay(20);
