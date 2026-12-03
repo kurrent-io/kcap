@@ -243,6 +243,7 @@ internal sealed partial class CodexLauncher(
         ]);
 
         AddReviewerArg(args, ctx);
+        SkipUpdateCheck(args);
 
         // codex 0.146+ parks the interactive session on a "Hooks need review" prompt for any hook
         // it hasn't persisted trust for. A hosted launch has no one to answer it, so it hangs at
@@ -317,6 +318,7 @@ internal sealed partial class CodexLauncher(
     /// here.</summary>
     public IReadOnlyList<string> BuildAppServerLaunchArgs(LauncherContext ctx) {
         var args = new List<string> { "--disable", "apps" };
+        SkipUpdateCheck(args);
 
         if (ctx.IsReviewFlow) AppendMcpIsolationArgs(args, ctx, appServer: true);
         else if (IsReadOnly(ctx)) DisableAmbientMcpServers(args, ctx, []);
@@ -609,6 +611,7 @@ internal sealed partial class CodexLauncher(
         };
 
         AddReviewerArg(args, ctx);
+        SkipUpdateCheck(args);
 
         var argsList = string.Join(",", mcp.Args.Select(TomlString));
         var envList  = string.Join(",", mcp.Env.Select(kv => $"{kv.Key}={TomlString(kv.Value)}"));
@@ -637,6 +640,13 @@ internal sealed partial class CodexLauncher(
     // identically; the implementation lives in CodexToml.
     static string TomlString(string value) => CodexToml.Quote(value);
 
+    /// <summary>Codex's startup update prompt defaults to "Update now", so the first Enter a hosted agent receives runs
+    /// Codex's installer and the agent exits. The key arrived in Codex 0.64, below every Codex these launches accept.</summary>
+    static void SkipUpdateCheck(List<string> args) {
+        args.Add("-c");
+        args.Add("check_for_update_on_startup=false");
+    }
+
     static void AddReviewerArg(List<string> args, LauncherContext ctx) {
         if (CodexPosturePolicy.Reviewer(ctx.Work, ctx.IsReview, ctx.IsReviewFlow, ctx.CodexPosture) is not { } reviewer) return;
 
@@ -664,6 +674,7 @@ internal sealed partial class CodexLauncher(
             "--ask-for-approval", "on-request",
             "--no-alt-screen"
         };
+        SkipUpdateCheck(args);
         ForwardSessionLookupToConfiguredServers(args, ctx);
         args.AddRange(userArgs);
 

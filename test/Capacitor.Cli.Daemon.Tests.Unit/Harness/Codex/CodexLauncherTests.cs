@@ -109,6 +109,7 @@ public class CodexLauncherTests {
             "--cd", "/tmp/wt",
             "--sandbox", "workspace-write",
             "--ask-for-approval", "on-request",
+            "-c", "check_for_update_on_startup=false",
             "--dangerously-bypass-hook-trust",
             "-m", "gpt-5.3-codex",
             "-c", "model_reasoning_effort=\"high\"",
@@ -855,6 +856,35 @@ public class CodexLauncherTests {
         await Assert.That(reviewer).Contains("mcp_servers.kcap-sessions.enabled=true");
     }
 
+    /// <summary>Codex's startup update prompt ("1. Update now") is answered by the first Enter a hosted agent receives: the
+    /// first remote message runs Codex's installer and the agent exits. No launch shape may leave the check on.</summary>
+    [Test]
+    [Arguments("pty")]
+    [Arguments("resume")]
+    [Arguments("app-server")]
+    [Arguments("review-flow")]
+    [Arguments("pr-review")]
+    [Arguments("local")]
+    public async Task Every_codex_launch_turns_off_the_startup_update_check(string shape) {
+        var launcher = NewLauncher();
+        IReadOnlyList<string> args = shape switch {
+            "pty"         => launcher.BuildArgs(NewCtx()).Args,
+            "resume"      => launcher.BuildArgs(NewCtx() with { ResumeSessionId = "019a2b3c-0000-7000-8000-000000000001" }).Args,
+            "app-server"  => launcher.BuildAppServerLaunchArgs(NewCtx()),
+            "review-flow" => launcher.BuildArgs(NewCtx(isReviewFlow: true)).Args,
+            "pr-review"   => launcher.BuildArgs(NewCtx() with {
+                IsReview = true, Review = new ReviewLaunchInfo("acme", "widgets", 42),
+                ReviewLaunch = new ReviewLaunchBuilder.ReviewLaunch(McpConfigPath: null, SystemPrompt: "p",
+                    Mcp: new ReviewLaunchBuilder.ReviewMcpServer("kcap", ["mcp", "review"], new Dictionary<string, string>())),
+            }).Args,
+            _             => launcher.BuildPassthrough(NewCtx(), ["--", "go"]).Args,
+        };
+
+        var at = args.ToList().IndexOf("check_for_update_on_startup=false");
+        await Assert.That(at).IsGreaterThan(0);
+        await Assert.That(args[at - 1]).IsEqualTo("-c");
+    }
+
     [Test]
     public async Task Codex_launcher_supports_unattended() {
         await Assert.That(NewLauncher().SupportsUnattended).IsTrue();
@@ -935,6 +965,7 @@ public class CodexLauncherTests {
             "--sandbox", "workspace-write",
             "--ask-for-approval", "on-request",
             "-c", "approvals_reviewer=\"auto_review\"",
+            "-c", "check_for_update_on_startup=false",
             "--dangerously-bypass-hook-trust",
             "--disable", "apps",
             "-c", "mcp_servers={\"codex_tui\"={enabled=false,command=\"kcap-review-flow-isolation-disabled\",args=[]}}",
@@ -1055,6 +1086,7 @@ public class CodexLauncherTests {
             "--cd", "/tmp/wt",
             "--sandbox", "workspace-write",
             "--ask-for-approval", "on-request",
+            "-c", "check_for_update_on_startup=false",
             "--dangerously-bypass-hook-trust",
             "-m", "gpt-5.3-codex",
             "--no-alt-screen"
@@ -1071,6 +1103,7 @@ public class CodexLauncherTests {
             "--cd", "/tmp/wt",
             "--sandbox", "workspace-write",
             "--ask-for-approval", "on-request",
+            "-c", "check_for_update_on_startup=false",
             "--dangerously-bypass-hook-trust",
             "-m", "gpt-5.3-codex",
             "-c", "model_reasoning_effort=\"high\"",
