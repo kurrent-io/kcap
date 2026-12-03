@@ -4256,12 +4256,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // known banners and fail the launch fast with an actionable reason instead of dying at the
         // server's session-id timeout. Only for unattended review-flow agents: an interactive agent's
         // human viewer can dismiss the prompt themselves, so we must not fail-fast for them.
+        var answersTrust = agent.Vendor == "claude" && AnswersTrust(agent);
         var dialogDetector = agent is { Kind: LaunchKind.ReviewFlow, Runtime.EmitsTerminalOutput: true }
-            ? new ConsentDialogDetector()
+            ? new ConsentDialogDetector(watchesTrust: !answersTrust)
             : null;
         var screen = agent is { Vendor: "claude", Runtime.EmitsTerminalOutput: true }
             ? new ClaudeScreenWatcher(agent.CurrentCols, agent.CurrentRows)
             : null;
+        var trustAnswerer = screen is not null && answersTrust ? new ClaudeTrustDialogAnswerer() : null;
 
         try {
             await foreach (var data in agent.Runtime.ReadOutputAsync(agent.ReadCts.Token)) {
@@ -4277,6 +4279,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 }
 
                 if (screen is not null) NoteScreen(agent, screen, data);
+
+                // The trust dialog renders before any session exists; once one does, nothing here is answered.
+                if (trustAnswerer is not null) {
+                    if (agent.SessionId is not null) trustAnswerer = null;
+                    else if (trustAnswerer.Next(screen!.Text) is { } key) AnswerTrustDialog(agent, key);
+                }
 
                 // Consent/trust dialogs render once at startup, before any session exists. Once the
                 // session is live, stop scanning so output that merely quotes a banner phrase (a
@@ -4325,6 +4333,27 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             }
         }
     }
+
+    /// <summary>A tree this daemon created, or a shared one it trusted for the group: Prepare wrote its trust, which a
+    /// Claude started moments earlier can drop when it rewrites its config. The user's own checkout is theirs to trust.</summary>
+    static bool AnswersTrust(AgentInstance agent) =>
+        agent.Work == WorkLocation.Shared || agent is { Work: WorkLocation.OwnedWorktree, BorrowedSnapshotSource: null };
+
+    void AnswerTrustDialog(AgentInstance agent, string key) {
+        LogTrustDialogAnswered(agent.Id, key, agent.Worktree.Path);
+        _ = SendAsync();
+
+        async Task SendAsync() {
+            try {
+                await agent.Runtime.SendSpecialKeyAsync(key);
+            } catch (Exception ex) {
+                LogCleanupStepFailed(ex, "answering Claude's workspace-trust dialog", agent.Id);
+            }
+        }
+    }
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Answered Claude's workspace-trust dialog ({Key}) for agent {AgentId} in the tree this daemon trusted: {Path}")]
+    partial void LogTrustDialogAnswered(string agentId, string key, string path);
 
     /// <summary>Publishes a change in the menus on the live screen. The scrape runs on the PTY read
     /// and must not wait, and only a real change pulses status.</summary>
