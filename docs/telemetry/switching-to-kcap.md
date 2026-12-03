@@ -14,6 +14,8 @@ instead, so a workspace used mostly through MCP tools would look dormant.
   that reads `cli_*`, `cli_setup_*` or `mcp_tool_called`.
 - Make each one also read the new events from `kcap` (`mcp_tools_daily` with its `org`, `cli_command_ran`), or
   base it on server events (`session_ingest_started`), which do not move.
+- `mcp_tools_daily` for a day arrives after that day ends, with the device's next kcap run, so a criterion that
+  reads it needs a window of at least two days.
 - The nudge workflows (finish setup, first sessions, connect the daemon) read server events only and need no
   change.
 
