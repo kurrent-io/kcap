@@ -140,6 +140,8 @@ public class ManagedSettingsTests {
 
         await Assert.That(effective.Profiles["default"].DefaultVisibility).IsEqualTo("private");
         await Assert.That(managed.ManagesProfileKey("other", "default_visibility")).IsFalse().Because("an unknown value must not lock in the widest default");
+        await Assert.That(managed.DeclaresProfile("other")).IsFalse();
+        await Assert.That(Parse("""{"profiles":{"kept":{}}}""").DeclaresProfile("kept")).IsTrue();
     }
 
     /// Writers canonicalise a server address, so the managed one can come back without its trailing slash.

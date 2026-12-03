@@ -63,13 +63,19 @@ public sealed class ManagedSettings {
     static void NormalizeVisibilities(JsonObject doc) {
         if (doc["profiles"] is not JsonObject profiles) return;
 
-        foreach (var (_, profile) in profiles) {
+        foreach (var (name, profile) in profiles.ToList()) {
             if (profile is not JsonObject p || p["default_visibility"] is not JsonValue v || !v.TryGetValue<string>(out var raw)) continue;
 
             // An unknown value manages nothing rather than becoming org_public: it would lock in the widest default.
             var normalized = raw.ToLowerInvariant();
-            if (AppConfig.ValidVisibilities.Contains(normalized)) p["default_visibility"] = normalized;
-            else p.Remove("default_visibility");
+            if (AppConfig.ValidVisibilities.Contains(normalized)) {
+                p["default_visibility"] = normalized;
+                continue;
+            }
+
+            p.Remove("default_visibility");
+            // Nor does it declare a profile it alone put there.
+            if (p.Count == 0) profiles.Remove(name);
         }
     }
 
