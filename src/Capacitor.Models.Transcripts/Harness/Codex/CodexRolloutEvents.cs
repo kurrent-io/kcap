@@ -121,6 +121,10 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
                     evt.Extensions[CodexExtension.Slug] = CodexExtension.Pack(new CodexAssistantTextExtension { Phase = phase }, CodexJsonContext.Default.CodexAssistantTextExtension);
                 return Member(rec.Event(evt), ctx);
             }
+            // Codex 0.173 writes its history item for an interrupted turn with this role; older builds with `user`.
+            case "developer" when IsWhollyTurnAborted(text):
+                ctx.AbortMarked = true;
+                return ProjectionResult.Of([rec.Event(new UserMessageReceived { Content = UserPromptDisplay.InterruptMarker, Timestamp = rec.Ts })]);
             default:
                 return ProjectionResult.Empty;
         }
