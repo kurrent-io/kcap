@@ -134,6 +134,46 @@ public class SetupFunnelTests {
         await Assert.That(probe.Only("setup_finished").Properties["result"]!.GetValue<string>()).IsEqualTo(result);
     }
 
+    /// <summary>An interrupt during a discovery sign-in ends it as cancelled, with its provider and nothing else,
+    /// ahead of the run's own end; a login, which opens no run, still ends its sign-in.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task An_interrupt_ends_an_open_sign_in_as_cancelled_before_the_run(bool setup) {
+        var probe = StartCapturing();
+        if (setup) probe.Funnel.Started(false, false, false);
+        probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.GitHub);
+
+        probe.Funnel.Interrupted(130);
+        probe.Funnel.Interrupted(130);
+
+        await Assert.That(probe.Names.Where(n => n is "setup_signin_finished" or "setup_finished").ToList())
+            .IsEquivalentTo(setup ? new List<string> { "setup_signin_finished", "setup_finished" } : ["setup_signin_finished"], CollectionOrdering.Matching);
+        var finished = probe.Only("setup_signin_finished").Properties;
+        await Assert.That(finished["result"]!.GetValue<string>()).IsEqualTo("cancelled");
+        await Assert.That(finished["provider"]!.GetValue<string>()).IsEqualTo("github");
+        await Assert.That(finished.ContainsKey("error_kind")).IsFalse();
+        await Assert.That(finished.ContainsKey("has_workspace")).IsFalse();
+        await Assert.That(finished.ContainsKey("duration_bucket")).IsTrue();
+    }
+
+    /// <summary>A sign-in ends once: one the run already ended is not ended again by the interrupt, and one the
+    /// interrupt ended is not ended again by the run.</summary>
+    [Test]
+    public async Task A_sign_in_ends_once_between_the_run_and_an_interrupt() {
+        var probe = StartCapturing();
+
+        probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.WorkOS);
+        probe.Funnel.SigninFinished(EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: true);
+        probe.Funnel.Interrupted(130);
+        probe.Funnel.SigninStarted(SigninMode.Device, SigninProvider.WorkOS);
+        probe.Funnel.Interrupted(130);
+        probe.Funnel.SigninFinished(EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: true);
+
+        await Assert.That(probe.Captured("setup_signin_finished").Select(e => e.Properties["result"]!.GetValue<string>()).ToList())
+            .IsEquivalentTo(["success", "cancelled"], CollectionOrdering.Matching);
+    }
+
     /// <summary>Every discovery result ends a started sign-in exactly once, whichever provider and however it stopped.</summary>
     [Test]
     [Arguments("github", "committed", "success//true")]
@@ -232,6 +272,7 @@ public class SetupFunnelTests {
     [Test]
     public async Task WorkOSDiscovery_reports_a_zero_tenant_sign_in_as_a_success_without_a_workspace() {
         var probe = StartCapturing();
+        probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.WorkOS);
 
         var proxy = Substitute.For<IAuthProxyClient>();
         proxy.DiscoverWorkOSTenantsAsync(Arg.Any<string>(), Arg.Any<string>())
@@ -253,6 +294,7 @@ public class SetupFunnelTests {
     [Test]
     public async Task WorkOSDiscovery_reports_a_failed_sign_in() {
         var probe = StartCapturing();
+        probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.WorkOS);
 
         await WorkOSDiscovery.DiscoverAsync(
             "https://auth.kcap.ai", new ProxyConfigResponse { WorkOSClientId = "client_d" },

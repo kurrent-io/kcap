@@ -454,6 +454,22 @@ public class SetupFacadeParityTests {
         await Assert.That(exitCode).IsEqualTo(1);
     }
 
+    /// <summary>`kcap setup --server-url` reports the server's own sign-in, once.</summary>
+    [Test]
+    public async Task RunLoginStepAsync_explicit_login_reports_its_sign_in() {
+        var probe = TelemetryProbe.Live("setup", Config.Root);
+        using var handler = AuthHttp.Script(authConfig: """{"provider":"GitHubApp","github_client_id":"cid"}""");
+        var facades = new FakeFacadeFactory(_ => NewFacade(Config.Root, new RecordingAuthProgress(), handler, telemetry: probe.Telemetry));
+
+        await Command(probe.Telemetry, facades).RunLoginStepAsync(
+            loginComplete: false, provider: AuthProvider.GitHubApp, serverUrl: "https://acme.kcap.ai",
+            forceDevice: true, activeProfile: "acme");
+
+        await Assert.That(probe.Names.Where(n => n.StartsWith("setup_signin_", StringComparison.Ordinal)).ToList()).IsEquivalentTo(
+            ["setup_signin_started", "setup_signin_finished"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(probe.Only("setup_signin_finished").Properties["has_workspace"]!.GetValue<bool>()).IsTrue();
+    }
+
     [Test]
     public async Task RunLoginStepAsync_explicit_login_commits_and_adopts_the_server_onto_the_active_profile() {
         using var handler = AuthHttp.Script(authConfig: """{"provider":"GitHubApp","github_client_id":"cid"}""");

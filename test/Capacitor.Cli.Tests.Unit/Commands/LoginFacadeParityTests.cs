@@ -71,6 +71,21 @@ public class LoginFacadeParityTests {
 
     // ── login: known server ──────────────────────────────────────────────────
 
+    /// <summary>`kcap login` to a known server reports the server's own sign-in.</summary>
+    [Test]
+    public async Task Login_known_server_reports_its_sign_in() {
+        var probe = TelemetryProbe.Live("login", Config.Root);
+        using var handler = AuthHttp.Script(authConfig: """{"provider":"GitHubApp","github_client_id":"cid"}""");
+        var progress = new RecordingAuthProgress();
+        var facade   = NewFacade(Config.Root, progress, handler, telemetry: probe.Telemetry);
+
+        await LoginCommand.HandleAsync(["login", "--device"], "https://acme.kcap.ai", "acme", facade, progress, probe.Funnel);
+
+        await Assert.That(probe.Names).IsEquivalentTo(
+            ["setup_signin_started", "setup_signin_finished"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(probe.Only("setup_signin_finished").Properties["result"]!.GetValue<string>()).IsEqualTo("success");
+    }
+
     [Test]
     public async Task Login_known_server_none_provider_exits_zero_and_writes_the_stamp() {
         using var handler  = AuthHttp.Script(authConfig: """{"provider":"None"}""");

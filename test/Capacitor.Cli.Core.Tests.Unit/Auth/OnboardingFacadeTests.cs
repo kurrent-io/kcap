@@ -1,5 +1,6 @@
 using System.Net;
 using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.Telemetry;
 using static Capacitor.Tests.Helpers.AuthFixtures;
 using Capacitor.Cli.Core.Config;
 using NSubstitute;
@@ -270,6 +271,77 @@ public class OnboardingFacadeTests {
         await Assert.That(result).IsTypeOf<AuthResult.Cancelled>();
         await Assert.That(File.Exists(ConfigPath)).IsFalse();
         await Assert.That(TokenFileExists("acme")).IsFalse();
+    }
+
+    // ── sign-in funnel of a login to a known server ─────────────────────────
+
+    static string Signin(TelemetryEvent e) =>
+        string.Join("/", new[] { "result", "provider", "error_kind", "has_workspace" }
+            .Select(k => e.Properties[k]?.ToJsonString().Trim('"') ?? ""));
+
+    /// <summary>A login to a known server reports its sign-in: the server's provider, the mode it runs in, and a
+    /// success that has a workspace, since the server is one.</summary>
+    [Test]
+    public async Task A_reported_server_login_that_succeeds_reports_its_sign_in() {
+        var probe = TelemetryProbe.Live("setup", Config.Root);
+        using var handler = AuthHttp.Script(authConfig: """{"provider":"GitHubApp","github_client_id":"cid"}""");
+        var facade = NewFacade(Config.Root, new RecordingAuthProgress(), handler, telemetry: probe.Telemetry);
+
+        await facade.LoginAsync("https://acme.kcap.ai", forceDevice: true, "acme", CancellationToken.None,
+            adoptServer: true, reportSignin: true);
+
+        await Assert.That(probe.Only("setup_signin_started").Properties["mode"]!.GetValue<string>()).IsEqualTo("device");
+        await Assert.That(probe.Only("setup_signin_started").Properties["provider"]!.GetValue<string>()).IsEqualTo("github");
+        await Assert.That(Signin(probe.Only("setup_signin_finished"))).IsEqualTo("success/github//true");
+        await Assert.That(probe.Only("setup_signin_finished").Properties.ContainsKey("duration_bucket")).IsTrue();
+    }
+
+    [Test]
+    public async Task A_reported_server_login_that_is_denied_reports_the_error() {
+        var probe = TelemetryProbe.Live("setup", Config.Root);
+        using var handler = AuthHttp.Script(
+            authConfig: """{"provider":"GitHubApp","github_client_id":"cid"}""",
+            devicePoll: () => AuthHttp.Json("""{"error":"access_denied"}"""));
+        var facade = NewFacade(Config.Root, new RecordingAuthProgress(), handler, telemetry: probe.Telemetry);
+
+        await facade.LoginAsync("https://acme.kcap.ai", forceDevice: true, "acme", CancellationToken.None, reportSignin: true);
+
+        await Assert.That(Signin(probe.Only("setup_signin_finished"))).IsEqualTo("error/github/denied/");
+    }
+
+    /// <summary>An interrupt while the server's sign-in waits ends it as cancelled, and the login finishing after
+    /// that does not end it again.</summary>
+    [Test]
+    public async Task An_interrupt_during_a_reported_server_login_ends_its_sign_in_once() {
+        var probe = TelemetryProbe.Live("setup", Config.Root);
+        var polls = 0;
+        using var handler = AuthHttp.Script(
+            authConfig: """{"provider":"GitHubApp","github_client_id":"cid"}""",
+            devicePoll: () => {
+                if (++polls == 1) {
+                    probe.Funnel.Interrupted(130);
+                    return AuthHttp.Json("""{"error":"authorization_pending"}""");
+                }
+                return AuthHttp.Json("""{"access_token":"gh-token"}""");
+            });
+        var facade = NewFacade(Config.Root, new RecordingAuthProgress(), handler, telemetry: probe.Telemetry);
+
+        await facade.LoginAsync("https://acme.kcap.ai", forceDevice: true, "acme", CancellationToken.None, reportSignin: true);
+
+        await Assert.That(Signin(probe.Only("setup_signin_finished"))).IsEqualTo("cancelled/github//");
+    }
+
+    /// <summary>A login that is not asked to report one, such as the desktop wizard's, which reports its own, sends
+    /// no sign-in events.</summary>
+    [Test]
+    public async Task An_unreported_server_login_sends_no_sign_in_events() {
+        var probe = TelemetryProbe.Live("setup", Config.Root);
+        using var handler = AuthHttp.Script(authConfig: """{"provider":"GitHubApp","github_client_id":"cid"}""");
+        var facade = NewFacade(Config.Root, new RecordingAuthProgress(), handler, telemetry: probe.Telemetry);
+
+        await facade.LoginAsync("https://acme.kcap.ai", forceDevice: true, "acme", CancellationToken.None);
+
+        await Assert.That(probe.Names.Where(n => n.StartsWith("setup_signin_", StringComparison.Ordinal))).IsEmpty();
     }
 
     [Test]

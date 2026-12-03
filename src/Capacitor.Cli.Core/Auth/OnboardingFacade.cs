@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Duende.IdentityModel.OidcClient.Browser;
@@ -198,7 +199,7 @@ static class CommitBoundary {
 /// </summary>
 sealed record LoginTarget(
     string Profile, string CanonicalServer, string ServerUrl, bool PointsAtServer, bool AdoptServer,
-    bool ExistedAtRead = true, CommitPrecondition? Precondition = null) {
+    bool ExistedAtRead = true, CommitPrecondition? Precondition = null, bool ReportSignin = false) {
     internal bool Adopting  => !PointsAtServer && AdoptServer;
     internal bool Foreign   => !PointsAtServer && !AdoptServer;
     internal bool WriteStamp => !Foreign;
@@ -281,10 +282,17 @@ public sealed class OnboardingFacade(
     /// What must still hold about the profile when config is written: a profile removed or repointed
     /// while the browser was open is refused rather than committed over.
     /// </param>
-    public Task<AuthResult> LoginAsync(
+    /// <param name="reportSignin">Report the server's sign-in to the setup funnel; false for a caller that reports
+    /// its own.</param>
+    public async Task<AuthResult> LoginAsync(
             string serverUrl, bool forceDevice, string profile, CancellationToken ct, bool adoptServer = false,
-            CommitPrecondition? precondition = null) =>
-        GuardAsync(() => LoginCoreAsync(serverUrl, forceDevice, profile, adoptServer, precondition, ct), ct);
+            CommitPrecondition? precondition = null, bool reportSignin = false) {
+        var result = await GuardAsync(
+            () => LoginCoreAsync(serverUrl, forceDevice, profile, adoptServer, precondition, reportSignin, ct), ct);
+        if (reportSignin) ServerSigninOutcome.Settle(telemetry.Funnel, result);
+
+        return result;
+    }
 
     /// <param name="provider"><see cref="AuthProvider.GitHubApp"/> or <see cref="AuthProvider.WorkOS"/>.</param>
     /// <param name="confirmPick">Hand even a single workspace to the picker rather than signing in to it.</param>
@@ -293,7 +301,7 @@ public sealed class OnboardingFacade(
 
     async Task<AuthResult> LoginCoreAsync(
             string serverUrl, bool forceDevice, string profile, bool adoptServer, CommitPrecondition? precondition,
-            CancellationToken ct) {
+            bool reportSignin, CancellationToken ct) {
         using var http = httpFactory.CreateClient(CapacitorClients.Anonymous);
 
         var config = await OAuthLoginFlow.FetchAuthConfigAsync(http, serverUrl, ct, progress);
@@ -314,7 +322,8 @@ public sealed class OnboardingFacade(
             PointsAtServer: ServerIdentity.SameServer(configured?.ServerUrl, serverUrl),
             AdoptServer: adoptServer,
             ExistedAtRead: configured is not null,
-            Precondition: precondition);
+            Precondition: precondition,
+            ReportSignin: reportSignin);
 
         return config.Provider switch {
             AuthProvider.None      => await LoginNoneAsync(target, ct),
@@ -349,6 +358,13 @@ public sealed class OnboardingFacade(
 
     async Task<AuthResult> LoginGitHubAsync(
             HttpClient http, AuthDiscoveryResponse config, bool forceDevice, LoginTarget target, CancellationToken ct) {
+        if (target.ReportSignin) {
+            var flow = OAuthLoginFlow.ChooseGitHubFlow(
+                forceDevice, HeadlessEnvironment.IsHeadless(), OAuthLoginFlow.IsValidExchangeUrl(config.GithubCodeExchangeUrl));
+            telemetry.Funnel.SigninStarted(
+                flow == GitHubFlow.Device ? SigninMode.Device : SigninMode.Browser, SigninProviders.From(config.Provider));
+        }
+
         var accessToken = await OAuthLoginFlow.AcquireGitHubTokenAsync(
             github, config.GithubClientId!, config.GithubCodeExchangeUrl, forceDevice, launcher,
             telemetry.Join, time, ct, progress, DevicePollDelay);
@@ -370,6 +386,12 @@ public sealed class OnboardingFacade(
         var apiBase = WorkOSApiBaseRule.Resolve(target.ServerUrl, config.ApiBaseUrl, out var refused);
 
         if (refused) progress.Error(WorkOSApiBaseRule.RefusedWarning(target.ServerUrl, config.ApiBaseUrl!));
+
+        if (target.ReportSignin) {
+            telemetry.Funnel.SigninStarted(
+                OAuthLoginFlow.ChooseWorkOSFlow(forceDevice) == WorkOSFlow.Device ? SigninMode.Device : SigninMode.Browser,
+                SigninProviders.From(config.Provider));
+        }
 
         var authenticated = await OAuthLoginFlow.WorkOSTokensForServerAsync(
             workos, apiBase, target.ServerUrl, config.ClientId!, config.OrganizationId, forceDevice, launcher,

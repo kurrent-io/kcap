@@ -12,6 +12,7 @@ public sealed class SetupFunnel(CliTelemetry telemetry, TimeProvider time) {
     readonly object _gate = new();
     long? _setupStartedAt;
     long? _signinStartedAt;
+    SigninProvider _signinProvider;
     long? _workspaceRequestedAt;
 
     /// <summary>The desktop wizard opened.</summary>
@@ -34,7 +35,10 @@ public sealed class SetupFunnel(CliTelemetry telemetry, TimeProvider time) {
             result, plan, errorKind, locked, attempt, DurationBuckets.From(duration)));
 
     public void SigninStarted(SigninMode mode, SigninProvider provider) {
-        lock (_gate) _signinStartedAt = time.GetTimestamp();
+        lock (_gate) {
+            _signinStartedAt = time.GetTimestamp();
+            _signinProvider  = provider;
+        }
         telemetry.CaptureNow(new SetupSigninStartedEvent(mode, provider));
     }
 
@@ -45,10 +49,19 @@ public sealed class SetupFunnel(CliTelemetry telemetry, TimeProvider time) {
         }
     }
 
+    /// <summary>The provider of the sign-in still open, or null when none is.</summary>
+    public SigninProvider? OpenSigninProvider {
+        get {
+            lock (_gate) return _signinStartedAt is null ? null : _signinProvider;
+        }
+    }
+
+    /// <summary>Ends the open sign-in; only the first call after a start sends anything.</summary>
     /// <param name="hasWorkspace">Null when sign-in worked but listing the account's workspaces failed.</param>
-    public void SigninFinished(EventResult result, SigninProvider provider, SigninErrorKind? errorKind, bool? hasWorkspace) =>
-        telemetry.CaptureNow(new SetupSigninFinishedEvent(
-            result, provider, errorKind, hasWorkspace, Since(ref _signinStartedAt)));
+    public void SigninFinished(EventResult result, SigninProvider provider, SigninErrorKind? errorKind, bool? hasWorkspace) {
+        if (Since(ref _signinStartedAt) is { } duration)
+            telemetry.CaptureNow(new SetupSigninFinishedEvent(result, provider, errorKind, hasWorkspace, duration));
+    }
 
     public void WorkspaceOffered() => telemetry.CaptureNow(new SetupWorkspaceOfferedEvent());
 
@@ -76,6 +89,16 @@ public sealed class SetupFunnel(CliTelemetry telemetry, TimeProvider time) {
     /// <see cref="Environment.Exit"/>, which runs no <c>finally</c>. Queued for the exit flush that follows.
     /// </summary>
     public void Interrupted(int exitCode) {
+        // A sign-in still open is one the user walked away from, whatever the exit code.
+        SigninProvider provider;
+        DurationBucket? signin;
+        lock (_gate) {
+            provider = _signinProvider;
+            signin   = Since(ref _signinStartedAt);
+        }
+        if (signin is { } waited)
+            telemetry.Capture(new SetupSigninFinishedEvent(EventResult.Cancelled, provider, null, null, waited));
+
         if (Close() is { } duration)
             telemetry.Capture(new SetupFinishedEvent(
                 exitCode == 130 ? EventResult.Cancelled : EventResult.Error, null, null, 0, duration));

@@ -36,7 +36,8 @@ public sealed class LoginCommand(
 
         // `kcap login` never adopts a foreign profile onto the server it just signed into — see
         // OnboardingFacade.LoginAsync's adoptServer doc.
-        var result = await facade.LoginAsync(baseUrl!, forceDevice, profile, CancellationToken.None, adoptServer: false);
+        var result = await facade.LoginAsync(
+            baseUrl!, forceDevice, profile, CancellationToken.None, adoptServer: false, reportSignin: true);
 
         return result is AuthResult.Committed { CredentialSaved: true } ? 0 : 1;
     }
