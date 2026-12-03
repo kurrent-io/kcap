@@ -251,8 +251,9 @@ The server branch merges first.
     - a server without `PermissionAnsweredAtTerminal` is told nothing.
   - Tests in `SteeringPermissionRouteTests` (over a real socket), `LocalPermissionBridgeInteractiveTests`, `PermissionPromptBrokerTests`, `ModAttachmentsTests`, `SteeringEndpointTests` and the Core wire tests. Each was seen failing against an inversion of the code it pins.
   - Commit: `Hold a steered session's prompt for a remote answer`
-- [ ] **C2. `/settled`.**
-  - It takes the same `ToolSettledNotice` as the hosted relay, and calls the broker's withdraw for the attachment's agent.
+- [x] **C2. `/settled`.**
+  - It takes the body the hook sends a hosting daemon's `tool-settled`, read by the same `LocalPermissionBridge.ReadToolSettled`. The broker's `WithdrawSettled`, shared with the orchestrator, retires the call it names under the attached agent's id, or with no call the turn it ended.
+  - Tests in `SteeringPermissionRouteTests`: a finished call is reported allowed at the terminal and the hook is told nothing, and a turn's end withdraws the prompt and tells the server nothing. `SteeringEndpointTests` covers the bodies it refuses.
   - Commit: `Withdraw a steered prompt its terminal answered`
 - [ ] **C3. The hook.**
   - In `PermissionRequestCommand`, add the steered branch after kcap's policy. It never exits 2.
