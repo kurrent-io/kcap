@@ -41,18 +41,40 @@ public class AgentOrchestratorStopForResumeTests {
     }
 
     /// <summary>The turn in flight at a keep stop may never reach the server as interrupted: the stop records it on the
-    /// entry for the successor, and an idle agent records none. The fake's graceful stop clears its turn, as a real
-    /// interrupt does, so the turn is read before the stop interrupts it.</summary>
+    /// entry for the successor. An idle agent carries forward a cut an earlier stop recorded until the server accepted its
+    /// marker, and never one it accepted, which would mark the turn twice. The fake's graceful stop clears its turn, as a
+    /// real interrupt does, so the turn is read before the stop interrupts it.</summary>
     [Test]
-    [Arguments("turn-7")]
-    [Arguments(null)]
-    public async Task KeepAgents_records_the_turn_it_cut(string? inFlight) {
-        var orch = Build(new CaptureServerConnection());
-        Seed(orch, "cut-1", runtime: new FakeHostedAgentRuntime("codex", emitsTerminalOutput: false) { InFlightTurnId = inFlight });
+    [Arguments(null, "turn-7", false, "turn-7")]
+    [Arguments(null, null, false, null)]
+    [Arguments("turn-7", null, false, "turn-7")]
+    [Arguments("turn-7", null, true, null)]
+    [Arguments("turn-7", "turn-9", false, "turn-9")]
+    public async Task KeepAgents_records_the_turn_it_cut(string? owed, string? inFlight, bool recorded, string? expected) {
+        var orch  = Build(new CaptureServerConnection());
+        var agent = Seed(orch, "cut-1", runtime: new FakeHostedAgentRuntime("codex", emitsTerminalOutput: false) { InFlightTurnId = inFlight });
+        agent.CutTurnRecorded = recorded;
+        Ledger().TryUpdateUnderLock("cut-1", e => e with { CutTurnId = owed }, TimeSpan.FromSeconds(5));
 
         await orch.DisposeAsync();
 
-        await Assert.That(Ledger().TryRead("cut-1")!.CutTurnId).IsEqualTo(inFlight);
+        await Assert.That(Ledger().TryRead("cut-1")!.CutTurnId).IsEqualTo(expected);
+    }
+
+    /// <summary>Rewriting a resumed agent's entry keeps the cut turn it was handed until the server accepted the marker,
+    /// and never writes back one it accepted.</summary>
+    [Test]
+    [Arguments(false, "turn-7")]
+    [Arguments(true, null)]
+    public async Task A_resumed_entry_keeps_the_cut_turn_only_until_its_marker_is_recorded(bool recorded, string? expected) {
+        var orch  = Build(new CaptureServerConnection());
+        await using var _ = orch;
+        var agent = Seed(orch, "cut-2", runtime: new FakeHostedAgentRuntime("codex", emitsTerminalOutput: false));
+        agent.CutTurnRecorded = recorded;
+
+        orch.WriteResumedLedger(agent, Ledger().TryRead("cut-2")! with { CutTurnId = "turn-7" });
+
+        await Assert.That(Ledger().TryRead("cut-2")!.CutTurnId).IsEqualTo(expected);
     }
 
     /// <summary>Another process can remove a live agent's entry: the daemon still knows everything it holds, so a keep

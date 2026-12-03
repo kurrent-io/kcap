@@ -7,7 +7,7 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Pty;
 public class PtyEnvScrubTests {
     [Test]
     public async Task Provider_keys_are_dropped_by_pty_implementations() {
-        await Assert.That(PtyEnvScrub.ClaudeSessionVars).IsEquivalentTo(new[] {
+        await Assert.That(PtyEnvScrub.ProviderKeyVars).IsEquivalentTo(new[] {
             "ANTHROPIC_API_KEY",
             "ANTHROPIC_API_KEY_CLAUDE_CODE_BACKUP"
         }, CollectionOrdering.Matching);
