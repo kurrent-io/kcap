@@ -76,9 +76,11 @@ class PermissionRequestCommand(
             return await HandleRenderedAgent(node, sessionId, stdout);
         }
 
-        // A terminal session the daemon steers: its owner can answer remotely while Claude's dialog stays up, and the
-        // first answer wins. Never exits 2, so a failure leaves the dialog to the terminal.
+        // A terminal session the daemon steers: its owner can answer a permission remotely while Claude's dialog stays
+        // up, and the first answer wins. A question stays the terminal's, where an answer would reach the server as a
+        // deny. Never exits 2, so a failure leaves the dialog to the terminal.
         if (selfHealWatcher && !hosted.IsHosted && steering is not null
+         && GetString(node, "tool_name") != ClaudeElicitation.ToolName
          && await steering.HoldAsync(BuildBridgePayload(node, sessionId, agentId: null), CancellationToken.None) is (true, var output)) {
             if (output is not null) (stdout ?? Console.Out).Write(output);
 

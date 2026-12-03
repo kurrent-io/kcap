@@ -61,10 +61,11 @@ public class PermissionRequestSteeringTests : IDisposable {
     }
 
     // No transcript_path, so the watcher self-heal starts nothing.
-    static async Task<(int Exit, string Stdout)> RunAsync(PermissionRequestCommand command, bool excluded = false) {
+    static async Task<(int Exit, string Stdout)> RunAsync(
+            PermissionRequestCommand command, bool excluded = false, string tool = "Bash", string input = """{"command":"ls"}""") {
         var stdout = new StringWriter();
         var exit   = await command.Handle(
-            $$"""{"hook_event_name":"PermissionRequest","session_id":"{{Sid}}","tool_name":"Bash","tool_input":{"command":"ls"},"tool_use_id":"toolu_01X","cwd":"/repo"}""",
+            $$"""{"hook_event_name":"PermissionRequest","session_id":"{{Sid}}","tool_name":"{{tool}}","tool_input":{{input}},"tool_use_id":"toolu_01X","cwd":"/repo"}""",
             selfHealWatcher: !excluded, stdout);
 
         return (exit, stdout.ToString());
@@ -183,5 +184,20 @@ public class PermissionRequestSteeringTests : IDisposable {
         await Assert.That(hosted.Stdout).IsEmpty();
         await Assert.That(excluded.Stdout).IsEmpty();
         await Assert.That(_server.Paths.Count).IsEqualTo(2);
+    }
+
+    /// <summary>A question is answered only at the terminal: the hook records it and never asks the daemon to hold it, so
+    /// the terminal's answer cannot reach the server as a deny.</summary>
+    [Test]
+    public async Task A_question_is_recorded_without_asking_the_daemon() {
+        await using var daemon = Replying(200, $$"""{"taken":true,"output":{{Allowed}}}""");
+
+        var (exit, stdout) = await RunAsync(Command(), tool: "AskUserQuestion",
+            input: """{"questions":[{"question":"Which?","header":"Pick","options":[{"label":"A"},{"label":"B"}],"multiSelect":false}]}""");
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(stdout).IsEmpty();
+        await Assert.That(daemon.Requests).IsEmpty();
+        await Assert.That(_server.Paths).IsEquivalentTo(new[] { "/hooks/permission-record" });
     }
 }
