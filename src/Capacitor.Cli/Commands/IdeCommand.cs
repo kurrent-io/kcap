@@ -50,7 +50,8 @@ public sealed class IdeCommand(
             () => machineId, profiles.Resolution.ServerUrl, time, sessions);
         var reconnect = new HostReconnect(daemon.Status, daemon.RestartLoopAsync, lane.Status, () => lane.RestartAsync(), Console.Error);
         var host = new IdeHost(
-            daemon, lane, sessions, directory, repoIdentity, GitRepository.ResolveMainRepoRoot, machineId, reconnect.ReconnectAsync, time,
+            daemon, lane, sessions, directory, repoIdentity, GitRepository.ResolveMainRepoRoot, machineId, profiles.Resolution.ServerUrl,
+            reconnect.ReconnectAsync, time,
             CapacitorVersion.Current());
         var workContext = new ServerWorkContextSource(config, profiles, ClientsFrom<WorkContextClient>(http), time);
         var plans = new ServerPlanSource(config, profiles, ClientsFrom<SessionPlansClient>(http));

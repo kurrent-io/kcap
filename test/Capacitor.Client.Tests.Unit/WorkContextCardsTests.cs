@@ -31,6 +31,7 @@ public class WorkContextCardsTests {
     static WorkItemTopologyDto Blocked(string blocker) => new() {
         PartOf = new WorkItemRefDto { WorkItemId = "w0", Title = "Parent epic" },
         BlockedBy = [new WorkItemRefDto { WorkItemId = "b1", Title = blocker }],
+        Blocks = [new WorkItemRefDto { WorkItemId = "d1", Title = "Ship the sidebar" }],
         Cycle = "indeterminate",
     };
 
@@ -81,8 +82,9 @@ public class WorkContextCardsTests {
             ReadyWith(Row("w1", "t"), Item(), Blocked("Pin the helper")),
             ReadyWith(Row("w1", "t"), Item(), topologyFailed: true));
 
-        await Assert.That(card.BlockedBy).IsEquivalentTo(new[] { "Pin the helper" });
-        await Assert.That(card.PartOfTitle).IsEqualTo("Parent epic");
+        await Assert.That(card.BlockedBy).IsEquivalentTo(new[] { new WorkContextRef("b1", "Pin the helper") });
+        await Assert.That(card.Blocks).IsEquivalentTo(new[] { new WorkContextRef("d1", "Ship the sidebar") });
+        await Assert.That(card.PartOf).IsEqualTo(new WorkContextRef("w0", "Parent epic"));
         await Assert.That(card.Cycle).IsEqualTo("indeterminate");
         await Assert.That(card.IsStale).IsTrue();
     }
@@ -99,7 +101,8 @@ public class WorkContextCardsTests {
         await Assert.That(card.StateKind).IsNull();
         await Assert.That(card.Parts).IsEmpty();
         await Assert.That(card.BlockedBy).IsEmpty();
-        await Assert.That(card.PartOfTitle).IsNull();
+        await Assert.That(card.Blocks).IsEmpty();
+        await Assert.That(card.PartOf).IsNull();
         await Assert.That(card.Cycle).IsEqualTo("none");
         await Assert.That(card.IsStale).IsTrue();
     }
@@ -140,7 +143,19 @@ public class WorkContextCardsTests {
 
         await Assert.That(card.DisplayTitle).IsEqualTo("Tracker title");
         await Assert.That(card.Issues.Count).IsEqualTo(1);
+        await Assert.That(card.IsSeed(card.Issues[0])).IsTrue();
         await Assert.That(card.SeparateIssues).IsEmpty();
+    }
+
+    [Test]
+    public async Task Parts_and_issues_carry_the_keys_they_were_served_with() {
+        var card = Apply(Loading, ReadyWith(Row("w1", "t"), Item(parts: Part("p1", "First", 0)) with {
+            Links = [Issue("#42", "https://example.test/o/r/issues/42", "First", "github:o/r#42")],
+        }));
+
+        await Assert.That(card.Parts.Single().WorkItemId).IsEqualTo("p1");
+        await Assert.That(card.Issues.Single() is { Kind: "issue", Provider: "github", Value: "github:o/r#42" }).IsTrue();
+        await Assert.That(card.IsSeed(card.Issues.Single())).IsFalse();
     }
 
     [Test]
@@ -220,7 +235,7 @@ public class WorkContextCardsTests {
         await Assert.That(card.Title).IsEqualTo("");
         await Assert.That(card.Overview).IsNull();
         await Assert.That(card.StateKind).IsNull();
-        await Assert.That(card.PartOfTitle).IsNull();
+        await Assert.That(card.PartOf).IsNull();
         await Assert.That(card.BlockedBy).IsEmpty();
         await Assert.That(card.Cycle).IsEqualTo("none");
         await Assert.That(card.Parts).IsEmpty();

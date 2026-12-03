@@ -3,9 +3,10 @@ using Capacitor.Client;
 namespace Capacitor.Cli.Ide;
 
 internal static class ConnectionMapping {
-    public static ConnectionChanged From(AttachStatus daemon, string daemonName, ServerLaneStatus lane) => new(
+    public static ConnectionChanged From(AttachStatus daemon, string daemonName, ServerLaneStatus lane, string? serverUrl) => new(
         new DaemonConnection(DaemonState(daemon.State), daemonName, daemon.Reason),
-        new ServerConnection(ServerState(lane.State), lane.Detail));
+        new ServerConnection(ServerState(lane.State), lane.Detail, string.IsNullOrWhiteSpace(serverUrl) ? null : serverUrl,
+            lane.State == ServerLaneState.Connected ? lane.Subject : null));
 
     // A state added later goes out as its own name: these run inside Rx callbacks, where a throw would end the feed.
     static string DaemonState(AttachState state) => state switch {

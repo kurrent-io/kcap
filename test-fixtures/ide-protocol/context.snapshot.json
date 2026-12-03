@@ -13,45 +13,76 @@
       "title": "Retry uploads that time out",
       "overview": "Uploads that hit the gateway timeout are dropped without a trace. Retry them with backoff and report the last failure.",
       "state": "in_flight",
-      "part_of": "Reliable uploads",
+      "part_of": {
+        "work_item_id": "wi_parent",
+        "title": "Reliable uploads"
+      },
       "blocked_by": [
-        "Expose the upload queue depth"
+        {
+          "work_item_id": "wi_blocker",
+          "title": "Expose the upload queue depth"
+        }
+      ],
+      "blocks": [
+        {
+          "work_item_id": "wi_rollout",
+          "title": "Roll out resumable uploads"
+        }
       ],
       "cycle": "none",
       "parts": [
         {
+          "work_item_id": "wi_part_policy",
           "title": "Add a retry policy",
           "mark": "settled"
         },
         {
+          "work_item_id": "wi_part_report",
           "title": "Report the last failure",
           "mark": "this_session"
         },
         {
+          "work_item_id": "wi_part_docs",
           "title": "Document the retry limits",
           "mark": "open"
         }
       ],
       "issues": [
         {
+          "key": "APP-412",
+          "title": "Retry uploads that time out",
+          "url": "https://issues.example.com/APP-412",
+          "kind": "issue",
+          "provider": "tracker",
+          "value": "APP-412",
+          "is_seed": true
+        },
+        {
           "key": "APP-388",
           "title": "Large uploads fail silently",
-          "url": "https://issues.example.com/APP-388"
+          "url": "https://issues.example.com/APP-388",
+          "kind": "issue",
+          "provider": "tracker",
+          "value": "APP-388",
+          "is_seed": false
         }
       ],
       "people": [
         {
+          "user_id": "user_01J8Z3VQ4M8R2T6W9Y3B5D7F",
           "avatar_url": "https://avatars.example.com/viewer.png",
           "last_activity_at": "2026-03-04T10:15:00Z",
           "is_viewer": true
         },
         {
+          "user_id": "user_01J8Z3DN5P7R9T2V4X6Z8B1C",
           "name": "Dana Example",
           "avatar_url": "https://avatars.example.com/dana.png",
           "last_activity_at": "2026-03-03T16:40:00Z",
           "is_viewer": false
         },
         {
+          "user_id": "user_01J8Z3ABCDEFGHJKMNPQRSTV",
           "last_activity_at": "2026-03-02T09:05:00Z",
           "is_viewer": false
         }
@@ -60,31 +91,48 @@
     },
     "plan": {
       "state": "ready",
+      "plan_id": "plan-retry",
       "tasks": [
         {
           "id": "t1",
+          "ordinal": 0,
           "title": "Write the failing retry test",
           "status": "completed"
         },
         {
           "id": "t2",
+          "ordinal": 1,
           "title": "Add the retry policy",
           "note": "Backoff starts at one second",
           "status": "in_progress"
         },
         {
           "id": "t3",
+          "ordinal": 2,
           "title": "Drop the old retry flag",
           "status": "skipped"
         },
         {
           "id": "t4",
+          "ordinal": 3,
           "title": "Document the retry limits",
           "status": "pending"
+        },
+        {
+          "ordinal": 4,
+          "title": "Measure the retry rate",
+          "status": "parked"
+        }
+      ],
+      "documents": [
+        {
+          "document_key": "doc-retry-design",
+          "kind": "design",
+          "path": "docs/retry-uploads-design.md"
         }
       ],
       "done": 2,
-      "total": 4
+      "total": 5
     }
   }
 }

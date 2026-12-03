@@ -16,6 +16,7 @@ namespace Capacitor.Cli.Tests.Unit.Ide;
 public class IdeHostTests {
     const string CliVersion = "9.8.7";
     const string MachineHere = "mach-here";
+    const string ServerUrl = "https://kcap.example.com";
     // The host refuses a root that is not fully qualified, and on Windows that needs a drive.
     static readonly string App = OperatingSystem.IsWindows() ? @"C:\src\app" : "/src/app";
     static readonly string Lib = OperatingSystem.IsWindows() ? @"C:\src\lib" : "/src/lib";
@@ -63,7 +64,7 @@ public class IdeHostTests {
         public Host() {
             Ide = new IdeHost(
                 Daemon, Lane, Sessions, Directory, new RepoIdentityResolver(_ => null),
-                root => { OnResolveRoot?.Invoke(); return root; }, MachineHere, () => Reconnect(), Time, CliVersion);
+                root => { OnResolveRoot?.Invoke(); return root; }, MachineHere, ServerUrl, () => Reconnect(), Time, CliVersion);
             _loop = new IdeRpcLoop(Input, Output);
             Ide.Attach(_loop);
             _run = _loop.RunAsync(CancellationToken.None);
@@ -236,7 +237,7 @@ public class IdeHostTests {
         await Assert.That(host.Seen).IsEmpty();
         await Assert.That(Method(next)).IsEqualTo("connection/changed");
         await Assert.That(next["params"]!.ToJsonString()).IsEqualTo(
-            """{"daemon":{"state":"unreachable","name":"daemon-a","detail":"daemon_unreachable"},"server":{"state":"dormant"}}""");
+            """{"daemon":{"state":"unreachable","name":"daemon-a","detail":"daemon_unreachable"},"server":{"state":"dormant","url":"https://kcap.example.com"}}""");
     }
 
     [Test]
@@ -252,6 +253,21 @@ public class IdeHostTests {
         var announced = seen.Where(m => Method(m) == "connection/changed").ToList();
         await Assert.That(announced.Count).IsEqualTo(2);
         await Assert.That(JsonNode.DeepEquals(announced[^1], Fixture("connection.changed.json"))).IsTrue();
+    }
+
+    [Test]
+    public async Task The_signed_in_user_is_named_only_while_connected() {
+        using var host = new Host();
+        await host.InitializeAsync();
+
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "user_01J8Z3VQ4M8R2T6W9Y3B5D7F"));
+        host.Lane.StatusSubject.OnNext(new(ServerLaneState.Retrying, "reconnecting", Subject: "user_01J8Z3VQ4M8R2T6W9Y3B5D7F"));
+        var seen = await host.SettleAsync();
+
+        var servers = seen.Where(m => Method(m) == "connection/changed").Select(m => m["params"]!["server"]!).ToList();
+        await Assert.That(servers.Count).IsEqualTo(2);
+        await Assert.That(servers[0]["user_id"]!.GetValue<string>()).IsEqualTo("user_01J8Z3VQ4M8R2T6W9Y3B5D7F");
+        await Assert.That(servers[1].AsObject().ContainsKey("user_id")).IsFalse();
     }
 
     [Test]

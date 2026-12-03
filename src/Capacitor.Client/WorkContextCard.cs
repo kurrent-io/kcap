@@ -9,7 +9,7 @@ namespace Capacitor.Client;
 public sealed record WorkContextCard(
         WorkContextPhase Phase, bool IsStale, string? PrimaryId, string? RequestedId,
         string? Key, string Title, string? Overview, string? StateKind,
-        string? PartOfTitle, IReadOnlyList<string> BlockedBy, string Cycle,
+        WorkContextRef? PartOf, IReadOnlyList<WorkContextRef> BlockedBy, IReadOnlyList<WorkContextRef> Blocks, string Cycle,
         IReadOnlyList<WorkContextPart> Parts, IReadOnlyList<WorkContextIssue> Issues, string? SeedIssueIdentity,
         IReadOnlyList<WorkContextPerson> Contributors, int SessionCount, ViewerIdentityDto? Viewer) {
     /// The rows Contributors was named from: a contributor the viewer owned needs its own name back
@@ -17,7 +17,7 @@ public sealed record WorkContextCard(
     internal IReadOnlyList<WorkItemContributorDto> ContributorRows { get; init; } = [];
 
     public static WorkContextCard Empty(WorkContextPhase phase) =>
-        new(phase, false, null, null, null, "", null, null, null, [], "none", [], [], null, [], 0, null);
+        new(phase, false, null, null, null, "", null, null, null, [], [], "none", [], [], null, [], 0, null);
 
     public string DisplayTitle => Title.Length > 0 && !string.Equals(Title, Key, StringComparison.OrdinalIgnoreCase) ? Title
         : SeedIssue is { } seed && !HasFallbackTitle(seed) ? seed.Title : "";
@@ -34,7 +34,8 @@ public sealed record WorkContextCard(
     /// A short key carries no repository, so only the identity names the primary issue.
     WorkContextIssue? SeedIssue => Issues.FirstOrDefault(IsSeed);
 
-    bool IsSeed(WorkContextIssue issue) => string.Equals(issue.Identity, SeedIssueIdentity, StringComparison.Ordinal);
+    /// Whether the issue is the item's own key.
+    public bool IsSeed(WorkContextIssue issue) => string.Equals(issue.Identity, SeedIssueIdentity, StringComparison.Ordinal);
 
     static bool HasFallbackTitle(WorkContextIssue issue) =>
         issue.Title.Length == 0 || string.Equals(issue.Title, issue.Key, StringComparison.OrdinalIgnoreCase)

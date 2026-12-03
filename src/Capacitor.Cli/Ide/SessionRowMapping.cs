@@ -1,19 +1,23 @@
+using System.Text.Json;
 using Capacitor.Client;
 
 namespace Capacitor.Cli.Ide;
 
 internal static class SessionRowMapping {
-    public static SessionRow From(AgentRow row) => new(
+    /// <param name="localMachineId">This machine's id, which local and pending rows run on.</param>
+    /// <param name="localDaemonName">The local daemon's name, which hosts local and pending rows.</param>
+    public static SessionRow From(AgentRow row, string? localMachineId, string? localDaemonName) => new(
         Key: row.Key,
         Origin: Origin(row.Origin),
         Id: row.Id,
         SessionId: row.SessionId,
-        Kind: row.Kind,
+        Kind: Word(row.Kind),
         Vendor: row.Vendor,
-        Status: row.Status,
+        Status: Word(row.Status),
         Title: row.Title,
         Model: row.Model,
         Branch: row.Branch,
+        RepoKey: row.RepoGroupKey,
         RepoLabel: row.RepoGroupLabel,
         WorktreePath: row.WorktreePath,
         CreatedAt: Utc(row.CreatedAt),
@@ -25,9 +29,21 @@ internal static class SessionRowMapping {
         // A failed local agent is not ended: it stays live because it needs the user.
         IsEnded: row.IsEndedSession || row is { Origin: AgentOrigin.Local, Status: "Completed" },
         IsTerminalSession: row.IsTerminalSession,
+        OwnerUserId: row.OwnerUserId,
         OwnerName: row.OwnerName,
         OwnerIsViewer: row.OwnerIsViewer,
-        MachineBadge: row.MachineBadge);
+        DaemonName: IsLocal(row) ? localDaemonName : row.DaemonName,
+        MachineId: IsLocal(row) ? localMachineId : row.Recording?.MachineId,
+        AccountId: row.AccountId ?? row.Recording?.AccountId,
+        AccountLabel: row.AccountLabel,
+        PullRequests: row.ListedPullRequests?.Items is { } pulls
+            ? [.. pulls.Select(pull => new SessionPullRequest(pull.Owner, pull.RepoName, pull.Number, pull.Url))]
+            : null);
+
+    static bool IsLocal(AgentRow row) => row.Origin is AgentOrigin.Local or AgentOrigin.Pending;
+
+    // The services word kinds and statuses in PascalCase or lowercase; the wire's names are snake_case either way.
+    static string Word(string value) => JsonNamingPolicy.SnakeCaseLower.ConvertName(value);
 
     static string Origin(AgentOrigin origin) => origin switch {
         AgentOrigin.Local   => "local",

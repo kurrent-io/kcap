@@ -6,7 +6,7 @@ namespace Capacitor.Cli.Ide;
 /// <param name="WorkItemUrl">The item's page on the server, when the server and the id are both known.</param>
 /// <param name="State">The server's state kind as it sent it.</param>
 /// <param name="Cycle"><c>none</c>, <c>cyclic</c> or <c>indeterminate</c>.</param>
-/// <param name="Issues">The item's issues, less the one its title already names.</param>
+/// <param name="Issues">The item's issues, its seed among them.</param>
 internal sealed record WorkSection(
     string Phase,
     bool Stale,
@@ -16,8 +16,9 @@ internal sealed record WorkSection(
     string Title,
     string? Overview,
     string? State,
-    string? PartOf,
-    string[] BlockedBy,
+    WorkRef? PartOf,
+    WorkRef[] BlockedBy,
+    WorkRef[] Blocks,
     string Cycle,
     WorkPart[] Parts,
     WorkIssue[] Issues,
@@ -29,7 +30,7 @@ internal sealed record WorkSection(
         && Phase == other.Phase && Stale == other.Stale && WorkItemId == other.WorkItemId && WorkItemUrl == other.WorkItemUrl
         && Key == other.Key && Title == other.Title && Overview == other.Overview && State == other.State && PartOf == other.PartOf
         && Cycle == other.Cycle && SessionCount == other.SessionCount
-        && BlockedBy.SequenceEqual(other.BlockedBy) && Parts.SequenceEqual(other.Parts) && Issues.SequenceEqual(other.Issues)
+        && BlockedBy.SequenceEqual(other.BlockedBy) && Blocks.SequenceEqual(other.Blocks) && Parts.SequenceEqual(other.Parts) && Issues.SequenceEqual(other.Issues)
         && People.SequenceEqual(other.People);
 
     public override int GetHashCode() => HashCode.Combine(Phase, Stale, WorkItemId, Title, SessionCount);

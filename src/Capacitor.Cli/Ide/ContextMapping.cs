@@ -18,18 +18,24 @@ internal static class ContextMapping {
         Title: card.DisplayTitle,
         Overview: card.Overview,
         State: card.StateKind,
-        PartOf: card.PartOfTitle,
-        BlockedBy: [.. card.BlockedBy],
+        PartOf: card.PartOf is { } partOf ? Ref(partOf) : null,
+        BlockedBy: [.. card.BlockedBy.Select(Ref)],
+        Blocks: [.. card.Blocks.Select(Ref)],
         Cycle: card.Cycle,
-        Parts: [.. card.Parts.Select(part => new WorkPart(part.Title, Mark(part.Mark)))],
-        Issues: [.. card.SeparateIssues.Select(issue => new WorkIssue(issue.Key, issue.Title, issue.Url))],
+        Parts: [.. card.Parts.Select(part => new WorkPart(part.WorkItemId, part.Title, Mark(part.Mark)))],
+        Issues: [.. card.Issues.Select(issue => new WorkIssue(issue.Key, issue.Title, issue.Url, issue.Kind, issue.Provider, issue.Value, card.IsSeed(issue)))],
         People: [.. card.Contributors.Select(Person)],
         SessionCount: card.SessionCount);
 
     public static PlanSection Plan(PlanBoard board) => new(
-        "ready", [.. board.Tasks.Select(task => new PlanTask(task.TaskId, task.Title, task.Note, Status(task.State)))], board.DoneCount, board.Tasks.Count);
+        "ready", board.PlanId,
+        [.. board.Tasks.Select(task => new PlanTask(task.ServerId, task.Ordinal, task.Title, task.Note, Status(task)))],
+        [.. board.Documents.Select(document => new PlanDocument(document.DocumentKey, document.Kind, document.Path))],
+        board.DoneCount, board.Tasks.Count);
 
-    static PlanSection Empty(string state) => new(state, [], 0, 0);
+    static PlanSection Empty(string state) => new(state, null, [], [], 0, 0);
+
+    static WorkRef Ref(WorkContextRef item) => new(item.WorkItemId, item.Title);
 
     static string? WorkItemUrl(string? id, string? serverUrl) =>
         WorkContextIds.ValidWorkItemId(id) is { } valid && !string.IsNullOrWhiteSpace(serverUrl)
@@ -38,7 +44,7 @@ internal static class ContextMapping {
 
     /// <summary>The library words the viewer and a person it cannot name; the client words those itself.</summary>
     static WorkPerson Person(WorkContextPerson person) => new(
-        person.IsViewer || person.Name == WorkContextCards.UnknownName ? null : person.Name, person.AvatarUrl, person.LastActivityAt, person.IsViewer);
+        person.UserId, person.IsViewer || person.Name == WorkContextCards.UnknownName ? null : person.Name, person.AvatarUrl, person.LastActivityAt, person.IsViewer);
 
     // A value added later goes out as its own name: a throw here would lose the read that carried it.
     static string Phase(WorkContextPhase phase) => phase switch {
@@ -59,12 +65,6 @@ internal static class ContextMapping {
         _                               => mark.ToString().ToLowerInvariant(),
     };
 
-    static string Status(PlanTaskState state) => state switch {
-        PlanTaskState.Pending    => "pending",
-        PlanTaskState.InProgress => "in_progress",
-        PlanTaskState.Completed  => "completed",
-        PlanTaskState.Blocked    => "blocked",
-        PlanTaskState.Skipped    => "skipped",
-        _                        => state.ToString().ToLowerInvariant(),
-    };
+    // The server's own word, so one it added since still says what it is; a task sent with none is pending.
+    static string Status(PlanBoardTask task) => string.IsNullOrWhiteSpace(task.Status) ? "pending" : task.Status;
 }

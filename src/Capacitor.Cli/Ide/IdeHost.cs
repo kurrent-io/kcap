@@ -25,6 +25,7 @@ internal sealed class IdeHost : IDisposable {
     readonly RepoIdentityResolver _repoIdentity;
     readonly Func<string, string> _resolveMainRoot;
     readonly string? _localMachineId;
+    readonly string? _serverUrl;
     readonly Func<Task> _reconnect;
     readonly string _cliVersion;
     readonly ITimer _batch;
@@ -40,8 +41,8 @@ internal sealed class IdeHost : IDisposable {
 
     public IdeHost(
             IDaemonClientService daemon, IServerLane lane, IServerSessionsService sessions, IAgentDirectory directory,
-            RepoIdentityResolver repoIdentity, Func<string, string> resolveMainRoot, string? localMachineId, Func<Task> reconnect,
-            TimeProvider time, string cliVersion) {
+            RepoIdentityResolver repoIdentity, Func<string, string> resolveMainRoot, string? localMachineId, string? serverUrl,
+            Func<Task> reconnect, TimeProvider time, string cliVersion) {
         _daemon = daemon;
         _lane = lane;
         _sessions = sessions;
@@ -49,6 +50,7 @@ internal sealed class IdeHost : IDisposable {
         _repoIdentity = repoIdentity;
         _resolveMainRoot = resolveMainRoot;
         _localMachineId = localMachineId;
+        _serverUrl = serverUrl;
         _reconnect = reconnect;
         _cliVersion = cliVersion;
         _batch = time.CreateTimer(_ => Flush(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
@@ -73,7 +75,7 @@ internal sealed class IdeHost : IDisposable {
 
         _feeds.Add(_directory.Rows.Connect().Subscribe(OnRows));
         _feeds.Add(_daemon.Status
-            .CombineLatest(_lane.Status, (daemon, lane) => ConnectionMapping.From(daemon, _daemon.DaemonName, lane))
+            .CombineLatest(_lane.Status, (daemon, lane) => ConnectionMapping.From(daemon, _daemon.DaemonName, lane, _serverUrl))
             .Subscribe(OnConnection));
     }
 
@@ -141,7 +143,7 @@ internal sealed class IdeHost : IDisposable {
             foreach (var row in _rows.Values) {
                 if (!subscription.Scope.Matches(row)) continue;
 
-                var wire = SessionRowMapping.From(row);
+                var wire = SessionRowMapping.From(row, _localMachineId, _daemon.DaemonName);
                 subscription.Sent[row.Key] = wire;
                 rows.Add(wire);
             }
@@ -225,7 +227,7 @@ internal sealed class IdeHost : IDisposable {
                 List<string> removes = [];
                 foreach (var key in _changed) {
                     if (_rows.TryGetValue(key, out var row) && subscription.Scope.Matches(row)) {
-                        var wire = SessionRowMapping.From(row);
+                        var wire = SessionRowMapping.From(row, _localMachineId, _daemon.DaemonName);
                         if (subscription.Sent.TryGetValue(key, out var sent) && sent == wire) continue;
 
                         subscription.Sent[key] = wire;

@@ -63,7 +63,7 @@ public static class WorkContextCards {
             Title = string.Equals(title, key, StringComparison.OrdinalIgnoreCase) ? "" : title,
             Overview = item.IsOverviewMechanical ? null : FirstNonBlank(item.Overview),
             StateKind = item.State?.Kind,
-            Parts = [.. item.Parts.OrderBy(p => p.Ordinal).Select(p => new WorkContextPart(p.Title, PartMark(p, attached)))],
+            Parts = [.. item.Parts.OrderBy(p => p.Ordinal).Select(p => new WorkContextPart(p.WorkItemId, p.Title, PartMark(p, attached)))],
             Issues = Issues(item.Links.Where(l => l.Kind == "issue" && l.LinkClass == "link")),
             ContributorRows = rows,
             Contributors = People(rows, card.Viewer, requester, card.Contributors),
@@ -77,12 +77,15 @@ public static class WorkContextCards {
     };
 
     static WorkContextCard ApplyTopology(WorkContextCard card, WorkItemTopologyDto topology) => card with {
-        PartOfTitle = topology.PartOf?.Title,
-        BlockedBy = [.. topology.BlockedBy.Select(b => b.Title)],
+        PartOf = topology.PartOf is { } partOf ? Ref(partOf) : null,
+        BlockedBy = [.. topology.BlockedBy.Select(Ref)],
+        Blocks = [.. topology.Blocks.Select(Ref)],
         Cycle = topology.Cycle,
     };
 
-    static WorkContextCard ClearTopology(WorkContextCard card) => card with { PartOfTitle = null, BlockedBy = [], Cycle = "none" };
+    static WorkContextCard ClearTopology(WorkContextCard card) => card with { PartOf = null, BlockedBy = [], Blocks = [], Cycle = "none" };
+
+    static WorkContextRef Ref(WorkItemRefDto item) => new(item.WorkItemId, item.Title);
 
     /// GitHub numbers issues and pull requests in one sequence, so a seed spelled `!N` can be the
     /// issue `#N` of its repository; other providers number them apart.
@@ -106,12 +109,12 @@ public static class WorkContextCards {
                         && string.Equals(existing, url, StringComparison.OrdinalIgnoreCase)
                     || string.Equals(issue.Identity, identity, StringComparison.Ordinal)))
                 continue;
-            issues.Add(new WorkContextIssue(link.ShortKey, FirstNonBlank(link.Title) ?? "", link.Url, link.State, identity));
+            issues.Add(new WorkContextIssue(link.ShortKey, FirstNonBlank(link.Title) ?? "", link.Url, link.State, link.Kind, link.Provider, link.Value));
         }
         return [.. issues];
     }
 
-    static string IssueIdentity(string kind, string provider, string value) => string.Join('\u001f', kind, provider, value);
+    internal static string IssueIdentity(string kind, string provider, string value) => string.Join('\u001f', kind, provider, value);
 
     static WorkContextPerson[] People(IReadOnlyList<WorkItemContributorDto> rows, ViewerIdentityDto? viewer,
             WorkContextRequester? requester, IReadOnlyList<WorkContextPerson> shown) =>
