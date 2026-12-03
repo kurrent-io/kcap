@@ -46,6 +46,27 @@ public class CodexRolloutEventsTests {
             .IsEquivalentTo(["[Request interrupted by user]"]);
     }
 
+    /// <summary>Codex 0.173.0 writes the history item with role `developer`; these are its lines from an Escape (L9,
+    /// rollout `01a23dd6…` lines 25-26). One marker, and the developer item is the one that records it.</summary>
+    [Test]
+    public async Task A_codex_0_173_interrupt_records_one_marker_from_its_developer_history_item() {
+        var ctx  = CodexRolloutEvents.Instance.CreateContext("sess", null);
+        const string item = """{"timestamp":"2026-12-03T21:37:33.666Z","ordinal":25,"type":"response_item","payload":{"type":"message","id":"msg_01a23dd7-5be2-73d0-90f5-cb6249403b3d","role":"developer","content":[{"type":"input_text","text":"<turn_aborted>\nThe previous turn was interrupted on purpose. Any running unified exec processes may still be running in the background. If any tools/commands were aborted, they may have partially executed.\n</turn_aborted>"}],"internal_chat_message_metadata_passthrough":{"turn_id":"01a23dd7-404a-7753-accf-1b6d1e72b9c7","create_time":1796333853.66621,"content_item_kinds":["generic.turn_aborted"]}}}""";
+        const string abort = """{"timestamp":"2026-12-03T21:37:33.667Z","ordinal":26,"type":"event_msg","payload":{"type":"turn_aborted","root_turn_id":"01a23dd7-404a-7753-accf-1b6d1e72b9c7","turn_id":"01a23dd7-404a-7753-accf-1b6d1e72b9c7","reason":"interrupted","started_at":1796333846,"completed_at":1796333853,"duration_ms":7059}}""";
+
+        var fromItem  = CodexRolloutEvents.Instance.Project(item, 25, Received, ctx).Events;
+        var fromAbort = CodexRolloutEvents.Instance.Project(abort, 26, Received, ctx).Events;
+
+        await Assert.That(fromItem.Select(e => ((UserMessageReceived)e.Payload).Content)).IsEquivalentTo(["[Request interrupted by user]"]);
+        await Assert.That(fromItem.Single().EventId).IsEqualTo(TranscriptIds.CodexRecord(item));
+        await Assert.That(fromAbort).IsEmpty();
+    }
+
+    /// <summary>Any other developer message stays out of the session, as before.</summary>
+    [Test]
+    public async Task Another_developer_message_records_nothing() =>
+        await Assert.That(E(Item("""{"type":"message","role":"developer","content":[{"type":"input_text","text":"<permissions instructions>x</permissions instructions>"}]}"""))).IsEmpty();
+
     [Test]
     public async Task User_and_assistant_messages_join_their_text_blocks_on_the_line_hash_id() {
         var line = Item("""{"type":"message","role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_text","text":"b"}]}""");
