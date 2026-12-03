@@ -637,6 +637,60 @@ public class CodexAppServerHostedAgentRuntimeTests {
         await runtime.DisposeAsync();
     }
 
+    /// <summary>The resume marker is written by the read loop, the forward buffer's one writer, so it lands where the
+    /// response did: ahead of whatever the app server streams after it.</summary>
+    [Test]
+    public async Task The_resume_marker_lands_before_what_the_app_server_streams_after_the_resume() {
+        var fake = new FakeCodexAppServer {
+            ResumeTurns = [new JsonObject { ["id"] = "turn-9", ["status"] = "inProgress", ["items"] = new JsonArray() }],
+            NotifyAfterResume = ("item/completed", new JsonObject {
+                ["threadId"] = "thread-abc", ["turnId"] = "turn-10",
+                ["item"]     = new JsonObject { ["type"] = "agentMessage", ["id"] = "m1", ["text"] = "after the resume" },
+            }),
+        };
+        var (runtime, _, _) = Build(_ => fake, Launch(resumeSessionId: "thread-abc"), emitEnvelopes: true);
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        var texts = new List<string?>();
+        var deadline = DateTime.UtcNow + HangGuard;
+        while (!texts.Contains("after the resume") && DateTime.UtcNow < deadline) {
+            texts.AddRange(DrainAvailable(runtime).Select(e => e.Text));
+            await Task.Delay(10);
+        }
+
+        await Assert.That(texts.IndexOf("[Request interrupted by user]")).IsGreaterThanOrEqualTo(0);
+        await Assert.That(texts.IndexOf("[Request interrupted by user]")).IsLessThan(texts.IndexOf("after the resume"));
+        await runtime.DisposeAsync();
+    }
+
+    /// <summary>A sub-thread's interrupted turn is not this agent's: only its own thread's turn end records the marker.</summary>
+    [Test]
+    [Arguments("thread-abc", true)]
+    [Arguments("child-thread", false)]
+    public async Task Only_the_agents_own_thread_records_the_interrupt_marker(string threadId, bool marked) {
+        var fake = new FakeCodexAppServer();
+        var (runtime, _, _) = Build(_ => fake, Launch(), emitEnvelopes: true);
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        await fake.SendNotificationAsync("turn/completed", new JsonObject {
+            ["threadId"] = threadId, ["turn"] = new JsonObject { ["id"] = "x", ["status"] = "interrupted", ["items"] = new JsonArray() },
+        });
+        await fake.SendNotificationAsync("item/completed", new JsonObject {
+            ["threadId"] = "thread-abc", ["turnId"] = "y",
+            ["item"]     = new JsonObject { ["type"] = "agentMessage", ["id"] = "m2", ["text"] = "barrier" },
+        });
+        var texts = new List<string?>();
+        var deadline = DateTime.UtcNow + HangGuard;
+        while (!texts.Contains("barrier") && DateTime.UtcNow < deadline) {
+            texts.AddRange(DrainAvailable(runtime).Select(e => e.Text));
+            await Task.Delay(10);
+        }
+
+        await Assert.That(texts.Contains("barrier")).IsTrue();
+        await Assert.That(texts.Contains("[Request interrupted by user]")).IsEqualTo(marked);
+        await runtime.DisposeAsync();
+    }
+
     /// <summary>A stop on a turn whose interrupt goes unanswered still closes the app server's stdin once the
     /// interrupt's bound passes, rather than waiting out the orchestrator's grace and being killed.</summary>
     [Test]
