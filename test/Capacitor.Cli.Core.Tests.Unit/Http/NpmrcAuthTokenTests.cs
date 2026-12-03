@@ -3,8 +3,7 @@ using Capacitor.Cli.Core.Http;
 namespace Capacitor.Cli.Core.Tests.Unit.Http;
 
 /// <summary>The token is the one npm would send the request: the most specific matching entry holding a token,
-/// with its environment references expanded; hosts match in any case, paths exactly, and no token goes over http
-/// except to this machine.</summary>
+/// with its environment references expanded; hosts match in any case, paths exactly, and no token goes over http.</summary>
 public class NpmrcAuthTokenTests {
     static string? Env(string name) => name == "NPM_TOKEN" ? "from-env" : null;
 
@@ -29,7 +28,7 @@ public class NpmrcAuthTokenTests {
     [Arguments("https://npm.example.com/mirror/@kurrent/kcap/", "//npm.example.com/mirror/@kurrent/:_authToken=scoped", "scoped")]
     [Arguments("https://npm.example.com/repo/@kurrent/kcap/", "//npm.example.com/repo//:_authToken=double-slash", null)]
     [Arguments("http://npm.example.com/", "//npm.example.com/:_authToken=cleartext", null)]
-    [Arguments("http://localhost:4873/", "//localhost:4873/:_authToken=loopback", "loopback")]
+    [Arguments("http://localhost:4873/", "//localhost:4873/:_authToken=loopback", null)]
     [Arguments("https://npm.example.com/", "; //npm.example.com/:_authToken=commented", null)]
     [Arguments("https://npm.example.com/", "_authToken=unscoped", null)]
     public async Task The_most_specific_entry_for_the_registry_supplies_the_token(string registry, string npmrc, string? expected) =>

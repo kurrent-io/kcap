@@ -3,7 +3,7 @@ using System.Text;
 namespace Capacitor.Cli.Core.Http;
 
 /// <summary>The bearer token npm itself sends a request: the user config's <c>//host/path/:_authToken</c> entry
-/// with the longest path covering the request's URL, its <c>${VAR}</c> references expanded, sent over https or to this machine.</summary>
+/// with the longest path covering the request's URL, its <c>${VAR}</c> references expanded, sent only over https.</summary>
 public static class NpmrcAuthToken {
     const string Suffix = ":_authToken";
 
@@ -18,9 +18,9 @@ public static class NpmrcAuthToken {
         }
     }
 
-    /// <summary>None over http except to this machine, where nothing on the network can read it.</summary>
+    /// <summary>None over plain http, which carries it in the clear, through any proxy even to this machine.</summary>
     public static string? Find(Uri request, string npmrc, Func<string, string?> env) {
-        if (request.Scheme != Uri.UriSchemeHttps && !(request.Scheme == Uri.UriSchemeHttp && request.IsLoopback)) return null;
+        if (request.Scheme != Uri.UriSchemeHttps) return null;
 
         var    target  = AsDirectory($"//{request.Authority}{request.AbsolutePath}");
         string? token  = null;
