@@ -58,6 +58,9 @@ public sealed class CliTelemetry {
     /// saved after it.</summary>
     volatile int            _optOuts;
 
+    /// <summary>Runs between reading the saved choice and acting on it; lets a test land a switch in that window.</summary>
+    internal Action?        AfterChoiceRead;
+
     /// <summary>
     /// Guards <see cref="_shared"/>, which is written after construction as well as during it: the
     /// loopback browser's background wait merges the returned web identity whenever the browser
@@ -176,7 +179,7 @@ public sealed class CliTelemetry {
     /// The saved choice and opt-out count, or null when the file cannot be read: it may hold an opt-out, so nothing is
     /// sent on it, but a read that fails for a moment is not an opt-out either.
     static (bool Enabled, int OptOuts)? SavedConsent(ConfigRoot config, TelemetryHost host) =>
-        TelemetryState.TryRead(config) is { } state ? (TelemetrySettings.Resolve(state.Enabled, host).Enabled, state.OptOuts) : null;
+        TelemetryState.TryRead(config) is { OptOuts: { } optOuts } state ? (TelemetrySettings.Resolve(state.Enabled, host).Enabled, optOuts) : null;
 
     /// <param name="sink">
     /// Invoked only when the facade comes up live, so a run that is opted out builds no HTTP
@@ -461,8 +464,10 @@ public sealed class CliTelemetry {
         var reported = false;
         try {
             lock (_sinkGate) {
-                saved = TelemetryState.SetEnabled(true, config);
-                if (saved && Resume() && _unsaved != UnsavedConsent.Pending && !EnvironmentDecides()) {
+                saved = TelemetryState.Switch(true, config, out var was);
+                // A live app may not have noticed an opt-out saved elsewhere yet; ending it is a switch all the same.
+                var switched = saved && (Resume() || (was == false && Enabled && Restart(out _)));
+                if (switched && _unsaved != UnsavedConsent.Pending && !EnvironmentDecides()) {
                     _sink.Enqueue(Stamp(UsageDataSwitchedEvent.Spec.Name, new UsageDataSwitchedEvent(UsageDataState.On, via).Properties()));
                     reported = true;
                 }
@@ -540,17 +545,20 @@ public sealed class CliTelemetry {
     bool StillWaiting() {
         if (_unsaved != UnsavedConsent.Pending) return false;
 
-        switch (_root is null ? null : TelemetryState.TryRead(_root)) {
+        var seen   = _sink;
+        var choice = _root is null ? null : TelemetryState.TryRead(_root);
+        AfterChoiceRead?.Invoke();
+        switch (choice) {
             case { Enabled: true } state when state.OptOuts == _optOuts:
                 _choiceOpen = false;
                 _unsaved    = UnsavedConsent.Share;
                 return false;
             // Opted out and back in: what was held goes, and what others spooled since the opt-in stays.
             case { Enabled: true }:
-                StopOnSavedOptOut(keepSpool: true);
+                StopOnSavedOptOut(seen, keepSpool: true);
                 return true;
             case { Enabled: false }:
-                StopOnSavedOptOut();
+                StopOnSavedOptOut(seen);
                 return true;
             default:
                 return true;
@@ -569,11 +577,14 @@ public sealed class CliTelemetry {
             return true;
         }
 
-        switch (SavedConsent(_config, Host)) {
+        var seen   = _sink;
+        var choice = SavedConsent(_config, Host);
+        AfterChoiceRead?.Invoke();
+        switch (choice) {
             case null:
                 return false;
             case { Enabled: false }:
-                StopOnSavedOptOut();
+                StopOnSavedOptOut(seen);
                 return false;
             case { } consent when consent.OptOuts != _optOuts:
                 if (!Restart(out optOuts)) return false;
@@ -590,6 +601,7 @@ public sealed class CliTelemetry {
         // The spool is shared, and what other processes put there now is theirs, under the new id.
         try {
             lock (_sinkGate) {
+                if (!ReferenceEquals(_sink, seen)) return false;
                 _sink.Abandon();
                 _resumeOnSavedOptIn = false;
                 Enabled             = false;
@@ -617,9 +629,14 @@ public sealed class CliTelemetry {
         }
     }
 
-    void StopOnSavedOptOut(bool keepSpool = false) {
-        EndWait();
-        Stop(resumeOnSavedOptIn: true, keepSpool);
+    /// <param name="seen">The sink current when the opt-out was read: one swapped since was built under a newer choice,
+    /// such as an opt-in saved in between, and is left running.</param>
+    void StopOnSavedOptOut(ITelemetrySink seen, bool keepSpool = false) {
+        lock (_sinkGate) {
+            if (!ReferenceEquals(_sink, seen)) return;
+            EndWait();
+            Stop(resumeOnSavedOptIn: true, keepSpool);
+        }
     }
 
     /// A saved opt-out ends a wait on the choice, so an opt-in after it is a switch back on.

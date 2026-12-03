@@ -53,6 +53,24 @@ public class McpUsageLedgerTests {
         await Assert.That(SavedFiles).IsEmpty();
     }
 
+    /// <summary>An older build switching usage data off and on again leaves a file with no opt-out count and this ledger
+    /// untouched: what was saved before, or counted in a process still running, is dropped rather than sent.</summary>
+    [Test]
+    public async Task Usage_from_before_an_older_build_switched_usage_data_off_and_on_is_dropped() {
+        TelemetryState.SetEnabled(true, Config.Root);
+        var saved = Ledger();
+        saved.Record("search_memories", ok: true, TimeSpan.Zero);
+        saved.Save();
+        var running = Ledger();
+        running.Record("save_memory", ok: true, TimeSpan.Zero);
+
+        await File.WriteAllTextAsync(Config.Root.Path("telemetry.json"), """{"enabled":true,"notice_shown":true}""");
+        running.Save();
+
+        await Assert.That(TakeDue(Day.AddDays(1))).IsEmpty();
+        await Assert.That(SavedFiles).IsEmpty();
+    }
+
     [Test]
     public async Task Today_is_not_due() {
         var ledger = Ledger();

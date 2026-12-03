@@ -3,8 +3,9 @@ using System.Text.Json;
 namespace Capacitor.Cli.Core.Telemetry;
 
 /// <summary>On-disk shape of <c>telemetry.json</c>.</summary>
-/// <param name="OptOuts">How many opt-outs were ever saved: a process counting across one sees it change.</param>
-public readonly record struct TelemetryStateFile(bool? Enabled, bool NoticeShown, int OptOuts = 0);
+/// <param name="OptOuts">How many opt-outs were ever saved: a process counting across one sees it change. Null in a file
+/// an older build wrote, which <see cref="TelemetryState.TryRead"/> takes over before anyone reads it.</param>
+public readonly record struct TelemetryStateFile(bool? Enabled, bool NoticeShown, int? OptOuts = null);
 
 /// <summary>
 /// Owns <c>telemetry.json</c> in the CLI config directory: the persisted enable flag and the
@@ -28,17 +29,22 @@ public static class TelemetryState {
 
     static string StatePath(ConfigRoot config) => config.Path(StateFileName);
 
-    public static TelemetryStateFile Read(ConfigRoot config) => TryRead(config) ?? default;   // corrupt or locked → defaults, never throw
+    /// <summary>A device that has never saved a choice.</summary>
+    static readonly TelemetryStateFile NothingSaved = new(null, false, 0);
+
+    public static TelemetryStateFile Read(ConfigRoot config) => TryRead(config) ?? NothingSaved;   // corrupt or locked → defaults, never throw
 
     /// <summary>The saved state, defaults when nothing is saved, or null when a saved file cannot be read:
-    /// for a caller that must not mistake an opt-out it cannot read for no choice at all.</summary>
+    /// for a caller that must not mistake an opt-out it cannot read for no choice at all. Its opt-out count is never
+    /// null: a file an older build wrote is taken over first, which clears the spools and ledger and rewrites the file.</summary>
     public static TelemetryStateFile? TryRead(ConfigRoot config) {
         // Read outright rather than asked whether it exists, which answers false for a file it cannot see.
         try {
-            var json = File.ReadAllText(StatePath(config));
-            return JsonSerializer.Deserialize(json, CapacitorJsonContext.Default.TelemetryStateFile);
+            var json  = File.ReadAllText(StatePath(config));
+            var state = JsonSerializer.Deserialize(json, CapacitorJsonContext.Default.TelemetryStateFile);
+            return state.OptOuts is null ? TakeOver(config) : state;
         } catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) {
-            return default(TelemetryStateFile);
+            return NothingSaved;
         } catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
             return null;
         }
@@ -54,17 +60,53 @@ public static class TelemetryState {
     /// </summary>
     /// <returns>Whether the choice was written: every write failure is swallowed, so a caller that must
     /// not report an unsaved choice as saved reads it here.</returns>
-    public static bool SetEnabled(bool enabled, ConfigRoot config) {
-        bool? was = null;
+    public static bool SetEnabled(bool enabled, ConfigRoot config) => Switch(enabled, config, out _);
+
+    /// <summary><see cref="SetEnabled"/>, telling the caller what it replaced.</summary>
+    /// <param name="was">The choice saved before this one, null when none was or it could not be read.</param>
+    public static bool Switch(bool enabled, ConfigRoot config, out bool? was) {
+        bool? before = null;
         var saved = Mutate(config, state => {
-            was = state?.Enabled;
-            var current = state ?? default;
+            before = state?.Enabled;
+            // One it cannot read may be an older build's, too.
+            var current = state is { OptOuts: not null } read ? read : TakenOver(config, state ?? NothingSaved);
             return current with { Enabled = enabled, OptOuts = enabled ? current.OptOuts : current.OptOuts + 1 };
         });
         // Cleared again when the opt-out ends: another process may have spooled during it.
-        if (!enabled || (saved && was == false)) TelemetrySpool.ClearAll(config);
+        if (!enabled || (saved && before == false)) TelemetrySpool.ClearAll(config);
 
+        was = before;
         return saved;
+    }
+
+    /// <summary>
+    /// Takes over a file an older build wrote. That build saves no opt-out count, and its opt-out clears neither this
+    /// build's spool nor the MCP ledger, so both are cleared before the file is stamped. Null when it cannot be done.
+    /// </summary>
+    static TelemetryStateFile? TakeOver(ConfigRoot config) {
+        TelemetryStateFile? taken = null;
+        var saved = Mutate(config, state => {
+            if (state is not { } current) return null;
+            // Another process took it over first.
+            if (current.OptOuts is not null) {
+                taken = current;
+                return null;
+            }
+            return taken = TakenOver(config, current);
+        });
+        return saved ? taken : null;
+    }
+
+    /// <summary>
+    /// Clears what an older build left and stamps a count no process can hold. Counts this build saves start at 0 and
+    /// rise by one per opt-out, so seconds since 2026 match none a running process or ledger file remembers, and each
+    /// take-over stamps more than the last unless the clock went back.
+    /// </summary>
+    static TelemetryStateFile TakenOver(ConfigRoot config, TelemetryStateFile state) {
+        TelemetrySpool.ClearAll(config);
+        var seconds = (TimeProvider.System.GetUtcNow() - new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero)).TotalSeconds;
+
+        return state with { OptOuts = (int)Math.Clamp(seconds, 1_000_000, int.MaxValue / 2) };
     }
 
     /// <returns>Whether this call set the marker: false when it was already set, so of processes racing
@@ -128,7 +170,7 @@ public static class TelemetryState {
         try {
             return JsonSerializer.Deserialize(File.ReadAllText(path), CapacitorJsonContext.Default.TelemetryStateFile);
         } catch (Exception e) when (e is FileNotFoundException or DirectoryNotFoundException) {
-            return default(TelemetryStateFile);
+            return NothingSaved;
         } catch (Exception e) when (e is JsonException or IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException) {
             return null;
         }

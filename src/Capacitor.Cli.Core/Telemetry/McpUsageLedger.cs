@@ -53,7 +53,7 @@ public sealed class McpUsageLedger(
             lock (_gate) {
                 // Counting that begins while usage data is off is marked to drop: it may outlast the opt-out's own count.
                 if (_counts.Count == 0)
-                    _optOutsAtStart = TelemetryState.TryRead(config) is { Enabled: not false } state ? state.OptOuts : -1;
+                    _optOutsAtStart = TelemetryState.TryRead(config) is { Enabled: not false, OptOuts: { } count } ? count : -1;
                 if (!_counts.TryGetValue(key, out var counts)) _counts[key] = counts = new Counts();
                 counts.Add(ok, DurationBuckets.From(duration));
                 newDay   = _lastDay is { } last && last != day;
@@ -77,7 +77,7 @@ public sealed class McpUsageLedger(
                 (optOutsAtStart, _optOutsAtStart) = (_optOutsAtStart, null);
             }
 
-            if (TelemetryState.TryRead(config) is not { Enabled: not false } state || state.OptOuts != optOutsAtStart) return;
+            if (TelemetryState.TryRead(config) is not { Enabled: not false, OptOuts: { } optOuts } || optOuts != optOutsAtStart) return;
 
             foreach (var day in taken.GroupBy(c => c.Key.Day)) {
                 var tools = new JsonObject();
@@ -86,7 +86,7 @@ public sealed class McpUsageLedger(
                 var file = Path.Combine(EndpointDirectory(config, endpoint), day.Key.ToString(DayFormat, CultureInfo.InvariantCulture),
                                         $"{_server}-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
                 var json = new JsonObject {
-                    ["server"] = _server, ["org"] = org, ["edition"] = edition.Wire(), ["opt_outs"] = state.OptOuts, ["tools"] = tools,
+                    ["server"] = _server, ["org"] = org, ["edition"] = edition.Wire(), ["opt_outs"] = optOuts, ["tools"] = tools,
                 }.ToJsonString();
 
                 // A second try, for a taker that removed the day's directory between the two steps.
@@ -99,7 +99,7 @@ public sealed class McpUsageLedger(
                 }
 
                 // An opt-out saved after the check above may have cleared the ledger before this write landed.
-                if (TelemetryState.TryRead(config) is { } after && (after.Enabled == false || after.OptOuts != state.OptOuts))
+                if (TelemetryState.TryRead(config) is { } after && (after.Enabled == false || after.OptOuts != optOuts))
                     try { File.Delete(file); } catch { /* ignored */ }
             }
         } catch { /* ignored */ }
@@ -114,7 +114,7 @@ public sealed class McpUsageLedger(
 
         try {
             using var taking = config.AcquireLock(TakeLock, TimeSpan.Zero);
-            if (TelemetryState.TryRead(config) is not { } state) return [];
+            if (TelemetryState.TryRead(config) is not { OptOuts: { } optOuts }) return [];
 
             var root = EndpointDirectory(config, endpoint);
             if (!Directory.Exists(root)) return [];
@@ -135,7 +135,7 @@ public sealed class McpUsageLedger(
                     if (Claim(file, now) is not { } claimed) continue;
 
                     try {
-                        if (Read(claimed) is not { } read || read.OptOuts != state.OptOuts) continue;
+                        if (Read(claimed) is not { } read || read.OptOuts != optOuts) continue;
 
                         foreach (var (tool, counts) in read.Tools) {
                             var key = (day, read.Org, read.Edition, read.Server, tool);

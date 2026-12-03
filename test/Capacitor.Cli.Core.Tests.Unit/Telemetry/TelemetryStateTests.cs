@@ -13,6 +13,35 @@ public class TelemetryStateTests {
         await Assert.That(state.NoticeShown).IsFalse();
     }
 
+    /// <summary>An older build writes no opt-out count and clears neither the events spool nor the MCP ledger on an
+    /// opt-out. A file it wrote is taken over once: both are cleared, and it is stamped with a count of its own.</summary>
+    [Test]
+    public async Task A_file_an_older_build_wrote_is_taken_over_once_clearing_what_it_left() {
+        await File.WriteAllTextAsync(Config.Root.Path("telemetry.json"), """{"enabled":true,"notice_shown":true}""");
+        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", [], DateTimeOffset.UnixEpoch)]);
+        Directory.CreateDirectory(Config.PathTo(McpUsageLedger.DirectoryName, "default"));
+
+        var first  = TelemetryState.TryRead(Config.Root);
+        var second = TelemetryState.TryRead(Config.Root);
+
+        await Assert.That(first?.OptOuts).IsNotEqualTo(0);
+        await Assert.That(second?.OptOuts).IsEqualTo(first?.OptOuts);
+        await Assert.That(second?.Enabled).IsTrue();
+        await Assert.That(second?.NoticeShown).IsTrue();
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
+        await Assert.That(Directory.Exists(Config.PathTo(McpUsageLedger.DirectoryName))).IsFalse();
+    }
+
+    /// <summary>No saved file is a device that has never chosen, not one an older build wrote: nothing is cleared.</summary>
+    [Test]
+    public async Task No_saved_file_reads_as_no_opt_out_and_clears_nothing() {
+        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", [], DateTimeOffset.UnixEpoch)]);
+
+        await Assert.That(TelemetryState.TryRead(Config.Root)?.OptOuts).IsEqualTo(0);
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll().Count).IsEqualTo(1);
+        await Assert.That(File.Exists(Config.Root.Path("telemetry.json"))).IsFalse();
+    }
+
     [Test]
     public async Task Set_enabled_persists_and_survives_reread() {
         TelemetryState.SetEnabled(false, Config.Root);

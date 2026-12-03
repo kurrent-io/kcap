@@ -360,7 +360,7 @@ public class DesktopTelemetryTests {
     public async Task A_sink_built_before_an_opt_out_sends_nothing_and_leaves_the_spool() {
         TelemetryState.SetEnabled(true, Config.Root);
         var handler = new BatchHandler();
-        var consent = CliTelemetry.SinkConsent(Config.Root, default, TelemetryState.Read(Config.Root).OptOuts);
+        var consent = CliTelemetry.SinkConsent(Config.Root, default, TelemetryState.Read(Config.Root).OptOuts!.Value);
         var client  = new TelemetryClient(handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System, consent);
         client.Enqueue(DesktopEvent(At(1)));
 
@@ -396,6 +396,32 @@ public class DesktopTelemetryTests {
         await Assert.That(handler.Batches.SelectMany(b => b.Events).ToList()).IsEquivalentTo(new List<DateTimeOffset> { At(2) });
     }
 
+    /// <summary>An older build clears none of this build's spool on an opt-out: an app starting after it switched usage
+    /// data off and on again sends nothing spooled before, and one running throughout sends nothing it held.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task What_was_held_across_an_older_builds_opt_out_is_not_sent(bool startedAfter) {
+        TelemetryState.SetEnabled(true, Config.Root);
+        if (startedAfter) {
+            TelemetrySpool.For(Config.Root).Append([DesktopEvent(At(1))]);
+            await File.WriteAllTextAsync(Config.Root.Path("telemetry.json"), """{"enabled":true,"notice_shown":true}""");
+        }
+        var handler   = new BatchHandler();
+        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, optOuts => new TelemetryClient(
+            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System,
+            CliTelemetry.SinkConsent(Config.Root, default, optOuts)));
+        if (!startedAfter) {
+            telemetry.Capture(new FirstRunEvent(), At(1));
+            await File.WriteAllTextAsync(Config.Root.Path("telemetry.json"), """{"enabled":true,"notice_shown":true}""");
+        }
+
+        telemetry.Capture(new FirstRunEvent(), At(2));
+        await telemetry.FlushAndClose();
+
+        await Assert.That(handler.Batches.SelectMany(b => b.Events).ToList()).IsEquivalentTo(new List<DateTimeOffset> { At(2) });
+    }
+
     static TelemetryEvent DesktopEvent(DateTimeOffset at) => new("first_run", new JsonObject { ["source"] = "desktop" }, at);
 
     /// <summary>An app that was waiting on a choice when the user switched usage data off reports switching it back on:
@@ -416,6 +442,53 @@ public class DesktopTelemetryTests {
         var switches = sink.Sent.SelectMany(f => f.Events).Where(e => e.Name == "usage_data_switched").ToList();
         await Assert.That(switches.Select(e => e.Properties["state"]!.GetValue<string>()).ToList())
             .IsEquivalentTo(new List<string> { "on" });
+    }
+
+    /// <summary>A capture that read an opt-out saved elsewhere does not stop the app after the user switched usage
+    /// data back on in the meantime: the switch's report goes out and the app keeps sending.</summary>
+    [Test]
+    public async Task An_opt_out_read_before_the_user_switches_back_on_leaves_the_resumed_app_running() {
+        var sinks     = new List<RecordingTelemetrySink>();
+        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, () => {
+            var built = new RecordingTelemetrySink();
+            sinks.Add(built);
+            return built;
+        });
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        TelemetryState.SetEnabled(false, Config.Root);
+        telemetry.AfterChoiceRead = () => {
+            telemetry.AfterChoiceRead = null;
+            telemetry.Capture(new SetupEditionOfferedEvent());
+            telemetry.OptIn(Config.Root, UsageDataVia.DesktopSettings);
+        };
+
+        telemetry.Capture(new SetupWorkspaceOfferedEvent());
+        await WaitFor(() => Sent().Contains("usage_data_switched"));
+        telemetry.Capture(new FirstRunEvent());
+        await telemetry.FlushAndClose();
+
+        await Assert.That(telemetry.Enabled).IsTrue();
+        await Assert.That(Sent()).IsEquivalentTo(new List<string> { "usage_data_switched", "first_run" });
+
+        List<string> Sent() => [.. sinks.ToList().SelectMany(k => k.Sent).SelectMany(f => f.Events).Select(e => e.Name)];
+    }
+
+    /// <summary>Switching usage data on in the app ends an opt-out saved elsewhere that the app had not yet noticed, so
+    /// it reports the switch; what it held from before the opt-out stays unsent.</summary>
+    [Test]
+    public async Task Switching_on_over_an_unnoticed_opt_out_saved_elsewhere_reports_the_switch() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        telemetry.Capture(new SetupEditionOfferedEvent());
+        TelemetryState.SetEnabled(false, Config.Root);
+
+        telemetry.OptIn(Config.Root, UsageDataVia.DesktopSettings);
+        await WaitFor(() => sink.Sent.Count > 0);
+        await telemetry.FlushAndClose();
+
+        var sent = sink.Sent.SelectMany(f => f.Events).ToList();
+        await Assert.That(sent.Select(e => e.Name).ToList()).IsEquivalentTo(new List<string> { "usage_data_switched" });
+        await Assert.That(sent.Single().Properties["state"]!.GetValue<string>()).IsEqualTo("on");
     }
 
     /// <summary>An opt-out the app could not save stops it for the run: a choice that reads as on again does not undo it.</summary>

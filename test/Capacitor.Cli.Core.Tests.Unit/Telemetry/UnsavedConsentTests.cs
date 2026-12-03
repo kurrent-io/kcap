@@ -31,7 +31,7 @@ public class UnsavedConsentTests {
         await Assert.That(probe.Names).Contains("setup_edition_offered");
         await Assert.That(probe.Names).DoesNotContain("first_run");
         await Assert.That(probe.Telemetry.NoticeDue(Config.Root)).IsFalse();
-        await Assert.That(TelemetryState.Read(Config.Root)).IsEqualTo(default(TelemetryStateFile));
+        await Assert.That(TelemetryState.Read(Config.Root)).IsEqualTo(new TelemetryStateFile(null, false, 0));
     }
 
     /// <summary>A run that cannot ask, such as <c>kcap setup --local --yes --no-prompt</c>, never settles: what it
