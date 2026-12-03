@@ -10,6 +10,11 @@
       "work_item_id": "wi_01J8Z3K4M5N6P7Q8R9S0T1V2W3",
       "work_item_url": "https://kcap.example.com/work-items/wi_01J8Z3K4M5N6P7Q8R9S0T1V2W3",
       "key": "APP-412",
+      "seed": {
+        "kind": "issue",
+        "provider": "tracker",
+        "value": "APP-412"
+      },
       "title": "Retry uploads that time out",
       "overview": "Uploads that hit the gateway timeout are dropped without a trace. Retry them with backoff and report the last failure.",
       "state": "in_flight",

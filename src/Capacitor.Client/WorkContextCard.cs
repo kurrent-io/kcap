@@ -16,6 +16,9 @@ public sealed record WorkContextCard(
     /// once the viewer changes.
     internal IReadOnlyList<WorkItemContributorDto> ContributorRows { get; init; } = [];
 
+    /// The key the server keyed the item on, which may be a pull request rather than any of its issues.
+    public WorkItemKeyDto? SeedKey { get; init; }
+
     public static WorkContextCard Empty(WorkContextPhase phase) =>
         new(phase, false, null, null, null, "", null, null, null, [], [], "none", [], [], null, [], 0, null);
 
@@ -34,8 +37,7 @@ public sealed record WorkContextCard(
     /// A short key carries no repository, so only the identity names the primary issue.
     WorkContextIssue? SeedIssue => Issues.FirstOrDefault(IsSeed);
 
-    /// Whether the issue is the item's own key.
-    public bool IsSeed(WorkContextIssue issue) => string.Equals(issue.Identity, SeedIssueIdentity, StringComparison.Ordinal);
+    bool IsSeed(WorkContextIssue issue) => string.Equals(issue.Identity, SeedIssueIdentity, StringComparison.Ordinal);
 
     static bool HasFallbackTitle(WorkContextIssue issue) =>
         issue.Title.Length == 0 || string.Equals(issue.Title, issue.Key, StringComparison.OrdinalIgnoreCase)

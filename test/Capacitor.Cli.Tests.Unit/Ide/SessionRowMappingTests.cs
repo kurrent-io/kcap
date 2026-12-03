@@ -119,8 +119,18 @@ public class SessionRowMappingTests {
         await Assert.That(Map(Row(status: status)).Status).IsEqualTo(expected);
 
     [Test]
+    [Arguments("review-flow", "review_flow")]
+    [Arguments("review", "review")]
+    [Arguments("terminal", "terminal")]
+    public async Task Known_kinds_go_out_as_snake_case_names_and_others_as_sent(string kind, string expected) =>
+        await Assert.That(Map(Row() with { Kind = kind }).Kind).IsEqualTo(expected);
+
+    [Test]
     public async Task A_server_row_names_the_daemon_machine_and_account_it_was_recorded_by() {
-        var row = Map(Row(AgentOrigin.Server) with { AccountId = null, DaemonName = "recorded-daemon-1" });
+        var row = Map(AgentRow.FromServer(new RepoSessionDto {
+            SessionId = "session-1", Status = "active", AccessLevel = "full", StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
+            Recording = new RepoSessionRecordingDto { MachineId = "recorded-machine-1", DaemonName = "recorded-daemon-1", AccountId = "recorded-account-1" },
+        }, hostedPresentation: false));
 
         await Assert.That(row.DaemonName).IsEqualTo("recorded-daemon-1");
         await Assert.That(row.MachineId).IsEqualTo("recorded-machine-1");

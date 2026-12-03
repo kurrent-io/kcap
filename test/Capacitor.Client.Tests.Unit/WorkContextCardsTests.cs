@@ -143,7 +143,6 @@ public class WorkContextCardsTests {
 
         await Assert.That(card.DisplayTitle).IsEqualTo("Tracker title");
         await Assert.That(card.Issues.Count).IsEqualTo(1);
-        await Assert.That(card.IsSeed(card.Issues[0])).IsTrue();
         await Assert.That(card.SeparateIssues).IsEmpty();
     }
 
@@ -155,7 +154,24 @@ public class WorkContextCardsTests {
 
         await Assert.That(card.Parts.Single().WorkItemId).IsEqualTo("p1");
         await Assert.That(card.Issues.Single() is { Kind: "issue", Provider: "github", Value: "github:o/r#42" }).IsTrue();
-        await Assert.That(card.IsSeed(card.Issues.Single())).IsFalse();
+        await Assert.That(card.Issues.Single().IsSeed).IsFalse();
+    }
+
+    /// The server marks the link the item is keyed on; a key that is a pull request is carried whole, since no issue is it.
+    [Test]
+    public async Task The_seed_is_the_servers_mark_and_the_key_is_kept_whole() {
+        var key = new WorkItemKeyDto { ShortKey = "!7", Provider = "gitlab", Kind = "pr", Value = "gitlab:o/r!7" };
+        var card = Apply(Loading, ReadyWith(Row("w1", "t"), Item() with {
+            Key = key,
+            Links = [
+                Issue("#42", "https://example.test/o/r/issues/42", "First", "github:o/r#42") with { IsSeed = true },
+                Issue("#42", "https://EXAMPLE.test/o/r/issues/42", "Again", "github:O/R#42"),
+                Issue("#43", "https://example.test/o/r/issues/43", "Second", "github:o/r#43"),
+            ],
+        }));
+
+        await Assert.That(card.SeedKey).IsEqualTo(key);
+        await Assert.That(card.Issues.Select(i => i.IsSeed)).IsEquivalentTo(new[] { true, false }, CollectionOrdering.Matching);
     }
 
     [Test]

@@ -1,7 +1,8 @@
 namespace Capacitor.Cli.Ide;
 
 /// <param name="Origin"><c>local</c>, <c>remote</c>, <c>pending</c> or <c>server</c>.</param>
-/// <param name="Kind"><c>agent</c>, <c>attached</c> or <c>session</c>, or a kind the services added since.</param>
+/// <param name="Kind"><c>agent</c>, <c>review</c>, <c>review_flow</c>, <c>attached</c> or <c>session</c>, or a kind the
+/// services added since.</param>
 /// <param name="Status"><c>starting</c>, <c>running</c>, <c>idle</c>, <c>completed</c>, <c>failed</c>, <c>interrupted</c>,
 /// <c>resuming</c>, <c>daemon_down</c> or <c>parked</c>, or a status the services added since. Whether the session has
 /// ended is <paramref name="IsEnded"/>.</param>

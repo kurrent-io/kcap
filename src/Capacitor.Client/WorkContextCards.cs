@@ -59,6 +59,7 @@ public static class WorkContextCards {
         WorkItemContributorDto[] rows = [.. item.Contributors];
         return card with {
             SeedIssueIdentity = item.Key is { } seed ? SeedIdentity(seed) : null,
+            SeedKey = item.Key,
             Key = key,
             Title = string.Equals(title, key, StringComparison.OrdinalIgnoreCase) ? "" : title,
             Overview = item.IsOverviewMechanical ? null : FirstNonBlank(item.Overview),
@@ -72,7 +73,7 @@ public static class WorkContextCards {
     }
 
     static WorkContextCard ClearItem(WorkContextCard card) => card with {
-        SeedIssueIdentity = null, Key = null, Title = "", Overview = null, StateKind = null,
+        SeedIssueIdentity = null, SeedKey = null, Key = null, Title = "", Overview = null, StateKind = null,
         Parts = [], Issues = [], ContributorRows = [], Contributors = [], SessionCount = 0,
     };
 
@@ -104,12 +105,17 @@ public static class WorkContextCards {
         var issues = new List<WorkContextIssue>();
         foreach (var link in links) {
             var identity = IssueIdentity(link.Kind, link.Provider, link.Value);
-            if (issues.Exists(issue =>
-                    link.Url is { Length: > 0 } url && issue.Url is { Length: > 0 } existing
-                        && string.Equals(existing, url, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(issue.Identity, identity, StringComparison.Ordinal)))
+            var same = issues.FindIndex(issue =>
+                link.Url is { Length: > 0 } url && issue.Url is { Length: > 0 } existing
+                    && string.Equals(existing, url, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(issue.Identity, identity, StringComparison.Ordinal));
+            if (same >= 0) {
+                // The collapsed link may be the one the server marked.
+                if (link.IsSeed) issues[same] = issues[same] with { IsSeed = true };
                 continue;
-            issues.Add(new WorkContextIssue(link.ShortKey, FirstNonBlank(link.Title) ?? "", link.Url, link.State, link.Kind, link.Provider, link.Value));
+            }
+            issues.Add(new WorkContextIssue(
+                link.ShortKey, FirstNonBlank(link.Title) ?? "", link.Url, link.State, link.Kind, link.Provider, link.Value, link.IsSeed));
         }
         return [.. issues];
     }

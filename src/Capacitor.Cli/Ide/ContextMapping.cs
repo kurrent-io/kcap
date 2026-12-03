@@ -15,6 +15,7 @@ internal static class ContextMapping {
         WorkItemId: card.PrimaryId,
         WorkItemUrl: WorkItemUrl(card.PrimaryId, serverUrl),
         Key: card.Key,
+        Seed: card.SeedKey is { } seed ? new WorkKey(seed.Kind, seed.Provider, seed.Value) : null,
         Title: card.DisplayTitle,
         Overview: card.Overview,
         State: card.StateKind,
@@ -23,7 +24,7 @@ internal static class ContextMapping {
         Blocks: [.. card.Blocks.Select(Ref)],
         Cycle: card.Cycle,
         Parts: [.. card.Parts.Select(part => new WorkPart(part.WorkItemId, part.Title, Mark(part.Mark)))],
-        Issues: [.. card.Issues.Select(issue => new WorkIssue(issue.Key, issue.Title, issue.Url, issue.Kind, issue.Provider, issue.Value, card.IsSeed(issue)))],
+        Issues: [.. card.Issues.Select(issue => new WorkIssue(issue.Key, issue.Title, issue.Url, issue.Kind, issue.Provider, issue.Value, issue.IsSeed))],
         People: [.. card.Contributors.Select(Person)],
         SessionCount: card.SessionCount);
 

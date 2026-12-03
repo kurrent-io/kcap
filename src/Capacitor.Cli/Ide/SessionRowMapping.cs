@@ -11,7 +11,7 @@ internal static class SessionRowMapping {
         Origin: Origin(row.Origin),
         Id: row.Id,
         SessionId: row.SessionId,
-        Kind: row.Kind,
+        Kind: Kind(row.Kind),
         Vendor: row.Vendor,
         Status: Status(row.Status),
         Title: row.Title,
@@ -43,7 +43,9 @@ internal static class SessionRowMapping {
 
     static bool IsLocal(AgentRow row) => row.Origin is AgentOrigin.Local or AgentOrigin.Pending;
 
-    // A status added later goes out as the services' own word.
+    // A kind or status added later goes out as the services' own word.
+    static string Kind(string kind) => kind == "review-flow" ? "review_flow" : kind;
+
     static string Status(string status) => status switch {
         "Starting"                 => "starting",
         "Running"                  => "running",
