@@ -565,6 +565,53 @@ public class CodexAppServerHostedAgentRuntimeTests {
         await runtime.DisposeAsync();
     }
 
+    /// <summary>An Escape that lands while the turn/start is still unanswered has no turn id to send; it is held and
+    /// sent for that turn as soon as the start names it.</summary>
+    [Test]
+    public async Task Escape_before_the_turn_start_is_answered_interrupts_that_turn_once_started() {
+        var fake = new FakeCodexAppServer { HoldTurnOpen = true, HoldTurnStartResponse = new(TaskCreationOptions.RunContinuationsAsynchronously) };
+        var (runtime, _, _) = Build(_ => fake, Launch());
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        var first = runtime.SendUserInputAsync("first");
+        await WaitForMethodAsync(fake, "turn/start");
+
+        await runtime.SendSpecialKeyAsync(SpecialKeys.Escape).WaitAsync(HangGuard);
+        fake.HoldTurnStartResponse.SetResult();
+        await first.WaitAsync(HangGuard);
+        await runtime.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        await Assert.That(fake.LastInterruptTurnId).IsEqualTo("turn-1");
+        await runtime.DisposeAsync();
+    }
+
+    /// <summary>The held interrupt belongs to the pending start alone: when that start fails, the next turn runs
+    /// uninterrupted.</summary>
+    [Test]
+    public async Task An_interrupt_held_for_a_turn_start_that_fails_is_dropped() {
+        var fake = new FakeCodexAppServer {
+            HoldTurnOpen = true, FailNextTurnStart = true, HoldTurnStartResponse = new(TaskCreationOptions.RunContinuationsAsynchronously),
+        };
+        var (runtime, _, _) = Build(_ => fake, Launch());
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        var first = runtime.SendUserInputAsync("first");
+        await WaitForMethodAsync(fake, "turn/start");
+
+        await runtime.SendSpecialKeyAsync(SpecialKeys.Escape).WaitAsync(HangGuard);
+        fake.HoldTurnStartResponse.SetResult();
+        await Assert.ThrowsAsync<CodexAppServerRpcException>(() => first.WaitAsync(HangGuard));
+        await runtime.SendUserInputAsync("second").WaitAsync(HangGuard);
+        await runtime.SendUserInputAsync("barrier").WaitAsync(HangGuard);
+
+        await Assert.That(fake.ReceivedMethods).DoesNotContain("turn/interrupt");
+        await fake.CompleteHeldTurnAsync();
+        await runtime.DisposeAsync();
+    }
+
+    static async Task WaitForMethodAsync(FakeCodexAppServer fake, string method) {
+        var deadline = DateTime.UtcNow + HangGuard;
+        while (!fake.ReceivedMethods.Contains(method) && DateTime.UtcNow < deadline) await Task.Delay(10);
+    }
+
     /// <summary>A stop on a turn whose interrupt goes unanswered still closes the app server's stdin once the
     /// interrupt's bound passes, rather than waiting out the orchestrator's grace and being killed.</summary>
     [Test]

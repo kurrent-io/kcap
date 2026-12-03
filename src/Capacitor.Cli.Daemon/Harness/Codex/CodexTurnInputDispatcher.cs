@@ -28,6 +28,8 @@ internal sealed class CodexTurnInputDispatcher {
     readonly Func<CancellationToken, Task>? _compact;
     // Notified (true/false) as a turn becomes active / goes idle — drives the runtime's turn-in-flight clock.
     readonly Action<bool>?     _onTurnInFlight;
+    // Handed the turn id of a started turn an interrupt was asked for while its turn/start was pending.
+    readonly Action<string>?   _onDeferredInterrupt;
     readonly ILogger           _logger;
     readonly CancellationToken _ct;
 
@@ -46,12 +48,15 @@ internal sealed class CodexTurnInputDispatcher {
     string?   _compactionTurnId;        // the turn a pending thread/compact/start started, once turn/started names it
     bool      _compactionEndedEarly;    // that turn completed before the request's response landed
     InputItem? _compacting;             // the compaction whose turn is running
+    bool      _interruptOnStart;        // an interrupt arrived while _pending=Start; applies to that start only
 
     public CodexTurnInputDispatcher(
             Func<string, CancellationToken, Task<CodexTurnStarted>> startTurn,
             Func<string, string, CancellationToken, Task> steerTurn,
             ILogger logger, CancellationToken ct, Action<bool>? onTurnInFlight = null,
-            bool sealedAtStart = false, Func<CancellationToken, Task>? compact = null) {
+            bool sealedAtStart = false, Func<CancellationToken, Task>? compact = null,
+            Action<string>? onDeferredInterrupt = null) {
+        _onDeferredInterrupt = onDeferredInterrupt;
         _startTurn      = startTurn;
         _steerTurn      = steerTurn;
         _compact        = compact;
@@ -78,6 +83,17 @@ internal sealed class CodexTurnInputDispatcher {
 
     /// <summary>The active turn id, or null when idle — the target for a <c>turn/interrupt</c>.</summary>
     public string? CurrentTurnId { get { lock (_gate) return _lifecycle != Lifecycle.Idle ? _activeTurnId : null; } }
+
+    /// <summary>The turn an interrupt should target now, or null. With a <c>turn/start</c> still unanswered, the
+    /// interrupt is held for that turn and handed to the deferred-interrupt callback once its id arrives; a start
+    /// that fails or comes back already ended drops it.</summary>
+    public string? TargetInterrupt() {
+        lock (_gate) {
+            if (_lifecycle != Lifecycle.Idle) return _activeTurnId;
+            if (_pending is Pending.Start && !_faulted) _interruptOnStart = true;
+            return null;
+        }
+    }
 
     /// <summary>Enqueues one input and returns a task that completes when the dispatch carrying it
     /// (a <c>turn/start</c> or an accepted <c>turn/steer</c>) succeeds — the "wait for write" contract.
@@ -239,6 +255,7 @@ internal sealed class CodexTurnInputDispatcher {
                     turnId  = "";
                     _pending = Pending.Start;
                     _completedBeforeStartResp = null;
+                    _interruptOnStart = false;
                 }
             }
 
@@ -260,6 +277,7 @@ internal sealed class CodexTurnInputDispatcher {
         try {
             var started = await _startTurn(item.Text, linked?.Token ?? _ct).ConfigureAwait(false);
             bool carried = false;
+            string? interrupt = null;
             lock (_gate) {
                 // FaultAll may have run during the await; if so the item is already faulted and the
                 // queue cleared — do NOT resurrect Active state or Dequeue an empty queue.
@@ -274,13 +292,20 @@ internal sealed class CodexTurnInputDispatcher {
                     } else {
                         _lifecycle    = Lifecycle.Active;
                         _activeTurnId = started.TurnId;
+                        if (_interruptOnStart) interrupt = started.TurnId;
                     }
                     _queue.Dequeue();
                     carried = true;
                 }
+                _interruptOnStart = false;
             }
             if (carried) item.Ack.TrySetResult(); // the start carried this input (it was the turn's prompt)
+            if (interrupt is not null) {
+                try { _onDeferredInterrupt?.Invoke(interrupt); }
+                catch (Exception ex) { _logger.LogError(ex, "codex app-server: deferred-interrupt callback threw."); }
+            }
         } catch (Exception ex) {
+            lock (_gate) _interruptOnStart = false;
             FailHead(item, ex);
         }
         SignalTransitions();

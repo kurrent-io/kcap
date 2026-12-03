@@ -45,6 +45,10 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
     public (long input, long output, long total)? EmitUsageOnResume;
     public string?     RerouteToModelOnTurn;
     public InterruptReply OnInterrupt = InterruptReply.CompleteTurn;
+    // When set, turn/start is recorded at once but answered only when this completes.
+    public TaskCompletionSource? HoldTurnStartResponse;
+    // The next turn/start is answered with an error once released.
+    public bool        FailNextTurnStart;
 
     // When set, turn/start responds inProgress and does NOT auto-emit turn/completed — the turn stays
     // active so a follow-up input is steered onto it. Complete it with CompleteHeldTurnAsync.
@@ -191,6 +195,13 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
                     LastTurnEffort = ef.GetString();
                 LastTurnStartHadModel = @params.Prop("model") is not null;
                 LastTurnStartModel    = @params.Str("model");
+
+                if (HoldTurnStartResponse is { } held) await held.Task.WaitAsync(ct);
+                if (FailNextTurnStart) {
+                    FailNextTurnStart = false;
+                    await RespondErrorAsync(id, -32603, "turn/start failed", ct);
+                    break;
+                }
 
                 var turnId = "turn-" + _turnStartCount;
                 _lastTurnId = turnId;
