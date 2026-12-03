@@ -27,7 +27,10 @@ public class CanonicalRouteTests {
     static TranscriptBatch Raw(int first, params string[] lines) =>
         new() { SessionId = Session, Lines = lines, LineNumbers = [.. Enumerable.Range(first, lines.Length)] };
 
-    static CanonicalRoute Route() => CanonicalRoute.For("claude", Session, null, true)!;
+    /// A capture that sent every line as written: the test lines hold no secret.
+    static readonly LineCaptureDecider AsWritten = (line, _) => CapturedLine.Kept(line);
+
+    static CanonicalRoute Route() => CanonicalRoute.For("claude", Session, null, true, AsWritten)!;
 
     static string[] Events(CanonicalTranscriptBatch batch) =>
         [.. batch.Events.Select(e => JsonSerializer.Serialize(e, CapacitorJsonContext.Default.CanonicalBatchEvent))];
@@ -185,14 +188,13 @@ public class CanonicalRouteTests {
     static string Large(int n, int parent) =>
         AssistantUsing(n, parent, inputTokens: 7, new string('x', CaptureRule.MaxRecordBytes / CaptureRule.MaxRewriteGrowth));
 
-    /// <summary>Whether a rewrite took this line past the record limit depends on the secrets in it, so without the
-    /// producer's redaction the lines after it cannot be projected as the capture sent them.</summary>
+    /// <summary>Only the producer's capture says what it sent for a line, so without it a replay cannot pass one.</summary>
     [Test]
-    public async Task Without_the_producers_redaction_a_replay_stops_at_a_large_line() {
-        var path  = Tmp.CreateFile("t.jsonl", $"{User(1)}\n{Large(2, 1)}\n{User(3, 2)}\n");
-        var route = Route();
+    public async Task Without_the_producers_capture_a_replay_projects_no_line() {
+        var path  = Tmp.CreateFile("t.jsonl", $"{User(1)}\n{User(2, 1)}\n");
+        var route = CanonicalRoute.For("claude", Session, null, true)!;
 
-        await Assert.That(await route.ReplayAsync(path, 3, CancellationToken.None)).IsFalse();
+        await Assert.That(await route.ReplayAsync(path, 2, CancellationToken.None)).IsFalse();
         await Assert.That(route.Active).IsTrue();
     }
 
@@ -212,27 +214,27 @@ public class CanonicalRouteTests {
         var replayed = CanonicalRoute.For("claude", Session, null, true, (line, ct) => {
             asked.Add((line, ct));
 
-            return LineCapture.Kept;
+            return CapturedLine.Kept(line);
         })!;
 
         await Assert.That(await replayed.ReplayAsync(path, 2, replay.Token)).IsTrue();
         await Assert.That(sent.Events.Single().Usage).IsNull();
         await Assert.That(Events(replayed.Encode(Raw(2, next), null, Received))).IsEquivalentTo(Events(sent));
-        await Assert.That(asked).IsEquivalentTo([(large, replay.Token)]);
+        await Assert.That(asked).IsEquivalentTo([(User(1), replay.Token), (large, replay.Token)], CollectionOrdering.Matching);
     }
 
     /// <summary>The capture sent a capture-loss line, so the line after it carries its usage.</summary>
     [Test]
     public async Task A_large_line_the_producers_redaction_replaces_is_skipped() {
-        var next = AssistantUsing(3, parent: 2, inputTokens: 7, "short");
+        var (large, next) = (Large(2, 1), AssistantUsing(3, parent: 2, inputTokens: 7, "short"));
 
         var live = Route();
         live.Encode(Raw(0, User(1), CaptureLoss), null, Received);
         live.Acknowledged();
         var sent = live.Encode(Raw(2, next), null, Received);
 
-        var path     = Tmp.CreateFile("t.jsonl", $"{User(1)}\n{Large(2, 1)}\n{next}\n");
-        var replayed = CanonicalRoute.For("claude", Session, null, true, (_, _) => LineCapture.Lost)!;
+        var path     = Tmp.CreateFile("t.jsonl", $"{User(1)}\n{large}\n{next}\n");
+        var replayed = CanonicalRoute.For("claude", Session, null, true, (line, _) => line == large ? CapturedLine.Lost : CapturedLine.Kept(line))!;
 
         await Assert.That(await replayed.ReplayAsync(path, 2, CancellationToken.None)).IsTrue();
         await Assert.That(sent.Events.Single().Usage).IsNotNull();
@@ -243,12 +245,15 @@ public class CanonicalRouteTests {
     /// incomplete.</summary>
     [Test]
     public async Task A_replay_stopped_while_a_large_line_is_redacted_is_cancelled() {
-        var       path  = Tmp.CreateFile("t.jsonl", $"{User(1)}\n{Large(2, 1)}\n{User(3, 2)}\n");
+        var       large = Large(2, 1);
+        var       path  = Tmp.CreateFile("t.jsonl", $"{User(1)}\n{large}\n{User(3, 2)}\n");
         using var stop  = new CancellationTokenSource();
-        var       route = CanonicalRoute.For("claude", Session, null, true, (_, _) => {
+        var       route = CanonicalRoute.For("claude", Session, null, true, (line, _) => {
+            if (line != large) return CapturedLine.Kept(line);
+
             stop.Cancel();
 
-            return LineCapture.Undecided;
+            return CapturedLine.Undecided;
         })!;
 
         await Assert.That(() => route.ReplayAsync(path, 3, stop.Token)).Throws<OperationCanceledException>();
@@ -256,8 +261,9 @@ public class CanonicalRouteTests {
 
     [Test]
     public async Task A_large_line_the_producers_redaction_cannot_decide_ends_the_replay() {
-        var path  = Tmp.CreateFile("t.jsonl", $"{User(1)}\n{Large(2, 1)}\n{User(3, 2)}\n");
-        var route = CanonicalRoute.For("claude", Session, null, true, (_, _) => LineCapture.Undecided)!;
+        var large = Large(2, 1);
+        var path  = Tmp.CreateFile("t.jsonl", $"{User(1)}\n{large}\n{User(3, 2)}\n");
+        var route = CanonicalRoute.For("claude", Session, null, true, (line, _) => line == large ? CapturedLine.Undecided : CapturedLine.Kept(line))!;
 
         await Assert.That(await route.ReplayAsync(path, 3, CancellationToken.None)).IsFalse();
     }

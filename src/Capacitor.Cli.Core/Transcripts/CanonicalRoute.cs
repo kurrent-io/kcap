@@ -17,8 +17,8 @@ public sealed class CanonicalRoute {
 
     /// <summary>The route for a source, or null when its lines go raw: a vendor that is not canonical, or a server
     /// that cannot take canonical batches.</summary>
-    /// <param name="decide">The redaction of the producer sending the source's lines, for a replay to decide a line
-    /// <see cref="CaptureRule"/> cannot; without it such a line ends the replay.</param>
+    /// <param name="decide">The capture of the producer sending the source's lines, which a replay projects each line
+    /// through; without it a replay cannot pass a line.</param>
     public static CanonicalRoute? For(string? vendor, string sessionId, string? agentId, bool serverSupports, LineCaptureDecider? decide = null) {
         if (!serverSupports || !CanonicalVendors.Contains(vendor)) return null;
 
@@ -31,9 +31,9 @@ public sealed class CanonicalRoute {
 
     public bool Active { get; private set; } = true;
 
-    /// <summary>Projects the lines the server already holds, so the batches after them project as one uninterrupted
-    /// run would. Lines are the agent's raw ones, read without denying it the file. A replay that fails leaves the
-    /// projection half-advanced, so the route falls back.</summary>
+    /// <summary>Projects the lines the server already holds, as their capture sent them, so the batches after them
+    /// project as one uninterrupted run would. The file is read without denying the agent it. A replay that fails leaves
+    /// the projection half-advanced, so the route falls back.</summary>
     /// <returns>Whether every line before the bound was there to project as its capture had it. A file that is missing
     /// or shorter replays what it has, and a line whose capture stays undecided ends the replay there; either way the
     /// batches after it would lack the state of the rest.</returns>

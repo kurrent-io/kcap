@@ -4,8 +4,11 @@ using Capacitor.Cli.Recording.Capture;
 namespace Capacitor.Cli.Recording.Tests.Unit.Capture;
 
 public class ReplayCaptureTests {
-    static RedactionOutcome Outcome(RedactionLossReason? loss) => new("{}", loss, 2, 2);
+    const string Redacted = """{"text":"[redacted]"}""";
 
+    static RedactionOutcome Outcome(RedactionLossReason? loss) => new(Redacted, loss, 2, 2);
+
+    /// <summary>A kept line is the text the redaction made of it, not the raw line.</summary>
     [Test]
     [Arguments(null, LineCapture.Kept)]
     [Arguments(RedactionLossReason.OutputLimit, LineCapture.Lost)]
@@ -14,9 +17,10 @@ public class ReplayCaptureTests {
     [Arguments(RedactionLossReason.RecordBudget, LineCapture.Undecided)]
     public async Task A_line_is_what_the_producers_redaction_made_of_it(RedactionLossReason? loss, LineCapture capture) {
         using var replay = new CancellationTokenSource();
+        var expected = new CapturedLine(capture, capture == LineCapture.Kept ? Redacted : null);
 
-        await Assert.That(ReplayCapture.With(_ => Outcome(loss))("{}", replay.Token)).IsEqualTo(capture);
-        await Assert.That(ReplayCapture.With(_ => Outcome(loss))("{}", CancellationToken.None)).IsEqualTo(capture);
+        await Assert.That(ReplayCapture.With(_ => Outcome(loss))("{}", replay.Token)).IsEqualTo(expected);
+        await Assert.That(ReplayCapture.With(_ => Outcome(loss))("{}", CancellationToken.None)).IsEqualTo(expected);
     }
 
     /// <summary>The replay's own time ends the wait for a long redaction, which is left to finish by itself.</summary>
@@ -37,7 +41,7 @@ public class ReplayCaptureTests {
             await started.Task.WithinDeadlineAsync("the redaction to start");
             await replay.CancelAsync();
 
-            await Assert.That(await deciding.WithinDeadlineAsync("the decision")).IsEqualTo(LineCapture.Undecided);
+            await Assert.That(await deciding.WithinDeadlineAsync("the decision")).IsEqualTo(CapturedLine.Undecided);
         } finally {
             release.TrySetResult();
         }

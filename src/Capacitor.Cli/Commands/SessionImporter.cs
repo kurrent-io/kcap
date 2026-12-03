@@ -21,7 +21,7 @@ namespace Capacitor.Cli.Commands;
 /// interleaved agent lifecycle events at the correct chronological position.
 /// </summary>
 static class SessionImporter {
-    // The redaction an import captures lines with, which a resumed import's replay decides a large line with.
+    // The redaction an import captures lines with, which a resumed import's replay projects each line through.
     static readonly LineCaptureDecider ImportCapture = ReplayCapture.With(TranscriptCapture.EncodeRecorded);
 
     /// <summary>

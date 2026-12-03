@@ -16,25 +16,26 @@ public sealed class CanonicalBatchAssembler(ITranscriptProjection projection, IL
 
     bool _assembledEntries;
 
-    /// <summary>Projects a raw line the server already holds and discards the output, so the lines after it project as
-    /// one uninterrupted run would project them. Each replayed line is a batch of its own, acknowledged. A line its
-    /// capture replaced with a capture-loss line projects nothing, as on the way out.</summary>
-    /// <param name="decide">Runs the redaction on a line the rule cannot decide on its own; without it such a line stays
-    /// undecided.</param>
-    /// <returns>False for a line whose capture stays undecided, which leaves the replay unable to continue.</returns>
-    public bool Replay(string line, int lineNumber, DateTimeOffset receivedAt, LineCaptureDecider? decide = null, CancellationToken ct = default) {
-        if (CaptureLossLine.Is(line)) return true;
+    /// <summary>Projects a raw line the server already holds, as its capture sent it, and discards the output, so the
+    /// lines after it project as one uninterrupted run would project them. Each replayed line is a batch of its own,
+    /// acknowledged. A line its capture replaced with a capture-loss line projects nothing, as on the way out.</summary>
+    /// <param name="decide">The producer's capture. The raw line will not do: an id can hash the line's bytes, and a
+    /// projection can carry a line's content into a later line's event, so a redacted value would come back.</param>
+    /// <returns>False for a line whose capture stays undecided, or any line without <paramref name="decide"/>, which
+    /// leaves the replay unable to continue.</returns>
+    public bool Replay(string line, int lineNumber, DateTimeOffset receivedAt, LineCaptureDecider? decide, CancellationToken ct = default) {
+        if (CaptureLossLine.Is(line) || CaptureRule.Of(line) == LineCapture.Lost) return true;
+        if (decide is null) return false;
 
-        var capture = CaptureRule.Of(line);
-        if (capture == LineCapture.Undecided && decide is not null) capture = decide(line, ct);
+        var captured = decide(line, ct);
 
-        switch (capture) {
+        switch (captured.Capture) {
             case LineCapture.Lost:      return true;
             case LineCapture.Undecided: return false;
         }
 
         var batch = new Batch();
-        Project(line, lineNumber, receivedAt, batch);
+        Project(captured.Line!, lineNumber, receivedAt, batch);
         Persisted([.. batch.Events.Select(e => e.Event.EventId)], batch.Events.Count > 0);
 
         return true;

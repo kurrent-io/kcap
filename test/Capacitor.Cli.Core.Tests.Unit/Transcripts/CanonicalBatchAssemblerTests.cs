@@ -16,6 +16,9 @@ public class CanonicalBatchAssemblerTests {
 
     static CanonicalBatchAssembler Codex() => new(CodexRolloutEvents.Instance, NoSignals.Instance, Session, null, "codex");
 
+    /// A capture that sent every line as written: the test lines hold no secret.
+    static readonly LineCaptureDecider AsWritten = (line, _) => CapturedLine.Kept(line);
+
     static TranscriptBatch Raw(int first, params string[] lines) =>
         new() { SessionId = Session, Lines = lines, LineNumbers = [.. Enumerable.Range(first, lines.Length)] };
 
@@ -163,7 +166,7 @@ public class CanonicalBatchAssemblerTests {
         var continuous = Claude().Assemble(Raw(0, lines), null, Received);
 
         var resumed = Claude();
-        for (var i = 0; i < 5; i++) resumed.Replay(lines[i], i, Received);
+        for (var i = 0; i < 5; i++) resumed.Replay(lines[i], i, Received, AsWritten);
         var tail = resumed.Assemble(Raw(5, lines[5..]), null, Received);
 
         await Assert.That(continuous.Events.Single(e => e.Line == 4).Usage).IsNotNull();
@@ -243,7 +246,7 @@ public class CanonicalBatchAssemblerTests {
         sent.Acknowledged();
 
         var replayed = Codex();
-        replayed.Replay(CodexExecEnd, 0, Received);
+        replayed.Replay(CodexExecEnd, 0, Received, AsWritten);
 
         foreach (var assembler in new[] { sent, replayed }) {
             var exec = Exec(assembler.Assemble(Raw(1, CodexOutput), null, Received).Events.Single())!.Value;
@@ -252,6 +255,40 @@ public class CanonicalBatchAssemblerTests {
             await Assert.That(exec.GetProperty("stdout").GetString()).IsEqualTo("out");
         }
     }
+
+    /// <summary>A replay projects each line as its capture sent it. The assistant text's id hashes the redacted line, so
+    /// the usage after it backfills the event the server stored; and the exec end's output, held for the next line, is the
+    /// redacted one.</summary>
+    [Test]
+    public async Task A_replay_projects_each_line_as_its_capture_sent_it() {
+        static string Redact(string line) => line.Replace("hunter2", "[redacted]", StringComparison.Ordinal);
+
+        string[] raw = [
+            CodexItem("""{"type":"message","role":"assistant","content":[{"type":"output_text","text":"the key is hunter2"}]}"""),
+            CodexEvent("""{"type":"exec_command_end","call_id":"c1","exit_code":0,"stdout":"hunter2","stderr":""}"""),
+        ];
+
+        var sent = Codex();
+        for (var i = 0; i < raw.Length; i++) {
+            sent.Assemble(Raw(i, Redact(raw[i])), null, Received);
+            sent.Acknowledged();
+        }
+        var expected = sent.Assemble(Raw(2, CodexTokens, CodexOutput), null, Received);
+
+        var replayed = Codex();
+        for (var i = 0; i < raw.Length; i++) replayed.Replay(raw[i], i, Received, (line, _) => CapturedLine.Kept(Redact(line)));
+        var resumed = replayed.Assemble(Raw(2, CodexTokens, CodexOutput), null, Received);
+
+        await Assert.That(expected.Events.Select(e => e.Type))
+            .IsEquivalentTo([CanonicalEventTypes.CodexUsageBackfilled, nameof(ToolResultReceived)], CollectionOrdering.Matching);
+        await Assert.That(string.Join('\n', resumed.Events.Select(Serialize))).IsEqualTo(string.Join('\n', expected.Events.Select(Serialize)));
+        await Assert.That(string.Join('\n', resumed.Events.Select(Serialize))).DoesNotContain("hunter2");
+    }
+
+    /// <summary>Without the producer's capture a replay cannot know what was sent for a line, so it passes none.</summary>
+    [Test]
+    public async Task Without_the_producers_capture_a_line_is_not_replayed() =>
+        await Assert.That(Codex().Replay(CodexText, 0, Received, decide: null)).IsFalse();
 
     [Test]
     public async Task An_exec_end_is_forgotten_after_an_acknowledged_batch_that_stored_something() {
