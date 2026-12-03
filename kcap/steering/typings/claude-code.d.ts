@@ -137,6 +137,7 @@ declare module 'claude-code' {
     'store.set': { input: { key: string; value: unknown }; result: ValueOrDeny<void> }
     'store.delete': { input: { key: string }; result: ValueOrDeny<void> }
     'store.keys': { input: Record<never, never>; result: ValueOrDeny<string[]> }
+    'turn.abort': { input: { turnId: string }; result: ValueOrDeny<void> }
     'process.run': { input: { argv: readonly string[]; init?: ProcessRunInit }; result: ValueOrDeny<ProcessRunResult> }
     'http.fetch': { input: { url: string; init?: HttpInit }; result: ValueOrDeny<HttpResponse> }
     'ui.log': { input: { text: string; to: UiLogSink }; result: ValueOrDeny<void> }
@@ -161,6 +162,7 @@ declare module 'claude-code' {
     ui: { log: (text: string, options?: { to?: UiLogSink }) => void }
     prompt: { submit: (input: { text: string; asUser?: true }) => Promise<PromptSubmitResult> }
     session: { id: () => Promise<string> }
+    turn: { abort: (input: { turnId: string }) => Promise<void> }
   }
 
   export type Next<N extends EventName> = {
