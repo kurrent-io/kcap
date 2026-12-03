@@ -108,9 +108,6 @@ internal interface IHostedAgentLauncher {
     /// </summary>
     void Prepare(LauncherContext ctx);
 
-    /// <summary>Called once the CLI is spawned; never throws into the launch.</summary>
-    void Spawned(LauncherContext ctx) { }
-
     /// <summary>Build the argv array passed to the CLI from structured server fields.</summary>
     LaunchArgs BuildArgs(LauncherContext ctx);
 

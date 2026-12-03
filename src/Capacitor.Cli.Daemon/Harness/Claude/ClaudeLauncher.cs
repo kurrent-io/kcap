@@ -59,20 +59,6 @@ internal sealed partial class ClaudeLauncher(
 
     public AgentPostureEnforcement PostureEnforcement { get; } = new(EnforcesReadOnly: true, AppliesLive: false);
 
-    ClaudeTrustGuard? _trustGuard;
-
-    /// <summary>Keeps the trust Prepare wrote while the spawned Claude starts; see <see cref="ClaudeTrustGuard"/>.</summary>
-    internal ClaudeTrustGuard TrustGuard {
-        get => _trustGuard ??= new ClaudeTrustGuard(TimeProvider.System, (ex, _) => LogTrustWorktreeFailed(ex, "*"));
-        init => _trustGuard = value;
-    }
-
-    /// <summary>The launches Prepare trusted: a daemon-created tree or a shared one.</summary>
-    public void Spawned(LauncherContext ctx) {
-        if (ctx.Work is WorkLocation.OwnedWorktree or WorkLocation.Shared)
-            TrustGuard.Hold(ctx.Worktree.Path, PathsFor(ctx.Account));
-    }
-
     public void Prepare(LauncherContext ctx) {
         if (ctx is { IsReviewFlow: true, Work: WorkLocation.BorrowedCwd })
             throw new UnattendedReviewPolicyException(
