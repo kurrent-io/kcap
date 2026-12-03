@@ -3,7 +3,7 @@ using System.Text;
 namespace Capacitor.Cli.Core.Http;
 
 /// <summary>The bearer token npm itself sends a request: the user config's <c>//host/path/:_authToken</c> entry
-/// with the longest path covering the request's URL, its <c>${VAR}</c> references expanded.</summary>
+/// with the longest path covering the request's URL, its <c>${VAR}</c> references expanded, sent over https or to this machine.</summary>
 public static class NpmrcAuthToken {
     const string Suffix = ":_authToken";
 
@@ -18,8 +18,11 @@ public static class NpmrcAuthToken {
         }
     }
 
+    /// <summary>None over http except to this machine, where nothing on the network can read it.</summary>
     public static string? Find(Uri request, string npmrc, Func<string, string?> env) {
-        var    target  = $"//{request.Authority}{request.AbsolutePath.TrimEnd('/')}/";
+        if (request.Scheme != Uri.UriSchemeHttps && !(request.Scheme == Uri.UriSchemeHttp && request.IsLoopback)) return null;
+
+        var    target  = AsDirectory($"//{request.Authority}{request.AbsolutePath}");
         string? token  = null;
         var    matched = -1;
 
@@ -31,7 +34,7 @@ public static class NpmrcAuthToken {
             var key = line[..equals].Trim();
             if (!key.StartsWith("//", StringComparison.Ordinal) || !key.EndsWith(Suffix, StringComparison.Ordinal)) continue;
 
-            var scope = HostLowered(key[..^Suffix.Length].TrimEnd('/') + "/");
+            var scope = HostLowered(AsDirectory(key[..^Suffix.Length]));
             if (scope.Length <= matched || !target.StartsWith(scope, StringComparison.Ordinal)) continue;
 
             // An empty token gives way to a shorter path's, as in npm.
@@ -62,6 +65,8 @@ public static class NpmrcAuthToken {
 
         return expanded.Append(value, at, value.Length - at).ToString();
     }
+
+    static string AsDirectory(string path) => path.EndsWith('/') ? path : path + "/";
 
     // Hosts compare in any case; paths do not.
     static string HostLowered(string scope) {
