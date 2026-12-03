@@ -590,9 +590,12 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
 
     public void HandDraftTo(AgentOrigin origin) {
         if (_drafts is null) return;
+        // Taken before the move: the move tells this composer its draft is gone, and an emptied box no longer names
+        // the send it showed, so the send's text would land in the moved draft twice.
+        IReadOnlyList<QueuedChatMessage> sends = [];
+        QueuedChatMessage? inComposer = null;
+        if (Chat is { } chat) (sends, inComposer) = chat.TakeUnconfirmedSends();
         _drafts.Move(AgentOrigin.Local, origin, AgentId);
-        if (Chat is not { } chat) return;
-        var (sends, inComposer) = chat.TakeUnconfirmedSends();
         _drafts.Return(origin, AgentId, sends, inComposer);
     }
 

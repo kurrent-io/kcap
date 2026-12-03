@@ -421,6 +421,47 @@ public class MainWindowViewModelTests {
         });
     }
 
+    /// Pins that a send still in flight, its text still in the composer of a workspace not yet torn down, reaches the
+    /// other lane's draft once: the composer's watcher hears the draft leave, so the send has to be taken first.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_workspace_handoff_returns_an_in_flight_send_once() {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            using var tmp = new TempDir();
+            var drafts = new ComposerDrafts();
+            var ops = new ScriptedLocalControlOps();
+            var time = new FakeTimeProvider();
+            var service = new FakeDaemonClientService();
+            service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, ["input/1"]));
+            var transcript = tmp.CreateFile("t.jsonl", ["""{"type":"assistant","message":{"content":[{"type":"text","text":"Ready"}]}}"""]);
+            service.Agents.AddOrUpdate(WorkspaceFixtures.Agent("a1", "claude", hasTerminal: false, "/repos/kcap-cli", sessionId: "s1") with {
+                TranscriptPath = transcript, TranscriptFormat = TranscriptFormats.Vendor,
+            });
+            var workspace = NewWorkspace(service, "a1", drafts: drafts, ops: ops, time: time);
+            try {
+                await WorkspaceFixtures.WaitUntilAsync(() => {
+                    time.Advance(ChatTabViewModel.PollInterval);
+                    return workspace.Chat is { Phase: ChatTabPhase.Reading } chat
+                        && chat.ComposerHint.StartsWith("Enter sends", StringComparison.Ordinal);
+                }, what: "a chat ready to send");
+                var chat = workspace.Chat!;
+                var gate = ops.ArmSendText();
+                chat.ComposerText = "Reply with the word cobalt.";
+                var send = chat.SendCommand.Execute().ToTask();
+                await WorkspaceFixtures.WaitUntilAsync(() => ops.SendTextCalls == 1, what: "the send in flight");
+
+                workspace.HandDraftTo(AgentOrigin.Remote);
+
+                await Assert.That(drafts.Get(AgentOrigin.Remote, "a1")).IsEqualTo("Reply with the word cobalt.");
+                await Assert.That(drafts.Get(AgentOrigin.Local, "a1")).IsEqualTo("");
+                gate.SetResult(new SendTextResult(true, null, null, null));
+                await send;
+            } finally {
+                await workspace.TeardownAsync();
+            }
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Projections_follow_the_snapshot() {

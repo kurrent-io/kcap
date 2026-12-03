@@ -946,8 +946,8 @@ public partial class ChatTabViewModelTests {
             var local = new Harness(TranscriptChat.For("claude"), input: new ScriptedInput(), drafts: drafts);
 
             await remote.TeardownAsync();
-            drafts.Move(AgentOrigin.Remote, AgentOrigin.Local, "a1");
             var (sends, inComposer) = remote.TakeUnconfirmedSends();
+            drafts.Move(AgentOrigin.Remote, AgentOrigin.Local, "a1");
             drafts.Return(AgentOrigin.Local, "a1", sends, inComposer);
 
             await Assert.That(remote.QueuedMessages.Select(q => q.Text).ToList()).IsEquivalentTo(["from a teammate"]);
