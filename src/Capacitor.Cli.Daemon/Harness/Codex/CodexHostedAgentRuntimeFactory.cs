@@ -309,6 +309,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         childEnv.Remove(HostedAgent.FlowRoleVar);
         childEnv.Remove(HostedAgent.DaemonAgentIdVar);
         InheritedHarnessSessions.Remove(childEnv);
+        InheritedClaudeSession.Remove(childEnv);
         foreach (var key in remove) childEnv.Remove(key);
         foreach (var (k, v) in overlay) childEnv[k] = v;
     }

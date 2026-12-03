@@ -13,6 +13,7 @@ internal static class HostedLaunchMarkers {
         env.Remove(HostedAgent.FlowRoleVar);
         env.Remove(HostedAgent.DaemonAgentIdVar);
         InheritedHarnessSessions.Remove(env);
+        InheritedClaudeSession.Remove(env);
         foreach (var (key, value) in Markers(ctx)) env[key] = value;
     }
 

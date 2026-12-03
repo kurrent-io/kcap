@@ -111,6 +111,8 @@ public sealed class ConPtyProcess : IPtyProcess {
             env.Remove(key);
         }
 
+        Services.InheritedClaudeSession.Remove(env);
+
         foreach (var key in PtyEnvScrub.InheritedSessionVars) {
             env.Remove(key);
         }
