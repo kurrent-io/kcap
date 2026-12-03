@@ -46,8 +46,8 @@ public class CodexRolloutEventsTests {
             .IsEquivalentTo(["[Request interrupted by user]"]);
     }
 
-    /// <summary>Codex 0.173.0 writes the history item with role `developer`; these are its lines from an Escape (L9,
-    /// rollout `01a23dd6…` lines 25-26). One marker, and the developer item is the one that records it.</summary>
+    /// <summary>Codex 0.173.0 writes the history item with role `developer`. One marker, and the developer item is the one
+    /// that records it.</summary>
     [Test]
     public async Task A_codex_0_173_interrupt_records_one_marker_from_its_developer_history_item() {
         var ctx  = CodexRolloutEvents.Instance.CreateContext("sess", null);
@@ -60,6 +60,52 @@ public class CodexRolloutEventsTests {
         await Assert.That(fromItem.Select(e => ((UserMessageReceived)e.Payload).Content)).IsEquivalentTo(["[Request interrupted by user]"]);
         await Assert.That(fromItem.Single().EventId).IsEqualTo(TranscriptIds.CodexRecord(item));
         await Assert.That(fromAbort).IsEmpty();
+    }
+
+    static readonly string AbortItem =
+        Item("""{"type":"message","role":"developer","content":[{"type":"input_text","text":"<turn_aborted>\nThe previous turn was interrupted on purpose.\n</turn_aborted>"}]}""");
+
+    static string AbortEvent(string reason = "interrupted") =>
+        $$$"""{"timestamp":"2026-08-25T00:00:01Z","type":"event_msg","payload":{"type":"turn_aborted","reason":"{{{reason}}}"}}""";
+
+    static int Markers(params string[] lines) {
+        var ctx = CodexRolloutEvents.Instance.CreateContext("sess", null);
+        return lines.Sum(line => CodexRolloutEvents.Instance.Project(line, 1, Received, ctx).Events
+            .Count(e => e.Payload is UserMessageReceived { Content: "[Request interrupted by user]" }));
+    }
+
+    /// <summary>An abort line pairs only with the next one: any other conversational line ends the pairing, so an item
+    /// with no event does not swallow a later abort, and either half may come first. The same rule as the server's
+    /// Codex normalizer.</summary>
+    [Test]
+    public async Task The_abort_pairing_lasts_only_until_the_next_line() {
+        var reply = Item("""{"type":"message","role":"assistant","content":[{"type":"output_text","text":"later"}]}""");
+
+        await Assert.That(Markers(AbortItem, reply, AbortEvent())).IsEqualTo(2);
+        await Assert.That(Markers(AbortEvent(), AbortItem)).IsEqualTo(1);
+        await Assert.That(Markers(AbortItem, AbortEvent("replaced"), AbortEvent())).IsEqualTo(2);
+        await Assert.That(Markers(AbortItem, """{"timestamp":"2026-08-25T00:00:01Z","type":"event_msg","payload":{"type":"token_count"}}""", AbortEvent())).IsEqualTo(1);
+    }
+
+    /// <summary>The pairing lives on the session's context, so a pair split across two batches still records one marker.</summary>
+    [Test]
+    public async Task A_pair_split_across_batches_records_one_marker() {
+        var ctx = (CodexRolloutContext)CodexRolloutEvents.Instance.CreateContext("sess", null);
+
+        var first = CodexRolloutEvents.Instance.Project(AbortItem, 1, Received, ctx).Events.Count;
+        ctx.BeginBatch();
+        var second = CodexRolloutEvents.Instance.Project(AbortEvent(), 2, Received, ctx).Events.Count;
+
+        await Assert.That(first + second).IsEqualTo(1);
+    }
+
+    /// <summary>Only a message that is wholly one `turn_aborted` block is the marker: a person's text that mentions the tag
+    /// stays theirs.</summary>
+    [Test]
+    public async Task Only_a_whole_turn_aborted_block_is_the_marker() {
+        var e = E(Item("""{"type":"message","role":"user","content":[{"type":"input_text","text":"why did <turn_aborted>x</turn_aborted> show up?"}]}"""));
+
+        await Assert.That(((UserMessageReceived)e.Single().Payload).Content).IsEqualTo("why did <turn_aborted>x</turn_aborted> show up?");
     }
 
     /// <summary>Any other developer message stays out of the session, as before.</summary>

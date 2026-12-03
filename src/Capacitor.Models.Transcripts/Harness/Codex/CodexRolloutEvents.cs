@@ -72,11 +72,18 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
 
     // A turn that omits its model clears the previous one rather than inheriting it.
     static ProjectionResult TurnContext(JsonElement? payload, CodexRolloutContext ctx) {
+        ctx.AbortMarked = false;
         if (payload is { } p) ctx.Model = p.Str("model") is { Length: > 0 } model ? model : null;
         return ProjectionResult.Empty;
     }
 
-    static ProjectionResult ResponseItem(JsonElement payload, Record rec, CodexRolloutContext ctx) => payload.Str("type") switch {
+    static ProjectionResult ResponseItem(JsonElement payload, Record rec, CodexRolloutContext ctx) {
+        if (IsAbortItem(payload)) return Abort(rec, ctx);
+        ctx.AbortMarked = false;
+        return ResponseItemOf(payload, rec, ctx);
+    }
+
+    static ProjectionResult ResponseItemOf(JsonElement payload, Record rec, CodexRolloutContext ctx) => payload.Str("type") switch {
         "message"           => Message(payload, rec, ctx),
         "agent_message"     => AgentMessage(payload, rec, ctx),
         "reasoning"         => Reasoning(payload, rec, ctx),
@@ -103,13 +110,6 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
 
         switch (payload.Str("role")) {
             case "user": {
-                // Codex's history item for an interrupted turn, written just before the abort event: it records the marker
-                // in its place, so one Esc is one interruption.
-                if (IsWhollyTurnAborted(text)) {
-                    ctx.AbortMarked = true;
-                    return ProjectionResult.Of([rec.Event(new UserMessageReceived { Content = UserPromptDisplay.InterruptMarker, Timestamp = rec.Ts })]);
-                }
-
                 var evt = new UserMessageReceived { Content = text, Timestamp = rec.Ts };
                 if (TurnFacts(payload) is { } facts)
                     evt.Extensions[CodexExtension.Slug] = CodexExtension.Pack(facts, CodexJsonContext.Default.CodexUserMessageExtension);
@@ -121,10 +121,6 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
                     evt.Extensions[CodexExtension.Slug] = CodexExtension.Pack(new CodexAssistantTextExtension { Phase = phase }, CodexJsonContext.Default.CodexAssistantTextExtension);
                 return Member(rec.Event(evt), ctx);
             }
-            // Codex 0.173 writes its history item for an interrupted turn with this role; older builds with `user`.
-            case "developer" when IsWhollyTurnAborted(text):
-                ctx.AbortMarked = true;
-                return ProjectionResult.Of([rec.Event(new UserMessageReceived { Content = UserPromptDisplay.InterruptMarker, Timestamp = rec.Ts })]);
             default:
                 return ProjectionResult.Empty;
         }
@@ -288,20 +284,36 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
         "patch_apply_end"  => PatchEnd(payload, ctx),
         "task_complete"    => TaskComplete(payload, ctx),
         "turn_aborted"     => TurnAborted(payload, rec, ctx),
+        "task_started" or "user_message" or "agent_message"
+                           => EndAbortPairing(ctx),
         "web_search_end"   => WebSearchEnd(payload, ctx),
         _                  => ProjectionResult.Empty,
     };
 
-    // Without a marker an interrupted turn leaves the session reading busy: it records Claude's interrupt marker, the one
-    // the server ends a turn on, unless the history item just before already did. A turn another replaced is not interrupted.
-    static ProjectionResult TurnAborted(JsonElement payload, Record rec, CodexRolloutContext ctx) {
-        var marked = ctx.AbortMarked;
-        ctx.AbortMarked = false;
+    // A turn another replaced is not interrupted.
+    static ProjectionResult TurnAborted(JsonElement payload, Record rec, CodexRolloutContext ctx) =>
+        payload.Str("reason") == "interrupted" ? Abort(rec, ctx) : EndAbortPairing(ctx);
 
-        return payload.Str("reason") == "interrupted" && !marked
-            ? ProjectionResult.Of([rec.Event(new UserMessageReceived { Timestamp = rec.Ts, Content = UserPromptDisplay.InterruptMarker })])
-            : ProjectionResult.Empty;
+    static ProjectionResult EndAbortPairing(CodexRolloutContext ctx) {
+        ctx.AbortMarked = false;
+        return ProjectionResult.Empty;
     }
+
+    // Codex writes an interrupted turn twice, as a `<turn_aborted>` history item (role `developer` from 0.173, `user`
+    // before) and an `interrupted` abort event, in either order. Without a marker the session reads busy, so the first of
+    // the pair records Claude's interrupt marker, the one the server ends a turn on, and the second records nothing. Any
+    // other conversational line ends the pairing; the server's Codex normalizer keeps the same rule.
+    static ProjectionResult Abort(Record rec, CodexRolloutContext ctx) {
+        if (ctx.AbortMarked) return EndAbortPairing(ctx);
+        ctx.AbortMarked = true;
+        return ProjectionResult.Of([rec.Event(new UserMessageReceived { Timestamp = rec.Ts, Content = UserPromptDisplay.InterruptMarker })]);
+    }
+
+    static bool IsAbortItem(JsonElement payload) =>
+        payload.Str("type") == "message"
+     && payload.Str("role") is "user" or "developer"
+     && payload.Arr("content") is { } blocks
+     && IsWhollyTurnAborted(MessageText(blocks));
 
     static bool IsWhollyTurnAborted(string text) {
         var trimmed = text.Trim();
