@@ -25,7 +25,7 @@ using Capacitor.Cli.Recording;
 HookTiming.Begin(args, Environment.GetEnvironmentVariable);
 
 // Ahead of every Console.SetOut: on a console, setting the encoding discards whatever writer Console.Out holds.
-WindowsConsoleOutput.UseUnicode(args.Length > 0 ? args[0] : "");
+WindowsConsoleOutput.UseUnicode(args);
 
 if (args.Length < 1) {
     await PrintUsage();
@@ -376,6 +376,8 @@ switch (command) {
     }
     case "grok-bot":
         return await Run<GrokBotWatchCommand>().HandleAsync(args);
+    case "export":
+        return await Run<ExportCommand>().Handle(args);
     case "errors": {
         var useChain     = args.Contains("--chain");
         var errSessionId = ResolveSessionId(args, skipCount: 1);

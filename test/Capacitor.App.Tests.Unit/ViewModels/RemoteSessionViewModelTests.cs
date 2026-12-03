@@ -66,12 +66,14 @@ public class RemoteSessionViewModelTests {
                 SessionRunActivity? commands = null, SubagentEventsReader? readSubagent = null, AccountReadings? readings = null,
                 Func<AgentRow, HandoffComposerViewModel>? handoff = null, HandoffOutcomeReader? handoffOutcomes = null,
                 IPageContentSource? pageContent = null, IUrlOpener? opener = null, bool? webView = null, bool inAppPages = true,
+                IObservable<SessionModelCatalog>? models = null,
                 IHeldMessagesApi? heldMessages = null) {
             Directory.Rows.AddOrUpdate(row);
             return new RemoteSessionViewModel(row, Directory, Access, Permissions, Actions, Lane, FakeSessionEvents.Paged(_ => Task.FromResult(Detail)), opener ?? new RecordingOpener(), Time, WorkSource, () => new FakeTerminalSurface(), planArtifacts, commands, pullRequests: pullRequests, plans: plans, readSubagent: readSubagent, readings: readings,
                 remoteAgents: Remote, notifier: Notifier, serverSessions: Sessions, handoff: handoff, handoffOutcomes: handoffOutcomes,
                 pageContent: pageContent, pageLinks: webView is null ? null : new PageLinkRouter(() => "https://a.kcap.ai"),
-                webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages, heldMessages: heldMessages);
+                webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages, heldMessages: heldMessages,
+                models: models);
         }
 
         /// One chat poll: the pane reads its feed on the timer this harness owns.
@@ -191,6 +193,27 @@ public class RemoteSessionViewModelTests {
 
             h.Lane.StatusSubject.OnNext(new(ServerLaneState.SignedOut, Epoch: 3));
             await WaitUntilAsync(() => vm.Chat.UserTitle == "User", what: "unknown account label");
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// <summary>The chat, the rail and the work context name the same model: the session's account list
+    /// stands in for its vendor's entry in the daemon's catalog on all three.</summary>
+    [Test]
+    public async Task The_work_context_labels_a_remote_model_from_its_account_list_like_the_chat() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            using var feeds = new SessionModelFeeds();
+            feeds.Registry.OnNext([SessionModelFeeds.Daemon("work-mac", "u1", "cursor", ("composer-2.5", "Composer 2.5")) with {
+                VendorModelsByAccount = new() { ["acc1"] = [new VendorModelOptionDto { Value = "composer-2.5", Label = "Composer 2.5 · team" }] },
+            }]);
+            var row = Harness.Row(vendor: "cursor") with { Model = "composer-2.5[fast=true]", AccountId = "acc1" };
+            var vm = h.Build(row, models: feeds.Catalog);
+
+            await WaitUntilAsync(() => vm.WorkContext.Harness.EndsWith("Composer 2.5 · team (fast=true)", StringComparison.Ordinal),
+                what: "work-context model label");
+            await Assert.That(vm.Chat.ModelLabel).IsEqualTo("Composer 2.5 · team (fast=true)");
+            await Assert.That((await feeds.Catalog.FirstAsync()).LabelFor(row)).IsEqualTo("Composer 2.5 · team (fast=true)");
             await vm.TeardownAsync();
         });
     }
@@ -2128,7 +2151,7 @@ public class RemoteSessionViewModelTests {
     }
 
     [Test]
-    public async Task An_owned_row_shows_the_pencil_and_renames_through_the_server() {
+    public async Task An_owned_row_offers_rename_and_renames_through_the_server() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             var calls = new List<(string, string, string)>();
@@ -2138,7 +2161,7 @@ public class RemoteSessionViewModelTests {
             };
             var vm = h.Build(Harness.Row());
 
-            await Assert.That(vm.TitleEditor.ShowsPencil).IsTrue();
+            await Assert.That(vm.TitleEditor.CanBeginRename).IsTrue();
             await vm.TitleEditor.BeginEditCommand.Execute();
             vm.TitleEditor.Draft = "New name";
             await vm.TitleEditor.SaveCommand.Execute();
@@ -2151,51 +2174,51 @@ public class RemoteSessionViewModelTests {
     }
 
     [Test]
-    public async Task Another_owners_row_shows_no_pencil() {
+    public async Task Another_owners_row_offers_no_rename() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             var row = Harness.Row() with { OwnerUserId = "someone-else" };
             var vm = h.Build(row);
 
-            await Assert.That(vm.TitleEditor.ShowsPencil).IsFalse();
+            await Assert.That(vm.TitleEditor.CanBeginRename).IsFalse();
             await vm.TeardownAsync();
         });
     }
 
     [Test]
-    public async Task A_row_without_a_session_shows_no_pencil() {
+    public async Task A_row_without_a_session_offers_no_rename() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             var vm = h.Build(Harness.Row(sessionId: null));
 
-            await Assert.That(vm.TitleEditor.ShowsPencil).IsFalse();
+            await Assert.That(vm.TitleEditor.CanBeginRename).IsFalse();
             await vm.TeardownAsync();
         });
     }
 
     [Test]
-    public async Task An_ended_session_shows_no_pencil() {
+    public async Task An_ended_session_offers_no_rename() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             var vm = h.Build(Harness.Row());
-            await Assert.That(vm.TitleEditor.ShowsPencil).IsTrue();
+            await Assert.That(vm.TitleEditor.CanBeginRename).IsTrue();
 
             h.Directory.Rows.AddOrUpdate(Harness.Row(status: "Completed"));
             await WaitUntilAsync(() => vm.SessionEnded, what: "ended");
-            await Assert.That(vm.TitleEditor.ShowsPencil).IsFalse();
+            await Assert.That(vm.TitleEditor.CanBeginRename).IsFalse();
             await vm.TeardownAsync();
         });
     }
 
     [Test]
-    public async Task Signing_in_as_another_user_hides_the_pencil() {
+    public async Task Signing_in_as_another_user_withdraws_rename() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             var vm = h.Build(Harness.Row());
-            await Assert.That(vm.TitleEditor.ShowsPencil).IsTrue();
+            await Assert.That(vm.TitleEditor.CanBeginRename).IsTrue();
 
             h.Lane.StatusSubject.OnNext(new ServerLaneStatus(ServerLaneState.Connected, Subject: "u2", Epoch: 2));
-            await WaitUntilAsync(() => !vm.TitleEditor.ShowsPencil, what: "pencil hidden");
+            await WaitUntilAsync(() => !vm.TitleEditor.CanBeginRename, what: "rename unavailable");
             await vm.TeardownAsync();
         });
     }
@@ -2205,7 +2228,7 @@ public class RemoteSessionViewModelTests {
     [Test]
     [Arguments("ended")]
     [Arguments("active")]
-    public async Task An_owned_server_row_shows_the_pencil_and_renames_through_the_server(string status) {
+    public async Task An_owned_server_row_offers_rename_and_renames_through_the_server(string status) {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             var calls = new List<(string, string, string)>();
@@ -2215,7 +2238,7 @@ public class RemoteSessionViewModelTests {
             };
             var vm = h.Build(Harness.ServerRow("s1", status));
 
-            await Assert.That(vm.TitleEditor.ShowsPencil).IsTrue();
+            await Assert.That(vm.TitleEditor.CanBeginRename).IsTrue();
             await vm.TitleEditor.BeginEditCommand.Execute();
             vm.TitleEditor.Draft = "New name";
             await vm.TitleEditor.SaveCommand.Execute();
@@ -2230,7 +2253,7 @@ public class RemoteSessionViewModelTests {
     [Test]
     [Arguments("another owner", false)]
     [Arguments("viewer alias", true)]
-    public async Task A_server_rows_pencil_follows_the_listings_owner(string owner, bool shows) {
+    public async Task A_server_rows_rename_follows_the_listings_owner(string owner, bool shows) {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             var row = owner == "viewer alias"
@@ -2238,7 +2261,7 @@ public class RemoteSessionViewModelTests {
                 : Harness.ServerRow("s1") with { OwnerUserId = "someone-else" };
             var vm = h.Build(row);
 
-            await Assert.That(vm.TitleEditor.ShowsPencil).IsEqualTo(shows);
+            await Assert.That(vm.TitleEditor.CanBeginRename).IsEqualTo(shows);
             await vm.TeardownAsync();
         });
     }

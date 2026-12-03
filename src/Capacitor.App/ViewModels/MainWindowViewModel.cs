@@ -88,6 +88,11 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// status has not arrived yet.
     public bool ShowsConnected => _showsConnected?.Value ?? false;
 
+    ObservableAsPropertyHelper<string>? _simplifiedFooterAccessibleName;
+    /// Screen-reader name for the simplified footer's healthy server line so connection health is never colour-only.
+    public string SimplifiedFooterAccessibleName => _simplifiedFooterAccessibleName?.Value
+        ?? (ShowsConnected && FooterIdentity.Length > 0 ? $"{ConnectedText}, {FooterIdentity}" : FooterIdentity);
+
     ObservableAsPropertyHelper<bool>? _showsUpdateContext;
     public bool ShowsUpdateContext => _showsUpdateContext?.Value ?? false;
     public string UpdateContextName => LocalStack is not null ? "kcap local" : TenantName.Length > 0 ? TenantName : "kcap";
@@ -151,6 +156,12 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     public WebWorkspaceViewModel? Web { get; init; }
     /// <summary>The rail footer's notification bell; null without a server.</summary>
     public Inbox.InboxBellViewModel? Inbox { get; init; }
+
+    /// <summary>True when the <c>simplified-sidebar</c> experimental feature flag is enabled for the active profile.</summary>
+    public bool SimplifiedRail {
+        get;
+        set => this.RaiseAndSetIfChanged(ref field, value);
+    }
     public ReactiveCommand<Unit, Unit> OpenLaunchApprovalsCommand { get; }
 
     /// The launcher pane's view model, built at the composition root over the SAME
@@ -607,6 +618,10 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
             _showsConnected = status.CombineLatest(daemonConnection, alert, ShowsConnectedFor)
                 .DistinctUntilChanged()
                 .ToProperty(this, x => x.ShowsConnected, false)
+                .DisposeWith(disposables);
+            _simplifiedFooterAccessibleName = this.WhenAnyValue(x => x.ShowsConnected, x => x.FooterIdentity,
+                    (connected, identity) => connected && identity.Length > 0 ? $"{ConnectedText}, {identity}" : identity)
+                .ToProperty(this, x => x.SimplifiedFooterAccessibleName, FooterIdentity)
                 .DisposeWith(disposables);
 
             var backgroundSource = (backgroundPriority ?? Observable.Return(false)).ObserveOn(RxSchedulers.MainThreadScheduler);

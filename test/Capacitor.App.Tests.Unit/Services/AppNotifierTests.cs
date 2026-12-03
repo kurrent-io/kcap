@@ -17,7 +17,7 @@ public class AppNotifierTests {
     public async Task Two_sequential_notifies_deliver_in_order_to_both_channels() {
         var notifier = new AppNotifier();
         var received = new List<string>();
-        using var subscription = notifier.Messages.Subscribe(received.Add);
+        using var subscription = notifier.Messages.Subscribe(notice => received.Add(notice.Message));
 
         using var capture = ConsoleOutput.StartErrorCapture();
         notifier.Notify("first");
@@ -27,5 +27,19 @@ public class AppNotifierTests {
 
         var stderrLines = capture.GetCapturedError().Split(Environment.NewLine, StringSplitOptions.RemoveEmptyEntries);
         await Assert.That(stderrLines).IsEquivalentTo(["kcap: first", "kcap: second"], CollectionOrdering.Matching);
+    }
+
+    [Test, NotInParallel]
+    public async Task A_confirmation_reaches_the_window_as_success_and_stays_off_stderr() {
+        var notifier = new AppNotifier();
+        var received = new List<AppNotice>();
+        using var subscription = notifier.Messages.Subscribe(received.Add);
+
+        using var capture = ConsoleOutput.StartErrorCapture();
+        var loaded = new AppNotice("4 in collapsed group kcap", AppNoticeKind.Success, "Loaded 20 more ended sessions");
+        notifier.Notify(loaded);
+
+        await Assert.That(received).IsEquivalentTo([loaded]);
+        await Assert.That(capture.GetCapturedError()).IsEmpty();
     }
 }

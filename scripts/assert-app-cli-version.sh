@@ -15,7 +15,7 @@ if [ -z "$floor" ]; then
 fi
 [ -n "$floor" ] || { echo "could not read KcapCliCompatibility.Floor" >&2; exit 1; }
 
-output="$("$kcap" --version --no-update-check)"
+output="$(DO_NOT_TRACK=1 "$kcap" --version --no-update-check)"
 lines="$(printf '%s\n' "$output" | grep -c . || true)"
 [ "$lines" -eq 1 ] || { echo "expected one line from --version, got: $output" >&2; exit 1; }
 [[ "$output" == kcap\ * ]] || { echo "unexpected --version output: $output" >&2; exit 1; }

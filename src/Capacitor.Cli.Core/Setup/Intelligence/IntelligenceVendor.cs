@@ -9,7 +9,7 @@ namespace Capacitor.Cli.Core.Setup.Intelligence;
 /// sent.</param>
 public sealed record IntelligenceVendor(string Id, string Label, string KeyVariable, string DefaultModel, bool ServerHasDefault) {
     public static readonly IntelligenceVendor Anthropic  = new("anthropic", "Anthropic", "ANTHROPIC_API_KEY", "claude-sonnet-4-6", true);
-    public static readonly IntelligenceVendor OpenAI     = new("openai", "OpenAI", "OPENAI_API_KEY", "gpt-5-mini", false);
+    public static readonly IntelligenceVendor OpenAI     = new("openai", "OpenAI", "OPENAI_API_KEY", "gpt-6-luna", false);
     public static readonly IntelligenceVendor OpenRouter = new("openrouter", "OpenRouter", "OPENROUTER_API_KEY", "google/gemini-2.5-flash", true);
     public static readonly IntelligenceVendor Cohere     = new("cohere", "Cohere", "COHERE_API_KEY", "command-a-03-2025", true);
 

@@ -23,4 +23,12 @@ public class StatusGlyphsTests {
     public async Task Any_other_unicode_terminal_gets_the_text_as_it_is() {
         await Assert.That(StatusGlyphs.ForConsole(Line, encodable: true, windows: false)).IsEqualTo(Line);
     }
+
+    /// <summary>A stream that writes its decoration as ASCII still reports UTF-8, so a cut cell must pick "..." for
+    /// itself.</summary>
+    [Test]
+    public async Task A_stream_in_ascii_decoration_mode_is_not_encodable() {
+        await Assert.That(StatusGlyphs.ConsoleEncodableFor(System.Text.Encoding.UTF8, asciiDecoration: true)).IsFalse();
+        await Assert.That(StatusGlyphs.ConsoleEncodableFor(System.Text.Encoding.UTF8, asciiDecoration: false)).IsTrue();
+    }
 }

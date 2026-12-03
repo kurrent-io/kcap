@@ -59,11 +59,11 @@ public partial class SessionSearchView : UserControl {
             case Key.Enter:
                 if (search is not null) _ = search.OpenHighlighted();
                 break;
-            case Key.Tab when e.KeyModifiers.HasFlag(KeyModifiers.Shift):
-                search?.PreviousTab();
+            case Key.Tab when search is not null && e.KeyModifiers.HasFlag(KeyModifiers.Shift):
+                search.PreviousTab();
                 break;
-            case Key.Tab:
-                search?.NextTab();
+            case Key.Tab when search is not null:
+                search.NextTab();
                 break;
             default:
                 return;

@@ -7,6 +7,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Remote.Models;
 using Microsoft.Extensions.Time.Testing;
+using ReactiveUI.Reactive;
 using TUnit.Assertions.Enums;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 using static Capacitor.App.Tests.Unit.WorkspaceFixtures;
@@ -254,14 +255,18 @@ public partial class ChatTabViewModelTests {
     public Task A_panel_receipts_only_the_latest_idle_command(string text, bool? awaitingInput, bool retired) => RunOnUiAsync(async () => {
         var input = new KeyRecordingInput();
         var h = new Harness(TranscriptChat.For("claude"), input: input);
+        // A send an idle agent takes waits as a chat turn; any other waits in the queue banner.
+        bool Tracked() => awaitingInput == true
+            ? h.Chat.Items.OfType<UserTurnItem>().Any(t => t.IsSending && t.Text == text)
+            : h.Chat.HasQueuedMessages;
         try {
             var agent = Agent("a1", "claude", hasTerminal: true) with { Status = "Running", AwaitingInput = awaitingInput };
             await h.PushAsync(agent);
             h.Chat.ComposerText = text;
             await h.Chat.SendCommand.Execute().ToTask();
-            await Assert.That(h.Chat.HasQueuedMessages).IsTrue();
+            await Assert.That(Tracked()).IsTrue();
             await h.PushAsync(agent with { TerminalDialog = new TerminalDialogDto("Status", "", [], -1, "Version: 2.1.310") });
-            await Assert.That(h.Chat.HasQueuedMessages).IsEqualTo(!retired);
+            await Assert.That(Tracked()).IsEqualTo(!retired);
         } finally { await h.TeardownAsync(); }
     });
 
@@ -280,6 +285,7 @@ public partial class ChatTabViewModelTests {
             input.Pending!.SetResult(ChatSendOutcome.Accepted);
             await send;
             await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Any(t => t.IsSending)).IsFalse();
         } finally { await h.TeardownAsync(); }
     });
 
@@ -294,7 +300,7 @@ public partial class ChatTabViewModelTests {
             await h.PushAsync(Dto(first) with { AwaitingInput = true });
             h.Chat.ComposerText = "/status";
             await h.Chat.SendCommand.Execute().ToTask();
-            await Assert.That(h.Chat.HasQueuedMessages).IsTrue();
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Any(t => t is { IsSending: true, Text: "/status" })).IsTrue();
             var next = Tmp.CreateFile("panel-next.jsonl", [AssistantLine]);
             var agent = Dto(next) with { AwaitingInput = true };
             if (!arrivesWithSwitch) await h.PushAsync(agent);
@@ -315,7 +321,8 @@ public partial class ChatTabViewModelTests {
                 await h.Chat.SendCommand.Execute().ToTask();
             }
             await h.PushAsync(agent with { TerminalDialog = new TerminalDialogDto("Status", "", [], -1, "Version: 2.1.310") });
-            await Assert.That(h.Chat.QueuedMessages.Count).IsEqualTo(2);
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Where(t => t.IsSending).Select(t => t.Text))
+                .IsEquivalentTo(new[] { "/status", "hello" }, CollectionOrdering.Matching);
         } finally { await h.TeardownAsync(); }
     });
 
@@ -410,6 +417,69 @@ public partial class ChatTabViewModelTests {
                 await Assert.That(raised).Contains(nameof(ChatTabViewModel.EmptyState));
                 await Assert.That(h.Chat.EmptyState!.HasAction).IsFalse();
                 await Assert.That(h.Chat.EmptyState!.HasDetail).IsFalse();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// A daemon restart that did not resume the agent leaves a row with no process and no transcript
+    /// path, so nothing will ever arrive: the empty chat says why and how to recover instead of
+    /// waiting, offers no terminal to look at, drops the composer band rather than keep its space, and
+    /// goes back to waiting once the agent resumes.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_empty_chat_of_an_agent_not_resumed_after_a_restart_says_so_instead_of_waiting() {
+        await RunOnUiAsync(async () => {
+            var h = new Harness(TranscriptChat.For("claude"));
+            try {
+                h.Chat.ShowTerminal = () => { };
+                var raised = new List<string?>();
+                h.Chat.PropertyChanged += (_, e) => raised.Add(e.PropertyName);
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Interrupted", Interruption = "worktree_missing" });
+
+                await Assert.That(raised).Contains(nameof(ChatTabViewModel.EmptyState));
+                var notice = h.Chat.EmptyState!;
+                await Assert.That(notice.Title).IsEqualTo("This session wasn’t resumed");
+                await Assert.That(notice.Detail).Contains("Its worktree no longer exists");
+                await Assert.That(notice.Detail).Contains("kcap agent resume");
+                await Assert.That(notice.IsBusy).IsFalse();
+                await Assert.That(notice.HasAction).IsFalse();
+                await Assert.That(h.Chat.ShowsTerminalOffer).IsFalse();
+                await Assert.That(raised).Contains(nameof(ChatTabViewModel.ComposerHint));
+                await Assert.That(h.Chat.ComposerHint).IsEmpty();
+                await Assert.That(raised).Contains(nameof(ChatTabViewModel.ShowsComposerBand));
+                await Assert.That(h.Chat.ShowsComposerBand).IsFalse();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                await Assert.That(h.Chat.ShowsComposerBand).IsTrue();
+                await Assert.That(h.Chat.PhaseNote).IsEqualTo("Waiting for chat…");
+                await Assert.That(h.Chat.EmptyState!.IsBusy).IsTrue();
+                await Assert.That(h.Chat.ShowsTerminalOffer).IsTrue();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// A send the transcript never echoed still waits in the band with its Discard, so an interruption
+    /// that empties the chat does not take the band with it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_message_still_waiting_keeps_the_composer_band_of_a_session_not_resumed() {
+        await RunOnUiAsync(async () => {
+            var input = new EndableInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Running" });
+                h.Chat.ComposerText = "hello";
+                await h.Chat.SendCommand.Execute().ToTask();
+                await Assert.That(h.Chat.HasQueuedMessages).IsTrue();
+
+                await h.PushAsync(Agent("a1", "claude", hasTerminal: true) with { Status = "Interrupted" });
+                input.End();
+                await Assert.That(h.Chat.EmptyState!.Title).IsEqualTo("This session wasn’t resumed");
+                await Assert.That(h.Chat.ShowsComposerBand).IsTrue();
+
+                await h.Chat.DiscardQueuedCommand.Execute(h.Chat.QueuedMessages[0]).ToTask();
+                await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+                await Assert.That(h.Chat.ShowsComposerBand).IsFalse();
             } finally { await h.TeardownAsync(); }
         });
     }
@@ -581,6 +651,16 @@ public partial class ChatTabViewModelTests {
             await Assert.That(h.Chat.TerminalMenuClose).IsNull();
         } finally { await h.TeardownAsync(); }
     });
+
+    /// Accepts sends until the session ends, as a terminal input does once its agent is interrupted.
+    sealed class EndableInput : AcceptingChatInput {
+        SendAvailability _availability = SendAvailability.Ready;
+        public override SendAvailability Availability => _availability;
+        public void End() {
+            _availability = SendAvailability.Ended;
+            this.RaisePropertyChanged(nameof(Availability));
+        }
+    }
 
     sealed class KeyRecordingInput : AcceptingChatInput {
         public List<byte> Keys { get; } = [];

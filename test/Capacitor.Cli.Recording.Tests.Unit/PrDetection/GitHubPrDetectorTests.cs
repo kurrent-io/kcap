@@ -44,6 +44,22 @@ public class GitHubPrDetectorTests {
         await Assert.That(await GitHubPrDetector.DetectAsync("/cwd", TimeSpan.FromSeconds(2), fake)).IsNull();
     }
 
+    [Test]
+    public async Task Describing_a_pr_by_url_reads_when_it_was_created() {
+        string? capturedArgs = null;
+
+        CommandRunner fake = (_, args, _, _) => {
+            capturedArgs = args;
+            return Task.FromResult<string?>(
+                """{"number":12,"title":"t","url":"https://github.com/o/r/pull/12","headRefName":"feat/x","createdAt":"2026-11-26T12:53:02Z"}""");
+        };
+
+        var pr = await GitHubPrDetector.DescribeAsync("https://github.com/o/r/pull/12", 12, "/cwd", TimeSpan.FromSeconds(2), fake);
+
+        await Assert.That(capturedArgs).IsEqualTo("pr view https://github.com/o/r/pull/12 --json number,title,url,headRefName,createdAt");
+        await Assert.That(pr!.CreatedAt).IsEqualTo(new DateTimeOffset(2026, 11, 26, 12, 53, 2, TimeSpan.Zero));
+    }
+
     static Task<PrInfo?> DetectForBranch(CommandRunner run, string host = "github.com", string owner = "acme",
                                          string repo = "widget", string branch = "remote-name") =>
         GitHubPrDetector.DetectForBranchAsync(host, owner, repo, branch, "/cwd", TimeSpan.FromSeconds(2), run);

@@ -28,6 +28,9 @@ public sealed partial class ClaudeChatRules : IChatDisplayRules {
         string.Equals(SchemaExtensions.Text(SchemaExtensions.Slug(started, ClaudeCodeExtension.Slug), SessionSource), "resume", StringComparison.OrdinalIgnoreCase);
 
     const string SessionSource = "source";
+    /// The images the server stored with a user message, each named by the stream that holds it.
+    const string StoredAttachments = "attachments";
+    const string BlobStreamPrefix = "Attachment-";
     const string StoppedTaskMessage = "Successfully stopped task";
     const string HandbackPointer = "This agent's report was delivered to you as a message";
 
@@ -87,7 +90,7 @@ public sealed partial class ClaudeChatRules : IChatDisplayRules {
         // only record of that message.
         if (envelope.Kind == AcpEventKind.UserMessage && PeerMessage(slug, envelope.Text) is { } peer)
             return peer.Body.Length == 0 ? null : envelope with { Kind = AcpEventKind.SystemNote, Text = peer.Body, ToolKind = peer.Kind };
-        if (envelope.Kind == AcpEventKind.UserMessage) return UserMessage(evt, envelope, slug, scheduled);
+        if (envelope.Kind == AcpEventKind.UserMessage) return UserMessage(evt, envelope with { Images = envelope.Images ?? StoredImages(slug) }, slug, scheduled);
         if (SchemaExtensions.Flag(slug, ClaudeCodeExtension.IsMeta)) return null;
 
         switch (envelope.Kind) {
@@ -103,6 +106,20 @@ public sealed partial class ClaudeChatRules : IChatDisplayRules {
         }
     }
 
+    static List<PromptImage>? StoredImages(Struct? slug) {
+        if (slug is null || !slug.Fields.TryGetValue(StoredAttachments, out var list) || list.KindCase != Value.KindOneofCase.ListValue) return null;
+        var images = new List<PromptImage>();
+        foreach (var item in list.ListValue.Values) {
+            if (item.KindCase != Value.KindOneofCase.StructValue) continue;
+            var entry = item.StructValue;
+            if (SchemaExtensions.Text(entry, "stream_name") is not { } stream || !stream.StartsWith(BlobStreamPrefix, StringComparison.Ordinal)
+                || !Guid.TryParseExact(stream[BlobStreamPrefix.Length..], "D", out var id)
+                || SchemaExtensions.Text(entry, "content_type") is not { } contentType) continue;
+            images.Add(new PromptImage(id, SchemaExtensions.Text(entry, "file_name") ?? stream, contentType, BlobStream: stream));
+        }
+        return images.Count > 0 ? images : null;
+    }
+
     /// The classifier decides who wrote the message; only the person's words show as theirs.
     static AcpEventEnvelope? UserMessage(CanonicalEvent evt, AcpEventEnvelope envelope, Struct? slug, ScheduledPrompts? scheduled) {
         var raw = envelope.Text ?? "";
@@ -110,6 +127,8 @@ public sealed partial class ClaudeChatRules : IChatDisplayRules {
 
         // A meta record gets no row of its own: only a command or a trigger in one still shows.
         var meta = SchemaExtensions.Flag(slug, ClaudeCodeExtension.IsMeta);
+        if (!meta && envelope.Images is not null && string.IsNullOrWhiteSpace(SystemInstructionParser.Parse(raw).CleanText)
+            && SchemaExtensions.Text(slug, ClaudeCodeExtension.OriginKind) is null or "human") return envelope with { Text = "" };
         if (!meta && cls is { Kind: UserMessageKind.Continuation, Label: UserMessageClassifier.Compacted })
             return raw.Trim() is { Length: > 0 } summary
                 ? envelope with { Kind = AcpEventKind.SystemNote, Text = summary, ToolKind = ChatDisplayKind.CompactSummary }
@@ -132,7 +151,7 @@ public sealed partial class ClaudeChatRules : IChatDisplayRules {
                 return envelope with { Text = line };
             case UserMessageKind.Person:
                 var text = StripWrappers(UserPromptDisplay.AskText(raw));
-                return text.Length == 0 ? null : envelope with { Text = text };
+                return text.Length == 0 && envelope.Images is null ? null : envelope with { Text = text };
             case UserMessageKind.Trigger:
                 return ChatNotes.Trigger(envelope, cls, StripWrappers(raw));
             default:

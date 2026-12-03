@@ -3,8 +3,8 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
 
-/// Density, reading font and contrast, saved for this computer across profiles and applied as soon
-/// as this is built.
+/// Look and feel, density, reading font, contrast and motion, saved for this computer across profiles
+/// and applied as soon as this is built.
 public sealed class DesktopAppearanceSettings : ReactiveObject, IDisposable {
     readonly IAppStateStore _store;
     readonly Action<DesktopAppearancePreferences> _apply;
@@ -20,9 +20,14 @@ public sealed class DesktopAppearanceSettings : ReactiveObject, IDisposable {
         _apply(_selected);
     }
 
+    public static IReadOnlyList<DesktopLookAndFeel> LookAndFeels { get; } = [DesktopLookAndFeel.Classic, DesktopLookAndFeel.Modern];
     public static IReadOnlyList<DesktopDensity> Densities { get; } = [DesktopDensity.Comfortable, DesktopDensity.Compact];
     public static IReadOnlyList<DesktopReadingFont> ReadingFonts { get; } = [DesktopReadingFont.Inter, DesktopReadingFont.Monospace];
 
+    public DesktopLookAndFeel LookAndFeel {
+        get => _selected.LookAndFeel;
+        set => Select(_selected with { LookAndFeel = value });
+    }
     public DesktopDensity Density {
         get => _selected.Density;
         set => Select(_selected with { Density = value });
@@ -34,6 +39,10 @@ public sealed class DesktopAppearanceSettings : ReactiveObject, IDisposable {
     public bool HighContrast {
         get => _selected.HighContrast;
         set => Select(_selected with { HighContrast = value });
+    }
+    public bool ReduceMotion {
+        get => _selected.ReduceMotion;
+        set => Select(_selected with { ReduceMotion = value });
     }
     public string? Problem { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     internal Task PendingSave { get; private set; } = Task.CompletedTask;
@@ -49,9 +58,11 @@ public sealed class DesktopAppearanceSettings : ReactiveObject, IDisposable {
         var previous = _selected;
         _selected = choice;
         _apply(choice);
+        if (previous.LookAndFeel != choice.LookAndFeel) this.RaisePropertyChanged(nameof(LookAndFeel));
         if (previous.Density != choice.Density) this.RaisePropertyChanged(nameof(Density));
         if (previous.ReadingFont != choice.ReadingFont) this.RaisePropertyChanged(nameof(ReadingFont));
         if (previous.HighContrast != choice.HighContrast) this.RaisePropertyChanged(nameof(HighContrast));
+        if (previous.ReduceMotion != choice.ReduceMotion) this.RaisePropertyChanged(nameof(ReduceMotion));
     }
 
     async Task SaveAsync() {
@@ -72,9 +83,11 @@ public sealed class DesktopAppearanceSettings : ReactiveObject, IDisposable {
         var values = state.DesktopAppearance is { } current
             ? new Dictionary<string, string>(current, StringComparer.Ordinal)
             : new Dictionary<string, string>(StringComparer.Ordinal);
+        if (choice.LookAndFeel != previous.LookAndFeel) values["look_and_feel"] = choice.LookAndFeel == DesktopLookAndFeel.Modern ? "modern" : "classic";
         if (choice.Density != previous.Density) values["density"] = choice.Density == DesktopDensity.Compact ? "compact" : "comfortable";
         if (choice.ReadingFont != previous.ReadingFont) values["reading_font"] = choice.ReadingFont == DesktopReadingFont.Monospace ? "monospace" : "inter";
         if (choice.HighContrast != previous.HighContrast) values["high_contrast"] = choice.HighContrast ? "true" : "false";
+        if (choice.ReduceMotion != previous.ReduceMotion) values["reduce_motion"] = choice.ReduceMotion ? "true" : "false";
         return state with { DesktopAppearance = values };
     }
 

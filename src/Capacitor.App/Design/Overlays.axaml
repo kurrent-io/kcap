@@ -25,8 +25,8 @@
                             </Panel>
                             <ContentPresenter Name="PART_ContentPresenter" Grid.Column="1" Content="{TemplateBinding Content}"
                                               ContentTemplate="{TemplateBinding ContentTemplate}" VerticalAlignment="Center" />
-                            <Button Grid.Column="2" Classes="kcapGhost toastClose" NotificationCard.CloseOnClick="True"
-                                    Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0" Margin="8,0,0,0" VerticalAlignment="Top"
+                            <Button Grid.Column="2" Classes="kcapGhost kcapIcon toastClose" NotificationCard.CloseOnClick="True"
+                                    Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" MinWidth="{StaticResource KcapMinTargetSize}" MinHeight="{StaticResource KcapMinTargetSize}" Padding="0" Margin="8,0,0,0" VerticalAlignment="Top"
                                     HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
                                     AutomationProperties.Name="Dismiss notification">
                                 <views:AppIcon Kind="X" Size="12" Foreground="{StaticResource KcapMutedBrush}" />
@@ -42,11 +42,23 @@
                     <TextBlock Text="{Binding Title}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="Medium" LineHeight="20" TextWrapping="Wrap"
                                Foreground="{StaticResource KcapTextBrush}"
                                IsVisible="{Binding Title, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                    <TextBlock Text="{Binding Message}" FontSize="{StaticResource KcapFontSizeBody}" LineHeight="20" TextWrapping="Wrap"
-                               Foreground="{StaticResource KcapTextBrush}" />
+                    <!-- Under a title the message is its subtitle; alone it is the toast. -->
+                    <TextBlock Classes="toastMessage" Classes.subtitle="{Binding Title, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                               Text="{Binding Message}" TextWrapping="Wrap"
+                               IsVisible="{Binding Message, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                 </StackPanel>
             </DataTemplate>
         </Setter>
+    </Style>
+    <Style Selector="TextBlock.toastMessage">
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+        <Setter Property="LineHeight" Value="20" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector="TextBlock.toastMessage.subtitle">
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
+        <Setter Property="LineHeight" Value="18" />
+        <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
     </Style>
     <Style Selector="NotificationCard:success /template/ views|AppIcon#ToastInfoIcon,
                      NotificationCard:warning /template/ views|AppIcon#ToastInfoIcon,

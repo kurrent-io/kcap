@@ -2,6 +2,7 @@ using System.Text.Json;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.Telemetry;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
@@ -458,5 +459,22 @@ public class ConfigCommandTests {
     public async Task A_stored_host_with_a_query_or_fragment_reads_as_the_default(string key, string value, string expected) {
         var hosts = key == "hosts.docs" ? new HostsSettings { Docs = value } : new HostsSettings { NpmRegistry = value };
         await Assert.That(Effective(new Profile { Hosts = hosts }, key)).IsEqualTo(expected);
+    }
+
+    // ── telemetry ────────────────────────────────────────────────────────────
+
+    /// <summary><c>config show</c> names the build as the reason a dev build sends nothing, from the facade the run started.</summary>
+    [Test, NotInParallel]
+    public async Task Show_names_a_dev_build_as_why_telemetry_is_off() {
+        using var noTel = EnvScope.Exclusive("KCAP_TELEMETRY", null);
+        using var noDnt = EnvScope.Exclusive("DO_NOT_TRACK", null);
+        using var tmp   = new TempDir();
+        var root      = new ConfigRoot(tmp.Path);
+        var telemetry = CliTelemetry.Disabled(TimeProvider.System, host: new TelemetryHost(DevBuild: true, Ci: false));
+
+        using var output = ConsoleOutput.StartCapture("\n");
+        await new ConfigCommand(root, new FixedCapacitorHttpClient(), telemetry, DaemonStore.FromEnvironment(), TimeProvider.System).HandleAsync(["config", "show"]);
+
+        await Assert.That(output.GetCapturedOutput()).Contains("Telemetry: off (source: dev build)");
     }
 }

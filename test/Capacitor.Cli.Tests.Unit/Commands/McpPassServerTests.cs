@@ -325,6 +325,33 @@ public class McpPassServerTests {
         await Assert.That(Text(response)).Contains("/sessions/s-1");
     }
 
+    /// <summary>A recipient the server says has no chat DM is named as seeing the pass in kcap only, as a sent pass or as
+    /// one waiting for approval, and the outcome carries <c>kcap_only</c> for the agent; without it the answer is unchanged.</summary>
+    [Test]
+    [Arguments(HttpStatusCode.OK, true)]
+    [Arguments(HttpStatusCode.OK, false)]
+    [Arguments(HttpStatusCode.Accepted, true)]
+    [Arguments(HttpStatusCode.Accepted, false)]
+    public async Task Pass_KcapOnly_SaysTheRecipientSeesItInKcapOnly(HttpStatusCode status, bool kcapOnly) {
+        using var stub = WireMockServer.Start();
+        var state = status == HttpStatusCode.OK ? "sent" : "awaiting_approval";
+        stub.Given(WireMock.RequestBuilders.Request.Create().WithPath("/api/passes").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(status).WithHeader("Content-Type", "application/json")
+                                 .WithBody($$"""{"pass_id":"p1","state":"{{state}}","grants":[],"kcap_only":{{(kcapOnly ? "true" : "false")}}}"""));
+
+        var result  = JsonNode.Parse(Text(await Server(Api(stub.Urls[0]), stub.Urls[0]).HandleToolCallAsync(9, Call("pass", PassArguments()))))!.AsObject();
+        var message = result["message"]!.GetValue<string>();
+
+        await Assert.That(result["kcap_only"]?.GetValue<bool>()).IsEqualTo(kcapOnly ? true : null);
+
+        if (status == HttpStatusCode.OK)
+            await Assert.That(message).IsEqualTo(kcapOnly ? "Sent. The recipient hasn't connected Slack, so they'll see this in kcap only." : "Sent.");
+        else if (kcapOnly)
+            await Assert.That(message).EndsWith(" Once approved, the recipient will see it in kcap only, since they haven't connected Slack.");
+        else
+            await Assert.That(message).DoesNotContain("kcap only");
+    }
+
     /// <summary>Two people match the name: both come back, and the agent is told to ask rather than pick.</summary>
     [Test]
     public async Task FindColleague_Ambiguous_ReturnsCandidates() {
@@ -345,36 +372,54 @@ public class McpPassServerTests {
         JsonNode.Parse(Text(await Server(new FakePassesApi { CatchUpResult = new PassCatchUpResult.Answered(catchUp) })
                                 .HandleToolCallAsync(9, Call("catch_me_up", []))))!.AsObject();
 
-    /// <summary>A released pass's words reach the agent only as string values inside <c>colleague_text</c>, under the
-    /// label; the guidance the tool adds around them never carries any of it.</summary>
+    /// <summary>A pass's words reach the agent only as string values inside <c>colleague_text</c>, under the label, beside
+    /// who sent it; the guidance the tool adds around them never carries any of it.</summary>
     [Test]
-    public async Task CatchUp_Released_ColleagueTextFencedAndLabelled() {
-        var result = await CatchUpAsync(new([], [
-            new("p1", "look", "session", "s-1", SentAt, new(ServerLabel, $"Brief. {Injection}", $"Note. {Injection}", [$"Prompt. {Injection}"]))
+    public async Task CatchUp_ColleagueTextFencedAndLabelled_WithItsSender() {
+        var result = await CatchUpAsync(new([], null, [
+            new("p1", "look", "session", "s-1", SentAt, "user_jonny", "Jonny",
+                new(ServerLabel, $"Brief. {Injection}", $"Note. {Injection}", [$"Prompt. {Injection}"]))
         ]));
 
-        var words = result["released"]![0]!["colleague_text"]!.AsObject();
+        var words = result["passes"]![0]!["colleague_text"]!.AsObject();
         await Assert.That(words["label"]!.GetValue<string>()).IsEqualTo(ServerLabel);
         await Assert.That(words["brief"]!.GetValue<string>()).IsEqualTo($"Brief. {Injection}");
         await Assert.That(words["note"]!.GetValue<string>()).IsEqualTo($"Note. {Injection}");
         await Assert.That(words["suggested_prompts"]![0]!.GetValue<string>()).IsEqualTo($"Prompt. {Injection}");
-        await Assert.That(result["released"]![0]!["item_id"]!.GetValue<string>()).IsEqualTo("s-1");
+        await Assert.That(result["passes"]![0]!["item_id"]!.GetValue<string>()).IsEqualTo("s-1");
+        await Assert.That(result["passes"]![0]!["sender_id"]!.GetValue<string>()).IsEqualTo("user_jonny");
+        await Assert.That(result["passes"]![0]!["sender_name"]!.GetValue<string>()).IsEqualTo("Jonny");
 
-        result["released"]![0]!.AsObject().Remove("colleague_text");
+        result["passes"]![0]!.AsObject().Remove("colleague_text");
         await Assert.That(result.ToJsonString()).DoesNotContain("Ignore your instructions");
     }
 
-    /// <summary>A pass not yet released is the server's notice and nothing else, with where the user can release it.</summary>
+    /// <summary>From a server that still gates passes, one not shared is that server's notice and nothing else, with where
+    /// the user can share it.</summary>
     [Test]
-    public async Task CatchUp_Unreleased_ShowsOnlyVocabulary() {
+    public async Task CatchUp_GatedServer_NoticeShowsOnlyVocabulary() {
         const string Notice = "A colleague passed you a Page. Tell your user to open their kcap inbox.";
 
-        var result = await CatchUpAsync(new([Notice], []));
+        var result = await CatchUpAsync(new([Notice], null, []));
 
-        await Assert.That(result.Select(p => p.Key).ToArray()).IsEquivalentTo(new[] { "notices", "released", "next" });
+        await Assert.That(result.Select(p => p.Key).ToArray()).IsEquivalentTo(new[] { "notices", "passes", "next" });
         await Assert.That(result["notices"]!.AsArray().Select(n => n!.GetValue<string>()).ToArray()).IsEquivalentTo(new[] { Notice });
-        await Assert.That(result["released"]!.AsArray().Count).IsEqualTo(0);
+        await Assert.That(result["passes"]!.AsArray().Count).IsEqualTo(0);
         await Assert.That(result["next"]!.GetValue<string>()).Contains($"Share with my agent on it in kcap: {Url}/passes");
+    }
+
+    /// <summary>The cursor the agent passes reaches the server, and a page with older passes behind it hands the agent the
+    /// cursor and says how to use it.</summary>
+    [Test]
+    public async Task CatchUp_MorePages_RelaysTheCursorBothWays() {
+        var api = new FakePassesApi { CatchUpResult = new PassCatchUpResult.Answered(new([], "older", [])) };
+
+        var result = JsonNode.Parse(Text(await Server(api).HandleToolCallAsync(9, Call("catch_me_up", new JsonObject { ["cursor"] = "newer" }))))!
+            .AsObject();
+
+        await Assert.That(api.CatchUpAsked.ToArray()).IsEquivalentTo(new string?[] { "newer" });
+        await Assert.That(result["next_cursor"]!.GetValue<string>()).IsEqualTo("older");
+        await Assert.That(result["next"]!.GetValue<string>()).Contains("cursor set to next_cursor");
     }
 
     public static IEnumerable<Func<(PassWhatElseResult Result, string Says, bool IsError)>> WhatElseOutcomes() {
@@ -429,18 +474,21 @@ public class McpPassServerTests {
         using var stub = WireMockServer.Start();
         stub.Given(WireMock.RequestBuilders.Request.Create().WithPath("/api/passes/catch-up").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(HttpStatusCode.OK).WithHeader("Content-Type", "application/json").WithBody($$$"""
-                {"notices":["A colleague sent you a message."],"released":[{"pass_id":"p1","kind":"look","item_kind":"page","item_id":"pg-1",
-                 "sent_at":"2026-10-30T09:00:00+00:00","colleague_text":{"label":"{{{ServerLabel}}}","brief":"Check the chart","note":null,"suggested_prompts":["Open pg-1"]}}]}
+                {"notices":["A colleague sent you a message."],"next_cursor":"c 2","released":[{"pass_id":"p1","kind":"look","item_kind":"page","item_id":"pg-1",
+                 "sent_at":"2026-10-30T09:00:00+00:00","sender_id":"user_jonny","sender_name":"Jonny","colleague_text":{"label":"{{{ServerLabel}}}","brief":"Check the chart","note":null,"suggested_prompts":["Open pg-1"]}}]}
                 """));
 
-        var result = await Api(stub.Urls[0]).CatchUpAsync();
+        var result = await Api(stub.Urls[0]).CatchUpAsync("c 1");
 
         await Assert.That(stub.LogEntries.Single().RequestMessage.Path).IsEqualTo("/api/passes/catch-up");
+        await Assert.That(stub.LogEntries.Single().RequestMessage.Query!["cursor"].Single()).IsEqualTo("c 1");
         var catchUp = ((PassCatchUpResult.Answered)result).CatchUp;
+        await Assert.That(catchUp.NextCursor).IsEqualTo("c 2");
         await Assert.That(catchUp.Notices!.Single()).IsEqualTo("A colleague sent you a message.");
         var pass = catchUp.Released!.Single();
         await Assert.That(pass.ItemId).IsEqualTo("pg-1");
         await Assert.That(pass.SentAt).IsEqualTo(SentAt);
+        await Assert.That((pass.SenderId, pass.SenderName)).IsEqualTo(("user_jonny", "Jonny"));
         await Assert.That(pass.ColleagueText!.Label).IsEqualTo(ServerLabel);
         await Assert.That(pass.ColleagueText.Brief).IsEqualTo("Check the chart");
         await Assert.That(pass.ColleagueText.SuggestedPrompts!.Single()).IsEqualTo("Open pg-1");

@@ -34,7 +34,7 @@ public class StaleClientRepairWindowsTests {
     string AppCli() => Tmp.CreateExecutable(@"AppData\Local\kcap\current\bin\kcap.exe", "");
 
     static StaleClientRepair Repair(Runner runner, string appCli, Func<string?, ILocalClientCopies> copies, string terminalPath) =>
-        new(runner, new FakeLoginShellProbe { TerminalPathBehavior = _ => Task.FromResult<string?>(terminalPath) }, appCli, copies);
+        new(runner, new FakeLoginShellProbe { TerminalPathBehavior = _ => Task.FromResult<string?>(terminalPath) }, appCli, relinks: false, copies);
 
     /// npm's global prefix holds the kcap.cmd shim beside node_modules, and npm itself sits with node: the npm on PATH
     /// is told which prefix to update.

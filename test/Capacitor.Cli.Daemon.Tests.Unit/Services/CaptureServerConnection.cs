@@ -28,6 +28,9 @@ sealed class CaptureServerConnection : ServerConnection {
     internal override string?                               CurrentConnectionId => ConnectionIdForTest;
     readonly List<(string AgentId, string Reason)> _launchFailedCalls = [];
 
+    /// <summary>The details each <see cref="LaunchFailedAsync"/> carried, in call order.</summary>
+    public List<(string AgentId, string? Details)> LaunchFailedDetails { get; } = [];
+
     /// <summary>A snapshot: the orchestrator reports a failed launch from its own tasks, so a test
     /// reading this while an agent is still winding down must not enumerate a list being appended.</summary>
     public IReadOnlyList<(string AgentId, string Reason)> LaunchFailedCalls {
@@ -170,8 +173,8 @@ sealed class CaptureServerConnection : ServerConnection {
         return EndHandoff?.Invoke(token) ?? Task.CompletedTask;
     }
 
-    public override async Task LaunchFailedAsync(string agentId, string reason) {
-        lock (_launchFailedCalls) _launchFailedCalls.Add((agentId, reason));
+    public override async Task LaunchFailedAsync(string agentId, string reason, string? details = null) {
+        lock (_launchFailedCalls) { _launchFailedCalls.Add((agentId, reason)); LaunchFailedDetails.Add((agentId, details)); }
         LaunchFailedEntered?.TrySetResult();
 
         if (LaunchFailedGate is { } gate) await gate.Task.ConfigureAwait(false);

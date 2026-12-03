@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Globalization;
 using System.Reactive;
+using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
@@ -47,6 +48,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
 
     readonly ChatInput _input;
     readonly IAttachmentUploader _uploader;
+    readonly PromptImageFiles _promptImages;
     readonly Func<string, IChatTranscriptFeed>? _openFeed;
     readonly string? _unavailableNote;
     readonly string? _missingNote;
@@ -58,6 +60,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     readonly IPermissionService _permissions;
     readonly SessionRuns _runs;
     readonly PlanActivity? _planActivity;
+    readonly PendingWakeUps? _wakeUps;
+    readonly WakeUpActivity _wakeUpActivity = new();
+    SessionWakeUps? _shownWakeUps;
+    string? _wakeUpFact;
     readonly Action<ToolCard>? _openCard;
     readonly MessageSenderLookup? _senders;
     readonly CompositeDisposable _disposables = new();
@@ -71,6 +77,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     readonly AvaloniaList<QueuedChatMessage> _queuedMessages = new();
     // Keep retired sends eligible for late echoes without letting them consume a later send's receipt.
     readonly List<(QueuedChatMessage Old, QueuedChatMessage Replacement)> _superseded = new();
+    // Rows retired as already taken by the agent. They are never listed or resent, but their transcript line still has
+    // to be told from a harness block it resembles.
+    readonly List<QueuedChatMessage> _takenUnechoed = new();
     int _nextSendOrder;
     /// The send the channel has not answered yet. It is tracked like a queued message but kept out
     /// of the strip: the composer still holds its text, and one prompt must not show in both.
@@ -190,6 +199,27 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     /// What still waits for the agent.
     public IAvaloniaReadOnlyList<QueuedChatMessage> QueuedMessages => _waiting;
     public bool HasQueuedMessages => _waiting.Count > 0;
+    // A send an idle agent takes at once shows as its turn at the end of the chat, until the echo replaces it. One
+    // that turns out to wait, or whose echo can no longer be told from history, goes to the banner instead.
+    readonly Dictionary<QueuedChatMessage, UserTurnItem> _sendingTurns = new(ReferenceEqualityComparer.Instance);
+
+    bool ShowsInChat(QueuedChatMessage queued) => !_ended
+        && queued is { SentIdle: true, IsForeign: false, Acknowledged: false, IsUnconfirmed: false, IsNotPickedUp: false, IsServerHeld: false, DeliveryState: null };
+
+    void SyncSendingTurns() {
+        foreach (var (queued, row) in _sendingTurns.ToList()) {
+            if (ShowsInChat(queued) && _queuedMessages.Contains(queued)) continue;
+            _sendingTurns.Remove(queued);
+            _items.Remove(row);
+        }
+        foreach (var queued in _queuedMessages.Where(q => ShowsInChat(q) && !_sendingTurns.ContainsKey(q)).ToList()) {
+            var row = new UserTurnItem(queued.Text, [.. queued.Files.Select(static f => new UserAttachment(f.FileName, null))]) { IsSending = true };
+            _sendingTurns.Add(queued, row);
+            var at = _items.Count;
+            while (at > 0 && _items[at - 1] is PendingCardItem) at--;
+            _items.Insert(at, row);
+        }
+    }
     /// Messages to an attached agent the server has settled, delivered or not, which wait for nothing.
     public IAvaloniaReadOnlyList<QueuedChatMessage> DeliveryNotices => _deliveryNotices;
     public bool HasDeliveryNotices => _deliveryNotices.Count > 0;
@@ -207,11 +237,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     }
 
     void SyncQueueViews() {
-        Mirror(_waiting, [.. _queuedMessages.Where(q => !q.IsSettled)]);
+        Mirror(_waiting, [.. _queuedMessages.Where(q => !q.IsSettled && !ShowsInChat(q))]);
         Mirror(_deliveryNotices, [.. _queuedMessages.Where(q => q.IsSettled)]);
+        SyncSendingTurns();
         this.RaisePropertyChanged(nameof(HasQueuedMessages));
         this.RaisePropertyChanged(nameof(HasDeliveryNotices));
         this.RaisePropertyChanged(nameof(QueueSummary));
+        this.RaisePropertyChanged(nameof(ShowsComposerBand));
     }
 
     /// Moves rows rather than rebuilding the view, so a bound row keeps its container.
@@ -251,6 +283,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     IEnumerable<RunRow> BackgroundRows => _runs.Running.Where(static r => r.IsBackground);
 
     public BackgroundTasksViewModel Tasks { get; } = new();
+
+    /// The session's pending wake-ups above the composer; empty when the tab was given no store.
+    public WakeUpsBannerViewModel WakeUps { get; }
 
     void RefreshRuns() {
         Tasks.Refresh(BackgroundRows);
@@ -312,14 +347,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     public bool ShowsConnectionBanner => HasWorkspaceNotice && HasMessages;
     public bool ShowsEmptyState => EmptyState is not null;
     public SessionConnectionPresentation? EmptyState => HasMessages ? null : WorkspaceNotice ??
-        (PhaseNote.Length == 0 ? null : new SessionConnectionPresentation(PhaseNote,
+        (ShowsNotResumed ? TerminalNotices.NotResumed(_interruption) :
+         PhaseNote.Length == 0 ? null : new SessionConnectionPresentation(PhaseNote,
             ShowsTerminalOffer ? "The agent may be waiting for input in Terminal." : "",
             Phase is ChatTabPhase.Waiting or ChatTabPhase.Reading && !_launchPromptUnconfirmed,
             "Open Terminal", ShowsTerminalOffer ? ShowTerminalCommand : null));
 
     /// A working agent's chat is never empty for long, so an empty one is still waiting, read or not,
-    /// until the session ends.
+    /// until the session ends — unless a daemon restart left it with no process to wait for.
     public string PhaseNote => HasWorkspaceNotice || _items.Count > 0 ? "" : Phase switch {
+        ChatTabPhase.Waiting or ChatTabPhase.Reading when ShowsNotResumed => TerminalNotices.NotResumed(_interruption).Title,
         ChatTabPhase.Waiting or ChatTabPhase.Reading when !_ended && _launchPromptUnconfirmed => LaunchPromptUnconfirmedNote,
         ChatTabPhase.Waiting or ChatTabPhase.Reading when !_ended => "Waiting for chat…",
         ChatTabPhase.Missing     => _missingNote ?? "The transcript file is missing",
@@ -334,7 +371,20 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
 
     /// Nothing in the chat yet can mean the agent is held at a prompt only its terminal shows, so
     /// the empty chat's note points there, unless the terminal-menu card already does.
-    public bool ShowsTerminalOffer => ShowTerminal is not null && PhaseNote.Length > 0 && !_ended && !ShowsTerminalMenu;
+    public bool ShowsTerminalOffer => ShowTerminal is not null && PhaseNote.Length > 0 && !_ended && !ShowsTerminalMenu && !NotResumed;
+
+    /// The daemon restarted and did not resume this agent. Its row has no process and no transcript
+    /// path, so no feed ever opens and nothing will arrive until a `kcap agent resume`.
+    bool NotResumed => !_ended && _status == InterruptedStatus;
+
+    /// An empty chat stands in for its rows with the not-resumed notice; a failed or missing read
+    /// keeps its own reason.
+    bool ShowsNotResumed => NotResumed && Phase is ChatTabPhase.Waiting or ChatTabPhase.Reading;
+
+    /// The not-resumed notice stands in for the chat's rows, so it is on screen only while there are none.
+    bool ShowsNotResumedNotice => !HasMessages && !HasWorkspaceNotice && ShowsNotResumed;
+
+    const string InterruptedStatus = "Interrupted";
 
     /// The empty-chat offer sits over the messages, so a chat with history has this one beside the
     /// activity row's warning instead.
@@ -350,6 +400,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         this.RaisePropertyChanged(nameof(ShowsConnectionBanner));
         this.RaisePropertyChanged(nameof(EmptyState));
         this.RaisePropertyChanged(nameof(ShowsEmptyState));
+        this.RaisePropertyChanged(nameof(ComposerHint));
+        this.RaisePropertyChanged(nameof(ShowsComposerBand));
     }
 
     /// The chips staged for the next prompt. A send clears the ones it carried, never the tray.
@@ -478,6 +530,25 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         return outcome is ChatSendOutcome.Accepted or ChatSendOutcome.Unconfirmed;
     }
 
+    // Projection can run on the UI thread, so the row shows at once and its preview follows from the disk.
+    IEnumerable<UserAttachment> PromptAttachments(IReadOnlyList<PromptImage>? images) {
+        foreach (var image in images ?? []) {
+            var attachment = new UserAttachment(image.FileName, null);
+            _ = FetchPreviewAsync(attachment, image);
+            yield return attachment;
+        }
+    }
+
+    async Task FetchPreviewAsync(UserAttachment attachment, PromptImage image) {
+        try {
+            if (await _promptImages.FetchAsync(image, _lifetimeToken).ConfigureAwait(false) is { } path)
+                RxSchedulers.MainThreadScheduler.Schedule(() => attachment.PreviewPath = path);
+        } catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested) {
+        } catch (Exception ex) {
+            LogOnce($"prompt image: {ex.Message}");
+        }
+    }
+
     // The opener launches whatever it is handed, so only a resolved image path reaches it: a
     // transcript line naming an executable must not run it.
     void OpenAttachment(UserAttachment attachment) {
@@ -493,7 +564,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     }
 
     readonly ObservableAsPropertyHelper<string> _composerHint;
-    public string ComposerHint => HasWorkspaceNotice && _input.Availability != SendAvailability.Ready ? "" : _composerHint.Value;
+    /// A notice over the chat already says why nothing can be sent, so the composer does not repeat it.
+    public string ComposerHint =>
+        (HasWorkspaceNotice || ShowsNotResumedNotice) && _input.Availability != SendAvailability.Ready ? "" : _composerHint.Value;
+
+    /// A session no restart resumed has no process to message, so while its notice stands in for an
+    /// empty chat the band under it leaves rather than reserving the space, unless it still holds
+    /// messages the user can act on.
+    public bool ShowsComposerBand =>
+        HasQueuedMessages || HasDeliveryNotices || Held is { HasItems: true }
+        || !(ShowsNotResumedNotice && _input.Availability != SendAvailability.Ready);
 
     UsageLimitNoticeDto? _usageLimit;
     TerminalDialogDto? _terminalDialog;
@@ -660,6 +740,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     public string UserTitle => _origin == AgentOrigin.Local || _isOwnedByCurrentUser ? "You" : "User";
 
     public string ModelLabel { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "default";
+
+    SessionModelCatalog _models = SessionModelCatalog.Empty;
+    ChatSessionInfo? _labelledSession;
+
+    void RefreshModelLabel() {
+        if (_labelledSession is { } info) ModelLabel = _models.LabelFor(info.Host, info.Vendor, info.Model, info.AccountId);
+    }
 
     /// The label and the bars come from one snapshot row, so they are swapped as one value.
     sealed record AccountStripState(string? Label, AccountUsageView? Usage);
@@ -830,12 +917,30 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
             question ? _usageLimit!.Summary : null, stage, elapsed,
             answerExpected: answerExpected, ended: _ended, liveCommands: work.Commands,
             terminalDialog: _terminalDialog is not null, interruption: _interruption, agentId: _agentId,
-            turnAttested: _turnAttested);
+            turnAttested: _turnAttested, wakeUp: _wakeUpFact);
         if (IsAttached && _ended) AgentStatus = SteeringEnded;
         StatusText = AgentStatus.Label;
     }
 
     static string WorkingNote(TimeSpan elapsed) => $"Working for {RunRow.Duration(elapsed)}";
+
+    void ShowWakeUps(SessionWakeUps? wakeUps) {
+        _shownWakeUps = wakeUps;
+        WakeUps.Show(wakeUps);
+        RefreshWakeUpFact();
+    }
+
+    /// The strip ticks every second; the status card's fact changes at most once a minute.
+    void RefreshWakeUpFact() {
+        var fact = WakeUpText.Fact(_shownWakeUps, _time);
+        if (fact == _wakeUpFact) return;
+        _wakeUpFact = fact;
+        RefreshAgentStatus();
+    }
+
+    void NoteWakeUpCalls(IEnumerable<ChatProjectionResult> lines) {
+        if (_wakeUpActivity.Apply(lines)) _wakeUps?.Refresh(_sessionId);
+    }
 
     /// True for a flow participant (any kind other than "agent"): the view swaps the composer
     /// input for the read-only banner, and the send gate refuses regardless of the terminal
@@ -935,8 +1040,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
             IObservable<DateTimeOffset>? usageClock = null, IObservable<Unit>? signInCompleted = null,
             IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, Action<string>? openLink = null,
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
-            ChatMarks? chatMarks = null, IObservable<string>? cardAgentIds = null, GroupChatSeam? groupChat = null,
-            Func<string, IPagedTranscriptFeed>? groupSessions = null)
+            IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
+            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null, IObservable<string>? cardAgentIds = null,
+            GroupChatSeam? groupChat = null, Func<string, IPagedTranscriptFeed>? groupSessions = null)
         : this(agentId, AgentOrigin.Local, groupChat?.Session(LocalSession(agentId, daemon)) ?? LocalSession(agentId, daemon),
                daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, GroupFeeds(groupChat, groupSessions, projection is null ? null : LocalFeed(agentId, projection, time, transcripts), time),
@@ -944,7 +1050,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
-               findMemory: findMemory, chatMarks: chatMarks, cardAgentIds: cardAgentIds) { }
+               findMemory: findMemory, models: models, wakeUps: wakeUps, chatMarks: chatMarks, promptImages: promptImages,
+               cardAgentIds: cardAgentIds) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -957,15 +1064,22 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
             IObservable<Unit>? signInCompleted = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null,
             Action<string>? openLink = null, IObservable<AgentViewerAccess>? viewerAccess = null,
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
-            ChatMarks? chatMarks = null, IObservable<string>? cardAgentIds = null) {
+            IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
+            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null, IObservable<string>? cardAgentIds = null) {
         Topics = new(_items, chatMarks);
+        _promptImages = promptImages ?? PromptImageFiles.Local;
         Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
         ShowsMarks = chatMarks is not null;
         _tracksAccountReadings = accountReadings is not null;
         _drafts = drafts;
         _findMemory = findMemory;
         Held = heldMessages;
-        if (heldMessages is not null) _disposables.Add(heldMessages);
+        if (heldMessages is not null) {
+            _disposables.Add(heldMessages);
+            heldMessages.WhenAnyValue(h => h.HasItems)
+                .Subscribe(_ => this.RaisePropertyChanged(nameof(ShowsComposerBand)))
+                .DisposeWith(_disposables);
+        }
         _origin = origin;
         _agentId = agentId;
         _composerText = drafts?.Get(origin, agentId) ?? "";
@@ -987,6 +1101,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         _time = time;
         _permissions = permissions;
         _runs = runs;
+        _wakeUps = wakeUps;
+        WakeUps = new WakeUpsBannerViewModel(time);
         Tasks.Refresh(BackgroundRows);
         _runs.Changed += RefreshRuns;
         _lifetimeToken = _lifetime.Token;
@@ -998,6 +1114,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         var onAppServer = origin == AgentOrigin.Remote ? Observable.Return(true) : localDaemonOnAppServer ?? Observable.Return(true);
         var admittedSessionId = sessionId?.CombineLatest(onAppServer, (id, admitted) => admitted ? id : null);
         admittedSessionId?.Subscribe(id => _sessionId = id).DisposeWith(_disposables);
+        if (wakeUps is not null) {
+            // Another session's change republishes the map but leaves this session's entry the same object.
+            (admittedSessionId ?? Observable.Return<string?>(null))
+                .CombineLatest(wakeUps.Changes, (id, map) => id is null ? null : map.GetValueOrDefault(id))
+                .DistinctUntilChanged()
+                .ObserveOn(RxSchedulers.MainThreadScheduler)
+                .Subscribe(ShowWakeUps)
+                .DisposeWith(_disposables);
+            WakeUps.Ticked += RefreshWakeUpFact;
+        }
         if (_senders is { } lookup) {
             admittedSessionId?.ObserveOn(RxSchedulers.MainThreadScheduler)
                 .Subscribe(id => lookup.SetSession(id, SenderLabels(Topics.Everything()))).DisposeWith(_disposables);
@@ -1058,6 +1184,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         session
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Subscribe(OnSession)
+            .DisposeWith(_disposables);
+        models?.ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(catalog => {
+                _models = catalog;
+                RefreshModelLabel();
+            })
             .DisposeWith(_disposables);
 
         if (accountReadings is not null)
@@ -1143,7 +1275,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
             .DisposeWith(_disposables);
 
         _input.WhenAnyValue(i => i.Availability)
-            .Subscribe(_ => SyncPendingCardItems())
+            .Subscribe(_ => {
+                SyncPendingCardItems();
+                this.RaisePropertyChanged(nameof(ShowsComposerBand));
+            })
             .DisposeWith(_disposables);
 
         // The view reaches the gate through the sink, so its two members are the ones the binding
@@ -1274,8 +1409,17 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
             try {
                 var discarded = await _input.DiscardQueuedAsync(id, _lifetimeToken);
                 if (_lifetimeToken.IsCancellationRequested) return;
-                if (discarded) {
+                if (discarded != QueuedDiscard.Kept) {
                     if (_intakeNotice.Value == DiscardFailedNotice) Notice(null);
+                    if (discarded == QueuedDiscard.Taken) {
+                        // One line is owed: the agent has this attempt, and those it replaced may never have arrived.
+                        // Its line may have been read while the server answered; a delivered listing reads none.
+                        if (message.EchoLine is null && _queueKey == queueKey) _takenUnechoed.Add(message);
+                        foreach (var (old, _) in _superseded.Where(pair => ReferenceEquals(pair.Replacement, message)).ToList()) {
+                            AbsorbSuperseded(old);
+                            RetireDiscarded(old, restorePredecessors: false);
+                        }
+                    }
                     RetireDiscarded(message);
                 } else if (_queueKey == queueKey) Notice(DiscardFailedNotice);
             } finally {
@@ -1405,10 +1549,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         _root = info.Root;
         _rootSubject.OnNext(info.Root);
         VendorLabel = HostedHarnessCatalog.LabelFor(_options, info.Vendor);
-        ModelLabel = HostedHarnessCatalog.ModelLabelFor(info.Vendor, info.Model ?? "");
+        _labelledSession = info;
+        RefreshModelLabel();
         ApplyAccount(info);
+        var wasNotResumed = NotResumed;
+        var previousInterruption = _interruption;
         _status = info.Status;
         _interruption = info.Interruption;
+        if (wasNotResumed != NotResumed || NotResumed && previousInterruption != _interruption) RaisePhaseNote();
         var writerDone = info is { Ended: true, WriterDone: true };
         if (writerDone && !_writerDone) _settleEpoch++;
         _writerDone = writerDone;
@@ -1607,6 +1755,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         _literalInputHistory.Clear();
         _unechoed.Clear();
         _superseded.Clear();
+        _takenUnechoed.Clear();
         _pendingTools.Clear();
         _settledTools.Clear();
         _questionAsks.Clear();
@@ -1616,6 +1765,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         _marked.Clear();
         _runs.Clear();
         _planActivity?.StartFeed(key);
+        _wakeUpActivity.Clear();
         _senders?.Clear();
         _observedReceipts.Clear();
         _unboundReceipts.Clear();
@@ -1647,6 +1797,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
             old.Rebase(_inputGeneration, offset);
             replacement.Rebase(_inputGeneration, offset);
         }
+        foreach (var taken in _takenUnechoed) taken.Rebase(_inputGeneration, offset);
         RefreshQueue();
     }
 
@@ -1799,6 +1950,18 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         return true;
     }
 
+    // Lines arrive in send order, so a send still waiting that went out first owns this one.
+    bool TakeTakenEcho(string text, long offset) {
+        if (_takenUnechoed.Where(q => q.Matches(text, _inputGeneration, offset)).MinBy(q => q.SendOrder) is not { } taken) return false;
+        bool Earlier(QueuedChatMessage q) => !q.Acknowledged && q.SendOrder < taken.SendOrder && q.Matches(text, _inputGeneration, offset);
+        if (Tracked.Any(q => !q.IsForeign && Earlier(q)) || _superseded.Any(pair => Earlier(pair.Old) || Earlier(pair.Replacement))) return false;
+        _takenUnechoed.Remove(taken);
+        // Not Acknowledge: the row has left the tray, and the composer may hold a new draft.
+        taken.EchoLine = offset;
+        taken.Acknowledged = true;
+        return true;
+    }
+
     void AbsorbSuperseded(QueuedChatMessage old) {
         old.Acknowledged = true;
         old.ReleaseFiles();
@@ -1913,17 +2076,23 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
             && !HasTerminalMenu && !IsReadOnlyParticipant && _input.CanResubmit && _sending is null;
         var now = _time.GetTimestamp();
         var resubmit = false;
+        var notPickedUp = false;
         foreach (var queued in _queuedMessages) {
             if (queued.IsForeign || queued.Acknowledged || queued.IsUnconfirmed || queued.IsServerHeld || queued.IsNotPickedUp || queued.TurnSeen) continue;
             if (!idle) { queued.IdleSince = null; continue; }
             if (queued.IdleSince is not { } since) { queued.IdleSince = now; continue; }
             if (_time.GetElapsedTime(since, now) < PickupWait) continue;
-            if (queued.Resubmitted) { queued.MarkNotPickedUp(); continue; }
+            if (queued.Resubmitted) {
+                queued.MarkNotPickedUp();
+                notPickedUp = true;
+                continue;
+            }
             queued.Resubmitted = true;
             queued.IdleSince = now;
             // Files go through the daemon, which presses its own Enter, not this paste's.
             resubmit |= queued.AttachmentIds.Count == 0;
         }
+        if (notPickedUp) SyncQueueViews();
         if (resubmit && !_resubmitting) _ = ResubmitAsync();
     }
 
@@ -2058,7 +2227,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     // screen, and a pending call is the same row a later result settles. Those stay on the UI
     // thread: settling raises the group's bound lists.
     bool CanProjectAway() =>
-        _openGroup is null && _openShell is null && _superseded.Count == 0
+        _openGroup is null && _openShell is null && _superseded.Count == 0 && _takenUnechoed.Count == 0
         && _pendingTools.Count == 0
         && !Tracked.Any(static q => q is { IsForeign: false, Acknowledged: false });
 
@@ -2100,6 +2269,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
                 _marked.Clear();
                 _runs.Clear();
                 _planActivity?.Clear();
+                _wakeUpActivity.Clear();
                 _senders?.Clear();
                 _observedReceipts.Clear();
                 break;
@@ -2111,14 +2281,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
             _failureNote = null;
             RefreshActivityNote();
         }
-        // A send made before the transcript existed has no safe baseline. Its first successful
-        // read establishes one; that initial history cannot acknowledge the send.
-        var rebased = false;
-        foreach (var queued in Tracked.Where(q => q is { HasBaseline: false, IsForeign: false })) {
-            queued.Rebase(_inputGeneration, read.SnapshotOffset ?? CurrentOffset ?? 0);
-            rebased = true;
-        }
-        if (rebased) RefreshQueue();
+        // A send made before the transcript existed is measured from the first line it delivers:
+        // an agent that creates the file on its first prompt writes that prompt's echo there. A read with no
+        // complete line names no baseline: its snapshot can already include the echo, half written.
+        if (read.Lines is [{ Offset: var start }, ..])
+            foreach (var queued in Tracked.Where(q => q is { HasBaseline: false, IsForeign: false }))
+                queued.Anchor(_inputGeneration, start);
         return true;
     }
 
@@ -2127,13 +2295,15 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
             var projected = line.RestoreSubmittedInputs(text => {
                 if (!matchSends) return false;
                 if (!Tracked.Any(q => q is { IsForeign: false, Acknowledged: false } && q.Matches(text, _inputGeneration, offset))
-                    && !_superseded.Any(pair => !pair.Old.Acknowledged && pair.Old.Matches(text, _inputGeneration, offset))) return false;
+                    && !_superseded.Any(pair => !pair.Old.Acknowledged && pair.Old.Matches(text, _inputGeneration, offset))
+                    && !_takenUnechoed.Any(q => q.Matches(text, _inputGeneration, offset))) return false;
                 _literalInputHistory.Add((offset, text));
                 return true;
             }, text => history.Contains((offset, text)));
             cursor.Restored.Add(projected);
             if (matchSends) {
                 foreach (var text in projected.SubmittedInputs) {
+                    if (TakeTakenEcho(text, offset)) continue;
                     if (TakeSupersededEcho(text, offset)) continue;
                     var acknowledged = Tracked.FirstOrDefault(q => !q.Acknowledged && q.Matches(text, _inputGeneration, offset));
                     if (acknowledged is null) continue;
@@ -2160,7 +2330,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
                         var (typed, files) = AttachmentTrailer.Split(e.Text ?? "");
-                        cursor.Fresh.Add(new UserTurnItem(typed, [.. files.Select(file => UserAttachment.From(file, _origin == AgentOrigin.Local ? _root : null))],
+                        cursor.Fresh.Add(new UserTurnItem(typed,
+                            [.. files.Select(file => UserAttachment.From(file, _origin == AgentOrigin.Local ? _root : null)), .. PromptAttachments(e.Images)],
                             SenderOf(e, offset), TimeOf(e), undelivered: e.ToolKind == ChatDisplayKind.Undelivered) { Key = new(offset, message++) });
                         break;
                     // A whitespace-only message, often written beside a tool call, would be a row with nothing in
@@ -2272,9 +2443,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     /// Asks the feed for the lines before the oldest one shown; false when it has none or cannot page.
     public bool RequestOlder() => _lease?.Feed is IPagedTranscriptFeed paged && paged.RequestOlder();
 
-    // A page already on its way counts as asked for: its rows come back through the bookmarks' outline.
+    // A page already on its way counts as asked for, fetched but not yet shown included: its rows come back
+    // through the bookmarks' outline.
     bool LoadOlderForBookmark() {
-        if (_lease?.Feed is not IPagedTranscriptFeed { HasOlder: true } paged) return false;
+        if (_lease?.Feed is not IPagedTranscriptFeed paged) return false;
+        if (!paged.HasOlder) return paged is RemoteTranscriptFeed { HasUndrainedOlder: true };
         paged.RequestOlder();
         return true;
     }
@@ -2303,7 +2476,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         var prefetch = _lease?.Feed is IPagedTranscriptFeed { PrefetchesOlder: true };
         _settledTools.UnionWith(older.Settled);
         _questionAsks.InsertRange(0, older.Questions);
-        _planActivity?.Apply(older.Restored.Append(new ChatProjectionResult(matched, [], [])));
+        var earlier = older.Restored.Append(new ChatProjectionResult(matched, [], [])).ToList();
+        _planActivity?.Apply(earlier);
+        NoteWakeUpCalls(earlier);
         _runs.Prepend(older.Restored);
         _history.ObserveEarlier([.. older.Restored.SelectMany(static projected => projected.SubmittedInputs).Select(AttachmentTrailer.Strip)]);
         // A shell command at the page's end owns the output row that opens the rows already shown.
@@ -2345,6 +2520,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
             if (_lease?.Feed is IPagedTranscriptFeed)
                 foreach (var (id, result) in cursor.Orphans) _orphanResults[id] = result;
             _planActivity?.Apply(read.Lines.Select(line => line.Projection));
+            NoteWakeUpCalls(read.Lines.Select(line => line.Projection));
             _runs.ApplyAll(cursor.Restored);
             foreach (var projected in cursor.Restored)
                 foreach (var text in projected.SubmittedInputs)
@@ -2354,7 +2530,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
                 // Apply its current verdict here, just before the new rows become visible.
                 foreach (var call in cursor.Fresh.OfType<ToolGroupItem>().SelectMany(static group => group.Calls))
                     call.SessionOver = _ended;
-                _items.AddRange(cursor.Fresh);
+                var at = _items.Count;
+                while (at > 0 && _items[at - 1].IsTail) at--;
+                _items.InsertRange(at, cursor.Fresh);
                 _senders?.Track(SenderLabels(cursor.Fresh, candidates));
             }
         }
@@ -2386,8 +2564,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
 
     bool PagesBackLive() => !_ended && _lease?.Feed is not IPagedTranscriptFeed { PagesBackWhileLive: false };
 
-    /// Pending cards always sit last and are not part of the transcript.
-    bool ShowsNoTranscriptRows() => _items.All(static item => item is PendingCardItem);
+    bool ShowsNoTranscriptRows() => _items.All(static item => item.IsTail);
 
     /// A remote feed's offset is the line's number in the session's root stream; a local one's is a file
     /// position, so only the envelope's own keys name it there. A journaled message with no dispatch is the
@@ -2632,6 +2809,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
         _disposables.Dispose();
         Cards.Dispose();
         Tasks.Dispose();
+        WakeUps.Dispose();
         Tray.Clear();
         _rootSubject.Dispose();
         _intakeNotice.Dispose();

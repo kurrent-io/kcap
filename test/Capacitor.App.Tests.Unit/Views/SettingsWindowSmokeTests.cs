@@ -23,6 +23,7 @@ using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Setup;
 using NSubstitute;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.App.Tests.Unit.Views;
 
@@ -45,7 +46,8 @@ public class SettingsWindowSmokeTests {
             var daemon = window.FindControl<TabItem>("DaemonTab")!;
             var profiles = window.FindControl<TabItem>("ProfilesTab")!;
             var alerts = window.FindControl<TabItem>("NotificationsTab")!;
-            await Assert.That(window.CanResize).IsTrue();
+            await Assert.That(window.CanResize).IsFalse();
+            await Assert.That(window.CanMaximize).IsFalse();
             await Assert.That(profiles.IsEffectivelyVisible).IsFalse();
             var card = window.FindControl<Button>("ProfileCard")!;
             await Assert.That(card.IsEffectivelyEnabled).IsFalse();
@@ -72,8 +74,9 @@ public class SettingsWindowSmokeTests {
             Settle(window);
             await Assert.That(tabs.SelectedItem).IsEqualTo(daemon);
 
-            window.Width = window.MinWidth;
-            window.Height = window.MinHeight;
+            // A small screen bounds the fixed size, so the content still has to fit a smaller window.
+            window.Width = 760;
+            window.Height = 520;
             Settle(window);
             Click(window, alerts);
             var toggle = window.FindControl<ToggleSwitch>("IdleNotificationsToggle")!;
@@ -757,6 +760,34 @@ public class SettingsWindowSmokeTests {
         } finally { window.Close(); }
     });
 
+    /// The sidebar groups pages by what they apply to: the profile card heads the current profile's
+    /// pages, then the pages shared by every profile on this computer, then the desktop app's own.
+    [Test]
+    public Task Sidebar_groups_pages_by_profile_all_profiles_and_app() => AvaloniaSession.RunOnUiAsync(async () => {
+        ConfigMutator.Mutate(Config.Root, c => c with { Profiles = new() {
+            ["work"] = new Profile { ServerUrl = "https://work.example", Daemon = new DaemonSettings { Name = "daemon-a", MaxAgents = 5 } }
+        } });
+        using var notifications = new NotificationSettingsService(Config.PathTo("notifications.json"));
+        using var vm = MakeViewModel(notifications);
+        var window = new SettingsWindow { DataContext = vm };
+        try {
+            window.Show();
+            Settle(window);
+            var tabs = window.FindControl<TabControl>("SettingsTabs")!;
+            var order = tabs.Items.OfType<TabItem>()
+                .Where(item => item.Name != "ProfilesTab")
+                .Select(item => item is SettingsSectionHeader header ? $"[{header.Header}]" : AutomationProperties.GetName(item) ?? "")
+                .ToList();
+
+            await Assert.That(order).IsEquivalentTo([
+                "Privacy", "Daemon", "Experimental", "Search", "Background intelligence",
+                "[All profiles]", "Harnesses", "Accounts", "Usage data",
+                "[App]", "Appearance", "Notifications", "About kcap"
+            ], CollectionOrdering.Matching);
+            await Assert.That(tabs.SelectedItem).IsSameReferenceAs(window.FindControl<TabItem>("PrivacyTab"));
+        } finally { window.Close(); }
+    });
+
     /// The sidebar's group labels read as headings with their own text, not as unnamed tabs a
     /// screen reader calls unavailable, and they offer nothing to select.
     [Test]
@@ -774,7 +805,7 @@ public class SettingsWindowSmokeTests {
                 .Select(ControlAutomationPeer.CreatePeerForElement)
                 .ToList();
 
-            await Assert.That(peers.Select(peer => peer.GetName())).IsEquivalentTo(["This profile", "This computer"]);
+            await Assert.That(peers.Select(peer => peer.GetName())).IsEquivalentTo(["All profiles", "App"]);
             foreach (var peer in peers) {
                 await Assert.That(peer.GetAutomationControlType()).IsEqualTo(AutomationControlType.Text);
                 await Assert.That(peer.GetHeadingLevel()).IsEqualTo(2);
@@ -782,6 +813,9 @@ public class SettingsWindowSmokeTests {
                 await Assert.That(peer.IsKeyboardFocusable()).IsFalse();
                 await Assert.That(peer.GetProvider<ISelectionItemProvider>()).IsNull();
             }
+            var profileHeading = ControlAutomationPeer.CreatePeerForElement(window.FindControl<TextBlock>("ProfileGroupHeading")!);
+            await Assert.That(profileHeading.GetName()).IsEqualTo("Profile");
+            await Assert.That(profileHeading.GetHeadingLevel()).IsEqualTo(2);
         } finally { window.Close(); }
     });
 
@@ -799,23 +833,41 @@ public class SettingsWindowSmokeTests {
             window.Show();
             window.FindControl<TabItem>("AppearanceTab")!.IsSelected = true;
             Settle(window);
+            var lookAndFeel = window.FindControl<ListBox>("LookAndFeelPicker")!;
             var density = window.FindControl<ComboBox>("DensityPicker")!;
             var font = window.FindControl<ComboBox>("ReadingFontPicker")!;
             var contrast = window.FindControl<CheckBox>("HigherContrastToggle")!;
+            var reduceMotion = window.FindControl<CheckBox>("ReduceMotionToggle")!;
+            var classicItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(0)!;
+            await Assert.That(classicItem.IsSelected).IsTrue();
+            await Assert.That(ControlAutomationPeer.CreatePeerForElement(classicItem).GetName()).IsEqualTo("Classic");
+            await Assert.That(classicItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Beta" && t.IsEffectivelyVisible)).IsFalse();
+            await Assert.That(classicItem.Focus(NavigationMethod.Tab)).IsTrue();
+            window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            window.KeyReleaseQwerty(PhysicalKey.ArrowRight, RawInputModifiers.None);
+            Settle(window);
+            var modernItem = (ListBoxItem)lookAndFeel.ContainerFromIndex(1)!;
+            await Assert.That(modernItem.IsFocused && modernItem.IsSelected).IsTrue();
+            await Assert.That(ControlAutomationPeer.CreatePeerForElement(modernItem).GetName()).IsEqualTo("Modern (Beta)");
+            await Assert.That(modernItem.GetVisualDescendants().OfType<TextBlock>().Any(t => t.Text == "Beta" && t.IsEffectivelyVisible)).IsTrue();
             foreach (var picker in new[] { density, font }) {
                 await Assert.That(picker.Focus(NavigationMethod.Tab)).IsTrue();
                 window.KeyPressQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
                 window.KeyReleaseQwerty(PhysicalKey.ArrowDown, RawInputModifiers.None);
                 Settle(window);
             }
-            await Assert.That(contrast.Focus(NavigationMethod.Tab)).IsTrue();
-            window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
-            window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
-            Settle(window);
+            foreach (var toggle in new[] { contrast, reduceMotion }) {
+                await Assert.That(toggle.Focus(NavigationMethod.Tab)).IsTrue();
+                window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
+                window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
+                Settle(window);
+            }
             await reading.PendingSave;
+            await Assert.That(reading.LookAndFeel).IsEqualTo(DesktopLookAndFeel.Modern);
             await Assert.That(reading.Density).IsEqualTo(DesktopDensity.Compact);
             await Assert.That(reading.ReadingFont).IsEqualTo(DesktopReadingFont.Monospace);
             await Assert.That(reading.HighContrast).IsTrue();
+            await Assert.That(reading.ReduceMotion).IsTrue();
             await Assert.That(density.SelectedItem).IsEqualTo(DesktopDensity.Compact);
         } finally { window.Close(); }
     });

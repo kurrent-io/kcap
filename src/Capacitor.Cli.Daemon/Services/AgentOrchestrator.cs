@@ -313,6 +313,9 @@ internal record AgentInstance(
     /// registration and every reconnect re-registration (the same instance survives a reconnect).</summary>
     public string RuntimeTransport => Runtime.RuntimeTransport;
 
+    /// <summary><see cref="IHostedAgentRuntime.ResumeTransport"/>: what the resume ledger records.</summary>
+    public string ResumeTransport => Runtime.ResumeTransport;
+
     /// <summary>Single-flight teardown latch — a plain field (not a property) so
     /// <see cref="System.Threading.Interlocked.CompareExchange(ref int,int,int)"/> can gate it. Exactly
     /// one teardown runs even if the launch-catch and the read-loop's finally race.</summary>
@@ -1215,7 +1218,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// <see cref="AttachmentStore.SweepOrphans"/>'s live-agent check, same hash as the journal stem. An
     /// agent the loaded resume ledger names, or one whose files a ledgered continuation still uses, is
     /// live too: the sweep runs before any of them publishes.
-    internal bool IsLiveAttachmentStem(string stem) =>
+    internal bool IsLiveAgentStem(string stem) =>
         _agents.Keys.Concat(_ledgerAgentIds).Any(id => AgentFileNames.For(id) == stem);
 
     internal SharedWorkspaceHolds    SharedWorkspaceHolds { get; }
@@ -1284,6 +1287,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         }
     }
 
+    /// The boot sweep's check for vendor resume state, which only the agent itself reopens: a continuation's
+    /// predecessor is not kept for it.
+    internal bool IsResumableAgentStem(string stem) =>
+        _agents.Keys.Concat(_ledgerOwnIds).Any(id => AgentFileNames.For(id) == stem);
+
     /// Mutation FIRST, Pulse() second — always (a pulse published before its mutation lets a
     /// subscriber read the new version, snapshot the OLD state, and wait forever). These
     /// helpers are the only writers of agent status and registry membership, so the ordering
@@ -1351,7 +1359,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     AttributedAgent Attributed(AgentInstance agent, string canonicalSession) =>
         new(agent.Id, agent.PolicySnapshot, agent.ApprovalsReviewer, PersonDeadlineOf(agent),
             PolicyUnavailable: agent.PolicyUnavailable, BridgedSinceStart: FreshIn(agent, canonicalSession),
-            ContextServerId: agent.ContextServer?.ServerId);
+            ContextServerId: agent.ContextServer?.ServerId, Unattended: agent.Kind == LaunchKind.ReviewFlow);
 
     /// <summary>An app-server Codex on auto-review raises its person-lane prompts through the bridge rather
     /// than its own approval bridge, so they keep that bridge's fail-closed deadline.</summary>
@@ -3033,6 +3041,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
         }
 
+        // A PR review's posture assumes its own worktree; in the user's checkout it could approve writes there.
+        if (isReview && cmd.Borrowed) {
+            await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId,
+                "Borrowed PR reviews are not supported; retry with an owned review worktree.");
+
+            return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
+        }
+
         if (ScratchLaunchRejection(cmd) is { } scratchRejection) {
             await LaunchFailedUnlessPrivateAsync(isPrivate, cmd.AgentId, scratchRejection);
 
@@ -3473,11 +3489,14 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                     : null;
                 var reviewerUrl = _permissionBridge.RegisterReviewerToken(
                     reviewerServers, reviewGeneration, activityClock,
+                    new AttributedAgent(agentId, policySnapshot,
+                        codexReviewer ? CodexPosturePolicy.Reviewer(work, isReview, isReviewFlow, null) : null,
+                        PolicyUnavailable: policyUnavailable, Unattended: true),
                     // Only a reviewer that cannot reach its own token store gets a submit forwarder.
                     // Every other reviewer authenticates for itself and must NOT be handed a
                     // daemon-credentialed relay it has no need for. Withholding it also keeps the
                     // endpoint 404 rather than merely unused.
-                    brokeredResultDelivery ? ForwardFlowSubmissionAsync : null);
+                    submitForwarder: brokeredResultDelivery ? ForwardFlowSubmissionAsync : null);
                 reviewerToken = reviewerUrl; // the URL doubles as the revoke handle
                 if (codexReviewer) {
                     daemonBridgeUrl = reviewerUrl;
@@ -3566,7 +3585,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 AttachmentsDirectory: attachmentsDirectory,
                 ContextServer: contextServer,
                 Posture: PostureOf(cmd),
-                RerunsCutTurn: resume?.RerunsCutTurn == true
+                RerunsCutTurn: resume?.RerunsCutTurn == true,
+                LaunchDispatchId: cmd.LaunchDispatchId
             );
 
             HostedRuntimeStart start;
@@ -3581,6 +3601,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // The process's first hook can run before anything after the start has, so the claim comes first.
             var knownSession = pinnedSessionId ?? cmd.ResumeSessionId ?? resume?.Entry.VendorSession;
             recording = await ClaimRecordingAsync(agentId, cmd.Vendor, knownSession, isPrivate, worktree, account, skipTitle: knownSession != pinnedSessionId);
+            if (recording is not null) runtimeCtx = runtimeCtx with { InputLog = _recorder!.InputLogForNewProcess(recording) };
 
             // Make this launch describable for the duration of the handshake below: the AgentInstance
             // does not exist until StartAsync returns, so without this the out-of-cycle report each
@@ -3694,7 +3715,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 ScratchWorkspace    = cmd.ScratchWorkspace,
                 SandboxPolicy       = appliedPosture?.Sandbox,
                 ApprovalPolicy      = appliedPosture?.Approval,
-                ApprovalsReviewer   = appliedPosture is null ? null : cmd.CodexPosture?.ApprovalsReviewer,
+                // A review launch reports no posture but still runs on Codex auto-review, which the
+                // permission bridge must know to leave its requests to Codex.
+                ApprovalsReviewer   = string.Equals(cmd.Vendor, "codex", StringComparison.OrdinalIgnoreCase)
+                    ? CodexPosturePolicy.Reviewer(work, isReview, isReviewFlow, appliedPosture is null ? null : cmd.CodexPosture)
+                    : null,
                 // Echoed on AgentRegistered for the dashboard chip; carried verbatim from the command
                 // so a reconnect re-registration reports the same value. Only ever set for an
                 // interactive ACP launch (the policy above rejects any other shape).
@@ -3801,8 +3826,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // StartAcpForwardingAsync itself still enforces the load-bearing ordering (bind strictly
             // after RegisterAgentAsync above, strictly before any AcpSessionEvents) by awaiting the
             // bind before constructing the forwarder.
-            // A private agent records nothing, so there is no acceptance to wait for.
-            if (isPrivate && start.Transcript is { Reopened: true } privateTranscript) privateTranscript.ReleaseFirstTurn();
+            // A private or refused agent records nothing, so there is no acceptance to wait for.
+            if ((isPrivate || agent.RegistrationRefused) && start.Transcript is { Reopened: true } unrecorded) unrecorded.ReleaseFirstTurn();
 
             // A refused agent keeps running with nothing sent, so a held first turn goes out without the claim.
             if (agent.RegistrationRefused && start.Runtime.RequiresSourceClaimBeforeFirstTurn) _ = BeginRefusedFirstTurnAsync(agent, start.Runtime);
@@ -3828,6 +3853,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                         : StartAcpForwardingAsync(agent, transcript, cmd.Vendor, acpCts),
                     refused: () => {
                         SettleUnboundTranscript(agent, transcript);
+
+                        // Nothing will accept a refused agent's events, and it keeps running.
+                        if (transcript.Reopened && !deferFirstTurn) transcript.ReleaseFirstTurn();
 
                         return deferFirstTurn ? BeginRefusedFirstTurnAsync(agent, start.Runtime) : Task.CompletedTask;
                     });
@@ -3969,7 +3997,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // a shutdown, not by failing.
             if (resume is null || ex is not OperationCanceledException)
                 await LaunchFailedUnlessPrivateAsync(isPrivate, agentId,
-                    cancel.IsCancellationRequested ? LaunchCancelledReason : AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
+                    cancel.IsCancellationRequested ? LaunchCancelledReason : AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex),
+                    LaunchFailureDetails.From(ex));
 
             // A pre-insert failure: the worktree, if any, was torn down and no agent was registered;
             // terminal for the sequenced lane.
@@ -4221,8 +4250,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         agent.CloudSink = cloud;
         var outputActivity = new TerminalOutputActivity();
 
-        // An UNATTENDED reviewer (bypassPermissions, no human present) can wedge forever on a
-        // one-time consent/trust dialog — the original silent failure. Watch its PTY stream for the
+        // An UNATTENDED reviewer (no human present) can wedge forever on a
+        // one-time consent/trust dialog. Watch its PTY stream for the
         // known banners and fail the launch fast with an actionable reason instead of dying at the
         // server's session-id timeout. Only for unattended review-flow agents: an interactive agent's
         // human viewer can dismiss the prompt themselves, so we must not fail-fast for them.
@@ -4495,7 +4524,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                     // worktree, so a startup failure is diagnosable post-mortem (see FailedLaunchLog).
                     PersistFailedLaunchLog(agent, reason);
 
-                    if (!agent.IsServerSilent) _ = _server.LaunchFailedAsync(agent.Id, reason);
+                    // A launch path that claimed the failure before killing the runtime reports it under its own reason.
+                    if (!agent.IsServerSilent && Volatile.Read(ref agent.LaunchFailureVerdictReported) == 0)
+                        _ = _server.LaunchFailedAsync(agent.Id, reason);
                 }
 
                 SetAgentStatus(agent, status);
@@ -5608,8 +5639,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// write depends on — the borrowed-snapshot refresh, attachment downloads, and the reap-claim
     /// checks that decide whether a condemned agent may still be written to — happens inside the
     /// agent's own delivery section.</summary>
+    /// <param name="fromOwner">The session's owner sent it from a local surface, which only the owner can reach</param>
     internal async Task<InputDeliveryOutcome> DeliverInputAsync(
-            AgentInstance agent, string text, string[]? attachmentIds, Guid? dispatchId = null, bool onlyIfWaiting = false) {
+            AgentInstance agent, string text, string[]? attachmentIds, Guid? dispatchId = null, bool fromOwner = false, bool onlyIfWaiting = false) {
         // Refused before the section, so nothing is downloaded for a message that was never going to
         // be delivered. The ids are re-validated here whichever lane they arrived on: the local frame
         // checks them too, but a server dispatch reaches this method directly. A borrowed cwd is the
@@ -5772,6 +5804,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                         if (agent.BorrowedSnapshotSource is not null) await written;
                     } else if (agent.BorrowedSnapshotSource is not null)
                         await agent.Runtime.SendUserInputAndWaitForWriteAsync(message);
+                    else if (fromOwner)
+                        await agent.Runtime.SendOwnerInputAsync(message);
                     else
                         await agent.Runtime.SendUserInputAsync(message);
                 } catch (InputNotAdmittedException ex) {
@@ -6773,6 +6807,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                             try { await acpCts.CancelAsync(); } catch { /* best-effort */ }
                         }
 
+                        // Nothing will accept a refused agent's events, and it keeps running.
+                        if (agent.Runtime is IAcpTranscriptSource { Reopened: true } held && !agent.Runtime.RequiresSourceClaimBeforeFirstTurn)
+                            held.ReleaseFirstTurn();
+
                         // Readiness returns once this pass ends, and a live sink would then mirror under the refused id.
                         if (agent.CloudSink is { } cloud) {
                             try {
@@ -7410,6 +7448,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 LogCleanupStepFailed(ex, "removing kept tree links", agentId);
             }
         }
+
+        if (!keepsResumeState) ReleaseResumeState(agent.Vendor, agentId);
 
         // Only a daemon-created tree no shared workspace holds is removed; a borrowed or in-place cwd is the user's
         // checkout. A pending resume keeps everything the successor daemon resumes from, its holds included. The last

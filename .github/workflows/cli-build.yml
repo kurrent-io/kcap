@@ -16,6 +16,10 @@ on:
           Needs the Apple secrets.
         type: boolean
         default: false
+      release:
+        description: A build users install. Anything else is a dev build, which sends no telemetry.
+        type: boolean
+        default: false
 
 env:
   CLI_PROJECT: src/Capacitor.Cli/Capacitor.Cli.csproj
@@ -101,7 +105,7 @@ jobs:
       - name: Publish daemon AOT binary
         run: >
           dotnet publish "$DAEMON_PROJECT" -c Release -r ${{ matrix.rid }}
-          -p:MinVerVersionOverride="$VERSION" -o publish/daemon/ 2>&1 | tee publish-daemon.log
+          -p:MinVerVersionOverride="$VERSION" -p:KcapReleaseBuild=${{ inputs.release }} -o publish/daemon/ 2>&1 | tee publish-daemon.log
 
       - name: Import signing keychain
         if: inputs.sign && startsWith(matrix.rid, 'osx-')
@@ -149,14 +153,14 @@ jobs:
       - name: Publish CLI AOT binary
         run: >
           dotnet publish "$CLI_PROJECT" -c Release -r ${{ matrix.rid }}
-          -p:MinVerVersionOverride="$VERSION"
+          -p:MinVerVersionOverride="$VERSION" -p:KcapReleaseBuild=${{ inputs.release }}
           -p:KcapDaemonDigest=${{ steps.daemon-digest.outputs.DIGEST }} -o publish/cli/ 2>&1 | tee publish-cli.log
 
       - name: Publish the Windows service AOT binary
         if: startsWith(matrix.rid, 'win-')
         run: >
           dotnet publish "$SERVICE_PROJECT" -c Release -r ${{ matrix.rid }}
-          -p:MinVerVersionOverride="$VERSION" -o publish/service/ 2>&1 | tee publish-service.log
+          -p:MinVerVersionOverride="$VERSION" -p:KcapReleaseBuild=${{ inputs.release }} -o publish/service/ 2>&1 | tee publish-service.log
 
       # dotnet build does not surface trimming and AOT warnings; only publish does.
       - name: Refuse AOT and trimming warnings
@@ -193,6 +197,8 @@ jobs:
 
       - name: Smoke the binaries
         if: startsWith(matrix.rid, 'osx-')
+        env:
+          DO_NOT_TRACK: "1"
         run: |
           set -euo pipefail
           publish/cli/kcap --version --no-update-check

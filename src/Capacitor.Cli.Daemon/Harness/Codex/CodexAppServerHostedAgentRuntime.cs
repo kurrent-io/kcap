@@ -29,7 +29,7 @@ internal delegate Task<(CodexAppServerConnection Connection, IAcpProcess Process
 /// <param name="Sandbox">The resolved <see cref="CodexPosturePolicy"/> sandbox token
 /// (<c>read-only</c> / <c>workspace-write</c> / <c>danger-full-access</c>), rendered per turn via
 /// <see cref="CodexAppServerPosture.RenderSandboxPolicy"/>.</param>
-/// <param name="Approval">The resolved approval token — always <c>never</c> for a reviewer.</param>
+/// <param name="Approval">The resolved approval token; <c>never</c> for a borrowed reviewer.</param>
 /// <param name="Effort">The requested reasoning effort, or null for the vendor default; passed on
 /// every <c>turn/start</c> (the app-server carries effort as a per-turn protocol param, not argv).</param>
 /// <param name="WritableRoots">Writable roots for <c>workspace-write</c> (the owned worktree);
@@ -66,7 +66,7 @@ internal sealed record CodexAppServerLaunch(
 /// <see cref="WaitForTurnIdleAsync"/> resolves from the matching <c>turn/completed</c> notification.
 /// The reaper is fed through <see cref="AgentActivityClock"/> exactly as the ACP runtime feeds it.</para>
 ///
-/// <para>Because <c>approvalPolicy</c> is pinned to <c>never</c>, any server-initiated approval
+/// <para>Under <c>approvalPolicy: never</c>, any server-initiated approval
 /// request is a protocol violation — answered with a valid on-the-wire <c>decline</c> (never a
 /// JSON-RPC error, whose turn/process effect is Codex's to define) and logged at Error.</para>
 /// </summary>
@@ -146,9 +146,9 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
     // lands — the signal the orchestrator confirms on. Null with no initial prompt, or single-phase.
     Task? _firstTurnDispatch;
 
-    // Interactive approvals: non-null only for an INTERACTIVE launch (approvalPolicy != never) that
-    // was given a requestInteraction delegate — it forwards server-initiated requestApproval to the user
-    // and answers with their decision. Null on the reviewer path (never), which keeps DeclineServerRequestAsync.
+    // Non-null only for a launch that raises approvals (approvalPolicy != never) and was given a
+    // requestInteraction delegate — it forwards server-initiated requestApproval to the user and answers
+    // with their decision. Null under never, which keeps DeclineServerRequestAsync.
     readonly CodexApprovalBridge? _approvalBridge;
 
     const double DefaultApprovalTimeoutSeconds = 45;
@@ -165,7 +165,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             ILogger logger, TimeProvider timeProvider, TimeSpan? forwardStallTimeout = null,
             bool emitEnvelopeTranscript = false, bool deferFirstTurn = false,
             string? agentId = null,
-            Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
+            Func<AcpInteractionRequest, CancellationToken, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
             TimeSpan? approvalTimeout = null, TranscriptJournal? journal = null, CodexHostedPolicySeam? policy = null,
             ResolvedAccount? account = null, Action<ResolvedAccount?, ReadingObservation>? postReading = null) {
         _policy      = policy;
@@ -178,8 +178,8 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         _time    = timeProvider;
         _emitEnvelopeTranscript = emitEnvelopeTranscript;
         _deferFirstTurn = deferFirstTurn;
-        // Interactive iff approvals are actually raised (never ⇒ reviewer ⇒ decline path) AND we can both
-        // correlate (agentId) and reach the user (requestInteraction).
+        // Only when approvals are actually raised (never ⇒ decline path) AND we can both correlate
+        // (agentId) and reach the user (requestInteraction).
         if (requestInteraction is not null && agentId is not null
          && !string.Equals(_launch.Approval, "never", StringComparison.Ordinal)) {
             _approvalBridge = new CodexApprovalBridge(
@@ -354,8 +354,8 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         _process    = process;
 
         connection.OnNotification  += HandleNotification;
-        // Interactive launches forward requestApproval to the user; reviewers (approvalPolicy:never)
-        // keep declining, since a request there is a protocol violation, not a prompt.
+        // A launch that raises approvals forwards requestApproval to the user; one under never keeps
+        // declining, since a request there is a protocol violation, not a prompt.
         connection.OnServerRequest  = _approvalBridge is { } bridge ? bridge.HandleAsync : DeclineServerRequestAsync;
 
         _childCts = CancellationTokenSource.CreateLinkedTokenSource(_cts.Token);

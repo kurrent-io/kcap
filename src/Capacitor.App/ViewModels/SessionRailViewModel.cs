@@ -31,6 +31,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     /// Groups whose host row the current filter shows; their participants stay hidden behind it.
     IReadOnlySet<string> _hostedGroups = FrozenSet<string>.Empty;
     readonly IServerSessionsService? _sessions;
+    readonly IAppNotifier? _notifier;
+    // Written by the service under its lock before a read's waiters resume, so the Load more that
+    // read answers sees that read's outcome without a hop through the UI thread.
+    volatile bool _current = true;
     readonly Action<RailPreferences>? _persist;
     readonly TimeProvider _time;
     // Keep the user's folds when the directory empties/re-forms a group during refresh.
@@ -77,6 +81,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaisePropertyChanged(nameof(IsTeam));
             if (_sessions is not null) _sessions.Scope = value;
             this.RaisePropertyChanged(nameof(FiltersDiffer));
+            this.RaisePropertyChanged(nameof(HasNarrowingFilters));
             Persist();
         }
     }
@@ -98,9 +103,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaisePropertyChanged(nameof(IsAll));
             this.RaisePropertyChanged(nameof(IsLive));
             this.RaisePropertyChanged(nameof(IsEnded));
+            this.RaisePropertyChanged(nameof(StateFilterLabel));
             _stateFilter.OnNext(StateFilter());
             _stateChanges.OnNext(value);
             this.RaisePropertyChanged(nameof(FiltersDiffer));
+            this.RaisePropertyChanged(nameof(HasNarrowingFilters));
             Persist();
         }
     }
@@ -108,6 +115,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     public bool IsAll => _state == RailState.All;
     public bool IsLive => _state == RailState.Live;
     public bool IsEnded => _state == RailState.Ended;
+    public string StateFilterLabel => _state switch {
+        RailState.Live => "Live",
+        RailState.Ended => "Ended",
+        _ => "All",
+    };
 
     RailGrouping _grouping;
     public RailGrouping Grouping {
@@ -117,7 +129,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             if (_grouping == value) return;
             this.RaiseAndSetIfChanged(ref _grouping, value);
             this.RaisePropertyChanged(nameof(GroupingLabel));
-            _groupComparer.OnNext(GroupComparer(value));
+            this.RaisePropertyChanged(nameof(IsGroupedByRepository));
+            this.RaisePropertyChanged(nameof(IsGroupedByDate));
+            this.RaisePropertyChanged(nameof(IsGroupedByStatus));
+            this.RaisePropertyChanged(nameof(IsGroupedByNone));
+            _groupComparer.OnNext(GroupComparer(value, Sort, Descending));
             _groupingChanges.OnNext(value);
             _regroup.OnNext(Unit.Default);
             this.RaisePropertyChanged(nameof(FiltersDiffer));
@@ -126,6 +142,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     }
 
     public string GroupingLabel => GroupingName(_grouping);
+    public bool IsGroupedByRepository => _grouping == RailGrouping.Repository;
+    public bool IsGroupedByDate => _grouping == RailGrouping.Date;
+    public bool IsGroupedByStatus => _grouping == RailGrouping.Status;
+    public bool IsGroupedByNone => _grouping == RailGrouping.None;
 
     public static string GroupingName(RailGrouping grouping) => grouping switch {
         RailGrouping.None => "No grouping",
@@ -142,7 +162,12 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             if (_sort == value) return;
             this.RaiseAndSetIfChanged(ref _sort, value);
             this.RaisePropertyChanged(nameof(SortLabel));
+            this.RaisePropertyChanged(nameof(IsSortedByLastUpdated));
+            this.RaisePropertyChanged(nameof(IsSortedByCreated));
+            this.RaisePropertyChanged(nameof(IsSortedByTitle));
+            this.RaisePropertyChanged(nameof(IsSortedByNeedsYou));
             _rowComparer.OnNext(RowComparer(value, Descending));
+            _groupComparer.OnNext(GroupComparer(Grouping, value, Descending));
             _sortChanges.OnNext(value);
             this.RaisePropertyChanged(nameof(FiltersDiffer));
             Persist();
@@ -150,6 +175,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     }
 
     public string SortLabel => SortName(_sort);
+    public bool IsSortedByLastUpdated => _sort == RailSort.LastUpdated;
+    public bool IsSortedByCreated => _sort == RailSort.Created;
+    public bool IsSortedByTitle => _sort == RailSort.Title;
+    public bool IsSortedByNeedsYou => _sort == RailSort.NeedsYou;
 
     public static string SortName(RailSort sort) => sort switch {
         RailSort.LastUpdated => "Last updated",
@@ -167,6 +196,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             this.RaiseAndSetIfChanged(ref _descending, value);
             this.RaisePropertyChanged(nameof(DirectionLabel));
             _rowComparer.OnNext(RowComparer(Sort, value));
+            _groupComparer.OnNext(GroupComparer(Grouping, Sort, value));
             this.RaisePropertyChanged(nameof(FiltersDiffer));
             Persist();
         }
@@ -230,6 +260,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         this.RaisePropertyChanged(nameof(HarnessTip));
         _stateFilter.OnNext(StateFilter());
         this.RaisePropertyChanged(nameof(FiltersDiffer));
+        this.RaisePropertyChanged(nameof(HasNarrowingFilters));
         Persist();
     }
 
@@ -251,6 +282,14 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         }
     }
 
+    /// True when scope, status, or harness filters actively narrow or widen which sessions appear.
+    public bool HasNarrowingFilters {
+        get {
+            var defaults = RailPreferences.Default;
+            return _scope != defaults.Scope || _state != defaults.State || IsHarnessNarrowed;
+        }
+    }
+
     /// Starts collapsed on every launch; never persisted.
     public bool FiltersOpen {
         get;
@@ -265,6 +304,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     public ReactiveCommand<Unit, Unit> ToggleDirectionCommand { get; }
     public ReactiveCommand<Unit, Unit> ToggleAllHarnessesCommand { get; }
     public ReactiveCommand<Unit, Unit> ShowAllHarnessesCommand { get; }
+    public ReactiveCommand<Unit, Unit> ResetFiltersCommand { get; }
+    public ReactiveCommand<Unit, Unit> ResetScopeCommand { get; }
+    public ReactiveCommand<Unit, Unit> ClearStateFilterCommand { get; }
 
     public RailPreferences Preferences =>
         new(Scope, State, Grouping, Sort, Descending, [.. _collapsed.Order(StringComparer.Ordinal)],
@@ -278,6 +320,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     public string LoadedText => _loadedText.Value;
     readonly ObservableAsPropertyHelper<bool> _showsShowMore;
     public bool ShowsShowMore => _showsShowMore.Value;
+    readonly ObservableAsPropertyHelper<string> _showMoreLabel;
+    /// Names the next page while idle and says it is working while a page loads.
+    public string ShowMoreLabel => _showMoreLabel.Value;
     readonly ObservableAsPropertyHelper<bool> _atCap;
     public bool AtCap => _atCap.Value;
     readonly ObservableAsPropertyHelper<string?> _liveNotShownText;
@@ -308,9 +353,13 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             bool scopeLocked = false,
             IObserver<Func<AgentRow, bool>>? shownRows = null,
             IRailSessionActions? sessionActions = null,
-            Func<string, Task<RailPreferences>>? bindUserPreferences = null) {
+            IObservable<SessionModelCatalog>? models = null,
+            IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
+            Func<string, Task<RailPreferences>>? bindUserPreferences = null,
+            IAppNotifier? notifier = null) {
         _directory = directory;
         _sessions = sessions;
+        _notifier = notifier;
         _persist = persistPreferences;
         _time = time;
         var initial = preferences ?? RailPreferences.Default;
@@ -335,6 +384,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         ToggleDirectionCommand = ReactiveCommand.Create(() => { Descending = !Descending; }).DisposeWith(_disposables);
         ToggleAllHarnessesCommand = ReactiveCommand.Create(ToggleAllHarnesses).DisposeWith(_disposables);
         ShowAllHarnessesCommand = ReactiveCommand.Create(() => SetAllHarnessesShown(true)).DisposeWith(_disposables);
+        ResetScopeCommand = ReactiveCommand.Create(() => { Scope = RailScope.Mine; }).DisposeWith(_disposables);
+        ClearStateFilterCommand = ReactiveCommand.Create(() => { State = RailState.All; }).DisposeWith(_disposables);
+        ResetFiltersCommand = ReactiveCommand.Create(ResetFilters).DisposeWith(_disposables);
         ToggleFiltersCommand = ReactiveCommand.Create(() => { FiltersOpen = !FiltersOpen; }).DisposeWith(_disposables);
         OpenPreviousSessionCommand = ReactiveCommand.Create(() => { OpenAdjacent(-1); }).DisposeWith(_disposables);
         OpenNextSessionCommand = ReactiveCommand.Create(() => { OpenAdjacent(1); }).DisposeWith(_disposables);
@@ -342,7 +394,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         if (shownRows is not null) _stateFilter.Subscribe(shownRows.OnNext).DisposeWith(_disposables);
         _stateChanges = new BehaviorSubject<RailState>(_state).DisposeWith(_disposables);
         _rowComparer = new BehaviorSubject<IComparer<RailSessionViewModel>>(RowComparer(_sort, _descending)).DisposeWith(_disposables);
-        _groupComparer = new BehaviorSubject<IComparer<RailGroupViewModel>>(GroupComparer(_grouping)).DisposeWith(_disposables);
+        _groupComparer = new BehaviorSubject<IComparer<RailGroupViewModel>>(GroupComparer(_grouping, _sort, _descending)).DisposeWith(_disposables);
         _groupingChanges = new BehaviorSubject<RailGrouping>(_grouping).DisposeWith(_disposables);
         _sortChanges = new BehaviorSubject<RailSort>(_sort).DisposeWith(_disposables);
         _disposables.Add(_regroup);
@@ -382,16 +434,19 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         var localOnAppServer = directory.LocalDaemonOnAppServer.ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
         var work = (agentsRunningWork ?? Observable.Return<IReadOnlyDictionary<string, RunningWork>>(
                 FrozenDictionary<string, RunningWork>.Empty)).ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
+        var wakeUpMap = (wakeUps ?? Observable.Return<IReadOnlyDictionary<string, SessionWakeUps>>(
+                FrozenDictionary<string, SessionWakeUps>.Empty)).ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
 
         var paging = (sessions?.Paging ?? Observable.Return(new ServerSessionsPaging(0, 0, 1, false, false)))
             .ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
+        sessions?.Current.Subscribe(current => _current = current).DisposeWith(_disposables);
         var endedPaging = paging.CombineLatest(_stateFilter.Select(_ => State).DistinctUntilChanged(),
                 (p, state) => (Page: p, Visible: state != RailState.Live))
             .Replay(1).RefCount();
         var endedListPartial = endedPaging.Select(p => p.Visible && p.Page.Loaded < p.Page.Total)
             .DistinctUntilChanged().Replay(1).RefCount();
         _loadedText = endedPaging.Select(p => p.Visible && p.Page.Loaded < p.Page.Total
-                ? $"{p.Page.Loaded} of {p.Page.Total} ended sessions loaded" : "")
+                ? $"{p.Page.Loaded} of {p.Page.Total} ended sessions" : "")
             .ToProperty(this, x => x.LoadedText, initialValue: "").DisposeWith(_disposables);
         _showsShowMore = endedPaging.Select(p => p.Visible && p.Page.CanShowMore)
             .ToProperty(this, x => x.ShowsShowMore, initialValue: false).DisposeWith(_disposables);
@@ -403,6 +458,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .ToProperty(this, x => x.LiveNotShownText, initialValue: null).DisposeWith(_disposables);
         ShowMoreCommand = ReactiveCommand.CreateFromObservable(
             ShowMore, endedPaging.Select(p => p.Visible && p.Page.CanShowMore)).DisposeWith(_disposables);
+        _showMoreLabel = paging.CombineLatest(ShowMoreCommand.IsExecuting, (p, loading) => loading
+                ? "Loading…"
+                : $"Load {Math.Clamp(p.Total - p.Loaded, 1, ServerSessionsService.PageSize)} more")
+            .ToProperty(this, x => x.ShowMoreLabel, initialValue: "Load more").DisposeWith(_disposables);
 
         // The lane names the viewer after the rail has opened in the last user's shape; a read that
         // fails keeps the shape already showing.
@@ -418,7 +477,10 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         Groups = new ReadOnlyObservableCollection<RailGroupViewModel>(_groupsSource);
         Observable.FromEventPattern<NotifyCollectionChangedEventHandler, NotifyCollectionChangedEventArgs>(
                 handler => _groupsSource.CollectionChanged += handler, handler => _groupsSource.CollectionChanged -= handler)
-            .Subscribe(_ => QualifyRepositoryLabels())
+            .Subscribe(_ => {
+                QualifyRepositoryLabels();
+                UpdateGroupSectionStarts();
+            })
             .DisposeWith(_disposables);
         directory.Rows.Connect()
             .ObserveOn(RxSchedulers.MainThreadScheduler)
@@ -434,8 +496,9 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                     if (expanded) _collapsed.Remove(g.Key);
                     else _collapsed.Add(g.Key);
                     Persist();
-                }, ageTicks, openServerSession, _groupingChanges, _rowComparer, _sortChanges, sessionActions, endedListPartial))
+                }, ageTicks, openServerSession, _groupingChanges, _rowComparer, _sortChanges, sessionActions, models, wakeUpMap, endedListPartial))
             .DisposeMany()
+            .AutoRefreshOnObservable(g => g.SortKeyChanged)
             .SortAndBind(_groupsSource, _groupComparer)
             .Subscribe()
             .DisposeWith(_disposables);
@@ -462,17 +525,63 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
             .DisposeWith(_disposables);
     }
 
+    /// Loading a page leaves every fold as the user set it: the toast says how many sessions arrived
+    /// and which folded groups hold them, so nothing lands out of sight unannounced.
     IObservable<Unit> ShowMore() {
         var loaded = _directory.Rows.Keys.ToHashSet(StringComparer.Ordinal);
         return Observable.FromAsync(() => _sessions?.ShowMoreAsync() ?? Task.CompletedTask)
-            // The directory queues its rows before the read completes; reveal them on the UI thread
-            // after those changes reach the groups. Background refreshes keep the user's folds.
+            // The directory queues its rows before the read completes; count them on the UI thread
+            // after those changes reach the groups.
             .ObserveOn(RxSchedulers.MainThreadScheduler)
             .Do(_ => {
                 if (_disposables.IsDisposed) return;
-                foreach (var group in Groups.Where(g => g.Sessions.Any(s => s is { IsServer: true, IsEnded: true } && !loaded.Contains(s.Key))))
-                    group.Expand();
+                var arrived = _directory.Rows.Items.Count(row => row is { Origin: AgentOrigin.Server, IsEndedSession: true } && !loaded.Contains(row.Key));
+                var shown = Groups.Select(group => (Group: group, Count: group.Sessions.Count(s => s is { IsServer: true, IsEnded: true } && !loaded.Contains(s.Key))))
+                    .Where(g => g.Count > 0).ToList();
+                if (LoadMoreNotice(arrived, shown.Sum(g => g.Count),
+                        [.. shown.Where(g => g.Group.ShowsHeader && !g.Group.IsExpanded).Select(g => (g.Group.Label, g.Count))],
+                        failed: !_current) is { } notice)
+                    _notifier?.Notify(notice);
             });
+    }
+
+    /// What one Load more did, in the words of the rail: how many sessions arrived, how many of
+    /// those sit in folded groups (named, up to two) or behind the filters, or that the read failed —
+    /// naming what did arrive when only part of it failed.
+    internal static AppNotice? LoadMoreNotice(int arrived, int shown, IReadOnlyList<(string Label, int Count)> folded, bool failed) {
+        if (arrived == 0)
+            return failed
+                ? new("Try again in a moment.", AppNoticeKind.Warning, "Couldn't load more ended sessions")
+                : new("", AppNoticeKind.Success, "No more ended sessions to load");
+        var loaded = $"{arrived} more ended session{(arrived == 1 ? "" : "s")}";
+        var details = new List<string>();
+        if (folded.Count > 0) {
+            var inFolded = folded.Sum(g => g.Count);
+            var names = string.Join(", ", folded.Take(2).Select(g => g.Label));
+            var rest = folded.Count > 2 ? $" and {folded.Count - 2} more" : "";
+            details.Add($"{inFolded} in collapsed {(folded.Count == 1 ? "group" : "groups")} {names}{rest}");
+        }
+        if (arrived - shown is > 0 and var hidden) details.Add($"{hidden} hidden by filters");
+        if (failed) return new(string.Join(" · ", [$"Loaded {loaded}", .. details, "Try again in a moment."]), AppNoticeKind.Warning,
+            "Couldn't load all the ended sessions");
+        return new(string.Join(" · ", details), AppNoticeKind.Success, $"Loaded {loaded}");
+    }
+
+    void ResetFilters() {
+        if (_disposables.IsDisposed) return;
+        var defaults = RailPreferences.Default;
+        _applying = true;
+        try {
+            Scope = IsScopeLocked ? RailScope.Mine : defaults.Scope;
+            State = defaults.State;
+            Grouping = defaults.Grouping;
+            Sort = defaults.Sort;
+            Descending = defaults.Descending;
+            SetHiddenHarnesses([]);
+        } finally {
+            _applying = false;
+        }
+        Persist();
     }
 
     /// Another user's remembered shape, or this user's set now that the lane has named them: applied
@@ -619,6 +728,15 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         foreach (var group in repositories) group.Relabel(shown[group.Key], qualified: true);
     }
 
+    void UpdateGroupSectionStarts() {
+        for (var i = 0; i < _groupsSource.Count; i++) {
+            var group = _groupsSource[i];
+            group.IsSectionStart = i > 0
+                && group.Kind == RailGrouping.Repository
+                && GroupTier(_groupsSource[i - 1]) != GroupTier(group);
+        }
+    }
+
     string DayLabel(string key) {
         if (!DateOnly.TryParseExact(key["day:".Length..], "yyyy-MM-dd", CultureInfo.InvariantCulture, DateTimeStyles.None, out var day)) return key;
         if (day == _today) return "Today";
@@ -654,26 +772,47 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     /// then a session the user must recover, even once ended; then everything else, which the
     /// direction orders by last updated. A Resuming row keeps the input wait of its last snapshot,
     /// so only a live Idle or Working row's wait counts.
-    internal static int AttentionRank(RailSessionViewModel row) => row.Status.Kind switch {
+    internal static int AttentionRank(RailSessionViewModel row) => AttentionRank(row.Row, row.Status.Kind);
+
+    internal static int AttentionRank(AgentRow row, AgentStatusKind statusKind) => statusKind switch {
         AgentStatusKind.NeedsYou or AgentStatusKind.Answer => 0,
-        AgentStatusKind.Idle or AgentStatusKind.Working when SessionStatusDots.WaitsOnUser(row.Row) => 0,
+        AgentStatusKind.Idle or AgentStatusKind.Working when SessionStatusDots.WaitsOnUser(row) => 0,
         AgentStatusKind.Failed or AgentStatusKind.DaemonDown or AgentStatusKind.Interrupted => 1,
         _ => 2,
     };
 
-    /// Repositories by label with "No repository" last; days newest first; statuses in their fixed order.
-    internal static IComparer<RailGroupViewModel> GroupComparer(RailGrouping grouping) =>
+    /// Repositories first, then folders, then "No repository" — ordered within each section by the
+    /// active sort; days newest first (or oldest first when ascending chronologically); statuses fixed.
+    internal static IComparer<RailGroupViewModel> GroupComparer(RailGrouping grouping, RailSort sort = RailSort.LastUpdated, bool descending = true) =>
         Comparer<RailGroupViewModel>.Create((a, b) => grouping switch {
-            RailGrouping.Repository => CompareRepositories(a, b),
-            RailGrouping.Date => string.CompareOrdinal(b.Key, a.Key),
+            RailGrouping.Repository => CompareRepositories(a, b, sort, descending),
+            RailGrouping.Date => sort is RailSort.LastUpdated or RailSort.Created && !descending
+                ? string.CompareOrdinal(a.Key, b.Key)
+                : string.CompareOrdinal(b.Key, a.Key),
             _ => string.CompareOrdinal(a.Key, b.Key),
         });
 
-    static int CompareRepositories(RailGroupViewModel a, RailGroupViewModel b) {
-        var byNoRepo = a.IsNoRepository.CompareTo(b.IsNoRepository);
-        if (byNoRepo != 0) return byNoRepo;
-        // The label before qualification: a qualified label changes as groups come and go, and the
-        // groups it tells apart stay side by side, in key order, which is their folder path's order.
+    static int GroupTier(RailGroupViewModel group) =>
+        group.IsNoRepository ? 2 : group.IsFolder ? 1 : 0;
+
+    static int CompareRepositories(RailGroupViewModel a, RailGroupViewModel b, RailSort sort, bool descending) {
+        var byTier = GroupTier(a).CompareTo(GroupTier(b));
+        if (byTier != 0) return byTier;
+
+        if (sort == RailSort.NeedsYou) {
+            var byRank = a.BestAttentionRank.CompareTo(b.BestAttentionRank);
+            if (byRank != 0) return byRank;
+        }
+
+        var (left, right) = descending ? (b, a) : (a, b);
+        var order = sort switch {
+            RailSort.Created => left.LatestCreatedAt.CompareTo(right.LatestCreatedAt),
+            RailSort.Title => StringComparer.OrdinalIgnoreCase.Compare(left.BaseLabel, right.BaseLabel),
+            _ => left.LatestActivityAt.CompareTo(right.LatestActivityAt),
+        };
+        if (order != 0) return order;
+
+        // Disambiguated groups sharing a BaseLabel stay side by side in path key order.
         var byLabel = StringComparer.OrdinalIgnoreCase.Compare(a.BaseLabel, b.BaseLabel);
         return byLabel != 0 ? byLabel : string.CompareOrdinal(a.Key, b.Key);
     }

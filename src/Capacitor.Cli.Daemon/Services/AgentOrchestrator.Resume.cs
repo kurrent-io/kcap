@@ -4,10 +4,12 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Continuation;
 using Capacitor.Cli.Core.GroupChats;
+using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Core.SharedWorkspaces;
 using Capacitor.Cli.Core.WorkItems;
+using Capacitor.Cli.Daemon.Harness.Claude;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Services;
@@ -44,7 +46,7 @@ internal partial class AgentOrchestrator {
     bool IsResumableParticipant(AgentInstance a) =>
         a is { Kind: LaunchKind.ReviewFlow, IsPrivate: false } && !IsResumableReviewer(a)
      && _runtimeFactories.TryGetValue(a.Vendor, out var factory)
-     && factory.SupportsReviewerRestartResume(a.RuntimeTransport, a.Work);
+     && factory.SupportsReviewerRestartResume(a.ResumeTransport, a.Work);
 
     bool IsLedgered(AgentInstance a) => IsInteractive(a) || IsResumableParticipant(a);
 
@@ -248,9 +250,11 @@ internal partial class AgentOrchestrator {
 
     /// <summary>An end-agents shutdown ends what recovery holds too: every live agent loses its pending
     /// resume, so its teardown removes its entry and worktree, and every queued or in-flight resume is
-    /// withdrawn with its entry and ring.</summary>
+    /// withdrawn with its entry, ring, attachments and vendor resume state. Their worktrees are left to the
+    /// next boot's sweep: removing one runs git, which the shutdown's exit budget cannot wait for.</summary>
     void WithdrawRecoveryForEndAgents() {
-        List<ResumeAttempt> withdrawn = [];
+        List<ResumeAttempt>                      withdrawn = [];
+        List<(ResumeLedgerEntry Entry, bool InFlight)> ended = [];
 
         lock (_ledgerLock) {
             foreach (var agent in _agents.Values) {
@@ -259,32 +263,56 @@ internal partial class AgentOrchestrator {
             }
 
             foreach (var agentId in _resumeCandidates.Keys.Concat(_resumeAttempts.Keys).Distinct(StringComparer.Ordinal).ToList()) {
-                _resumeCandidates.TryRemove(agentId, out _);
+                _resumeCandidates.TryRemove(agentId, out var candidate);
 
-                if (_resumeAttempts.TryGetValue(agentId, out var attempt)) {
-                    attempt.Withdrawn = true;
+                var inFlight = _resumeAttempts.TryGetValue(agentId, out var attempt);
+
+                if (inFlight) {
+                    attempt!.Withdrawn = true;
                     withdrawn.Add(attempt);
                 }
 
                 // A resumed agent already live under this id deletes its own entry in its teardown.
-                if (!_agents.ContainsKey(agentId)) DeleteLedger(agentId);
+                if (_agents.ContainsKey(agentId)) continue;
+
+                if ((TryReadLedger(agentId) ?? candidate) is { } entry) ended.Add((entry, inFlight));
+                DeleteLedger(agentId);
             }
 
             // A resume the host stop already cancelled left neither candidate nor attempt behind, only its
             // entry, which nothing live would delete and the next start would resume.
-            foreach (var entry in LedgerEntriesForEndAgents())
-                if (entry.State != ResumeState.Interrupted && !_agents.ContainsKey(entry.AgentId)) DeleteLedger(entry.AgentId);
+            foreach (var entry in LedgerEntriesForEndAgents()) {
+                if (entry.State == ResumeState.Interrupted || _agents.ContainsKey(entry.AgentId)) continue;
+
+                ended.Add((entry, false));
+                DeleteLedger(entry.AgentId);
+            }
 
             // A tombstone stays: it holds a worktree until its process is proven gone.
             foreach (var entry in ParticipantEntriesForEndAgents()) {
                 if (IsTombstone(entry) || _agents.ContainsKey(entry.AgentId)) continue;
 
                 _participantEntries[entry.AgentId] = 0;
+                ended.Add((entry, false));
                 DeleteLedger(entry.AgentId);
             }
         }
 
         foreach (var attempt in withdrawn) attempt.Cancel();
+
+        // An attempt in flight may still have a runtime using its attachments and vendor state; the next boot's sweep
+        // removes them once nothing ledgered owns them.
+        foreach (var (entry, inFlight) in ended) {
+            if (inFlight) continue;
+
+            ReleaseResumeState(entry.Vendor, entry.AgentId);
+
+            try {
+                _attachmentStore.Remove(entry.AgentId);
+            } catch (Exception ex) {
+                LogCleanupStepFailed(ex, "removing a withdrawn resume's attachments", entry.AgentId);
+            }
+        }
     }
 
     IReadOnlyList<ResumeLedgerEntry> ParticipantEntriesForEndAgents() {
@@ -574,8 +602,9 @@ internal partial class AgentOrchestrator {
             ContextTools:           cmd?.ContextTools ?? prior?.Launch.ContextTools ?? agent.ContextServer?.Tools,
             Posture:                agent.Posture.Current);
 
-        return NewRunningEntry(agent.Id, agent.Vendor, agent.RuntimeTransport, agent.SessionId, agent.VendorSession, launch, prior) with {
+        return NewRunningEntry(agent.Id, agent.Vendor, agent.ResumeTransport, agent.SessionId, agent.VendorSession, launch, prior) with {
             HasTerminal = agent.Runtime.EmitsTerminalOutput, TranscriptFormat = TranscriptFormatOf(agent),
+            TranscriptPath = agent.TranscriptPath,
             AwaitingInput = agent.ActivityClock.NothingInFlight,
             StartedAt = StartedAtOf(agent),
             Participant = IsInteractive(agent) ? null : ParticipantOf(agent, cmd, prior?.Participant),
@@ -731,7 +760,8 @@ internal partial class AgentOrchestrator {
             if (agent.IsCleanupStarted || TryReadLedger(agent.Id) is not { } entry) return;
 
             TryWriteLedger(agent.Id, () => entry with {
-                SessionId = agent.SessionId, VendorSession = agent.VendorSession, UpdatedAt = _time.GetUtcNow()
+                SessionId = agent.SessionId, VendorSession = agent.VendorSession, TranscriptPath = agent.TranscriptPath,
+                UpdatedAt = _time.GetUtcNow()
             });
         }
     }
@@ -878,6 +908,7 @@ internal partial class AgentOrchestrator {
     int _bootInterruptsReported;
     string[] _ledgerWorktrees = [];
     string[] _ledgerAgentIds  = [];
+    string[] _ledgerOwnIds    = [];
 
     SemaphoreSlim? _resumeLane;
 
@@ -947,6 +978,7 @@ internal partial class AgentOrchestrator {
         _resumeOrder.InsertRange(0, queue);
         _ledgerWorktrees = [.. _ledgerWorktrees, .. entries.Where(KeepsItsDirectory).Select(e => e.Launch.WorktreePath)];
         _ledgerAgentIds  = [.. _ledgerAgentIds.Concat(entries.Select(e => e.AgentId)).Distinct(StringComparer.Ordinal)];
+        _ledgerOwnIds    = [.. _ledgerOwnIds.Concat(entries.Select(e => e.AgentId)).Distinct(StringComparer.Ordinal)];
 
         return true;
     }
@@ -1166,6 +1198,27 @@ internal partial class AgentOrchestrator {
         }
     }
 
+    /// An entry from an older daemon has no transcript path; a Claude one is found by its session where its CLI
+    /// writes it, so the chat of an agent that stays interrupted can still open. UpdatedAt is kept: it times retention.
+    /// A newer-schema entry is left alone, as rewriting it would drop the fields this version does not know.
+    ResumeLedgerEntry WithTranscriptPath(ResumeLedgerEntry entry) {
+        if (entry is not { TranscriptPath: null, Vendor: "claude", TranscriptFormat: null or TranscriptFormats.Vendor }
+         || entry.SchemaVersion > ResumeLedgerEntry.CurrentSchemaVersion
+         || (entry.VendorSession ?? entry.SessionId) is not { } session)
+            return entry;
+
+        var paths = entry.Launch.AccountDirectory is { } directory
+            ? AccountLayouts.Claude(_config.Home, directory)
+            : _harnesses.Of<ClaudeHarness>().Paths;
+        if (SessionTranscriptLocator.TryLocateSession(paths.ProjectDir(entry.Launch.WorktreePath), session) is not { } found)
+            return entry;
+
+        var filled = entry with { TranscriptPath = found.Path };
+        lock (_ledgerLock) TryWriteLedger(entry.AgentId, () => filled);
+
+        return filled;
+    }
+
     void SortResumeLedger(IReadOnlyList<ResumeLedgerEntry> entries) {
         var blocked = (_orphanReaper?.BlockedCandidates() ?? []).Select(c => c.AgentId).ToHashSet(StringComparer.Ordinal);
         var beat    = _predecessorBeat = DaemonHeartbeat.LastBeat(_config.Store, _config.Name);
@@ -1174,10 +1227,11 @@ internal partial class AgentOrchestrator {
         foreach (var stale in entries.Where(e => e.State == ResumeState.Interrupted && now - e.UpdatedAt > InterruptedRetention))
             DeleteLedger(stale.AgentId);
 
-        entries = [.. entries.Where(e => e.State != ResumeState.Interrupted || now - e.UpdatedAt <= InterruptedRetention)];
+        entries = [.. entries.Where(e => e.State != ResumeState.Interrupted || now - e.UpdatedAt <= InterruptedRetention).Select(WithTranscriptPath)];
 
         _ledgerWorktrees = [.. entries.Where(KeepsItsDirectory).Select(e => e.Launch.WorktreePath)];
         _ledgerAgentIds  = [.. entries.SelectMany(e => (e.InheritedAgentIds ?? []).Append(e.AgentId)).Distinct(StringComparer.Ordinal)];
+        _ledgerOwnIds    = [.. entries.Select(e => e.AgentId).Distinct(StringComparer.Ordinal)];
 
         foreach (var entry in entries) {
             if (entry.State == ResumeState.Interrupted) continue;
@@ -1306,9 +1360,11 @@ internal partial class AgentOrchestrator {
         return new ResumeDiscard(entry, attempt is not null, null);
     }
 
-    /// <summary>The owned worktree and attachment directory of a discarded entry, as a normal stop
-    /// removes them. A borrowed, external or held path is never touched. Never throws.</summary>
+    /// <summary>The owned worktree, attachment directory and vendor resume state of a discarded entry, as a normal
+    /// stop removes them. A borrowed, external or held path is never touched. Never throws.</summary>
     async Task RemoveDiscardedResourcesAsync(ResumeLedgerEntry entry) {
+        ReleaseResumeState(entry.Vendor, entry.AgentId);
+
         try {
             await SharedWorkspaces.LeaveAsync(entry.AgentId, () => RemoveUnlessHeldAsync(entry.Launch.Work, ResumedWorktree(entry), entry.AgentId));
         } catch (Exception ex) {
@@ -1355,6 +1411,18 @@ internal partial class AgentOrchestrator {
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Discarded interrupted agent {AgentId}: agent {Successor} runs its session in its directory")]
     partial void LogInterruptedReplaced(string agentId, string successor);
+
+    /// <summary>What the agent's vendor kept outside its runtime for a resume, once the agent has really ended. Never
+    /// throws.</summary>
+    void ReleaseResumeState(string vendor, string agentId) {
+        if (!_runtimeFactories.TryGetValue(vendor, out var factory)) return;
+
+        try {
+            factory.ReleaseResumeState(agentId);
+        } catch (Exception ex) {
+            LogCleanupStepFailed(ex, "releasing resume state", agentId);
+        }
+    }
 
     bool IsWithdrawn(string agentId) {
         lock (_ledgerLock) return _resumeAttempts.TryGetValue(agentId, out var attempt) && attempt.Withdrawn;
@@ -1798,7 +1866,7 @@ internal partial class AgentOrchestrator {
 
             for (var scan = 1; ; scan++) {
                 if (!agent.ActivityClock.AwaitingInput || agent.IsCleanupStarted) return;
-                if (factory.ReportsLostWork(agent.TranscriptPath)) break;
+                if (factory.ReportsLostWork(agent.TranscriptPath) || agent.Runtime.LostWorkAtResume) break;
                 if (scan == LostWorkScans) return;
 
                 await Task.Delay(_config.ResumeReadinessWindow / 2, _time, _shutdownCts.Token);
@@ -1814,21 +1882,54 @@ internal partial class AgentOrchestrator {
         }
     }
 
+    /// <summary>Test-only: invoked before each wait of the readiness window, after the launch has returned and the agent
+    /// has passed that poll's checks. Null in production. No timer can place an exit there: on a loaded machine it lands
+    /// inside the launch instead.</summary>
+    internal Action<AgentInstance>? ReadinessPollHookForTest;
+
     /// <summary>Whether the resumed runtime is still running, and still this agent, once the readiness
     /// window has passed since it published. <paramref name="judgeTranscript"/> also fails it unless the
-    /// server has accepted the session it reopened by then.</summary>
+    /// server has accepted the session it reopened by then, and the vendor has reopened it.</summary>
     async Task<bool> SurvivesReadinessAsync(AgentInstance agent, CancellationToken ct, bool judgeTranscript = false) {
         var started = _time.GetTimestamp();
 
-        while (!agent.Runtime.HasExited && _agents.TryGetValue(agent.Id, out var live) && ReferenceEquals(live, agent)
-            && !(judgeTranscript && TranscriptRefused(agent))) {
+        while (IsLiveAs(agent) && !(judgeTranscript && TranscriptRefused(agent))) {
             var left = _config.ResumeReadinessWindow - _time.GetElapsedTime(started);
-            if (left <= TimeSpan.Zero) return !(judgeTranscript && agent.TryRefuseReopenedTranscript());
 
+            if (left <= TimeSpan.Zero) {
+                if (!judgeTranscript) return true;
+                if (agent.TryRefuseReopenedTranscript()) return false;
+
+                return await VendorReopenedAsync(agent, ct);
+            }
+
+            ReadinessPollHookForTest?.Invoke(agent);
             await Task.Delay(left < ReadinessPoll ? left : ReadinessPoll, _time, ct);
         }
 
         return false;
+    }
+
+    bool IsLiveAs(AgentInstance agent) =>
+        !agent.Runtime.HasExited && _agents.TryGetValue(agent.Id, out var live) && ReferenceEquals(live, agent);
+
+    /// <summary>The longest a vendor may take to prove a reopen. Only agy proves it with a turn, so its launch
+    /// deadline is the bound; one that never released its first turn would otherwise hold the resume lane.</summary>
+    TimeSpan ReopenBound => TimeSpan.FromSeconds(Math.Max(1, _config.AntigravityReviewerLaunchTimeoutSeconds));
+
+    /// <summary>A vendor that proves the reopen only with its first turn can do so after the readiness window, so a
+    /// late, failed or never-proven reopen still fails the resume rather than ending the agent after it was judged
+    /// resumed.</summary>
+    async Task<bool> VendorReopenedAsync(AgentInstance agent, CancellationToken ct) {
+        if (agent.Runtime is not IAcpTranscriptSource { Reopened: true } transcript) return true;
+
+        try {
+            await transcript.Reopening.WaitAsync(ReopenBound, _time, ct);
+        } catch (Exception) when (!ct.IsCancellationRequested) {
+            return false;
+        }
+
+        return IsLiveAs(agent);
     }
 
     const string SupersededReason = "superseded";
@@ -1899,6 +2000,7 @@ internal partial class AgentOrchestrator {
         }
 
         if (survived && TryHandOverContinuation(entry, launch!.Entry, agent!)) {
+            ReleaseResumeState(entry.Vendor, entry.AgentId);
             await ReportSupersededAsync(entry, reason, ct);
             if (entry.SessionId is { } previous) StartContinuationTakeover(agent!, previous);
 
@@ -1919,6 +2021,7 @@ internal partial class AgentOrchestrator {
         // A stop of the successor itself ends the agent it continued too.
         if (agent.StopRequested) {
             DeleteLedger(entry.AgentId);
+            ReleaseResumeState(entry.Vendor, entry.AgentId);
             await ReportSupersededAsync(entry, reason, ct);
 
             return ResumeOutcome.Stopped;
@@ -1982,7 +2085,7 @@ internal partial class AgentOrchestrator {
         var consent = _consentGate.GrantContinue(agentId, input, entry.Launch.ConsentSource ?? "");
 
         var successor = entry with {
-            AgentId = agentId, SessionId = null, VendorSession = null, Attempts = 0, LastError = null, CreatedAt = _time.GetUtcNow(),
+            AgentId = agentId, SessionId = null, VendorSession = null, TranscriptPath = null, Attempts = 0, LastError = null, CreatedAt = _time.GetUtcNow(),
             LaunchEpoch = _daemonEpoch,
             InheritedAgentIds = [.. (entry.InheritedAgentIds ?? []), entry.AgentId],
             // The server admits a repeated hand-off begin only for the session it continued the source as.
@@ -2146,9 +2249,11 @@ internal partial class AgentOrchestrator {
                 DaemonId              = _daemonId,
                 DaemonInstanceId      = _config.InstanceId,
                 UpdatedAt             = _time.GetUtcNow(),
-                Transport             = agent.RuntimeTransport,
+                Transport             = agent.ResumeTransport,
                 HasTerminal           = agent.Runtime.EmitsTerminalOutput,
                 TranscriptFormat      = TranscriptFormatOf(agent),
+                // A resumed Claude finds its transcript again after the spawn; until then it is the same file.
+                TranscriptPath        = agent.TranscriptPath ?? entry.TranscriptPath,
                 StartedAt             = StartedAtOf(agent),
                 SessionId             = agent.SessionId ?? entry.SessionId,
                 VendorSession         = agent.VendorSession ?? entry.VendorSession,
@@ -2195,8 +2300,8 @@ internal partial class AgentOrchestrator {
         _server.ReportAgentEndedForShutdownAsync(entry.AgentId, entry.SessionId, "Failed", $"resume_failed:{reason}", exitCode, runInstanceId: null, ct);
 
     /// <summary>A private agent's launch reports nothing to the server, failures included.</summary>
-    Task LaunchFailedUnlessPrivateAsync(bool isPrivate, string agentId, string reason) =>
-        isPrivate ? Task.CompletedTask : _server.LaunchFailedAsync(agentId, reason);
+    internal Task LaunchFailedUnlessPrivateAsync(bool isPrivate, string agentId, string reason, string? details = null) =>
+        isPrivate ? Task.CompletedTask : _server.LaunchFailedAsync(agentId, reason, details);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Continue: the summary of previous session {SessionId} is unavailable")]
     partial void LogContinueSummaryUnavailable(Exception ex, string sessionId);

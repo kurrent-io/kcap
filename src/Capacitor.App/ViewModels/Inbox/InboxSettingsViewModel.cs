@@ -9,7 +9,7 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.Inbox;
 
-/// <summary>The notification settings the web bell's dialog offers: Slack delivery, each type's In-app and Slack
+/// <summary>The notification settings the web bell's dialog offers: Slack delivery, each type's Web, App and Slack
 /// switches, and the pass controls where passes are offered. Every write is followed by a re-read, so the switches
 /// always show what the server holds. One window serves one account: the app closes it when the signed-in account
 /// changes.</summary>
@@ -24,7 +24,7 @@ public sealed class InboxSettingsViewModel : ReactiveObject, IDisposable {
     int _mutations;
     // Per type, the switches to send next: a write in flight is followed by only the newest pair, so the server ends on
     // the person's last choice whatever order the requests would have completed in.
-    readonly Dictionary<string, (bool Enabled, bool SlackEnabled)> _pendingWrites = new(StringComparer.Ordinal);
+    readonly Dictionary<string, (bool Enabled, bool? AppEnabled, bool SlackEnabled)> _pendingWrites = new(StringComparer.Ordinal);
     readonly HashSet<string> _writing = new(StringComparer.Ordinal);
     // Advances with every pass-control write; only the newest one's answer is shown.
     int _controlWrites;
@@ -35,6 +35,12 @@ public sealed class InboxSettingsViewModel : ReactiveObject, IDisposable {
     public IAvaloniaReadOnlyList<InboxTypeRowViewModel> Types => _types;
     public IAvaloniaReadOnlyList<InboxMutedSenderViewModel> MutedSenders => _muted;
     public bool PassesOffered { get; }
+
+    /// <summary>The server has an App switch per type; one that predates it shows only Web and Slack.</summary>
+    public bool AppOffered {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
 
     public bool IsLoading {
         get;
@@ -156,7 +162,10 @@ public sealed class InboxSettingsViewModel : ReactiveObject, IDisposable {
             : "Connect Slack in Chat accounts on the kcap web app to receive these in Slack";
         CanOpenChatAccounts = prefs.Slack.TenantConfigured && !connected;
 
-        var same = _types.Count == prefs.Types.Count && _types.Zip(prefs.Types).All(p => p.First.Type == p.Second.Type && p.First.SlackUsable == (p.Second.SlackCapable && connected));
+        AppOffered = prefs.Types.Any(t => t.AppEnabled is not null);
+
+        var same = _types.Count == prefs.Types.Count && _types.Zip(prefs.Types).All(p => p.First.Type == p.Second.Type
+            && p.First.SlackUsable == (p.Second.SlackCapable && connected) && p.First.AppOffered == (p.Second.AppEnabled is not null));
         if (same) {
             foreach (var (row, dto) in _types.Zip(prefs.Types)) row.Apply(dto);
             return;
@@ -179,14 +188,14 @@ public sealed class InboxSettingsViewModel : ReactiveObject, IDisposable {
     }
 
     // The whole queue for a type drains inside one mutation, so no read lands between its writes.
-    async Task WriteTypeAsync(InboxTypeRowViewModel row, bool enabled, bool slackEnabled) {
+    async Task WriteTypeAsync(InboxTypeRowViewModel row, bool enabled, bool? appEnabled, bool slackEnabled) {
         if (_disposed) return;
-        _pendingWrites[row.Type] = (enabled, slackEnabled);
+        _pendingWrites[row.Type] = (enabled, appEnabled, slackEnabled);
         if (!_writing.Add(row.Type)) return;
         try {
             await MutateAsync(async () => {
                 while (!_disposed && _pendingWrites.Remove(row.Type, out var pair))
-                    await Guard(_api.PutPrefAsync(row.Type, pair.Enabled, pair.SlackEnabled, _lifetime.Token));
+                    await Guard(_api.PutPrefAsync(row.Type, pair.Enabled, pair.AppEnabled, pair.SlackEnabled, _lifetime.Token));
             });
         } finally {
             _writing.Remove(row.Type);

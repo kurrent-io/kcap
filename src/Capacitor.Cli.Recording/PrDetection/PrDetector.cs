@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json.Nodes;
 
 namespace Capacitor.Cli.Recording.PrDetection;
@@ -5,7 +6,7 @@ namespace Capacitor.Cli.Recording.PrDetection;
 /// <summary>Spawns a CLI and returns trimmed stdout, or null on failure/timeout.</summary>
 public delegate Task<string?> CommandRunner(string cmd, string arguments, string cwd, TimeSpan timeout);
 
-internal sealed record PrInfo(int Number, string? Title, string? Url, string? HeadRef);
+internal sealed record PrInfo(int Number, string? Title, string? Url, string? HeadRef, DateTimeOffset? CreatedAt = null);
 
 /// <summary>GitHub / GitHub Enterprise detection via `gh` (auto-targets the remote's host).</summary>
 internal static class GitHubPrDetector {
@@ -38,11 +39,12 @@ internal static class GitHubPrDetector {
             : null;
     }
 
-    /// <summary>The PR at <paramref name="url"/>, from any directory; a reply for another number is not it.</summary>
+    /// <summary>The PR at <paramref name="url"/>, with its creation time, from any directory; a reply for another number
+    /// is not it.</summary>
     public static async Task<PrInfo?> DescribeAsync(string url, int number, string cwd, TimeSpan cap, CommandRunner run) {
         if (!CommandArgument.IsPlain(url)) return null;
 
-        return Parse(await run("gh", $"pr view {url} --json {Fields}", cwd, cap))?.Pr is { } pr && pr.Number == number ? pr : null;
+        return Parse(await run("gh", $"pr view {url} --json {Fields},createdAt", cwd, cap))?.Pr is { } pr && pr.Number == number ? pr : null;
     }
 
     const int HistoryDepth = 100;
@@ -107,6 +109,9 @@ internal static class GitHubPrDetector {
     // Throws on a mistyped field; callers treat that as no PR.
     static PrInfo? ParseObject(JsonObject o) =>
         o["number"]?.GetValue<int>() is { } number
-            ? new PrInfo(number, o["title"]?.GetValue<string>(), o["url"]?.GetValue<string>(), o["headRefName"]?.GetValue<string>())
+            ? new PrInfo(number, o["title"]?.GetValue<string>(), o["url"]?.GetValue<string>(), o["headRefName"]?.GetValue<string>(),
+                DateTimeOffset.TryParse(o["createdAt"]?.GetValue<string>(), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var created)
+                    ? created
+                    : null)
             : null;
 }

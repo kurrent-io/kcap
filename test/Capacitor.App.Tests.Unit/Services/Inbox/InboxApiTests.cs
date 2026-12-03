@@ -52,7 +52,7 @@ public class InboxApiTests {
         server.Given(Request.Create().WithPath("/api/notifications/n1/dismiss").UsingPost()).RespondWith(Response.Create().WithStatusCode(409));
         server.Given(Request.Create().WithPath("/api/notifications/read-all").UsingPost()).RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"marked":2}"""));
         server.Given(Request.Create().WithPath("/api/notifications/prefs/pass_received").UsingPut()
-                  .WithBody(new JsonPartialMatcher("""{"enabled":true,"slack_enabled":false}""")))
+                  .WithBody(new JsonPartialMatcher("""{"enabled":true,"app_enabled":false,"slack_enabled":false}""")))
               .RespondWith(Response.Create().WithStatusCode(204));
         var (http, profiles, provider) = await WireMockLane.BuildAsync(server, Config.Root);
         await using var _ = provider;
@@ -61,7 +61,7 @@ public class InboxApiTests {
         await Assert.That(await api.MarkReadAsync("n1", 3, CancellationToken.None)).IsTrue();
         await Assert.That(await api.DismissAsync("n1", 3, CancellationToken.None)).IsFalse();
         await Assert.That(await api.MarkAllReadAsync(CancellationToken.None)).IsTrue();
-        await Assert.That(await api.PutPrefAsync("pass_received", true, false, CancellationToken.None)).IsTrue();
+        await Assert.That(await api.PutPrefAsync("pass_received", true, false, false, CancellationToken.None)).IsTrue();
     }
 
     [Test]

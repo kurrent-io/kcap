@@ -31,8 +31,10 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity;
 public class AntigravityRuntimeLifecycleTests {
     static readonly TimeSpan HangGuard = TimeSpan.FromSeconds(5);
 
+    /// <summary>A seeded id is a resume: the session is reopened, its first turn waits for the release, and then
+    /// reopens that conversation.</summary>
     [Test]
-    public async Task A_seeded_conversation_id_is_passed_on_the_first_turn() {
+    public async Task A_seeded_conversation_id_is_passed_on_the_first_turn_once_released() {
         string? seen = null;
         await using var rt = new AntigravityHostedAgentRuntime(
             spawnTurn: (_, conversationId, _) => {
@@ -44,6 +46,9 @@ public class AntigravityRuntimeLifecycleTests {
             resumeConversationId: "seeded-conversation");
 
         await rt.SendUserInputAsync("hello").WaitAsync(HangGuard);
+        await Assert.That(rt.Reopened).IsTrue();
+
+        rt.ReleaseFirstTurn();
         await rt.WaitForConversationIdAsync(CancellationToken.None).WaitAsync(HangGuard);
 
         await Assert.That(seen).IsEqualTo("seeded-conversation");

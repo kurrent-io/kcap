@@ -1,4 +1,5 @@
 using System.Reactive.Subjects;
+using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Threading;
@@ -28,7 +29,7 @@ public class InboxBellViewTests {
                     UpdatedAt = DateTimeOffset.UtcNow, LinkUrl = "/passes/p1", LinkLabel = "Open pass" }],
             }),
         };
-        var status = new BehaviorSubject<Capacitor.Client.ServerLaneStatus>(new(Capacitor.Client.ServerLaneState.Connected));
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
         var settingsOpened = 0;
         using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => settingsOpened++);
         var service = new FakeDaemonClientService();
@@ -69,10 +70,41 @@ public class InboxBellViewTests {
         }
     });
 
+    /// A full page builds views only for the cards in sight: laying out every card each time the panel opens is too slow.
+    [Test]
+    public Task A_full_panel_lays_out_only_the_cards_in_view() => AvaloniaSession.RunWithNativePopupRootsAsync(async () => {
+        var items = Enumerable.Range(0, InboxBellViewModel.PageSize).Select(i => new NotificationItemDto {
+            LogicalId = $"n{i}", Version = 1, IsUnread = true, Type = "pass_received", Title = $"Pass {i}",
+            UpdatedAt = DateTimeOffset.UtcNow, LinkUrl = $"/passes/p{i}", LinkLabel = "Open pass" }).ToList();
+        var api = new FakeInboxApi {
+            Count = new(InboxReadKind.Ready, new() { Count = items.Count }),
+            Page = new(InboxReadKind.Ready, new() { UnreadCount = items.Count, Items = items }),
+        };
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
+        using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => { });
+        var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System) { Inbox = bell };
+        var window = new MainWindow { DataContext = vm, Height = 800 };
+        try {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var button = window.FindDescendantOfType<SessionRailView>()!.FindControl<Button>("RailInboxButton")!;
+            var flyout = (Flyout)button.Flyout!;
+            flyout.ShowAt(button);
+            Dispatcher.UIThread.RunJobs();
+
+            var list = ((InboxPanelView)flyout.Content!).FindControl<ScrollViewer>("InboxList")!.FindDescendantOfType<ItemsControl>()!;
+            await Assert.That(bell.Items.Count).IsEqualTo(items.Count);
+            var realized = list.GetRealizedContainers().Count();
+            await Assert.That(realized).IsGreaterThan(0).And.IsLessThan(items.Count);
+        } finally {
+            window.Close();
+        }
+    });
+
     [Test]
     public Task Without_notifications_the_footer_keeps_only_help() => AvaloniaSession.RunOnUiAsync(async () => {
         var api = new FakeInboxApi { Surfaces = new(InboxReadKind.Ready, new UserSurfacesResponseDto { Notifications = false }) };
-        var status = new BehaviorSubject<Capacitor.Client.ServerLaneStatus>(new(Capacitor.Client.ServerLaneState.Connected));
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
         using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => { });
         var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System) { Inbox = bell };
         var window = new MainWindow { DataContext = vm };
@@ -82,6 +114,72 @@ public class InboxBellViewTests {
             var rail = window.FindDescendantOfType<SessionRailView>()!;
             await Assert.That(rail.FindControl<Button>("RailInboxButton")!.IsEffectivelyVisible).IsFalse();
             await Assert.That(rail.FindControl<Button>("RailHelpButton")!.IsEffectivelyVisible).IsTrue();
+        } finally {
+            window.Close();
+        }
+    });
+
+    /// The open panel is at most 70% of the window and inside it, also after the window shrinks under it.
+    [Test]
+    [Arguments(1000, 1000)]
+    [Arguments(1000, 560)]
+    public Task The_panel_stays_inside_the_window_as_it_resizes(int openedAt, int resizedTo) => AvaloniaSession.RunWithNativePopupRootsAsync(async () => {
+        var items = Enumerable.Range(0, 40).Select(i => new NotificationItemDto { LogicalId = $"n{i}", Version = 1, IsUnread = true,
+            Type = "pass_received", Title = $"Pavel passed you work {i}", UpdatedAt = DateTimeOffset.UtcNow }).ToList();
+        var api = new FakeInboxApi { Page = new(InboxReadKind.Ready, new() { UnreadCount = items.Count, Items = items }) };
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
+        using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => { });
+        var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System) { Inbox = bell };
+        var window = new MainWindow { DataContext = vm, Height = openedAt };
+        try {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var button = window.FindDescendantOfType<SessionRailView>()!.FindControl<Button>("RailInboxButton")!;
+            var flyout = (Flyout)button.Flyout!;
+            flyout.ShowAt(button);
+            Dispatcher.UIThread.RunJobs();
+            window.Height = resizedTo;
+            Dispatcher.UIThread.RunJobs();
+
+            var popup = TopLevel.GetTopLevel((InboxPanelView)flyout.Content!)!;
+            var top = popup.PointToScreen(default).Y - window.PointToScreen(default).Y;
+            // Forty cards overflow any window, so the panel sits at its cap.
+            await Assert.That(window.Bounds.Height).IsEqualTo(resizedTo);
+            await Assert.That(popup.Bounds.Height).IsLessThanOrEqualTo(window.Bounds.Height * 0.7 + 2);
+            await Assert.That(popup.Bounds.Height).IsGreaterThan(window.Bounds.Height * 0.7 - 2);
+            await Assert.That(top).IsGreaterThanOrEqualTo(0);
+            await Assert.That(top + popup.Bounds.Height).IsLessThanOrEqualTo(window.Bounds.Height);
+        } finally {
+            window.Close();
+        }
+    });
+
+    /// The bell sits at the rail's right end, on the window's left side: the panel opens rightward over the window's
+    /// content, not leftward past the window's edge onto whatever is beside it.
+    [Test]
+    public Task The_panel_opens_into_the_window() => AvaloniaSession.RunWithNativePopupRootsAsync(async () => {
+        var api = new FakeInboxApi { Page = new(InboxReadKind.Ready, new() { UnreadCount = 1, Items = [new() { LogicalId = "n1", Version = 1,
+            IsUnread = true, Type = "pass_received", Title = "Pavel passed you work", UpdatedAt = DateTimeOffset.UtcNow }] }) };
+        var status = new BehaviorSubject<ServerLaneStatus>(new(ServerLaneState.Connected));
+        using var bell = new InboxBellViewModel(api, status, new Subject<RxUnit>(), _ => { }, () => { });
+        var vm = new MainWindowViewModel(new FakeDaemonClientService(), CancellationToken.None, TestActivity.New(), TimeProvider.System) { Inbox = bell };
+        // Room on the screen to the window's left, so nothing but the placement keeps the panel off it.
+        var window = new MainWindow { DataContext = vm, Width = 1200, Height = 900, WindowStartupLocation = WindowStartupLocation.Manual,
+            Position = new PixelPoint(700, 0) };
+        try {
+            window.Show();
+            Dispatcher.UIThread.RunJobs();
+            var button = window.FindDescendantOfType<SessionRailView>()!.FindControl<Button>("RailInboxButton")!;
+            var flyout = (Flyout)button.Flyout!;
+            flyout.ShowAt(button);
+            Dispatcher.UIThread.RunJobs();
+
+            var popup = TopLevel.GetTopLevel((InboxPanelView)flyout.Content!)!;
+            var left = popup.PointToScreen(default).X - window.PointToScreen(default).X;
+            var bellLeft = button.PointToScreen(default).X - window.PointToScreen(default).X;
+            await Assert.That(left).IsGreaterThanOrEqualTo(0);
+            await Assert.That(left).IsGreaterThanOrEqualTo(bellLeft);
+            await Assert.That(left + popup.Bounds.Width).IsLessThanOrEqualTo(window.Bounds.Width);
         } finally {
             window.Close();
         }

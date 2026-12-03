@@ -63,9 +63,9 @@ public record TranscriptBatch {
     public string? TranscriptPath { get; init; }
 }
 
-/// <summary>Who wrote a transcript line, when the recorder can place it: the dispatch that produced it, or a person
-/// at the terminal.</summary>
-public sealed record LineStamp(int LineNumber, Guid? DispatchId, bool IsLocal);
+/// <summary>Who wrote a transcript line, when the recorder can place it: the dispatch that produced it, with the agent it
+/// was sent to, or a person at the terminal.</summary>
+public sealed record LineStamp(int LineNumber, Guid? DispatchId, string? AgentId, bool IsLocal);
 
 public record ErrorEntry(
         string         SessionId,
@@ -1067,6 +1067,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(PlanArtifactsResponseDto))]
 [JsonSerializable(typeof(Plans.PlanLedgerDto))]
 [JsonSerializable(typeof(List<Plans.SessionPlanDto>))]
+[JsonSerializable(typeof(WakeUps.ListWakeUpsDto))]
 [JsonSerializable(typeof(MessageSenders.MessageSendersRequest))]
 [JsonSerializable(typeof(MessageSenders.MessageSendersResponseDto))]
 [JsonSerializable(typeof(EvalContextResult))]
@@ -1265,6 +1266,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(AgentRunStopped))]
 [JsonSerializable(typeof(AgentRunHeartbeat))]
 [JsonSerializable(typeof(PermissionDecision))]
+[JsonSerializable(typeof(RespondToPermissionRequest))]
 [JsonSerializable(typeof(HostedPermissionRequest))]
 [JsonSerializable(typeof(PermissionResolution))]
 [JsonSerializable(typeof(EndAgentSessionResult))]
@@ -1399,6 +1401,21 @@ public readonly record struct PermissionDecision(
         JsonElement? UpdatedInput,
         // The reason a person gave with a deny. Absent from a server that predates it.
         string?      Message = null
+    );
+
+/// <summary>
+/// The server's <c>RespondToPermission2</c> payload, field for field. <c>SettledBy</c> names why the daemon
+/// settled a request nobody answered, so the server does not credit the answer to the daemon's owner.
+/// </summary>
+public readonly record struct RespondToPermissionRequest(
+        string       SessionId,
+        string       RequestId,
+        string       Behavior,
+        JsonElement? ApplyPermissions,
+        JsonElement? UpdatedInput,
+        string?      SelectedOptionId,
+        string?      SelectedOptionLabel,
+        string?      SettledBy
     );
 
 /// <summary>
@@ -1657,8 +1674,16 @@ public readonly record struct AcpEventEnvelope(
         // The id of the context grant whose injected history this event was ingested from. Sent only when set.
         [property: JsonPropertyName("injected_history")]
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
-        string? InjectedHistory = null
+        string? InjectedHistory = null,
+
+        // user_message — the images it carried. Local to the desktop chat, never serialized.
+        [property: JsonIgnore]
+        IReadOnlyList<PromptImage>? Images = null
     );
+
+/// An image a prompt carried: its bytes when read from a local transcript, or the server stream that
+/// holds them when read from the server.
+public sealed record PromptImage(Guid Id, string FileName, string ContentType, byte[]? Data = null, string? BlobStream = null);
 
 /// <summary>
 /// Ack returned from the server's <c>AcpSessionEvents</c> hub method.
@@ -1844,6 +1869,9 @@ public readonly record struct LaunchAgentCommand(
         // Continue an ended session from this start. Sent only to a daemon advertising
         // DaemonConnect.SupportsHandoffLaunch; a daemon that cannot carry it refuses the launch.
         Handoff.HandoffLaunch? Handoff = null,
+        // The dispatch the server appends for the launch prompt, so the daemon can stamp the prompt's row with it. Null
+        // from an older server, and on every launch the daemon builds itself: a resume's prompt is the daemon's own
+        Guid?             LaunchDispatchId = null,
         // Resume an ended session natively in its own directory. Sent only to a daemon advertising
         // DaemonConnect.SupportsResumeInPlace; a daemon that cannot carry it refuses the launch.
         Resume.ResumeInPlaceLaunch? ResumeInPlace = null,
@@ -2565,9 +2593,12 @@ public readonly record struct AgentUnregistered(
         bool?   WorktreeRemoved    = null
     );
 
+/// <param name="Details">Diagnostics for the user who launched the agent, served to no one else; a server that predates it ignores the field.</param>
 public readonly record struct LaunchFailed(
         string AgentId,
-        string Reason
+        string Reason,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? Details = null
     );
 
 public readonly record struct TerminalOutput(

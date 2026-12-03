@@ -62,7 +62,8 @@ public sealed class CliTelemetry {
     CliTelemetry(
             ITelemetrySink sink, string command, bool enabled, string? deviceId, string? orgGroup,
             bool debug, string signupUrl, JsonObject shared, TimeProvider time, ConfigRoot? desktopConfig = null,
-            UnsavedConsent unsaved = UnsavedConsent.Share, ConfigRoot? root = null) {
+            UnsavedConsent unsaved = UnsavedConsent.Share, ConfigRoot? root = null, TelemetryHost host = default) {
+        Host      = host;
         _desktop  = desktopConfig is not null;
         _config   = desktopConfig;
         _root     = root;
@@ -83,6 +84,9 @@ public sealed class CliTelemetry {
 
     public bool Enabled { get; private set; }
 
+    /// <summary>The build and environment this run resolved its choice against.</summary>
+    public TelemetryHost Host { get; }
+
     /// <summary>What this run makes of a choice nobody saved.</summary>
     public UnsavedConsent Unsaved => _unsaved;
 
@@ -98,10 +102,11 @@ public sealed class CliTelemetry {
     /// <summary>A facade that is off: nothing resolved, nothing minted, nothing captured.</summary>
     /// <param name="unsaved">The run's policy, for a caller that reports it; one that is off holds nothing for later,
     /// so a pending run reads as withheld.</param>
-    public static CliTelemetry Disabled(TimeProvider time, UnsavedConsent unsaved = UnsavedConsent.Share) =>
+    public static CliTelemetry Disabled(
+            TimeProvider time, UnsavedConsent unsaved = UnsavedConsent.Share, TelemetryHost host = default) =>
         new(new NullTelemetrySink(), command: "", enabled: false, deviceId: null, orgGroup: null,
             debug: false, AuthEndpoints.DefaultSignupUrl, new JsonObject(), time,
-            unsaved: unsaved == UnsavedConsent.Pending ? UnsavedConsent.Withhold : unsaved);
+            unsaved: unsaved == UnsavedConsent.Pending ? UnsavedConsent.Withhold : unsaved, host: host);
 
     /// <summary>
     /// Resolves the opt-out decision, mints the device id unless the run waits on a choice, and builds the shared property bag,
@@ -112,34 +117,40 @@ public sealed class CliTelemetry {
     /// shared bag is complete. Keeping them apart is what lets a container resolve this without
     /// printing a disclosure or consuming a once-per-device marker.</para>
     /// </summary>
-    public static CliTelemetry Start(TelemetryStartup startup, ConfigRoot config, TimeProvider time) =>
-        Start(startup, config, time, () => LiveSink(startup, config, time));
+    public static CliTelemetry Start(TelemetryStartup startup, ConfigRoot config, TimeProvider time) {
+        var host = TelemetryHost.Current();
+
+        return Start(startup, config, time, () => LiveSink(startup, config, time, host), host);
+    }
 
     /// <summary>The sink a live facade ships through: the run's endpoint, and that endpoint's own spool.</summary>
-    internal static TelemetryClient LiveSink(TelemetryStartup startup, ConfigRoot config, TimeProvider time) =>
+    internal static TelemetryClient LiveSink(
+            TelemetryStartup startup, ConfigRoot config, TimeProvider time, TelemetryHost host = default) =>
         new(FailFastConnect.Handler(), TelemetrySpool.For(config, startup.Endpoint), Token, startup.Endpoint, time,
-            consent: startup.Source == TelemetryStartup.DesktopSource ? () => SavedConsent(config) : null);
+            consent: startup.Source == TelemetryStartup.DesktopSource ? () => SavedConsent(config, host) : null);
 
     /// The saved choice, or null when the file cannot be read: it may hold an opt-out, so nothing is sent on it,
     /// but a read that fails for a moment is not an opt-out either.
-    static bool? SavedConsent(ConfigRoot config) =>
-        TelemetryState.TryRead(config) is { } state ? TelemetrySettings.Resolve(state.Enabled).Enabled : null;
+    static bool? SavedConsent(ConfigRoot config, TelemetryHost host) =>
+        TelemetryState.TryRead(config) is { } state ? TelemetrySettings.Resolve(state.Enabled, host).Enabled : null;
 
     /// <param name="sink">
     /// Invoked only when the facade comes up live, so a run that is opted out builds no HTTP
     /// handler and touches no spool. Internal because the endpoint a run ships to is this class's
     /// to decide, not a caller's; the test assemblies reach it through their grant.
     /// </param>
+    /// <param name="host">Defaults to a released build outside CI, which is what a test standing in for a user's run means.</param>
     internal static CliTelemetry Start(
-            TelemetryStartup startup, ConfigRoot config, TimeProvider time, Func<ITelemetrySink> sink) {
+            TelemetryStartup startup, ConfigRoot config, TimeProvider time, Func<ITelemetrySink> sink,
+            TelemetryHost host = default) {
         try {
             // An app-spawned child: no notice, no device id, no events.
-            if (startup.Suppressed) return Disabled(time, startup.Unsaved);
+            if (startup.Suppressed) return Disabled(time, startup.Unsaved, host);
 
-            var decision = TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(config), startup.Unsaved);
+            var decision = TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(config), host, startup.Unsaved);
             var waiting  = decision.Reason == TelemetrySettings.NotChosenReason;
             var enabled  = (decision.Enabled || waiting) && CommandEvents.IsReportable(startup.Command);
-            if (!enabled) return Disabled(time, startup.Unsaved);
+            if (!enabled) return Disabled(time, startup.Unsaved, host);
 
             var version = Version();
 
@@ -165,7 +176,8 @@ public sealed class CliTelemetry {
                 desktopConfig: startup.Source == TelemetryStartup.DesktopSource ? config : null,
                 // Live without waiting: a saved choice, an environment variable or the cloud default decided.
                 unsaved: waiting ? UnsavedConsent.Pending : UnsavedConsent.Share,
-                root: config);
+                root: config,
+                host: host);
 
             // Minted here rather than in Announce so the key is in the shared bag before ANY event
             // can be captured — cli_first_run included, which is once per device and unrepairable by
@@ -179,7 +191,7 @@ public sealed class CliTelemetry {
 
             return telemetry;
         } catch {
-            return Disabled(time);
+            return Disabled(time, host: host);
         }
     }
 
@@ -358,7 +370,7 @@ public sealed class CliTelemetry {
         if (!Enabled) return false;
         if (_config is null) return true;
 
-        switch (SavedConsent(_config)) {
+        switch (SavedConsent(_config, Host)) {
             case null:
                 return false;
             case false:

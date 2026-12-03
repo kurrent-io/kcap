@@ -120,14 +120,15 @@ public class ServiceVerifyProcessTests {
             WorkingDirectory       = home,
             Environment = {
                 ["HOME"]             = home,
+                ["KCAP_TELEMETRY"]   = "0",
                 [DaemonStore.DaemonsDirEnvVar] = daemons,
                 [ConfigRoot.ConfigDirEnvVar]  = config,
                 [DaemonServiceCommands.StartVerifyForwardBudgetEnvVar] = ForwardBudgetMs,
             }
         };
 
-        // The one kcap spawn that goes through a shell rather than KcapProcess, so it clears server
-        // selection itself — the grandchild resolves both at its own root.
+        // The one kcap spawn that goes through a shell rather than KcapProcess, so it applies that
+        // helper's pins itself: telemetry off (above), server selection cleared.
         psi.Environment.Remove(ProfileOverrides.UrlVar);
         psi.Environment.Remove(ProfileOverrides.ProfileVar);
 

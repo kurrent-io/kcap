@@ -232,8 +232,8 @@ public sealed class GroupChatInput : ChatInput {
     public override bool CanSendKeys => Routed is null && _own.CanSendKeys;
     public override bool CanResubmit => Routed is null && _own.CanResubmit;
 
-    public override Task<bool> DiscardQueuedAsync(Guid dispatchId, CancellationToken ct) =>
-        Routed is null ? _own.DiscardQueuedAsync(dispatchId, ct) : Task.FromResult(false);
+    public override Task<QueuedDiscard> DiscardQueuedAsync(Guid dispatchId, CancellationToken ct) =>
+        Routed is null ? _own.DiscardQueuedAsync(dispatchId, ct) : Task.FromResult(QueuedDiscard.Kept);
 
     public override Task<bool> SendKeysAsync(byte[] keys, CancellationToken ct) =>
         Routed is null ? _own.SendKeysAsync(keys, ct) : Task.FromResult(false);

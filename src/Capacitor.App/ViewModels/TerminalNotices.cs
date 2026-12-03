@@ -19,7 +19,7 @@ public static class TerminalNotices {
         { Phase: TerminalSessionPhase.Failed } =>
             new("Terminal connection failed", AttachFailureText(state.Detail), false, "Reattach", reattach),
         { Phase: TerminalSessionPhase.NotFound } => new("Session not found", "", false, "Retry", retryResolve),
-        { Phase: TerminalSessionPhase.Interrupted } => new("This session wasn’t resumed", InterruptedDetail(state.Detail), false),
+        { Phase: TerminalSessionPhase.Interrupted } => NotResumed(state.Detail),
         { Phase: TerminalSessionPhase.Exited } => new($"Session exited (code {state.ExitCode})", "", false, IsPlain: true),
         { Phase: TerminalSessionPhase.SessionEnded } => new("This session has ended.", "", false, IsPlain: true),
         _ => null,
@@ -30,6 +30,11 @@ public static class TerminalNotices {
         TerminalTabViewModel.DidNotResume => TerminalTabViewModel.DidNotResume,
         _ => "Couldn’t connect to the session’s terminal. Try reattaching.",
     };
+
+    /// A session a daemon restart stopped and did not resume: it has no process, so neither its
+    /// terminal nor its chat has anything to wait for.
+    public static SessionConnectionPresentation NotResumed(string? reason) =>
+        new("This session wasn’t resumed", InterruptedDetail(reason), false);
 
     public static string InterruptedDetail(string? reason) =>
         (InterruptionReasons.Describe(reason) ?? "The daemon restarted without resuming this session") +

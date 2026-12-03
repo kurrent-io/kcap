@@ -5,16 +5,19 @@
              xmlns:views="clr-namespace:Capacitor.App.Views"
              xmlns:terminal="clr-namespace:SvcSystems.UI.Terminal;assembly=SvcSystems.UI.Terminal"
              x:Class="Capacitor.App.Views.WorkspaceView"
-             x:DataType="vm:WorkspaceViewModel"
-             Background="{StaticResource KcapCanvasBrush}">
+             x:DataType="vm:WorkspaceViewModel">
     <!-- Two columns: the workspace proper, and the work-context pane sized by ContextPaneSizing. The
          terminal keeps its own column, so the size it reports to the PTY is the real center width. -->
     <Grid x:Name="SplitGrid" ColumnDefinitions="*,320">
-    <Grid Grid.Column="0" RowDefinitions="Auto,Auto,*">
+    <Border Grid.Column="0" Classes="workspaceIslandShadow">
+    <Border Classes="workspaceIsland">
+    <Grid RowDefinitions="Auto,Auto,*">
         <!-- Header: title over checkout · Chat/Terminal switch · actions.
              Harness/transport live in the work-context pane; leaving is the rail's job. -->
-        <Border x:Name="SessionHeader" Grid.Row="0" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1"
-                Padding="20,16,16,16" Background="Transparent" PointerPressed="OnHeaderPointerPressed">
+        <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5" Classes.terminalActive="{Binding IsTerminalActive}">
+            <views:BackdropBlur Kind="TopEdge" Margin="0,0,0,-28" TintOpacity="0.64" />
+            <Border x:Name="SessionHeader" Classes="workspaceHeader"
+                    Padding="20,16,16,16" PointerPressed="OnHeaderPointerPressed">
             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="16">
                 <StackPanel Spacing="6" VerticalAlignment="Center" Margin="0,0,8,0">
                     <views:SessionTitleEditor x:Name="WorkspaceTitle" DataContext="{Binding TitleEditor}" />
@@ -56,7 +59,7 @@
                         </Button>
                     </Panel>
                     <Button x:Name="OpenInWebButton" Command="{Binding OpenInWebCommand}" IsVisible="{Binding HasAgent}"
-                            Classes="kcapGhost kcapIcon" ToolTip.Tip="Open in web" AutomationProperties.Name="Open in web">
+                            Classes="kcapGhost kcapIcon opens" ToolTip.Tip="Open in web" AutomationProperties.Name="Open in web">
                         <views:AppIcon Kind="ExternalLink" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
                     </Button>
                     <Button x:Name="StopButton" Content="{Binding StopLabel}" Command="{Binding StopCommand}" Classes="kcapDanger"
@@ -67,11 +70,12 @@
                     </Button>
                 </StackPanel>
             </Grid>
-        </Border>
+            </Border>
+        </Panel>
 
         <!-- One notice above the content at a time, chosen by priority in BannerNotice. The chat tab
              shows its own, inline with the transcript. -->
-        <views:SessionConnectionNotice x:Name="ConnectionBanner" Grid.Row="1" IsCompact="True"
+        <views:SessionConnectionNotice x:Name="ConnectionBanner" Grid.Row="1" ZIndex="5" IsCompact="True"
                 DataContext="{Binding BannerNotice}"
                 IsVisible="{Binding $parent[views:WorkspaceView].((vm:WorkspaceViewModel)DataContext).HasBannerNotice}" />
         <Grid Grid.Row="2">
@@ -123,9 +127,12 @@
                     IsVisible="{Binding $parent[views:WorkspaceView].((vm:WorkspaceViewModel)DataContext).ShowsStartingNotice}" />
         </Grid>
     </Grid>
+    </Border>
+    </Border>
     <views:WorkContextView x:Name="WorkContextHost" Grid.Column="1" DataContext="{Binding WorkContext}" />
     <!-- Last child so it hit-tests above the workspace column it overhangs. -->
     <GridSplitter x:Name="ContextSplitter" Grid.Column="1" HorizontalAlignment="Left" Classes="sidebarSplitter"
+                  AutomationProperties.Name="Resize work details"
                   Margin="-6,0,0,0" ResizeDirection="Columns" />
     </Grid>
 </UserControl>

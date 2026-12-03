@@ -51,6 +51,9 @@ Harness setup nudges:
   harness dismiss <vendor…>|--all  Stop nudging to set kcap up for an installed-but-unconfigured harness
   harness reset <vendor…>|--all    Offer a previously-dismissed harness again
 
+Export:
+  export <session-id> --format atif --output <new-file.json>  Export a recorded trajectory for Harbor
+
 Agents:
   agent start <vendor> [-d] [--worktree] [--private] [--title T] [-- <args>]  Start a daemon-hosted agent
   agent ls                         List this daemon's agents (id, status, state, activity, kind, harness, session, repo, worktree, title)

@@ -280,6 +280,20 @@ test('It_stays_inert_with_no_socket', async ($, on) => {
   expect(w.store.has(dead)).toBe(false)
 })
 
+test('A_headless_run_never_attaches', async ($, on) => {
+  const w = world(on)
+  w.handovers.push({ dispatchId: FIRST, text: 'never' })
+
+  await $.session.start({ cwd: '/work', surface: null, isInteractive: false })
+  await w.clock.settle()
+  await w.clock.advance(60_000)
+
+  expect(w.commands).toEqual([])
+  expect(w.routes()).toEqual([])
+  expect(w.submits).toEqual([])
+  expect([...w.store.keys()]).toEqual([])
+})
+
 test('It_asks_for_a_dispatch_only_when_no_turn_is_running', async ($, on) => {
   const w = world(on)
   await begin($, w)

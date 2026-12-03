@@ -12,14 +12,21 @@ namespace Capacitor.App.Tests.Unit.Views;
 internal sealed class AppearanceScope : IDisposable {
     readonly DesktopPalette _palette = new(Application.Current!);
     readonly DesktopReadingResources _reading = new(Application.Current!);
+    readonly DesktopModernChrome _modern = new(Application.Current!, () => false);
 
-    public void Apply(DesktopTheme theme) {
+    public void Apply(DesktopTheme theme, DesktopLookAndFeel lookAndFeel = DesktopLookAndFeel.Classic, bool highContrast = false, bool reduceMotion = true) {
+        Capacitor.App.Services.ReducedMotion.OverrideForTesting(reduceMotion);
+        _palette.SetHigherContrast(highContrast);
         if (!_palette.TryApply(theme)) throw new InvalidOperationException($"Could not apply {theme}");
-        _reading.Apply(new());
+        _modern.Apply(lookAndFeel, highContrast);
+        _reading.Apply(new(HighContrast: highContrast, LookAndFeel: lookAndFeel, ReduceMotion: reduceMotion));
     }
 
     public void Dispose() {
+        Capacitor.App.Services.ReducedMotion.OverrideForTesting(null);
         ResetReading(_reading);
+        _modern.Dispose();
+        _palette.SetHigherContrast(false);
         _palette.TryApply(DesktopTheme.Light);
     }
 

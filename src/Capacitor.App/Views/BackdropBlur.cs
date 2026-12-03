@@ -1,0 +1,234 @@
+using Avalonia;
+using Avalonia.Automation;
+using Avalonia.Controls;
+using Avalonia.Media;
+using Avalonia.Media.Immutable;
+using Avalonia.Rendering.SceneGraph;
+using Avalonia.Skia;
+using Avalonia.Styling;
+using SkiaSharp;
+
+namespace Capacitor.App.Views;
+
+/// Live Skia backdrop-blur surface for floating glass islands and progressive borderless header/footer bars.
+/// Hidden in Classic mode and under higher contrast or reduced transparency via <c>Design/Modern.axaml</c>.
+public sealed class BackdropBlur : Control {
+    static readonly SKImageFilter CardFilter = SKImageFilter.CreateBlur(20f, 20f, SKShaderTileMode.Clamp);
+    static readonly SKImageFilter EdgeFilter = SKImageFilter.CreateBlur(24f, 24f, SKShaderTileMode.Clamp);
+
+    static readonly float[] TopEdgeStops = [0f, 0.54f, 0.75f, 0.90f, 1f];
+    static readonly SKColor[] TopEdgeMask = [
+        new(0, 0, 0, 255),
+        new(0, 0, 0, 242),
+        new(0, 0, 0, 152),
+        new(0, 0, 0, 44),
+        new(0, 0, 0, 0),
+    ];
+
+    static readonly float[] BottomEdgeStops = [0f, 0.48f, 0.72f, 0.90f, 1f];
+    static readonly SKColor[] BottomEdgeMask = [
+        new(0, 0, 0, 248),
+        new(0, 0, 0, 220),
+        new(0, 0, 0, 132),
+        new(0, 0, 0, 38),
+        new(0, 0, 0, 0),
+    ];
+
+    public static readonly StyledProperty<BackdropBlurKind> KindProperty =
+        AvaloniaProperty.Register<BackdropBlur, BackdropBlurKind>(nameof(Kind));
+
+    public static readonly StyledProperty<CornerRadius> CornerRadiusProperty =
+        AvaloniaProperty.Register<BackdropBlur, CornerRadius>(nameof(CornerRadius));
+
+    public static readonly StyledProperty<double> TintOpacityProperty =
+        AvaloniaProperty.Register<BackdropBlur, double>(nameof(TintOpacity), 0.68);
+
+    public static readonly StyledProperty<bool> UseCanvasInDarkProperty =
+        AvaloniaProperty.Register<BackdropBlur, bool>(nameof(UseCanvasInDark));
+
+    static BackdropBlur() =>
+        AffectsRender<BackdropBlur>(KindProperty, CornerRadiusProperty, TintOpacityProperty, UseCanvasInDarkProperty);
+
+    public BackdropBlur() {
+        IsHitTestVisible = false;
+        Focusable = false;
+        AutomationProperties.SetAccessibilityView(this, AccessibilityView.Raw);
+        ActualThemeVariantChanged += (_, _) => InvalidateVisual();
+        ResourcesChanged += (_, _) => InvalidateVisual();
+    }
+
+    public BackdropBlurKind Kind {
+        get => GetValue(KindProperty);
+        set => SetValue(KindProperty, value);
+    }
+
+    public CornerRadius CornerRadius {
+        get => GetValue(CornerRadiusProperty);
+        set => SetValue(CornerRadiusProperty, value);
+    }
+
+    public double TintOpacity {
+        get => GetValue(TintOpacityProperty);
+        set => SetValue(TintOpacityProperty, value);
+    }
+
+    public bool UseCanvasInDark {
+        get => GetValue(UseCanvasInDarkProperty);
+        set => SetValue(UseCanvasInDarkProperty, value);
+    }
+
+    public override void Render(DrawingContext context) {
+        base.Render(context);
+        var w = Bounds.Width;
+        var h = Bounds.Height;
+        if (w <= 0 || h <= 0) return;
+
+        var dark = ActualThemeVariant == ThemeVariant.Dark;
+        var kind = Kind;
+        var sourceKey = dark
+            ? (UseCanvasInDark ? "KcapCanvasBrush" : "KcapSurfaceBrush")
+            : (kind == BackdropBlurKind.Card ? "KcapSurfaceBrush" : "KcapCanvasBrush");
+        var baseColor = this.TryFindResource(sourceKey, out var found) && found is ISolidColorBrush brush
+            ? brush.Color
+            : dark ? Color.FromRgb(0x20, 0x21, 0x23) : Colors.White;
+        if (dark && UseCanvasInDark && kind == BackdropBlurKind.Card) {
+            context.FillRectangle(new ImmutableSolidColorBrush(baseColor), new Rect(0, 0, w, h), (float)CornerRadius.TopLeft);
+            return;
+        }
+        var effectiveOpacity = dark
+            ? Math.Max(TintOpacity, kind == BackdropBlurKind.Card ? 0.86 : 0.84)
+            : TintOpacity;
+        var alpha = (byte)Math.Clamp(Math.Round(effectiveOpacity * 255.0), 0, 255);
+        var tint = Color.FromArgb(alpha, baseColor.R, baseColor.G, baseColor.B);
+
+        context.Custom(new BlurDrawOperation(new Rect(0, 0, w, h), kind, CornerRadius, tint, dark));
+    }
+
+    sealed record BlurDrawOperation(Rect Bounds, BackdropBlurKind Kind, CornerRadius CornerRadius, Color Tint, bool Dark)
+            : ICustomDrawOperation {
+        public void Dispose() { }
+
+        public bool HitTest(Point p) => false;
+
+        public bool Equals(ICustomDrawOperation? other) =>
+            other is BlurDrawOperation op && Equals(op);
+
+        public void Render(ImmediateDrawingContext context) {
+            if (context.TryGetFeature<ISkiaSharpApiLeaseFeature>() is not { } feature) {
+                var fallback = new ImmutableSolidColorBrush(Tint);
+                context.FillRectangle(fallback, Bounds, Kind == BackdropBlurKind.Card ? (float)CornerRadius.TopLeft : 0f);
+                return;
+            }
+
+            using var lease = feature.Lease();
+            if (lease.SkCanvas is not { } canvas) return;
+
+            var skRect = new SKRect(0, 0, (float)Bounds.Width, (float)Bounds.Height);
+            if (skRect.Width <= 0 || skRect.Height <= 0) return;
+
+            var skTint = new SKColor(Tint.R, Tint.G, Tint.B, Tint.A);
+            // Offscreen snapshots (e.g. WorkspaceSwitchCover's RenderTargetBitmap) have no GPU GrContext;
+            // skip expensive CPU Gaussian SaveLayer convolutions so session switching stays instantaneous.
+            var gpu = lease.GrContext is not null;
+            if (Kind == BackdropBlurKind.Card) RenderCard(canvas, skRect, skTint, gpu);
+            else RenderEdge(canvas, skRect, skTint, top: Kind == BackdropBlurKind.TopEdge, gpu);
+        }
+
+        void RenderCard(SKCanvas canvas, SKRect skRect, SKColor skTint, bool gpu) {
+            var maxRadius = Math.Min(skRect.Width, skRect.Height) * 0.5f;
+            float Clamp(double r) => (float)Math.Clamp(r, 0, maxRadius);
+            using var clipRRect = new SKRoundRect();
+            clipRRect.SetRectRadii(skRect, [
+                new SKPoint(Clamp(CornerRadius.TopLeft), Clamp(CornerRadius.TopLeft)),
+                new SKPoint(Clamp(CornerRadius.TopRight), Clamp(CornerRadius.TopRight)),
+                new SKPoint(Clamp(CornerRadius.BottomRight), Clamp(CornerRadius.BottomRight)),
+                new SKPoint(Clamp(CornerRadius.BottomLeft), Clamp(CornerRadius.BottomLeft)),
+            ]);
+
+            if (!gpu) {
+                var fastTint = skTint.WithAlpha(Math.Max(skTint.Alpha, (byte)236));
+                using var fastPaint = new SKPaint();
+                fastPaint.Color = fastTint;
+                fastPaint.IsAntialias = true;
+                canvas.DrawRoundRect(clipRRect, fastPaint);
+                return;
+            }
+
+            var outer = canvas.Save();
+            canvas.ClipRoundRect(clipRRect, antialias: true);
+
+            var rec = new SKCanvasSaveLayerRec {
+                Bounds = skRect,
+                Backdrop = CardFilter,
+            };
+            var layer = canvas.SaveLayer(rec);
+            using (var fillPaint = new SKPaint()) {
+                fillPaint.Color = skTint;
+                fillPaint.IsAntialias = true;
+                canvas.DrawRect(skRect, fillPaint);
+            }
+
+            if (!Dark) {
+                using var sheenShader = SKShader.CreateLinearGradient(
+                    new SKPoint(0, 0),
+                    new SKPoint(0, Math.Min(skRect.Height, 64f)),
+                    [new SKColor(255, 255, 255, 0x50), SKColors.Transparent],
+                    null,
+                    SKShaderTileMode.Clamp);
+                using var sheenPaint = new SKPaint();
+                sheenPaint.Shader = sheenShader;
+                sheenPaint.IsAntialias = true;
+                canvas.DrawRect(skRect, sheenPaint);
+            }
+
+            canvas.RestoreToCount(layer);
+            canvas.RestoreToCount(outer);
+        }
+
+        static void RenderEdge(SKCanvas canvas, SKRect skRect, SKColor skTint, bool top, bool gpu) {
+            var start = top ? new SKPoint(0, 0) : new SKPoint(0, skRect.Height);
+            var end = top ? new SKPoint(0, skRect.Height) : new SKPoint(0, 0);
+            var mask = top ? TopEdgeMask : BottomEdgeMask;
+            var stops = top ? TopEdgeStops : BottomEdgeStops;
+
+            if (!gpu) {
+                var baseAlpha = Math.Max((int)skTint.Alpha, 232);
+                var colors = new SKColor[mask.Length];
+                for (var i = 0; i < mask.Length; i++) {
+                    var a = (byte)((baseAlpha * mask[i].Alpha) / 255);
+                    colors[i] = new SKColor(skTint.Red, skTint.Green, skTint.Blue, a);
+                }
+                using var fastShader = SKShader.CreateLinearGradient(start, end, colors, stops, SKShaderTileMode.Clamp);
+                using var fastPaint = new SKPaint();
+                fastPaint.Shader = fastShader;
+                fastPaint.IsAntialias = true;
+                canvas.DrawRect(skRect, fastPaint);
+                return;
+            }
+
+            var outer = canvas.Save();
+            canvas.ClipRect(skRect);
+
+            var rec = new SKCanvasSaveLayerRec {
+                Bounds = skRect,
+                Backdrop = EdgeFilter,
+            };
+            var layer = canvas.SaveLayer(rec);
+            using (var tintPaint = new SKPaint()) {
+                tintPaint.Color = skTint;
+                tintPaint.IsAntialias = true;
+                canvas.DrawRect(skRect, tintPaint);
+            }
+
+            using (var maskShader = SKShader.CreateLinearGradient(start, end, mask, stops, SKShaderTileMode.Clamp))
+            using (var maskPaint = new SKPaint()) {
+                maskPaint.Shader = maskShader;
+                maskPaint.BlendMode = SKBlendMode.DstIn;
+                canvas.DrawRect(skRect, maskPaint);
+            }
+
+            canvas.RestoreToCount(layer);
+            canvas.RestoreToCount(outer);
+        }
+    }
+}

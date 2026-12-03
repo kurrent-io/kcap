@@ -60,6 +60,42 @@ public partial class PassCommandTests {
         await Assert.That(run.Exit).IsEqualTo(0);
     }
 
+    /// <summary>A sent pass names the recipient; one the server says has no chat DM also says they see it in kcap only.</summary>
+    [Test]
+    [Arguments(false, "Sent to Sam Jones.")]
+    [Arguments(true, "Sent to Sam Jones. They haven't connected Slack, so they'll see this in kcap only.")]
+    public async Task PassCommand_Sent_SaysWhetherTheRecipientSeesItInKcapOnly(bool kcapOnly, string says) {
+        var api = new FakePassesApi { SendResult = new PassSendResult.Sent(new("p1", "sent", [], null, null, null, kcapOnly)) };
+
+        var run = await PassAsync(api, interactive: false, "Sam", "--session", "s-1");
+
+        await Assert.That(run.Out.TrimEnd()).IsEqualTo(says);
+        await Assert.That(run.Exit).IsEqualTo(0);
+    }
+
+    /// <summary>A pass waiting for approval to a recipient with no chat DM says, before the question, that once approved
+    /// they see it in kcap only.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task PassCommand_AwaitingApproval_SaysWhetherTheRecipientSeesItInKcapOnly(bool kcapOnly) {
+        var api = new FakePassesApi {
+            SendResult = new PassSendResult.AwaitingApproval(new("p1", "awaiting_approval", [], "You're sharing this session with Sam.", null, null, kcapOnly))
+        };
+
+        var run = await PassAsync(api, interactive: true, "Sam", "--session", "s-1");
+
+        const string line = "Once approved, Sam Jones will see it in kcap only, since they haven't connected Slack.";
+        if (kcapOnly) {
+            await Assert.That(run.Error).Contains(line);
+            await Assert.That(run.Error.IndexOf(line, StringComparison.Ordinal)).IsLessThan(run.Error.IndexOf("Share and send?", StringComparison.Ordinal));
+        } else {
+            await Assert.That(run.Error).DoesNotContain("kcap only");
+        }
+
+        await Assert.That(api.Approved.Count).IsEqualTo(1);
+    }
+
     /// <summary>A send the server fails ends with its message and exit 1, not a crash report, and says the pass may have
     /// been sent: the server may have stored it, and a second send would duplicate it.</summary>
     [Test]

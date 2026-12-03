@@ -26,4 +26,8 @@
         <PackageReference Include="Microsoft.CodeAnalysis.BannedApiAnalyzers" PrivateAssets="All" />
         <AdditionalFiles Include="$(MSBuildThisFileDirectory)BannedSymbols.txt" Visible="false" />
     </ItemGroup>
+    <!-- Set only by release.yml's builds; a build without this stamp is a dev build and sends no telemetry. -->
+    <ItemGroup Condition="'$(KcapReleaseBuild)' == 'true'">
+        <AssemblyMetadata Include="KcapReleaseBuild" Value="true" />
+    </ItemGroup>
 </Project>

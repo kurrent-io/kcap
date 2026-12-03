@@ -6,6 +6,7 @@ using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Setup;
+using Capacitor.Cli.Recording;
 
 namespace Capacitor.App.Services.CliAdoption;
 
@@ -65,7 +66,7 @@ internal static class AdoptionReferenceSites {
         string[] files = [
             .. HarnessRegistry.AtDefaults(home, BinaryProbe.Searching(null)).Concat(harnesses).SelectMany(h => h.IntegrationFiles),
             .. ClaudeHarness.Over(claude).IntegrationFiles,
-            Path.Combine(home.Path, ".gitconfig"), Path.Combine(home.Path, ".config", "git", "config"),
+            Path.Combine(home.Path, ".gitconfig"), Path.Combine(home.Path, ".config", "git", "config"), GitHookProbe.FileIn(home),
             Path.Combine(claude.Home, "plugins", "known_marketplaces.json"), Path.Combine(claude.Home, "plugins", "installed_plugins.json"),
         ];
         return Below(home.Path, files);
@@ -85,6 +86,7 @@ internal static class AdoptionReferenceSites {
         await Task.Run(() => {
             sites.AddFile(Path.Combine(home.Path, ".gitconfig"));
             sites.AddFile(Path.Combine(home.Path, ".config", "git", "config"));
+            sites.AddFile(GitHookProbe.FileIn(home));
             foreach (var harness in harnesses)
                 foreach (var file in harness.IntegrationFiles) sites.AddFile(file);
             ReadAccounts(home, accounts, sites);

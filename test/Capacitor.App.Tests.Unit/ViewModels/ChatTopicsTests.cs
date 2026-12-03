@@ -57,6 +57,24 @@ public class ChatTopicsTests {
         });
     }
 
+    /// A send awaiting its echo stays out of a fold, as a pending card does: the echo replacing it lands in the chat.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Folding_the_last_topic_leaves_a_send_awaiting_its_echo_in_the_chat() {
+        await RunOnUiAsync(async () => {
+            var one     = new UserTurnItem("Point 1");
+            var done    = new AssistantTextItem("Done");
+            var sending = new UserTurnItem("Point 2") { IsSending = true };
+            var items   = new AvaloniaList<ChatItemViewModel> { one, done, sending };
+            var topics  = new ChatTopics(items);
+            topics.ToggleChange(one);
+            var topic = (ChatTopicItem)items[0];
+
+            topic.ToggleCommand.Execute().Subscribe();
+            await Assert.That(items).IsEquivalentTo(new ChatItemViewModel[] { topic, sending }, CollectionOrdering.Matching);
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Unmarking_a_message_joins_its_topic_to_the_one_before() {

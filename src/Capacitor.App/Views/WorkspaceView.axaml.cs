@@ -13,16 +13,15 @@ namespace Capacitor.App.Views;
 public partial class WorkspaceView : UserControl {
     IDisposable? _tabFocus;
 
-    // The workspace header doubles as the draggable chrome on its side of the split — see
-    // WindowChrome.
     void OnHeaderPointerPressed(object? sender, Avalonia.Input.PointerPressedEventArgs e) =>
-        WindowChrome.BeginDrag(this, e);
+        WindowChrome.BeginHeaderDrag(this, e);
 
     public WorkspaceView() {
         InitializeComponent();
         ContextPaneSizing.Attach(this, SplitGrid.ColumnDefinitions[1], WorkContextHost, WorkContextHost, ContextSplitter,
             ContextShowButton);
         RailClearance.Attach(this, SessionHeader);
+        ModernHeaderOverlap.Attach(this, HeaderOverlay, ConnectionBanner, ChatHost);
         TerminalClipboard.Attach(this, TerminalHost);
         // Focus when the terminal becomes usable, including after a quiet attach. The active-tab
         // check keeps a background attach from taking focus from the composer.

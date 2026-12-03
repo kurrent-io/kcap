@@ -2,6 +2,8 @@ using System.Collections.Frozen;
 using System.Globalization;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using System.Reactive.Threading.Tasks;
+using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Remote.Models;
@@ -188,6 +190,28 @@ public class SessionRailViewModelTests {
 
             rail.SelectedSessionKey = "remote:same";
             await Assert.That(rail.Groups.SelectMany(repo => repo.Sessions).Single(row => row.IsSelected).Key).IsEqualTo("remote:same");
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_collapsed_group_shows_a_local_rows_wake_up_only_while_the_daemon_reports_the_apps_server() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 13, 55, 0, TimeSpan.Zero));
+            time.SetLocalTimeZone(TimeZoneInfo.Utc);
+            using var directory = new FakeAgentDirectory();
+            directory.LocalOnAppServer.OnNext(false);
+            using var wakeUps = new BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>>(new Dictionary<string, SessionWakeUps> {
+                ["s1"] = new([new PendingWakeUp(Guid.NewGuid(), time.GetUtcNow() + TimeSpan.FromMinutes(5), "Read CI", Claimed: false)], time.GetUtcNow()),
+            });
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time, wakeUps: wakeUps);
+            directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto("a", "/a") with { SessionId = "s1" }, new RepoIdentity("path:/a", "a")) with { AwaitingInput = true });
+            var group = rail.Groups.Single();
+            await group.ToggleCommand.Execute();
+
+            await Assert.That(group.HeaderStatus!.Tip).DoesNotContain("Wake-up");
+            directory.LocalOnAppServer.OnNext(true);
+            await Assert.That(group.HeaderStatus!.Tip).Contains("Wake-up at 14:00");
         });
     }
 
@@ -451,22 +475,22 @@ public class SessionRailViewModelTests {
             using (rail) {
                 service.Agents.AddOrUpdate(Dto("a1", "/dev/alpha"));
                 service.Agents.AddOrUpdate(Dto("b1", "/dev/beta"));
-                var alpha = rail.Groups[0];
+                var alpha = rail.Groups.Single(g => g.Label == "alpha");
                 await Assert.That(alpha.IsExpanded).IsTrue();
                 alpha.ToggleCommand.Execute().Subscribe();
                 service.Agents.AddOrUpdate(Dto("a2", "/dev/alpha"));
                 rail.SelectedSessionKey = "local:a2";
                 await Assert.That(alpha.IsExpanded).IsFalse();
                 await Assert.That(alpha.CountText).IsEqualTo("2 live");
-                await Assert.That(rail.Groups[1].IsExpanded).IsTrue();
+                await Assert.That(rail.Groups.Single(g => g.Label == "beta").IsExpanded).IsTrue();
                 service.Agents.RemoveKeys(["a1", "a2"]);
                 service.Agents.AddOrUpdate(Dto("a3", "/dev/alpha"));
-                var recreated = rail.Groups[0];
+                var recreated = rail.Groups.Single(g => g.Label == "alpha");
                 await Assert.That(recreated.IsExpanded).IsFalse();
                 recreated.ToggleCommand.Execute().Subscribe();
                 service.Agents.RemoveKey("a3");
                 service.Agents.AddOrUpdate(Dto("a4", "/dev/alpha"));
-                await Assert.That(rail.Groups[0].IsExpanded).IsTrue();
+                await Assert.That(rail.Groups.Single(g => g.Label == "alpha").IsExpanded).IsTrue();
             }
         });
     }
@@ -1036,12 +1060,22 @@ public class SessionRailViewModelTests {
             var (directory, sessions, _, _, rail) = BuildWithControls();
             using (directory) using (sessions) using (rail) {
                 sessions.PagingSubject.OnNext(new ServerSessionsPaging(12, 212, 1, true, false));
-                await Assert.That(rail.LoadedText).IsEqualTo("12 of 212 ended sessions loaded");
+                await Assert.That(rail.LoadedText).IsEqualTo("12 of 212 ended sessions");
                 await Assert.That(rail.ShowsShowMore).IsTrue();
+                await Assert.That(rail.ShowMoreLabel).IsEqualTo("Load 20 more");
                 await Assert.That(rail.AtCap).IsFalse();
 
-                await rail.ShowMoreCommand.Execute();
+                var gate = new TaskCompletionSource();
+                sessions.ShowMoreGate = gate.Task;
+                var loading = rail.ShowMoreCommand.Execute().ToTask();
+                await Assert.That(rail.ShowMoreLabel).IsEqualTo("Loading…");
+                await Assert.That(await rail.ShowMoreCommand.CanExecute.FirstAsync()).IsFalse();
+                gate.SetResult();
+                await loading;
                 await Assert.That(sessions.ShowMoreCalls).IsEqualTo(1);
+
+                sessions.PagingSubject.OnNext(new ServerSessionsPaging(204, 212, 11, true, false));
+                await Assert.That(rail.ShowMoreLabel).IsEqualTo("Load 8 more");
 
                 sessions.PagingSubject.OnNext(new ServerSessionsPaging(500, 1000, 25, false, true));
                 await Assert.That(rail.ShowsShowMore).IsFalse();
@@ -1129,7 +1163,7 @@ public class SessionRailViewModelTests {
                 await Assert.That(await rail.ShowMoreCommand.CanExecute.FirstAsync()).IsFalse();
 
                 rail.State = RailState.Ended;
-                await Assert.That(rail.LoadedText).IsEqualTo("20 of 84 ended sessions loaded");
+                await Assert.That(rail.LoadedText).IsEqualTo("20 of 84 ended sessions");
                 await Assert.That(rail.ShowsShowMore).IsTrue();
                 await Assert.That(await rail.ShowMoreCommand.CanExecute.FirstAsync()).IsTrue();
 
@@ -1139,7 +1173,7 @@ public class SessionRailViewModelTests {
                 await Assert.That(rail.AtCap).IsFalse();
 
                 rail.State = RailState.All;
-                await Assert.That(rail.LoadedText).IsEqualTo("500 of 1000 ended sessions loaded");
+                await Assert.That(rail.LoadedText).IsEqualTo("500 of 1000 ended sessions");
                 await Assert.That(rail.AtCap).IsTrue();
             }
         });
@@ -1213,5 +1247,174 @@ public class SessionRailViewModelTests {
                 await Assert.That(rail.Groups.Single().IsExpanded).IsFalse();
             }
         });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Simplified_rail_projections_split_repo_headers_quiet_done_rows_and_reset_in_one_save() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var (directory, sessions, _, persisted, rail) = BuildWithControls();
+            using (directory) using (sessions) using (rail) {
+                directory.Rows.AddOrUpdate(Server("done1", title: "Finished work", lastActivity: Noon.AddHours(-5)));
+                directory.Rows.AddOrUpdate(Local("live1", awaiting: false));
+
+                var group = rail.Groups.Single();
+                await Assert.That(group.OwnerPrefix).IsEqualTo("kurrent-io/");
+                await Assert.That(group.PrimaryLabel).IsEqualTo("kcap-cli");
+
+                var doneRow = group.Sessions.Single(r => r.Id == "done1");
+                var liveRow = group.Sessions.Single(r => r.Id == "live1");
+                await Assert.That(doneRow.ShowsActiveStatus).IsFalse();
+                await Assert.That(doneRow.HasSimplifiedSubline).IsFalse();
+                await Assert.That(doneRow.CompactAge).IsEqualTo("5h");
+                await Assert.That(liveRow.ShowsActiveStatus).IsTrue();
+                await Assert.That(liveRow.HasSimplifiedSubline).IsTrue();
+
+                rail.Scope = RailScope.Team;
+                rail.State = RailState.Live;
+                rail.Sort = RailSort.Created;
+                await Assert.That(rail.HasNarrowingFilters).IsTrue();
+                persisted.Clear();
+
+                await rail.ResetFiltersCommand.Execute();
+                await Assert.That(rail.FiltersDiffer).IsFalse();
+                await Assert.That(rail.HasNarrowingFilters).IsFalse();
+                await Assert.That(persisted.Count).IsEqualTo(1);
+
+                // Qualified host/owner/repo labels keep the repo leaf as PrimaryLabel and host/owner/ as OwnerPrefix.
+                directory.Rows.AddOrUpdate(AgentRow.FromLocal(
+                    Dto("q1", "/src/a") with { Status = "Running" },
+                    new RepoIdentity("repo:ghe.corp/acme/kcap-cli", "ghe.corp/acme/kcap-cli")));
+                var qualified = rail.Groups.Single(g => g.Key == "repo:ghe.corp/acme/kcap-cli");
+                await Assert.That(qualified.OwnerPrefix).IsEqualTo("ghe.corp/acme/");
+                await Assert.That(qualified.PrimaryLabel).IsEqualTo("kcap-cli");
+
+                rail.Grouping = RailGrouping.Date;
+                await Assert.That(rail.Groups.All(g => g is { IsDateGroup: true, HasOwnerPrefix: false })).IsTrue();
+            }
+
+            using var lockedDir = new FakeAgentDirectory();
+            using var lockedRail = new SessionRailViewModel(lockedDir, _ => { }, _ => { }, TimeProvider.System, scopeLocked: true);
+            lockedRail.State = RailState.Ended;
+            await lockedRail.ResetFiltersCommand.Execute();
+            await Assert.That(lockedRail.Scope).IsEqualTo(RailScope.Mine);
+            await Assert.That(lockedRail.State).IsEqualTo(RailState.All);
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Repository_grouping_places_repositories_before_folders_before_no_repository_and_sorts_within_each_section() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var pending = new BehaviorSubject<IReadOnlySet<string>>(FrozenSet<string>.Empty);
+            using var directory = new FakeAgentDirectory();
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(Noon));
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time, agentsWithPending: pending);
+
+            AgentRow Repo(string id, string slug, DateTime created, DateTime? updated = null) =>
+                AgentRow.FromLocal(Dto(id, $"/src/{slug}", created: created),
+                    new RepoIdentity($"repo:{slug.ToLowerInvariant()}", slug)) with { LastActivityAt = updated };
+            AgentRow Folder(string id, string path, string leaf, DateTime created, DateTime? updated = null) =>
+                AgentRow.FromLocal(Dto(id, path, created: created),
+                    new RepoIdentity($"path:{path}", leaf)) with { LastActivityAt = updated };
+
+            directory.Rows.AddOrUpdate([
+                // Newer folder than some repos: must still sit in the Folders section below all Repositories.
+                Folder("f-perf", "/tmp/kcap-performance", "kcap-performance", Noon.AddDays(-5), Noon.AddMinutes(-1)),
+                Folder("f-user", "/Users/norton", "nortonandreev", Noon.AddDays(-1), Noon.AddDays(-10)),
+                Repo("r-web", "kurrent-io/kcap-web", Noon.AddDays(-2), Noon.AddDays(-20)),
+                Repo("r-cli", "kurrent-io/kcap", Noon.AddDays(-14), Noon.AddMinutes(-5)),
+                Repo("r-srv", "acme/alpha-server", Noon.AddDays(-30), Noon.AddDays(-12)),
+                AgentRow.FromLocal(Dto("none", null, created: Noon), RepoIdentity.NoRepository),
+            ]);
+
+            // Default (LastUpdated Descending): Repositories newest-updated first, then Folders newest-updated first, then No repository.
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["kurrent-io/kcap", "acme/alpha-server", "kurrent-io/kcap-web", "kcap-performance", "nortonandreev", "No repository"],
+                CollectionOrdering.Matching);
+            await Assert.That(rail.Groups.Select(g => g.IsSectionStart)).IsEquivalentTo(
+                [false, false, false, true, false, true],
+                CollectionOrdering.Matching);
+            // Folders gets a titled rule above its first group; No repository's header is its rule.
+            await Assert.That(rail.Groups.Select(g => g.SectionTitle)).IsEquivalentTo(
+                ["", "", "", "Folders", "", ""],
+                CollectionOrdering.Matching);
+            await Assert.That(rail.Groups.Select(g => g.ShowsSectionDivider)).IsEquivalentTo(
+                [false, false, false, true, false, false],
+                CollectionOrdering.Matching);
+            await Assert.That(rail.Groups.Select(g => g.TitlesSection)).IsEquivalentTo(
+                [false, false, false, false, false, true],
+                CollectionOrdering.Matching);
+
+            // Ascending flips within each section while keeping Repositories -> Folders -> No repository.
+            rail.Descending = false;
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["kurrent-io/kcap-web", "acme/alpha-server", "kurrent-io/kcap", "nortonandreev", "kcap-performance", "No repository"],
+                CollectionOrdering.Matching);
+
+            // Created Descending orders each section by latest session CreatedAt.
+            rail.Descending = true;
+            rail.Sort = RailSort.Created;
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["kurrent-io/kcap-web", "kurrent-io/kcap", "acme/alpha-server", "nortonandreev", "kcap-performance", "No repository"],
+                CollectionOrdering.Matching);
+
+            // NeedsYou floats groups with live attention to the top of their section when pending changes without a row revision.
+            rail.Sort = RailSort.NeedsYou;
+            pending.OnNext(new HashSet<string>(StringComparer.Ordinal) { "r-web", "f-user" });
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["kurrent-io/kcap-web", "kurrent-io/kcap", "acme/alpha-server", "nortonandreev", "kcap-performance", "No repository"],
+                CollectionOrdering.Matching);
+            pending.OnNext(FrozenSet<string>.Empty);
+
+            // Title Ascending orders A-Z within Repositories and A-Z within Folders; Descending flips Z-A within each.
+            rail.Sort = RailSort.Title;
+            rail.Descending = false;
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["acme/alpha-server", "kurrent-io/kcap", "kurrent-io/kcap-web", "kcap-performance", "nortonandreev", "No repository"],
+                CollectionOrdering.Matching);
+            rail.Descending = true;
+            await Assert.That(Labels(rail)).IsEquivalentTo(
+                ["kurrent-io/kcap-web", "kurrent-io/kcap", "acme/alpha-server", "nortonandreev", "kcap-performance", "No repository"],
+                CollectionOrdering.Matching);
+
+            // Date grouping clears repository section dividers and follows chronological direction under Updated/Created.
+            rail.Sort = RailSort.LastUpdated;
+            rail.Grouping = RailGrouping.Date;
+            await Assert.That(rail.Groups.Any(g => g.IsSectionStart)).IsFalse();
+            var descDays = Labels(rail).ToArray();
+            rail.Descending = false;
+            await Assert.That(Labels(rail)).IsEquivalentTo(descDays.Reverse(), CollectionOrdering.Matching);
+        });
+    }
+
+    [Test]
+    [Arguments(20, 20, 0, "Loaded 20 more ended sessions", "")]
+    [Arguments(1, 1, 0, "Loaded 1 more ended session", "")]
+    [Arguments(20, 20, 1, "Loaded 20 more ended sessions", "8 in collapsed group T")]
+    [Arguments(20, 20, 2, "Loaded 20 more ended sessions", "11 in collapsed groups T, kcap")]
+    [Arguments(20, 20, 4, "Loaded 20 more ended sessions", "15 in collapsed groups T, kcap and 2 more")]
+    [Arguments(20, 17, 0, "Loaded 20 more ended sessions", "3 hidden by filters")]
+    [Arguments(20, 0, 2, "Loaded 20 more ended sessions", "11 in collapsed groups T, kcap · 20 hidden by filters")]
+    [Arguments(0, 0, 0, "No more ended sessions to load", "")]
+    public async Task Load_more_confirms_how_many_sessions_arrived_and_where_they_are_out_of_sight(
+            int arrived, int shown, int folded, string title, string subtitle) {
+        (string, int)[] groups = [("T", 8), ("kcap", 3), ("server", 2), ("docs", 2)];
+        var notice = SessionRailViewModel.LoadMoreNotice(arrived, shown, groups[..folded], failed: false);
+        await Assert.That(notice).IsEqualTo(new AppNotice(subtitle, AppNoticeKind.Success, title));
+    }
+
+    [Test]
+    public async Task Load_more_warns_when_the_page_could_not_be_read() {
+        var notice = SessionRailViewModel.LoadMoreNotice(0, 0, [], failed: true);
+        await Assert.That(notice).IsEqualTo(new AppNotice("Try again in a moment.", AppNoticeKind.Warning, "Couldn't load more ended sessions"));
+    }
+
+    [Test]
+    public async Task Load_more_names_what_arrived_when_only_part_of_the_read_failed() {
+        var notice = SessionRailViewModel.LoadMoreNotice(2, 2, [("T", 2)], failed: true);
+        await Assert.That(notice).IsEqualTo(new AppNotice(
+            "Loaded 2 more ended sessions · 2 in collapsed group T · Try again in a moment.", AppNoticeKind.Warning,
+            "Couldn't load all the ended sessions"));
     }
 }

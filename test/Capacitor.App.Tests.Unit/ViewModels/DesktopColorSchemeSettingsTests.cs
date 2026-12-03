@@ -115,7 +115,7 @@ public class DesktopColorSchemeSettingsTests {
         var palette = new DesktopPalette(app);
         var light = (ResourceDictionary)app.FindResource(DesktopPalette.LightTheme)!;
         var dark = (ResourceDictionary)app.FindResource(DesktopPalette.DarkTheme)!;
-        await Assert.That(light.Keys.ToHashSet().SetEquals(dark.Keys)).IsTrue();
+        await Assert.That(dark.Keys.ToHashSet().SetEquals(light.Keys.ToHashSet())).IsTrue();
         var brushes = light.Keys.ToDictionary(key => key, key => (SolidColorBrush)app.FindResource(key)!);
         try {
             foreach (var theme in new[] { DesktopTheme.Dark, DesktopTheme.Light, DesktopTheme.Dark }) {

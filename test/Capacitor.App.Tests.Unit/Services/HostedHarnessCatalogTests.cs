@@ -167,6 +167,40 @@ public class HostedHarnessCatalogTests {
         await Assert.That(HostedHarnessCatalog.ModelLabelFor("gemini", "  ")).IsEqualTo("Default");
     }
 
+    static readonly IReadOnlyList<ModelChoice> CursorModels = [new("auto", "Auto"), new("composer-2.5", "Composer 2.5")];
+
+    [Test]
+    public async Task Model_label_reads_the_listed_catalog_first() {
+        await Assert.That(HostedHarnessCatalog.ModelLabelFor("cursor", "composer-2.5", CursorModels)).IsEqualTo("Composer 2.5");
+        await Assert.That(HostedHarnessCatalog.ModelLabelFor("claude", "claude-fable-5", [new("claude-fable-5", "Fable 5")])).IsEqualTo("Fable 5");
+        await Assert.That(HostedHarnessCatalog.ModelLabelFor("claude", "claude-opus-5", [new("claude-fable-5", "Fable 5")])).IsEqualTo("Claude Opus 5");
+    }
+
+    /// <summary>Cursor's catalog lists display ids while a running session reports the parameterized id
+    /// the launch resolved to.</summary>
+    [Test]
+    public async Task A_parameterized_id_takes_its_base_entry_label_and_keeps_its_parameters() {
+        await Assert.That(HostedHarnessCatalog.ModelLabelFor("cursor", "composer-2.5[fast=true]", CursorModels))
+            .IsEqualTo("Composer 2.5 (fast=true)");
+        await Assert.That(HostedHarnessCatalog.ModelLabelFor("cursor", "composer-2.5[thinking=true,context=200k]", CursorModels))
+            .IsEqualTo("Composer 2.5 (thinking=true, context=200k)");
+        await Assert.That(HostedHarnessCatalog.ModelLabelFor("claude", "claude-opus-5[1m]")).IsEqualTo("Claude Opus 5 (1m)");
+    }
+
+    [Test]
+    public async Task An_exact_parameterized_entry_wins_over_its_base() {
+        IReadOnlyList<ModelChoice> reported = [new("composer-2.5[fast=true]", "composer-2.5 fast"), new("composer-2.5", "Composer 2.5")];
+
+        await Assert.That(HostedHarnessCatalog.ModelLabelFor("cursor", "composer-2.5[fast=true]", reported)).IsEqualTo("composer-2.5 fast");
+    }
+
+    [Test]
+    public async Task An_id_neither_catalog_lists_shows_raw_even_when_parameterized() {
+        await Assert.That(HostedHarnessCatalog.ModelLabelFor("cursor", "gpt-7", CursorModels)).IsEqualTo("gpt-7");
+        await Assert.That(HostedHarnessCatalog.ModelLabelFor("cursor", "gpt-7[fast=true]", CursorModels)).IsEqualTo("gpt-7[fast=true]");
+        await Assert.That(HostedHarnessCatalog.ModelLabelFor("cursor", "[fast=true]", CursorModels)).IsEqualTo("[fast=true]");
+    }
+
     [Test]
     public async Task Effort_labels_are_sentence_case_and_default_is_not_auto() {
         await Assert.That(HostedHarnessCatalog.EffortLabelFor(null)).IsEqualTo("Default");

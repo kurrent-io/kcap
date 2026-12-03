@@ -5,6 +5,8 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
+using Capacitor.App.Services;
+using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.Http;
 using Capacitor.App.Views;
@@ -44,11 +46,12 @@ public class WorkContextViewModelTests {
         public List<string> Sent { get; } = [];
         public WorkContextViewModel Vm { get; }
 
-        public Harness(bool isRemote = false, WorkContextLayout? layout = null) {
+        public Harness(bool isRemote = false, WorkContextLayout? layout = null, IObservable<SessionModelCatalog>? models = null) {
             Runs = new SessionRuns(Time);
             Vm = new WorkContextViewModel(Presence, Source, Time, Opener, Runs, () => SignInRequests++, SignIn, OpenedWorkItems.Add, Plans, PlanActivity,
                 isRemote: isRemote, serverLane: Lane,
-                canSendToAgent: () => CanSend, sendToAgent: text => { Sent.Add(text); return Task.FromResult(SendResult); }, layout: layout);
+                canSendToAgent: () => CanSend, sendToAgent: text => { Sent.Add(text); return Task.FromResult(SendResult); },
+                models: models, layout: layout);
         }
 
         public Task PlanSettledAsync() => Vm.Plan.PendingReadForTesting ?? Task.CompletedTask;
@@ -209,6 +212,23 @@ public class WorkContextViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task The_harness_line_labels_the_model_once_the_local_catalog_arrives() {
+        await RunOnUiAsync(async () => {
+            using var feeds = new SessionModelFeeds();
+            var h = new Harness(models: feeds.Catalog);
+            await h.PushAsync(Dto(sessionId: null) with { Vendor = "cursor", Model = "composer-2.5[fast=true]" });
+            var vendor = HostedHarnessCatalog.LabelFor(HostedHarnessCatalog.Build(null), "cursor");
+            await Assert.That(h.Vm.Harness).IsEqualTo($"{vendor} · composer-2.5[fast=true]");
+
+            feeds.LocalLists("cursor", ("composer-2.5", "Composer 2.5"));
+
+            await Assert.That(h.Vm.Harness).IsEqualTo($"{vendor} · Composer 2.5 (fast=true)");
+            await h.Vm.TeardownAsync();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task A_borrowed_launch_without_a_branch_shows_a_dash_and_the_borrowed_marker() {
         await RunOnUiAsync(async () => {
             var h = new Harness();
@@ -351,6 +371,33 @@ public class WorkContextViewModelTests {
             AwaitingContextReading = awaiting,
         },
     };
+
+    /// <summary>An ended session reopens from the server's listing, which carries no model, so without the
+    /// summary's the line would read Default for a session that ran on a picked model.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_row_without_a_model_names_the_one_the_session_summary_recorded() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Enqueue(ReadyWith(null, summary: new SessionSummaryDto { SessionId = SessionA, Model = "mistral-medium-3.5" }));
+
+        await h.PushAsync(Dto() with { Vendor = "mistral-vibe", Model = null });
+
+        var vendor = HostedHarnessCatalog.LabelFor(HostedHarnessCatalog.Build(null), "mistral-vibe");
+        await Assert.That(h.Vm.Harness).IsEqualTo($"{vendor} · mistral-medium-3.5");
+        await h.Vm.TeardownAsync();
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task The_agents_own_model_outranks_the_summarys() => RunOnUiAsync(async () => {
+        var h = new Harness();
+        h.Source.Enqueue(ReadyWith(null, summary: new SessionSummaryDto { SessionId = SessionA, Model = "claude-sonnet-5" }));
+
+        await h.PushAsync(Dto());
+
+        await Assert.That(h.Vm.Harness).IsEqualTo("Claude Code · Claude Opus 5");
+        await h.Vm.TeardownAsync();
+    });
 
     [Test]
     [NotInParallel("AvaloniaSession")]

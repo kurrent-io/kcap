@@ -348,8 +348,9 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             HandoffOutcomeReader? handoffOutcomes = null, IHeldMessagesApi? heldMessages = null,
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             Func<bool>? inAppPages = null, Func<Task>? retryConnection = null, LocalServerRecoveryViewModel? localServer = null,
-            IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null, ChatMarks? chatMarks = null,
-            GroupChatServices? groupChat = null) {
+            IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null,
+            IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null,
+            PromptImageFiles? promptImages = null, GroupChatServices? groupChat = null) {
         _drafts = drafts;
         _localMachine = localMachine;
         _handoffFactory = handoff;
@@ -392,7 +393,8 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             artefacts: Artefacts, isRemote: true, serverLane: lane.Status,
             canSendToAgent: () => Chat is { ShowsComposer: true, CanSendText: true },
             sendToAgent: text => Chat?.SendTextAsync(text) ?? Task.FromResult(false),
-            canDraftForAgent: CanPrefillComposer, draftForAgent: PrefillComposer, layout: workContextLayout);
+            canDraftForAgent: CanPrefillComposer, draftForAgent: PrefillComposer, models: models, modelHost: ModelHost.Of(row),
+            layout: workContextLayout);
         WorkContext.RunOpened += OpenSubagent;
         _disposables.Add(Disposable.Create(() => WorkContext.RunOpened -= OpenSubagent));
         WorkContext.LinkedSessionOpened += OpenLinkedSession;
@@ -467,12 +469,12 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 .Select(sid => sid is null
                     ? Observable.Empty<IReadOnlyList<QueuedInputItem>>()
                     : lane.PendingInputChanged.Where(u => u.SessionId == sid).Select(u => u.Items))),
-            planActivity: planActivity, openCard: OpenCard, drafts: drafts, chatMarks: chatMarks, senders: senders,
+            planActivity: planActivity, openCard: OpenCard, drafts: drafts, models: models, chatMarks: chatMarks, senders: senders, promptImages: promptImages,
             accountReadings: row.MachineBadge is { } daemon ? readings?.Remote(daemon) : null, usageClock: readings?.Clock,
             signInCompleted: signInCompleted,
             handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(_sessionIds.DistinctUntilChanged()
                 .Select(sid => HandoffOutcomeReader.CardFor(handoffOutcomes, sid))),
-            openLink: Artefacts.OpenLink, viewerAccess: viewer, heldMessages: _held, findMemory: finds,
+            openLink: Artefacts.OpenLink, viewerAccess: viewer, heldMessages: _held, findMemory: finds, wakeUps: wakeUps,
             cardAgentIds: seam?.CardAgentIds(row.Id)) {
             InputSending = inputSending,
             Reclaimer = HeapReclaimer.Shared,
@@ -699,7 +701,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             Title: _row.Title, WorktreePath: _workAccessDenied ? null : _row.WorktreePath,
             WorkLocation: _workAccessDenied ? null : _row.WorkLocation,
             BorrowedFrom: _workAccessDenied ? null : _row.BorrowedFrom, SessionId: sessionId,
-            Branch: _workAccessDenied ? null : _row.Branch, AwaitingInput: _row.AwaitingInput));
+            Branch: _workAccessDenied ? null : _row.Branch, AwaitingInput: _row.AwaitingInput, AccountId: _row.AccountId));
         if (string.IsNullOrEmpty(sessionId)) PullRequests?.ClearSession();
     }
 

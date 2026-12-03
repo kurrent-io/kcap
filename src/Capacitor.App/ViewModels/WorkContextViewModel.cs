@@ -79,6 +79,8 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     internal const string UnreachableNote  = "Couldn’t load work details. Try again.";
 
     readonly bool _isRemote;
+    readonly ModelHost _modelHost;
+    SessionModelCatalog _models = SessionModelCatalog.Empty;
     readonly IWorkContextSource _source;
     readonly SingleFlightReader<string, WorkContextRead> _reader;
     readonly SingleFlightReader<(string? Path, string? Reported), string> _branchReader;
@@ -267,6 +269,9 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     string? _storedBranch;
     /// The summary's repository name, for a remote row whose listing carries no cwd.
     string? _storedRepository;
+    /// The summary's model, for a row that carries none: the server's session listing has no model, so an
+    /// ended session would otherwise read as Default whatever it ran on.
+    string? _storedModel;
 
     void ResolveRepository(string? repoPath) =>
         Repository = repoPath is null && _isRemote && _storedRepository is { } stored ? stored : RepoLabel.Leaf(repoPath);
@@ -344,6 +349,8 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     public ReactiveCommand<Unit, Unit> OpenWorkItemCommand { get; }
     public ReactiveCommand<Unit, Unit> SignInCommand { get; }
 
+    internal TimeProvider Time => _time;
+
     /// Test-only seam: the current lease's read, or the last one started.
     internal Task? PendingReadForTesting => _reader.PendingReadForTesting;
 
@@ -354,8 +361,10 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
             ArtefactsTabViewModel? artefacts = null, bool isRemote = false,
             IObservable<ServerLaneStatus>? serverLane = null, Func<bool>? canSendToAgent = null,
             Func<string, Task<bool>>? sendToAgent = null, Func<bool>? canDraftForAgent = null,
-            Action<string>? draftForAgent = null, WorkContextLayout? layout = null) {
+            Action<string>? draftForAgent = null, IObservable<SessionModelCatalog>? models = null, ModelHost? modelHost = null,
+            WorkContextLayout? layout = null) {
         _isRemote = isRemote;
+        _modelHost = modelHost ?? (isRemote ? ModelHost.Unknown : ModelHost.Local);
         _canSendToAgent = canSendToAgent ?? (() => false);
         _sendToAgent = sendToAgent ?? (_ => Task.FromResult(false));
         _canDraftForAgent = canDraftForAgent ?? (() => false);
@@ -420,6 +429,10 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         _disposables.Add(CompactCommand);
 
         presence.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(OnDto).DisposeWith(_disposables);
+        models?.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(catalog => {
+            _models = catalog;
+            if (!_tornDown && _dto is { } dto) RefreshHarness(dto);
+        }).DisposeWith(_disposables);
         if (serverLane is not null) {
             // Only an attempt nothing answered is evidence the server is down; a read in flight then ends in the
             // unreachable state rather than loading for as long as the outage lasts.
@@ -537,11 +550,14 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
         _reportedBranch = dto.Branch;
         ResolveBranch();
         var vendorLabel = HostedHarnessCatalog.LabelFor(DefaultHarnessOptions, dto.Vendor);
-        Harness = $"{vendorLabel} · {HostedHarnessCatalog.ModelLabelFor(dto.Vendor, dto.Model ?? "")}";
+        RefreshHarness(dto);
         AgentVendor = dto.Vendor;
         if (!_reader.HasCurrent) SessionIdText = SessionIds.Canonical(dto.SessionId) ?? "resolving…";
         UpdateRequester(dto, vendorLabel);
     }
+
+    void RefreshHarness(AgentStatusDto dto) =>
+        Harness = $"{HostedHarnessCatalog.LabelFor(DefaultHarnessOptions, dto.Vendor)} · {_models.LabelFor(_modelHost, dto.Vendor, FirstNonBlank(dto.Model, _storedModel), dto.AccountId)}";
 
     void SwitchSession(string id) {
         HasSession = true;

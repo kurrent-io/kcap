@@ -273,7 +273,6 @@ public class SessionMutationServerContractTests : IDisposable {
         psi.Environment["KCAP_URL"]         = url;
         psi.Environment["KCAP_SESSION_ID"]  = sessionIdEnv ?? "";
         psi.Environment["CODEX_THREAD_ID"]  = "";
-        psi.Environment["DO_NOT_TRACK"]     = "1";
 
         var child = Process.Start(psi) ?? throw new InvalidOperationException("failed to start kcap");
         _children.Add(child);

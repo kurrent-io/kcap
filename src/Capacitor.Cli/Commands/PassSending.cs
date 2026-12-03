@@ -73,12 +73,12 @@ static class PassSending {
 
     static async Task<int> OutcomeAsync(IPassesApi passes, string serverUrl, PassSendResult result, string recipientName, PassTerminal terminal) {
         switch (result) {
-            case PassSendResult.Sent:
-                await terminal.Out.WriteLineAsync($"Sent to {recipientName}.");
+            case PassSendResult.Sent { Pass.KcapOnly: var kcapOnly }:
+                await terminal.Out.WriteLineAsync($"Sent to {recipientName}." + (kcapOnly ? " They haven't connected Slack, so they'll see this in kcap only." : ""));
 
                 return 0;
             case PassSendResult.AwaitingApproval { Pass: var pass }:
-                return await ApproveAsync(passes, serverUrl, pass, terminal);
+                return await ApproveAsync(passes, serverUrl, pass, recipientName, terminal);
             case PassSendResult.Refused { Refusal: var refusal }:
                 return await RefusedAsync(refusal, terminal);
             case PassSendResult.NotFound:
@@ -90,12 +90,14 @@ static class PassSending {
         }
     }
 
-    static async Task<int> ApproveAsync(IPassesApi passes, string serverUrl, StartPassResponseDto pass, PassTerminal terminal) {
+    static async Task<int> ApproveAsync(IPassesApi passes, string serverUrl, StartPassResponseDto pass, string recipientName, PassTerminal terminal) {
         await terminal.Error.WriteLineAsync(pass.ApprovalText ?? "This pass needs your approval to share.");
         foreach (var grant in pass.Grants ?? []) {
             await terminal.Error.WriteLineAsync($"  - {grant.Access} ({grant.ItemKind.Replace('_', ' ')} {grant.ItemId})"
                                               + (grant.AlsoAllows is { Length: > 0 } also ? $"; it also lets them {also}" : ""));
         }
+
+        if (pass.KcapOnly) await terminal.Error.WriteLineAsync($"Once approved, {recipientName} will see it in kcap only, since they haven't connected Slack.");
 
         if (!terminal.Interactive) {
             await terminal.Out.WriteLineAsync($"{WaitingForApproval}: {PassLinks.Sent(serverUrl)}");

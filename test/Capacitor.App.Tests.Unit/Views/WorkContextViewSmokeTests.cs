@@ -8,6 +8,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
+using Avalonia.Interactivity;
 using Avalonia.Layout;
 using Avalonia.Media;
 using Avalonia.Threading;
@@ -103,10 +104,10 @@ public class WorkContextViewSmokeTests {
         });
     }
 
-    /// The session's pages are listed in the pane, hidden while it has none, and a row opens its page.
+    /// The session's pages are listed in the pane, hidden while it has none; a row opens its page and its context menu copies the link.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task The_pane_lists_the_sessions_pages_and_a_row_opens_one() {
+    public async Task The_pane_lists_the_sessions_pages_and_a_row_opens_or_copies_one() {
         await RunOnUiAsync(async () => {
             await using var host = new Host();
             await host.ShowAsync(KeyOnlyRead());
@@ -127,6 +128,24 @@ public class WorkContextViewSmokeTests {
 
             row.Command!.Execute(row.CommandParameter);
             await Assert.That(host.Opener.Opened).IsEquivalentTo(new[] { "https://kcap.test/pages/p1" });
+
+            row.BringIntoView();
+            host.Window.UpdateLayout();
+            var at = row.TranslatePoint(new Point(row.Bounds.Width / 2, row.Bounds.Height / 2), host.Window)!.Value;
+            host.Window.MouseMove(at);
+            host.Window.MouseDown(at, MouseButton.Right);
+            host.Window.MouseUp(at, MouseButton.Right);
+            Dispatcher.UIThread.RunJobs();
+            host.Window.UpdateLayout();
+            var copy = host.Window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "PageCopyLink");
+            copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(await host.Window.Clipboard!.TryGetTextAsync()).IsEqualTo("https://kcap.test/pages/p1");
+            await Assert.That(host.Opener.Opened).Count().IsEqualTo(1);
+            await Assert.That(ToolTip.GetTip(row)).IsEqualTo("Copied");
+            host.Time.Advance(WorkContextView.CopiedFor);
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That(ToolTip.GetTip(row)).IsEqualTo("https://kcap.test/pages/p1");
 
             // The pane is always on screen, so a tick re-reads the page list with the tab hidden.
             var reads = host.Artefacts.RequestedPages.Count;

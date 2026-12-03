@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Capacitor.Cli.Core.LocalEdition;
 
 namespace Capacitor.Cli.LocalEdition;
 
@@ -11,9 +12,20 @@ sealed record LocalPlatform(bool IsMacOS, bool IsLinux, bool IsMusl, Architectur
             IsWindows = OperatingSystem.IsWindows(),
         };
 
-    /// <summary>There is a local edition build for this machine: an Apple silicon Mac or an x64 Windows PC.</summary>
-    public bool SupportsLocalEdition => (IsMacOS && Arch == Architecture.Arm64) || (IsWindows && Arch == Architecture.X64);
+    public const string Unsupported = "The local edition runs on Apple silicon Macs, x64 Windows and x64 Linux for now.";
+
+    public bool SupportsLocalEdition => LocalBundleTargets.Has(Rid);
+
+    public OSPlatform Os => IsWindows ? OSPlatform.Windows : IsLinux ? OSPlatform.Linux : OSPlatform.OSX;
 
     /// <summary>The runtime identifier a bundle for this machine is published under.</summary>
-    public string Rid => $"{(IsWindows ? "win" : IsMacOS ? "osx" : IsMusl ? "linux-musl" : "linux")}-{Arch.ToString().ToLowerInvariant()}";
+    public string Rid => $"{RidOs}-{Arch.ToString().ToLowerInvariant()}";
+
+    string RidOs => this switch {
+        { IsWindows: true }             => "win",
+        { IsMacOS: true }               => "osx",
+        { IsLinux: true, IsMusl: true } => "linux-musl",
+        { IsLinux: true }               => "linux",
+        _                               => "unknown",
+    };
 }

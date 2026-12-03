@@ -144,6 +144,22 @@ public class RecapOutlineTests {
         await Assert.That(hint).DoesNotContain("<sessionId>");
     }
 
+    /// <summary>The server reports a GUID id in its 32-hex form; the hint prints it dashed, as the vendor wrote it.</summary>
+    [Test]
+    public async Task DrillDownPointer_prints_a_guid_id_dashed() {
+        var hint = RecapCommand.DrillDownPointer(new List<string> { "5eed0006000040008000000000000006" });
+
+        await Assert.That(hint).Contains("--get-turn <N> 5eed0006-0000-4000-8000-000000000006 ");
+        await Assert.That(hint).DoesNotContain("5eed0006000040008000000000000006");
+    }
+
+    [Test]
+    public async Task DrillDownPointer_prints_a_slug_unchanged() {
+        var hint = RecapCommand.DrillDownPointer(new List<string> { "quiet-otter" });
+
+        await Assert.That(hint).Contains("--get-turn <N> quiet-otter ");
+    }
+
     [Test]
     public async Task DrillDownPointer_uses_placeholder_for_multiple_sessions() {
         var hint = RecapCommand.DrillDownPointer(new List<string> { "a", "b" });
@@ -168,4 +184,25 @@ public class RecapOutlineTests {
 
         await Assert.That(RecapCommand.FormatTurnOutline(turns)).Contains("read the README");
     }
+
+    static RecapEntry Open(string type) => new(type, "s-1", null, null, "x", null, DateTimeOffset.UnixEpoch);
+
+    [Test]
+    public async Task OpenTailLine_names_one_prompt_and_one_reply_after_the_last_turn() =>
+        await Assert.That(RecapCommand.OpenTailLine(2, [Open("user_prompt"), Open("assistant_text")], "s-1"))
+            .IsEqualTo("After turn 2: 1 prompt and 1 reply not closed into a turn yet; kcap recap --full s-1 shows them.");
+
+    [Test]
+    public async Task OpenTailLine_counts_plural_prompts_and_replies_and_ignores_other_rows() =>
+        await Assert.That(RecapCommand.OpenTailLine(0, [Open("user_prompt"), Open("user_prompt"), Open("assistant_text"), Open("assistant_text"), Open("assistant_text"), Open("write")], "s-1"))
+            .IsEqualTo("After turn 0: 2 prompts and 3 replies not closed into a turn yet; kcap recap --full s-1 shows them.");
+
+    [Test]
+    public async Task OpenTailLine_says_no_turn_is_closed_when_there_is_none() =>
+        await Assert.That(RecapCommand.OpenTailLine(null, [Open("user_prompt")], "s-1"))
+            .IsEqualTo("No turn is closed yet: 1 prompt; kcap recap --full s-1 shows them.");
+
+    [Test]
+    public async Task OpenTailLine_is_null_without_an_open_prompt_or_reply() =>
+        await Assert.That(RecapCommand.OpenTailLine(1, [Open("write"), Open("whats_done")], "s-1")).IsNull();
 }

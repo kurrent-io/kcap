@@ -415,6 +415,8 @@ public sealed partial class WorkContextViewModel {
         AgentSharing = SessionFactText.AgentSharing(summary?.AgentVisibility);
         _storedBranch = FirstNonBlank(summary?.RepoBranch, summary?.Repositories.FirstOrDefault(r => r.IsPrimary)?.Branch);
         _storedRepository = FirstNonBlank(summary?.Repositories.FirstOrDefault(r => r.IsPrimary)?.RepoName, summary?.RepoName);
+        _storedModel = summary?.Model;
+        if (_dto is { } dto) RefreshHarness(dto);
         if (_isRemote) {
             ResolveBranch();
             if (_dto is not null) ResolveRepository(_dto.RepoPath);

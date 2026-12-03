@@ -16,39 +16,47 @@
                 <Grid ColumnDefinitions="208,*">
                     <!-- The window's buttons sit over the top of the sidebar, so it starts below them. The
                          TabControl's Tag is the sidebar header: the profile the grouped pages edit. -->
-                    <Border Background="{StaticResource KcapSurfaceBrush}"
+                    <Border Name="PART_SidebarBorder" Background="{StaticResource KcapSurfaceBrush}"
                             BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,1,0">
-                        <Grid RowDefinitions="Auto,*" Margin="0,44,0,0">
+                        <Grid Name="PART_SidebarInner" RowDefinitions="Auto,*" Margin="0,44,0,0">
                             <ContentPresenter Content="{TemplateBinding Tag}" Margin="10,0,10,6" />
-                            <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto"
+                            <ScrollViewer Name="PART_SidebarScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
                                           HorizontalScrollBarVisibility="Disabled">
                                 <ItemsPresenter Name="PART_ItemsPresenter" Margin="10,0,10,16"
                                                 ItemsPanel="{TemplateBinding ItemsPanel}" />
                             </ScrollViewer>
                         </Grid>
                     </Border>
-                    <Grid Grid.Column="1" RowDefinitions="40,*">
-                        <!-- The page title shrinks into this strip once its large title scrolls away. -->
-                        <Border Name="PART_CompactHeader" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1"
-                                IsHitTestVisible="False">
-                            <TextBlock Name="PART_CompactTitle" Margin="32,0" VerticalAlignment="Center"
-                                       FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}"
-                                       TextTrimming="CharacterEllipsis" Opacity="0">
-                                <TextBlock.Transitions>
-                                    <Transitions>
-                                        <DoubleTransition Property="Opacity" Duration="0:0:0.18" Easing="CubicEaseOut" />
-                                        <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
-                                    </Transitions>
-                                </TextBlock.Transitions>
-                            </TextBlock>
+                    <Border Name="PART_ContentIslandShadow" Grid.Column="1">
+                        <Border Name="PART_ContentIsland">
+                            <Grid RowDefinitions="40,*">
+                                <!-- The page title shrinks into this strip once its large title scrolls away. -->
+                                <Panel Grid.Row="0" ZIndex="4" IsHitTestVisible="False">
+                                    <views:BackdropBlur Name="PART_CompactHeaderBlur" Kind="TopEdge" Margin="0,0,0,-24" TintOpacity="0.64" Opacity="0" />
+                                    <Border Name="PART_CompactHeader" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1"
+                                            IsHitTestVisible="False">
+                                        <TextBlock Name="PART_CompactTitle" Margin="32,0" VerticalAlignment="Center"
+                                                   AutomationProperties.AccessibilityView="Raw"
+                                                   FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}"
+                                                   TextTrimming="CharacterEllipsis" Opacity="0">
+                                            <TextBlock.Transitions>
+                                                <Transitions>
+                                                    <DoubleTransition Property="Opacity" Duration="0:0:0.18" Easing="CubicEaseOut" />
+                                                    <TransformOperationsTransition Property="RenderTransform" Duration="0:0:0.18" Easing="CubicEaseOut" />
+                                                </Transitions>
+                                            </TextBlock.Transitions>
+                                        </TextBlock>
+                                    </Border>
+                                </Panel>
+                                <!-- Each page pads inside its own ScrollViewer, so the scrollbar sits at the window edge. -->
+                                <ContentPresenter Grid.Row="1" Name="PART_SelectedContentHost"
+                                                  HorizontalContentAlignment="Stretch"
+                                                  VerticalContentAlignment="Stretch"
+                                                  Content="{TemplateBinding SelectedContent}"
+                                                  ContentTemplate="{TemplateBinding SelectedContentTemplate}" />
+                            </Grid>
                         </Border>
-                        <!-- Each page pads inside its own ScrollViewer, so the scrollbar sits at the window edge. -->
-                        <ContentPresenter Grid.Row="1" Name="PART_SelectedContentHost"
-                                          HorizontalContentAlignment="Stretch"
-                                          VerticalContentAlignment="Stretch"
-                                          Content="{TemplateBinding SelectedContent}"
-                                          ContentTemplate="{TemplateBinding SelectedContentTemplate}" />
-                    </Grid>
+                    </Border>
                 </Grid>
             </ControlTemplate>
         </Setter>
@@ -96,6 +104,8 @@
         <Setter Property="IsEnabled" Value="False" />
         <Setter Property="Focusable" Value="False" />
         <Setter Property="IsTabStop" Value="False" />
+        <!-- Fluent's TabItem minimum (48) would leave dead space under the label. -->
+        <Setter Property="MinHeight" Value="0" />
         <Setter Property="Template">
             <ControlTemplate>
                 <ContentPresenter Content="{TemplateBinding Header}" Padding="10,18,10,6"
@@ -240,14 +250,18 @@
         <Setter Property="Padding" Value="16,12" />
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
-        <Setter Property="BorderThickness" Value="0,1,0,0" />
+        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="Template">
             <ControlTemplate TargetType="ListBoxItem">
-                <Border Background="{TemplateBinding Background}" BorderBrush="{TemplateBinding BorderBrush}"
-                        BorderThickness="{TemplateBinding BorderThickness}">
-                    <Border Name="FocusRing" BorderThickness="0" BorderBrush="{StaticResource KcapInfoBrush}"
-                            Padding="{TemplateBinding Padding}">
+                <Panel>
+                    <Border Name="ChoiceRowFill" Background="{TemplateBinding Background}"
+                            CornerRadius="{TemplateBinding CornerRadius}" />
+                    <Border Name="TopDivider" Height="1" VerticalAlignment="Top"
+                            Background="{TemplateBinding BorderBrush}" />
+                    <Border Name="FocusRing" BorderThickness="2" BorderBrush="Transparent" CornerRadius="8" Margin="2"
+                            Padding="12,8">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="12">
                             <Panel Width="16" Height="16" VerticalAlignment="Top" Margin="0,1,0,0">
                                 <Ellipse Name="Ring" Width="16" Height="16" StrokeThickness="1.5"
@@ -259,15 +273,36 @@
                                               Foreground="{TemplateBinding Foreground}" />
                         </Grid>
                     </Border>
-                </Border>
+                </Panel>
             </ControlTemplate>
         </Setter>
     </Style>
+    <Style Selector="ListBox.settingsChoices ListBoxItem:nth-child(1) /template/ Border#TopDivider">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:nth-child(1)">
-        <Setter Property="BorderThickness" Value="0" />
+        <Setter Property="CornerRadius" Value="7,7,0,0" />
+    </Style>
+    <Style Selector="ListBox.settingsChoices ListBoxItem:nth-last-child(1)">
+        <Setter Property="CornerRadius" Value="0,0,7,7" />
+    </Style>
+    <Style Selector="ListBox.settingsChoices ListBoxItem:nth-child(1):nth-last-child(1)">
+        <Setter Property="CornerRadius" Value="7" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:nth-child(1)">
+        <Setter Property="CornerRadius" Value="11,11,0,0" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:nth-last-child(1)">
+        <Setter Property="CornerRadius" Value="0,0,11,11" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:nth-child(1):nth-last-child(1)">
+        <Setter Property="CornerRadius" Value="11" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:pointerover">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass ListBox.settingsChoices ListBoxItem:pointerover">
+        <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:pointerover /template/ Ellipse#Ring">
         <Setter Property="Stroke" Value="{StaticResource KcapMutedBrush}" />
@@ -279,7 +314,7 @@
         <Setter Property="IsVisible" Value="True" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:focus-visible /template/ Border#FocusRing">
-        <Setter Property="BorderThickness" Value="2" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:disabled">
         <Setter Property="Opacity" Value="0.5" />
@@ -301,6 +336,9 @@
     <Style Selector="TabControl.settingsSidebar TextBlock.kcapLabel">
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         <Setter Property="FontWeight" Value="Medium" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:selected TextBlock.kcapLabel">
+        <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="TabControl.settingsSidebar TextBlock.kcapHint">
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
@@ -366,7 +404,6 @@
     <Style Selector="ToggleButton.settingsDetailsToggle">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
-        <Setter Property="Cursor" Value="Hand" />
         <Setter Property="Padding" Value="0" />
         <Setter Property="MinHeight" Value="0" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
@@ -439,6 +476,22 @@
     <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption /template/ Ellipse#Dot">
         <Setter Property="Fill" Value="{StaticResource KcapInfoBrush}" />
     </Style>
+    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked">
+        <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked /template/ Ellipse#Ring">
+        <Setter Property="Stroke" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption /template/ Ellipse#Dot">
+        <Setter Property="Fill" Value="{StaticResource KcapTextBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked TextBlock.kcapLabel,
+                     :is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked StackPanel > TextBlock:nth-child(1)">
+        <Setter Property="FontWeight" Value="SemiBold" />
+    </Style>
     <Style Selector="ListBox.appearancePicker">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
@@ -465,6 +518,22 @@
     <Style Selector="ListBox.appearancePicker TextBlock.appearanceCaption">
         <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+    </Style>
+    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge">
+        <Setter Property="Padding" Value="6,1" />
+        <Setter Property="CornerRadius" Value="999" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
+    </Style>
+    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge TextBlock">
+        <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="LineHeight" Value="14" />
+        <Setter Property="Foreground" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ListBox#LookAndFeelPicker ListBoxItem:nth-child(2)">
+        <Setter Property="AutomationProperties.Name" Value="Modern (Beta)" />
     </Style>
     <Style Selector="ListBox.appearancePicker ListBoxItem:pointerover Border.appearanceFrame">
         <Setter Property="BorderBrush" Value="{StaticResource KcapChoiceBorderBrush}" />

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Text.Json;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.RepoEvidence;
@@ -32,12 +33,17 @@ public sealed class ClaudeCreatedPullRequestAdapter : ICreatedPullRequestAdapter
              || !Uri.TryCreate(url, UriKind.Absolute, out var uri)
              || !string.Equals(uri.IdnHost, "github.com", StringComparison.OrdinalIgnoreCase)
              || !PrRefParser.TryParse(url, out var owner, out var name, out var number)
-             || pr.Num("number") is { } declared && declared != number
-             || !OutputPrints(result, url)) {
+             || pr.Num("number") is { } declared && declared != number) {
                 return null;
             }
 
-            return new CreatedPullRequest(owner, name, number, url);
+            var output = $"{result.Str("stdout")}\n{result.Str("stderr")}";
+            if (RefusesAsExisting(output, url)) return null;
+            if (PrintsOnItsOwnLine(output, url)) return new CreatedPullRequest(owner, name, number, url);
+
+            return DateTimeOffset.TryParse(doc.RootElement.Str("timestamp"), CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out var claimed)
+                ? new CreatedPullRequest(owner, name, number, url, claimed)
+                : null;
         } catch (JsonException) {
             return null;
         }
@@ -45,15 +51,31 @@ public sealed class ClaudeCreatedPullRequestAdapter : ICreatedPullRequestAdapter
 
     /// <summary>
     /// Claude Code annotates a create when the command merely mentions <c>gh pr create</c> and a PR URL appears
-    /// anywhere in the output, so a grep over test fixtures links a PR nobody opened. gh prints the URL on a line
-    /// of its own; an empty output cannot contradict the annotation.
+    /// anywhere in the output, as in a grep over test fixtures. gh prints the URL on a line of its own; any other
+    /// output, an empty one included, leaves the create unconfirmed.
     /// </summary>
-    static bool OutputPrints(JsonElement result, string url) {
-        var output = $"{result.Str("stdout")}\n{result.Str("stderr")}";
-        if (string.IsNullOrWhiteSpace(output)) return true;
-
+    static bool PrintsOnItsOwnLine(string output, string url) {
         foreach (var line in output.AsSpan().EnumerateLines()) {
             if (line.Trim().Equals(url, StringComparison.Ordinal)) return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// gh's refusal to open a PR that already exists names that PR on the line after
+    /// <c>a pull request for branch "x" into branch "main" already exists:</c>, and a pipe through <c>tail</c> makes
+    /// it succeed. It is no evidence of a create, not even dated: another session may have opened the PR minutes ago.
+    /// </summary>
+    static bool RefusesAsExisting(string output, string url) {
+        var refusing = false;
+
+        foreach (var line in output.AsSpan().EnumerateLines()) {
+            var trimmed = line.Trim();
+            if (refusing && trimmed.Equals(url, StringComparison.Ordinal)) return true;
+
+            refusing = trimmed.Contains("a pull request for branch", StringComparison.OrdinalIgnoreCase)
+                    && trimmed.EndsWith("already exists:", StringComparison.OrdinalIgnoreCase);
         }
 
         return false;

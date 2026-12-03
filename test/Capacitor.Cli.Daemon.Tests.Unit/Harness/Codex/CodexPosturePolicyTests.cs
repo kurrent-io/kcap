@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.GroupChats;
+using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Codex;
 
@@ -180,7 +181,7 @@ public class CodexPosturePolicyTests {
 
     [Test]
     [Arguments(WorkLocation.OwnedWorktree, false, "workspace-write", "on-request")]
-    [Arguments(WorkLocation.OwnedWorktree, true, "workspace-write", "never")]
+    [Arguments(WorkLocation.OwnedWorktree, true, "workspace-write", "on-request")]
     [Arguments(WorkLocation.InPlace, false, "workspace-write", "on-request")]
     [Arguments(WorkLocation.Shared, false, "workspace-write", "on-request")]
     [Arguments(WorkLocation.BorrowedCwd, true, "read-only", "never")]
@@ -188,4 +189,25 @@ public class CodexPosturePolicyTests {
     public async Task Resolve_returns_derived_pairs_when_posture_absent(
             WorkLocation work, bool isReviewFlow, string sandbox, string approval) =>
         await Assert.That(CodexPosturePolicy.Resolve(work, isReviewFlow, null, AgentPostures.Write)).IsEqualTo((sandbox, approval));
+
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task Review_launches_in_an_owned_worktree_run_on_auto_review(bool isReview, bool isReviewFlow) {
+        await Assert.That(CodexPosturePolicy.Reviewer(WorkLocation.OwnedWorktree, isReview, isReviewFlow, null))
+            .IsEqualTo(CodexApprovalsReviewers.AutoReview);
+    }
+
+    /// Approvals are off there, and auto-review could approve a write into the user's checkout.
+    [Test]
+    public async Task A_borrowed_reviewer_gets_no_reviewer() {
+        await Assert.That(CodexPosturePolicy.Reviewer(WorkLocation.BorrowedCwd, false, true, null)).IsNull();
+    }
+
+    [Test]
+    public async Task An_interactive_launch_gets_only_the_reviewer_it_selected() {
+        await Assert.That(CodexPosturePolicy.Reviewer(WorkLocation.OwnedWorktree, false, false, null)).IsNull();
+        await Assert.That(CodexPosturePolicy.Reviewer(WorkLocation.OwnedWorktree, false, false, new("workspace-write", "on-request", "user")))
+            .IsEqualTo("user");
+    }
 }

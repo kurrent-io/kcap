@@ -7,6 +7,7 @@ using Avalonia.Interactivity;
 using Avalonia.Input.Platform;
 using Avalonia.Media;
 using Avalonia.Media.Transformation;
+using Avalonia.Platform;
 using Avalonia.Threading;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
@@ -15,23 +16,23 @@ using ReactiveUI.Reactive;
 namespace Capacitor.App.Views;
 
 public partial class SettingsWindow : Window {
-    const double UnscaledMinWidth = 760;
-    const double UnscaledMinHeight = 520;
     /// The page header row's height in SettingsStyles, which the drag strip matches.
     internal const double UnscaledChromeHeight = 40;
 
     IDisposable? _contentScaleSubscription;
     double _scale = UiScale.Default;
+    // The screen PlaceOver chose. Until the window is shown, it is on no screen the platform can name.
+    Screen? _placedOn;
 
     public SettingsWindow() {
         InitializeComponent();
         // Coming back from System Settings is an activation, and the only signal that access changed.
         Activated += (_, _) => (DataContext as SettingsViewModel)?.RefreshNotificationAccess();
         // A move, a display scaling change and a resized work area each change what the screen offers.
-        PositionChanged += (_, _) => RefreshMinimumSize();
-        ScalingChanged += (_, _) => RefreshMinimumSize();
+        PositionChanged += (_, _) => RefreshSize();
+        ScalingChanged += (_, _) => RefreshSize();
         Screens? watchedScreens = null;
-        void OnScreensChanged(object? sender, EventArgs e) => RefreshMinimumSize();
+        void OnScreensChanged(object? sender, EventArgs e) => RefreshSize();
         Opened += (_, _) => {
             if (watchedScreens is not null || Screens is not { } screens) return;
             watchedScreens = screens;
@@ -39,6 +40,7 @@ public partial class SettingsWindow : Window {
         };
         SettingsTabs.TemplateApplied += (_, e) => {
             _compactHeader = e.NameScope.Find<Border>("PART_CompactHeader");
+            _compactHeaderBlur = e.NameScope.Find<BackdropBlur>("PART_CompactHeaderBlur");
             _compactTitle = e.NameScope.Find<TextBlock>("PART_CompactTitle");
             ShowCompactTitle(0, null);
         };
@@ -69,25 +71,49 @@ public partial class SettingsWindow : Window {
         _scale = scale;
         ScaleHost.LayoutTransform = scale == UiScale.Default ? null : new ScaleTransform(scale, scale);
         ChromeStrip.Height = UnscaledChromeHeight * scale;
-        ApplyMinimumSize();
+        RefreshSize();
+    }
+
+    /// Call before Show(): opens centred over <paramref name="owner"/>, on the screen it is on and
+    /// sized for that screen. Without a visible owner the window keeps its default placement.
+    public void PlaceOver(Window? owner) {
+        if (owner is not { IsVisible: true } || owner.WindowState == WindowState.Minimized
+            || owner.Screens?.ScreenFromWindow(owner) is not { } screen) return;
+        _placedOn = screen;
+        _scale = ContentScale?.Current ?? _scale;
+        ApplySize(screen);
+        var frame = owner.FrameSize ?? owner.ClientSize;
+        var ownerFrame = new PixelRect(owner.Position, PixelSize.FromSize(frame, owner.DesktopScaling));
+        WindowStartupLocation = WindowStartupLocation.Manual;
+        Position = SettingsPlacement.CentreOver(ownerFrame, new Size(Width, Height),
+            new ScreenArea(screen.Bounds, screen.WorkingArea, screen.Scaling));
     }
 
     // A closed window has no platform window to ask a screen about.
-    void RefreshMinimumSize() {
-        if (_scale != UiScale.Default && PlatformImpl is not null) ApplyMinimumSize();
+    void RefreshSize() {
+        if (PlatformImpl is null) return;
+        var screen = (IsVisible ? Screens?.ScreenFromWindow(this) : null) ?? _placedOn ?? Screens?.Primary;
+        var before = new Size(Width, Height);
+        ApplySize(screen);
+        // Only a size change moves the window: correcting every move would fight a drag across monitors.
+        if (!IsVisible || screen is null || new Size(Width, Height) == before) return;
+        var inside = SettingsPlacement.Inside(Position, new Size(Width, Height),
+            new ScreenArea(screen.Bounds, screen.WorkingArea, screen.Scaling));
+        if (inside != Position) Position = inside;
     }
 
-    // Bounded by the screen the window is on.
-    void ApplyMinimumSize() {
-        var area = Screens?.ScreenFromWindow(this) ?? Screens?.Primary;
-        var available = area is null ? (Size?)null : area.WorkingArea.Size.ToSize(area.Scaling);
-        MinWidth = UiScale.Minimum(UnscaledMinWidth, _scale, available?.Width);
-        MinHeight = UiScale.Minimum(UnscaledMinHeight, _scale, available?.Height);
+    // The window cannot be resized, so it grows with the text size itself, bounded by its screen.
+    void ApplySize(Screen? screen) {
+        var available = screen is null ? (Size?)null : screen.WorkingArea.Size.ToSize(screen.Scaling);
+        var size = SettingsPlacement.Size(_scale, available);
+        Width = size.Width;
+        Height = size.Height;
     }
 
     // Scrolled this far, the large title has gone under the strip and only the compact one is left.
     const double TitleHandoff = 80;
     Border? _compactHeader;
+    BackdropBlur? _compactHeaderBlur;
     TextBlock? _compactTitle;
     ScrollViewer? _pageScroll;
 
@@ -118,6 +144,7 @@ public partial class SettingsWindow : Window {
         _compactTitle.Text = text;
         _compactTitle.Opacity = progress;
         _compactTitle.RenderTransform = TransformOperations.Parse(FormattableString.Invariant($"translateY({(1 - progress) * 8}px)"));
+        _compactHeaderBlur?.SetCurrentValue(OpacityProperty, progress);
         _compactHeader.BorderBrush = progress > 0 ? (IBrush?)this.FindResource("KcapBorderBrush") : Brushes.Transparent;
     }
 

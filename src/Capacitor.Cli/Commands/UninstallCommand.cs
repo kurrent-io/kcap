@@ -136,6 +136,7 @@ sealed class UninstallCommand(
         await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<CodexHarness>().Paths.UserHooksJson}");
         await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<CursorHarness>().Paths.UserHooksJson}");
         await console.Out.WriteLineAsync($"  • Remove {harnesses.Of<CopilotHarness>().Paths.KcapHooksJson}");
+        await console.Out.WriteLineAsync($"  • Turn Copilot tool search back off in {harnesses.Of<CopilotHarness>().Paths.SettingsJson} if kcap turned it on");
         await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<GeminiHarness>().Paths.SettingsJson}");
         await console.Out.WriteLineAsync($"  • Remove {harnesses.Of<KiroHarness>().Paths.KcapAgentJson} and restore the previous default Kiro agent");
         await console.Out.WriteLineAsync($"  • Remove {harnesses.Of<PiHarness>().Paths.KcapExtension}");
@@ -229,14 +230,14 @@ sealed class UninstallCommand(
                         .RunAsync(lease, state, purge: !keepConfig, force, config.Directory, ct);
                     switch (outcome) {
                         case LocalUninstallOutcome.Purged:
-                            await console.Out.WriteLineAsync($"Purged the local server in {local.Root.Directory}.");
+                            await console.Out.WriteLineAsync($"Purged the local server in {local.Root.Directory}.", CancellationToken.None);
                             break;
                         case LocalUninstallOutcome.Uninstalled:
-                            await console.Out.WriteLineAsync($"Uninstalled the local server. Its data in {local.Root.Directory} is kept.");
+                            await console.Out.WriteLineAsync($"Uninstalled the local server. Its data in {local.Root.Directory} is kept.", CancellationToken.None);
                             break;
                     }
                 } catch (Exception ex) when (ex is LocalLifecycleException or LocalInstallFailure or LocalUpgradeFailure or IOException or UnauthorizedAccessException) {
-                    await console.Error.WriteLineAsync($"Could not remove the local server: {ex.Message}");
+                    await console.Error.WriteLineAsync($"Could not remove the local server: {ex.Message}", CancellationToken.None);
                     removalFailed = true;
                 }
                 cleanupStarted = true;

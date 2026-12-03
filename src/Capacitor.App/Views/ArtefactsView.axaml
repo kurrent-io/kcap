@@ -13,7 +13,6 @@
             <Setter Property="CornerRadius" Value="7" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Button.artefactRow /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
@@ -50,7 +49,6 @@
             <Setter Property="CornerRadius" Value="7" />
             <Setter Property="Padding" Value="10,5" />
             <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Cursor" Value="Hand" />
         </Style>
         <Style Selector="Button.artefactSelector:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.artefactSelector:pressed /template/ ContentPresenter#PART_ContentPresenter">

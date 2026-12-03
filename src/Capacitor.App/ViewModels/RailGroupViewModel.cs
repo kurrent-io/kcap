@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Collections.ObjectModel;
 using System.Reactive;
 using System.Reactive.Disposables;
@@ -24,10 +25,41 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
     /// The label before another group with the same name made the rail qualify it.
     internal string BaseLabel { get; private set; }
     public string Label { get => _label; private set => this.RaiseAndSetIfChanged(ref _label, value); }
+    /// Leading <c>owner/</c> (or <c>host/owner/</c>) prefix for repository headers so the repo name keeps visual priority.
+    public string OwnerPrefix => Kind == RailGrouping.Repository && !IsFolder && !IsNoRepository && _label.LastIndexOf('/') is > 0 and var slash
+        ? _label[..(slash + 1)]
+        : "";
+    public bool HasOwnerPrefix => OwnerPrefix.Length > 0;
+    public string PrimaryLabel => OwnerPrefix is { Length: > 0 } prefix ? _label[prefix.Length..] : _label;
+    public bool IsDateGroup => Kind == RailGrouping.Date;
+    public bool IsStatusGroup => Kind == RailGrouping.Status;
     public bool ShowsHeader => Kind != RailGrouping.None;
     public bool IsNoRepository { get; }
     /// Grouped by its folder rather than by a repository's remote, so the header must not read as one.
     public bool IsFolder => Kind == RailGrouping.Repository && !IsNoRepository && !Key.StartsWith("repo:", StringComparison.Ordinal);
+    /// Marks the first group of a new repository-rail tier (e.g. first Folder after Repositories, or No repository).
+    public bool IsSectionStart {
+        get;
+        internal set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(SectionTitle));
+            this.RaisePropertyChanged(nameof(HasSectionTitle));
+            this.RaisePropertyChanged(nameof(TitlesSection));
+            this.RaisePropertyChanged(nameof(ShowsSectionDivider));
+        }
+    }
+    /// Names the Folders tier on the rule above its first group.
+    public string SectionTitle => IsSectionStart && IsFolder ? "Folders" : "";
+    public bool HasSectionTitle => SectionTitle.Length > 0;
+    /// The No repository tier holds one group, so its header is the tier's titled rule: one break
+    /// that reads like the Folders one and still folds.
+    public bool TitlesSection => IsSectionStart && IsNoRepository;
+    public bool ShowsSectionDivider => IsSectionStart && !TitlesSection;
+    internal DateTime LatestActivityAt { get; private set; }
+    internal DateTime LatestCreatedAt { get; private set; }
+    internal int BestAttentionRank { get; private set; } = 2;
+    readonly Subject<Unit> _sortKeyChanged = new();
+    internal IObservable<Unit> SortKeyChanged => _sortKeyChanged;
     bool _isExpanded;
     public bool IsExpanded {
         get => _isExpanded;
@@ -71,6 +103,8 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
             Action<string>? openServer, IObservable<RailGrouping> grouping,
             IObservable<IComparer<RailSessionViewModel>> rowComparer, IObservable<RailSort> sort,
             IRailSessionActions? sessionActions = null,
+            IObservable<SessionModelCatalog>? models = null,
+            IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
             IObservable<bool>? endedListPartial = null) {
         Key = group.Key;
         Kind = kind;
@@ -81,7 +115,17 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         _isExpanded = isExpanded;
         _setExpanded = setExpanded;
         _expanded = new BehaviorSubject<bool>(isExpanded).DisposeWith(_disposables);
+        _disposables.Add(_sortKeyChanged);
         ToggleCommand = ReactiveCommand.Create(() => SetExpanded(!IsExpanded)).DisposeWith(_disposables);
+
+        var initialMetrics = ComputeSortMetrics(
+            group.Cache.Items,
+            System.Collections.Frozen.FrozenSet<string>.Empty,
+            System.Collections.Frozen.FrozenSet<string>.Empty,
+            System.Collections.Frozen.FrozenDictionary<string, RunningWork>.Empty);
+        LatestActivityAt = initialMetrics.LatestActivity;
+        LatestCreatedAt = initialMetrics.LatestCreated;
+        BestAttentionRank = initialMetrics.BestRank;
 
         var query = group.Cache.Connect().QueryWhenChanged().Replay(1).RefCount();
         var pendingHere = query.CombineLatest(agentsWithPending, (rows, pending) =>
@@ -94,9 +138,27 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
                 rows.Items.Where(row => work.ContainsKey(row.Key))
                     .ToDictionary(row => row.Key, row => work[row.Key], StringComparer.Ordinal))
             .DistinctUntilChanged(EqualityComparer<Dictionary<string, RunningWork>>.Create((a, b) => a!.Count == b!.Count && a.All(item => b.GetValueOrDefault(item.Key) == item.Value)));
-        var header = query.CombineLatest(pendingHere, answeringHere, workHere, _expanded,
-                (rows, pending, answering, work, visible) => visible ? null
-                    : SessionStatusDots.Rollup(rows.Items, pending, answering, work))
+        query.CombineLatest(pendingHere, answeringHere, workHere,
+                (rows, pending, answering, work) => ComputeSortMetrics(rows.Items, pending, answering, work))
+            .DistinctUntilChanged()
+            .Subscribe(metrics => {
+                if (LatestActivityAt == metrics.LatestActivity
+                    && LatestCreatedAt == metrics.LatestCreated
+                    && BestAttentionRank == metrics.BestRank) return;
+                LatestActivityAt = metrics.LatestActivity;
+                LatestCreatedAt = metrics.LatestCreated;
+                BestAttentionRank = metrics.BestRank;
+                if (!_sortKeyChanged.IsDisposed) _sortKeyChanged.OnNext(Unit.Default);
+            })
+            .DisposeWith(_disposables);
+        var wakeUpMap = wakeUps ?? Observable.Return<IReadOnlyDictionary<string, SessionWakeUps>>(FrozenDictionary<string, SessionWakeUps>.Empty);
+        var wakeUpsHere = query.CombineLatest(wakeUpMap, localOnAppServer, (ageTicks ?? Observable.Empty<Unit>()).StartWith(Unit.Default), (rows, map, localReadable, _) =>
+                rows.Items.Where(row => row.SessionId is { Length: > 0 } sid && (row.Origin != AgentOrigin.Local || localReadable) && map.ContainsKey(sid))
+                    .ToDictionary(row => row.Key, row => WakeUpText.Fact(map[row.SessionId!], time)!, StringComparer.Ordinal))
+            .DistinctUntilChanged(EqualityComparer<Dictionary<string, string>>.Create((a, b) => a!.Count == b!.Count && a.All(item => b.GetValueOrDefault(item.Key) == item.Value)));
+        var header = query.CombineLatest(pendingHere, answeringHere, workHere, wakeUpsHere, _expanded,
+                (rows, pending, answering, work, wakeUpFacts, visible) => visible ? null
+                    : SessionStatusDots.Rollup(rows.Items, pending, answering, work, wakeUpFacts))
             .Replay(1).RefCount();
         _headerStatus = header.ToProperty(this, x => x.HeaderStatus, initialValue: null).DisposeWith(_disposables);
         _showsHeaderBadge = header.Select(status => status is not null)
@@ -123,7 +185,7 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         group.Cache.Connect()
             .TransformWithInlineUpdate(row => new RailSessionViewModel(row, selectedSessionKey, agentsWithPending, remoteStale,
                 openLocal, openRemote, time, agentsAwaitingAnswer, agentsRunningWork,
-                pullRequests, localOnAppServer, openPullRequest, ageTicks, openServer, grouping, sessionActions, sort), (vm, row) => vm.Update(row))
+                pullRequests, localOnAppServer, openPullRequest, ageTicks, openServer, grouping, sessionActions, models, wakeUps, sort), (vm, row) => vm.Update(row))
             .DisposeMany()
             // A status change arrives from the pending and answer feeds, not as a row update, so the
             // Needs you order would otherwise hold a row where it was until its row next changed.
@@ -151,6 +213,9 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         if (!qualified) BaseLabel = label;
         if (Label == label) return;
         Label = label;
+        this.RaisePropertyChanged(nameof(OwnerPrefix));
+        this.RaisePropertyChanged(nameof(HasOwnerPrefix));
+        this.RaisePropertyChanged(nameof(PrimaryLabel));
         this.RaisePropertyChanged(nameof(RootDisplay));
         this.RaisePropertyChanged(nameof(Tooltip));
         this.RaisePropertyChanged(nameof(ToggleAccessibleName));
@@ -178,6 +243,28 @@ public sealed class RailGroupViewModel : ReactiveObject, IDisposable {
         if (live > 0) parts.Add($"{live} live");
         if (ended > 0) parts.Add(endedListPartial ? $"{ended} ended loaded" : $"{ended} ended");
         return (text, string.Join(" · ", parts));
+    }
+
+    static (DateTime LatestActivity, DateTime LatestCreated, int BestRank) ComputeSortMetrics(
+            IEnumerable<AgentRow> rows, IReadOnlySet<string> pending, IReadOnlySet<string> answering,
+            IReadOnlyDictionary<string, RunningWork> work) {
+        var latestActivity = DateTime.MinValue;
+        var latestCreated = DateTime.MinValue;
+        var bestRank = 2;
+        foreach (var row in rows) {
+            var created = row.CreatedAt;
+            var activity = row.LastActivityAt ?? created;
+            if (activity > latestActivity) latestActivity = activity;
+            if (created > latestCreated) latestCreated = created;
+            var statusKind = SessionStatusDots.ForRow(
+                row,
+                pending: pending.Contains(row.Id),
+                answerExpected: answering.Contains(row.Id),
+                work: work.GetValueOrDefault(row.Key)).Kind;
+            var rank = SessionRailViewModel.AttentionRank(row, statusKind);
+            if (rank < bestRank) bestRank = rank;
+        }
+        return (latestActivity, latestCreated, bestRank);
     }
 
     // Key's own prefixes ("repo:", "path:", "daemon:{owner}/{daemon}:{path}") are a group identity,

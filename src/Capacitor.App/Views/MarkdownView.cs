@@ -258,7 +258,7 @@ public sealed class MarkdownView : ContentControl {
 
     IReadOnlyList<string>? ListAt(ContextRequestedEventArgs e) =>
         Content is MarkdownViewer && e.TryGetPosition(_viewer, out var point) && MarkViewSelection.BlockAt(_viewer, point) is { } block
-            ? MarkdownLists.ItemsAround(Text, block.Text, block.Occurrence)
+            ? MarkdownLists.ItemsAround(Text, block.Text, block.Occurrence, _viewer.Pipeline)
             : null;
 
     /// Where this text bookmarks to; null outside a chat that lists bookmarks.

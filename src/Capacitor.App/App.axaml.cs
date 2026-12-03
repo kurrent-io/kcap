@@ -139,8 +139,7 @@ public partial class App : Application {
 
     /// <summary>The machines a local edition bundle is built for, as the CLI's preflight decides it.</summary>
     static bool LocalEditionSupported =>
-        (OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64)
-     || (OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64);
+        LocalBundleTargets.Has(UpdateFeed.Channel(OperatingSystem.IsWindows(), OperatingSystem.IsLinux(), RuntimeInformation.OSArchitecture));
 
     public App() {
         // About opens Settings → About, the one About surface; the platform's own About covers the
@@ -274,6 +273,7 @@ public partial class App : Application {
     SessionAccessService? _sessionAccess;
     RemoteTranscriptCache? _remoteTranscripts;
     PullRequestToneCache? _pullRequestTones;
+    PendingWakeUps? _pendingWakeUps;
     ConsentPromptCoordinator? _promptCoordinator;
     // Disposed with the other UI services below: it holds a constructor-scoped subscription to
     // the shared ticker, which is RefCount'd — an undisposed subscriber keeps the Interval (and
@@ -566,7 +566,7 @@ public partial class App : Application {
                 desktop, ex, _service, _shutdown,
                 [_tray, _trayVm, _promptCoordinator, _consent, _desktopNotifications, _notificationSink,
                     _notificationSessions, _notificationSettings, _permissionFeed, _attention, _handoffDrafts, _commands, _permissions, _accounts, _sessionAccess, _remoteTranscripts,
-                    _pullRequestTones, _launchApprovals, _webWorkspace, _activity, _home, _localServer, _localStack, _rail, _pause, _staleDaemonNudge, _restartPending, _expectedRestart,
+                    _pullRequestTones, _pendingWakeUps, _launchApprovals, _webWorkspace, _activity, _home, _localServer, _localStack, _rail, _pause, _staleDaemonNudge, _restartPending, _expectedRestart,
                     _adoption],
                 _lifecycle, _lane, _localUpgrade, _localSearch, _menuBar, _coordinator);
             await DisposeServerClientsAsync(); // after _home above
@@ -598,6 +598,7 @@ public partial class App : Application {
             _sessionAccess = null;
             _remoteTranscripts = null;
             _pullRequestTones = null;
+            _pendingWakeUps = null;
             _pause = null;
             _activity = null;
             _launchApprovals = null;
@@ -1136,6 +1137,7 @@ public partial class App : Application {
 
     void ConfigureDesktopAppearance() {
         var palette = new DesktopPalette(this);
+        var modernChrome = new DesktopModernChrome(this);
         var platform = PlatformSettings;
         var system = new SystemColorScheme(platform, OperatingSystem.IsLinux() ? LinuxColorScheme.PrefersDark() : null);
         var systemChanges = platform is null ? Observable.Never<Unit>() :
@@ -1143,12 +1145,18 @@ public partial class App : Application {
                 .Select(_ => Unit.Default).ObserveOn(RxSchedulers.MainThreadScheduler);
         var reading = new DesktopReadingResources(this);
         var contrastWatch = new SerialDisposable();
-        // Contrast is settled before the first paint, so the scheme paints once.
+        // Look and feel, motion and contrast settle before the first paint, so the scheme paints once.
         var appearance = new DesktopAppearanceSettings(_appState, _openingDesktopAppearance, preferences => {
             reading.Apply(preferences);
+            ReducedMotion.SetUserPreference(preferences.ReduceMotion);
             var highContrast = preferences.HighContrast;
-            void ApplyContrast() => palette.SetHigherContrast(highContrast ||
-                platform?.GetColorValues().ContrastPreference == ColorContrastPreference.High);
+            var lookAndFeel = preferences.LookAndFeel;
+            void ApplyContrast() {
+                var effectiveHighContrast = highContrast ||
+                    platform?.GetColorValues().ContrastPreference == ColorContrastPreference.High;
+                palette.SetHigherContrast(effectiveHighContrast);
+                modernChrome.Apply(lookAndFeel, effectiveHighContrast);
+            }
             contrastWatch.Disposable = !highContrast ? systemChanges.Subscribe(_ => ApplyContrast()) : null;
             ApplyContrast();
         });
@@ -1156,7 +1164,7 @@ public partial class App : Application {
         _colorScheme = new DesktopColorSchemeSettings(_appState, _openingDesktopColorScheme,
             palette.TryApply, () => system.IsDark, systemChanges);
         _desktopAppearance = appearance;
-        _appearanceSubscription = new CompositeDisposable(system, contrastWatch, zoomWatch);
+        _appearanceSubscription = new CompositeDisposable(system, modernChrome, contrastWatch, zoomWatch);
     }
 
     void BuildDaemonGraph(
@@ -1289,16 +1297,18 @@ public partial class App : Application {
         var workContext = new ServerWorkContextSource(_config, profiles, _serverEnv, _machineEnv, localRoot: _localRoot);
         var pullRequests = new ServerPullRequestSource(_config, profiles, _serverEnv, _machineEnv, _time, localRoot: _localRoot);
         var plans = new ServerPlanSource(_config, profiles, _serverEnv, _machineEnv, localRoot: _localRoot);
+        var wakeUpSource = new ServerWakeUpSource(_config, profiles, _serverEnv, _machineEnv, localRoot: _localRoot);
         var planArtifacts = new ServerPlanArtifactSource(_config, profiles, _serverEnv, _machineEnv, localRoot: _localRoot,
             viewerName: ServerPlanArtifactSource.StoredSignInName(_foreignHttp.GetRequiredService<TokenStore>(), profiles));
         var senders = new ServerMessageSenderSource(_config, profiles, _serverEnv, _machineEnv, localRoot: _localRoot);
         var ghRunner = new ProcessRunner(_time);
         var gh = new GitHubCliRunner(ghRunner, OperatingSystem.IsWindows() ? null : new LoginShellProbe(ghRunner, Environment.GetEnvironmentVariable), Environment.GetEnvironmentVariable);
-        var serverClients = new ServerClients(serverLane, workContext, pullRequests, plans, planArtifacts, senders);
+        var serverClients = new ServerClients(serverLane, workContext, pullRequests, plans, planArtifacts, senders, wakeUps: wakeUpSource);
 
         var localMachine = new LocalMachine(new MachineId(_config));
         var machineId = localMachine.Id;
         var sessionHttp = ServerHttp(profiles);
+        serverLane.LaunchFailureDetailsFetch = ServerLaunchFailureHttp.Details(sessionHttp, profiles);
         var remoteAgents = new RemoteAgentsService(
             serverLane, RemoteAgentsService.HttpFetch(sessionHttp, profiles),
             postRename: RemoteAgentsService.HttpRename(sessionHttp, profiles),
@@ -1329,6 +1339,7 @@ public partial class App : Application {
         var modelCatalog = new ServerVendorModelCatalog(ServerVendorModelCatalog.HttpFetch(sessionHttp, profiles));
         _modelCatalog = modelCatalog;
         _ = modelCatalog.LoadAsync(_shutdown.Token);
+        var sessionModels = SessionModelCatalog.Observe(modelCatalog.Catalog, service.Snapshots, remoteAgents.Daemons);
 
         var reportCliSetup = ServerCliSetupReport.Sender(sessionHttp, profiles, ReportedCliVersion);
         _ = reportCliSetup(_shutdown.Token);
@@ -1344,6 +1355,7 @@ public partial class App : Application {
             return rows.Count == 0 ? null : rows.All(r => r.IsEndedSession);
         }
         var uploader = new ServerAttachmentUploader(sessionHttp, profiles);
+        var promptImages = new PromptImageFiles(ServerSessionHttp.BlobReader(sessionHttp, profiles, _time));
         var heldMessages = new HeldMessagesApi(sessionHttp, profiles);
         var permissions = new PermissionService(
             service, ops, ct => PermissionSubscription.RunAsync(_daemonStore, service.DaemonName, ct),
@@ -1366,6 +1378,8 @@ public partial class App : Application {
         var railShown = new ReplaySubject<Func<AgentRow, bool>>(1);
         var pullRequestTones = new PullRequestToneCache(directory, readers, TimeProvider.System, railShown);
         _pullRequestTones = pullRequestTones;
+        var pendingWakeUps = new PendingWakeUps(directory, wakeUpSource, _time, serverClients.SignInCompleted);
+        _pendingWakeUps = pendingWakeUps;
         var githubLinks = _githubLinks = new GitHubLinkStatuses(new GitHubCliLinkLookup(gh, _gh, _time).LookUpAsync, _time,
             RxSchedulers.MainThreadScheduler, pullRequestTones.Summaries);
         _permissionFeed = permissionFeed;
@@ -1466,10 +1480,10 @@ public partial class App : Application {
         Func<FeedbackSubmission, FeedbackMailOutcome>? feedbackMail = isLocalServer
             ? s => FeedbackMail.Send(s, SystemBrowser.Instance, Clipboard.TryCopy)
             : null;
-        Action<FeedbackCategory>? openFeedback = feedbackApi is null
+        Action<FeedbackCategory, string?>? openFeedback = feedbackApi is null
             ? null
-            : category => OpenFeedback(feedbackApi, feedbackTrailer, requestSignIn, category, feedbackMail);
-        _menuBar?.SetFeedbackAction(openFeedback);
+            : (category, message) => OpenFeedback(feedbackApi, feedbackTrailer, requestSignIn, category, message, feedbackMail);
+        _menuBar?.SetFeedbackAction(openFeedback is null ? null : category => openFeedback(category, null));
 
         var appSubject = SignedInSubject.From(serverLane.Status);
         var commands = new SessionRunActivity((key, report, ended, handoff) =>
@@ -1487,6 +1501,7 @@ public partial class App : Application {
         var webView = new WebViewAvailability();
         var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.InAppPages);
         var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.LauncherNextWork);
+        var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
         var drafts = new ComposerDrafts();
         var chatMarksOn = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.ChatMarks);
         _chatMarksFiles = new ChatMarksFiles(_config.Path("chat-marks"));
@@ -1520,7 +1535,8 @@ public partial class App : Application {
             appSubject: appSubject, notifier: notifier, serverLane: serverLane.Status, workContextLayout: workContextLayout,
             handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
             pickers: pickers,
-            inAppPages: () => inAppPages.IsOn, chatMarks: ChatMarksIfOn(), groupChat: groupChat);
+            inAppPages: () => inAppPages.IsOn, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(),
+            groupChat: groupChat);
         // The origin lookup below and this call are two reads of a cache the directory's own
         // background recompute mutates, so the row can be gone by the time this runs: no row, no
         // host, and the click opens nothing.
@@ -1535,7 +1551,8 @@ public partial class App : Application {
                     serverSessions: sessions, workContextLayout: workContextLayout, localMachine: localMachine, handoffOutcomes: handoffOutcomes,
                     heldMessages: heldMessages, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
-                    uploader: uploader, chatMarks: ChatMarksIfOn(), groupChat: groupChat)
+                    uploader: uploader, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages,
+                    groupChat: groupChat)
                 : null;
         // One for the app's life: a failed hand-off's draft outlives the composer that sent it.
         var handoffDrafts = new HandoffDrafts(serverLane.LaunchFailures, directory, _time);
@@ -1573,7 +1590,8 @@ public partial class App : Application {
                     workContextLayout: workContextLayout, handoff: BuildHandoff, localMachine: localMachine,
                     handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
-                    chatMarks: ChatMarksIfOn(), groupChat: groupChat)
+                    models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages,
+                    groupChat: groupChat)
                 : null;
 
         // Windows hides the main window to the notification area on close, where nothing else says kcap is still there.
@@ -1595,7 +1613,7 @@ public partial class App : Application {
                 agentsAwaitingAnswer: permissions.AgentsAwaitingAnswer, agentsRunningWork: commands.Running,
                 requestSignIn: requestSignIn,
                 lifecycleAttention: lifecycleAttention, identityReport: lifecycle.IdentityReport,
-                pullRequestSummaries: pullRequestTones.Summaries, railShown: railShown, githubLinks: githubLinks,
+                pullRequestSummaries: pullRequestTones.Summaries, wakeUps: pendingWakeUps.Changes, railShown: railShown, githubLinks: githubLinks,
                 directory: directory, remoteAgents: remoteAgents, lane: serverLane, localAccounts: accounts.Snapshot, readings: readings,
                 viewerId: viewerId, localMachineId: machineId, restartPending: restartPending.Wait,
                 daemonOnOtherInstall: daemonOnOtherInstall,
@@ -1607,7 +1625,7 @@ public partial class App : Application {
                     : null,
                 remoteWorkspaceFactory: BuildRemote, serverWorkspaceFactory: BuildServer,
                 sessions: sessions, railPreferences: railPreferences, profileName: profiles?.Name,
-                modelCatalog: modelCatalog.Catalog, uploader: uploader, appServerUrl: profiles?.Resolution.ServerUrl,
+                modelCatalog: modelCatalog.Catalog, sessionModels: sessionModels, uploader: uploader, appServerUrl: profiles?.Resolution.ServerUrl,
                 openFeedback: openFeedback, settingsAction: _appMenu.SettingsAction,
                 adopt: TakeAdoptableWindow(), state: TakeStartupState(), show: !_holdingMainWindow,
                 requestSetup: () => _ = RestartForSetupAsync(desktop),
@@ -1624,6 +1642,7 @@ public partial class App : Application {
                 nextWork: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new NextWorkApi(sessionHttp, profiles),
                 openUrl: url => LinkPolicy.Open(opener, url), pickers: pickers, sessionCli: lifecycleCli,
                 nextWorkEnabled: () => launcherNextWork.IsOn,
+                simplifiedSidebarEnabled: () => simplifiedSidebar.IsOn,
                 inbox: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new InboxApi(sessionHttp, profiles),
                 inboxSignInCompleted: serverClients.SignInCompleted,
                 nextWorkSwitchMayChange: _experimentalSaved.Merge(
@@ -2074,6 +2093,8 @@ public partial class App : Application {
         window.ShowPage(page);
         _ = vm.Harnesses!.RescanAsync();
         _ = vm.Capture.RefreshVisibilityOptionsAsync();
+        // Unowned, the platform would centre it on the primary monitor even when the main window is on another.
+        window.PlaceOver(_coordinator?.Window ?? desktop.MainWindow);
         window.Show();
         window.Activate();
         return true;
@@ -2104,17 +2125,17 @@ public partial class App : Application {
             .StartWith(FeedbackTrailer.Build(appVersion, service.DaemonName, null, cliVersion())));
 
     internal void OpenFeedback(IFeedbackApi api, IObservable<string> trailer, Action? signIn, FeedbackCategory category,
-            Func<FeedbackSubmission, FeedbackMailOutcome>? mail = null) {
+            string? initialMessage = null, Func<FeedbackSubmission, FeedbackMailOutcome>? mail = null) {
         if (_shutdownStarted) return;
         if (_feedbackWindow is { } open) {
             if (open.WindowState == WindowState.Minimized) open.WindowState = WindowState.Normal;
             open.Activate();
-            ((FeedbackViewModel)open.DataContext!).Reopen(category);
+            ((FeedbackViewModel)open.DataContext!).Reopen(category, initialMessage);
             return;
         }
 
         var vm = new FeedbackViewModel(api, category, trailer, RuntimeInformation.OSDescription,
-            signIn: signIn, appLifetime: _shutdown.Token, mail: mail);
+            signIn: signIn, appLifetime: _shutdown.Token, mail: mail, initialMessage: initialMessage);
 
         var window = new FeedbackWindow { DataContext = vm };
         _feedbackWindow = window;
@@ -2595,6 +2616,7 @@ public partial class App : Application {
             IObservable<string?>? lifecycleAttention = null, IObservable<string?>? identityReport = null,
             IObservable<IReadOnlyDictionary<string, RunningWork>>? agentsRunningWork = null,
             IObservable<IReadOnlyDictionary<string, RailPullRequestSummary>>? pullRequestSummaries = null,
+            IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
             IObserver<Func<AgentRow, bool>>? railShown = null, GitHubLinkStatuses? githubLinks = null,
             IAgentDirectory? directory = null, IRemoteAgentsService? remoteAgents = null,
             IServerLane? lane = null, IObservable<AccountsSnapshotDto?>? localAccounts = null,
@@ -2605,7 +2627,7 @@ public partial class App : Application {
             Func<string, RemoteSessionViewModel?>? remoteWorkspaceFactory = null,
             IObservable<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>>? modelCatalog = null,
             IAttachmentUploader? uploader = null, string? appServerUrl = null,
-            Action<FeedbackCategory>? openFeedback = null, IObservable<Action?>? settingsAction = null,
+            Action<FeedbackCategory, string?>? openFeedback = null, IObservable<Action?>? settingsAction = null,
             (MainWindow Window, AppState State)? adopt = null, AppState? state = null, bool show = true,
             Action? requestSetup = null, HistoryImportRun? historyImport = null,
             IObservable<bool>? backgroundPriority = null, IObservable<ReloadState?>? reloadState = null,
@@ -2622,8 +2644,10 @@ public partial class App : Application {
             ComposerPickers? pickers = null,
             IKcapCli? sessionCli = null,
             Func<bool>? nextWorkEnabled = null,
+            Func<bool>? simplifiedSidebarEnabled = null,
             IInboxApi? inbox = null,
             IObservable<Unit>? inboxSignInCompleted = null,
+            IObservable<SessionModelCatalog>? sessionModels = null,
             IObservable<Unit>? nextWorkSwitchMayChange = null) {
         // Notifier is set on the WINDOW (the toast overlay), not the ViewModel — the toast
         // is a View-level concern (WindowNotificationManager lives on MainWindow) independent of
@@ -2685,7 +2709,8 @@ public partial class App : Application {
             retryListing: remoteAgents is null ? null : remoteAgents.RefreshDaemonsAsync, readings: readings,
             branches: new GitBranchReader(new ProcessRunner(time), time),
             pickers: pickers,
-            launchFailed: agentId => vm?.CloseFailedLaunch(agentId)) {
+            launchFailed: agentId => vm?.CloseFailedLaunch(agentId),
+            openFeedback: openFeedback, launchFailureDetails: lane is null ? null : lane.GetLaunchFailureDetailsAsync) {
                 LocalStack = localStack, UsageNotice = usageNotice, NextWork = nextWorkBand,
                 OpenFolderPrivacySettings = OperatingSystem.IsMacOS() ? () => MacPrivacySettings.OpenFilesAndFolders(new ShellUrlOpener()) : null,
             };
@@ -2730,7 +2755,7 @@ public partial class App : Application {
             openServerSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server),
             sessions: sessions, preferences: initialRail, persistPreferences: persistRail,
             scopeLocked: localServer?.IsLocalServer == true, shownRows: railShown, sessionActions: railActions,
-            bindUserPreferences: bindRailUser);
+            models: sessionModels, wakeUps: wakeUps, bindUserPreferences: bindRailUser, notifier: notifier);
         // The page mutates on whatever thread its inputs arrive on, so every input lands on the UI thread.
         Func<Func<string, PinPresentation, CancellationToken, Task<SearchOpenOutcome>>, SessionSearchViewModel>? searchFactory =
             search is null || sessions is null ? null : open => new SessionSearchViewModel(
@@ -2768,17 +2793,28 @@ public partial class App : Application {
             originOf: originOf, remoteWorkspaceFactory: remoteWorkspaceFactory, directory: resolvedDirectory,
             serverWorkspaceFactory: serverWorkspaceFactory, sessions: sessions,
             searchFactory: searchFactory, appServerUrl: appServerUrl,
-            openFeedback: openFeedback, opener: new ShellUrlOpener(), requestSignIn: requestSignIn,
+            openFeedback: openFeedback is null ? null : category => openFeedback(category, null), opener: new ShellUrlOpener(), requestSignIn: requestSignIn,
             settingsAction: settingsAction, requestSetup: requestSetup, historyImport: historyImport,
             backgroundPriority: backgroundPriority, reloadState: reloadState, isReloading: isReloading, reloadDaemon: reloadDaemon, openLaunchApprovals: openLaunchApprovals,
             movingToWindowsService: movingToWindowsService) {
             LocalStack = localStack,
             Web = web,
             Inbox = inboxBell,
+            SimplifiedRail = simplifiedSidebarEnabled?.Invoke() == true,
         };
         var window = adopt?.Window ?? new MainWindow();
         railOwner = window;
         window.DataContext = vm;
+        if (simplifiedSidebarEnabled is not null && nextWorkSwitchMayChange is not null) {
+            // Every read is applied, in order: filtering against the applied value drops a read made while an
+            // earlier one is still queued for the UI thread, and the rail then disagrees with the saved setting.
+            var railSwitchWatch = nextWorkSwitchMayChange
+                .ObserveOn(TaskPoolScheduler.Default)
+                .Select(_ => simplifiedSidebarEnabled())
+                .ObserveOn(RxSchedulers.MainThreadScheduler)
+                .Subscribe(on => vm.SimplifiedRail = on);
+            window.Closed += (_, _) => railSwitchWatch.Dispose();
+        }
         window.Closed += (_, _) => vm.Search?.Dispose();
         window.Closed += (_, _) => {
             inboxSettings?.Close();
@@ -3625,7 +3661,7 @@ public partial class App : Application {
                 IDisposable?[] ui = [
                     _tray, _trayVm, _promptCoordinator, _consent, _desktopNotifications, _notificationSink,
                     _notificationSessions, _notificationSettings, _permissionFeed, _attention, _handoffDrafts, _commands, _permissions, _accounts, _sessionAccess, _remoteTranscripts,
-                    _pullRequestTones, _launchApprovals, _webWorkspace, _activity, _home, _localServer, _localStack, _rail, _pause, _staleDaemonNudge, _restartPending, _expectedRestart,
+                    _pullRequestTones, _pendingWakeUps, _launchApprovals, _webWorkspace, _activity, _home, _localServer, _localStack, _rail, _pause, _staleDaemonNudge, _restartPending, _expectedRestart,
                     _adoption,
                 ];
                 if (shutdown) {

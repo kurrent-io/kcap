@@ -67,7 +67,7 @@ public class ServerBackedCommandContractTests : IDisposable {
 
         await Assert.That(run.ExitCode).IsEqualTo(0);
         await Assert.That(run.Stdout).Contains("Found 1 error(s):");
-        await Assert.That(run.Stdout).Contains("[tidy-otter] #7 Bash");
+        await Assert.That(run.Stdout).Contains("[tidy-otter sess-characterization] #7 Bash");
         await Assert.That(run.Stdout).Contains("exit status 2");
 
         var gets = _server.FindLogEntries(
@@ -442,7 +442,6 @@ public class ServerBackedCommandContractTests : IDisposable {
         psi.Environment["KCAP_URL"]        = _server.Url!;
         psi.Environment["KCAP_SESSION_ID"] = "";
         psi.Environment["CODEX_THREAD_ID"] = "";
-        psi.Environment["DO_NOT_TRACK"]    = "1";
 
         var child = Process.Start(psi) ?? throw new InvalidOperationException("failed to start kcap");
         _children.Add(child);

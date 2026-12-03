@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Capacitor.Cli.Core;
@@ -50,6 +49,48 @@ public static class ServerSessionHttp {
             http, profiles, ApiRoutes.SessionPendingInterrupts(sessionId), RemoteModelsJsonContext.Default.PendingInterruptsPage, ct).ConfigureAwait(false);
         return new(page, notFound, unauthorized, failure);
     };
+
+    /// Twice what Claude accepts for one image, so a real one always fits.
+    public const int MaxPromptImageBytes = 10 * 1024 * 1024;
+
+    /// The client's own timeout ends once headers arrive, so a body that stalls is cut off here.
+    static readonly TimeSpan PromptImageBodyDeadline = TimeSpan.FromSeconds(30);
+
+    /// Null for any failure, and for a body over <see cref="MaxPromptImageBytes"/>: a prompt image that cannot be
+    /// read stays a file name.
+    public static PromptImageDownload BlobReader(ICapacitorHttpClient? http, ProfileContext? profiles, TimeProvider time) => async (stream, ct) => {
+        var serverUrl = profiles?.Resolution.ServerUrl;
+        if (http is null || profiles is null || string.IsNullOrEmpty(serverUrl)) return null;
+        try {
+            var (client, status, _, _) = await http.ForWaitAsync(ct).ConfigureAwait(false);
+            using (client) {
+                if (status is not (AuthStatus.Ok or AuthStatus.NoAuthRequired)) return null;
+                using var response = await client.GetAsync(
+                    $"{serverUrl.TrimEnd('/')}/api/blob/{Uri.EscapeDataString(stream)}", HttpCompletionOption.ResponseHeadersRead, ct).ConfigureAwait(false);
+                if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > MaxPromptImageBytes) return null;
+                using var timeout = new CancellationTokenSource(PromptImageBodyDeadline, time);
+                using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct, timeout.Token);
+                return await ReadCappedAsync(response.Content, deadline.Token).ConfigureAwait(false);
+            }
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+            throw;
+        } catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException) {
+            return null;
+        }
+    };
+
+    // A body can arrive without a length, so the cap holds while reading too.
+    static async Task<byte[]?> ReadCappedAsync(HttpContent content, CancellationToken ct) {
+        await using var body = await content.ReadAsStreamAsync(ct).ConfigureAwait(false);
+        using var buffer = new MemoryStream();
+        var chunk = new byte[81920];
+        int read;
+        while ((read = await body.ReadAsync(chunk, ct).ConfigureAwait(false)) > 0) {
+            if (buffer.Length + read > MaxPromptImageBytes) return null;
+            buffer.Write(chunk, 0, read);
+        }
+        return buffer.ToArray();
+    }
 
     static async Task<StreamEventsFetch> ReadPageAsync(ICapacitorHttpClient? http, ProfileContext? profiles, string route, CancellationToken ct) {
         var (page, notFound, unauthorized, failure) = await GetAsync(http, profiles, route, RemoteModelsJsonContext.Default.StreamEventsPage, ct).ConfigureAwait(false);

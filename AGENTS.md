@@ -111,6 +111,15 @@ running notes file that every PR edits.
   on either side deletes metadata for worktrees that are fine. The SessionStart nudge asks the user
   to switch the repository to relative links instead; it never converts on its own, because git
   older than 2.48 then refuses to open the repository at all.
+- **kcap's git hook lives in its own file, which the global git config includes, and deletes that
+  file once its binary is gone.** `npm uninstall` and deleting the app run no kcap code, and a stale
+  entry prints an error on every commit and pull on the machine. A section in `~/.gitconfig` itself
+  takes several git calls to write, and a hook removing it between them leaves events without a
+  command, which stops every `git add` and `git commit`; the file is replaced whole instead. The
+  include line is the user's opt-in: refresh puts back a file the hook deleted only while that line
+  is there, because an upgrade swapping the binary deletes the file too, and adds the line only when
+  moving an entry older kcap wrote. A file nothing includes is still repointed, never deleted: one
+  naming an old binary holds an install the desktop app is taking over.
 - **A hosted agent's launch prompt never goes on its command line.** Any local user can read a
   command line through `ps`, and a `pkill -f` from any session matches every agent whose prompt
   contains its pattern. The PTY launch spawns the agent without its prompt and pastes it into the
@@ -167,7 +176,7 @@ running notes file that every PR edits.
 
 ## Tech stack
 
-- .NET 10, NativeAOT compiled
+- .NET 11, NativeAOT compiled
 - SignalR client for real-time server communication
 - TUnit for testing, WireMock.Net for HTTP mocking
 
@@ -330,6 +339,18 @@ Description: **before writing it, open [.github/PULL_REQUEST_TEMPLATE.md](.githu
   open something, such as a URL, a file or a linked image. Actions of equal rank that sit together in
   one row, such as a message's Copy and marks, share one variant, so their size, padding and hover
   match; actions of different ranks keep the variant their rank gives them.
+- Contrast and accessibility: when designing, adding or changing UI, use APCA as the main check
+  for text contrast, accounting for font size, weight and polarity (light on dark or dark on
+  light). Do not hold all text to one APCA threshold: the Lc a piece of text needs depends on its
+  size, weight and use. Take the target from APCA's published levels (Lc 90 preferred and 75
+  minimum for body text, 60 for other content text, 45 for large or heavy text such as headings,
+  30 for spot text such as placeholders and disabled labels) and, for a given size and weight,
+  from APCA's font lookup table. Also meet WCAG 2.2 AA, including non-text contrast for icons, controls,
+  focus and other interactive states. Check light and dark themes, secondary text, placeholders
+  and syntax highlighting included. Keep the visual hierarchy working in each theme rather than
+  inverting colors mechanically or giving every surface the same elevation. Judge by computed
+  contrast values, not by eye, and never by WCAG ratios alone: APCA covers perceptual
+  readability, WCAG covers minimum compliance, and both must pass.
 - Status tokens: `KcapSuccess*` (green) and `KcapWarning*` (orange/yellow) only on badges, pills, and
   glyphs that mean outcome or attention. Never on keys, titles, vendor/model chips, or "you are here".
 - In-flight vs. selection: `KcapActivity*` is active execution (running session indicator, `InProgress`

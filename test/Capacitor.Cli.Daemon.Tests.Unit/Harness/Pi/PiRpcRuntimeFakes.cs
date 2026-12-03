@@ -224,7 +224,8 @@ internal static class PiRpcRuntimeFakes {
             TranscriptJournal? journal = null,
             PiReviewerGuards?  reviewerGuards = null,
             TimeProvider?      time    = null,
-            Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null) {
+            Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
+            bool               reopened = false) {
         var process = new FakePiRpcProcess {
             AutoStateResponse = answerGetState ? stateResponse ?? GetStateResponse() : null,
         };
@@ -241,7 +242,8 @@ internal static class PiRpcRuntimeFakes {
             onDisposed:     onDisposed,
             journal:        journal,
             reviewerGuards: reviewerGuards,
-            requestInteraction: requestInteraction);
+            requestInteraction: requestInteraction,
+            reopened:       reopened);
 
         return (runtime, process);
     }

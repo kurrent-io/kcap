@@ -48,8 +48,6 @@ public class SetupLocalCancelLiveTests {
             psi.Environment[LocalRoot.EnvVar]               = root;
             psi.Environment[LocalBundleClient.BaseUrlEnvVar] = bundles.Url;
             psi.Environment[LocalBundleClient.VersionEnvVar] = "1.3.0-beta.10";
-            psi.Environment["KCAP_TELEMETRY"]               = "0";
-            psi.Environment["DO_NOT_TRACK"]                 = "1";
 
             using var kcap = Process.Start(psi)!;
             var stderr = kcap.StandardError.ReadToEndAsync();

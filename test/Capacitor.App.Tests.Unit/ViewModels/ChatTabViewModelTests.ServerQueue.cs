@@ -74,6 +74,79 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// <summary>The server refuses to retire a message a hosted agent already has, but Discard only stops tracking it, so
+    /// that refusal retires the row here and a later listing does not bring it back. Any other refusal keeps it, an
+    /// attached agent's among them, whose later delivery state the sender still needs.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The agent already has that message, so it can no longer be discarded", true)]
+    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The terminal session already has that message, so it can no longer be discarded", false)]
+    [Arguments("Failed to invoke 'DiscardQueuedInput' due to an error on the server. NotReadyException: Could not record the discard; try again shortly", false)]
+    public async Task Discard_stops_tracking_a_message_the_server_says_the_agent_already_has(string refusal, bool retired) {
+        await RunOnUiAsync(async () => {
+            var lane = new FakeServerLane();
+            lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "u2"));
+            var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+            var session = new BehaviorSubject<ChatSessionInfo>(Session("s1"));
+            var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
+            var input = new ServerChatInput("a1", lane, access, session, hasTerminal: true, senderIdentity: Viewer("u2"));
+            var chat = new ChatTabViewModel(
+                "a1", AgentOrigin.Remote, session, Observable.Return<string[]?>(null), input, new NoAttachmentUploader(), _ => new ScriptedFeed { ResetNext = true },
+                new RecordingOpener(), new FakeTimeProvider(), new FakePermissionService(), new SessionRuns(new FakeTimeProvider()), serverQueue: queue);
+            await WaitUntilAsync(() => chat.HasSeed, what: "the seed");
+            var taken = Item("! dotnet build", Guid.NewGuid());
+            queue.OnNext([taken]);
+            lane.DiscardHandler = _ => Task.FromResult(HubCallOutcome.Failed(refusal));
+
+            await chat.DiscardQueuedCommand.Execute(chat.QueuedMessages.Single());
+            queue.OnNext([taken]);
+
+            await Assert.That(chat.QueuedMessages.Count).IsEqualTo(retired ? 0 : 1);
+            await chat.TeardownAsync();
+        });
+    }
+
+    /// <summary>A withdrawn retry hands the tray back the attempt it replaced; one the agent already has settles it
+    /// instead, since a resend of that attempt would reach the agent twice, and a later listing of that attempt does not
+    /// bring it back.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(false, false)]
+    [Arguments(true, false)]
+    [Arguments(true, true)]
+    public async Task Discarding_a_retry_restores_its_predecessor_only_when_the_retry_was_withdrawn(bool taken, bool originalListed) {
+        await RunOnUiAsync(async () => {
+            var lane = new FakeServerLane();
+            lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "u2"));
+            var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+            var session = new BehaviorSubject<ChatSessionInfo>(Session("s1"));
+            var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
+            var input = new ServerChatInput("a1", lane, access, session, hasTerminal: true, senderIdentity: Viewer("u2"));
+            var chat = new ChatTabViewModel(
+                "a1", AgentOrigin.Remote, session, Observable.Return<string[]?>(null), input, new NoAttachmentUploader(), _ => new ScriptedFeed { ResetNext = true },
+                new RecordingOpener(), new FakeTimeProvider(), new FakePermissionService(), new SessionRuns(new FakeTimeProvider()), serverQueue: queue);
+            await WaitUntilAsync(() => chat.HasSeed, what: "the seed");
+            chat.ComposerText = "same prompt";
+            await chat.SendCommand.Execute();
+            var original = chat.QueuedMessages.Single();
+            var first = Item("same prompt", Guid.NewGuid());
+            queue.OnNext([first]);
+            queue.OnNext([]);
+            await chat.SendQueuedCommand.Execute(original);
+            var retry = Item("same prompt", Guid.NewGuid());
+            queue.OnNext(originalListed ? [first, retry] : [retry]);
+            lane.DiscardHandler = _ => Task.FromResult(taken
+                ? HubCallOutcome.Failed("Failed to invoke 'DiscardQueuedInput' due to an error on the server. HubException: The agent already has that message, so it can no longer be discarded")
+                : HubCallOutcome.Ok);
+
+            await chat.DiscardQueuedCommand.Execute(chat.QueuedMessages.Single(q => q.DispatchId == retry.DispatchId));
+            queue.OnNext(originalListed ? [first, retry] : [retry]);
+
+            await Assert.That(chat.QueuedMessages.Count).IsEqualTo(taken ? 0 : 1);
+            await chat.TeardownAsync();
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task A_held_send_is_discarded_through_the_server_and_an_unlisted_one_here() {
@@ -327,7 +400,7 @@ public partial class ChatTabViewModelTests {
         var h = new Harness(TranscriptChat.For("claude"), input: input);
         try {
             var path = Tmp.CreateFile("discard-retry-recall.jsonl", [AssistantLine]);
-            await h.PushAsync(Dto(path) with { AwaitingInput = true });
+            await h.PushAsync(Dto(path));
             await SendAsync(h, input, "older prompt");
             var original = h.Chat.QueuedMessages.Single();
             var resend = h.Chat.SendQueuedCommand.Execute(original).ToTask();
@@ -514,8 +587,9 @@ public partial class ChatTabViewModelTests {
             var h = new Harness(TranscriptChat.For("claude"), input: input);
             try {
                 var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
-                await h.PushAsync(Dto(path) with { AwaitingInput = true });
+                await h.PushAsync(Dto(path) with { AwaitingInput = false });
                 await SendAsync(h, input, "/status");
+                await h.PushAsync(Dto(path) with { AwaitingInput = true });
                 var row = h.Chat.QueuedMessages.Single();
                 await Assert.That(row.PickupNote).IsEqualTo(QueuedChatMessage.IdlePickupNote);
                 await Assert.That(row.CanDiscard).IsTrue();

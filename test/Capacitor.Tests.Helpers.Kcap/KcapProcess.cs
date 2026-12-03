@@ -14,6 +14,9 @@ namespace Capacitor.Tests.Helpers;
 /// <c>KCAP_URL</c> and <c>KCAP_PROFILE</c> at its own composition root, so a value exported by
 /// whoever ran the suite would aim it at a server the test never named. Cleared rather than
 /// pinned, because a caller that wants one sets it on the returned info.</para>
+///
+/// <para>Telemetry is forced off: each spawn has a fresh config directory, so a live child would
+/// send real events under a new device id every run.</para>
 /// </summary>
 public static class KcapProcess {
     public static string BinaryPath { get; } = Path.Combine(
@@ -35,6 +38,7 @@ public static class KcapProcess {
         foreach (var arg in args) psi.ArgumentList.Add(arg);
         psi.Environment[DaemonStore.DaemonsDirEnvVar] = store.Directory;
         psi.Environment[ConfigRoot.ConfigDirEnvVar]   = config.Directory;
+        psi.Environment["KCAP_TELEMETRY"]             = "0";
         psi.Environment.Remove(ProfileOverrides.UrlVar);
         psi.Environment.Remove(ProfileOverrides.ProfileVar);
 

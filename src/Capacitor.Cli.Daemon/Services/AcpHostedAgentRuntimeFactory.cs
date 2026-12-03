@@ -61,6 +61,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         ReportedModelCatalog? reportedModels = null,
         // The vendor's own model-list command; a vendor with one is listed by it alone.
         ICliModelList? modelList = null,
+        // The vendor's own answer for a vendor with no list command; a vendor with one is listed by it alone.
+        IVendorModelProbe? modelProbe = null,
         // Asks the daemon to re-probe the named vendor's catalog alone; null never asks.
         Action<string>? requestCatalogRefresh = null,
         // The server's policy judge for a call the launch's policy leaves undecided; null never consults.
@@ -171,11 +173,15 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
     public bool IsAvailable() => ResolveCli(descriptor, config) is not null;
 
-    /// <summary>The vendor's own list command when it has one, else the list its last interactive launch
-    /// reported. One source per vendor, so a picker never sees the same model under two ids. A vendor
+    /// <summary>The vendor's own list command or probe when it has one, else the list its last interactive
+    /// launch reported. One source per vendor, so a picker never sees the same model under two ids. A vendor
     /// that cannot apply a model publishes none: a pick would be dropped at launch.</summary>
     public Task<IReadOnlyList<VendorModelOption>?> ProbeModelsAsync(CancellationToken ct) {
         if (!SupportsModelSelection) return Task.FromResult<IReadOnlyList<VendorModelOption>?>(null);
+        if (modelProbe is not null)
+            return ResolveCli(descriptor, config) is { } cli
+                ? modelProbe.ProbeAsync(cli, ct)
+                : Task.FromResult<IReadOnlyList<VendorModelOption>?>(null);
         if (modelList is null) return Task.FromResult(reportedModels?.Read(Vendor));
 
         return CliModelListProbe.RunAsync(
@@ -187,12 +193,13 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
 
     public IReadOnlyList<string> CatalogFingerprintPaths =>
         !SupportsModelSelection           ? []
+        : modelProbe is not null          ? modelProbe.FingerprintPaths
         : modelList is not null           ? modelList.FingerprintPaths
         : reportedModels is not null      ? [reportedModels.PathFor(Vendor)]
         :                                   [];
 
     void RecordReportedModels(AcpHostedAgentRuntime runtime) {
-        if (reportedModels is null || modelList is not null || !SupportsModelSelection) return;
+        if (reportedModels is null || modelList is not null || modelProbe is not null || !SupportsModelSelection) return;
 
         try {
             if (reportedModels.Record(Vendor, runtime.AvailableModels))

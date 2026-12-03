@@ -13,7 +13,8 @@ internal sealed record SessionsOptions(
         bool            AllRepos = false,
         DateTimeOffset? Since    = null,
         DateTimeOffset? Until    = null,
-        string?         Cursor   = null
+        string?         Cursor   = null,
+        int             Offset   = 0
     ) {
     public bool Windowed => Since is not null || Until is not null || Cursor is not null;
 }
@@ -24,7 +25,7 @@ internal static class SessionsArgs {
     public const int MaxLimit = 100;
 
     public const string Usage =
-        "Usage: kcap sessions [--active | --ended | --all] [--repo <owner/name|hash|all>] [--mine] [--touching <path>] [--since <when>] [--until <when>] [--cursor <value>] [--limit <n>] [--json]";
+        "Usage: kcap sessions [--active | --ended | --all] [--repo <owner/name|hash|all>] [--mine] [--touching <path>] [--since <when>] [--until <when>] [--cursor <value>] [--offset <n>] [--limit <n>] [--json]";
 
     public static SessionsOptions? Parse(string[] args, TimeProvider time, out string? error) {
         error = null;
@@ -38,6 +39,7 @@ internal static class SessionsArgs {
         DateTimeOffset? since    = null;
         DateTimeOffset? until    = null;
         string?         cursor   = null;
+        int?            offset   = null;
         var             limit    = 20;
         var             json     = false;
 
@@ -93,6 +95,16 @@ internal static class SessionsArgs {
                     cursor = page;
 
                     break;
+                case "--offset":
+                    if (!TryValue(args, ref i, out var skip) || !int.TryParse(skip, out var rows) || rows < 0) {
+                        error = "--offset must be a number from 0 up";
+
+                        return null;
+                    }
+
+                    offset = rows;
+
+                    break;
                 case "--limit":
                     if (!TryValue(args, ref i, out var raw) || !int.TryParse(raw, out limit) || limit is < 1 or > MaxLimit) {
                         error = "--limit must be a number from 1 to 100";
@@ -114,6 +126,12 @@ internal static class SessionsArgs {
             return null;
         }
 
+        if (offset is not null && (since is not null || until is not null || cursor is not null)) {
+            error = "--offset pages a listing without a period; --since, --until and --cursor page their own way";
+
+            return null;
+        }
+
         if (since > until) {
             error = "--since is later than --until";
 
@@ -122,7 +140,7 @@ internal static class SessionsArgs {
 
         var resolved = state?.TrimStart('-') ?? (since is not null || until is not null ? "all" : "active");
 
-        return new(resolved, repo, repoHash, mine, touching, limit, json, allRepos, since, until, cursor);
+        return new(resolved, repo, repoHash, mine, touching, limit, json, allRepos, since, until, cursor, offset ?? 0);
     }
 
     static List<string> Replaced(string? state, bool mine, string? touching, DateTimeOffset? since, DateTimeOffset? until) {

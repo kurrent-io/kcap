@@ -1,5 +1,5 @@
 name: Setup .NET
-description: actions/setup-dotnet, installing the SDK the channel's published release metadata names
+description: actions/setup-dotnet, installing the SDKs the channels' published release metadata name
 
 inputs:
   cache:
@@ -15,18 +15,39 @@ runs:
     # A channel install follows aka.ms, which moves to a new SDK mid-release and points at a storage
     # account that refuses public reads, failing every job. An explicit version downloads from the CDN,
     # and latest-sdk only moves once the release is out. When no version resolves, global.json picks the SDK.
-    - name: Resolve the SDK version
+    # An SDK carries only its own runtimes, and a self-hosted runner has no others: a test host for an
+    # older target framework then cannot find its ASP.NET Core runtime, so each target's SDK comes too.
+    - name: Resolve the SDK versions
       id: sdk
       shell: bash
       run: |
+        latest_sdk() {
+          curl -fsSL --retry 3 "https://builds.dotnet.microsoft.com/dotnet/release-metadata/$1/releases.json" \
+            | grep -o '"latest-sdk": *"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/'
+        }
         channel=$(sed -n 's/.*"version": *"\([0-9]*\.[0-9]*\)\..*/\1/p' global.json | head -n 1)
-        version=$(curl -fsSL --retry 3 "https://builds.dotnet.microsoft.com/dotnet/release-metadata/$channel/releases.json" \
-          | grep -o '"latest-sdk": *"[^"]*"' | head -n 1 | sed 's/.*"\([^"]*\)"$/\1/') || version=""
-        echo "SDK: ${version:-none resolved, global.json decides}"
-        echo "version=$version" >> "$GITHUB_OUTPUT"
+        sdk=$(latest_sdk "$channel") || sdk=""
+        echo "SDK: ${sdk:-none resolved, global.json decides}"
+        versions=$sdk
+        # In a container job root does not own the checkout, and git refuses it without safe.directory.
+        targets=$(git -c safe.directory="$PWD" ls-files -z '*.csproj' | xargs -0 sed -n 's/.*<TargetFrameworks\{0,1\}>\([^<]*\)<.*/\1/p' \
+          | tr ';' '\n' | sed -n 's/^net\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | sort -u)
+        for target in $targets; do
+          if [ "$target" = "$channel" ]; then continue; fi
+          target_sdk=$(latest_sdk "$target") || target_sdk=""
+          if [ -z "$target_sdk" ]; then
+            echo "::warning::No SDK resolved for net$target, so its test hosts may miss their runtimes"
+            continue
+          fi
+          echo "SDK for net$target runtimes: $target_sdk"
+          versions=$(printf '%s\n%s' "$versions" "$target_sdk")
+        done
+        echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
+        { echo "versions<<EOF"; echo "$versions"; echo "EOF"; } >> "$GITHUB_OUTPUT"
 
     - uses: actions/setup-dotnet@v6
       with:
-        dotnet-version: ${{ steps.sdk.outputs.version }}
+        dotnet-version: ${{ steps.sdk.outputs.versions }}
+        global-json-file: ${{ steps.sdk.outputs.sdk == '' && 'global.json' || '' }}
         cache: ${{ inputs.cache }}
         cache-dependency-path: ${{ inputs.cache-dependency-path }}

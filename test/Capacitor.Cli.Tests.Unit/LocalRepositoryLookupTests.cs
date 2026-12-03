@@ -48,15 +48,18 @@ public class LocalRepositoryLookupTests {
     [Test]
     public async Task A_resolve_that_does_not_answer_leaves_the_session_start_half_its_budget() {
         using var repo   = GitRepo.Create();
+        var       clock  = new FakeTimeProvider(DateTimeOffset.UtcNow);
         var       server = new ResolvingServer(Bound) { HangResolve = true };
+        var       budget = TimeSpan.FromSeconds(4);
         var resolver = new SessionStartMemoryScopeResolver(
-            new GitProviderRouter(), Config.Root, new WorkingDirectory(repo.Path), TimeProvider.System, _ => Task.FromResult(server.Client()));
-        using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(30));
+            new GitProviderRouter(), Config.Root, new WorkingDirectory(repo.Path), clock, _ => Task.FromResult(server.Client()));
 
-        var scope = await resolver.ResolveAsync(repo.Path, ResolvingServer.BaseUrl, TimeSpan.FromSeconds(4), deadline.Token);
+        var resolving = resolver.ResolveAsync(repo.Path, ResolvingServer.BaseUrl, budget, CancellationToken.None);
+        // The clock stands still while git runs, so a slow machine spends none of the budget before the resolve does.
+        await server.ResolveReceived.WaitAsync(TimeSpan.FromSeconds(30));
+        clock.Advance(budget / 2);
 
-        await Assert.That(scope.RepoHash).IsNull();
-        await Assert.That(server.Resolves).IsNotEmpty();
+        await Assert.That((await resolving.WaitAsync(TimeSpan.FromSeconds(30))).RepoHash).IsNull();
     }
 
     [Test]
