@@ -271,13 +271,13 @@ The server branch merges first.
   - `/interrupted` takes `aborted` or `no_turn`. An aborted turn, reported by the attached process, interrupts the prompts still held for the agent.
   - Tests in `ModAttachmentsTests`, `SteeringPermissionRouteTests` (over a real socket), `SteeringEndpointTests`, `PermissionPromptBrokerTests` and the Core wire tests. Each was seen failing against an inversion of the code it pins.
   - Commit: `Interrupt a steered session's turn from kcap`
-- [ ] **C5. The mod.**
-  - The typings get `turn.abort` and the `turnId` of `turn.start`.
+- [x] **C5. The mod.**
+  - The typings get `$.turn.abort` and its `turn.abort` event.
   - `register.ts`:
-    - sends the controls on attach;
-    - keeps the main loop's turn id;
-    - aborts the turn on an interrupt and reports the result.
-  - Tests in `register.test.ts`. Also run `claude plugin validate --strict kcap/steering` and `claude plugin test kcap/steering`.
+    - sends `controls: ["interrupt"]` on every attach;
+    - keeps the main loop's turn id in the store with the running turn, so a reload mid-turn can still abort it; a subagent's turn never replaces it;
+    - on a poll carrying `interrupt`, calls `$.turn.abort` with that id and posts `/interrupted` with `aborted`. It posts `no_turn` when the engine refuses the id because the turn has ended, or when no id was kept, as in a store an older load wrote.
+  - Tests in `register.test.ts`, whose test world now plays the engine's running turn and the daemon's queued interrupts. Each was seen failing against an inversion of the code it pins. `claude plugin validate --strict kcap/steering` and `claude plugin test kcap/steering` pass on Claude Code 2.1.335.
   - Commit: `Abort the turn when kcap interrupts a steered session`
 - [ ] **C6. The desktop app.**
   - `PendingCardViewModel.OffersAnswers` follows the request:
