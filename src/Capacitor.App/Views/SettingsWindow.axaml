@@ -12,7 +12,8 @@
         ExtendClientAreaToDecorationsHint="True">
     <Panel>
         <views:ModernBackdrop />
-        <LayoutTransformControl x:Name="ScaleHost">
+        <!-- Disabled, not only covered, during a restart: the overlay stops the pointer but not keyboard focus. -->
+        <LayoutTransformControl x:Name="ScaleHost" IsEnabled="{Binding !LocalServerRestarting}">
         <TabControl x:Name="SettingsTabs" Classes="settingsSidebar" TabStripPlacement="Left" SelectedIndex="1">
             <TabControl.Tag>
                 <StackPanel Spacing="6">
