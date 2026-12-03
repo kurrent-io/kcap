@@ -436,6 +436,11 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         if (isResume)
             startParams["threadId"] = _launch.ResumeSessionId; // resume-by-thread_id; response.thread.id == this id
 
+        // Armed before the request: the app-server restates the resumed thread's cumulative usage while answering
+        // thread/resume, ahead of the response, and that restatement must become the baseline, not a delta.
+        if (isResume)
+            _mapper.UsageBaselineOnNextNotification();
+
         // A resume the app-server rejects is a clean JSON-RPC error out of RequestAsync -> the launch fails
         // coded; it NEVER silently starts a new thread (that would fork the transcript).
         var result = await RequestAsync(method, startParams, ct).ConfigureAwait(false);
@@ -451,13 +456,6 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
         if (string.IsNullOrEmpty(ThreadId))
             throw new InvalidOperationException($"codex app-server: {method} returned no thread id.");
-
-        // Usage baseline: on resume the first thread/tokenUsage/updated carries the thread-CUMULATIVE
-        // total, so baseline off the next snapshot (emits nothing) to avoid double-counting round 1 as the
-        // first delta. Bounded fallback (an exact thread/read baseline is a follow-up); set before the
-        // deferred first turn so it lands ahead of any post-resume usage notification.
-        if (isResume)
-            _mapper.UsageBaselineOnNextNotification();
     }
 
     // ── Turns / rounds ─────────────────────────────────────────────────────────────────────────
