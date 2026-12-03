@@ -17,6 +17,7 @@ sealed class FakePagedFeed : IPagedTranscriptFeed {
     public int Disposals { get; private set; }
 
     public bool HasOlder { get { lock (_lock) return _hasOlder; } }
+    public bool HasUndrainedOlder { get { lock (_lock) return _older.Count > 0; } }
     public bool PagesBackWhileLive { get; init; } = true;
     public bool ReadsOffUiThread { get; init; }
     /// Whether any read ran on the UI thread.

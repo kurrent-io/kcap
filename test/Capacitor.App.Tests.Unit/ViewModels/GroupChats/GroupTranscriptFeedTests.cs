@@ -411,6 +411,22 @@ public class GroupTranscriptFeedTests {
         for (var i = 1; i < read.Older.Count; i++) await Assert.That(read.Older[i].Offset).IsGreaterThan(read.Older[i - 1].Offset);
     }
 
+    /// <summary>A session's older page fetched but not yet read counts as already asked for, so a bookmark waiting on it
+    /// does not ask again or read the group as exhausted.</summary>
+    [Test]
+    public async Task A_sessions_fetched_older_page_is_undrained_until_read() {
+        using var rig = new Rig();
+        rig.Ready();
+        IPagedTranscriptFeed feed = rig.Feed;
+        await Assert.That(feed.HasUndrainedOlder).IsFalse();
+
+        rig.Feeds["c"].PageOlder(false, Text(1, T0.AddSeconds(-90), "older"));
+        await Assert.That(feed.HasUndrainedOlder).IsTrue();
+
+        rig.Feed.ReadAppended();
+        await Assert.That(feed.HasUndrainedOlder).IsFalse();
+    }
+
     [Test]
     public async Task HasOlder_ends_when_every_session_is_exhausted() {
         using var rig = new Rig();

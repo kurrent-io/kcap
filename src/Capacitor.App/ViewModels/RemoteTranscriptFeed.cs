@@ -126,7 +126,7 @@ internal sealed class RemoteTranscriptFeed : IPagedTranscriptFeed {
     internal bool HasPendingReset { get { lock (_lock) return _pendingStatus == FeedStatus.Reset; } }
 
     /// Older lines fetched that the pane has not taken yet.
-    internal bool HasUndrainedOlder { get { lock (_lock) return _older.Count > 0; } }
+    public bool HasUndrainedOlder { get { lock (_lock) return _older.Count > 0; } }
 
     /// Earlier events few enough for the reader to take right after the seed, so a short session opens whole.
     internal int ReadsAheadWithin { get; init; } = MaxPage;

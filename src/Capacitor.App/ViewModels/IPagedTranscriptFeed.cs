@@ -6,6 +6,8 @@ public interface IPagedTranscriptFeed : IChatTranscriptFeed {
     event Action? Changed;
     bool HasPendingChanges { get; }
     bool HasOlder { get; }
+    /// An older page fetched but not yet read, so a request for it is already answered.
+    bool HasUndrainedOlder => false;
     /// Lines that span the whole conversation, so the run monitor keeps history.
     bool KeepsHistory => true;
     /// While the session is live the chat pages back to its start unasked, for the runs that started before the window.
