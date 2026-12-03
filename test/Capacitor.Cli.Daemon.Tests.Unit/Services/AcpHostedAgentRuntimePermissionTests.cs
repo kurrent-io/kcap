@@ -3,6 +3,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Acp;
+using Capacitor.Remote.Models;
 using Microsoft.Extensions.Logging.Abstractions;
 using Microsoft.Extensions.Time.Testing;
 
@@ -394,6 +395,53 @@ public class AcpHostedAgentRuntimePermissionTests {
 
         await Assert.That(note).IsNotNull();
         await Assert.That(note!.Value.Text).IsEqualTo("The tool call was not permitted; the turn ended.");
+
+        cts.Cancel();
+        try { await fakeRunTask.WaitAsync(HangGuard); } catch (OperationCanceledException) { }
+        await runtime.DisposeAsync();
+        await fake.DisposeAsync();
+    }
+
+    /// <summary>A turn parked on a permission card is the usual reason to press Escape, and ACP's agent waits for that
+    /// request's answer before ending the turn: Escape answers it as cancelled, withdraws the card (the interaction's
+    /// token, which the server connection resolves the card on), and adds no "not permitted" note the user never
+    /// caused.</summary>
+    [Test]
+    public async Task Escape_cancels_the_turns_open_permission_request_without_a_refusal_note() {
+        var fake      = new FakeAcpAgent();
+        var conn      = new AcpConnection(fake.ClientWriteStream, fake.ClientReadStream, NullLogger.Instance);
+        var withdrawn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        var runtime = new AcpHostedAgentRuntime(
+            conn, new FakeAcpProcess(), NullLogger.Instance, TimeProvider.System,
+            requestInteraction: async (_, ct) => {
+                await using var reg = ct.Register(() => withdrawn.TrySetResult());
+                await Task.Delay(Timeout.InfiniteTimeSpan, ct);
+                throw new InvalidOperationException("unreachable");
+            });
+
+        using var cts = new CancellationTokenSource();
+        var fakeRunTask = fake.RunAsync(cts.Token);
+        await runtime.StartAsync("/abs/worktree", "", cts.Token).WaitAsync(HangGuard);
+
+        fake.EnqueuePermissionRequestDuringNextPrompt(
+            toolCallJson: """{"toolCallId":"call-1","title":"Run ls"}""",
+            optionsJson: """[{"optionId":"allow-once","name":"Allow","kind":"allow_once"}]""");
+        fake.EnqueuePromptScript([], JsonElement.Parse("""{"stopReason":"cancelled"}"""));
+        await runtime.SendUserInputAsync("run ls").WaitAsync(HangGuard);
+
+        var deadline = DateTime.UtcNow + HangGuard;
+        while (fake.SentServerRequests.All(r => r.Method != "session/request_permission") && DateTime.UtcNow < deadline)
+            await Task.Delay(10);
+
+        await runtime.SendSpecialKeyAsync(SpecialKeys.Escape).WaitAsync(HangGuard);
+        await withdrawn.Task.WaitAsync(HangGuard);
+        await runtime.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        await Assert.That(fake.ReceivedCalls.Any(c => c.Method == "session/cancel")).IsTrue();
+        await Assert.That(fake.LastServerRequestResponse.HasValue).IsTrue();
+        await Assert.That(fake.LastServerRequestResponse!.Value.GetProperty("outcome").GetProperty("outcome").GetString()).IsEqualTo("cancelled");
+        await Assert.That(await WaitForEnvelopeAsync(runtime, e => e.Kind == AcpEventKind.SystemNote, timeout: TimeSpan.FromMilliseconds(200))).IsNull();
 
         cts.Cancel();
         try { await fakeRunTask.WaitAsync(HangGuard); } catch (OperationCanceledException) { }

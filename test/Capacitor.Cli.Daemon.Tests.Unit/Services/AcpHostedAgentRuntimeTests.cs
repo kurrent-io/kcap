@@ -71,9 +71,10 @@ public class AcpHostedAgentRuntimeTests {
         public AcpHostedAgentRuntime Runtime { get; }
         public CancellationTokenSource Cts   { get; } = new();
 
-        public Harness(TranscriptJournal? journal = null, int? transcriptCapacity = null, int? pendingTurnsCapacity = null) {
+        public Harness(TranscriptJournal? journal = null, int? transcriptCapacity = null, int? pendingTurnsCapacity = null,
+                Func<Stream, Stream>? wrapWrite = null) {
             Fake    = new FakeAcpAgent();
-            Conn    = new AcpConnection(Fake.ClientWriteStream, Fake.ClientReadStream, NullLogger.Instance);
+            Conn    = new AcpConnection(wrapWrite?.Invoke(Fake.ClientWriteStream) ?? Fake.ClientWriteStream, Fake.ClientReadStream, NullLogger.Instance);
             Process = new FakeAcpProcess();
             Runtime = new AcpHostedAgentRuntime(
                 Conn, Process, NullLogger.Instance, TimeProvider.System, transcriptCapacity: transcriptCapacity, journal: journal,
@@ -432,6 +433,27 @@ public class AcpHostedAgentRuntimeTests {
         await WaitForCallAsync(h, "session/prompt");
 
         await Assert.That(h.Fake.ReceivedCalls.Any(c => c.Method == "session/cancel")).IsFalse();
+    }
+
+    /// <summary>session/cancel names no turn, so one sent ahead of its turn's prompt would cancel nothing and
+    /// leave that turn running: an Escape while the prompt is mid-write is sent once the prompt is written.</summary>
+    [Test]
+    public async Task Escape_while_the_prompt_is_mid_write_cancels_after_the_prompt() {
+        GatedPromptWriteStream? gated = null;
+        await using var h = new Harness(wrapWrite: inner => gated = new GatedPromptWriteStream(inner));
+        h.StartFakeAgentLoop();
+        await h.Runtime.StartAsync("/abs/worktree", "", h.Cts.Token).WaitAsync(HangGuard);
+        h.Fake.HoldPromptResponses = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        await h.Runtime.SendUserInputAsync("work").WaitAsync(HangGuard);
+        await gated!.PromptBlocked.WaitAsync(HangGuard);
+
+        await h.Runtime.SendSpecialKeyAsync(SpecialKeys.Escape).WaitAsync(HangGuard);
+        gated.Release();
+        await WaitForCallAsync(h, "session/cancel");
+
+        var methods = h.Fake.ReceivedCalls.Select(c => c.Method).Where(m => m is "session/prompt" or "session/cancel").ToArray();
+        await Assert.That(methods).IsEquivalentTo(new[] { "session/prompt", "session/cancel" }, CollectionOrdering.Matching);
+        h.Fake.HoldPromptResponses.TrySetResult();
     }
 
     static async Task WaitForCallAsync(Harness h, string method) {

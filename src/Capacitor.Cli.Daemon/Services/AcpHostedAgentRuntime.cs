@@ -88,6 +88,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
         public PendingTurn Turn { get; } = turn;
         public int         WriteState;
+        // Escape asked to cancel this turn; mutated under the reconnect lock only.
+        public bool        CancelRequested;
     }
 
     /// <summary>A registered pending interaction: the sweep's bookkeeping
@@ -100,6 +102,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 #pragma warning disable CA1001
     sealed class PendingInteraction {
         public bool Cancelled; // mutated under the reconnect lock only
+        public bool CancelledByTurnCancel; // likewise; answered as cancelled without the router's decline accounting
         public readonly CancellationTokenSource    Cts             = new();
         public readonly TaskCompletionSource       CancelledSignal = new(TaskCreationOptions.RunContinuationsAsynchronously);
     }
@@ -254,6 +257,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// </summary>
     readonly Channel<PendingTurn> _pendingTurns;
     readonly SemaphoreSlim _turnExecutionGate = new(1, 1);
+    readonly SemaphoreSlim _promptWriteGate    = new(1, 1);
 
     /// <summary>
     /// Guards the open aggregation run (<see cref="_openRunKind"/>/<see cref="_openRunText"/>) AND
@@ -1422,6 +1426,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 // rather than refused — say so, but only for a turn that ran to its stopReason, so a
                 // teardown/transport-drop cancellation cannot forge a refusal the user never made.
                 if (completedNormally
+                    && !TurnCancelRequested(turn)
                     && Volatile.Read(ref _turnPermissionCancelled) == 1
                     && Volatile.Read(ref _turnHadAssistantOutput) == 0)
                     EmitSilentPermissionRefusalNote();
@@ -1561,17 +1566,36 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 Prompt: [new PromptContentBlock(Type: "text", Text: turn.Text)]),
             CapacitorJsonContext.Default.SessionPromptParams);
 
-        var result = await connection.RequestAsync(
-            "session/prompt", promptParams, ct, () => {
-                turn.Written?.TrySetResult();
+        // Held until the prompt is written, so an Escape's cancel can never land ahead of its turn's prompt.
+        await _promptWriteGate.WaitAsync(ct).ConfigureAwait(false);
+        var gateHeld = 1;
+        void ReleaseGate() {
+            if (Interlocked.Exchange(ref gateHeld, 0) == 1) _promptWriteGate.Release();
+        }
 
-                // Advance the write-state to `written` — from here on, a crash's disposition
-                // for this turn is "surfaced, ack already resolved", never a re-send.
-                lock (_reconnectLock) {
-                    if (_inFlight is { } inFlight && ReferenceEquals(inFlight.Turn, turn))
-                        inFlight.WriteState = InFlightTurn.Written;
-                }
-            }).ConfigureAwait(false);
+        JsonElement result;
+        try {
+            result = await connection.RequestAsync(
+                "session/prompt", promptParams, ct, () => {
+                    turn.Written?.TrySetResult();
+
+                    // Advance the write-state to `written` — from here on, a crash's disposition
+                    // for this turn is "surfaced, ack already resolved", never a re-send.
+                    var cancelNow = false;
+                    lock (_reconnectLock) {
+                        if (_inFlight is { } inFlight && ReferenceEquals(inFlight.Turn, turn)) {
+                            inFlight.WriteState = InFlightTurn.Written;
+                            cancelNow           = inFlight.CancelRequested;
+                        }
+                    }
+
+                    // Started before the gate opens, so the cancel is queued ahead of any later turn's prompt.
+                    if (cancelNow) _ = SendSessionCancelAsync(connection, _sessionId!, "for an Escape before its prompt was written");
+                    ReleaseGate();
+                }).ConfigureAwait(false);
+        } finally {
+            ReleaseGate();
+        }
 
         // A vendor with its own reader reports the turn there; reading the response too would count it twice.
         if (_turnUsageReader is null)
@@ -1588,18 +1612,50 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             return Task.CompletedTask;
         }
 
-        AcpConnection connection;
-        string        sessionId;
-        lock (_reconnectLock) {
-            if (_intentionalStop || Phase != RuntimePhase.Running || _inFlight is null || _sessionId is not { Length: > 0 } running) {
-                _logger.LogDebug("ACP: no running turn to cancel.");
-                return Task.CompletedTask;
-            }
-            connection = _installed.Connection;
-            sessionId  = running;
-        }
+        return CancelRunningTurnAsync();
+    }
 
-        return SendSessionCancelAsync(connection, sessionId, "on Escape");
+    /// <summary>Cancels the in-flight turn: <c>session/cancel</c> once its prompt is written (a turn not yet
+    /// written is marked, and the prompt path sends it after the write), then its open permission and
+    /// elicitation requests answered as cancelled, which also withdraws their cards.</summary>
+    async Task CancelRunningTurnAsync() {
+        // Holding the prompt-write gate keeps the next turn's prompt behind this cancel; a gate held past the
+        // bound means a prompt is mid-write, and marking the turn is then enough.
+        var gated = await _promptWriteGate.WaitAsync(GracefulCancelSendBound).ConfigureAwait(false);
+        try {
+            AcpConnection             connection;
+            string                    sessionId;
+            List<PendingInteraction>? swept;
+            lock (_reconnectLock) {
+                if (_intentionalStop || Phase != RuntimePhase.Running || _inFlight is not { } inFlight
+                 || _sessionId is not { Length: > 0 } running) {
+                    _logger.LogDebug("ACP: no running turn to cancel.");
+                    return;
+                }
+
+                inFlight.CancelRequested = true;
+                if (!gated || inFlight.WriteState != InFlightTurn.Written) {
+                    _logger.LogDebug("ACP: the turn's prompt is not written yet; cancelling it once it is.");
+                    return;
+                }
+
+                connection = _installed.Connection;
+                sessionId  = running;
+                swept      = MarkPendingInteractionsCancelledLocked();
+                if (swept is not null)
+                    foreach (var entry in swept) entry.CancelledByTurnCancel = true;
+            }
+
+            await SendSessionCancelAsync(connection, sessionId, "on Escape").ConfigureAwait(false);
+            ScheduleInteractionSweep(swept);
+        } finally {
+            if (gated) _promptWriteGate.Release();
+        }
+    }
+
+    bool TurnCancelRequested(PendingTurn turn) {
+        lock (_reconnectLock)
+            return _inFlight is { } inFlight && ReferenceEquals(inFlight.Turn, turn) && inFlight.CancelRequested;
     }
 
     /// <summary>Bounded: a write stuck on an agent that stopped reading must not hold the caller. Never throws.</summary>
@@ -3192,7 +3248,7 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             lock (_reconnectLock) claimedByBridge = !entry.Cancelled && ReferenceEquals(winner, bridgeTask);
 
             if (!claimedByBridge)
-                return DeclineFor(request); // the sweep owns the outcome (terminal-claim rule)
+                return entry.CancelledByTurnCancel ? CancelledReplyFor(request) : DeclineFor(request); // the sweep owns the outcome (terminal-claim rule)
 
             return await bridgeTask.ConfigureAwait(false);
         } finally {
@@ -3232,22 +3288,31 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     JsonElement? DeclineFor(AcpRequest request) {
         switch (request.Method) {
             case "session/request_permission":
-                return AcpInteractionBridge.CancelledResult();
+                break;
             case "elicitation/create":
                 AcpMetrics.RecordElicitationUnrenderable("runtime_not_serving");
                 _logger.LogDebug(
                     "ACP: elicitation declined by the reconnect router (uninstalled incarnation or non-running phase) for agent {AgentId}.",
                     _agentId);
-                return AcpInteractionBridge.ElicitationCancelResult();
+                break;
             case var method when _questionProtocol is { } protocol && method == protocol.Method:
                 _logger.LogDebug(
                     "ACP: {Method} declined by the reconnect router (uninstalled incarnation or non-running phase) for agent {AgentId}.",
                     method, _agentId);
-                return protocol.Reply(null);
-            default:
-                return null; // unclaimed methods keep the connection's -32601 default-decline posture
+                break;
         }
+
+        return CancelledReplyFor(request);
     }
+
+    /// <summary>Each method's cancelled answer in its own protocol's result shape; null for an unclaimed method,
+    /// which keeps the connection's -32601 default-decline posture.</summary>
+    JsonElement? CancelledReplyFor(AcpRequest request) => request.Method switch {
+        "session/request_permission" => AcpInteractionBridge.CancelledResult(),
+        "elicitation/create"         => AcpInteractionBridge.ElicitationCancelResult(),
+        var method when _questionProtocol is { } protocol && method == protocol.Method => protocol.Reply(null),
+        _ => null,
+    };
 
     /// <summary>Step one of the three-step sweep: mark every live entry cancelled — plain
     /// field writes, no token signalled, no callback can run. Caller holds the reconnect lock;
