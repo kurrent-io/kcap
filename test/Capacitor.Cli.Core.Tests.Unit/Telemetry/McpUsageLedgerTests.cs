@@ -178,23 +178,32 @@ public class McpUsageLedgerTests {
         await Assert.That(SavedFiles).IsEmpty();
     }
 
-    /// <summary>A server running across an opt-out and the opt-in after it saves nothing it counted before the
-    /// opt-in, while one that saw no switch saves as usual.</summary>
+    /// <summary>A server saves nothing it counted before an opt-in that ended an opt-out, whether the counting began
+    /// before the opt-out or during it (with a save in between); one that saw no switch saves as usual.</summary>
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task Calls_counted_across_an_opt_out_and_back_are_dropped(bool switched) {
+    [Arguments("across")]
+    [Arguments("during")]
+    [Arguments("none")]
+    public async Task Calls_counted_across_or_during_an_opt_out_are_dropped(string scenario) {
         var ledger = Ledger();
-        ledger.Record("get_memory", ok: true, TimeSpan.Zero);
-        if (switched) {
+        if (scenario == "during") {
             TelemetryState.SetEnabled(false, Config.Root);
             ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+            ledger.Save();
+            ledger.Record("get_memory", ok: true, TimeSpan.Zero);
             TelemetryState.SetEnabled(true, Config.Root);
+        } else {
+            ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+            if (scenario == "across") {
+                TelemetryState.SetEnabled(false, Config.Root);
+                ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+                TelemetryState.SetEnabled(true, Config.Root);
+            }
         }
 
         ledger.Save();
 
-        await Assert.That(SavedFiles.Count()).IsEqualTo(switched ? 0 : 1);
+        await Assert.That(SavedFiles.Count()).IsEqualTo(scenario == "none" ? 1 : 0);
     }
 
     /// <summary>A taker killed between claiming a file and deleting it, or a writer killed mid-write, leaves debris
@@ -214,15 +223,43 @@ public class McpUsageLedgerTests {
         await Assert.That(Directory.Exists(Config.PathTo(dir))).IsFalse();
     }
 
-    /// <summary>A claim another taker holds right now is left to it.</summary>
+    /// <summary>A file claimed just now keeps its old write time; the claim's own time, not the file's, keeps another
+    /// taker's sweep from deleting it before it is read. A claim made longer ago than the grace period is swept.</summary>
     [Test]
-    public async Task A_fresh_claim_is_left_alone() {
-        var fresh = Config.CreateFile(
-            Path.Combine(McpUsageLedger.DirectoryName, "default", "2026-11-30", "kcap-memory-1-x.json.abc.taking"), "{}");
+    [Arguments(0, true)]
+    [Arguments(1, false)]
+    public async Task A_claim_is_swept_by_when_it_was_made(int gracesAgo, bool kept) {
+        var ledger = Ledger();
+        ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+        ledger.Save();
+        var saved = SavedFiles.Single();
+        File.SetLastWriteTimeUtc(saved, DateTime.UtcNow.AddDays(-2));
+        var now = DateTimeOffset.UtcNow;
 
-        McpUsageLedger.TakeDue(Config.Root, HostsSettings.DefaultTelemetry, DateTimeOffset.UtcNow);
+        var claimed = McpUsageLedger.Claim(saved, now - gracesAgo * (McpUsageLedger.Grace + TimeSpan.FromMinutes(1)))!;
+        McpUsageLedger.TakeDue(Config.Root, HostsSettings.DefaultTelemetry, now);
 
-        await Assert.That(File.Exists(fresh)).IsTrue();
+        await Assert.That(File.Exists(claimed)).IsEqualTo(kept);
+    }
+
+    /// <summary>Two takers of one due day lose nothing: what one has claimed is left to it while the other takes the
+    /// rest, and every call is counted once between them.</summary>
+    [Test]
+    public async Task Concurrent_takers_lose_no_counts() {
+        var first = Ledger();
+        first.Record("get_memory", ok: true, TimeSpan.Zero);
+        first.Save();
+        var second = Ledger();
+        second.Record("get_memory", ok: true, TimeSpan.Zero);
+        second.Save();
+        foreach (var file in SavedFiles) File.SetLastWriteTimeUtc(file, DateTime.UtcNow.AddDays(-2));
+        var now = DateTimeOffset.UtcNow;
+
+        var held  = McpUsageLedger.Claim(SavedFiles.First(), now)!;
+        var taken = McpUsageLedger.TakeDue(Config.Root, HostsSettings.DefaultTelemetry, now);
+
+        await Assert.That(taken.Single().Event.Calls).IsEqualTo(1);
+        await Assert.That(File.ReadAllText(held)).Contains("get_memory");
     }
 
     [Test]

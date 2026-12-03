@@ -38,7 +38,7 @@ public sealed class McpUsageLedger(
 
     DateOnly? _lastDay;
 
-    // The opt-out count when the unsaved counts began; null with nothing unsaved.
+    // The opt-out count when the unsaved counts began, -1 when they began while off; null with nothing unsaved.
     int? _optOutsAtStart;
 
     public void Record(string tool, bool ok, TimeSpan duration) {
@@ -48,7 +48,9 @@ public sealed class McpUsageLedger(
             bool newDay;
 
             lock (_gate) {
-                if (_counts.Count == 0) _optOutsAtStart = TelemetryState.TryRead(config)?.OptOuts ?? -1;
+                // Counting that begins while usage data is off is marked to drop: it may outlast the opt-out's own count.
+                if (_counts.Count == 0)
+                    _optOutsAtStart = TelemetryState.TryRead(config) is { Enabled: not false } state ? state.OptOuts : -1;
                 if (!_counts.TryGetValue(key, out var counts)) _counts[key] = counts = new Counts();
                 counts.Add(ok, DurationBuckets.From(duration));
                 newDay   = _lastDay is { } last && last != day;
@@ -113,12 +115,12 @@ public sealed class McpUsageLedger(
                 foreach (var pattern in (string[])["*.taking", "*.tmp"])
                 foreach (var debris in Directory.EnumerateFiles(dir, pattern)) {
                     try {
-                        if (File.GetLastWriteTimeUtc(debris) < now.UtcDateTime - Grace) File.Delete(debris);
+                        if (LeftAt(debris) < now - Grace) File.Delete(debris);
                     } catch { /* ignored */ }
                 }
 
                 foreach (var file in Directory.EnumerateFiles(dir, "*.json")) {
-                    if (Claim(file) is not { } claimed) continue;
+                    if (Claim(file, now) is not { } claimed) continue;
 
                     try {
                         if (Read(claimed) is not { } read) continue;
@@ -151,15 +153,27 @@ public sealed class McpUsageLedger(
     static string EndpointDirectory(ConfigRoot config, string endpoint) =>
         config.Path(DirectoryName, TelemetrySpool.EndpointHash(endpoint) ?? DefaultEndpointName);
 
-    /// <summary>Renames the file out of every other taker's view; null when another got there first.</summary>
-    static string? Claim(string file) {
-        var claimed = $"{file}.{Guid.NewGuid():N}.taking";
+    /// <summary>Renames the file out of every other taker's view, naming when; null when another got there first.</summary>
+    /// <remarks>The claim's time is in its name because a rename keeps the file's old write time.</remarks>
+    internal static string? Claim(string file, DateTimeOffset now) {
+        var claimed = $"{file}.{now.UtcTicks}.{Guid.NewGuid():N}.taking";
         try {
             File.Move(file, claimed);
             return claimed;
         } catch {
             return null;
         }
+    }
+
+    /// <summary>When a claim was made, from its name; otherwise, as for a partial write or a claim named without its
+    /// time, the file's last write.</summary>
+    static DateTimeOffset LeftAt(string file) {
+        var parts = Path.GetFileName(file).Split('.');
+        return file.EndsWith(".taking", StringComparison.Ordinal) && parts.Length >= 4
+            && long.TryParse(parts[^3], NumberStyles.None, CultureInfo.InvariantCulture, out var ticks)
+            && ticks <= DateTimeOffset.MaxValue.UtcTicks
+            ? new DateTimeOffset(ticks, TimeSpan.Zero)
+            : new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero);
     }
 
     static (string Server, string? Org, TelemetryEdition Edition, List<(string Tool, Counts Counts)> Tools)? Read(string file) {
