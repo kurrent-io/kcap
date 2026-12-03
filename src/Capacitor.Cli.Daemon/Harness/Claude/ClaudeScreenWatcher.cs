@@ -10,9 +10,6 @@ internal sealed class ClaudeScreenWatcher {
     readonly AnsiScreen _screen;
     TerminalDialogDto? _dialog;
 
-    /// <summary>The screen as of the last chunk.</summary>
-    public string Text { get; private set; } = "";
-
     public ClaudeScreenWatcher(int cols = PtyDefaults.Cols, int rows = PtyDefaults.Rows) {
         if (!AnsiScreen.Fits(cols, rows)) (cols, rows) = (PtyDefaults.Cols, PtyDefaults.Rows);
         _screen = new AnsiScreen(cols, rows);
@@ -28,7 +25,6 @@ internal sealed class ClaudeScreenWatcher {
     public (UsageLimitNoticeDto? UsageLimit, TerminalDialogDto? Dialog, bool PromptShown) Observe(ReadOnlySpan<byte> chunk) {
         _screen.Write(chunk);
         var text = _screen.Text();
-        Text = text;
         var read = ClaudeTerminalDialogDetector.Read(text, _screen.Cols);
         var dialog = read.Dialog;
         // A chunk can end with the cursor on its new row and still on the old one, so the choices
