@@ -12,7 +12,8 @@ namespace Capacitor.Cli.Core.Telemetry;
 /// sending to the same endpoint to send once the day is over.
 /// <para>Each save writes a new file holding only what was recorded since the last, so concurrent servers never share
 /// a file and nothing is counted twice. A taker claims each file by renaming it before reading it, so two runs taking
-/// the same day send each file once between them.</para>
+/// the same day send each file once between them, and only one run takes at a time, so a day goes out as one event
+/// per tool.</para>
 /// </summary>
 /// <param name="endpoint">The PostHog host the calls are for; only a run sending there takes them.</param>
 public sealed class McpUsageLedger(
@@ -25,6 +26,8 @@ public sealed class McpUsageLedger(
     public static readonly TimeSpan Grace = 2 * McpTelemetry.SaveEvery;
 
     const string DefaultEndpointName = "default";
+
+    const string TakeLock = "telemetry-mcp.take";
 
     const string DayFormat = "yyyy-MM-dd";
 
@@ -61,8 +64,9 @@ public sealed class McpUsageLedger(
         } catch { /* ignored */ }
     }
 
-    /// <summary>Writes what was recorded since the last save, one file per day. Drops it when the device has opted
-    /// out, or opted out at any point since the counting began: none of it may be sent.</summary>
+    /// <summary>Writes what was recorded since the last save, one file per day, stamped with the opt-out count it was
+    /// recorded under. Drops it when the device has opted out, or opted out at any point since the counting began:
+    /// none of it may be sent.</summary>
     public void Save() {
         try {
             Dictionary<(DateOnly Day, string Tool), Counts> taken;
@@ -82,7 +86,7 @@ public sealed class McpUsageLedger(
                 var file = Path.Combine(EndpointDirectory(config, endpoint), day.Key.ToString(DayFormat, CultureInfo.InvariantCulture),
                                         $"{_server}-{Environment.ProcessId}-{Guid.NewGuid():N}.json");
                 var json = new JsonObject {
-                    ["server"] = _server, ["org"] = org, ["edition"] = edition.Wire(), ["tools"] = tools,
+                    ["server"] = _server, ["org"] = org, ["edition"] = edition.Wire(), ["opt_outs"] = state.OptOuts, ["tools"] = tools,
                 }.ToJsonString();
 
                 // A second try, for a taker that removed the day's directory between the two steps.
@@ -93,17 +97,25 @@ public sealed class McpUsageLedger(
                         break;
                     } catch { /* ignored */ }
                 }
+
+                // An opt-out saved after the check above may have cleared the ledger before this write landed.
+                if (TelemetryState.TryRead(config) is { } after && (after.Enabled == false || after.OptOuts != state.OptOuts))
+                    try { File.Delete(file); } catch { /* ignored */ }
             }
         } catch { /* ignored */ }
     }
 
     /// <summary>Takes every day saved for <paramref name="endpoint"/> that ended at least <see cref="Grace"/> before
     /// <paramref name="now"/>: one rollup per day, org, edition, server and tool, with the files deleted. A file that
-    /// cannot be read is deleted and skipped.</summary>
+    /// cannot be read, or was recorded before an opt-out it outlived, is deleted and skipped. Nothing while another
+    /// run is taking.</summary>
     public static IReadOnlyList<McpUsageRollup> TakeDue(ConfigRoot config, string endpoint, DateTimeOffset now) {
         var totals = new Dictionary<(DateOnly Day, string? Org, TelemetryEdition Edition, string Server, string Tool), Counts>();
 
         try {
+            using var taking = config.AcquireLock(TakeLock, TimeSpan.Zero);
+            if (TelemetryState.TryRead(config) is not { } state) return [];
+
             var root = EndpointDirectory(config, endpoint);
             if (!Directory.Exists(root)) return [];
 
@@ -123,7 +135,7 @@ public sealed class McpUsageLedger(
                     if (Claim(file, now) is not { } claimed) continue;
 
                     try {
-                        if (Read(claimed) is not { } read) continue;
+                        if (Read(claimed) is not { } read || read.OptOuts != state.OptOuts) continue;
 
                         foreach (var (tool, counts) in read.Tools) {
                             var key = (day, read.Org, read.Edition, read.Server, tool);
@@ -176,11 +188,12 @@ public sealed class McpUsageLedger(
             : new DateTimeOffset(File.GetLastWriteTimeUtc(file), TimeSpan.Zero);
     }
 
-    static (string Server, string? Org, TelemetryEdition Edition, List<(string Tool, Counts Counts)> Tools)? Read(string file) {
+    static (string Server, string? Org, TelemetryEdition Edition, int OptOuts, List<(string Tool, Counts Counts)> Tools)? Read(string file) {
         try {
             if (JsonNode.Parse(File.ReadAllText(file)) is not JsonObject o
              || o["server"]?.GetValue<string>() is not { } fileServer
              || TelemetryEditions.FromWire(o["edition"]?.GetValue<string>()) is not { } fileEdition
+             || o["opt_outs"]?.GetValue<int>() is not { } optOuts
              || o["tools"] is not JsonObject tools) return null;
 
             var read = new List<(string, Counts)>();
@@ -188,7 +201,7 @@ public sealed class McpUsageLedger(
                 if (node is not JsonObject counts || Counts.FromJson(counts) is not { } parsed) return null;
                 read.Add((tool, parsed));
             }
-            return (fileServer, o["org"]?.GetValue<string>(), fileEdition, read);
+            return (fileServer, o["org"]?.GetValue<string>(), fileEdition, optOuts, read);
         } catch {
             return null;
         }

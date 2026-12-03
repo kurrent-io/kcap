@@ -178,6 +178,24 @@ public class McpUsageLedgerTests {
         await Assert.That(SavedFiles).IsEmpty();
     }
 
+    /// <summary>A file the opt-out's cleanup missed, such as one written as it ran, is not sent after a later opt-in.</summary>
+    [Test]
+    public async Task A_file_that_outlived_an_opt_out_is_dropped_when_taken() {
+        var ledger = Ledger();
+        ledger.Record("get_memory", ok: true, TimeSpan.Zero);
+        ledger.Save();
+        var saved = SavedFiles.Single();
+        var kept  = File.ReadAllText(saved);
+
+        TelemetryState.SetEnabled(false, Config.Root);
+        TelemetryState.SetEnabled(true, Config.Root);
+        Directory.CreateDirectory(Path.GetDirectoryName(saved)!);
+        File.WriteAllText(saved, kept);
+
+        await Assert.That(TakeDue(Day.AddDays(1))).IsEmpty();
+        await Assert.That(SavedFiles).IsEmpty();
+    }
+
     /// <summary>A server saves nothing it counted before an opt-in that ended an opt-out, whether the counting began
     /// before the opt-out or during it (with a save in between); one that saw no switch saves as usual.</summary>
     [Test]
@@ -285,9 +303,9 @@ public class McpUsageLedgerTests {
         await Assert.That(TakeDue(Day.AddDays(1)).Single().Tool).IsEqualTo("other");
     }
 
-    /// <summary>Two runs taking the same day at once send each file once between them.</summary>
+    /// <summary>Runs taking the same day at once send it as one event per tool, counting each call once.</summary>
     [Test]
-    public async Task Concurrent_takers_send_each_call_once() {
+    public async Task Concurrent_takers_send_one_event_counting_each_call_once() {
         for (var i = 0; i < 40; i++) {
             var ledger = Ledger();
             ledger.Record("get_memory", ok: true, TimeSpan.Zero);
@@ -296,7 +314,7 @@ public class McpUsageLedgerTests {
 
         var takers = await Task.WhenAll(Enumerable.Range(0, 4).Select(_ => Task.Run(() => TakeDue(Day.AddDays(1)))));
 
-        await Assert.That(takers.SelectMany(t => t).Sum(e => e.Calls)).IsEqualTo(40);
+        await Assert.That(takers.SelectMany(t => t).Select(e => e.Calls)).IsEquivalentTo([40]);
         await Assert.That(SavedFiles).IsEmpty();
     }
 
