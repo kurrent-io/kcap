@@ -46,8 +46,9 @@ sealed class ProfileActivation(
     /// the next start converges on whichever profile this leaves active.</summary>
     public async Task<string?> ActivateAsync() {
         try {
+            var managed = config.Managed.Load();
             await ConfigMutator.MutateStrictAsync(config, c =>
-                c.Profiles.TryGetValue(profile, out var target) && ServerIdentity.SameServer(target.ServerUrl, expectedServer) && NamesService(target)
+                managed.Apply(c).Profiles.TryGetValue(profile, out var target) && ServerIdentity.SameServer(target.ServerUrl, expectedServer) && NamesService(target)
                     ? c with { ActiveProfile = profile }
                     : throw new StaleTargetException());
         } catch (StaleTargetException) {
