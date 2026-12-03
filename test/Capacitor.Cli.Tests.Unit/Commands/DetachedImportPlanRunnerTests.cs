@@ -84,6 +84,20 @@ public class DetachedImportPlanRunnerTests {
         await Assert.That(_seen.Select(s => s.Context.Resolution.ServerUrl ?? "")).IsEquivalentTo(["https://new.example", "https://new.example"]);
     }
 
+    /// <summary>The background child's Shared pass runs under the profile setup configured, so the import it reaches
+    /// sees that profile's managed visibility and writes no org sharing over it</summary>
+    [Test]
+    public async Task A_shared_pass_carries_the_profiles_managed_visibility() {
+        Config.Manage("""{"profiles":{"default":{"default_visibility":"private"}}}""");
+        var path = WritePlan(Level(FirstRunImportLevel.Shared, "a", "c"));
+
+        await Runner(Resolutions.At("https://old.example", Config.Root)).RunAsync(path);
+
+        var context = _seen.Single().Context;
+        await Assert.That(context.Snapshot.Managed.ManagesProfileKey(context.Name, "default_visibility")).IsTrue();
+        await Assert.That(context.Effective?.DefaultVisibility).IsEqualTo("private");
+    }
+
     [Test]
     public async Task Plan_mode_runs_with_no_configured_server() {
         var path = WritePlan(Level(FirstRunImportLevel.Shared, "a", "b"));

@@ -144,6 +144,17 @@ public class ManagedSettingsTests {
         await Assert.That(Parse("""{"profiles":{"kept":{}}}""").DeclaresProfile("kept")).IsTrue();
     }
 
+    [Test]
+    public async Task A_managed_host_that_is_not_a_usable_url_manages_nothing() {
+        var managed = Parse("""{"profiles":{"default":{"hosts":{"desktop_app_feed":"not a url","install_base":"https://mirror.example"}},"other":{"hosts":{"install_base":"ftp://x"}}}}""");
+
+        await Assert.That(managed.ManagesProfileKey("default", "hosts.desktop_app_feed")).IsFalse();
+        await Assert.That(managed.ManagesProfileKey("default", "hosts.install_base")).IsTrue();
+        await Assert.That(managed.DeclaresProfile("other")).IsFalse();
+        await Assert.That(managed.Apply(User(new() { Hosts = new() { DesktopAppFeed = "https://mine.example/feed" } }))
+            .Profiles["default"].Hosts!.DesktopAppFeed).IsEqualTo("https://mine.example/feed");
+    }
+
     /// Writers canonicalise a server address, so the managed one can come back without its trailing slash.
     [Test]
     public async Task Protect_recognises_a_managed_server_written_back_canonicalised() {

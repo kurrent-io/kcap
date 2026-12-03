@@ -36,7 +36,7 @@ public sealed class ManagedSettings {
 
         if (node is not JsonObject doc) return false;
 
-        NormalizeVisibilities(doc);
+        Normalize(doc);
 
         var candidate = new ManagedSettings(doc, [origin]);
         // A value of the wrong type would fail every config read, so the whole source is refused.
@@ -58,24 +58,34 @@ public sealed class ManagedSettings {
      && managed is JsonValue m && m.TryGetValue<string>(out var b)
      && Auth.ServerIdentity.SameServer(a, b);
 
-    // Lower-cased as a user's own default_visibility is on read, so the overlay never puts back a value the server
-    // rejects, and the stored document stays what Apply writes, for Protect to recognise.
-    static void NormalizeVisibilities(JsonObject doc) {
+    // A value a profile cannot use manages nothing rather than locking the key: an unknown visibility would become
+    // org_public, the widest default, and a host that is not a usable URL would be ignored yet still refuse edits.
+    // A known visibility is lower-cased as a user's own is on read, so the stored document stays what Apply writes,
+    // for Protect to recognise.
+    static void Normalize(JsonObject doc) {
         if (doc["profiles"] is not JsonObject profiles) return;
 
-        foreach (var (name, profile) in profiles.ToList()) {
-            if (profile is not JsonObject p || p["default_visibility"] is not JsonValue v || !v.TryGetValue<string>(out var raw)) continue;
+        foreach (var (name, node) in profiles.ToList()) {
+            if (node is not JsonObject profile) continue;
 
-            // An unknown value manages nothing rather than becoming org_public: it would lock in the widest default.
-            var normalized = raw.ToLowerInvariant();
-            if (AppConfig.ValidVisibilities.Contains(normalized)) {
-                p["default_visibility"] = normalized;
-                continue;
+            var dropped = false;
+            if (profile["default_visibility"] is JsonValue v && v.TryGetValue<string>(out var raw)) {
+                var normalized = raw.ToLowerInvariant();
+                if (AppConfig.ValidVisibilities.Contains(normalized)) profile["default_visibility"] = normalized;
+                else dropped = profile.Remove("default_visibility");
             }
 
-            p.Remove("default_visibility");
+            if (profile["hosts"] is JsonObject hosts) {
+                foreach (var (key, host) in hosts.ToList()) {
+                    if (host is JsonValue h && h.TryGetValue<string>(out var url) && !HostsSettings.IsValid(url))
+                        dropped = hosts.Remove(key) | dropped;
+                }
+
+                if (dropped && hosts.Count == 0) profile.Remove("hosts");
+            }
+
             // Nor does it declare a profile it alone put there.
-            if (p.Count == 0) profiles.Remove(name);
+            if (dropped && profile.Count == 0) profiles.Remove(name);
         }
     }
 
