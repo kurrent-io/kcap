@@ -13,8 +13,8 @@ public sealed class CodexRolloutContext : TranscriptContext {
 
     internal string? Model { get; set; }
 
-    /// <summary>Set when Codex's <c>&lt;turn_aborted&gt;</c> history item recorded the interrupt marker; the abort event
-    /// that follows it then records nothing.</summary>
+    /// <summary>Set when one half of an interrupted turn's pair recorded the interrupt marker, so the other records
+    /// nothing; any other conversational line clears it. It outlives a batch, as the pair can straddle one.</summary>
     internal bool AbortMarked { get; set; }
 
     /// Every reasoning, assistant text, agent message and tool call since the last finalization.
