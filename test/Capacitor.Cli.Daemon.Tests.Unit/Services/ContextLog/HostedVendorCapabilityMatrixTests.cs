@@ -24,7 +24,7 @@ public class HostedVendorCapabilityMatrixTests {
         var harnesses     = TestHarnesses.Under(Home);
         var codexLauncher = new CodexLauncher(Config, harnesses, NullLogger<CodexLauncher>.Instance);
         IHostedAgentRuntimeFactory[] factories = [
-            new PtyHostedAgentRuntimeFactory(new ClaudeLauncher(Config, harnesses, NullLogger<ClaudeLauncher>.Instance),
+            new PtyHostedAgentRuntimeFactory(new ClaudeLauncher(Config, harnesses, NullLogger<ClaudeLauncher>.Instance) { ReadHelp = static _ => null },
                 new SpyPtyProcessFactory(), NullLogger<PtyHostedAgentRuntimeFactory>.Instance, TimeProvider.System, Home),
             new CodexHostedAgentRuntimeFactory(codexLauncher,
                 new PtyHostedAgentRuntimeFactory(codexLauncher, new SpyPtyProcessFactory(),

@@ -66,6 +66,43 @@ public class ClaudeReadOnlyPostureTests {
         await Assert.That(args.Contains("--no-chrome")).IsEqualTo(noChrome);
     }
 
+    /// <summary>The deny names every tool source `--tools` and `--strict-mcp-config` leave open: the writing built-ins,
+    /// Claude in Chrome and an IDE's server. A new in-process integration belongs here too.</summary>
+    [Test]
+    public async Task A_read_only_launch_denies_exactly_the_writing_tools_chrome_and_the_ide() {
+        var denied = ValueAfter(Args(AgentPostures.ReadOnly), "--disallowedTools")!.Split(',');
+
+        await Assert.That(denied).IsEquivalentTo(
+            ["Agent", "Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "PowerShell", "mcp__claude-in-chrome", "mcp__ide"]);
+    }
+
+    /// <summary>The probe runs the Claude the launch runs, resolved on the daemon's search path (an npm install is
+    /// `claude.cmd` on Windows, which a bare name never starts), and a failed read is retried on the next launch rather
+    /// than remembered as "no flag".</summary>
+    [Test]
+    public async Task The_no_chrome_probe_reads_the_resolved_claude_and_retries_a_failed_read() {
+        var bin   = Home.CreateDir("probe-bin");
+        var calls = Path.Combine(bin, "calls");
+        var name  = OperatingSystem.IsWindows() ? "claude-b9.cmd" : "claude-b9";
+        File.WriteAllText(Path.Combine(bin, name), OperatingSystem.IsWindows()
+            ? $"@echo off\r\necho x>>\"{calls}\"\r\nfor /f %%c in ('type \"{calls}\" ^| find /c \"x\"') do if %%c==1 exit /b 1\r\necho   --no-chrome   Disable Claude in Chrome integration\r\n"
+            : $"#!/bin/sh\necho x >> '{calls}'\n[ \"$(wc -l < '{calls}')\" -eq 1 ] && exit 1\necho '  --no-chrome   Disable Claude in Chrome integration'\n");
+        if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(Path.Combine(bin, name), UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        var binaries = Capacitor.Cli.Core.Setup.BinaryProbe.Searching(bin);
+        var launcher = new ClaudeLauncher(
+            new DaemonConfig { ClaudePath = "claude-b9", ServerUrl = "", CapacitorPath = OwnKcap, Binaries = binaries },
+            TestHarnesses.Under(Home, binaries), NullLogger<ClaudeLauncher>.Instance);
+
+        var failed = launcher.BuildArgs(Context(AgentPostures.ReadOnly)).Args;
+        var read   = launcher.BuildArgs(Context(AgentPostures.ReadOnly)).Args;
+        var cached = launcher.BuildArgs(Context(AgentPostures.ReadOnly)).Args;
+
+        await Assert.That(failed).DoesNotContain("--no-chrome");
+        await Assert.That(read).Contains("--no-chrome");
+        await Assert.That(cached).Contains("--no-chrome");
+        await Assert.That(File.ReadAllLines(calls).Length).IsEqualTo(2);
+    }
+
     /// <summary>The claude.ai connectors and an IDE connection are tool sources of their own: the guest's environment turns
     /// both off.</summary>
     [Test]

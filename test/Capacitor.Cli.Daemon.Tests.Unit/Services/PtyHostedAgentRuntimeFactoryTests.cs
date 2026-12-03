@@ -174,9 +174,9 @@ public class PtyHostedAgentRuntimeFactoryTests {
 
     /// <summary>What a launch asks for in its environment reaches the spawned process.</summary>
     [Test]
-    public async Task A_read_only_launchs_environment_reaches_the_spawned_claude() {
+    public async Task A_read_only_launch_environment_reaches_the_spawned_claude() {
         var config   = new DaemonConfig { ClaudePath = "claude", ServerUrl = "", CapacitorPath = "kcap" };
-        var launcher = new ClaudeLauncher(config, TestHarnesses.Under(Home), NullLogger<ClaudeLauncher>.Instance);
+        var launcher = new ClaudeLauncher(config, TestHarnesses.Under(Home), NullLogger<ClaudeLauncher>.Instance) { ReadHelp = static _ => null };
         var pty      = new SpyPtyProcessFactory();
         var factory  = new PtyHostedAgentRuntimeFactory(launcher, pty, NullLogger<PtyHostedAgentRuntimeFactory>.Instance, TimeProvider.System, Home);
 

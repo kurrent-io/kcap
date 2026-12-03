@@ -59,30 +59,39 @@ internal sealed partial class ClaudeLauncher(
 
     public AgentPostureEnforcement PostureEnforcement { get; } = new(EnforcesReadOnly: true, AppliesLive: false);
 
-    /// <summary>The launched Claude's <c>--help</c> text, or null when it cannot be read.</summary>
-    internal Func<string, string?> ReadHelp { get; init; } = CliHelpText.Read;
+    /// <summary>The <c>--help</c> text of the Claude a launch command runs, or null when it cannot be read.</summary>
+    internal Func<string, string?> ReadHelp {
+        get => _readHelp ?? ReadInstalledHelp;
+        init => _readHelp = value;
+    }
+
+    readonly Func<string, string?>? _readHelp;
 
     readonly Lock _helpLock = new();
-    (string Path, DateTime? WrittenAt, bool NoChrome)? _noChrome;
+    (string Path, DateTime? WrittenAt, string Help)? _help;
 
-    /// <summary>Whether the launched Claude takes <c>--no-chrome</c>, read once per binary path and modification time.</summary>
-    bool OffersNoChrome() {
-        var path = CliPath;
+    /// <summary>The help of the binary the PTY spawn runs: the command resolved on the daemon's search path, which finds an
+    /// npm install's <c>claude.cmd</c> on Windows where a bare name does not. Kept per path and modification time; a
+    /// failed read is not kept, so the next launch reads again.</summary>
+    string? ReadInstalledHelp(string command) {
+        var resolved = config.Binaries.Resolve(command) ?? command;
         DateTime? writtenAt;
         try {
-            var resolved = Path.IsPathRooted(path) ? path : config.Binaries.Resolve(path);
-            writtenAt = resolved is not null && File.Exists(resolved) ? File.GetLastWriteTimeUtc(resolved) : null;
-        } catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) {
+            writtenAt = File.Exists(resolved) ? File.GetLastWriteTimeUtc(resolved) : null;
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
             writtenAt = null;
         }
 
         lock (_helpLock) {
-            if (_noChrome is { } known && known.Path == path && known.WrittenAt == writtenAt) return known.NoChrome;
+            if (_help is { } known && known.Path == resolved && known.WrittenAt == writtenAt) return known.Help;
         }
-        var offers = ReadHelp(path)?.Contains("--no-chrome", StringComparison.Ordinal) == true;
-        lock (_helpLock) _noChrome = (path, writtenAt, offers);
-        return offers;
+        if (CliHelpText.Read(resolved) is not { } help) return null;
+
+        lock (_helpLock) _help = (resolved, writtenAt, help);
+        return help;
     }
+
+    bool OffersNoChrome() => ReadHelp(CliPath)?.Contains("--no-chrome", StringComparison.Ordinal) == true;
 
     /// <summary>Tool sources a read-only launch turns off that <c>--strict-mcp-config</c> does not cover: Claude in Chrome
     /// (added from the user's settings), claude.ai connectors and an IDE connection.</summary>
@@ -91,7 +100,9 @@ internal sealed partial class ClaudeLauncher(
         ["CLAUDE_CODE_AUTO_CONNECT_IDE"] = "false",
     };
 
-    const string ChromeServer = "mcp__claude-in-chrome";
+    /// <summary>In-process servers that <c>--strict-mcp-config</c> does not cover: Claude in Chrome, added from the user's
+    /// settings, and an IDE's server. Denied whatever the environment says, since settings can set it back.</summary>
+    const string IntegrationServers = "mcp__claude-in-chrome,mcp__ide";
 
     public void Prepare(LauncherContext ctx) {
         if (ctx is { IsReviewFlow: true, Work: WorkLocation.BorrowedCwd })
@@ -257,7 +268,7 @@ internal sealed partial class ClaudeLauncher(
                 args.Add("--tools");
                 args.Add(ReadingTools);
                 args.Add("--disallowedTools");
-                args.Add($"{WritingTools},{ChromeServer}");
+                args.Add($"{WritingTools},{IntegrationServers}");
                 // Only the --mcp-config files load: no plugin, user or repository server. Claude in Chrome is not one of
                 // them, so it is denied above and, where the build takes it, switched off.
                 args.Add("--strict-mcp-config");
