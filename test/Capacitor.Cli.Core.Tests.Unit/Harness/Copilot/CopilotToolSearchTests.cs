@@ -63,6 +63,17 @@ public class CopilotToolSearchTests {
         await Assert.That(CopilotToolSearch.Release(path)).IsEqualTo(CopilotToolSearchRelease.LeftOn);
     }
 
+    /// <summary>A directory stands in for a marker that cannot be deleted: a silent miss would let remove take out a
+    /// <c>true</c> the user sets later.</summary>
+    [Test]
+    public async Task A_marker_it_cannot_drop_fails_the_edit() {
+        var path = Tmp.CreateFile("settings.json", """{"toolSearch":false}""");
+        Tmp.CreateDir(Path.GetFileName(CopilotToolSearch.MarkerPath(path)));
+
+        await Assert.That(CopilotToolSearch.Enable(path)).IsEqualTo(SettingsEdit.Failed);
+        await Assert.That(File.ReadAllText(path)).IsEqualTo("""{"toolSearch":false}""");
+    }
+
     [Test]
     public async Task Release_takes_out_a_value_kcap_set_and_keeps_the_rest() {
         var path = Tmp.CreateFile("settings.json", """{"banner":"never"}""");

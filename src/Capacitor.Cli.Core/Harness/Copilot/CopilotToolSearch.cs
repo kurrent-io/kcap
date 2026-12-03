@@ -13,7 +13,8 @@ public static class CopilotToolSearch {
         Path.Combine(Path.GetDirectoryName(settingsPath)!, ".kcap-tool-search");
 
     /// <summary>A marker that cannot be written only costs the revert on remove, so it never fails the edit. A value
-    /// the user turned off drops the marker, or a <c>true</c> they set again later would read as kcap's.</summary>
+    /// the user turned off drops the marker, or a <c>true</c> they set again later would read as kcap's and remove
+    /// would take it out; a marker that cannot be dropped is therefore <see cref="SettingsEdit.Failed"/>.</summary>
     public static SettingsEdit Enable(string settingsPath) {
         var userTurnedOff = false;
 
@@ -29,10 +30,17 @@ public static class CopilotToolSearch {
             return true;
         });
 
-        try {
-            if (edit == SettingsEdit.Changed) File.WriteAllText(MarkerPath(settingsPath), "1");
-            else if (userTurnedOff) File.Delete(MarkerPath(settingsPath));
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        if (edit == SettingsEdit.Changed) {
+            try {
+                File.WriteAllText(MarkerPath(settingsPath), "1");
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
+        } else if (userTurnedOff) {
+            try {
+                File.Delete(MarkerPath(settingsPath));
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                return SettingsEdit.Failed;
+            }
+        }
 
         return edit;
     }

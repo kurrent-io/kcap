@@ -1895,6 +1895,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             case SettingsEdit.Unchanged when !refreshOnly && CopilotToolSearch.IsTurnedOff(settings):
                 await env.Stdout.WriteLineAsync(CopilotToolSearchOffLine(settings));
                 break;
+            case SettingsEdit.Failed when CopilotToolSearch.IsTurnedOff(settings):
+                _refreshFailed = true;
+                await env.Stderr.WriteLineAsync($"Warning: {CopilotToolSearchMarkerLine(settings)}");
+                break;
             case SettingsEdit.Malformed or SettingsEdit.Failed:
                 _refreshFailed = true;
                 await env.Stderr.WriteLineAsync(
@@ -1902,6 +1906,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                 break;
         }
     }
+
+    internal static string CopilotToolSearchMarkerLine(string settings) =>
+        $"could not delete {CopilotToolSearch.MarkerPath(settings)}, which marks {CopilotToolSearch.Key} as kcap's; "
+      + "delete it, or removing kcap will take out a value you turn on later.";
 
     internal static string CopilotToolSearchOnLine(string settings) =>
         $"Copilot tool search turned on ({CopilotToolSearch.Key} in {settings}): Copilot now loads the tools of every MCP server, "
