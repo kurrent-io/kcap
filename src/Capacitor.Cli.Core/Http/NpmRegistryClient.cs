@@ -13,10 +13,13 @@ namespace Capacitor.Cli.Core.Http;
 /// address — the registration sets it.</para>
 /// </summary>
 public sealed class NpmRegistryClient(HttpClient http) : IReleaseFeed {
+    /// <summary>Where the dist-tags are read, relative to the registry.</summary>
+    public const string PackagePath = "@kurrent/kcap/";
+
     /// <summary>The version a dist-tag currently points at.</summary>
     public async Task<NpmDistTag> GetDistTagAsync(string channel, CancellationToken ct) {
         try {
-            using var resp = await http.GetAsync($"@kurrent/kcap/{channel}", ct);
+            using var resp = await http.GetAsync(PackagePath + channel, ct);
             if (!resp.IsSuccessStatusCode) return new(false, null);
 
             var body = await resp.Content.ReadAsStringAsync(ct);

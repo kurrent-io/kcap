@@ -206,7 +206,7 @@ public static class CapacitorHttpServices {
 
             // npm's own token for the registry, so a private one answers the update check as it answers npm.
             var home = sp.GetService<UserHome>() ?? UserHome.FromEnvironment();
-            if (NpmrcAuthToken.Read(c.BaseAddress, home, Environment.GetEnvironmentVariable) is { } token)
+            if (NpmrcAuthToken.Read(new Uri(c.BaseAddress, NpmRegistryClient.PackagePath), home, Environment.GetEnvironmentVariable) is { } token)
                 c.DefaultRequestHeaders.Authorization = new("Bearer", token);
         }).ConfigurePrimaryHttpMessageHandler(FailFastConnect.Handler);
 

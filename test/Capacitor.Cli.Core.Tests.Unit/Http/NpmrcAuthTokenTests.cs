@@ -2,8 +2,8 @@ using Capacitor.Cli.Core.Http;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Http;
 
-/// <summary>The token is the one npm would send the registry: the most specific matching entry, with its
-/// environment references expanded.</summary>
+/// <summary>The token is the one npm would send the request: the most specific matching entry holding a token,
+/// with its environment references expanded; hosts match in any case, paths exactly.</summary>
 public class NpmrcAuthTokenTests {
     static string? Env(string name) => name == "NPM_TOKEN" ? "from-env" : null;
 
@@ -21,6 +21,11 @@ public class NpmrcAuthTokenTests {
     [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=${NPM_TOKEN}", "from-env")]
     [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=${UNSET}", null)]
     [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=${UNSET?}", null)]
+    [Arguments("https://npm.example.com/repo/", "//npm.example.com/:_authToken=host\n//npm.example.com/repo/:_authToken=${UNSET?}", "host")]
+    [Arguments("https://npm.example.com/repo/", "//npm.example.com/:_authToken=host\n//npm.example.com/repo/:_authToken=", "host")]
+    [Arguments("https://npm.example.com/repo/", "//npm.example.com/:_authToken=host\n//npm.example.com/repo/:_authToken=${UNSET}", null)]
+    [Arguments("https://npm.example.com/private/", "//npm.example.com/Private/:_authToken=other-path", null)]
+    [Arguments("https://npm.example.com/mirror/@kurrent/kcap/", "//npm.example.com/mirror/@kurrent/:_authToken=scoped", "scoped")]
     [Arguments("https://npm.example.com/", "; //npm.example.com/:_authToken=commented", null)]
     [Arguments("https://npm.example.com/", "_authToken=unscoped", null)]
     public async Task The_most_specific_entry_for_the_registry_supplies_the_token(string registry, string npmrc, string? expected) =>

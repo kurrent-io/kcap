@@ -2,24 +2,24 @@ using System.Text;
 
 namespace Capacitor.Cli.Core.Http;
 
-/// <summary>The bearer token npm itself sends a registry: the user config's <c>//host/path/:_authToken</c> entry
-/// with the longest path covering the registry, its <c>${VAR}</c> references expanded.</summary>
+/// <summary>The bearer token npm itself sends a request: the user config's <c>//host/path/:_authToken</c> entry
+/// with the longest path covering the request's URL, its <c>${VAR}</c> references expanded.</summary>
 public static class NpmrcAuthToken {
     const string Suffix = ":_authToken";
 
     /// <summary>Reads the file npm reads: <c>npm_config_userconfig</c> when set, otherwise <c>~/.npmrc</c>.</summary>
-    public static string? Read(Uri registry, UserHome home, Func<string, string?> env) {
+    public static string? Read(Uri request, UserHome home, Func<string, string?> env) {
         var path = Named(env("npm_config_userconfig")) ?? Named(env("NPM_CONFIG_USERCONFIG")) ?? Path.Combine(home.Path, ".npmrc");
 
         try {
-            return Find(registry, File.ReadAllText(path), env);
+            return Find(request, File.ReadAllText(path), env);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
             return null;
         }
     }
 
-    public static string? Find(Uri registry, string npmrc, Func<string, string?> env) {
-        var    target  = $"//{registry.Authority}{registry.AbsolutePath.TrimEnd('/')}/";
+    public static string? Find(Uri request, string npmrc, Func<string, string?> env) {
+        var    target  = $"//{request.Authority}{request.AbsolutePath.TrimEnd('/')}/";
         string? token  = null;
         var    matched = -1;
 
@@ -31,14 +31,18 @@ public static class NpmrcAuthToken {
             var key = line[..equals].Trim();
             if (!key.StartsWith("//", StringComparison.Ordinal) || !key.EndsWith(Suffix, StringComparison.Ordinal)) continue;
 
-            var scope = key[..^Suffix.Length].TrimEnd('/') + "/";
-            if (scope.Length <= matched || !target.StartsWith(scope, StringComparison.OrdinalIgnoreCase)) continue;
+            var scope = HostLowered(key[..^Suffix.Length].TrimEnd('/') + "/");
+            if (scope.Length <= matched || !target.StartsWith(scope, StringComparison.Ordinal)) continue;
 
-            token   = Expand(Unquote(line[(equals + 1)..].Trim()), env);
+            // An empty token gives way to a shorter path's, as in npm.
+            var value = Expand(Unquote(line[(equals + 1)..].Trim()), env);
+            if (value is "") continue;
+
+            token   = value;
             matched = scope.Length;
         }
 
-        return string.IsNullOrEmpty(token) ? null : token;
+        return token;
     }
 
     // An unset ${VAR} stops npm with an error, so it yields no token here; ${VAR?} reads as empty.
@@ -57,6 +61,12 @@ public static class NpmrcAuthToken {
         }
 
         return expanded.Append(value, at, value.Length - at).ToString();
+    }
+
+    // Hosts compare in any case; paths do not.
+    static string HostLowered(string scope) {
+        var slash = scope.IndexOf('/', 2);
+        return scope[..slash].ToLowerInvariant() + scope[slash..];
     }
 
     static string Unquote(string value) =>
