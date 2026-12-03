@@ -363,6 +363,9 @@ internal record AgentInstance(
 
     public AgentPostureState Posture { get; init; } = new();
 
+    /// <summary>Launched into a group chat: with a posture, the context tools or a shared workspace.</summary>
+    public bool InGroup { get; init; }
+
     /// <summary>
     /// Reason string sent to the server when ending the AgentSession. Defaults to
     /// "agent_exited" (claude exited on its own); HandleStopAgent flips it to
@@ -3703,6 +3706,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 ContextBridge       = contextBridge,
                 ContextServer       = contextServer,
                 Posture             = new AgentPostureState(PostureOf(cmd)),
+                InGroup             = cmd.Posture is not null || cmd.ContextTools is { Length: > 0 } || work == WorkLocation.Shared,
                 BorrowedSnapshotSource = borrowedSnapshotSource,
                 Placement           = placement,
                 Kind                = cmd.Kind,       // flow identity + kind for LiveAgents/status report
@@ -6595,10 +6599,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             LogAcpForwarderFaulted(ex, agent.Id);
         }
 
-        // An agent left running unrecorded would hold its turns open until the server's inactivity bound; failing it lets
-        // the server see it stopped. A reopened transcript still awaiting acceptance is its resume's to refuse. Run apart,
+        // A group participant left running unrecorded would hold the group's turns open until the server's inactivity
+        // bound; failing it lets the server see it stopped. Any other agent keeps running unrecorded, the forwarder's
+        // warning its only trace. A reopened transcript still awaiting acceptance is its resume's to refuse. Run apart,
         // since the teardown waits for this forwarder's own task.
-        if (forwarder.RefusedByServer && !ct.IsCancellationRequested && !agent.TryRefuseReopenedTranscript() && !Ending(agent)) {
+        if (forwarder.RefusedByServer && !ct.IsCancellationRequested && !agent.TryRefuseReopenedTranscript() && agent.InGroup
+         && !Ending(agent)) {
             LogAcpTranscriptRejected(agent.Id);
             _ = Task.Run(() => Ending(agent) ? Task.CompletedTask : FailEnvelopeSourcedLaunchAsync(agent.Id, TranscriptRejectedReason),
                 CancellationToken.None);
