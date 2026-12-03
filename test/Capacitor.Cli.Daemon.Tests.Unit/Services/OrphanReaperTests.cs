@@ -277,4 +277,38 @@ public class OrphanReaperTests {
         await reaper.ReapOnceAsync();
         await Assert.That(store.ReadAll().Any(r => r.AgentId == "legacy-live")).IsFalse();
     }
+
+    /// <summary>A spared record's warning names why its live process could not be compared: an unreadable
+    /// identity, as for a process mid-exit, is retried; only a record under another token scheme needs an operator.</summary>
+    [Test]
+    [Arguments(false, "identity is unreadable")]
+    [Arguments(true, "recorded under another token scheme")]
+    public async Task A_spared_macos_record_says_why_its_identity_could_not_be_compared(bool tokenReadable, string expected) {
+        if (!OperatingSystem.IsMacOS()) return;
+
+        var store = NewStore();
+        using var dummy = DummyProcess.StartSleep(30);
+        store.Write(new AgentPidRecord("spared", dummy.Pid, "tk:1", PidIdentityKind.Present,
+            "Default", "claude", null, null, _daemonId, "old-epoch", DateTimeOffset.UtcNow));
+
+        var log    = new CaptureLogger();
+        var reaper = new OrphanReaper(store, daemonId: _daemonId, currentEpoch: "new-epoch", log, time: TimeProvider.System,
+            captureToken: pid => tokenReadable ? ProcessIdentity.Capture(pid) : null);
+        await reaper.ReapOnceAsync();
+
+        var warning = log.Messages.Single(m => m.StartsWith("OrphanReaper:", StringComparison.Ordinal) && m.Contains("spared", StringComparison.Ordinal));
+        await Assert.That(warning).Contains(expected);
+        await Assert.That(warning).DoesNotContain(tokenReadable ? "identity is unreadable" : "another token scheme");
+
+        dummy.Kill();
+        dummy.WaitForExit(TimeSpan.FromSeconds(5));
+    }
+
+    sealed class CaptureLogger : ILogger {
+        public List<string> Messages { get; } = [];
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter)
+            => Messages.Add(formatter(state, exception));
+    }
 }
