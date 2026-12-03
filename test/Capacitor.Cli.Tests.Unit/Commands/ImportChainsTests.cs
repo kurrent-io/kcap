@@ -5,6 +5,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Transcripts;
+using Capacitor.Cli.Tests.Unit.Capture;
 using WireMock.Matchers;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
@@ -19,8 +20,9 @@ public class ImportChainsTests : IDisposable {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
     // These tests exercise chaining and repo resolution, not profile selection.
-    ImportCommand Import() =>
-        new(Config.Root, Resolutions.None(Config.Root), Home, TestHarnesses.Under(Home), new FixedCapacitorHttpClient(), router: new GitProviderRouter(), time: TimeProvider.System, console: new TestImportTerminal().Console);
+    ImportCommand Import(TimeProvider? redactionClock = null) =>
+        new(Config.Root, Resolutions.None(Config.Root), Home, TestHarnesses.Under(Home), new FixedCapacitorHttpClient(), router: new GitProviderRouter(), time: TimeProvider.System, console: new TestImportTerminal().Console,
+            redactionClock: redactionClock);
     readonly WireMockServer _server  = WireMockServer.Start();
     // TUnit creates a new class instance per test, so _tempDir is always unique.
     readonly TempDir _tmp     = new();
@@ -246,6 +248,39 @@ public class ImportChainsTests : IDisposable {
         var end = _server.LogEntries.Single(e => e.RequestMessage.Path == "/hooks/session-end/claude");
         var body = JsonNode.Parse(end.RequestMessage.Body!)!;
         await Assert.That(body["ended_at"]?.GetValue<string>()).IsEqualTo("2026-03-15T10:00:00.0000000+00:00");
+    }
+
+    /// <summary>A session stopped at a line its import could not redact in time is left open, and marked delivered up to
+    /// that line so the next import starts there.</summary>
+    [Test]
+    public async Task A_session_stopped_at_a_line_it_cannot_redact_in_time_stays_open_and_resumes_there() {
+        StubAllHookEndpoints();
+        var session = MakeNew("held", 3);
+        _server.Given(Request.Create().WithPath($"/api/sessions/{session.SessionId}/last-line").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"last_line_number":0}"""));
+        var errors = new List<string>();
+        var events = new ImportCommand.ChainWorkerEvents {
+            OnSessionStarted      = (_, _) => { },
+            OnSubagentStarted     = (_, _, _) => { },
+            OnSubagentFinished    = (_, _, _, _) => { },
+            OnSessionProgress     = (_, _, _) => { },
+            OnSessionErrored      = (_, _, message) => errors.Add(message),
+            OnSessionWarning      = (_, _, _) => { },
+            OnSessionEnded        = (_, _, _, _) => { },
+            OnTitleTaskReady      = _ => { },
+            OnBackgroundWorkReady = _ => { },
+        };
+
+        using var client = new HttpClient();
+        var result = await Import(RecordingBudgetStall.After(File.ReadLines(session.FilePath).First()))
+            .ImportChainsAsync(client, _server.Url!, [[session]], events, CancellationToken.None);
+
+        await Assert.That(result.Errored).IsEqualTo(1);
+        await Assert.That(errors.Single()).Contains("could not be redacted in time");
+        await Assert.That(_server.LogEntries.Any(e => e.RequestMessage.Path.StartsWith("/hooks/session-end", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(_server.LogEntries.Single(e => e.RequestMessage.Path == "/hooks/transcript").RequestMessage.Body)
+            .Contains("\"line_numbers\":[0]");
+        await Assert.That(TranscriptImportLedger.Load(Config.Root).ResumeFrom(_server.Url!, session.SessionId, 0)).IsEqualTo(1);
     }
 
     [Test]
