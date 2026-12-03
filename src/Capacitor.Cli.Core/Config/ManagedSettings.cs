@@ -76,12 +76,14 @@ public sealed class ManagedSettings {
             }
 
             if (profile["hosts"] is JsonObject hosts) {
+                var droppedHost = false;
                 foreach (var (key, host) in hosts.ToList()) {
                     if (host is JsonValue h && h.TryGetValue<string>(out var url) && !HostsSettings.IsValid(url))
-                        dropped = hosts.Remove(key) | dropped;
+                        droppedHost = hosts.Remove(key) | droppedHost;
                 }
 
-                if (dropped && hosts.Count == 0) profile.Remove("hosts");
+                if (droppedHost && hosts.Count == 0) profile.Remove("hosts");
+                dropped |= droppedHost;
             }
 
             // Nor does it declare a profile it alone put there.

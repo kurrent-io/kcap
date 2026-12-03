@@ -153,6 +153,8 @@ public class ManagedSettingsTests {
         await Assert.That(managed.DeclaresProfile("other")).IsFalse();
         await Assert.That(managed.Apply(User(new() { Hosts = new() { DesktopAppFeed = "https://mine.example/feed" } }))
             .Profiles["default"].Hosts!.DesktopAppFeed).IsEqualTo("https://mine.example/feed");
+        await Assert.That(Parse("""{"profiles":{"team":{"default_visibility":"nope","hosts":{}}}}""").DeclaresProfile("team"))
+            .IsTrue().Because("an empty object management supplied is kept whatever else was dropped");
     }
 
     /// Writers canonicalise a server address, so the managed one can come back without its trailing slash.
