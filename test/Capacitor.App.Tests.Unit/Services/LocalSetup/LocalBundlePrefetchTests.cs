@@ -29,8 +29,10 @@ public class LocalBundlePrefetchTests {
         public FakeKcapCli Cli() => new() {
             LocalFetchBehavior = async (onLine, interrupt) => {
                 Print = onLine;
-                Spawned.TrySetResult();
+                // Registered before Spawned is signalled: a test that cancels as soon as the fetch is up must find
+                // Interrupted already completed.
                 await using (interrupt.Register(() => Interrupted.TrySetResult())) {
+                    Spawned.TrySetResult();
                     await Task.WhenAny(Interrupted.Task, Release.Task);
                 }
                 return new StreamingResult(interrupt.IsCancellationRequested ? 130 : 0, false, []);
