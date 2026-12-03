@@ -262,10 +262,14 @@ The server branch merges first.
   - Measured with the AOT binary on a loaded Mac, 60 runs each: the `PostToolUse` hook took a median of 27.6 ms with the socket listening and 27.1 ms with none. The hook also runs async in Claude, so the notice goes on every call, and no held-prompt marker was added.
   - Tests in `PermissionRequestSteeringTests` and `ClaudeHookSteeringSettledTests`, against `FakeSteeringSocket` on the temp daemons directory's steering socket. One checks that the hook keeps its side of the connection open while it waits, which the daemon would otherwise read as the terminal's deny. Each was seen failing against an inversion of the code it pins.
   - Commit: `Send a terminal session's prompts to its steering daemon`
-- [ ] **C4. The daemon interrupts.**
-  - The controls from `/attach` go on the registration.
-  - `ModAttachedAgentRuntime` turns Escape into an interrupt, as described in "How an interrupt reaches the turn": deny with interrupt for a held prompt, otherwise queue it unless the mod is idle, and expire it after 10 s. `/next` carries `interrupt`.
-  - `/interrupted` withdraws the session's held prompts when the turn was aborted.
+- [x] **C4. The daemon interrupts.**
+  - `/attach` takes `controls`: at most 16 tokens, each up to 32 letters, digits, `_`, `-` or `.`. With `interrupt` among them, the registration carries `Controls: ["interrupt"]` on every announcement, a restarted daemon's included. The attachment file keeps the flag; a file written before it reads as no controls until the mod attaches again.
+  - The server's Escape for an attached agent goes to `ModAttachments.TakeKey`, ahead of the hosted agents. Every other key is dropped.
+    - **A prompt is held for the agent:** the broker's `Interrupt` settles all of them, its subagents' too, as a deny with source `interrupted`, owing nothing. The hook prints a deny with the message "Interrupted in kcap" and `interrupt: true`. The server's card is cancelled, as when the agent goes away.
+    - **The mod's last poll was idle:** the interrupt is dropped.
+    - **Otherwise:** the runtime queues it. A busy poll carries `{"interrupt":true}`, unless a prompt held since then takes it. An idle poll drops it, and it expires after 10 s.
+  - `/interrupted` takes `aborted` or `no_turn`. An aborted turn, reported by the attached process, interrupts the prompts still held for the agent.
+  - Tests in `ModAttachmentsTests`, `SteeringPermissionRouteTests` (over a real socket), `SteeringEndpointTests`, `PermissionPromptBrokerTests` and the Core wire tests. Each was seen failing against an inversion of the code it pins.
   - Commit: `Interrupt a steered session's turn from kcap`
 - [ ] **C5. The mod.**
   - The typings get `turn.abort` and the `turnId` of `turn.start`.
