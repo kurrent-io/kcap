@@ -163,9 +163,7 @@ public partial class App : Application {
         _usage       = new DesktopUsage(_telemetry);
         _foreignHttp = new ServiceCollection().AddAppForeignHttp(_config, _serverEnv).BuildValidated();
         if (_telemetry.Enabled || _telemetry.Paused)
-            _telemetry.AddSharedProperty("logged_in",
-                DesktopTelemetryLogin.LoggedInAsync(_foreignHttp.GetRequiredService<TokenStore>(), telemetryProfile.ProfileName)
-                    .GetAwaiter().GetResult());
+            _telemetry.AddSharedProperty("logged_in", TelemetryLoggedInAsync(telemetryProfile).GetAwaiter().GetResult());
 #pragma warning disable RS0030 // the one store the ban points every other site at
         _appState = new AppStateStore(_config.Path("app-state.json"));
 #pragma warning restore RS0030
@@ -2230,8 +2228,15 @@ public partial class App : Application {
     async Task RefreshAfterReauthAsync() {
         _home?.NotifySignInCompleted();
         _serverClients?.NotifySignInCompleted();
+        // Resolved afresh: the wizard may have created the profile since launch.
+        if (_telemetry.Enabled || _telemetry.Paused)
+            _telemetry.AddSharedProperty("logged_in",
+                await TelemetryLoggedInAsync(DesktopTelemetryProfile.Resolve(_config, _serverEnv, _localRoot)).ConfigureAwait(true));
         if (_service is not null) await _service.RestartLoopAsync().ConfigureAwait(true);
     }
+
+    Task<bool> TelemetryLoggedInAsync(DesktopTelemetryProfile profile) =>
+        DesktopTelemetryLogin.LoggedInAsync(_foreignHttp.GetRequiredService<TokenStore>(), profile.ProfileName);
 
     /// Fire-and-forget from the dialog's Closed handler — nothing may block the UI close. The
     /// quiesce is what stops a still-running attempt from committing after the window is gone.
