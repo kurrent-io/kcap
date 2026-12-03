@@ -15,9 +15,10 @@ public class CodexLauncherTests {
     // Review-flow arg tests must be deterministic w.r.t. the developer's real
     // ~/.codex/config.toml, so the inherited-server seam defaults to empty. Tests that
     // exercise the isolation pass inject an explicit inherited list.
-    CodexLauncher NewLauncher() =>
+    CodexLauncher NewLauncher(string? codexVersion = "0.172.0") =>
         new(new DaemonConfig { CodexPath = "codex" }, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static _ => []
+            ReadInheritedMcpServers = static _ => [],
+            ReadCodexVersion        = () => codexVersion,
         };
 
     static LauncherContext NewCtx(
@@ -816,6 +817,28 @@ public class CodexLauncherTests {
         await Assert.That(args).DoesNotContain($"mcp_servers.kcap-plans.{SessionLookupEnvVars}");
     }
 
+    /// <summary>`mcp_servers.&lt;name&gt;.env_vars` arrived in Codex 0.47.0, and an older Codex fails the whole launch on a key
+    /// it does not know: the lookup is forwarded only to a Codex known to take it, never to one whose version is unknown.</summary>
+    [Test]
+    [Arguments("0.46.0", false)]
+    [Arguments("0.47.0", true)]
+    [Arguments("0.172.0", true)]
+    [Arguments(null, false)]
+    public async Task The_session_lookup_is_forwarded_only_to_a_codex_that_supports_env_vars(string? version, bool forwarded) {
+        WriteCodexConfig("""
+            [mcp_servers.kcap-plans]
+            command = "kcap"
+            args = ["mcp", "plans"]
+            """);
+
+        var hosted   = NewLauncher(version).BuildArgs(NewCtx()).Args;
+        var reviewer = NewFlowResultLauncher(version).BuildArgs(NewFlowCtx(["kcap-sessions"])).Args;
+
+        await Assert.That(hosted.Any(a => a.Contains(".env_vars=", StringComparison.Ordinal))).IsEqualTo(forwarded);
+        await Assert.That(reviewer.Any(a => a.Contains(".env_vars=", StringComparison.Ordinal))).IsEqualTo(forwarded);
+        await Assert.That(reviewer).Contains("mcp_servers.kcap-sessions.enabled=true");
+    }
+
     [Test]
     public async Task Codex_launcher_supports_unattended() {
         await Assert.That(NewLauncher().SupportsUnattended).IsTrue();
@@ -823,9 +846,10 @@ public class CodexLauncherTests {
 
     // === D-c: definition MCP allowlist materialization ===
 
-    CodexLauncher NewFlowResultLauncher() =>
+    CodexLauncher NewFlowResultLauncher(string? codexVersion = "0.172.0") =>
         new(new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" }, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
-            ReadInheritedMcpServers = static _ => []
+            ReadInheritedMcpServers = static _ => [],
+            ReadCodexVersion        = () => codexVersion,
         };
 
     static LauncherContext NewFlowCtx(string[]? allowlist) => new(

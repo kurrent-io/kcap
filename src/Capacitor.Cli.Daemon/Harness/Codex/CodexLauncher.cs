@@ -75,6 +75,16 @@ internal sealed partial class CodexLauncher(
     internal Func<LauncherContext, IReadOnlyList<InheritedMcpServer>> ReadInheritedMcpServers { get; init; } =
         ctx => ListLaunchServers(config, harnesses, ctx);
 
+    /// <summary>The installed Codex's version, or null when it cannot be read. Probed per launch, and only by a launch
+    /// that would forward the session lookup, so a Codex upgraded under a running daemon is seen.</summary>
+    internal Func<string?> ReadCodexVersion { get; init; } = () => {
+        try {
+            return new VendorVersionResolver(config.Binaries).Resolve(config.CodexPath);
+        } catch (InvalidOperationException) {
+            return null;
+        }
+    };
+
     static IReadOnlyList<InheritedMcpServer> ListLaunchServers(DaemonConfig config, HarnessRegistry harnesses, LauncherContext ctx) {
         var overlay = new Dictionary<string, string>(StringComparer.Ordinal);
         var remove  = ctx.Account is { } account ? VendorHomeEnv.Apply(overlay, "codex", account, config.Home) : [];
@@ -410,6 +420,8 @@ internal sealed partial class CodexLauncher(
     void AddAllowlistServers(List<string> args, LauncherContext ctx, bool appServer) {
         if (string.IsNullOrWhiteSpace(config.ServerUrl) || string.IsNullOrWhiteSpace(config.CapacitorPath)) return;
 
+        var envVars = new Lazy<bool>(TakesEnvVars);
+
         foreach (var name in ctx.McpAllowlist ?? []) {
             var descriptor = KcapMcpRegistry.Resolve(name);
 
@@ -438,8 +450,10 @@ internal sealed partial class CodexLauncher(
             args.Add($"mcp_servers.{id}.args=[{argsList}]");
             args.Add("-c");
             args.Add($"mcp_servers.{id}.env={{{ProfileOverrides.UrlVar}={TomlString(config.ServerUrl)}}}");
-            args.Add("-c");
-            args.Add($"mcp_servers.{id}.{SessionLookupEnvVars}");
+            if (envVars.Value) {
+                args.Add("-c");
+                args.Add($"mcp_servers.{id}.{SessionLookupEnvVars}");
+            }
             AddAppServerApprovalMode(args, id, appServer);
         }
     }
@@ -452,12 +466,25 @@ internal sealed partial class CodexLauncher(
             HostedAgent.DaemonAgentIdVar, DaemonNameResolver.NameVar, DaemonStore.DaemonsDirEnvVar, ConfigRoot.ConfigDirEnvVar,
         }.Select(TomlString))}]";
 
+    /// <summary>The Codex release that added <c>mcp_servers.&lt;name&gt;.env_vars</c>; an older one fails the launch on the key.</summary>
+    internal const string EnvVarsSince = "0.47.0";
+
+    /// <summary>Whether the installed Codex is known to take <c>env_vars</c>; an unreadable version is not.</summary>
+    bool TakesEnvVars() {
+        var version = ReadCodexVersion();
+        if (version is not null && PrereleaseSemver.Compare(version, EnvVarsSince) >= 0) return true;
+
+        LogSessionLookupWithheld(version ?? "unknown");
+        return false;
+    }
+
     /// <summary>Only for the kcap servers the config defines: Codex rejects an override of a server with no transport.</summary>
     void ForwardSessionLookupToConfiguredServers(List<string> args, LauncherContext ctx) {
         var defined = CodexConfigToml.ReadMcpServerNames(PathsFor(ctx.Account).ConfigToml).ToHashSet(StringComparer.Ordinal);
+        var envVars = new Lazy<bool>(TakesEnvVars);
 
         foreach (var server in KcapMcpServers.ForCodex) {
-            if (!defined.Contains(server.Name)) continue;
+            if (!defined.Contains(server.Name) || !envVars.Value) continue;
 
             args.Add("-c");
             args.Add($"mcp_servers.{server.Name}.{SessionLookupEnvVars}");
@@ -627,6 +654,9 @@ internal sealed partial class CodexLauncher(
             return false;
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Codex {Version} is not known to take mcp_servers env_vars (added in " + EnvVarsSince + "); its kcap MCP servers get no session lookup")]
+    partial void LogSessionLookupWithheld(string version);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Failed to overlay .codex settings for agent {AgentId} (continuing)")]
     partial void LogOverlayFailed(Exception ex, string agentId);
