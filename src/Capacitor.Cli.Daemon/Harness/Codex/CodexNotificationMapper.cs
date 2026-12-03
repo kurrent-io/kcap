@@ -3,6 +3,7 @@ using System.Text;
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Models.Transcripts.Harness.Codex;
+using Capacitor.Models.Transcripts.UserMessages;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Harness.Codex;
@@ -68,7 +69,7 @@ internal sealed partial class CodexNotificationMapper {
             case "item/started":              return MapItemStarted(p);
             case "turn/plan/updated":         return MapPlanUpdated(p);
             case "thread/tokenUsage/updated": return MapTokenUsage(p);
-            case "turn/completed":            return MapTurnFailure(p);
+            case "turn/completed":            return MapTurnEnd(p);
 
             // Ephemeral live lane — incremental deltas accumulate into content-so-far.
             case "item/agentMessage/delta":           return EphemeralText(AcpEventKind.AssistantText, p);
@@ -87,10 +88,13 @@ internal sealed partial class CodexNotificationMapper {
         }
     }
 
-    // A turn that fails before producing an item (an unsupported model, a refused account) leaves nothing
-    // else in the session, and Codex fires no Stop hook for it.
-    static IReadOnlyList<AcpEventEnvelope> MapTurnFailure(JsonElement p) {
-        if (p.Obj("turn") is not { } turn || turn.Str("status") != "failed") return None;
+    // A turn that fails before producing an item (an unsupported model, a refused account) or is interrupted leaves
+    // nothing else in the session, and Codex fires no Stop hook for it. An interrupted one records Claude's interrupt
+    // marker, the one the server ends a turn on.
+    static IReadOnlyList<AcpEventEnvelope> MapTurnEnd(JsonElement p) {
+        if (p.Obj("turn") is not { } turn) return None;
+        if (turn.Str("status") == "interrupted") return One(InterruptMarker());
+        if (turn.Str("status") != "failed") return None;
 
         var text = turn.Obj("error")?.Str("message") is { Length: > 0 } message
             ? $"Codex could not finish the turn: {(message.Length > 500 ? message[..500] + "…" : message)}"
@@ -98,6 +102,9 @@ internal sealed partial class CodexNotificationMapper {
 
         return One(new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: text));
     }
+
+    public static AcpEventEnvelope InterruptMarker() =>
+        new(Kind: AcpEventKind.UserMessage, Text: UserPromptDisplay.InterruptMarker);
 
     // ── Canonical: completed items are the one authoritative event per item ─────────────────────
     IReadOnlyList<AcpEventEnvelope> MapItemCompleted(JsonElement p) {

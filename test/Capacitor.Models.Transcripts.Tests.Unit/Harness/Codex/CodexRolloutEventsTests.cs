@@ -14,6 +14,23 @@ public class CodexRolloutEventsTests {
     static string Item(string payload, string ts = "2026-08-25T00:00:00Z") =>
         $$"""{"timestamp":"{{ts}}","ordinal":1,"type":"response_item","payload":{{payload}}}""";
 
+    /// <summary>An interrupted turn otherwise leaves nothing in the session, which then reads busy: it records the marker an
+    /// interrupted Claude turn writes, the one the server ends a turn on. A turn replaced by another is not interrupted.</summary>
+    [Test]
+    [Arguments("interrupted", true)]
+    [Arguments("replaced", false)]
+    public async Task An_aborted_turn_records_the_interrupt_marker_only_when_interrupted(string reason, bool marked) {
+        var line = $$$"""{"timestamp":"2026-08-25T00:00:00Z","type":"event_msg","payload":{"type":"turn_aborted","reason":"{{{reason}}}","turn_id":"t1"}}""";
+        var e    = E(line);
+
+        if (!marked) {
+            await Assert.That(e).IsEmpty();
+            return;
+        }
+        await Assert.That(((UserMessageReceived)e.Single().Payload).Content).IsEqualTo("[Request interrupted by user]");
+        await Assert.That(e.Single().EventId).IsEqualTo(TranscriptIds.CodexRecord(line));
+    }
+
     [Test]
     public async Task User_and_assistant_messages_join_their_text_blocks_on_the_line_hash_id() {
         var line = Item("""{"type":"message","role":"user","content":[{"type":"input_text","text":"a"},{"type":"input_text","text":"b"}]}""");

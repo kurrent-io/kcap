@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json;
 using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema;
+using Capacitor.Models.Transcripts.UserMessages;
 using Kurrent.Agent.Schema.Events;
 using static Capacitor.Models.Transcripts.TranscriptText;
 
@@ -275,9 +276,17 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
         "exec_command_end" => ExecEnd(payload, ctx),
         "patch_apply_end"  => PatchEnd(payload, ctx),
         "task_complete"    => TaskComplete(payload, ctx),
+        "turn_aborted"     => TurnAborted(payload, rec),
         "web_search_end"   => WebSearchEnd(payload, ctx),
         _                  => ProjectionResult.Empty,
     };
+
+    // An interrupted turn writes nothing else, so the session would read busy: it records Claude's interrupt marker,
+    // the one the server ends a turn on. A turn another replaced is not interrupted.
+    static ProjectionResult TurnAborted(JsonElement payload, Record rec) =>
+        payload.Str("reason") == "interrupted"
+            ? ProjectionResult.Of([rec.Event(new UserMessageReceived { Timestamp = rec.Ts, Content = UserPromptDisplay.InterruptMarker })])
+            : ProjectionResult.Empty;
 
     static ProjectionResult WebSearchEnd(JsonElement payload, CodexRolloutContext ctx) {
         if (payload.Str("call_id") is { } callId && ctx.EnqueuedWebSearchCallIds.Add(callId))
