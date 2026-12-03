@@ -178,12 +178,15 @@ public class DesktopTelemetryTests {
         await telemetry.FlushAndClose();
 
         await Assert.That(telemetry.Enabled).IsTrue();
-        await Assert.That(handler.Batches.Count).IsEqualTo(3);
         var (firstId, first) = handler.Batches[0];
-        var (lastId, last)   = handler.Batches[^1];
         await Assert.That(first).IsEquivalentTo(new[] { sentBefore });
-        await Assert.That(last).IsEquivalentTo(new[] { resumed });
-        await Assert.That(lastId).IsEqualTo(firstId);
+        // The resume also sends its own report of the switch, stamped now.
+        var after = handler.Batches.Skip(2).ToList();
+        var sent  = after.SelectMany(b => b.Events).ToList();
+        await Assert.That(sent).Contains(resumed);
+        await Assert.That(sent).DoesNotContain(spooled);
+        await Assert.That(sent).DoesNotContain(paused);
+        await Assert.That(after.Select(b => b.Id).Distinct().ToList()).IsEquivalentTo(new List<string> { firstId });
         await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
     }
 
@@ -203,6 +206,90 @@ public class DesktopTelemetryTests {
 
         await Assert.That(telemetry.Enabled).IsFalse();
         await Assert.That(sink.Events).IsEmpty();
+    }
+
+    /// <summary>Switching usage data off sends that switch alone and at once, before the opt-out withdraws the
+    /// send; nothing queued before it goes with it.</summary>
+    [Test]
+    public async Task Switching_off_sends_only_the_switch_before_stopping() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        telemetry.Funnel.EditionOffered();
+
+        telemetry.SwitchOff(UsageDataVia.DesktopSettings);
+
+        await Assert.That(telemetry.Enabled).IsFalse();
+        await Assert.That(sink.Sent.Count).IsEqualTo(1);
+        var sent = sink.Sent[0].Events.Single();
+        await Assert.That(sent.Name).IsEqualTo("usage_data_switched");
+        await Assert.That(sent.Properties["state"]!.GetValue<string>()).IsEqualTo("off");
+        await Assert.That(sent.Properties["via"]!.GetValue<string>()).IsEqualTo("desktop_settings");
+    }
+
+    /// <summary>Switching it back on is the first thing the resumed app sends, under the device id it sent under before.</summary>
+    [Test]
+    public async Task Switching_back_on_reports_the_switch_under_the_same_device_id() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        telemetry.SwitchOff(UsageDataVia.DesktopNotice);
+        TelemetryState.SetEnabled(false, Config.Root);
+
+        TelemetryState.SetEnabled(true, Config.Root);
+        telemetry.OptedIn(Config.Root, UsageDataVia.DesktopNotice);
+
+        await WaitFor(() => sink.Sent.Count >= 2);
+        var (id, events) = sink.Sent[^1];
+        await Assert.That(id).IsEqualTo(sink.Sent[0].DistinctId);
+        await Assert.That(events.Select(e => e.Properties["state"]!.GetValue<string>()).ToList()).IsEquivalentTo(new List<string> { "on" });
+    }
+
+    /// <summary>An opt-in that ends no opt-out switches nothing, so it reports nothing.</summary>
+    [Test]
+    public async Task An_opt_in_while_already_on_reports_nothing() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+
+        TelemetryState.SetEnabled(true, Config.Root);
+        telemetry.OptedIn(Config.Root, UsageDataVia.DesktopSettings);
+        await telemetry.FlushAndClose();
+
+        await Assert.That(sink.Names).DoesNotContain("usage_data_switched");
+    }
+
+    /// <summary>An opt-out already saved elsewhere leaves nothing to switch: the app stops without reporting.</summary>
+    [Test]
+    public async Task Switching_off_after_an_opt_out_saved_elsewhere_reports_nothing() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        TelemetryState.SetEnabled(false, Config.Root);
+
+        telemetry.SwitchOff(UsageDataVia.DesktopSettings);
+
+        await Assert.That(sink.Sent).IsEmpty();
+        await Assert.That(telemetry.Enabled).IsFalse();
+    }
+
+    /// <summary>KCAP_TELEMETRY outranks the saved choice, so saving one switches nothing and reports nothing,
+    /// either way; this process still stops on the opt-out.</summary>
+    [Test, NotInParallel]
+    public async Task A_switch_the_environment_overrides_reports_nothing() {
+        using var env = EnvScope.Exclusive("KCAP_TELEMETRY", "1");
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        await Assert.That(telemetry.Enabled).IsTrue();
+
+        telemetry.SwitchOff(UsageDataVia.DesktopSettings);
+        TelemetryState.SetEnabled(false, Config.Root);
+        TelemetryState.SetEnabled(true, Config.Root);
+        telemetry.OptedIn(Config.Root, UsageDataVia.DesktopSettings);
+        await telemetry.FlushAndClose();
+
+        await Assert.That(sink.Names).DoesNotContain("usage_data_switched");
+        await Assert.That(sink.Sent.SelectMany(f => f.Events)).IsEmpty();
+    }
+
+    static async Task WaitFor(Func<bool> condition) {
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (!condition() && DateTime.UtcNow < deadline) await Task.Delay(20);
     }
 
     /// <summary>A device id deleted and minted again while the app runs is a different device to analytics; sending
@@ -268,7 +355,7 @@ public class DesktopTelemetryTests {
 
     static DateTimeOffset At(int minute) => DateTimeOffset.UnixEpoch.AddMinutes(minute);
 
-    /// <summary>Answers each batch with the next status, recording its distinct id and its events' timestamps.</summary>
+    /// <summary>Answers each batch with the next status, then OK, recording its distinct id and its events' timestamps.</summary>
     sealed class BatchHandler(params HttpStatusCode[] statuses) : HttpMessageHandler {
         public List<(string Id, DateTimeOffset[] Events)> Batches { get; } = [];
 
@@ -277,7 +364,7 @@ public class DesktopTelemetryTests {
             Batches.Add((batch[0]!["properties"]!["distinct_id"]!.GetValue<string>(),
                 [.. batch.Select(e => DateTimeOffset.Parse(e!["timestamp"]!.GetValue<string>(), CultureInfo.InvariantCulture))]));
 
-            return new HttpResponseMessage(statuses[Batches.Count - 1]);
+            return new HttpResponseMessage(Batches.Count <= statuses.Length ? statuses[Batches.Count - 1] : HttpStatusCode.OK);
         }
     }
 

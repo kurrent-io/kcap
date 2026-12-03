@@ -329,3 +329,17 @@ No properties beyond the shared ones.
 | Property | Type | Allowed values | Description |
 | --- | --- | --- | --- |
 | `action` | enum | `stop_agent`, `open_in_web`, `review_pending`, `open_kcap`, `launch_approvals`, `pause_launches`, `resume_launches`, `settings`, `install_cli`, `finish_switching`, `check_updates`, `restart_to_update`, `quit`, `other` | The menu item chosen. |
+
+## `usage_data_switched`
+
+- **Question:** How many people switch usage data off or back on, and from where?
+- **Sources:** cli, desktop
+- **Fires:** A user switches usage data off (sent immediately, before telemetry stops) or back on (sent first after it resumes).
+- **Must not fire:** For environment switches (DO_NOT_TRACK, KCAP_TELEMETRY, CI, dev builds), when the state does not change, or when telemetry was already off.
+- **Volume:** Rare
+- **Read by:** Usage-data consent
+
+| Property | Type | Allowed values | Description |
+| --- | --- | --- | --- |
+| `state` | enum | `off`, `on`, `other` | What usage data was switched to. |
+| `via` | enum | `desktop_settings`, `desktop_notice`, `wizard`, `cli_config`, `other` | Where it was switched. |

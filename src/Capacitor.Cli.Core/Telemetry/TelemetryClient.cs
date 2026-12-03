@@ -43,10 +43,9 @@ public sealed class TelemetryClient(
     public void Abandon() => Drop(latch: true, clearSpool: false);
 
     /// <summary>
-    /// A consent another process withdrew: what is queued or spooled goes, but the client is not shut, so
-    /// events captured after the choice goes back on are sent as usual.
+    /// What is queued or spooled goes, but the client is not shut, so events captured after it are sent as usual.
     /// </summary>
-    void Withdraw() => Drop(latch: false);
+    public void Withdraw() => Drop(latch: false);
 
     void Drop(bool latch, bool clearSpool = true) {
         lock (_discardLock) {

@@ -16,4 +16,7 @@ public interface ITelemetrySink {
     /// <summary>Stops this process sending and drops what it queued, but leaves the spool other processes share:
     /// for a stop that is this process's own, not an opt-out.</summary>
     void Abandon() => Discard();
+
+    /// <summary>Drops what is queued and spooled but stays open, so what is captured next is still sent.</summary>
+    void Withdraw() => Discard();
 }

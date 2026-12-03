@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -68,14 +69,14 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
                 // Raised either way: the switch already moved, and an unsaved choice must move it back.
                 if (saved) {
                     _send = true;
-                    _telemetry.OptedIn(_config);
+                    _telemetry.OptedIn(_config, UsageDataVia.DesktopSettings);
                 }
                 this.RaisePropertyChanged();
                 // A facade off since launch has nothing to resume; one paused in this run sends again now.
                 Hint = !saved ? CouldNotSave : _telemetry.Enabled ? null : TakesEffectOnRelaunch;
             } else {
                 this.RaiseAndSetIfChanged(ref _send, false);
-                Hint = UsageDataNotice.TurnOff(_telemetry, _config, _notice) ? null : UsageDataNotice.NotSaved;
+                Hint = UsageDataNotice.TurnOff(_telemetry, _config, _notice, UsageDataVia.DesktopSettings) ? null : UsageDataNotice.NotSaved;
             }
         }
     }

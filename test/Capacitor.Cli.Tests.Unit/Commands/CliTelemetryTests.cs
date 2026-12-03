@@ -179,29 +179,64 @@ public class CliTelemetryTests {
         await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsNotNull();
     }
 
-    /// <summary>A facade live over a saved opt-out (KCAP_TELEMETRY=1 overrides it) is torn down by
-    /// `config set telemetry off` in the same process: its queue is dropped and its exit flush sends nothing.
+    ConfigCommand ConfigCommandFor(CliTelemetry telemetry) =>
+        new(Config.Root, new FixedCapacitorHttpClient(), telemetry, DaemonStore.FromEnvironment(), TimeProvider.System);
+
+    /// <summary>`config set telemetry off` on a device already sending reports the switch alone, sent before the
+    /// opt-out is saved, then stops this process: what it queued is dropped and its exit flush sends nothing.
     /// The device id stays, so a later opt-in reports as the same device.</summary>
     [Test]
-    public async Task Opting_out_via_config_tears_down_telemetry_in_the_same_process() {
-        var probe = TelemetryProbe.Start("config", Config.Root);
-
-        // Live and holding first_run, or the assertions below pass having exercised nothing.
-        await Assert.That(probe.Telemetry.Enabled).IsTrue();
-        await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsNotNull();
+    public async Task Opting_out_via_config_reports_the_switch_alone_then_stops() {
+        var probe = StartCapturing("config");
         await Assert.That(probe.Names.Contains("first_run")).IsTrue();
+        await Assert.That(ConfigCommand.PreApplyTelemetry(false, Config.Root)).IsFalse();
+        await Assert.That(TelemetryState.PersistedEnabled(Config.Root)).IsNull();
 
-        var exit = await new ConfigCommand(Config.Root, new FixedCapacitorHttpClient(), probe.Telemetry, DaemonStore.FromEnvironment(), TimeProvider.System)
-            .HandleAsync(["config", "set", "telemetry", "off"]);
+        var exit = await ConfigCommandFor(probe.Telemetry).HandleAsync(["config", "set", "telemetry", "off"]);
 
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
-        await Assert.That(probe.Events).IsEmpty();
         await Assert.That(TelemetryState.PersistedEnabled(Config.Root)).IsFalse();
+        await Assert.That(probe.Sink.Sent.Count).IsEqualTo(1);
+        var sent = probe.Sink.Sent[0].Events.Single();
+        await Assert.That(sent.Name).IsEqualTo("usage_data_switched");
+        await Assert.That(sent.Properties["state"]!.GetValue<string>()).IsEqualTo("off");
+        await Assert.That(sent.Properties["via"]!.GetValue<string>()).IsEqualTo("cli_config");
 
-        // The disabled facade must not resurrect anything on the exit-time flush either.
         await probe.Telemetry.FlushAndClose();
-        await Assert.That(probe.Events).IsEmpty();
+        await Assert.That(probe.Sink.Sent.Count).IsEqualTo(1);
+    }
+
+    /// <summary>On a device not yet sending, the opt-out is saved before the facade starts, so the run mints no id,
+    /// shows no notice and reports nothing.</summary>
+    [Test]
+    public async Task Opting_out_via_config_on_a_new_device_starts_nothing() {
+        await Assert.That(ConfigCommand.PreApplyTelemetry(false, Config.Root)).IsFalse();
+        var probe = TelemetryProbe.Start("config", Config.Root);
+
+        await ConfigCommandFor(probe.Telemetry).HandleAsync(["config", "set", "telemetry", "off"]);
+
+        await Assert.That(probe.Telemetry.Enabled).IsFalse();
+        await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsNull();
+        await Assert.That(probe.Sink.Sent).IsEmpty();
+    }
+
+    /// <summary>`config set telemetry on` that ends a saved opt-out is saved before the facade starts, so the run
+    /// comes up live and reports the switch; one that ends none reports nothing.</summary>
+    [Test]
+    [Arguments(false, true)]
+    [Arguments(true, false)]
+    public async Task Opting_in_via_config_reports_only_a_switch(bool wasOn, bool reported) {
+        TelemetryState.SetEnabled(wasOn, Config.Root);
+
+        var switchedOn = ConfigCommand.PreApplyTelemetry(true, Config.Root);
+        var probe      = StartCapturing("config");
+        if (switchedOn) probe.Telemetry.SwitchedOn(UsageDataVia.CliConfig);
+        await ConfigCommandFor(probe.Telemetry).HandleAsync(["config", "set", "telemetry", "on"]);
+
+        await Assert.That(switchedOn).IsEqualTo(reported);
+        var states = probe.Captured("usage_data_switched").Select(e => e.Properties["state"]!.GetValue<string>()).ToList();
+        await Assert.That(states).IsEquivalentTo(reported ? new List<string> { "on" } : []);
     }
 
     /// <summary>A dev build or CI run comes up off over a saved opt-in, and never builds the sink it would ship through.</summary>

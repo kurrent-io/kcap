@@ -51,6 +51,8 @@ public class UsageDataStepViewModelTests {
         await Assert.That(notice.Visible).IsFalse();
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
         await Assert.That(TelemetryState.PersistedEnabled(Config.Root) == false).IsTrue();
+        await Assert.That(probe.Sink.Sent.SelectMany(f => f.Events).Select(e => e.Properties["via"]!.GetValue<string>()).ToList())
+            .IsEquivalentTo(new List<string> { "wizard" });
     }
 
     [Test]

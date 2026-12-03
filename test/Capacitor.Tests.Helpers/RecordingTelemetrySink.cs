@@ -24,8 +24,16 @@ public sealed class RecordingTelemetrySink : ITelemetrySink {
         lock (_events) _events.Add(e);
     }
 
+    readonly List<(string DistinctId, IReadOnlyList<TelemetryEvent> Events)> _sent = [];
+
+    /// <summary>Each flush's distinct id and what was queued when it ran, in order.</summary>
+    public IReadOnlyList<(string DistinctId, IReadOnlyList<TelemetryEvent> Events)> Sent {
+        get { lock (_events) return [.. _sent]; }
+    }
+
     public Task<bool> FlushAsync(string distinctId, TimeSpan budget) {
         Flushes++;
+        lock (_events) _sent.Add((distinctId, [.. _events]));
 
         return Task.FromResult(true);
     }
@@ -35,6 +43,10 @@ public sealed class RecordingTelemetrySink : ITelemetrySink {
 
     public void Discard() {
         Discarded = true;
+        lock (_events) _events.Clear();
+    }
+
+    public void Withdraw() {
         lock (_events) _events.Clear();
     }
 

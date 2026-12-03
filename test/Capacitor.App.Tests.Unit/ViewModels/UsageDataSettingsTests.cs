@@ -39,7 +39,15 @@ public class UsageDataSettingsTests {
         await Assert.That(notice.Visible).IsFalse();
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
         await Assert.That(TelemetryState.PersistedEnabled(Config.Root) == false).IsTrue();
+        await Assert.That(Switches(probe)).IsEquivalentTo(new List<string> { "off desktop_notice" });
     }
+
+    /// The usage_data_switched reports sent, as "state via".
+    static List<string> Switches(TelemetryProbe probe) => [
+        .. probe.Sink.Sent.SelectMany(f => f.Events).Concat(probe.Events).Distinct()
+            .Where(e => e.Name == "usage_data_switched")
+            .Select(e => $"{e.Properties["state"]!.GetValue<string>()} {e.Properties["via"]!.GetValue<string>()}"),
+    ];
 
     [Test]
     public async Task The_settings_switch_reads_and_writes_the_shared_flag() {
@@ -59,6 +67,7 @@ public class UsageDataSettingsTests {
         await Assert.That(TelemetryState.PersistedEnabled(Config.Root) == true).IsTrue();
         await Assert.That(probe.Telemetry.Enabled).IsTrue();
         await Assert.That(privacy.Hint).IsNull();
+        await Assert.That(Switches(probe)).IsEquivalentTo(new List<string> { "off desktop_settings", "on desktop_settings" });
     }
 
     /// <summary>A facade that started opted out has nothing to resume, so the switch says the next launch sends.</summary>

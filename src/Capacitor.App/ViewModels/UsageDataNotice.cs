@@ -2,6 +2,7 @@ using System.Reactive;
 using System.Reactive.Linq;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -59,14 +60,14 @@ public sealed class UsageDataNotice : ReactiveObject {
     }
 
     /// <returns>Whether the opt-out was saved.</returns>
-    public bool TurnOff() => TurnOff(_telemetry, _config, this);
+    public bool TurnOff(UsageDataVia via = UsageDataVia.DesktopNotice) => TurnOff(_telemetry, _config, this, via);
 
     /// Saves the opt-in every kcap process reads, then lets this process send what it held.
     /// <returns>Whether it was saved; an unsaved one sends nothing.</returns>
-    public bool TurnOn() {
+    public bool TurnOn(UsageDataVia via = UsageDataVia.DesktopNotice) {
         if (!TelemetryState.SetEnabled(true, _config)) return false;
 
-        _telemetry.OptedIn(_config);
+        _telemetry.OptedIn(_config, via);
         Acknowledge();
 
         return true;
@@ -81,8 +82,8 @@ public sealed class UsageDataNotice : ReactiveObject {
     /// Stops this process first, whose queue the saved flag alone would not stop, then saves the opt-out
     /// every kcap process reads. An unsaved one keeps the notice up, saying so.
     /// <returns>Whether the opt-out was saved.</returns>
-    internal static bool TurnOff(CliTelemetry telemetry, ConfigRoot config, UsageDataNotice notice) {
-        telemetry.DiscardAndDisable();
+    internal static bool TurnOff(CliTelemetry telemetry, ConfigRoot config, UsageDataNotice notice, UsageDataVia via) {
+        telemetry.SwitchOff(via);
         var saved = TelemetryState.SetEnabled(false, config);
 
         if (saved) notice.Hide();

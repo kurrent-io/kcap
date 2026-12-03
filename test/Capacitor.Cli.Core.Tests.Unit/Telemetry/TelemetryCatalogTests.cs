@@ -80,6 +80,7 @@ public partial class TelemetryCatalogTests {
         .. Enum.GetValues<SettingId>().Select(s => new SettingsChangedEvent(s, null)),
         .. Enum.GetValues<SettingValue>().Select(v => new SettingsChangedEvent(SettingId.ColorScheme, v)),
         .. Enum.GetValues<TrayActionKind>().Select(a => new TrayActionEvent(a)),
+        .. Enum.GetValues<UsageDataState>().SelectMany(s => Enum.GetValues<UsageDataVia>().Select(v => new UsageDataSwitchedEvent(s, v))),
     ];
 
     [Test]

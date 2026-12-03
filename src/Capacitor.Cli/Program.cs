@@ -263,19 +263,11 @@ ISessionsApi Api() => sp.GetRequiredService<ISessionsApi>();
 // ProcessExit handler outlives that block anyway.
 var commandStart = time.GetTimestamp();
 
-// `kcap config set telemetry off` must never activate telemetry for the very invocation that
-// opts out: without this, the facade resolves enabled from the not-yet-updated persisted
-// flag, mints a device id, shows the first-run notice, and queues first_run — all before
-// ConfigCommand ever runs. Pre-apply the "off" to disk here so the facade sees it already
-// persisted. Value recognition only (no throw on garbage — an invalid value is reported
-// normally once ConfigCommand actually dispatches); KCAP_TELEMETRY=1 still overrides a persisted
-// "off" exactly as it does everywhere else, since Resolve checks the env var first regardless of
-// what's on disk. ConfigCommand.TryApplyTelemetry re-applies the same (idempotent) change and
-// covers that override case with its own DiscardAndDisable.
-if (args.Length >= 4 && command == "config" && args[1] == "set" && args[2] == "telemetry"
- && ConfigCommand.TryParseTelemetryToggle(args[3]) == false) {
-    TelemetryState.SetEnabled(false, config);
-}
+// An unrecognised value is left for ConfigCommand to report.
+var telemetryToggle = args.Length >= 4 && command == "config" && args[1] == "set" && args[2] == "telemetry"
+    ? ConfigCommand.TryParseTelemetryToggle(args[3])
+    : null;
+var switchedOn = telemetryToggle is { } toggle && ConfigCommand.PreApplyTelemetry(toggle, config);
 
 var telemetry = sp.GetRequiredService<CliTelemetry>();
 
@@ -292,7 +284,9 @@ if (telemetry.Enabled) {
 // After the bag is complete and before dispatch: this shows the one-time privacy notice and queues
 // first_run, which is once per device — a property missing from it is missing for good.
 telemetry.Announce(config);
-McpTelemetry.SendDue(telemetry, config, time);
+if (switchedOn) telemetry.SwitchedOn(UsageDataVia.CliConfig);
+// MCP use recorded before an opt-out must not go out with the run that saves it.
+if (telemetryToggle != false) McpTelemetry.SendDue(telemetry, config, time);
 HookTiming.Mark("services");
 
 AppDomain.CurrentDomain.ProcessExit += (_, _) => {

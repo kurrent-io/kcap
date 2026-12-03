@@ -258,24 +258,31 @@ public sealed class CliTelemetry {
         try {
             if (!StillEnabled()) return;
 
-            lock (_sharedGate) {
-                foreach (var (key, value) in _shared)
-                    properties[key] ??= value?.DeepClone();
-                if (ownOrg) org = _orgGroup;
+            var e = Stamp(name, properties, at, org, ownOrg);
+            lock (_sinkGate) {
+                if (Enabled) _sink.Enqueue(e);
             }
-
-            // Stamped here rather than at flush, so a spooled event keeps the org it was captured under.
-            if (org is not null) {
-                properties["org"]     = org;
-                properties["$groups"] = new JsonObject { ["organization"] = org };
-            }
-
-            var e = new TelemetryEvent(name, properties, at ?? _time.GetUtcNow());
-
-            if (_debug) Console.Error.WriteLine($"[telemetry] {name} {DebugRender(properties)}");
-
-            _sink.Enqueue(e);
         } catch { /* ignored */ }
+    }
+
+    TelemetryEvent Stamp(string name, JsonObject properties, DateTimeOffset? at = null, string? org = null, bool ownOrg = true) {
+        lock (_sharedGate) {
+            foreach (var (key, value) in _shared)
+                properties[key] ??= value?.DeepClone();
+            if (ownOrg) org = _orgGroup;
+        }
+
+        // Stamped here rather than at flush, so a spooled event keeps the org it was captured under.
+        if (org is not null) {
+            properties["org"]     = org;
+            properties["$groups"] = new JsonObject { ["organization"] = org };
+        }
+
+        var e = new TelemetryEvent(name, properties, at ?? _time.GetUtcNow());
+
+        if (_debug) Console.Error.WriteLine($"[telemetry] {name} {DebugRender(properties)}");
+
+        return e;
     }
 
     /// <summary>
@@ -402,26 +409,69 @@ public sealed class CliTelemetry {
 
     /// <summary>The caller saved an opt-in: the wait ends, and what was held goes with the next flush. The desktop app,
     /// paused by an opt-out earlier in this run, sends again under the same device id.</summary>
-    public void OptedIn(ConfigRoot config) {
+    public void OptedIn(ConfigRoot config, UsageDataVia via = UsageDataVia.Other) {
         try {
             _choiceOpen = false;
-            Resume();
-            if (!Enabled || _unsaved != UnsavedConsent.Pending) return;
-
-            _unsaved = UnsavedConsent.Share;
-            Announce(config);
+            var resumed = Resume();
+            if (Enabled && _unsaved == UnsavedConsent.Pending) {
+                _unsaved = UnsavedConsent.Share;
+                Announce(config);
+            }
+            if (resumed) SwitchedOn(via);
         } catch { /* ignored */ }
     }
 
-    void Resume() {
-        if (Enabled || _config is null || _newSink is null) return;
+    /// <summary>The user saved an opt-in that ended a saved opt-out: reported with the next flush, or at once in the
+    /// desktop app.</summary>
+    public void SwitchedOn(UsageDataVia via) {
+        try {
+            if (!Enabled || _unsaved == UnsavedConsent.Pending || EnvironmentDecides()) return;
+
+            var e = new UsageDataSwitchedEvent(UsageDataState.On, via);
+            if (_desktop) CaptureNow(e);
+            else Capture(e);
+        } catch { /* ignored */ }
+    }
+
+    /// <summary>
+    /// The user is switching usage data off: reports that alone, sent before this returns, then stops as
+    /// <see cref="DiscardAndDisable"/> does. Called before the opt-out is saved, which would withdraw the send.
+    /// Blocks for up to the flush budget.
+    /// </summary>
+    public void SwitchOff(UsageDataVia via) {
+        try {
+            if (StillEnabled() && _unsaved != UnsavedConsent.Pending && !EnvironmentDecides()
+             && _root is { } root && TelemetryState.TryRead(root) is { Enabled: not false } && DeviceId() is { } id) {
+                var e = Stamp(UsageDataSwitchedEvent.Spec.Name, new UsageDataSwitchedEvent(UsageDataState.Off, via).Properties());
+                ITelemetrySink sink;
+                lock (_sinkGate) {
+                    // Nothing captured from here joins it, and nothing queued or spooled before goes with it.
+                    Enabled = false;
+                    sink    = _sink;
+                    sink.Withdraw();
+                    sink.Enqueue(e);
+                }
+                // Off the caller's context: the desktop app calls this on its UI thread.
+                Task.Run(() => sink.FlushAsync(id, FlushBudget)).GetAwaiter().GetResult();
+            }
+        } catch { /* ignored */ }
+
+        DiscardAndDisable();
+    }
+
+    /// An environment variable or the build outranks a saved choice, so saving one switches nothing.
+    bool EnvironmentDecides() => TelemetrySettings.Resolve(false, Host).Reason != "config";
+
+    bool Resume() {
+        if (Enabled || _config is null || _newSink is null) return false;
 
         lock (_sinkGate) {
             // The build and environment still decide: only a saved opt-in they allow resumes.
-            if (Enabled || SavedConsent(_config, Host) != true) return;
+            if (Enabled || SavedConsent(_config, Host) != true) return false;
 
             _sink   = _newSink();
             Enabled = true;
+            return true;
         }
     }
 
