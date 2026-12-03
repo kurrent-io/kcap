@@ -488,6 +488,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         foreach (var send in sends) {
             _queuedMessages.Remove(send);
             _unechoed.Remove(send);
+            // A retry goes out without the chips, so the files the attempts it replaced still hold travel with it.
+            foreach (var (old, _) in _superseded.Where(pair => ReferenceEquals(pair.Replacement, send) && !pair.Old.Acknowledged))
+                send.AdoptFiles(old.Files);
             _superseded.RemoveAll(pair => ReferenceEquals(pair.Old, send) || ReferenceEquals(pair.Replacement, send));
             if (ReferenceEquals(_lastSent, send)) _lastSent = null;
             if (ReferenceEquals(_sending, send)) _handedOff = send;

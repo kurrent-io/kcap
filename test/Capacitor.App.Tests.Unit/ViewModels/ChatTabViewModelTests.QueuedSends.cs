@@ -1109,4 +1109,38 @@ public partial class ChatTabViewModelTests {
             await h.TeardownAsync();
         });
     }
+
+    /// A retry goes out without its predecessor's chips, so a lane change hands the retry's text over once and the
+    /// predecessor's files with it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Taking_a_retried_attachment_send_carries_the_predecessor_files() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var uploader = new HoldingUploader();
+            var h = new Harness(TranscriptChat.For("claude"), input: input, uploader: uploader);
+            try {
+                var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
+                await h.PushAsync(Dto(path));
+                h.Chat.ComposerText = "look at this";
+                h.Chat.Tray.AddAll([new StagedAttachment("shot.png", "image/png", new byte[] { 1 })]);
+                var send = h.Chat.SendCommand.Execute().ToTask();
+                await uploader.Started.Task;
+                uploader.Release.SetResult(new UploadOutcome(UploadKind.Uploaded, ["file-1"], null));
+                await WaitUntilAsync(() => input.Pending is not null, what: "the send reaching the channel");
+                input.Pending!.SetResult(ChatSendOutcome.Accepted);
+                await send;
+                await Assert.That(h.Chat.Tray.Count).IsEqualTo(0);
+
+                var retry = h.Chat.SendQueuedCommand.Execute(h.Chat.QueuedMessages.Single()).ToTask();
+                input.Pending!.SetResult(ChatSendOutcome.Accepted);
+                await retry;
+
+                var (taken, _) = h.Chat.TakeUnconfirmedSends();
+
+                await Assert.That(taken.Select(q => q.Text).ToList()).IsEquivalentTo(["look at this"]);
+                await Assert.That(taken[0].Files.Select(f => f.FileName).ToList()).IsEquivalentTo(["shot.png"]);
+            } finally { await h.TeardownAsync(); }
+        });
+    }
 }
