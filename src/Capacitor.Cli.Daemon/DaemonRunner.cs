@@ -721,9 +721,11 @@ public static partial class DaemonRunner {
         var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
 
         // Bound before the probes, so a client meets a starting daemon rather than none: what it sends waits
-        // for the handlers, which go live with the host below.
-        host.Services.GetRequiredService<StartingLocalControl>()
-            .Start(host.Services.GetRequiredService<LocalControlSocket>().Bind(), lifetime.ApplicationStopping);
+        // for the handlers, which go live with the host below, and for the resume ledger.
+        var resumeLedgerLoaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var startingControl    = host.Services.GetRequiredService<StartingLocalControl>();
+        startingControl.HoldHandOverUntil(resumeLedgerLoaded.Task);
+        startingControl.Start(host.Services.GetRequiredService<LocalControlSocket>().Bind(), lifetime.ApplicationStopping);
         LogStartupPhase(logger, "socket bound");
         RegisterDeathRattle(logger, lifetime, AttachedToTerminal(), time, stopCause);
         lifetime.ApplicationStopping.Register(() => {
@@ -911,6 +913,7 @@ public static partial class DaemonRunner {
                 startupWatch.Entering("loading the resume ledger");
                 // An unreadable ledger leaves empty keep-sets; a sweep against them would delete what it protects.
                 var ledgerReadable = orchestrator.LoadResumeLedger();
+                resumeLedgerLoaded.TrySetResult();
 
                 startupWatch.Entering("sweeping transcripts, attachments and worktrees");
                 await host.Services.GetRequiredService<TranscriptJournalSweep>().RunOnceAsync(lifetime.ApplicationStopping);
