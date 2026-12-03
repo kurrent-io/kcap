@@ -97,6 +97,10 @@ public sealed class ManagedSettings {
         return node is not JsonObject inner || LeafPaths(inner, "").Count > 0;
     }
 
+    /// <summary>Whether these settings declare profile <paramref name="name"/>, even with no values in it: the
+    /// overlay lists such a profile whatever config.json says.</summary>
+    public bool DeclaresProfile(string name) => _doc["profiles"] is JsonObject profiles && profiles.ContainsKey(name);
+
     /// <summary>Whether a key of profile <paramref name="profile"/>, as <c>kcap config</c> spells it
     /// (<c>server_url</c>, <c>hosts.npm_registry</c>), is managed.</summary>
     public bool ManagesProfileKey(string profile, string dottedKey) =>

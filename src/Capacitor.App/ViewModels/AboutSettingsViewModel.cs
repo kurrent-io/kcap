@@ -19,6 +19,8 @@ public sealed class AboutSettingsViewModel : ReactiveObject, IDisposable {
     readonly AppUpdateSettings? _updateSettings;
     bool _betaUpdates;
     bool _automaticUpdateChecks;
+    int  _checkRequest;
+    Task _checkSaves = Task.CompletedTask;
 
     public AboutSettingsViewModel(IDaemonClientService service, Func<CancellationToken, Task<string?>> cliVersion,
             LocalStackViewModel? localStack = null, IObservable<UpdateMenuItem>? updateMenu = null, Func<Task>? updateAction = null,
@@ -165,11 +167,22 @@ public sealed class AboutSettingsViewModel : ReactiveObject, IDisposable {
 
     public ReactiveCommand<Unit, Unit> SaveUpdateFeedCommand { get; }
 
-    async Task SaveCheckAsync(bool enabled) {
-        UpdateSettingsMessage = await _updateSettings!.SetCheckAsync(enabled).ConfigureAwait(true);
-        // A later toggle owns the switch; only an unchanged one goes back to what is saved.
-        if (UpdateSettingsMessage is not null && _automaticUpdateChecks == enabled) {
-            _automaticUpdateChecks = !enabled;
+    // Saves run one after another so an older choice never lands after a newer one, and only the newest decides
+    // what the switch shows after a failure: the value actually saved.
+    Task SaveCheckAsync(bool enabled) {
+        var request = ++_checkRequest;
+        var prior   = _checkSaves;
+        return _checkSaves = Run();
+
+        async Task Run() {
+            await prior.ConfigureAwait(true);
+            var failure = await _updateSettings!.SetCheckAsync(enabled).ConfigureAwait(true);
+            if (request != _checkRequest) return;
+
+            UpdateSettingsMessage = failure;
+            if (failure is null) return;
+
+            _automaticUpdateChecks = _updateSettings.Read().CheckEnabled;
             this.RaisePropertyChanged(nameof(AutomaticUpdateChecks));
         }
     }

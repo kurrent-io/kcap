@@ -648,7 +648,16 @@ sealed class SetupCommand(
                 return SetupExit.Refused;
             }
 
-            if (parsed!.Json && !parsed.WholeRun) return await RunLocalJsonAsync(parsed);
+            if (parsed!.Json && !parsed.WholeRun) {
+                if (ManagedServerUrl(await AppConfig.LoadProfileConfig(config)) is { } managedJsonServer) {
+                    WriteJsonLine(LocalSetupJsonLines.Failed(LocalInstallFailureCode.OtherServer,
+                        $"The server address is managed by your organization ({managedJsonServer}); --local cannot change it."));
+
+                    return SetupExit.Refused;
+                }
+
+                return await RunLocalJsonAsync(parsed);
+            }
 
             local = parsed;
         }
@@ -1030,7 +1039,20 @@ sealed class SetupCommand(
                   (await AppConfig.LoadProfileConfig(config))
                       .Profiles.GetValueOrDefault(activeProfile)?.DefaultVisibility ?? "org_public");
 
-        if (serverIsLocal) {
+        // A managed visibility is what every session of this profile gets, imports included, whatever the flag says.
+        var managedVisibility = await AppConfig.LoadProfileConfig(config) is var visibilityConfig
+                             && visibilityConfig.Managed.ManagesProfileKey(activeProfile, "default_visibility")
+            ? visibilityConfig.Profiles.GetValueOrDefault(activeProfile)?.DefaultVisibility
+            : null;
+
+        if (managedVisibility is not null) {
+            defaultVisibility = managedVisibility;
+
+            if (GetArg(args, "--default-visibility") is { } asked && !string.Equals(asked, managedVisibility, StringComparison.OrdinalIgnoreCase))
+                await Console.Error.WriteLineAsync($"  Using {managedVisibility}, the visibility your organization manages, instead of {asked}.");
+
+            await Console.Out.WriteLineAsync($"  Default visibility: {defaultVisibility} (managed by your organization)");
+        } else if (serverIsLocal) {
             var flagged = GetArg(args, "--default-visibility")?.ToLowerInvariant();
 
             defaultVisibility = flagged
@@ -1418,8 +1440,9 @@ sealed class SetupCommand(
         var defaultProfile = new Profile();
         string? previousDaemonName = null;
 
+        var setupManaged = config.Managed.Load();
         await ConfigMutator.MutateAsync(config, c => {
-            activeName         = c.ActiveName;
+            activeName         = setupManaged.Apply(c).ActiveName;
             defaultProfile     = c.Profiles.GetValueOrDefault(activeName) ?? new Profile();
             previousDaemonName = defaultProfile.Daemon?.Name;
 
@@ -2821,6 +2844,7 @@ sealed class SetupCommand(
 
         FirstRunFlowResult result;
         SetupImportLane?   importing = null;
+        var                policyDecidesImport = false;
 
         // Through the ONE authenticated-client choke point, so the bearer refreshes and a 401 is
         // recovered rather than ending a wait that can outlive a short-lived WorkOS token. The try
@@ -2857,7 +2881,8 @@ sealed class SetupCommand(
 
                 // import_past_sessions answers whether to import, so the browser is not asked; the import step runs it.
                 var importPolicy = (await AppConfig.LoadProfileConfig(config)).Profiles.GetValueOrDefault(profileName)?.ImportPastSessions;
-                importing = importPolicy is not null ? null : new SetupImportLane(
+                policyDecidesImport = importPolicy is not null;
+                importing = policyDecidesImport ? null : new SetupImportLane(
                     config, ImportContext(profiles, serverUrl, LocalEndpoints.Read(localRoot)), home, flowHttp, harnesses, router, time,
                     spawner, serverUrl, profileName, defaultVisibility, workdir.Path, paths, accounts: accounts);
 
@@ -2866,7 +2891,7 @@ sealed class SetupCommand(
                 result = await new BrowserFirstRunFlow(
                         new FirstRunFlowClient(client, time), progress, browser, time,
                         actions:   new SetupMachineActions(time),
-                        importing: importing)
+                        importing: policyDecidesImport ? PolicyImportLane.Instance : importing)
                     .RunAsync(serverUrl, report, CancellationToken.None);
             }
         } catch (Exception ex) when (ex is not OperationCanceledException) {
@@ -2888,7 +2913,8 @@ sealed class SetupCommand(
 
         return new BrowserFlowAnswers(
             FirstRunFlowOutcomes.Agents(result),
-            FirstRunFlowOutcomes.Import(result),
+            // What the browser said about importing decides nothing once the policy has.
+            policyDecidesImport ? null : FirstRunFlowOutcomes.Import(result),
             importing?.Failed == true,
             FlowId(result),
             result is FirstRunFlowResult.Finished,

@@ -53,9 +53,10 @@ sealed record MuseHookConnection(string? ConfigDir, string? ServerUrl, string? P
             : resolved;
 
     /// <summary>Set when the marker's profile is gone: the credential would fall back to the active
-    /// profile's and record the session under another user, so the hook must not post or spool.</summary>
+    /// profile's and record the session under another user, so the hook must not post or spool. A profile device
+    /// management selects is the one used either way, so the marker's does not matter then.</summary>
     public string? MissingProfileWarning(ProfileContext resolved) =>
-        Profile is { } name && !resolved.Snapshot.Profiles.ContainsKey(name)
+        Profile is { } name && resolved.Snapshot.Managed.ActiveProfile is null && !resolved.Snapshot.Profiles.ContainsKey(name)
             ? $"[kcap] muse hook skipped: profile '{name}', which this session was started under, no longer exists."
             : null;
 

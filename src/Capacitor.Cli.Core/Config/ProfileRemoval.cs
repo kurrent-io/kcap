@@ -12,7 +12,7 @@ public static class ProfileRemoval {
         // A profile device management declares stays listed whatever config.json says, so removing the user's entry
         // would only sign it out.
         var managed = config.Managed.Load();
-        if (managed.Manages("profiles", name)) return new(ProfileRemovalOutcome.Managed);
+        if (managed.DeclaresProfile(name)) return new(ProfileRemovalOutcome.Managed);
 
         // Decided on the locked config: a concurrent `kcap use --global` cannot make the profile
         // active between the check and the write.
@@ -39,7 +39,7 @@ public static class ProfileRemoval {
         // case-alias where the filesystem folds case, owns it now.
         try {
             var outcome = await tokens.DeleteGuardedAsync(name,
-                cfg => !cfg.Profiles.Keys.Any(k => tokens.SharesTokenFile(name, k)), ct);
+                cfg => !managed.Apply(cfg).Profiles.Keys.Any(k => tokens.SharesTokenFile(name, k)), ct);
 
             return outcome == GuardedWriteOutcome.ConfigUnreadable
                 ? new(ProfileRemovalOutcome.RemovedTokenRetained, "config unreadable")

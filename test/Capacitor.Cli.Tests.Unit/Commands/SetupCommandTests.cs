@@ -2074,6 +2074,24 @@ public class SetupCommandTests {
         await Assert.That(runner.Captured?.DefaultVisibility).IsEqualTo(expected);
     }
 
+    /// <summary>A managed visibility is what the import gets, whatever <c>--default-visibility</c> asks for</summary>
+    [Test]
+    [NotInParallel]
+    public async Task HandleAsync_a_managed_visibility_outranks_the_flag_for_the_import() {
+        using var server = WireMockServer.Start();
+        StubAuthProviderNone(server);
+        Config.Manage("""{"profiles":{"default":{"default_visibility":"private"}}}""");
+
+        await using var fixture = await HandleAsyncE2EFixture.CreateAsync("acme-managed-visibility", "widgets", Config.Root);
+
+        var runner = FakeImportRunner.Succeeding();
+        var exit   = await Command(runner, fixture.RepoDir)
+            .HandleAsync(BuildArgs("--server-url", server.Url!, "--no-prompt", "--default-visibility", "public"));
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(runner.Captured?.DefaultVisibility).IsEqualTo("private");
+    }
+
     /// <summary>A server URL the local registry names is the local edition even without <c>--local</c>: setup asks it
     /// for no visibility offer and leaves the profile's stored value in place</summary>
     [Test]
