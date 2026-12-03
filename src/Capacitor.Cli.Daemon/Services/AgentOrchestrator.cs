@@ -138,6 +138,10 @@ internal record AgentInstance(
     /// Waiting edges not yet written to the resume ledger; the edge that raises it from zero starts the writer.
     public int                  UnpersistedWaitEdges;
 
+    /// Set under the ledger lock once the server accepted the resumed session's first event, which carries the
+    /// marker for the turn a keep stop cut; the entry then stops naming that turn.
+    public bool                 CutTurnRecorded;
+
     /// Orders a reconnect's status send against a stop's report: whichever starts its sends first is sent first.
     public readonly Lock        StatusSendGate = new();
 
@@ -6462,6 +6466,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
 
         var runTask = ForwardAcpTranscriptAsync(agent, forwarder, acpCts.Token);
         agent.AcpForwarder = new AcpForwarderHandle(forwarder, runTask);
+        if (isRebind) _ = ForgetCutTurnOnceRecordedAsync(agent, forwarder, acpCts.Token);
 
         agent.TranscriptBound = true;
         transcript.ServerBindSettled(bound: true);

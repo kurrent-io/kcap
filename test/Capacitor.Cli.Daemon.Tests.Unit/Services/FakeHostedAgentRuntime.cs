@@ -90,9 +90,11 @@ sealed class FakeHostedAgentRuntime(string vendor, bool emitsTerminalOutput) : I
 
     public bool LostWorkAtResume { get; init; }
 
-    public string? InFlightTurnId { get; init; }
+    /// <summary>Cleared by a graceful stop, as a real runtime's interrupt ends the turn.</summary>
+    public string? InFlightTurnId { get; set; }
 
     public Task RequestGracefulStopAsync() {
+        InFlightTurnId = null;
         lock (StopCalls) StopCalls.Add("graceful");
 
         return NeverExitsOnItsOwn ? ExitGate.Task : Task.CompletedTask;

@@ -41,7 +41,8 @@ public class AgentOrchestratorStopForResumeTests {
     }
 
     /// <summary>The turn in flight at a keep stop may never reach the server as interrupted: the stop records it on the
-    /// entry for the successor, and an idle agent records none.</summary>
+    /// entry for the successor, and an idle agent records none. The fake's graceful stop clears its turn, as a real
+    /// interrupt does, so the turn is read before the stop interrupts it.</summary>
     [Test]
     [Arguments("turn-7")]
     [Arguments(null)]

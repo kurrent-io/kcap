@@ -421,7 +421,8 @@ internal partial class AgentOrchestrator {
 
                     return entry with {
                         State                 = ResumeState.Resuming,
-                        CutTurnId             = agent.Runtime.InFlightTurnId,
+                        // A turn cut by an earlier stop whose marker never reached the server is still owed.
+                        CutTurnId             = agent.Runtime.InFlightTurnId ?? entry.CutTurnId,
                         PredecessorInstanceId = _config.InstanceId,
                         ResumingAt            = now,
                         UpdatedAt             = now,
@@ -518,6 +519,25 @@ internal partial class AgentOrchestrator {
                 LogResumeLedgerFailed(ex, "writing", agent.Id);
             }
         } while ((seen = Interlocked.Add(ref agent.UnpersistedWaitEdges, -seen)) > 0);
+    }
+
+    /// <summary>The entry names the turn a keep stop cut until the server has accepted the resumed session's first event,
+    /// the marker for it: a stop or crash before then would otherwise lose the marker and the record of the cut.</summary>
+    async Task ForgetCutTurnOnceRecordedAsync(AgentInstance agent, AcpTranscriptForwarder forwarder, CancellationToken ct) {
+        try {
+            if (!await forwarder.FirstEventAccepted.WaitAsync(ct)) return;
+
+            lock (_ledgerLock) {
+                if (agent.IsCleanupStarted || StoreFor(agent.Id) is not { } ledger) return;
+
+                agent.CutTurnRecorded = true;
+                var result = ledger.TryUpdateUnderLock(agent.Id, entry => entry.CutTurnId is null ? null : entry with { CutTurnId = null }, EntryLockWait);
+                if (result == LockedUpdate.LockTimeout) LogResumeLedgerFailed(new IOException("the entry stayed locked"), "writing", agent.Id);
+            }
+        } catch (OperationCanceledException) {
+        } catch (Exception ex) {
+            LogResumeLedgerFailed(ex, "writing", agent.Id);
+        }
     }
 
     /// <summary>The successor registers and shows the entry's title until it reads the server's: a launch-time
@@ -2259,7 +2279,7 @@ internal partial class AgentOrchestrator {
                 SessionId             = agent.SessionId ?? entry.SessionId,
                 VendorSession         = agent.VendorSession ?? entry.VendorSession,
                 State                 = ResumeState.Running,
-                CutTurnId             = null,
+                CutTurnId             = agent.CutTurnRecorded ? null : entry.CutTurnId,
                 LastError             = null,
                 PredecessorInstanceId = null,
                 ResumingAt            = null,

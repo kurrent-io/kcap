@@ -659,6 +659,25 @@ public class CodexAppServerHostedAgentRuntimeTests {
         await runtime.DisposeAsync();
     }
 
+    /// <summary>The turn a keep stop records is the one the app server is running: named once its start answers, gone
+    /// once it completes.</summary>
+    [Test]
+    public async Task The_in_flight_turn_is_the_running_one() {
+        var fake = new FakeCodexAppServer { HoldTurnOpen = true };
+        var (runtime, _, _) = Build(_ => fake, Launch());
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        IHostedAgentRuntime hosted = runtime;
+
+        await Assert.That(hosted.InFlightTurnId).IsNull();
+        await runtime.SendUserInputAsync("first").WaitAsync(HangGuard);
+        await Assert.That(hosted.InFlightTurnId).IsEqualTo("turn-1");
+
+        await fake.CompleteHeldTurnAsync();
+        await runtime.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await Assert.That(hosted.InFlightTurnId).IsNull();
+        await runtime.DisposeAsync();
+    }
+
     /// <summary>The resume marker is written by the read loop, the forward buffer's one writer, so it lands where the
     /// response did: ahead of whatever the app server streams after it.</summary>
     [Test]
