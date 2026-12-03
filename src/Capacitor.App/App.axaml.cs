@@ -1305,7 +1305,6 @@ public partial class App : Application {
         var serverClients = new ServerClients(serverLane, workContext, pullRequests, plans, planArtifacts, senders, wakeUps: wakeUpSource);
 
         var localMachine = new LocalMachine(new MachineId(_config));
-        var machineId = localMachine.Id;
         var sessionHttp = ServerHttp(profiles);
         var remoteAgents = new RemoteAgentsService(
             serverLane, RemoteAgentsService.HttpFetch(sessionHttp, profiles),
@@ -1319,7 +1318,7 @@ public partial class App : Application {
         var repoIdentity = new RepoIdentityResolver();
         var directory = new AgentDirectory(
             service, remoteAgents, serverLane, repoIdentity, GitRepository.ResolveMainRepoRoot,
-            machineId, profiles?.Resolution.ServerUrl, _time, sessions,
+            () => localMachine.Id, profiles?.Resolution.ServerUrl, _time, sessions,
             localStarting: expectedRestart.Starting,
             resumingAgents: () => DaemonResumeLedger.ResumingAgents(_daemonStore, service.DaemonName));
         _remoteAgents = remoteAgents;
@@ -1604,7 +1603,7 @@ public partial class App : Application {
                 lifecycleAttention: lifecycleAttention, identityReport: lifecycle.IdentityReport,
                 pullRequestSummaries: pullRequestTones.Summaries, wakeUps: pendingWakeUps.Changes, railShown: railShown, githubLinks: githubLinks,
                 directory: directory, remoteAgents: remoteAgents, lane: serverLane, localAccounts: accounts.Snapshot, readings: readings,
-                viewerId: viewerId, localMachineId: machineId, restartPending: restartPending.Wait,
+                viewerId: viewerId, localMachineId: () => localMachine.Id, restartPending: restartPending.Wait,
                 daemonOnOtherInstall: daemonOnOtherInstall,
                 // A row present on both lanes is the local one: the local socket is the richer
                 // workspace, and the directory only keeps both rows when the twin is unproven.
@@ -2610,7 +2609,7 @@ public partial class App : Application {
             IAgentDirectory? directory = null, IRemoteAgentsService? remoteAgents = null,
             IServerLane? lane = null, IObservable<AccountsSnapshotDto?>? localAccounts = null,
             Func<CancellationToken, Task<string?>>? viewerId = null,
-            string? localMachineId = null, IObservable<DaemonRestartWait>? restartPending = null,
+            Func<string?>? localMachineId = null, IObservable<DaemonRestartWait>? restartPending = null,
             IObservable<DaemonOnOtherInstall?>? daemonOnOtherInstall = null,
             Func<string, AgentOrigin?>? originOf = null,
             Func<string, RemoteSessionViewModel?>? remoteWorkspaceFactory = null,

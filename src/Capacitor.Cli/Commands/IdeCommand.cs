@@ -47,7 +47,7 @@ public sealed class IdeCommand(
         var machineId = new MachineId(config).ReadPersisted();
         var directory = new AgentDirectory(
             daemon, new NoRemoteAgents(), lane, repoIdentity, GitRepository.ResolveMainRepoRoot,
-            machineId, profiles.Resolution.ServerUrl, time, sessions);
+            () => machineId, profiles.Resolution.ServerUrl, time, sessions);
         var reconnect = new HostReconnect(daemon.Status, daemon.RestartLoopAsync, lane.Status, () => lane.RestartAsync(), Console.Error);
         var host = new IdeHost(
             daemon, lane, sessions, directory, repoIdentity, GitRepository.ResolveMainRepoRoot, machineId, reconnect.ReconnectAsync, time,

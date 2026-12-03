@@ -185,7 +185,7 @@ public partial class HomeViewModelTests {
             using var vm = new HomeViewModel(
                 daemon, new AppStateStore(path), launch, Known(), TimeProvider.System,
                 launchFailures: failures, daemons: remote.Daemons, viewerId: _ => Task.FromResult<string?>("u1"),
-                localMachineId: "local-machine");
+                localMachineId: () => "local-machine");
 
             await vm.SelectRepositoryAsync("/repo/a");
             vm.Goal = "go";

@@ -22,7 +22,7 @@ public class AgentDirectoryStatusLabelTests {
         var time = new FakeTimeProvider();
         var dir = new AgentDirectory(
             local, remote, new FakeServerLane(), new RepoIdentityResolver(_ => null), p => p,
-            "m1", Server, time, sessions);
+            () => "m1", Server, time, sessions);
         return (local, remote, sessions, time, dir);
     }
 
