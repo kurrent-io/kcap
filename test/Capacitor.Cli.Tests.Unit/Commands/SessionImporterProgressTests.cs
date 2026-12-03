@@ -526,6 +526,40 @@ public class SessionImporterProgressTests : IDisposable {
             [TranscriptIds.CodexRecord(Rollout[0]), TranscriptIds.CodexRecord(Rollout[1])], CollectionOrdering.Matching);
     }
 
+    /// <summary>A collab child's rollout goes canonical as its parent's does, filed under the parent's session and the
+    /// child's dashless id.</summary>
+    [Test]
+    public async Task A_codex_import_sends_its_subagents_rollout_canonical() {
+        ServeCanonical();
+
+        const string parentId = "0199a000-0000-7000-8000-000000000001";
+        const string childId  = "0199a000-0000-7000-8000-000000000003";
+        string[] child = [
+            $$$"""{"timestamp":"2026-05-07T15:51:00.000Z","type":"session_meta","payload":{"id":"{{{childId}}}","parent_thread_id":"{{{parentId}}}","thread_source":"subagent","agent_path":"/root/helper","cwd":"/x"}}""",
+            """{"timestamp":"2026-05-07T15:51:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"help"}]}}""",
+        ];
+
+        using var tmp = new TempDir();
+        var day = tmp.CreateDir("2026", "05", "07");
+        var parent = day.PathTo($"rollout-2026-05-07T15-50-21-{parentId}.jsonl");
+        await File.WriteAllLinesAsync(parent, Rollout);
+        await File.WriteAllLinesAsync(day.PathTo($"rollout-2026-05-07T15-51-00-{childId}.jsonl"), child);
+
+        using var client = new HttpClient();
+        await SessionImporter.ImportSessionAsync(
+            client, _server.Url!, parent, SessionIds.Canonical(parentId)!, new SessionMetadata { Cwd = "/x" }, encodedCwd: null,
+            TimeProvider.System, vendor: HarnessId.Codex, canonical: new IngestCapability(client, _server.Url!, TimeProvider.System));
+
+        await Assert.That(TranscriptPosts().Distinct()).IsEquivalentTo([CanonicalRoute.HttpPath]);
+        var sent = _server.LogEntries.Where(e => e.RequestMessage.Path == CanonicalRoute.HttpPath)
+            .Select(e => JsonElement.Parse(e.RequestMessage.Body!))
+            .Single(b => b.TryGetProperty("agent_id", out var a) && a.ValueKind == JsonValueKind.String);
+        await Assert.That(sent.GetProperty("session_id").GetString()).IsEqualTo(SessionIds.Canonical(parentId));
+        await Assert.That(sent.GetProperty("agent_id").GetString()).IsEqualTo(SessionIds.Canonical(childId));
+        await Assert.That(sent.GetProperty("events").EnumerateArray().Select(e => (e.GetProperty("type").GetString()!, e.GetProperty("event_id").GetGuid())))
+            .IsEquivalentTo([(CanonicalEventTypes.UserMessageReceived, TranscriptIds.CodexRecord(child[1]))], CollectionOrdering.Matching);
+    }
+
     /// <summary>A server that takes canonical batches but not Codex's refuses the first, and the rollout goes raw.</summary>
     [Test]
     public async Task A_codex_import_goes_raw_when_the_server_refuses_codex_batches() {

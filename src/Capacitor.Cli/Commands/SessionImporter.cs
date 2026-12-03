@@ -201,7 +201,7 @@ static class SessionImporter {
                 try {
                     subLines = await SendTranscriptBatches(
                         httpClient, baseUrl, sessionId, sub.FilePath, subAgentId,
-                        startLine: 0, time, progress: progress, vendor: HarnessId.Codex, failOnError: true, requireFile: strict);
+                        startLine: 0, time, progress: progress, vendor: HarnessId.Codex, failOnError: true, canonical: canonical, requireFile: strict);
                 } catch (HttpRequestException) when (!strict) {
                     continue;
                 }
