@@ -10,6 +10,7 @@ using Capacitor.Cli.Core.GroupChats;
 using Capacitor.Cli.Core.Policy;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Kiro;
+using Capacitor.Remote.Models;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Services;
@@ -1579,10 +1580,42 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     sealed record PendingTurn(string Text, TaskCompletionSource? Written);
 
+    /// <summary>Escape cancels the running turn through <c>session/cancel</c>; the agent then answers that turn's
+    /// prompt with a cancelled stop reason. Every other key has no ACP meaning.</summary>
     public Task SendSpecialKeyAsync(string key) {
-        // ACP has no special-key channel — best-effort no-op.
-        _logger.LogDebug("ACP runtime ignoring SendSpecialKeyAsync({Key}) — no special-key surface in ACP.", key);
-        return Task.CompletedTask;
+        if (!string.Equals(key, SpecialKeys.Escape, StringComparison.OrdinalIgnoreCase)) {
+            _logger.LogDebug("ACP runtime ignoring SendSpecialKeyAsync({Key}) — no special-key surface in ACP.", key);
+            return Task.CompletedTask;
+        }
+
+        AcpConnection connection;
+        string        sessionId;
+        lock (_reconnectLock) {
+            if (_intentionalStop || Phase != RuntimePhase.Running || _inFlight is null || _sessionId is not { Length: > 0 } running) {
+                _logger.LogDebug("ACP: no running turn to cancel.");
+                return Task.CompletedTask;
+            }
+            connection = _installed.Connection;
+            sessionId  = running;
+        }
+
+        return SendSessionCancelAsync(connection, sessionId, "on Escape");
+    }
+
+    /// <summary>Bounded: a write stuck on an agent that stopped reading must not hold the caller. Never throws.</summary>
+    async Task SendSessionCancelAsync(AcpConnection connection, string sessionId, string context) {
+        var cancelParams = JsonSerializer.SerializeToElement(
+            new SessionCancelParams(SessionId: sessionId),
+            CapacitorJsonContext.Default.SessionCancelParams);
+
+        var cancel = connection.NotifyAsync("session/cancel", cancelParams);
+        try {
+            await cancel.WaitAsync(GracefulCancelSendBound, _timeProvider).ConfigureAwait(false);
+        } catch (Exception ex) {
+            _ = cancel.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+            _logger.LogDebug(ex, "ACP: session/cancel {Context} did not complete.", context);
+        }
     }
 
     public Task SendRawInputAsync(byte[] data) =>
@@ -1611,21 +1644,8 @@ internal sealed partial class AcpHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             _logger.LogDebug(ex, "ACP: cancelling the reconnect owner during graceful stop failed.");
         }
 
-        if (_sessionId is { Length: > 0 } sessionId) {
-            var cancelParams = JsonSerializer.SerializeToElement(
-                new SessionCancelParams(SessionId: sessionId),
-                CapacitorJsonContext.Default.SessionCancelParams);
-
-            // Bounded: a write stuck on an agent that stopped reading must not hold back the EOF below.
-            var cancel = connection.NotifyAsync("session/cancel", cancelParams);
-            try {
-                await cancel.WaitAsync(GracefulCancelSendBound, _timeProvider).ConfigureAwait(false);
-            } catch (Exception ex) {
-                _ = cancel.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
-                    TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
-                _logger.LogDebug(ex, "ACP: session/cancel during graceful stop did not complete; closing stdin anyway.");
-            }
-        }
+        if (_sessionId is { Length: > 0 } sessionId)
+            await SendSessionCancelAsync(connection, sessionId, "during graceful stop").ConfigureAwait(false);
 
         // session/cancel ends the turn, not the process, and a stop during startup has no turn at all:
         // the agent exits on stdin EOF.
