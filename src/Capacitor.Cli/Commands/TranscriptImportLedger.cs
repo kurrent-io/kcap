@@ -43,6 +43,16 @@ internal sealed class TranscriptImportLedger {
     public int? ResumeFrom(string server, string sessionId, int watermark, string? agentId = null) =>
         MatchingMark(server, Stream(sessionId, agentId), watermark)?.Lines;
 
+    /// <summary>The watermark the stream's mark recorded. The server held at least that much, whatever it answers now: it
+    /// answers no line for a stream its session projection has not caught up with, or one it failed to read.</summary>
+    public int? RecordedWatermark(string server, string sessionId, string? agentId = null) {
+        lock (_gate) {
+            return _marks.TryGetValue(server, out var sessions) && sessions.TryGetValue(Stream(sessionId, agentId), out var mark)
+                ? mark.Watermark
+                : null;
+        }
+    }
+
     static string Stream(string sessionId, string? agentId) => agentId is null ? sessionId : $"{sessionId}/{agentId}";
 
     public async Task<TranscriptImportMark?> MatchFileAsync(string server, string sessionId, int watermark, string path, CancellationToken ct) {

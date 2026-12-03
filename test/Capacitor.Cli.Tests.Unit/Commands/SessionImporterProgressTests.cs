@@ -608,12 +608,13 @@ public class SessionImporterProgressTests : IDisposable {
     async Task<JsonElement> ImportWithChildAsync() => (await ImportWithChildBatchesAsync()).Single();
 
     async Task<ImportResult> ImportParentAndChildAsync(
-            TranscriptImportLedger? ledger = null, TimeProvider? redactionClock = null, string[]? parentLines = null, int startLine = 0) {
+            TranscriptImportLedger? ledger = null, TimeProvider? redactionClock = null, string[]? parentLines = null, int startLine = 0,
+            string[]? childLines = null) {
         using var tmp = new TempDir();
         var day    = tmp.CreateDir("2026", "05", "07");
         var parent = day.PathTo($"rollout-2026-05-07T15-50-21-{ParentId}.jsonl");
         await File.WriteAllLinesAsync(parent, parentLines ?? Rollout);
-        await File.WriteAllLinesAsync(day.PathTo($"rollout-2026-05-07T15-51-00-{ChildId}.jsonl"), Child);
+        await File.WriteAllLinesAsync(day.PathTo($"rollout-2026-05-07T15-51-00-{ChildId}.jsonl"), childLines ?? Child);
 
         using var client = new HttpClient();
 
@@ -624,8 +625,8 @@ public class SessionImporterProgressTests : IDisposable {
     }
 
     /// <returns>Every canonical batch the imports so far sent for the child.</returns>
-    async Task<JsonElement[]> ImportWithChildBatchesAsync(TranscriptImportLedger? ledger = null) {
-        await ImportParentAndChildAsync(ledger);
+    async Task<JsonElement[]> ImportWithChildBatchesAsync(TranscriptImportLedger? ledger = null, string[]? childLines = null) {
+        await ImportParentAndChildAsync(ledger, childLines: childLines);
         await Assert.That(TranscriptPosts().Distinct()).IsEquivalentTo([CanonicalRoute.HttpPath]);
 
         return CanonicalBatches(agent: true);
@@ -651,14 +652,17 @@ public class SessionImporterProgressTests : IDisposable {
             .IsEquivalentTo([TranscriptIds.CodexRecord(Child[1]), TranscriptIds.CodexRecord(Child[2])], CollectionOrdering.Matching);
     }
 
+    /// <summary>Serves <paramref name="line"/> as the child's watermark, or no content for <see cref="TranscriptImportLedger.NoLines"/>.</summary>
     void ServeChildWatermark(int line) =>
         _server.Given(Request.Create().WithPath($"/api/sessions/{SessionIds.Canonical(ParentId)}/last-line")
                 .WithParam("agentId", SessionIds.Canonical(ChildId)!).UsingGet())
-            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json").WithBody($$"""{"last_line_number":{{line}}}"""));
+            .RespondWith(line == TranscriptImportLedger.NoLines
+                ? Response.Create().WithStatusCode(204)
+                : Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json").WithBody($$"""{"last_line_number":{{line}}}"""));
 
-    /// <summary>The server holds the child's first three lines. A child its last import marked delivered there resumes
-    /// after them, so the usage on its next line backfills the message the server stored instead of stamping a copy of it
-    /// in a batch the server drops it from. The watermark alone does not move an unmarked child, which starts over.</summary>
+    /// <summary>The server holds the child's first three lines, its last message among them. A child its last import marked
+    /// delivered there resumes after them, and the usage on its next line restates nothing for the message, which its
+    /// delivery may have stamped already. The watermark alone does not move an unmarked child, which starts over.</summary>
     [Test]
     [Arguments(true)]
     [Arguments(false)]
@@ -675,65 +679,56 @@ public class SessionImporterProgressTests : IDisposable {
 
         var sent = (await ImportWithChildBatchesAsync(TranscriptImportLedger.Load(root))).Single();
 
-        var uninterrupted = CanonicalRoute.For("codex", SessionIds.Canonical(ParentId)!, SessionIds.Canonical(ChildId), true)!;
-        var from          = marked ? 3 : 0;
-        if (marked) {
-            uninterrupted.Encode(new() { SessionId = "s", Lines = Child[..3], LineNumbers = [0, 1, 2] }, null, DateTimeOffset.UnixEpoch);
-            uninterrupted.Acknowledged();
-        }
-        var expected = uninterrupted.Encode(
-            new() { SessionId = "s", Lines = Child[from..], LineNumbers = [.. Enumerable.Range(from, Child.Length - from)] }, null, DateTimeOffset.UnixEpoch);
+        CanonicalBatchEvent[] expected = marked ? [] : CanonicalRoute.For("codex", SessionIds.Canonical(ParentId)!, SessionIds.Canonical(ChildId), true)!
+            .Encode(new() { SessionId = "s", Lines = Child, LineNumbers = [.. Enumerable.Range(0, Child.Length)] }, null, DateTimeOffset.UnixEpoch).Events;
 
-        await Assert.That(expected.Events.Any(e => e.Type == CanonicalEventTypes.CodexUsageBackfilled)).IsEqualTo(marked);
+        await Assert.That(sent.GetProperty("lines").GetArrayLength()).IsEqualTo(marked ? 1 : Child.Length);
         await Assert.That(sent.GetProperty("events").GetRawText())
-            .IsEqualTo(JsonSerializer.Serialize(expected.Events, CapacitorJsonContext.Default.CanonicalBatchEventArray));
+            .IsEqualTo(JsonSerializer.Serialize(expected, CapacitorJsonContext.Default.CanonicalBatchEventArray));
     }
 
-    /// <summary>The server's watermark sits on the child's last message, below the usage line that stamped it without a row
-    /// of its own. A child imported whole is marked delivered there, so importing its parent again sends none of it rather
-    /// than the usage line, which would add a backfill for usage the message already carries.</summary>
+    /// <summary>The child's last message closes one batch and its usage opens the next. A live watcher that delivered the
+    /// two together stamped the usage on the message, so the server's watermark is the message's line. Sent whole again,
+    /// the child restates no usage for the message; nor does it when the server answers no line, since the child's mark
+    /// says what it held.</summary>
     [Test]
-    public async Task A_codex_import_does_not_resend_a_subagent_tail_an_earlier_import_delivered() {
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_codex_subagent_sent_whole_again_restates_no_usage_for_a_message_the_server_held(bool answered) {
         ServeCanonical();
-        ServeChildWatermark(2);
         using var config = new TempDir();
-        var root  = new ConfigRoot(config.Path);
-        var first = TranscriptImportLedger.Load(root);
+        var root = new ConfigRoot(config.Path);
+        if (answered) ServeChildWatermark(CodexBatchBoundary.MessageLine);
+        else MarkChild(root, CodexBatchBoundary.MessageLine);
 
-        var sent = await ImportWithChildBatchesAsync(first);
-        first.Save();
-        var next = TranscriptImportLedger.Load(root);
-        var resent = await ImportWithChildBatchesAsync(next);
+        var sent = await ImportWithChildBatchesAsync(TranscriptImportLedger.Load(root), CodexBatchBoundary.Rollout(Child[..2]));
 
-        await Assert.That(next.ResumeFrom(_server.Url!, SessionIds.Canonical(ParentId)!, 2, SessionIds.Canonical(ChildId))).IsEqualTo(Child.Length);
-        await Assert.That(sent.Length).IsEqualTo(1);
-        await Assert.That(resent.Length).IsEqualTo(1);
+        await Assert.That(sent.Select(b => b.GetProperty("lines").GetArrayLength())).IsEquivalentTo([100, 1], CollectionOrdering.Matching);
+        await Assert.That(sent[1].GetProperty("events").GetArrayLength()).IsEqualTo(0);
     }
 
-    /// <summary>A child stopped at a line it cannot redact in time resumes there, and its parent's last batch waits for
-    /// it: once that batch lands the server holds the whole parent, and the next import would not come back for the
-    /// child.</summary>
+    /// <summary>A server that answers a lower watermark than the child's mark recorded, or a stream without a line, as after
+    /// a restore, holds only that: the message this import stored past it gets its usage from the next batch as a backfill.</summary>
     [Test]
-    public async Task A_codex_import_stopped_inside_a_subagent_leaves_the_parent_open_and_the_subagent_marked() {
+    [Arguments(50)]
+    [Arguments(TranscriptImportLedger.NoLines)]
+    public async Task A_codex_subagent_backfills_a_message_stored_past_a_lower_watermark_than_its_mark(int watermark) {
         ServeCanonical();
-        ServeChildWatermark(1);
         using var config = new TempDir();
-        var root   = new ConfigRoot(config.Path);
-        var ledger = TranscriptImportLedger.Load(root);
+        var root = new ConfigRoot(config.Path);
+        ServeChildWatermark(watermark);
+        MarkChild(root, CodexBatchBoundary.MessageLine);
 
-        var result = await ImportParentAndChildAsync(ledger, RecordingBudgetStall.After([.. Rollout, .. Child[..2]]));
-        ledger.Save();
+        var sent = await ImportWithChildBatchesAsync(TranscriptImportLedger.Load(root), CodexBatchBoundary.Rollout(Child[..2]));
 
-        await Assert.That(result.Held).IsTrue();
-        await Assert.That(result.CompleteLines).IsEqualTo(0);
-        await Assert.That(CanonicalBatches(agent: false)).IsEmpty();
-        var before = CanonicalRoute.For("codex", SessionIds.Canonical(ParentId)!, SessionIds.Canonical(ChildId), true)!
-            .Encode(new() { SessionId = "s", Lines = Child[..2], LineNumbers = [0, 1] }, null, DateTimeOffset.UnixEpoch);
-        await Assert.That(CanonicalBatches(agent: true).Single().GetProperty("events").GetRawText())
-            .IsEqualTo(JsonSerializer.Serialize(before.Events, CapacitorJsonContext.Default.CanonicalBatchEventArray));
-        await Assert.That(_server.LogEntries.Any(e => e.RequestMessage.Path == "/hooks/subagent-stop")).IsFalse();
-        await Assert.That(TranscriptImportLedger.Load(root).ResumeFrom(_server.Url!, SessionIds.Canonical(ParentId)!, 1, SessionIds.Canonical(ChildId)))
-            .IsEqualTo(2);
+        await Assert.That(sent[1].GetProperty("events").EnumerateArray().Select(e => e.GetProperty("type").GetString()!))
+            .IsEquivalentTo([CanonicalEventTypes.CodexUsageBackfilled], CollectionOrdering.Matching);
+    }
+
+    void MarkChild(ConfigRoot root, int watermark) {
+        var earlier = TranscriptImportLedger.Load(root);
+        earlier.Record(_server.Url!, SessionIds.Canonical(ParentId)!, new TranscriptImportMark(watermark + 1, watermark, null), SessionIds.Canonical(ChildId));
+        earlier.Save();
     }
 
     /// <summary>A resumed parent whose only lines left are blank, with a child stopped at a line it cannot redact in time:

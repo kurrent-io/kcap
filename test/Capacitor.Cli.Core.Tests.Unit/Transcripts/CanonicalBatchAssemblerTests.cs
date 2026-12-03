@@ -256,9 +256,8 @@ public class CanonicalBatchAssemblerTests {
         }
     }
 
-    /// <summary>A replay projects each line as its capture sent it. The assistant text's id hashes the redacted line, so
-    /// the usage after it backfills the event the server stored; and the exec end's output, held for the next line, is the
-    /// redacted one.</summary>
+    /// <summary>A replay projects each line as its capture sent it: the exec end's output, held for the next line, is the
+    /// redacted one. The usage after the replayed message restates nothing, where the run that sent it backfills it.</summary>
     [Test]
     public async Task A_replay_projects_each_line_as_its_capture_sent_it() {
         static string Redact(string line) => line.Replace("hunter2", "[redacted]", StringComparison.Ordinal);
@@ -281,8 +280,54 @@ public class CanonicalBatchAssemblerTests {
 
         await Assert.That(expected.Events.Select(e => e.Type))
             .IsEquivalentTo([CanonicalEventTypes.CodexUsageBackfilled, nameof(ToolResultReceived)], CollectionOrdering.Matching);
-        await Assert.That(string.Join('\n', resumed.Events.Select(Serialize))).IsEqualTo(string.Join('\n', expected.Events.Select(Serialize)));
-        await Assert.That(string.Join('\n', resumed.Events.Select(Serialize))).DoesNotContain("hunter2");
+        await Assert.That(Serialize(resumed.Events.Single())).IsEqualTo(Serialize(expected.Events[1]));
+        await Assert.That(Serialize(resumed.Events.Single())).DoesNotContain("hunter2");
+    }
+
+    /// <summary>An event the server held before the assembler's first batch, replayed or sent again at or below the line the
+    /// server held through, is no backfill target: the delivery that stored it may have stamped the usage on it already.</summary>
+    [Test]
+    public async Task A_usage_restates_nothing_for_an_event_the_server_held_before() {
+        var replayed = Codex();
+        replayed.Replay(CodexText, 0, Received, AsWritten);
+
+        var resent = Codex();
+        resent.ServerHeldThrough(0);
+        resent.Assemble(Raw(0, CodexText), null, Received);
+        resent.Acknowledged();
+
+        foreach (var assembler in new[] { replayed, resent })
+            await Assert.That(assembler.Assemble(Raw(1, CodexTokens), null, Received).Events).IsEmpty();
+    }
+
+    static readonly string CodexCall = CodexItem("""{"type":"function_call","name":"f","call_id":"c9","arguments":"{}"}""");
+
+    /// <summary>The replayed tool call is the member the projection gives the usage, and nothing restates it for a replayed
+    /// event, so the batch's first member that is not thinking carries it in full and the rest echo it.</summary>
+    [Test]
+    public async Task A_usage_split_across_a_replay_is_carried_by_its_batch() {
+        var assembler = Codex();
+        assembler.Replay(CodexCall, 0, Received, AsWritten);
+
+        var batch = assembler.Assemble(Raw(1, CodexThinking, CodexText, CodexTokens), null, Received);
+
+        await Assert.That(batch.Events.Select(e => e.Type))
+            .IsEquivalentTo([nameof(AssistantThinkingGenerated), nameof(AssistantTextGenerated)], CollectionOrdering.Matching);
+        await Assert.That(batch.Events.Select(e => e.UsageIsEcho)).IsEquivalentTo([true, false], CollectionOrdering.Matching);
+        await Assert.That(batch.Events.All(e => e.Usage is not null)).IsTrue();
+    }
+
+    /// <summary>The tool call sent again on the line the server held through is the member the projection gives the usage,
+    /// but the server drops it as a duplicate, so the answer after it carries the usage in full.</summary>
+    [Test]
+    public async Task A_usage_split_across_the_line_the_server_held_through_is_carried_past_it() {
+        var assembler = Codex();
+        assembler.ServerHeldThrough(0);
+
+        var batch = assembler.Assemble(Raw(0, CodexCall, CodexText, CodexTokens), null, Received);
+
+        await Assert.That(batch.Events.Last().Type).IsEqualTo(nameof(AssistantTextGenerated));
+        await Assert.That(batch.Events.Select(e => e.UsageIsEcho)).IsEquivalentTo([true, false], CollectionOrdering.Matching);
     }
 
     /// <summary>Without the producer's capture a replay cannot know what was sent for a line, so it passes none.</summary>

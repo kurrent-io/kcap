@@ -5,20 +5,27 @@ namespace Capacitor.Cli.Core.Transcripts;
 
 /// <summary>Builds the canonical batch for redacted transcript lines of one stream, and keeps the projection's state
 /// between batches. An amendment lands on its target when the target is in the same batch and is dropped otherwise; a
-/// usage stamps its targets in the same batch and is restated in a backfill event for targets the server already
-/// acknowledged. That is what the server stores for the same lines sent raw.</summary>
+/// usage stamps its targets in the same batch and is restated in a backfill event for targets the server acknowledged
+/// in an earlier batch of this assembler's. That is what the server stores for the same lines sent raw.</summary>
+/// <remarks>An event the server held before this assembler's first batch, replayed or on a line at or below
+/// <see cref="ServerHeldThrough"/>, is never a backfill target: the delivery that stored it may have stamped the usage on
+/// it, and the server would count the usage twice. A usage for such an event alone is lost, as it is on the raw route
+/// once the server's projection starts over.</remarks>
 public sealed class CanonicalBatchAssembler(ITranscriptProjection projection, ILineSignalReader signals, string sessionId, string? agentId, string vendor) {
     readonly TranscriptContext _context = projection.CreateContext(sessionId, agentId);
 
     readonly HashSet<Guid> _acknowledged = [];
 
-    Guid[] _assembled = [];
+    (Guid Id, int Line)[] _assembled = [];
+
+    int _heldThrough = -1;
 
     bool _assembledEntries;
 
     /// <summary>Projects a raw line the server already holds, as its capture sent it, and discards the output, so the
     /// lines after it project as one uninterrupted run would project them. Each replayed line is a batch of its own,
-    /// acknowledged. A line its capture replaced with a capture-loss line projects nothing, as on the way out.</summary>
+    /// stored, and none of its events is a backfill target. A line its capture replaced with a capture-loss line projects
+    /// nothing, as on the way out.</summary>
     /// <remarks>Where the acknowledged batches ended is not known here, so state a projection clears at a batch boundary
     /// is cleared after each line that produced an event. A Codex exec end acknowledged behind another event of its batch
     /// therefore stays pending, and the output after the replay carries the exec's details where an uninterrupted run's
@@ -40,10 +47,14 @@ public sealed class CanonicalBatchAssembler(ITranscriptProjection projection, IL
 
         var batch = new Batch();
         Project(captured.Line!, lineNumber, receivedAt, batch);
-        Persisted([.. batch.Events.Select(e => e.Event.EventId)], batch.Events.Count > 0);
+        Persisted([.. batch.Events.Select(e => (e.Event.EventId, e.Line))], batch.Events.Count > 0, targets: false);
 
         return true;
     }
+
+    /// <summary>The server held the stream's lines through <paramref name="lastLine"/> before this assembler's first
+    /// batch, so the events on them that a batch sends again are never backfill targets.</summary>
+    public void ServerHeldThrough(int lastLine) => _heldThrough = Math.Max(_heldThrough, lastLine);
 
     /// <param name="stamps">By line number. A line's stamp goes on the first user message event the line produces, and
     /// nowhere when it produces none</param>
@@ -75,7 +86,7 @@ public sealed class CanonicalBatchAssembler(ITranscriptProjection projection, IL
             if (read.EndsTurn) turnEnd = Math.Max(turnEnd ?? number, number);
         }
 
-        _assembled        = [.. batch.Events.Select(e => e.Event.EventId)];
+        _assembled        = [.. batch.Events.Select(e => (e.Event.EventId, e.Line))];
         _assembledEntries = batch.Events.Count > 0 || captureLoss is not null;
 
         return new() {
@@ -96,17 +107,17 @@ public sealed class CanonicalBatchAssembler(ITranscriptProjection projection, IL
 
     /// <summary>The server stored every event of the last assembled batch.</summary>
     public void Acknowledged() {
-        Persisted(_assembled, _assembledEntries);
+        Persisted(_assembled, _assembledEntries, targets: true);
         _assembled        = [];
         _assembledEntries = false;
     }
 
     /// The server's pipeline clears a projection's per-batch state only after a batch that stored something, so a
     /// record waiting for a later line, such as a Codex exec end for its output, outlives a batch that stored nothing.
-    void Persisted(Guid[] eventIds, bool storedEntries) {
-        foreach (var id in eventIds) {
+    void Persisted((Guid Id, int Line)[] events, bool storedEntries, bool targets) {
+        foreach (var (id, line) in events) {
             _context.MarkPersisted(id);
-            _acknowledged.Add(id);
+            if (targets && line > _heldThrough) _acknowledged.Add(id);
         }
 
         if (storedEntries) _context.BeginBatch();
@@ -153,15 +164,23 @@ public sealed class CanonicalBatchAssembler(ITranscriptProjection projection, IL
     }
 
     /// Stamps the usage on every target in the batch. When any target was acknowledged earlier, every stamp is an echo
-    /// and the usage is restated for the acknowledged targets in a backfill under the usage's own id.
+    /// and the usage is restated for the acknowledged targets in a backfill under the usage's own id. When none was and
+    /// the target that carries the usage is an event the server held, which drops it as a duplicate and never gets the
+    /// usage restated for it, a target the server has yet to store carries it instead, picked as the projection picks
+    /// among them, or the response would count nothing.
     Pending? Apply(UsageApplied applied, CanonicalEvent usage, int lineNumber, Batch batch) {
         var acknowledged = applied.Targets.Where(t => _acknowledged.Contains(t.EventId)).ToArray();
+        var inBatch      = applied.Targets.Where(t => batch.Latest.ContainsKey(t.EventId)).ToArray();
+        var unheld       = inBatch.Where(t => batch.Events[batch.Latest[t.EventId]].Line > _heldThrough).ToArray();
+        var carrier      = acknowledged.Length == 0 && unheld.Length > 0 && unheld.All(t => t.IsEcho)
+            ? (unheld.FirstOrDefault(t => t.EventType != CanonicalEventTypes.AssistantThinkingGenerated) ?? unheld[0]).EventId
+            : (Guid?)null;
 
-        foreach (var target in applied.Targets) {
-            if (!batch.Latest.TryGetValue(target.EventId, out var index)) continue;
-
+        foreach (var target in inBatch) {
+            var index   = batch.Latest[target.EventId];
             var pending = batch.Events[index];
-            batch.Events[index] = pending with { Event = Stamp(pending.Event, applied, target.IsEcho || acknowledged.Length > 0) };
+            var echo    = carrier is { } chosen ? target.EventId != chosen : target.IsEcho || acknowledged.Length > 0;
+            batch.Events[index] = pending with { Event = Stamp(pending.Event, applied, echo) };
         }
 
         return acknowledged.Length == 0 ? null : new(Backfill(applied, usage, acknowledged), lineNumber);

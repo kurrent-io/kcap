@@ -66,6 +66,9 @@ public sealed class CanonicalRoute {
             return number >= throughLineExclusive;
         }, ct);
 
+    /// <inheritdoc cref="CanonicalBatchAssembler.ServerHeldThrough"/>
+    public void ServerHeldThrough(int lastLine) => _assembler.ServerHeldThrough(lastLine);
+
     /// <summary>One line of <see cref="ReplayAsync"/>, for a caller that reads the transcript itself and feeds every line
     /// from the first, in order.</summary>
     /// <param name="ct">The replay's, which a redaction deciding the line stops at.</param>

@@ -11,6 +11,7 @@ using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
 using Capacitor.Cli.Recording.PrDetection;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
@@ -281,6 +282,42 @@ public class ImportChainsTests : IDisposable {
         await Assert.That(_server.LogEntries.Single(e => e.RequestMessage.Path == "/hooks/transcript").RequestMessage.Body)
             .Contains("\"line_numbers\":[0]");
         await Assert.That(TranscriptImportLedger.Load(Config.Root).ResumeFrom(_server.Url!, session.SessionId, 0)).IsEqualTo(1);
+    }
+
+    /// <summary>A Codex session its last import marked, read as new because the server answered no line, which it also
+    /// answers for a read that failed. The mark's watermark says the server held the message closing the first batch, so the
+    /// usage opening the next restates nothing for it.</summary>
+    [Test]
+    public async Task A_new_codex_import_restates_no_usage_for_a_message_its_mark_says_the_server_held() {
+        StubAllHookEndpoints();
+        _server.Given(Request.Create().WithPath("/api/ingest/capabilities").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json").WithBody("""{"canonical_format":1}"""));
+        _server.Given(Request.Create().WithPath(CanonicalRoute.HttpPath).UsingPost()).RespondWith(Response.Create().WithStatusCode(200));
+        var session = CodexSession() with { TotalLines = CodexBatchBoundary.MessageLine + 2 };
+        await File.WriteAllLinesAsync(session.FilePath, CodexBatchBoundary.Rollout(
+            $$$"""{"timestamp":"2026-05-07T15:50:21.989Z","type":"session_meta","payload":{"id":"{{{Guid.ParseExact(CodexSid, "N"):D}}}","cwd":"/x"}}"""));
+        var earlier = TranscriptImportLedger.Load(Config.Root);
+        earlier.Record(_server.Url!, CodexSid, new TranscriptImportMark(CodexBatchBoundary.MessageLine + 1, CodexBatchBoundary.MessageLine, null));
+        earlier.Save();
+        var events = new ImportCommand.ChainWorkerEvents {
+            OnSessionStarted      = (_, _) => { },
+            OnSubagentStarted     = (_, _, _) => { },
+            OnSubagentFinished    = (_, _, _, _) => { },
+            OnSessionProgress     = (_, _, _) => { },
+            OnSessionErrored      = (_, _, _) => { },
+            OnSessionWarning      = (_, _, _) => { },
+            OnSessionEnded        = (_, _, _, _) => { },
+            OnTitleTaskReady      = _ => { },
+            OnBackgroundWorkReady = _ => { },
+        };
+
+        using var client = new HttpClient();
+        await Import().ImportChainsAsync(client, _server.Url!, [[session]], events, CancellationToken.None);
+
+        var batches = _server.LogEntries.Where(e => e.RequestMessage.Path == CanonicalRoute.HttpPath)
+            .Select(e => JsonNode.Parse(e.RequestMessage.Body!)!).ToArray();
+        await Assert.That(batches.Select(b => b["lines"]!.AsArray().Count)).IsEquivalentTo([100, 1], CollectionOrdering.Matching);
+        await Assert.That(batches[1]["events"]!.AsArray().Count).IsEqualTo(0);
     }
 
     [Test]

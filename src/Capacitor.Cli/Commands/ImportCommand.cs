@@ -3795,7 +3795,9 @@ class ImportCommand(
                 canonical,
                 stopAtLoss,
                 ledger: ledger,
-                redactionClock: redactionClock
+                redactionClock: redactionClock,
+                // The server answered no line, as it also does for a read that failed; the mark's watermark says what it held.
+                serverHeldThrough: ledger.RecordedWatermark(baseUrl, session.SessionId) ?? TranscriptImportLedger.NoLines
             );
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             throw;
