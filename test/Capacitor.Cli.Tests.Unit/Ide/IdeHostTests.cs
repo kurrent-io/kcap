@@ -237,7 +237,7 @@ public class IdeHostTests {
         await Assert.That(host.Seen).IsEmpty();
         await Assert.That(Method(next)).IsEqualTo("connection/changed");
         await Assert.That(next["params"]!.ToJsonString()).IsEqualTo(
-            """{"daemon":{"state":"unreachable","name":"daemon-a","detail":"daemon_unreachable"},"server":{"state":"dormant","url":"https://kcap.example.com"}}""");
+            """{"daemon":{"state":"unreachable","name":"daemon-a","detail":"daemon_unreachable"},"server":{"state":"dormant","url":"https://kcap.example.com:443"}}""");
     }
 
     [Test]
@@ -280,6 +280,23 @@ public class IdeHostTests {
 
         await ShapedLikeAsync(snapshot, "sessions.snapshot.json");
         await Assert.That(Keys(snapshot["params"]!["rows"])).IsEquivalentTo(["local:a1", "local:a2"]);
+    }
+
+    /// <summary>A row the server has not listed names its owner, and only the viewer's ids say whether that is the viewer.</summary>
+    [Test]
+    public async Task A_row_is_sent_again_when_the_viewers_ids_say_it_is_theirs() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { OwnerUserId = "github:5" });
+        await host.InitializeAsync();
+        var snapshot = await host.SubscribeAsync("sub-1", App);
+
+        host.Sessions.ViewerIdsSubject.OnNext(new HashSet<string> { "user_01J8Z3VQ4M8R2T6W9Y3B5D7F", "github:5" });
+        host.Time.Advance(TimeSpan.FromMilliseconds(200));
+        var upserts = Changes(await host.SettleAsync(), "sub-1").SelectMany(c => c["params"]!["upserts"]!.AsArray()).ToList();
+
+        await Assert.That(snapshot["params"]!["rows"]![0]!.AsObject().ContainsKey("owner_is_viewer")).IsFalse();
+        await Assert.That(upserts.Count).IsEqualTo(1);
+        await Assert.That(upserts[0]!["owner_is_viewer"]!.GetValue<bool>()).IsTrue();
     }
 
     [Test]

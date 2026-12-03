@@ -1,4 +1,3 @@
-using System.Text.Json;
 using Capacitor.Client;
 
 namespace Capacitor.Cli.Ide;
@@ -6,14 +5,15 @@ namespace Capacitor.Cli.Ide;
 internal static class SessionRowMapping {
     /// <param name="localMachineId">This machine's id, which local and pending rows run on.</param>
     /// <param name="localDaemonName">The local daemon's name, which hosts local and pending rows.</param>
-    public static SessionRow From(AgentRow row, string? localMachineId, string? localDaemonName) => new(
+    /// <param name="viewerIds">Every id the signed-in user goes by, empty until the server has said.</param>
+    public static SessionRow From(AgentRow row, string? localMachineId, string? localDaemonName, IReadOnlySet<string> viewerIds) => new(
         Key: row.Key,
         Origin: Origin(row.Origin),
         Id: row.Id,
         SessionId: row.SessionId,
-        Kind: Word(row.Kind),
+        Kind: row.Kind,
         Vendor: row.Vendor,
-        Status: Word(row.Status),
+        Status: Status(row.Status),
         Title: row.Title,
         Model: row.Model,
         Branch: row.Branch,
@@ -31,7 +31,8 @@ internal static class SessionRowMapping {
         IsTerminalSession: row.IsTerminalSession,
         OwnerUserId: row.OwnerUserId,
         OwnerName: row.OwnerName,
-        OwnerIsViewer: row.OwnerIsViewer,
+        // A remote row the server has not listed names its owner but not whether that is the viewer.
+        OwnerIsViewer: row.OwnerIsViewer ?? (row.OwnerUserId is { } owner && viewerIds.Count > 0 ? viewerIds.Contains(owner) : null),
         DaemonName: IsLocal(row) ? localDaemonName : row.DaemonName,
         MachineId: IsLocal(row) ? localMachineId : row.Recording?.MachineId,
         AccountId: row.AccountId ?? row.Recording?.AccountId,
@@ -42,8 +43,19 @@ internal static class SessionRowMapping {
 
     static bool IsLocal(AgentRow row) => row.Origin is AgentOrigin.Local or AgentOrigin.Pending;
 
-    // The services word kinds and statuses in PascalCase or lowercase; the wire's names are snake_case either way.
-    static string Word(string value) => JsonNamingPolicy.SnakeCaseLower.ConvertName(value);
+    // A status added later goes out as the services' own word.
+    static string Status(string status) => status switch {
+        "Starting"                 => "starting",
+        "Running"                  => "running",
+        "Idle"                     => "idle",
+        "Completed"                => "completed",
+        "Failed"                   => "failed",
+        "Interrupted"              => "interrupted",
+        "Resuming"                 => "resuming",
+        AgentRow.DaemonDownStatus  => "daemon_down",
+        AgentRow.ParkedStatus      => "parked",
+        _                          => status,
+    };
 
     static string Origin(AgentOrigin origin) => origin switch {
         AgentOrigin.Local   => "local",

@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Auth;
 using Capacitor.Client;
 
 namespace Capacitor.Cli.Ide;
@@ -5,7 +6,7 @@ namespace Capacitor.Cli.Ide;
 internal static class ConnectionMapping {
     public static ConnectionChanged From(AttachStatus daemon, string daemonName, ServerLaneStatus lane, string? serverUrl) => new(
         new DaemonConnection(DaemonState(daemon.State), daemonName, daemon.Reason),
-        new ServerConnection(ServerState(lane.State), lane.Detail, string.IsNullOrWhiteSpace(serverUrl) ? null : serverUrl,
+        new ServerConnection(ServerState(lane.State), lane.Detail, ServerIdentity.Canonicalize(serverUrl),
             lane.State == ServerLaneState.Connected ? lane.Subject : null));
 
     // A state added later goes out as its own name: these run inside Rx callbacks, where a throw would end the feed.

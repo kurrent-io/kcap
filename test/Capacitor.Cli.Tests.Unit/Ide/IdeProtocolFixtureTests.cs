@@ -89,7 +89,7 @@ public class IdeProtocolFixtureTests {
             "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "codex", "/home/dev/src/app", "Update the docs",
             new DateTime(2026, 1, 2, 5, 14, 5, DateTimeKind.Utc), Stage: "spawning");
 
-        var row = SessionRowMapping.From(AgentRow.FromPending(launch, new RepoIdentity("repo:acme/app", "acme/app")), "machine-dev-laptop", "dev-laptop");
+        var row = SessionRowMapping.From(AgentRow.FromPending(launch, new RepoIdentity("repo:acme/app", "acme/app")), "machine-dev-laptop", "dev-laptop", new HashSet<string>());
 
         await Assert.That(JsonSerializer.SerializeToNode(row, IdeJsonContext.Default.SessionRow)!.ToJsonString()).IsEqualTo(fixture.ToJsonString());
     }

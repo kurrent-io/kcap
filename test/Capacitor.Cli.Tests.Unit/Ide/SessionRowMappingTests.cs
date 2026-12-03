@@ -24,7 +24,7 @@ public class SessionRowMappingTests {
         RepoHash = "hash-1", Owner = "acme", RepoName = "app", Number = number, Url = $"https://github.com/acme/app/pull/{number}", Title = "pull-title",
     };
 
-    static SessionRow Map(AgentRow row) => SessionRowMapping.From(row, "machine-1", "daemon-1");
+    static SessionRow Map(AgentRow row, params string[] viewerIds) => SessionRowMapping.From(row, "machine-1", "daemon-1", viewerIds.ToHashSet());
 
     static JsonNode Wire(AgentRow row) => JsonSerializer.SerializeToNode(Map(row), IdeJsonContext.Default.SessionRow)!;
 
@@ -114,8 +114,8 @@ public class SessionRowMappingTests {
     [Arguments("Running", "running")]
     [Arguments("DaemonDown", "daemon_down")]
     [Arguments(AgentRow.ParkedStatus, "parked")]
-    [Arguments("waiting_for_input", "waiting_for_input")]
-    public async Task Statuses_go_out_as_snake_case_names(string status, string expected) =>
+    [Arguments("NeedsApproval", "NeedsApproval")]
+    public async Task Known_statuses_go_out_as_snake_case_names_and_others_as_sent(string status, string expected) =>
         await Assert.That(Map(Row(status: status)).Status).IsEqualTo(expected);
 
     [Test]
@@ -133,6 +133,16 @@ public class SessionRowMappingTests {
 
         await Assert.That(row.DaemonName).IsEqualTo("remote-daemon-1");
         await Assert.That(row.MachineId).IsNull();
+    }
+
+    [Test]
+    public async Task An_owner_the_listing_did_not_judge_is_judged_by_the_viewers_ids() {
+        var unjudged = Row(AgentOrigin.Remote) with { OwnerIsViewer = null };
+
+        await Assert.That(Map(unjudged).OwnerIsViewer).IsNull();
+        await Assert.That(Map(unjudged, "user-1").OwnerIsViewer).IsTrue();
+        await Assert.That(Map(unjudged, "user-2").OwnerIsViewer).IsFalse();
+        await Assert.That(Map(Row(AgentOrigin.Remote) with { OwnerIsViewer = false }, "user-1").OwnerIsViewer).IsFalse();
     }
 
     [Test]

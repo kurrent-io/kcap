@@ -9,7 +9,7 @@
     "server": {
       "state": "retrying",
       "detail": "connection refused",
-      "url": "https://kcap.example.com"
+      "url": "https://kcap.example.com:443"
     }
   }
 }
