@@ -237,18 +237,19 @@ The server branch merges first.
 
 ### CLI branch
 
-- [ ] **C1. The daemon holds a steered prompt.**
-  - `/permission` route: find the live attachment by session id. If there is none, or the server sent no `RemoteApprovals`, reply `taken: false`.
-  - Otherwise, an attached entry into `LocalPermissionBridge`:
-    - register the prompt, publish it to the desktop app and start the server leg;
-    - reply with the decision, or with none;
-    - watch the connection, and withdraw the prompt when it closes. A closed connection is how a terminal deny shows: Claude sends the hook SIGTERM and runs no other hook.
-  - What the daemon reports to the server for a prompt, hosted or attached:
-    - withdrawn because the tool finished (`tool_settled`): allowed at the terminal, through `PermissionAnsweredAtTerminal`;
-    - a steered hook's connection closed: denied at the terminal, unless the attachment already ended;
-    - the agent went away, or the daemon shut down: `cancel`;
-    - a server without `PermissionAnsweredAtTerminal`: nothing is reported, and the transcript settles the prompt.
-  - Tests in `Capacitor.Cli.Daemon.Tests.Unit`, for the steering routes and the bridge.
+- [x] **C1. The daemon holds a steered prompt.**
+  - `/permission` on the steering socket finds the live attachment by session id. It replies `taken: false` when there is none, or when the attachment's latest registration carried no `RemoteApprovals`. A lost connection clears the flag until a registration sets it again. At most 8 prompts wait at once, half the socket's connections, so the mods' polls always find one; a ninth is handed back.
+  - Otherwise `LocalPermissionBridge.HoldSteeredAsync` registers the prompt under the attached agent's id, publishes it to the desktop app and starts the server leg. It replies with the decision, or with `taken: true` and no output.
+  - The endpoint watches each connection while its route runs. A close withdraws the prompt as `hook_gone`, or as `agent_gone` once the attachment has ended.
+  - A steered prompt is never denied for want of an answer. A server leg that cannot begin, with no app showing the prompt, hands it back.
+  - `ModAttachments.Ended` tells the broker whenever an attachment's process stops being the attached one. `WithdrawAttachment` then settles its prompts as `agent_gone` without barring the agent id, which the session attaches under again.
+  - The broker's withdrawal sources now say what they prove:
+    - `tool_settled` is used only for a finished call's own notice, and is reported as allowed at the terminal;
+    - `hook_gone` is reported as denied at the terminal;
+    - `turn_ended` (the turn's end) and `transcript` (the app's withdraw) are not reported, and the server settles them from the transcript;
+    - `agent_gone` and `daemon_shutdown` are reported as `cancel`;
+    - a server without `PermissionAnsweredAtTerminal` is told nothing.
+  - Tests in `SteeringPermissionRouteTests` (over a real socket), `LocalPermissionBridgeInteractiveTests`, `PermissionPromptBrokerTests`, `ModAttachmentsTests`, `SteeringEndpointTests` and the Core wire tests. Each was seen failing against an inversion of the code it pins.
   - Commit: `Hold a steered session's prompt for a remote answer`
 - [ ] **C2. `/settled`.**
   - It takes the same `ToolSettledNotice` as the hosted relay, and calls the broker's withdraw for the attachment's agent.
