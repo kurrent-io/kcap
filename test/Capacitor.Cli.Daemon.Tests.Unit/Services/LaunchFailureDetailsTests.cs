@@ -66,6 +66,14 @@ public class LaunchFailureDetailsTests {
             !char.IsSurrogate(capped[i]) || char.IsSurrogatePair(capped, i) || (i > 0 && char.IsSurrogatePair(capped, i - 1)))).IsTrue();
     }
 
+    /// <summary>The details carry an engine's error body and log tail, so a credential in them never reaches the server.</summary>
+    [Test]
+    public async Task A_credential_in_the_details_is_redacted_before_it_is_sent() {
+        var details = LaunchFailureDetails.From(EngineFailure("engine log line\nAuthorization: Bearer test-secret-value"));
+
+        await Assert.That(details).IsEqualTo("engine log line\nAuthorization: [REDACTED]");
+    }
+
     [Test]
     public async Task Details_are_found_through_aggregate_and_inner_wrapping() {
         var inner      = EngineFailure("log line");

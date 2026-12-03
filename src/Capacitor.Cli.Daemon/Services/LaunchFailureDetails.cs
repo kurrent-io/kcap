@@ -1,3 +1,6 @@
+using Capacitor.Cli.Recording;
+using Capacitor.Cli.Recording.Capture;
+
 namespace Capacitor.Cli.Daemon.Services;
 
 internal static class LaunchFailureDetails {
@@ -7,11 +10,21 @@ internal static class LaunchFailureDetails {
     const int    HeadBudget = 1500;
     const string Elision    = "\n[… cut to fit …]\n";
 
-    /// <summary>The details of the first <see cref="ILaunchFailureDetails"/> in the exception, its inner exceptions or an aggregate's, capped; null when none carries any.</summary>
+    /// <summary>The details of the first <see cref="ILaunchFailureDetails"/> in the exception, its inner exceptions or an
+    /// aggregate's, redacted and capped; null when none carries any or redaction fails, so nothing unredacted is sent.</summary>
     public static string? From(Exception? ex) {
         var details = Find(ex)?.Details;
 
-        return string.IsNullOrWhiteSpace(details) ? null : Cap(details);
+        return string.IsNullOrWhiteSpace(details) || Redacted(details) is not { } clean ? null : Cap(clean);
+    }
+
+    static string? Redacted(string details) {
+        try {
+            var budget = new RedactionBudget(TimeProvider.System, TimeSpan.FromMilliseconds(250));
+            return SecretRedactor.WatcherPatterns.Redact(details, keyIsSecret: false, budget) ?? details;
+        } catch (Exception) {
+            return null;
+        }
     }
 
     /// <summary>Keeps the first lines, which say what failed, and the end, where a log tail's fatal line is; the
