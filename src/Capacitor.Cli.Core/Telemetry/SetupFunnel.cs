@@ -89,7 +89,8 @@ public sealed class SetupFunnel(CliTelemetry telemetry, TimeProvider time) {
     /// <see cref="Environment.Exit"/>, which runs no <c>finally</c>. Queued for the exit flush that follows.
     /// </summary>
     public void Interrupted(int exitCode) {
-        // A sign-in still open is one the user walked away from, whatever the exit code.
+        // A sign-in still open at a clean exit or an interrupt is one the user walked away from; any other exit failed it.
+        var walkedAway = exitCode is 0 or 130;
         SigninProvider provider;
         DurationBucket? signin;
         lock (_gate) {
@@ -97,7 +98,9 @@ public sealed class SetupFunnel(CliTelemetry telemetry, TimeProvider time) {
             signin   = Since(ref _signinStartedAt);
         }
         if (signin is { } waited)
-            telemetry.Capture(new SetupSigninFinishedEvent(EventResult.Cancelled, provider, null, null, waited));
+            telemetry.Capture(walkedAway
+                ? new SetupSigninFinishedEvent(EventResult.Cancelled, provider, null, null, waited)
+                : new SetupSigninFinishedEvent(EventResult.Error, provider, SigninErrorKind.Failed, null, waited));
 
         if (Close() is { } duration)
             telemetry.Capture(new SetupFinishedEvent(

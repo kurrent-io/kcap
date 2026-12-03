@@ -134,25 +134,28 @@ public class SetupFunnelTests {
         await Assert.That(probe.Only("setup_finished").Properties["result"]!.GetValue<string>()).IsEqualTo(result);
     }
 
-    /// <summary>An interrupt during a discovery sign-in ends it as cancelled, with its provider and nothing else,
-    /// ahead of the run's own end; a login, which opens no run, still ends its sign-in.</summary>
+    /// <summary>A process ending during a discovery sign-in ends it ahead of the run's own end, with its provider and
+    /// nothing else: an interrupt or a clean exit as cancelled, a crash as failed. A login, which opens no run, still ends its sign-in.</summary>
     [Test]
-    [Arguments(true)]
-    [Arguments(false)]
-    public async Task An_interrupt_ends_an_open_sign_in_as_cancelled_before_the_run(bool setup) {
+    [Arguments(true, 130, "cancelled", null)]
+    [Arguments(false, 130, "cancelled", null)]
+    [Arguments(true, 0, "cancelled", null)]
+    [Arguments(true, 1, "error", "failed")]
+    [Arguments(false, 1, "error", "failed")]
+    public async Task An_exit_ends_an_open_sign_in_before_the_run(bool setup, int exitCode, string result, string? errorKind) {
         var probe = StartCapturing();
         if (setup) probe.Funnel.Started(false, false, false);
         probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.GitHub);
 
-        probe.Funnel.Interrupted(130);
-        probe.Funnel.Interrupted(130);
+        probe.Funnel.Interrupted(exitCode);
+        probe.Funnel.Interrupted(exitCode);
 
         await Assert.That(probe.Names.Where(n => n is "setup_signin_finished" or "setup_finished").ToList())
             .IsEquivalentTo(setup ? new List<string> { "setup_signin_finished", "setup_finished" } : ["setup_signin_finished"], CollectionOrdering.Matching);
         var finished = probe.Only("setup_signin_finished").Properties;
-        await Assert.That(finished["result"]!.GetValue<string>()).IsEqualTo("cancelled");
+        await Assert.That(finished["result"]!.GetValue<string>()).IsEqualTo(result);
         await Assert.That(finished["provider"]!.GetValue<string>()).IsEqualTo("github");
-        await Assert.That(finished.ContainsKey("error_kind")).IsFalse();
+        await Assert.That(finished["error_kind"]?.GetValue<string>()).IsEqualTo(errorKind);
         await Assert.That(finished.ContainsKey("has_workspace")).IsFalse();
         await Assert.That(finished.ContainsKey("duration_bucket")).IsTrue();
     }

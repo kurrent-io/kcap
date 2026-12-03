@@ -69,8 +69,10 @@ public static class WorkOSDiscovery {
         }
 
         var result = await proxy.DiscoverWorkOSTenantsAsync(proxyUrl, auth.AccessToken, ct);
+        // A cancelled listing reads as an unreachable proxy; the caller settles a cancelled run's sign-in.
         if (result.Error != DiscoveryError.None) {
-            funnel.SigninFinished(EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: null);
+            if (!ct.IsCancellationRequested)
+                funnel.SigninFinished(EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: null);
 
             return Failed(progress, TenantDiscovery.Describe(result.Error, AuthProvider.WorkOS), ct);
         }
@@ -79,8 +81,9 @@ public static class WorkOSDiscovery {
             ? (result.Tenants, [])
             : await DropGoneAsync(result.Tenants, probe, auth.AccessToken, progress, ct);
 
-        funnel.SigninFinished(
-            EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: tenants.Length > 0 || pending.Length > 0);
+        if (!ct.IsCancellationRequested)
+            funnel.SigninFinished(
+                EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: tenants.Length > 0 || pending.Length > 0);
 
         if (tenants.Length == 0 && pending.Length > 0) {
             return new WorkOSDiscoveryFlow.Failed(

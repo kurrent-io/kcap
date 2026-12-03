@@ -1269,6 +1269,14 @@ sealed class SetupCommand(
         var installResult = await CodingAgentsStep.RunAsync(
             stepOptions, detected, stepPaths, stepInstallers, PromptYesNo, WriteLine);
 
+        // Counted as soon as the step returns, so a run that exits early still reports it; a count, never names.
+        _agentsConfigured = new[] {
+            installResult.ClaudeInstalled, installResult.CodexHooksInstalled, installResult.CursorHooksInstalled,
+            installResult.CopilotHooksInstalled, installResult.GeminiHooksInstalled, installResult.KiroHooksInstalled,
+            installResult.PiExtensionInstalled, installResult.OpenCodeExtensionInstalled, installResult.AntigravityHooksInstalled,
+            installResult.VibeHooksInstalled, installResult.GrokHooksInstalled, installResult.MuseHooksInstalled,
+        }.Count(installed => installed);
+
         new AccountSetupStep(accounts, pluginEnv, time).Run(
             stepOptions, AnsiConsole.Profile.Capabilities.Interactive, PromptYesNo, WriteLine);
 
@@ -1623,14 +1631,6 @@ sealed class SetupCommand(
             importResult.PasteBlock,
             LocalEndpoints.Read(localRoot).Classify(serverUrl) is LocalEndpointClass.Local ? serverUrl : null,
             HostsSettings.EffectiveDocs(saved.Effective?.Hosts));
-
-        // Result.AnyHooksInstalled's fields, counted: a count of agents, never their names.
-        _agentsConfigured = new[] {
-            installResult.ClaudeInstalled, installResult.CodexHooksInstalled, installResult.CursorHooksInstalled,
-            installResult.CopilotHooksInstalled, installResult.GeminiHooksInstalled, installResult.KiroHooksInstalled,
-            installResult.PiExtensionInstalled, installResult.OpenCodeExtensionInstalled, installResult.AntigravityHooksInstalled,
-            installResult.VibeHooksInstalled, installResult.GrokHooksInstalled, installResult.MuseHooksInstalled,
-        }.Count(installed => installed);
 
         _json?.Done(serverUrl);
 
@@ -2651,6 +2651,7 @@ sealed class SetupCommand(
             .LoginAsync(serverUrl, forceDevice, activeProfile, CancellationToken.None, adoptServer: true, signin: SigninReport.Detected);
 
         if (result is not AuthResult.Committed { CredentialSaved: true }) {
+            if (result is AuthResult.Cancelled) _ended = EventResult.Cancelled;
             await Console.Error.WriteLineAsync("  Login failed.");
             _json?.Failed(SetupFailureCodes.SignInFailed, $"Signing in to {serverUrl} did not complete.");
 
@@ -3287,6 +3288,7 @@ sealed class SetupCommand(
             }
             default:
                 // Failed/Cancelled — already rendered through the façade's progress sink, bar the tail setup owns.
+                if (result is AuthResult.Cancelled) _ended = EventResult.Cancelled;
                 StepProgress.ReportFailure(result);
 
                 return null;
