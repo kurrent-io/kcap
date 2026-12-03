@@ -1,3 +1,4 @@
+using System.Diagnostics;
 using System.Text.Json;
 using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 using Microsoft.Extensions.Time.Testing;
@@ -57,8 +58,13 @@ public class LanguageServerStartupTests {
             throw new NotSupportedException();
     }
 
+    /// <summary>
+    /// Bounded by real time, not a count of advances: a continuation the deadline releases can sit on a busy thread
+    /// pool long after the last advance.
+    /// </summary>
     static async Task Drive(FakeTimeProvider time, Task task) {
-        for (var i = 0; i < 2000 && !task.IsCompleted; i++) {
+        var spent = Stopwatch.StartNew();
+        while (!task.IsCompleted && spent.Elapsed < TimeSpan.FromSeconds(30)) {
             time.Advance(TimeSpan.FromMilliseconds(250));
             await Task.Yield();
         }
