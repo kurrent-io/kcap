@@ -32,7 +32,10 @@ public sealed class ManagedSource {
 
     static ManagedSource ForPlatform() {
         if (OperatingSystem.IsWindows()) {
-            var programData = Environment.GetEnvironmentVariable("ProgramData") is { Length: > 0 } pd ? pd : @"C:\ProgramData";
+            // The known folder, not %ProgramData%: a user can repoint the variable and so hide or forge managed settings.
+#pragma warning disable RS0030 // the machine-wide folder, not a home directory: there is no UserHome for it
+            var programData = Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData) is { Length: > 0 } pd ? pd : @"C:\ProgramData";
+#pragma warning restore RS0030
             return new(Path.Join(programData, "kcap", FileName), []);
         }
 
