@@ -43,9 +43,26 @@ public sealed class TelemetryClient(
     public void Abandon() => Drop(latch: true, clearSpool: false);
 
     /// <summary>
-    /// What is queued or spooled goes, but the client is not shut, so events captured after it are sent as usual.
+    /// A consent another process withdrew: what is queued or spooled goes, but the client is not shut, so
+    /// events captured after the choice goes back on are sent as usual.
     /// </summary>
-    public void Withdraw() => Drop(latch: false);
+    void Withdraw() => Drop(latch: false);
+
+    public async Task<bool> SendAlone(TelemetryEvent e, string distinctId, TimeSpan budget) {
+        try {
+            if (PostHogPayload.Build([e], token, distinctId, TelemetryCatalog.Current) is not { } body) return false;
+
+            using var http    = new HttpClient(handler, disposeHandler: false) { Timeout = budget };
+            using var cts     = new CancellationTokenSource(budget, _clock);
+            using var content = new StringContent(body, Encoding.UTF8);
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            using var response = await http.PostAsync($"{endpoint.TrimEnd('/')}/batch/", content, cts.Token);
+
+            return response.IsSuccessStatusCode;
+        } catch {
+            return false;
+        }
+    }
 
     void Drop(bool latch, bool clearSpool = true) {
         lock (_discardLock) {

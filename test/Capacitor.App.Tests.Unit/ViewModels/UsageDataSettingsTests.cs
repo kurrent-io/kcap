@@ -39,15 +39,23 @@ public class UsageDataSettingsTests {
         await Assert.That(notice.Visible).IsFalse();
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
         await Assert.That(TelemetryState.PersistedEnabled(Config.Root) == false).IsTrue();
-        await Assert.That(Switches(probe)).IsEquivalentTo(new List<string> { "off desktop_notice" });
+        await Assert.That(await Switches(probe, 1)).IsEquivalentTo(new List<string> { "off desktop_notice" });
     }
 
-    /// The usage_data_switched reports sent, as "state via".
-    static List<string> Switches(TelemetryProbe probe) => [
-        .. probe.Sink.Sent.SelectMany(f => f.Events).Concat(probe.Events).Distinct()
-            .Where(e => e.Name == "usage_data_switched")
-            .Select(e => $"{e.Properties["state"]!.GetValue<string>()} {e.Properties["via"]!.GetValue<string>()}"),
-    ];
+    /// The usage_data_switched reports sent, as "state via", once <paramref name="count"/> are in or the wait runs out.
+    internal static async Task<List<string>> Switches(TelemetryProbe probe, int count) {
+        List<string> Sent() => [
+            .. probe.Sink.Sent.SelectMany(f => f.Events)
+                .Where(e => e.Name == "usage_data_switched")
+                .Select(e => $"{e.Properties["state"]!.GetValue<string>()} {e.Properties["via"]!.GetValue<string>()}"),
+        ];
+
+        var deadline = DateTime.UtcNow.AddSeconds(10);
+        while (Sent().Count < count && DateTime.UtcNow < deadline) await Task.Delay(20);
+        await Task.Delay(50);
+
+        return Sent();
+    }
 
     [Test]
     public async Task The_settings_switch_reads_and_writes_the_shared_flag() {
@@ -67,20 +75,41 @@ public class UsageDataSettingsTests {
         await Assert.That(TelemetryState.PersistedEnabled(Config.Root) == true).IsTrue();
         await Assert.That(probe.Telemetry.Enabled).IsTrue();
         await Assert.That(privacy.Hint).IsNull();
-        await Assert.That(Switches(probe)).IsEquivalentTo(new List<string> { "off desktop_settings", "on desktop_settings" });
+        await Assert.That(await Switches(probe, 2)).IsEquivalentTo(new List<string> { "off desktop_settings", "on desktop_settings" });
     }
 
-    /// <summary>A facade that started opted out has nothing to resume, so the switch says the next launch sends.</summary>
+    /// <summary>An app launched opted out starts sending as soon as the switch goes on.</summary>
     [Test]
-    public async Task Turning_it_on_after_starting_opted_out_takes_effect_on_relaunch() {
+    public async Task Turning_it_on_after_launching_opted_out_sends_at_once() {
         TelemetryState.SetEnabled(false, Config.Root);
         var probe = TelemetryProbe.Start(TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl), Config.Root);
         using var privacy = new PrivacySettingsViewModel(probe.Telemetry, Config.Root, new UsageDataNotice(probe.Telemetry, Config.Root));
+        await Assert.That(privacy.SendUsageData).IsFalse();
 
         privacy.SendUsageData = true;
 
+        await Assert.That(probe.Telemetry.Enabled).IsTrue();
+        await Assert.That(privacy.Hint).IsNull();
+        await Assert.That(await Switches(probe, 1)).IsEquivalentTo(new List<string> { "on desktop_settings" });
+    }
+
+    /// <summary>`kcap config set telemetry on` run while the app is paused by an opt-out resumes it, and the Privacy
+    /// tab opened then shows usage data on.</summary>
+    [Test]
+    public async Task An_opt_in_saved_by_the_cli_resumes_the_app_and_the_tab_shows_it() {
+        var probe = Desktop();
+        TelemetryState.SetEnabled(false, Config.Root);
+        probe.Funnel.EditionOffered();
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
-        await Assert.That(privacy.Hint).IsEqualTo(PrivacySettingsViewModel.TakesEffectOnRelaunch);
+
+        TelemetryState.SetEnabled(true, Config.Root);
+        probe.Funnel.WorkspaceOffered();
+        using var privacy = new PrivacySettingsViewModel(probe.Telemetry, Config.Root, new UsageDataNotice(probe.Telemetry, Config.Root));
+
+        await Assert.That(probe.Telemetry.Enabled).IsTrue();
+        await Assert.That(probe.Names).IsEquivalentTo(new List<string> { "setup_workspace_offered" });
+        await Assert.That(privacy.SendUsageData).IsTrue();
+        await Assert.That(privacy.Hint).IsNull();
     }
 
     /// A choice that cannot be read sends nothing, so the switch shows it off rather than on.

@@ -9,7 +9,6 @@ namespace Capacitor.App.ViewModels;
 /// `kcap config set telemetry` writes, so the app and the CLI share it; an environment variable outranks
 /// it, a dev build or a CI run sends nothing, and the tab says which.
 public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
-    internal const string TakesEffectOnRelaunch = "Usage data starts again the next time the app opens.";
     internal const string CouldNotSave          = "Could not save this choice.";
     internal const string DevBuildOff           =
         "This is a development build of kcap, so it sends no usage data. Set KCAP_TELEMETRY=1 where kcap starts to send it.";
@@ -72,8 +71,7 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
                     _telemetry.OptedIn(_config, UsageDataVia.DesktopSettings);
                 }
                 this.RaisePropertyChanged();
-                // A facade off since launch has nothing to resume; one paused in this run sends again now.
-                Hint = !saved ? CouldNotSave : _telemetry.Enabled ? null : TakesEffectOnRelaunch;
+                Hint = saved ? null : CouldNotSave;
             } else {
                 this.RaiseAndSetIfChanged(ref _send, false);
                 Hint = UsageDataNotice.TurnOff(_telemetry, _config, _notice, UsageDataVia.DesktopSettings) ? null : UsageDataNotice.NotSaved;

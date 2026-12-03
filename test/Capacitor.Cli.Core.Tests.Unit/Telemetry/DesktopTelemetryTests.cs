@@ -190,37 +190,42 @@ public class DesktopTelemetryTests {
         await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
     }
 
-    /// <summary>A facade the build or environment kept off stays off when the user opts in; only a relaunch can
-    /// change what the environment decided.</summary>
+    /// <summary>A flush in flight when usage data is switched off is cancelled and dropped, not spooled to go out
+    /// with the report: the report is the only event posted after the switch.</summary>
     [Test]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
-    public async Task Opting_in_never_turns_on_a_facade_the_environment_kept_off(bool devBuild, bool ci) {
-        var sink      = new RecordingTelemetrySink();
-        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, () => sink, new TelemetryHost(devBuild, ci));
-        await Assert.That(telemetry.Enabled).IsFalse();
-
-        TelemetryState.SetEnabled(true, Config.Root);
-        telemetry.OptedIn(Config.Root);
+    public async Task Switching_off_during_a_flush_posts_the_report_alone() {
+        var handler   = new HoldingHandler();
+        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, () => new TelemetryClient(
+            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System,
+            () => TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(Config.Root), default).Enabled));
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
         telemetry.Capture(new FirstRunEvent());
+        var inFlight = telemetry.FlushAndClose();
+        await handler.Held.Task.WaitAsync(TimeSpan.FromSeconds(10));
 
-        await Assert.That(telemetry.Enabled).IsFalse();
-        await Assert.That(sink.Events).IsEmpty();
+        await Assert.That(telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings)).IsTrue();
+        await inFlight.WaitAsync(TimeSpan.FromSeconds(10));
+        await WaitFor(() => handler.Posted.Count > 0);
+        await Task.Delay(200);
+
+        await Assert.That(handler.Posted).IsEquivalentTo(new List<string[]> { new[] { "usage_data_switched" } });
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
     }
 
-    /// <summary>Switching usage data off sends that switch alone and at once, before the opt-out withdraws the
-    /// send; nothing queued before it goes with it.</summary>
+    /// <summary>Switching usage data off saves the opt-out, then sends that switch alone; nothing queued before it goes
+    /// with it.</summary>
     [Test]
-    public async Task Switching_off_sends_only_the_switch_before_stopping() {
+    public async Task Switching_off_saves_the_opt_out_and_sends_only_the_switch() {
         var (telemetry, sink) = Start(new RecordingTelemetrySink());
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
         telemetry.Funnel.EditionOffered();
 
-        telemetry.SwitchOff(UsageDataVia.DesktopSettings);
+        await Assert.That(telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings)).IsTrue();
 
         await Assert.That(telemetry.Enabled).IsFalse();
-        await Assert.That(sink.Sent.Count).IsEqualTo(1);
-        var sent = sink.Sent[0].Events.Single();
+        await Assert.That(TelemetryState.PersistedEnabled(Config.Root)).IsFalse();
+        await WaitFor(() => sink.Sent.Count > 0);
+        var sent = sink.Sent.Single().Events.Single();
         await Assert.That(sent.Name).IsEqualTo("usage_data_switched");
         await Assert.That(sent.Properties["state"]!.GetValue<string>()).IsEqualTo("off");
         await Assert.That(sent.Properties["via"]!.GetValue<string>()).IsEqualTo("desktop_settings");
@@ -231,13 +236,14 @@ public class DesktopTelemetryTests {
     public async Task Switching_back_on_reports_the_switch_under_the_same_device_id() {
         var (telemetry, sink) = Start(new RecordingTelemetrySink());
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
-        telemetry.SwitchOff(UsageDataVia.DesktopNotice);
-        TelemetryState.SetEnabled(false, Config.Root);
+        telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopNotice);
+        await WaitFor(() => sink.Sent.Count > 0);
 
         TelemetryState.SetEnabled(true, Config.Root);
         telemetry.OptedIn(Config.Root, UsageDataVia.DesktopNotice);
 
         await WaitFor(() => sink.Sent.Count >= 2);
+        await Assert.That(sink.Sent.Count).IsEqualTo(2);
         var (id, events) = sink.Sent[^1];
         await Assert.That(id).IsEqualTo(sink.Sent[0].DistinctId);
         await Assert.That(events.Select(e => e.Properties["state"]!.GetValue<string>()).ToList()).IsEquivalentTo(new List<string> { "on" });
@@ -263,7 +269,8 @@ public class DesktopTelemetryTests {
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
         TelemetryState.SetEnabled(false, Config.Root);
 
-        telemetry.SwitchOff(UsageDataVia.DesktopSettings);
+        telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings);
+        await Task.Delay(100);
 
         await Assert.That(sink.Sent).IsEmpty();
         await Assert.That(telemetry.Enabled).IsFalse();
@@ -277,14 +284,101 @@ public class DesktopTelemetryTests {
         var (telemetry, sink) = Start(new RecordingTelemetrySink());
         await Assert.That(telemetry.Enabled).IsTrue();
 
-        telemetry.SwitchOff(UsageDataVia.DesktopSettings);
-        TelemetryState.SetEnabled(false, Config.Root);
+        telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings);
         TelemetryState.SetEnabled(true, Config.Root);
         telemetry.OptedIn(Config.Root, UsageDataVia.DesktopSettings);
         await telemetry.FlushAndClose();
+        await Task.Delay(100);
 
         await Assert.That(sink.Names).DoesNotContain("usage_data_switched");
         await Assert.That(sink.Sent.SelectMany(f => f.Events)).IsEmpty();
+    }
+
+    /// <summary>An opt-out another process saves pauses the app, and an opt-in another process saves resumes it:
+    /// the next capture is sent, under the same device id.</summary>
+    [Test]
+    public async Task An_opt_in_saved_elsewhere_resumes_an_app_an_opt_out_saved_elsewhere_paused() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        var id = TelemetryDeviceId.ReadPersisted(Config.Root);
+
+        TelemetryState.SetEnabled(false, Config.Root);
+        telemetry.Funnel.EditionOffered();
+        TelemetryState.SetEnabled(true, Config.Root);
+        telemetry.Funnel.WorkspaceOffered();
+        await telemetry.FlushAndClose();
+
+        await Assert.That(telemetry.Enabled).IsTrue();
+        var sent = sink.Sent.Where(f => f.Events.Count > 0).ToList();
+        await Assert.That(sent.Select(f => f.DistinctId).Distinct().ToList()).IsEquivalentTo(new List<string?> { id });
+        await Assert.That(sent.SelectMany(f => f.Events).Select(e => e.Name).ToList())
+            .IsEquivalentTo(new List<string> { "setup_workspace_offered" });
+    }
+
+    /// <summary>An opt-out the app could not save stops it for the run: a choice that reads as on again does not undo it.</summary>
+    [Test]
+    public async Task An_opt_out_the_app_could_not_save_is_not_undone_by_the_saved_choice() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        var state = Config.Root.Path("telemetry.json");
+        Directory.CreateDirectory(state);
+
+        await Assert.That(telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings)).IsFalse();
+        Directory.Delete(state);
+        telemetry.Funnel.EditionOffered();
+
+        await Assert.That(telemetry.Enabled).IsFalse();
+        await Assert.That(sink.Events).IsEmpty();
+    }
+
+    /// <summary>The app launched opted out builds no sink and mints no id until the user opts in, then sends at once,
+    /// with what was added to every event while it was paused.</summary>
+    [Test]
+    public async Task An_app_launched_opted_out_sends_as_soon_as_usage_data_is_switched_on() {
+        TelemetryState.SetEnabled(false, Config.Root);
+        var sink  = new RecordingTelemetrySink();
+        var built = 0;
+        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, () => { built++; return sink; });
+        await Assert.That(telemetry.Enabled).IsFalse();
+        telemetry.AddSharedProperty("one", 1);
+        telemetry.AddSharedProperties(new JsonObject { ["two"] = 2 });
+        telemetry.Retarget("https://acme.kcap.ai", TelemetryEdition.Cloud, loggedIn: true);
+        telemetry.Funnel.EditionOffered();
+        await Assert.That(built).IsEqualTo(0);
+        await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsNull();
+
+        TelemetryState.SetEnabled(true, Config.Root);
+        telemetry.OptedIn(Config.Root, UsageDataVia.DesktopSettings);
+        telemetry.Funnel.WorkspaceOffered();
+        await WaitFor(() => sink.Sent.SelectMany(f => f.Events).Count() >= 2);
+
+        await Assert.That(built).IsEqualTo(1);
+        var sent = sink.Sent.SelectMany(f => f.Events).ToList();
+        await Assert.That(sent.Select(e => e.Name).ToList())
+            .IsEquivalentTo(new List<string> { "usage_data_switched", "setup_workspace_offered" });
+        var offered = sent.Single(e => e.Name == "setup_workspace_offered").Properties;
+        await Assert.That(offered["one"]!.GetValue<int>()).IsEqualTo(1);
+        await Assert.That(offered["two"]!.GetValue<int>()).IsEqualTo(2);
+        await Assert.That(offered["org"]!.GetValue<string>()).IsEqualTo("acme");
+        await Assert.That(sink.Sent.Select(f => f.DistinctId).Distinct().Single()).IsEqualTo(TelemetryDeviceId.ReadPersisted(Config.Root));
+    }
+
+    /// <summary>A dev build or CI run that launches opted out stays off when the user opts in: the build decides, and
+    /// only a relaunch can change it.</summary>
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task An_opt_in_never_resumes_a_facade_the_build_keeps_off(bool devBuild, bool ci) {
+        TelemetryState.SetEnabled(false, Config.Root);
+        var sink      = new RecordingTelemetrySink();
+        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, () => sink, new TelemetryHost(devBuild, ci));
+
+        TelemetryState.SetEnabled(true, Config.Root);
+        telemetry.OptedIn(Config.Root, UsageDataVia.DesktopSettings);
+        telemetry.Capture(new FirstRunEvent());
+
+        await Assert.That(telemetry.Enabled).IsFalse();
+        await Assert.That(sink.Events).IsEmpty();
     }
 
     static async Task WaitFor(Func<bool> condition) {
@@ -365,6 +459,21 @@ public class DesktopTelemetryTests {
                 [.. batch.Select(e => DateTimeOffset.Parse(e!["timestamp"]!.GetValue<string>(), CultureInfo.InvariantCulture))]));
 
             return new HttpResponseMessage(Batches.Count <= statuses.Length ? statuses[Batches.Count - 1] : HttpStatusCode.OK);
+        }
+    }
+
+    /// <summary>Holds the first request until it is cancelled; records the event names of every later one.</summary>
+    sealed class HoldingHandler : HttpMessageHandler {
+        public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public List<string[]> Posted { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
+            if (Held.TrySetResult()) await Task.Delay(Timeout.Infinite, ct);
+
+            var batch = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!["batch"]!.AsArray();
+            lock (Posted) Posted.Add([.. batch.Select(e => e!["event"]!.GetValue<string>())]);
+
+            return new HttpResponseMessage(HttpStatusCode.OK);
         }
     }
 

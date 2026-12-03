@@ -28,6 +28,8 @@ public sealed class CliTelemetry {
     // Desktop only: an opt-out latches a sink shut, so a resume ships through a fresh one.
     readonly Func<ITelemetrySink>? _newSink;
     readonly object         _sinkGate = new();
+    // Paused by a saved opt-out, so a saved opt-in from any process resumes it; not by one this app could not save.
+    volatile bool           _resumeOnSavedOptIn;
     readonly TimeProvider   _time;
     readonly string         _command;
     // Null while the run waits on a usage-data choice: minting it would save telemetry state nobody consented to.
@@ -94,6 +96,9 @@ public sealed class CliTelemetry {
     }
 
     public bool Enabled { get; private set; }
+
+    /// <summary>Off for now, but resumes when the saved choice and the environment allow; the desktop app only.</summary>
+    public bool Paused => !Enabled && CanResume;
 
     /// <summary>The PostHog host this run sends to.</summary>
     public string Endpoint { get; }
@@ -173,16 +178,19 @@ public sealed class CliTelemetry {
 
             var decision = TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(config), host, startup.Unsaved);
             var waiting  = decision.Reason == TelemetrySettings.NotChosenReason;
-            var enabled  = (decision.Enabled || waiting) && CommandEvents.IsReportable(startup.Command);
+            var desktop  = startup.Source == TelemetryStartup.DesktopSource;
+            // The app outlives the opt-out it starts under, so an opt-in saved later resumes it; it holds no sink until then.
+            var paused   = desktop && !decision.Enabled && decision.Reason == TelemetrySettings.ConfigReason;
+            var enabled  = (decision.Enabled || waiting || paused) && CommandEvents.IsReportable(startup.Command);
             if (!enabled) return Disabled(time, startup.Unsaved, host);
 
             var version = TelemetryEnvironment.AppVersion(Version());
 
             var telemetry = new CliTelemetry(
-                sink(),
+                paused ? new NullTelemetrySink() : sink(),
                 startup.Command,
-                enabled: true,
-                waiting ? null : MintDeviceId(config),
+                enabled: !paused,
+                waiting || paused ? null : MintDeviceId(config),
                 PostHogPayload.OrgGroup(startup.ServerUrl),
                 startup.Debug,
                 startup.SignupUrl,
@@ -198,7 +206,7 @@ public sealed class CliTelemetry {
                     ["is_headless"]   = HeadlessEnvironment.IsHeadless(),
                 },
                 time,
-                desktopConfig: startup.Source == TelemetryStartup.DesktopSource ? config : null,
+                desktopConfig: desktop ? config : null,
                 // Live without waiting: a saved choice, an environment variable or the cloud default decided.
                 unsaved: waiting ? UnsavedConsent.Pending : UnsavedConsent.Share,
                 root: config,
@@ -217,6 +225,7 @@ public sealed class CliTelemetry {
             if (startup.Command is "setup" or "login")
                 telemetry.Join.Mint();
 
+            telemetry._resumeOnSavedOptIn = paused;
             return telemetry;
         } catch {
             return Disabled(time, host: host);
@@ -291,7 +300,7 @@ public sealed class CliTelemetry {
     /// </summary>
     public void AddSharedProperty(string name, JsonNode? value) {
         try {
-            if (!Enabled) return;
+            if (!Enabled && !CanResume) return;
 
             lock (_sharedGate) _shared[name] = value;
         } catch { /* ignored */ }
@@ -303,8 +312,7 @@ public sealed class CliTelemetry {
     /// </summary>
     public void Retarget(string? serverUrl, TelemetryEdition edition, bool loggedIn) {
         try {
-            // The desktop app follows its server while paused too, so a resume sends under the current one.
-            if (!Enabled && _config is null) return;
+            if (!Enabled && !CanResume) return;
 
             lock (_sharedGate) {
                 _orgGroup            = PostHogPayload.OrgGroup(serverUrl);
@@ -323,7 +331,7 @@ public sealed class CliTelemetry {
     /// </summary>
     public void AddSharedProperties(JsonObject properties) {
         try {
-            if (!Enabled) return;
+            if (!Enabled && !CanResume) return;
 
             lock (_sharedGate) {
                 foreach (var (name, value) in properties)
@@ -434,33 +442,41 @@ public sealed class CliTelemetry {
     }
 
     /// <summary>
-    /// The user is switching usage data off: reports that alone, sent before this returns, then stops as
-    /// <see cref="DiscardAndDisable"/> does. Called before the opt-out is saved, which would withdraw the send.
-    /// Blocks for up to the flush budget.
+    /// The user switches usage data off: stops this process as <see cref="DiscardAndDisable"/> does, saves the opt-out,
+    /// then reports the switch on its own, so nothing captured before it goes with it. The desktop app sends the report
+    /// off the calling thread; the CLI waits for it, up to the flush budget.
     /// </summary>
-    public void SwitchOff(UsageDataVia via) {
+    /// <returns>Whether the opt-out was saved; an unsaved one reports nothing.</returns>
+    public bool SwitchOff(ConfigRoot config, UsageDataVia via) {
+        TelemetryEvent? report = null;
+        string?         id     = null;
         try {
             if (StillEnabled() && _unsaved != UnsavedConsent.Pending && !EnvironmentDecides()
-             && _root is { } root && TelemetryState.TryRead(root) is { Enabled: not false } && DeviceId() is { } id) {
-                var e = Stamp(UsageDataSwitchedEvent.Spec.Name, new UsageDataSwitchedEvent(UsageDataState.Off, via).Properties());
-                ITelemetrySink sink;
-                lock (_sinkGate) {
-                    // Nothing captured from here joins it, and nothing queued or spooled before goes with it.
-                    Enabled = false;
-                    sink    = _sink;
-                    sink.Withdraw();
-                    sink.Enqueue(e);
-                }
-                // Off the caller's context: the desktop app calls this on its UI thread.
-                Task.Run(() => sink.FlushAsync(id, FlushBudget)).GetAwaiter().GetResult();
+             && TelemetryState.TryRead(config) is { Enabled: not false } && DeviceId() is { } deviceId) {
+                report = Stamp(UsageDataSwitchedEvent.Spec.Name, new UsageDataSwitchedEvent(UsageDataState.Off, via).Properties());
+                id     = deviceId;
             }
         } catch { /* ignored */ }
 
+        var sink = _sink;
         DiscardAndDisable();
+        var saved = TelemetryState.SetEnabled(false, config);
+        if (saved) _resumeOnSavedOptIn = true;
+
+        try {
+            if (saved && report is not null && id is not null) {
+                var sent = Task.Run(() => sink.SendAlone(report, id, FlushBudget));
+                if (!_desktop) sent.GetAwaiter().GetResult();
+            }
+        } catch { /* ignored */ }
+
+        return saved;
     }
 
     /// An environment variable or the build outranks a saved choice, so saving one switches nothing.
-    bool EnvironmentDecides() => TelemetrySettings.Resolve(false, Host).Reason != "config";
+    bool EnvironmentDecides() => TelemetrySettings.Resolve(false, Host).Reason != TelemetrySettings.ConfigReason;
+
+    bool CanResume => _newSink is not null;
 
     bool Resume() {
         if (Enabled || _config is null || _newSink is null) return false;
@@ -469,8 +485,9 @@ public sealed class CliTelemetry {
             // The build and environment still decide: only a saved opt-in they allow resumes.
             if (Enabled || SavedConsent(_config, Host) != true) return false;
 
-            _sink   = _newSink();
-            Enabled = true;
+            _sink               = _newSink();
+            _resumeOnSavedOptIn = false;
+            Enabled             = true;
             return true;
         }
     }
@@ -487,6 +504,7 @@ public sealed class CliTelemetry {
             case false:
                 _choiceOpen = false;
                 DiscardAndDisable();
+                _resumeOnSavedOptIn = true;
                 return true;
             default:
                 return true;
@@ -494,7 +512,7 @@ public sealed class CliTelemetry {
     }
 
     bool StillEnabled() {
-        if (!Enabled) return false;
+        if (!Enabled && !(_resumeOnSavedOptIn && Resume())) return false;
         if (_config is null) return true;
 
         switch (SavedConsent(_config, Host)) {
@@ -502,6 +520,7 @@ public sealed class CliTelemetry {
                 return false;
             case false:
                 DiscardAndDisable();
+                _resumeOnSavedOptIn = true;
                 return false;
         }
         if (!_deviceIdSaved) return true;

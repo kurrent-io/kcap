@@ -162,7 +162,7 @@ public partial class App : Application {
         _usageNotice = new UsageDataNotice(_telemetry, _config);
         _usage       = new DesktopUsage(_telemetry);
         _foreignHttp = new ServiceCollection().AddAppForeignHttp(_config, _serverEnv).BuildValidated();
-        if (_telemetry.Enabled)
+        if (_telemetry.Enabled || _telemetry.Paused)
             _telemetry.AddSharedProperty("logged_in",
                 DesktopTelemetryLogin.LoggedInAsync(_foreignHttp.GetRequiredService<TokenStore>(), telemetryProfile.ProfileName)
                     .GetAwaiter().GetResult());

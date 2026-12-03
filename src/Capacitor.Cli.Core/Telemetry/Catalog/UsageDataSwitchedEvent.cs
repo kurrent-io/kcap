@@ -13,8 +13,8 @@ public sealed record UsageDataSwitchedEvent(UsageDataState State, UsageDataVia V
             CatalogProperties.Enum<UsageDataState>("state", "What usage data was switched to.", s => s.Wire()),
             CatalogProperties.Enum<UsageDataVia>("via", "Where it was switched.", v => v.Wire()),
         ],
-        Volume: "Rare",
-        ReadBy: "Usage-data consent");
+        Volume: "< 1 per device per month.",
+        ReadBy: "Usage-data consent dashboard tile.");
 
     public string Name => Spec.Name;
 

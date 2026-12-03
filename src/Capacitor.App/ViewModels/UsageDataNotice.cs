@@ -79,12 +79,11 @@ public sealed class UsageDataNotice : ReactiveObject {
         if (!Visible && _telemetry.NoticeDue(_config)) Visible = true;
     }
 
-    /// Stops this process first, whose queue the saved flag alone would not stop, then saves the opt-out
-    /// every kcap process reads. An unsaved one keeps the notice up, saying so.
+    /// Stops this process, whose queue the saved flag alone would not stop, and saves the opt-out every kcap process
+    /// reads. An unsaved one keeps the notice up, saying so.
     /// <returns>Whether the opt-out was saved.</returns>
     internal static bool TurnOff(CliTelemetry telemetry, ConfigRoot config, UsageDataNotice notice, UsageDataVia via) {
-        telemetry.SwitchOff(via);
-        var saved = TelemetryState.SetEnabled(false, config);
+        var saved = telemetry.SwitchOff(config, via);
 
         if (saved) notice.Hide();
         else notice.Message = NotSaved;

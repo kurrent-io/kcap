@@ -159,9 +159,9 @@ public sealed class ConfigCommand(
         var enabled = TryParseTelemetryToggle(value)
             ?? throw new ArgumentException($"Invalid value for telemetry: '{value}'. Must be on or off.");
 
-        // Before the save, which would withdraw the report's send.
-        if (!enabled) telemetry.SwitchOff(UsageDataVia.CliConfig);
-        TelemetryState.SetEnabled(enabled, config);
+        // SwitchOff saves the opt-out itself, after stopping this process and before reporting the switch.
+        if (enabled) TelemetryState.SetEnabled(true, config);
+        else telemetry.SwitchOff(config, UsageDataVia.CliConfig);
 
         return true;
     }

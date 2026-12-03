@@ -17,6 +17,7 @@ public interface ITelemetrySink {
     /// for a stop that is this process's own, not an opt-out.</summary>
     void Abandon() => Discard();
 
-    /// <summary>Drops what is queued and spooled but stays open, so what is captured next is still sent.</summary>
-    void Withdraw() => Discard();
+    /// <summary>Posts <paramref name="e"/> on its own, whatever is queued, spooled or shut: no queue, no spool, no
+    /// consent check. False means it did not reach the far side.</summary>
+    Task<bool> SendAlone(TelemetryEvent e, string distinctId, TimeSpan budget) => Task.FromResult(false);
 }
