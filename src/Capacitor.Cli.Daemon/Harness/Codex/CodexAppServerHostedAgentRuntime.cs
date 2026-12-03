@@ -446,15 +446,21 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
         // A resume the app-server rejects is a clean JSON-RPC error out of RequestAsync -> the launch fails
         // coded; it NEVER silently starts a new thread (that would fork the transcript).
-        // A restart can leave the session's last turn without an end: a kill leaves it in progress in the resumed thread,
-        // and a clean keep stop interrupts it after the stopping daemon stopped forwarding, so Codex resumes it interrupted
-        // with no marker sent. Either gets the marker an interrupted turn records; an interrupted turn the stop did not cut
-        // was marked when it happened. The agent waits; the turn is not run again here. Written on the read loop, the
-        // forward buffer's one writer, in the response's place among the notifications.
-        Action<JsonElement>? markCutTurn = isResume && _emitEnvelopeTranscript
+        // A restart can leave the session's last turn without a marker on the server. A keep stop interrupts it after
+        // forwarding stopped and records it as the cut turn; an app-server that died mid-turn resumes it in progress.
+        // Either gets the marker an interrupted turn records. Any other interrupted turn was marked when it happened, except
+        // one a crashed daemon left: the app-server interrupts it on stdin EOF and no stop recorded it, so it gets none.
+        // The agent waits; the turn is not run again here. Written on the read loop, the forward buffer's one writer, in the
+        // response's place among the notifications.
+        Action<JsonElement>? markCutTurn = isResume
             ? resumed => {
-                if (LastTurn(resumed) is var (id, status)
-                 && (status == "inProgress" || status == "interrupted" && id is not null && id == _launch.CutTurnId))
+                var (id, status) = LastTurn(resumed) ?? (null, null);
+                var cut          = id is not null && id == _launch.CutTurnId;
+                _logger.LogInformation(
+                    "codex app-server: resumed thread {ThreadId}; last turn {TurnId} is {Status}, cut by the stop: {Cut}.",
+                    _launch.ResumeSessionId, id ?? "(none)", status ?? "(none)", cut);
+
+                if (_emitEnvelopeTranscript && (status == "inProgress" || status == "interrupted" && cut))
                     _forwardBuffer.Emit(CodexNotificationMapper.InterruptMarker() with { TimestampIso = _time.GetUtcNow().ToString("O") });
             }
             : null;

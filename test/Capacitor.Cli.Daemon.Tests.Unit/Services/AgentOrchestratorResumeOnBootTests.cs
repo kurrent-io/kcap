@@ -188,20 +188,29 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Orch.GetAgentForTest("posture-1")!.InGroup).IsEqualTo(grouped);
     }
 
-    /// <summary>The resumed runtime is handed the turn the keep stop cut, and the entry forgets it once resumed, so a later
-    /// restart does not record that interruption again.</summary>
+    /// <summary>The resumed runtime is handed the turn the keep stop cut. The entry keeps it until the server has accepted
+    /// the resumed session's first event, which carries the marker: a stop or crash before that would otherwise lose the
+    /// marker and the record of the cut together.</summary>
     [Test]
-    public async Task A_resume_hands_the_cut_turn_to_the_runtime_and_forgets_it() {
-        var f = Build();
+    public async Task A_resume_keeps_the_cut_turn_until_the_server_accepts_the_marker() {
+        var server = new CaptureServerConnection {
+            AcpEventsAckOverride = batch => batch.Length == 0 ? new AcpBatchAck(41, 41) : new AcpBatchAck(batch[^1].Seq, batch[^1].Seq)
+        };
+        var f = Build(new ResumableFactory { ReopensSession = true }, c => c.ResumeReadinessWindow = TimeSpan.FromSeconds(3), server: server);
         await using var _ = f.Orch;
         var entry = Entry(f, "cut-resume-1");
         f.Orch.ResumeLedger!.Write(entry with { CutTurnId = "turn-7" });
 
         f.Orch.LoadResumeLedger();
-        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        var lane = f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        await WaitHarness.PollUntilAsync(() => f.Orch.GetAgentForTest("cut-resume-1")?.AcpForwarder is not null);
 
         await Assert.That(f.Factory.Contexts.Single().CutTurnId).IsEqualTo("turn-7");
-        await Assert.That(f.Orch.ResumeLedger!.TryRead("cut-resume-1")!.CutTurnId).IsNull();
+        await Assert.That(f.Orch.ResumeLedger!.TryRead("cut-resume-1")!.CutTurnId).IsEqualTo("turn-7");
+
+        f.Factory.LastAcpRuntime!.EnvelopesWriter.TryWrite(new AcpEventEnvelope { Kind = AcpEventKind.UserMessage, Text = "[Request interrupted by user]" });
+        await WaitHarness.WaitBoundedAsync(lane, "the resume lane");
+        await WaitHarness.PollUntilAsync(() => f.Orch.ResumeLedger!.TryRead("cut-resume-1")!.CutTurnId is null);
     }
 
     sealed class BrokenClock : TimeProvider {
