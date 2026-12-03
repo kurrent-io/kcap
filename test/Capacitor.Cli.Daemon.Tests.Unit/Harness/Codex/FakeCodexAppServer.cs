@@ -44,6 +44,7 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
     // Sent ahead of the thread/resume response, as the real server restates a resumed thread's cumulative usage.
     public (long input, long output, long total)? EmitUsageOnResume;
     public string?     RerouteToModelOnTurn;
+    public InterruptReply OnInterrupt = InterruptReply.CompleteTurn;
 
     // When set, turn/start responds inProgress and does NOT auto-emit turn/completed — the turn stays
     // active so a follow-up input is steered onto it. Complete it with CompleteHeldTurnAsync.
@@ -72,6 +73,8 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
     public string?                     LastSteerExpectedTurnId;
     public string?                     LastSteerText;
     public string?                     LastCompactThreadId;
+    public string?                     LastInterruptThreadId;
+    public string?                     LastInterruptTurnId;
     int                                _compactCount;
     public JsonElement?                ApprovalResponse; // the client's response to the injected request
     int    _turnStartCount;
@@ -257,6 +260,13 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
             }
 
             case "turn/interrupt":
+                LastInterruptThreadId = Str(@params, "threadId");
+                LastInterruptTurnId   = Str(@params, "turnId");
+                if (OnInterrupt == InterruptReply.Unanswered) break;
+                if (OnInterrupt == InterruptReply.Error) {
+                    await RespondErrorAsync(id, -32603, "interrupt failed", ct);
+                    break;
+                }
                 await RespondAsync(id, new JsonObject(), ct);
                 await NotifyAsync("turn/completed", new JsonObject {
                     ["threadId"] = ThreadId,
@@ -361,6 +371,9 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
         }
         return new JsonArray(new JsonObject { ["cwd"] = "/tmp/wt", ["hooks"] = arr, ["errors"] = new JsonArray(), ["warnings"] = new JsonArray() });
     }
+
+    /// <summary>Completes once the input stream ends, as it does when the client closes stdin.</summary>
+    public Task InputClosed => _loop;
 
     public async ValueTask DisposeAsync() {
         await _cts.CancelAsync();
