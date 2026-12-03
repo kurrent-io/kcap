@@ -737,6 +737,23 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(agent.ActivityClock.AwaitingInput).IsTrue();
     }
 
+    /// <summary>A group member resumes with no prompt even on a runtime that would otherwise need a first turn, such as
+    /// Codex's app-server, so nothing will start a turn on it: it must come back waiting, not working.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_group_member_on_a_runtime_that_needs_a_first_turn_comes_back_waiting(bool awaitingInput) {
+        var f = Build(new ResumableFactory { ResumesIdle = false });
+        await using var _ = f.Orch;
+        Entry(f, "participant-acp", awaitingInput: awaitingInput, contextTools: ["read_log", "post_reply"]);
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+
+        await Assert.That(f.Factory.Contexts.Single().Prompt).IsEqualTo("");
+        await Assert.That(f.Orch.GetAgentForTest("participant-acp")!.ActivityClock.AwaitingInput).IsTrue();
+    }
+
     /// <summary>A group member's turn cut by the restart is still the group's turn in flight, so its vendor is asked to
     /// answer it again; any other agent learns of a cut turn from the nudge.</summary>
     [Test]
