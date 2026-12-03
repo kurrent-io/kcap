@@ -276,11 +276,17 @@ public static class AppConfig {
     public static bool HasConfiguredProfile(ProfileConfig config) =>
         config.Profiles.Values.Any(p => !string.IsNullOrWhiteSpace(p.ServerUrl));
 
+    /// <summary>The user's config with the managed settings laid over it, read synchronously and without
+    /// persisting a migration or warning about an unreadable file.</summary>
+    public static ProfileConfig LoadEffective(ConfigRoot config) =>
+        config.Managed.Load().Apply(ConfigMutator.LoadPure(GetConfigPath(config)));
+
     public static async Task<ProfileConfig> LoadProfileConfig(ConfigRoot config, CancellationToken ct = default) =>
         (await TryLoadProfileConfig(config, ct)).Config;
 
     /// <summary>
-    /// <see cref="LoadProfileConfig"/>, with the reason a config did not load.
+    /// <see cref="LoadProfileConfig"/>, with the reason a config did not load. Managed settings are laid
+    /// over whatever the user's file held, including a file that is missing or unreadable.
     /// <para>Every failure answers <see cref="ProfileConfig.Fresh"/> — a default profile with
     /// nothing set, which reads exactly like a config that deliberately sets nothing. That is the
     /// right shape for a caller reading a setting, and the wrong one for a caller whose decision
@@ -289,6 +295,13 @@ public static class AppConfig {
     /// </summary>
     public static async Task<(ProfileConfigLoad Outcome, ProfileConfig Config)> TryLoadProfileConfig(
             ConfigRoot config, CancellationToken ct = default) {
+        var (outcome, user) = await TryLoadUserProfileConfig(config, ct);
+
+        return (outcome, config.Managed.Load().Apply(user));
+    }
+
+    static async Task<(ProfileConfigLoad Outcome, ProfileConfig Config)> TryLoadUserProfileConfig(
+            ConfigRoot config, CancellationToken ct) {
         var configPath = GetConfigPath(config);
 
         if (!File.Exists(configPath))

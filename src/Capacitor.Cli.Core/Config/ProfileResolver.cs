@@ -50,6 +50,28 @@ public class ProfileResolver(
     }
 
     ResolvedProfile ResolveAsWritten() {
+        var managed = config.Managed;
+
+        // A managed profile outranks every way of choosing one, and a managed server_url every way
+        // of naming a server.
+        if (managed.ActiveProfile is { } forced) return Managed(ResolveByName(forced));
+
+        var resolved = ResolveUnmanaged();
+        if (resolved.ProfileName is not null) return Managed(resolved);
+
+        var underneath = ResolveFromProfiles();
+
+        return underneath.ProfileName is { } fallback && managed.ManagesProfileKey(fallback, "server_url")
+            ? Managed(underneath)
+            : resolved;
+    }
+
+    ResolvedProfile Managed(ResolvedProfile resolved) =>
+        resolved.ProfileName is { } name && config.Managed.ManagesProfileKey(name, "server_url")
+            ? resolved with { Source = UrlSource.Managed, Warning = null }
+            : resolved;
+
+    ResolvedProfile ResolveUnmanaged() {
         // First match wins: --server-url, KCAP_URL, KCAP_PROFILE, the .kcap.json profile, a profile
         // whose remote matches the repo's, the `kcap use` binding, then the active profile.
         if (!string.IsNullOrEmpty(cliServerUrl))
@@ -58,6 +80,11 @@ public class ProfileResolver(
         if (!string.IsNullOrEmpty(envUrl))
             return new(AppConfig.NormalizeUrl(envUrl), null, null, null, UrlSource.Environment);
 
+        return ResolveFromProfiles();
+    }
+
+    /// <summary>The resolution once <c>--server-url</c> and <c>KCAP_URL</c> are set aside.</summary>
+    ResolvedProfile ResolveFromProfiles() {
         if (!string.IsNullOrEmpty(envProfile))
             return ResolveByName(envProfile);
 

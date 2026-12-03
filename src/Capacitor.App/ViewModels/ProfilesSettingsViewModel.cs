@@ -176,7 +176,7 @@ public sealed class ProfilesSettingsViewModel : ReactiveObject, IDisposable {
     // profiles that have since changed. The caller gets its own snapshot either way.
     async Task<IReadOnlyList<ProfileRow>?> ReadAsync() {
         var generation = ++_refreshGeneration;
-        if (!ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(_config), out var config)) {
+        if (!ConfigMutator.TryLoadEffective(_config, out var config)) {
             Message = "Could not read the profile configuration.";
             return null;
         }
@@ -361,7 +361,7 @@ public sealed class ProfilesSettingsViewModel : ReactiveObject, IDisposable {
     }
 
     string? ActiveNow() =>
-        ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(_config), out var config) ? config.ActiveName : null;
+        ConfigMutator.TryLoadEffective(_config, out var config) ? config.ActiveName : null;
 
     // Every action re-reads first and judges the row against its own read, never the shared rows a
     // newer read may be about to replace: an unreadable file, or a row that no longer matches it,

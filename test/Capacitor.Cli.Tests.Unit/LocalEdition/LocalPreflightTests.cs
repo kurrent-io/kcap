@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using TUnit.Core.Enums;
 using System.Runtime.Versioning;
 using System.Runtime.InteropServices;
@@ -17,7 +18,7 @@ public class LocalPreflightTests {
 
     LocalRoot Root => field ??= new(Tmp.PathTo("local"));
 
-    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"));
+    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"), ManagedSource.None);
 
     sealed class FakeService(UnitOwner? owner = null) : ILocalServerService {
         public string Describe => "fake";

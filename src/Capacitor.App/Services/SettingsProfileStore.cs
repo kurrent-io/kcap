@@ -14,7 +14,7 @@ public sealed class SettingsProfileStore(ConfigRoot config, string profileName, 
     }
 
     public Profile LoadProfile() {
-        if (!ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(config), out var current))
+        if (!ConfigMutator.TryLoadEffective(config, out var current))
             throw new InvalidOperationException("Could not read the profile settings.");
         return Profile(current);
     }

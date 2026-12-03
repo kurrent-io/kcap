@@ -210,6 +210,13 @@ public static class CapacitorHttpServices {
         services.AddHttpClient<KcapReleaseClient>(c => {
             c.Timeout = TimeSpan.FromMinutes(10);
             c.DefaultRequestHeaders.Add("User-Agent", "kcap-cli");
+        }).AddTypedClient((http, sp) => {
+            var profiles = sp.GetService<ProfileContext>();
+
+            return new KcapReleaseClient(http, sp.GetService<TimeProvider>() ?? TimeProvider.System) {
+                BaseUrl     = KcapReleaseClient.BaseUrlFor(profiles),
+                ReleasesUrl = KcapReleaseClient.ReleasesUrlFor(profiles)
+            };
         });
 
         // Same terms as the release client: the bundle is an archive, so the cap is generous and

@@ -31,7 +31,7 @@ public class LocalInstallerTests {
 
     LocalRoot Root => field ??= LocalRoot.Resolve(null, Home);
 
-    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"));
+    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"), ManagedSource.None);
 
     string ConfigPath => AppConfig.GetConfigPath(Config);
 

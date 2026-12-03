@@ -132,7 +132,7 @@ public sealed class CliTelemetry {
     /// The saved choice, or null when the file cannot be read: it may hold an opt-out, so nothing is sent on it,
     /// but a read that fails for a moment is not an opt-out either.
     static bool? SavedConsent(ConfigRoot config, TelemetryHost host) =>
-        TelemetryState.TryRead(config) is { } state ? TelemetrySettings.Resolve(state.Enabled, host).Enabled : null;
+        TelemetryState.TryRead(config) is { } state ? TelemetrySettings.Resolve(config, state.Enabled, host).Enabled : null;
 
     /// <param name="sink">
     /// Invoked only when the facade comes up live, so a run that is opted out builds no HTTP
@@ -147,7 +147,7 @@ public sealed class CliTelemetry {
             // An app-spawned child: no notice, no device id, no events.
             if (startup.Suppressed) return Disabled(time, startup.Unsaved, host);
 
-            var decision = TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(config), host, startup.Unsaved);
+            var decision = TelemetrySettings.Resolve(config, TelemetryState.PersistedEnabled(config), host, startup.Unsaved);
             var waiting  = decision.Reason == TelemetrySettings.NotChosenReason;
             var enabled  = (decision.Enabled || waiting) && CommandEvents.IsReportable(startup.Command);
             if (!enabled) return Disabled(time, startup.Unsaved, host);

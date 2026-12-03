@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Collections.Concurrent;
 using System.Text.Json;
 using Capacitor.Cli.Core;
@@ -19,7 +20,7 @@ public class TranscriptRecorderTests {
     readonly FakeRecorderTransport _transport = new() { IsConnected = true };
     readonly FakeRecorderHousekeeping _housekeeping = new();
 
-    ConfigRoot Config => field ??= new(Tmp.CreateDir("config"));
+    ConfigRoot Config => field ??= new(Tmp.CreateDir("config"), ManagedSource.None);
 
     TranscriptRecorder Recorder(
             string path, string? agentId = null, string vendor = "claude", RecorderClaims? claims = null, FakeRecorderTransport? transport = null,

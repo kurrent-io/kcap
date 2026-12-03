@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Telemetry;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
@@ -29,7 +30,7 @@ public class SetupJoinMintPlacementGuardTests {
     [Arguments("setup")]
     [Arguments("login")]
     public async Task cli_first_run_carries_the_join_key_for_an_auth_command(string command) {
-        var config = new ConfigRoot(Tmp.Path);
+        var config = new ConfigRoot(Tmp.Path, ManagedSource.None);
         var probe  = TelemetryProbe.Start(command, config);
         TelemetryTestGuards.AssertEnabled(command, config, probe.Telemetry);
 
@@ -48,7 +49,7 @@ public class SetupJoinMintPlacementGuardTests {
     // this catches: it would set Current and stamp join_id onto recap/import events.
     [Test]
     public async Task A_non_auth_command_mints_no_join_key() {
-        var config = new ConfigRoot(Tmp.Path);
+        var config = new ConfigRoot(Tmp.Path, ManagedSource.None);
         var probe  = TelemetryProbe.Start("recap", config);
         TelemetryTestGuards.AssertEnabled("recap", config, probe.Telemetry);
 

@@ -743,6 +743,26 @@ sealed class SetupCommand(
             return SetupExit.Refused;
         }
 
+        var managedConfig = await AppConfig.LoadProfileConfig(config);
+        if (!managedConfig.Managed.IsEmpty) {
+            AnsiConsole.MarkupLine(
+                $"  [dim]Managed by your organization: {Markup.Escape(string.Join(", ", managedConfig.Managed.AllKeys))}[/]");
+        }
+
+        if (ManagedServerUrl(managedConfig) is { } managedServer) {
+            if (local is not null || requestedWorkspace is not null) {
+                await Console.Error.WriteLineAsync(
+                    $"  The server address is managed by your organization ({managedServer}); --local, --org and --slug cannot change it.");
+
+                return SetupExit.Refused;
+            }
+
+            if (serverUrlArg is not null && AppConfig.NormalizeUrl(serverUrlArg) != managedServer)
+                await Console.Error.WriteLineAsync($"  Using {managedServer}, the server address your organization manages, instead of {serverUrlArg}.");
+
+            serverUrlArg = managedServer;
+        }
+
         if (noPrompt && serverUrlArg is null && local is null && requestedWorkspace is null) {
             await Console.Error.WriteLineAsync("  --server-url is required with --no-prompt");
             await Console.Error.WriteLineAsync("  (or --org \"<name>\" --slug <slug> to create a workspace, or --local to run one here)");
@@ -1260,7 +1280,14 @@ sealed class SetupCommand(
         var installedPaths = CodingAgentsStep.InstalledPaths(installResult, stepPaths).ToList();
         var gitHook        = new GitHookInstaller(home);
 
-        if (installResult.AnyHooksInstalled && gitHook.Install(out var gitConfigChanged)) {
+        var effectiveProfile = (await AppConfig.LoadProfileConfig(config)).Profiles.GetValueOrDefault(activeProfile);
+
+        if (!GitHookInstaller.Wanted(effectiveProfile)) {
+            if (gitHook.IsInstalled())
+                WriteLine(gitHook.Remove()
+                    ? "  [green]✓[/] Git hook removed: git_hook is off."
+                    : "  [yellow]![/] git_hook is off, but setup could not remove the installed git hook.");
+        } else if (installResult.AnyHooksInstalled && gitHook.Install(out var gitConfigChanged)) {
             WriteLine(GitHookLine(GitHookInstaller.InstalledGitVersion()));
 
             if (gitConfigChanged) installedPaths.AddRange([gitHook.ConfigFilePath, gitHook.HookFilePath]);
@@ -1502,10 +1529,18 @@ sealed class SetupCommand(
         var authSatisfied = machineSignedIn || await IsAuthSatisfiedAsync(
             provider, async () => (await store.GetValidTokensForServerAsync(activeName, serverUrl)).Tokens is not null);
 
+        var importConfig  = await AppConfig.LoadProfileConfig(config);
+        var importPolicy  = importConfig.Profiles.GetValueOrDefault(activeName)?.ImportPastSessions;
+        // A managed answer outranks --skip-import; the user's own does not.
+        var importSkipped = importConfig.Managed.ManagesProfileKey(activeName, "import_past_sessions") && !museAssistant
+            ? importPolicy == false
+            : skipImport || importPolicy == false;
+        if (ImportPolicyLine(importPolicy, importSkipped) is { } policyLine) AnsiConsole.MarkupLine(policyLine);
+
         var importResult = await RunImportStepAsync(new ImportStepInputs(
             AuthSatisfied:       authSatisfied,
-            SkipImport:          skipImport,
-            NoPrompt:            noPrompt,
+            SkipImport:          importSkipped,
+            NoPrompt:            noPrompt || importPolicy == true,
             PromptYesNo:         question => AnsiConsole.Prompt(new ConfirmationPrompt(Markup.Escape(question)) { DefaultValue = true }),
             // Naming runs the user's own agent, which an installation without background intelligence never does.
             PromptNameSessions:  LocalIntelligenceGate.For(config, localRoot).Allows(serverUrl)
@@ -1529,7 +1564,7 @@ sealed class SetupCommand(
             ImportOutcomes:      local?.ImportOutcomes,
             // A run that cannot ask imports what the flags chose; it never opens a prompt to find out.
             ChooseProjects:      AnsiConsole.Profile.Capabilities.Interactive ? ChooseProjectsPrompt : null,
-            RememberedImport:    remembered?.Import,
+            RememberedImport:    importPolicy == true ? null : remembered?.Import,
             // Both saves build on the answers as they stand, so the second keeps what the first recorded.
             ImportAnswered:      remembered is null ? null : import => (remembered = remembered with { Import = import }).Save(config),
             LeftOut:             remembered is null ? null : leftOut => (remembered = remembered with { LeftOut = leftOut }).Save(config)));
@@ -1864,6 +1899,22 @@ sealed class SetupCommand(
     /// <summary>The foreground pass's session cap: how many sessions setup imports inline before
     /// handing the remainder of the machine's history to the background child.</summary>
     internal const int ForegroundImportCap = 5;
+
+    /// <summary>The server address device management fixes for the profile setup configures, or null.</summary>
+    internal static string? ManagedServerUrl(ProfileConfig effective) {
+        var name = effective.Managed.ActiveProfile ?? effective.ActiveName;
+
+        return effective.Managed.ManagesProfileKey(name, "server_url") && effective.Profiles.GetValueOrDefault(name)?.ServerUrl is { Length: > 0 } url
+            ? AppConfig.NormalizeUrl(url)
+            : null;
+    }
+
+    /// <summary>What setup says when <c>import_past_sessions</c> answers the import question for it.</summary>
+    internal static string? ImportPolicyLine(bool? importPastSessions, bool skipImport) => importPastSessions switch {
+        false                => "  [dim]· Not importing past sessions: import_past_sessions is off.[/]",
+        true when !skipImport => "  [dim]· Importing past sessions without asking: import_past_sessions is on.[/]",
+        _                    => null,
+    };
 
     /// <summary>Everything <see cref="RunImportStepAsync"/> needs, so the step is callable without
     /// driving the whole wizard.</summary>
@@ -2803,7 +2854,9 @@ sealed class SetupCommand(
                     config, harnesses,
                     Environment.MachineName, await LoginShellFindsCliAsync(time), time);
 
-                importing = new SetupImportLane(
+                // import_past_sessions off leaves the browser nothing to offer.
+                var importPolicy = (await AppConfig.LoadProfileConfig(config)).Profiles.GetValueOrDefault(profileName)?.ImportPastSessions;
+                importing = importPolicy == false ? null : new SetupImportLane(
                     config, ImportContext(profiles, serverUrl, LocalEndpoints.Read(localRoot)), home, flowHttp, harnesses, router, time,
                     spawner, serverUrl, profileName, defaultVisibility, workdir.Path, paths, accounts: accounts);
 

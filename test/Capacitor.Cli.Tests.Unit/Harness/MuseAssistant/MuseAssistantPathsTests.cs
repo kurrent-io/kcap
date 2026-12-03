@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Harness.MuseAssistant;
 
@@ -6,7 +7,7 @@ namespace Capacitor.Cli.Tests.Unit.Harness.MuseAssistant;
 /// <summary>Both directory names are opaque hashes: a chat id or user id is never a path segment, two
 /// accounts or two tenants never share a file, and ids differing only by case or by a slash stay apart.</summary>
 public class MuseAssistantPathsTests {
-    static readonly ConfigRoot Config = new("/cfg");
+    static readonly ConfigRoot Config = new("/cfg", ManagedSource.None);
     static readonly MuseAssistantPrincipal Acme = new("https://acme.kcap.ai", "user_01HXYZ");
 
     [Test]

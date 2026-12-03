@@ -1657,7 +1657,7 @@ public class SetupCommandTests {
     public async Task A_harness_decline_that_cannot_be_saved_names_the_flag(bool install) {
         using var console    = new SpectreCapture();
         using var tmp        = new TempDir();
-        var       unwritable = new ConfigRoot(tmp.CreateFile("config-is-a-file"));
+        var       unwritable = new ConfigRoot(tmp.CreateFile("config-is-a-file"), ManagedSource.None);
 
         var answers = SetupCommand.RememberHarnesses(new LocalSetupAnswers("0123456789abcdef0123456789abcdef"), install, unwritable);
 

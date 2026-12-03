@@ -23,7 +23,7 @@ public class PermissionRequestWatcherSelfHealTests {
     // KCAP_WATCHER_DIR is pinned below and wins over the root, so nothing here reads it — it points
     // at the same temp directory anyway, so a lapse in that precedence cannot escape into the
     // developer's own config.
-    static readonly ConfigRoot Root = new(Tmp.Path);
+    static readonly ConfigRoot Root = new(Tmp.Path, ManagedSource.None);
 
     // One manager over that root and the URL these spawns target — the two values production hands
     // it, so a watcher here can never point at a second server. The directory is named rather than

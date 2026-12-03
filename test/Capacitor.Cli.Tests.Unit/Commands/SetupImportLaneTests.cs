@@ -647,7 +647,7 @@ public class SetupImportLaneTests {
     public async Task An_unwritable_plan_fails_the_launch_without_spawning() {
         var spawner = FakeBackgroundImportSpawner.Running();
 
-        var result = await Lane(_ => Clean(), spawner, config: new ConfigRoot(Config.PathTo("missing"))).ImportAsync(
+        var result = await Lane(_ => Clean(), spawner, config: new ConfigRoot(Config.PathTo("missing"), ManagedSource.None)).ImportAsync(
             Answer(repos: BothLevels), new DateOnly(2026, 6, 15), CancellationToken.None);
 
         await Assert.That(spawner.Spawns).IsEqualTo(0);

@@ -55,7 +55,9 @@ public sealed class ProfileCommand(ConfigRoot config, ICapacitorHttpClient http,
         var stored = await LoadConfig();
 
         if (stored.Profiles.ContainsKey(name)) {
-            await Console.Error.WriteLineAsync($"Profile '{name}' already exists. Remove it first.");
+            await Console.Error.WriteLineAsync(stored.Managed.Manages("profiles", name)
+                ? $"Profile '{name}' is managed by your organization."
+                : $"Profile '{name}' already exists. Remove it first.");
 
             return 1;
         }
@@ -134,6 +136,8 @@ public sealed class ProfileCommand(ConfigRoot config, ICapacitorHttpClient http,
         }
 
         await Console.Out.WriteLineAsync($"Profile: {name}");
+        if (stored.Managed.ProfileKeys(name) is { Count: > 0 } managed)
+            await Console.Out.WriteLineAsync($"  managed by your organization: {string.Join(", ", managed)}");
         await Console.Out.WriteLineAsync($"  server_url: {profile.ServerUrl ?? "(not set)"}");
         await Console.Out.WriteLineAsync($"  default_visibility: {profile.DefaultVisibility}");
         await Console.Out.WriteLineAsync($"  update_check: {profile.UpdateCheck}");
@@ -178,13 +182,14 @@ public sealed class ProfileCommand(ConfigRoot config, ICapacitorHttpClient http,
 
     async Task<ProfileConfig> LoadConfig() {
         var configPath = AppConfig.GetConfigPath(config);
+        var managed    = config.Managed.Load();
 
         if (!File.Exists(configPath))
-            return new ProfileConfig { Profiles = new Dictionary<string, Profile> { ["default"] = new() } };
+            return managed.Apply(new ProfileConfig { Profiles = new Dictionary<string, Profile> { ["default"] = new() } });
 
         var json = await File.ReadAllTextAsync(configPath);
 
-        return ConfigMigration.MigrateIfNeeded(json).Config;
+        return managed.Apply(ConfigMigration.MigrateIfNeeded(json).Config);
     }
 
     static async Task<int> PrintUsage() {

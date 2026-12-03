@@ -38,7 +38,7 @@ sealed record MuseHookConnection(string? ConfigDir, string? ServerUrl, string? P
     }
 
     public ConfigRoot ConfigRootOr(Func<ConfigRoot> fromEnvironment) =>
-        ConfigDir is { } dir ? new ConfigRoot(dir) : fromEnvironment();
+        ConfigDir is { } dir ? new ConfigRoot(dir, ManagedSource.System) : fromEnvironment();
 
     public ProfileOverrides Apply(ProfileOverrides fromEnvironment) =>
         fromEnvironment with { Url = ServerUrl ?? fromEnvironment.Url, Profile = Profile ?? fromEnvironment.Profile };

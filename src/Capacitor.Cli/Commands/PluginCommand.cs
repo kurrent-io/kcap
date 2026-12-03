@@ -75,6 +75,13 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         if (exit == 0 && !args.Contains(ToolsOnlyFlag)) {
             var gitHook = new GitHookInstaller(env.Home, env.ResolveMcpBinaryPath);
 
+            if (!GitHookInstaller.Wanted(env.Profiles.Active)) {
+                if (gitHook.IsInstalled() && !gitHook.Remove())
+                    await env.Stderr.WriteLineAsync("git_hook is off, but the installed git hook could not be removed.");
+
+                return exit;
+            }
+
             // Refresh repairs a recording hook, or puts back one that removed itself, but never opts into one.
             if (args.Contains("--if-installed")) {
                 if (!gitHook.Refresh()) {

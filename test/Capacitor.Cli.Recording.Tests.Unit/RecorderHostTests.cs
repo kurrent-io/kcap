@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Collections.Concurrent;
 using System.Text.RegularExpressions;
 using Capacitor.Cli.Core;
@@ -42,7 +43,7 @@ public partial class RecorderHostTests {
 
     public RecorderHostTests() => _time.Attempts = () => _transport.ConnectAttempts;
 
-    ConfigRoot Config => field ??= new(Tmp.CreateDir("config"));
+    ConfigRoot Config => field ??= new(Tmp.CreateDir("config"), ManagedSource.None);
 
     RecorderClaims Claims => field ??= new(Tmp.CreateDir("watchers"), _time);
 

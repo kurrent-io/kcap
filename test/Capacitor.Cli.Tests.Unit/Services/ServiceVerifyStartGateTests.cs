@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Services;
 
@@ -11,7 +12,7 @@ public class ServiceVerifyStartGateTests {
 
     // Every case either bakes its own KCAP_CONFIG_DIR or never reaches the profile lookup, so the
     // default root is dead evidence here — a directory nothing creates keeps it that way.
-    ConfigRoot NeverRead => new(Tmp.PathTo("never-read"));
+    ConfigRoot NeverRead => new(Tmp.PathTo("never-read"), ManagedSource.None);
 
     [Test]
     public async Task Gate_inactive_without_invoking_directive() {
