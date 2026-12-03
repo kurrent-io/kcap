@@ -28,7 +28,8 @@ internal sealed class OrphanReaper(
         Action<string, string, string?, string?>? onRecordResolved = null,
         MarkerCandidateStore? markerStore = null,
         Action<string, string>? onMarkerResolved = null,
-        Func<string, bool>? stoppedForResume = null) {
+        Func<string, bool>? stoppedForResume = null,
+        Func<int, string?>? captureToken = null) {
     // CurrentDiscovery is a multi-field struct
     // ({enum, DateTimeOffset?}) written on the reap thread and read on the report/connect thread, so an
     // unguarded read could tear. A dedicated gate around just the field's get/set makes each access
@@ -55,8 +56,8 @@ internal sealed class OrphanReaper(
     /// record the record pass can never resolve (no comparable token); the Linux env-marker scan may
     /// still reap it, macOS requires a manual kill.</item>
     /// <item><c>legacy_unresolvable</c> — a macOS prior-epoch <see cref="PidIdentityKind.Present"/> record
-    /// whose live pid is still alive but whose token is ambiguous (a cross-scheme mismatch spared every
-    /// pass).</item>
+    /// whose live pid is still alive but cannot be compared: its identity is unreadable (often a process
+    /// mid-exit) or the record was written under another token scheme.</item>
     /// <item><c>pending_marker</c> — any persisted marker-candidate source (a recordless prior-epoch
     /// survivor whose live triple no longer matches, so it stays pending). Listed WITHOUT a liveness
     /// check — a source on disk is a blocking candidate until the resolution matrix clears it. Flow
@@ -154,12 +155,16 @@ internal sealed class OrphanReaper(
                         "OrphanReaper: identity_unavailable record for {AgentId} (pid {Pid}, age {Age}) unresolved by the record pass — the env-marker scan may still reap it on Linux; macOS requires a manual kill",
                         record.AgentId, record.Pid, time.GetUtcNow() - record.SpawnedAt);
                 } else if (OperatingSystem.IsMacOS()) {
-                    // Present but Ambiguous on macOS almost always means a cross-scheme mismatch
-                    // (a tk: record written by an older daemon compared against the mac:-producing
-                    // live process) — the "legacy_unresolvable" residual.
-                    logger.LogWarning(
-                        "OrphanReaper: legacy_unresolvable record for {AgentId} (pid {Pid}, age {Age}) — spared every pass (cross-scheme token); manually verify and kill the pid",
-                        record.AgentId, record.Pid, time.GetUtcNow() - record.SpawnedAt);
+                    // An unreadable live token is usually a process mid-exit, gone by a later pass; a readable one
+                    // the record cannot be compared with was written under another token scheme.
+                    if ((captureToken ?? ProcessIdentity.Capture)(record.Pid) is null)
+                        logger.LogWarning(
+                            "OrphanReaper: record for {AgentId} (pid {Pid}, age {Age}) spared: the live process's identity is unreadable (it may be exiting); retried next pass",
+                            record.AgentId, record.Pid, time.GetUtcNow() - record.SpawnedAt);
+                    else
+                        logger.LogWarning(
+                            "OrphanReaper: legacy_unresolvable record for {AgentId} (pid {Pid}, age {Age}) spared every pass: recorded under another token scheme; manually verify and kill the pid",
+                            record.AgentId, record.Pid, time.GetUtcNow() - record.SpawnedAt);
                 }
                 // otherwise spared (unreadable env) → retain the record for the next tick
             } catch (Exception ex) when (ex is not OperationCanceledException) {
