@@ -53,7 +53,11 @@ public class LocalServerMigrationTests {
     /// <summary>Whether the server was still up under its old supervisor when the restart was announced.</summary>
     bool? _upWhenAnnounced;
 
+    /// <summary>Whether writing the notice fails, as it does when the console's pipe is closed.</summary>
+    bool _consoleGone;
+
     void Announce(string line) {
+        if (_consoleGone) throw new IOException("The pipe has been ended.");
         _announced.Add(line);
         _upWhenAnnounced = _store.Current is null ? Scheduled.Running : !_pipe.Verbs.Contains(ServicePipeVerbs.ServerUnenroll);
     }
@@ -112,6 +116,32 @@ public class LocalServerMigrationTests {
 
         await Assert.That(_announced).IsEquivalentTo([LocalServerMigration.MovingToService]);
         await Assert.That(_upWhenAnnounced).IsTrue();
+    }
+
+    [Test]
+    public async Task A_notice_the_console_cannot_take_does_not_stop_a_move_to_the_service() {
+        Installed();
+        Scheduled.Install(Unit);
+        _consoleGone = true;
+
+        var said = await ToServiceAsync();
+
+        await Assert.That(said!.Failed).IsFalse();
+        await Assert.That(said.Message).Contains("restarted it");
+        await Assert.That(_store.Current).IsNotNull();
+    }
+
+    [Test]
+    public async Task A_notice_the_console_cannot_take_does_not_stop_a_move_back_to_a_task() {
+        Installed();
+        Service.Install(Unit);
+        _consoleGone = true;
+
+        var said = await ToTaskAsync();
+
+        await Assert.That(said!.Failed).IsFalse();
+        await Assert.That(said.Message).Contains("restarted it");
+        await Assert.That(_store.Current).IsNull();
     }
 
     [Test]

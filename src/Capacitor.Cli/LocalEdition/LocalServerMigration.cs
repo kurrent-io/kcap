@@ -86,7 +86,7 @@ static class LocalServerMigration {
 
                 running = task.Activity(unit) is UnitActivity.Running or UnitActivity.Restarting;
                 if (running) {
-                    announce(MovingToService);
+                    Tell(announce, MovingToService);
                     down = time.GetUtcNow();
                 }
 
@@ -147,7 +147,7 @@ static class LocalServerMigration {
         DateTimeOffset down;
 
         using (await LocalUnitLock.AcquireAsync(home, LockWait, time, ct)) {
-            if (!enrollment.Stopped) announce(MovingToTask);
+            if (!enrollment.Stopped) Tell(announce, MovingToTask);
             down = time.GetUtcNow();
 
             try {
@@ -183,6 +183,13 @@ static class LocalServerMigration {
         }
 
         return new($"{said} It was down for {Seconds(time.GetUtcNow() - down)} and is ready again on {unit.BaseUrl}.");
+    }
+
+    /// <summary>A console that cannot take the notice must not fail a move: the move's own outcome is what the caller reports.</summary>
+    static void Tell(Action<string> announce, string line) {
+        try {
+            announce(line);
+        } catch (IOException) { }
     }
 
     static string Seconds(TimeSpan span) {
