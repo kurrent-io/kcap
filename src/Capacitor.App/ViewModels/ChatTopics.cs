@@ -424,10 +424,9 @@ public sealed class ChatTopics : ReactiveObject {
         return Math.Max(header + 1, tail);
     }
 
-    // Pending cards stay pinned to the end of the chat, so a topic never takes them in.
     int TailStart() {
         var start = _items.Count;
-        while (start > 0 && _items[start - 1] is PendingCardItem) start--;
+        while (start > 0 && _items[start - 1].IsTail) start--;
         return start;
     }
 

@@ -15,6 +15,7 @@ using Capacitor.App.Services.Composer;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Http;
@@ -334,6 +335,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         get => _startError;
         private set {
             this.RaiseAndSetIfChanged(ref _startError, value);
+            WithdrawSupportOffer();
             this.RaisePropertyChanged(nameof(StartErrorIsNotice));
             StartErrorOffersDefault = false;
             this.RaisePropertyChanged(nameof(CanRequestRepositoryAccess));
@@ -341,6 +343,49 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     }
 
     public bool StartErrorIsNotice => IsAtCapacityNotice(_startError);
+
+    readonly Action<FeedbackCategory, string?>? _openFeedback;
+    readonly Func<string, CancellationToken, Task<string?>>? _launchFailureDetails;
+    string? _supportMessage;
+    int _supportOfferGeneration;
+    readonly BehaviorSubject<bool> _supportOffered = new(false);
+
+    /// The failure on the banner has details to send, and the feedback form can open. Set only after
+    /// the lookup answers, and withdrawn by the next write to StartError.
+    public bool CanSendStartErrorToSupport => _supportMessage is not null;
+
+    public ReactiveCommand<Unit, Unit> SendStartErrorToSupportCommand { get; }
+
+    void WithdrawSupportOffer() {
+        _supportOfferGeneration++;
+        if (_supportMessage is null) return;
+        _supportMessage = null;
+        this.RaisePropertyChanged(nameof(CanSendStartErrorToSupport));
+        _supportOffered.OnNext(false);
+    }
+
+    /// Looks up what the launch failure left for its owner and offers it, unless the banner moved on
+    /// while the lookup was out. The vendor is the one the start was made with.
+    async Task OfferSupportAsync(string agentId, string vendor) {
+        if (_openFeedback is null || _launchFailureDetails is null) return;
+        var generation = _supportOfferGeneration;
+        string? details;
+        try {
+            details = await _launchFailureDetails(agentId, _shutdown).ConfigureAwait(false);
+        } catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) {
+            return;
+        } catch (Exception e) {
+            Console.Error.WriteLine($"kcap: could not read a launch failure's details: {e.GetType().Name}");
+            return;
+        }
+        if (string.IsNullOrWhiteSpace(details)) return;
+        RxSchedulers.MainThreadScheduler.Schedule(() => {
+            if (generation != _supportOfferGeneration) return;
+            _supportMessage = $"Hosted agent launch failed ({vendor}, agent {agentId}).\n\n{details}";
+            this.RaisePropertyChanged(nameof(CanSendStartErrorToSupport));
+            _supportOffered.OnNext(true);
+        });
+    }
 
     /// Opens the OS screen that can lift the daemon's denial; null where no such screen exists.
     public Action? OpenFolderPrivacySettings { get; init; }
@@ -688,7 +733,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// later on the UI thread, which reads it only after that open has moved it on.
     sealed record PendingLaunch(
         DateTimeOffset At, AgentOrigin Lane, bool HadAttachments, DateTimeOffset? UploadedAt,
-        string RepoPath, StrongBox<int> Generation, string Machine, string? BaseRef);
+        string RepoPath, StrongBox<int> Generation, string Machine, string? BaseRef, string Vendor);
 
     /// The only copy of a sent launch's bytes, held until the daemon settles that launch or the
     /// window closes. The two counters are what the composer looked like AFTER the launch emptied
@@ -748,8 +793,11 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             IObservable<AccountsSnapshotDto?>? localAccounts = null, Func<Task>? retryListing = null,
             AccountReadings? readings = null, IBranchReader? branches = null,
             ComposerPickers? pickers = null,
-            Action<string>? launchFailed = null) {
+            Action<string>? launchFailed = null, Action<FeedbackCategory, string?>? openFeedback = null,
+            Func<string, CancellationToken, Task<string?>>? launchFailureDetails = null) {
         _launchFailed = launchFailed;
+        _openFeedback = openFeedback;
+        _launchFailureDetails = launchFailureDetails;
         _branches = branches;
         _daemon = daemon;
         _state = state;
@@ -1160,6 +1208,9 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         SignInCommand = ReactiveCommand.Create(() => { _requestSignIn?.Invoke(); });
         RetryAccountsCommand = ReactiveCommand.CreateFromTask(() => _retryListing?.Invoke() ?? Task.CompletedTask);
         UseDefaultAccountCommand = ReactiveCommand.Create(UseDefaultAccount);
+        SendStartErrorToSupportCommand = ReactiveCommand.Create(
+            () => { if (_supportMessage is { } message) _openFeedback?.Invoke(FeedbackCategory.Bug, message); },
+            _supportOffered);
 
         (launchFailures ?? Observable.Empty<LaunchFailure>())
             .Do(RecordRecentFailure)
@@ -2337,7 +2388,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         var lane = draft.Remote ? AgentOrigin.Remote : AgentOrigin.Local;
         var opensUnder = new StrongBox<int>(generation);
         var tracked = RecordPendingLaunch(
-            agentId, lane, draft.Files.Count > 0, uploadedAt, draft.RepoPath, opensUnder, draft.BaseRef, draft.Machine);
+            agentId, lane, draft.Files.Count > 0, uploadedAt, draft.RepoPath, opensUnder, draft.BaseRef, draft.Machine, draft.Vendor);
         if (draft.Remote) {
             if (!tracked) {
                 if (RowId(agentId, AgentOrigin.Remote) is { } rowId)
@@ -2372,7 +2423,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// False when a row or a buffered failure has already settled the launch.
     bool RecordPendingLaunch(
             string agentId, AgentOrigin lane, bool hadAttachments, DateTimeOffset? uploadedAt,
-            string repoPath, StrongBox<int> generation, string? baseRef, string machine) {
+            string repoPath, StrongBox<int> generation, string? baseRef, string machine, string vendor) {
         // A row for this id confirms success, and it can appear on either side of the registration
         // below: the launch may have succeeded before this method ran at all, or the directory's
         // Add may land while it runs — at which point ConfirmPendingRows finds nothing pending yet
@@ -2388,7 +2439,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         string? bufferedReason = null;
         lock (_launchTrackingLock) {
             _pendingLaunches[agentId] = new PendingLaunch(
-                _time.GetUtcNow(), lane, hadAttachments, uploadedAt, repoPath, generation, machine, baseRef);
+                _time.GetUtcNow(), lane, hadAttachments, uploadedAt, repoPath, generation, machine, baseRef, vendor);
             if (_recentFailures.TryGetValue(agentId, out var recent)) {
                 if (_time.GetUtcNow().UtcDateTime - recent.At <= RecentFailureTtl) {
                     bufferedReason = recent.Reason;
@@ -2403,7 +2454,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             return false;
         }
         if (bufferedReason is not null) {
-            ApplyLaunchFailure(agentId, hadAttachments, bufferedReason, repoPath, machine, lane);
+            if (ApplyLaunchFailure(agentId, hadAttachments, bufferedReason, repoPath, machine, lane))
+                _ = OfferSupportAsync(agentId, vendor);
             SettleBaseRef(baseRef, machine, lane, repoPath, bufferedReason);
         }
         return bufferedReason is null;
@@ -2472,8 +2524,9 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             _pendingLaunches.Remove(agentId);
         }
         if (pending is null) return;
-        ApplyLaunchFailure(
-            agentId, pending.HadAttachments, failure.Reason, pending.RepoPath, pending.Machine, pending.Lane);
+        if (ApplyLaunchFailure(
+                agentId, pending.HadAttachments, failure.Reason, pending.RepoPath, pending.Machine, pending.Lane))
+            _ = OfferSupportAsync(agentId, pending.Vendor);
         SettleBaseRef(pending.BaseRef, pending.Machine, pending.Lane, pending.RepoPath, failure.Reason);
         _directory?.RemovePlaceholder(agentId);
         _launchFailed?.Invoke(agentId);
@@ -2482,7 +2535,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// A text-only launch just renders its reason. A launch that carried files hands the draft
     /// back when the composer is still exactly as this launch left it and still aimed at the same
     /// target — otherwise it says to re-attach, because restoring would overwrite what is there.
-    void ApplyLaunchFailure(
+    bool ApplyLaunchFailure(
             string agentId, bool hadAttachments, string reason, string repoPath, string machine,
             AgentOrigin lane) {
         var sameTarget = SameLaunchTarget(repoPath, machine, lane == AgentOrigin.Remote);
@@ -2493,7 +2546,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
         // bytes left with the failed launch and the user must re-stage them for the next send.
         if (!hadAttachments) {
             if (sameTarget) ShowLaunchRefusal(friendly, local);
-            return;
+            return sameTarget;
         }
 
         RetainedDraft? retained;
@@ -2509,9 +2562,10 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             if (retained.Draft.Picked is { } picked) NextWorkSource = picked;
             Tray.Restore(retained.Draft.Files);
             ShowLaunchRefusal(friendly.TrimEnd('.') + " — your draft is back", local);
-            return;
+            return true;
         }
         ShowLaunchRefusal(friendly.TrimEnd('.') + " — re-attach the files to send them again", local);
+        return true;
     }
 
     /// Local and remote can share a daemon name and path; RemoteMachineSelected separates them.

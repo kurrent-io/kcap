@@ -56,7 +56,7 @@ public class CodexAppServerHostedAgentRuntimeTests {
             spawn, launch, clock: null, NullLogger.Instance,
             emitEnvelopeTranscript: emitEnvelopes, deferFirstTurn: deferFirstTurn,
             agentId: requestInteraction is null ? null : "agent-1",
-            requestInteraction: requestInteraction,
+            requestInteraction: requestInteraction is null ? null : (request, ct, _) => requestInteraction(request, ct),
             approvalTimeout: TimeSpan.FromSeconds(5), timeProvider: TimeProvider.System, policy: policy);
         return (runtime, seeds, i => fakes[i]);
     }

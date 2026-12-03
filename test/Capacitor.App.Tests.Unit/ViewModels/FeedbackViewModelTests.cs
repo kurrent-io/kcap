@@ -1,3 +1,4 @@
+using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using Capacitor.App.ViewModels;
@@ -42,6 +43,85 @@ public class FeedbackViewModelTests {
         await Assert.That(vm.CanSend).IsTrue();
         vm.Message = largest + "x";
         await Assert.That(vm.CanSend).IsFalse();
+    }
+
+    [Test]
+    public async Task A_prefill_plus_the_trailer_stays_within_the_cap_and_keeps_the_header() {
+        const string header = "Hosted agent launch failed (claude, agent a1).";
+        var (vm, _, _, _) = New();
+
+        vm.Reopen(FeedbackCategory.Bug, $"{header}\n\n{new string('x', 9000)}");
+
+        await Assert.That(vm.Message).StartsWith(header);
+        await Assert.That(vm.Message).EndsWith("\n\n");
+        await Assert.That(FeedbackMessageComposer.Remaining(vm.Message, TrailerA)).IsGreaterThanOrEqualTo(0);
+        await Assert.That(vm.CanSend).IsTrue();
+    }
+
+    [Test]
+    public async Task A_prefill_that_fits_is_kept_whole() {
+        var (vm, _, _, _) = New();
+
+        vm.Reopen(FeedbackCategory.Bug, "Header.\n\ndetails");
+
+        await Assert.That(vm.Message).IsEqualTo("Header.\n\ndetails\n\n");
+    }
+
+    [Test]
+    public async Task A_prefill_replaces_only_an_empty_or_untouched_message() {
+        var (vm, _, _, _) = New();
+
+        vm.Reopen(FeedbackCategory.Bug, "First.");
+        vm.Reopen(FeedbackCategory.Bug, "Second.");
+        var untouched = vm.Message;
+
+        vm.Message += "What I was doing.";
+        vm.Reopen(FeedbackCategory.Bug, "Third.");
+
+        await Assert.That(untouched).StartsWith("Second.");
+        await Assert.That(vm.Message).IsEqualTo(untouched + "What I was doing.");
+    }
+
+    [Test]
+    public async Task A_prefill_keeps_a_message_typed_before_it() {
+        var (vm, _, _, _) = New();
+        vm.Message = "typed by hand";
+
+        vm.Reopen(FeedbackCategory.Bug, "Header.");
+
+        await Assert.That(vm.Message).IsEqualTo("typed by hand");
+    }
+
+    [Test]
+    public async Task A_prefill_replaces_a_sent_report_and_is_ignored_mid_send() {
+        var (vm, api, _, _) = New();
+        api.Then(new FeedbackResult.Sent("a@b.c"));
+        vm.Message = "first";
+        await vm.SendCommand.Execute();
+
+        vm.Reopen(FeedbackCategory.Bug, "Header.");
+
+        await Assert.That(vm.IsSent).IsFalse();
+        await Assert.That(vm.Message).StartsWith("Header.");
+    }
+
+    [Test]
+    public async Task Local_edition_routes_a_prefilled_report_to_the_email_lane() {
+        var api = new ScriptedFeedbackApi();
+        var mailed = new List<FeedbackSubmission>();
+        using var vm = new FeedbackViewModel(
+            api, FeedbackCategory.Bug, new BehaviorSubject<string>(TrailerA), "macOS 15.6", signIn: null,
+            mail: s => { mailed.Add(s); return new FeedbackMailOutcome(new FeedbackMailDraft("mailto:x", false), true, true); },
+            initialMessage: "Hosted agent launch failed (claude, agent a1).\n\nlog");
+        vm.Message += "It broke.";
+
+        await vm.SendCommand.Execute();
+
+        await Assert.That(api.Sent).IsEmpty();
+        await Assert.That(mailed.Count).IsEqualTo(1);
+        await Assert.That(mailed[0].Message).StartsWith("Hosted agent launch failed (claude, agent a1).\n\nlog");
+        await Assert.That(mailed[0].Message).Contains("It broke.");
+        await Assert.That(mailed[0].Message.Length).IsLessThanOrEqualTo(FeedbackMessageComposer.MaxLength);
     }
 
     [Test]

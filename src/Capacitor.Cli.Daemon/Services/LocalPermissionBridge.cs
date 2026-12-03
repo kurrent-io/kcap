@@ -949,7 +949,9 @@ internal sealed partial class LocalPermissionBridge(
 
     async Task RelaySettlementAsync(PermissionPendingDto pending, string serverRequestId, PermissionSettlement settlement) {
         if (settlement.Source == PermissionSettlements.SourceServer) return;
-        var outcome = await server.RespondToPermissionAsync(pending.SessionId, serverRequestId, settlement.Decision);
+        var outcome = settlement.Source == PermissionSettlements.SourceApp
+            ? await server.RespondToPermissionAsync(pending.SessionId, serverRequestId, settlement.Decision)
+            : await server.SettleAsync(pending.SessionId, serverRequestId, settlement.Decision, settlement.Source);
         switch (outcome.Kind) {
             case ServerConnection.RespondOutcomeKind.NotPending:
                 LogServerNoLongerHeld(logger, pending.RequestId, settlement.Decision.Behavior);

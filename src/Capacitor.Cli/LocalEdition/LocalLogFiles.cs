@@ -10,24 +10,40 @@ static class LocalLogFiles {
     /// <summary>What each bundle fetch and stage did; see <see cref="LocalInstallLog"/>.</summary>
     public static string Install(LocalRoot root) => Path.Combine(Directory(root), "install.log");
 
-    /// <summary>The newest rolling log, then the output log when it has anything; the files that exist, in that order.</summary>
+    /// <summary>Every rolling log of the newest one's day, oldest write first, then the output log when it has anything;
+    /// the files that exist, in that order. A second server on the same root cannot share the first one's file, so its
+    /// refusal lands in a <c>_NNN</c> sibling the first server never makes newest.</summary>
     public static IReadOnlyList<string> Current(LocalRoot root) {
         var dir = Directory(root);
         if (!System.IO.Directory.Exists(dir)) return [];
 
-        var files = new List<string>(2);
-
-        var newest = new DirectoryInfo(dir).EnumerateFiles("server-*.log")
+        var rolling = new DirectoryInfo(dir).EnumerateFiles("server-*.log")
             .OrderByDescending(f => f.LastWriteTimeUtc)
             .ThenByDescending(f => f.Name, StringComparer.Ordinal)
-            .FirstOrDefault();
-        if (newest is not null) files.Add(newest.FullName);
+            .ToList();
+
+        var files = new List<string>(rolling.Count + 1);
+
+        if (rolling.Count > 0) {
+            var day = DayStem(rolling[0].Name);
+            files.AddRange(rolling.Where(f => DayStem(f.Name) == day).Reverse().Select(f => f.FullName));
+        }
 
         // The output log's path does not depend on the port.
         var output = LocalServerUnit.ForInstallation(root, 0).OutputLog;
         if (new FileInfo(output) is { Exists: true, Length: > 0 }) files.Add(output);
 
         return files;
+    }
+
+    /// <summary><c>server-20261118</c> for both <c>server-20261118.log</c> and <c>server-20261118_001.log</c>.</summary>
+    static string DayStem(string name) {
+        var stem       = Path.GetFileNameWithoutExtension(name);
+        var underscore = stem.LastIndexOf('_');
+
+        if (underscore <= 0 || underscore == stem.Length - 1) return stem;
+
+        return stem.AsSpan(underscore + 1).ContainsAnyExceptInRange('0', '9') ? stem : stem[..underscore];
     }
 
     /// <summary>The last <paramref name="count"/> lines, read back from the end: the output log is never rotated. Opened

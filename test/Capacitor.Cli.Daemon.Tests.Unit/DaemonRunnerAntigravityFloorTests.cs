@@ -1,7 +1,9 @@
 using System.Runtime.Versioning;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
+using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -261,6 +263,49 @@ public class DaemonRunnerAntigravityFloorTests {
             .IsEqualTo("2.0.0");
         await Assert.That(new ReviewerVersionStore(stateDir, AcpVendorDescriptors.Gemini.Vendor).Affirmed)
             .IsEqualTo("3.0.0");
+    }
+
+    /// <summary>A Mac with the Antigravity app and no <c>agy</c> offers the vendor, as a hosted host and, with consent,
+    /// as a reviewer.</summary>
+    [Test]
+    public async Task Advertised_vendors_include_antigravity_with_app_only() {
+        var config = Config();
+
+        var router = new AntigravityRuntimeRouter(
+            new AntigravityHostedAgentRuntimeFactory(config, NullLoggerFactory.Instance, TimeProvider.System),
+            new AntigravityEngineRuntimeFactory(
+                config, NullLoggerFactory.Instance, TimeProvider.System,
+                findEngine: () => new AntigravityAppEngine("/Applications/Antigravity.app/Contents/Resources/bin/language_server", "2.0.1"),
+                macHost: false));
+
+        IHostedAgentRuntimeFactory[] factories = [router, new FakeFactory("claude", advertised: true)];
+
+        await Assert.That(DaemonRunner.AdvertisedVendors(factories)).IsEquivalentTo(new[] { "antigravity", "claude" });
+        await Assert.That(DaemonRunner.ComputeUnattendedVendors(factories, config)).IsEquivalentTo(new[] { "antigravity", "claude" });
+    }
+
+    /// <summary>The engine has no version flag; run with one it starts serving. The stub stands in for it and leaves a
+    /// marker if anything runs it, so the probe's silence is observed rather than assumed.</summary>
+    [Test]
+    [UnsupportedOSPlatform("windows")]
+    public async Task The_engine_route_advertises_the_app_version_without_running_the_engine() {
+        Skip.Unless(!OperatingSystem.IsWindows(), "The stub binary below is a POSIX shell script.");
+
+        var marker = Tmp.PathTo("engine-ran");
+        var engine = Tmp.CreateExecutable("language_server", $"#!/bin/sh\ntouch '{marker}'\necho 'Antigravity CLI 9.9.9'\n");
+        var config = Config();
+
+        var router = new AntigravityRuntimeRouter(
+            new AntigravityHostedAgentRuntimeFactory(config, NullLoggerFactory.Instance, TimeProvider.System),
+            new AntigravityEngineRuntimeFactory(
+                config, NullLoggerFactory.Instance, TimeProvider.System,
+                findEngine: () => new AntigravityAppEngine(engine, "2.0.1"), macHost: false));
+
+        var capabilities = DaemonRunner.ComputeUnattendedVendorCapabilities(
+            [router], config, CodexTransportResolution.Unresolved, advertised: ["antigravity"]);
+
+        await Assert.That(capabilities.Single().CliVersion).IsEqualTo("2.0.1");
+        await Assert.That(File.Exists(marker)).IsFalse();
     }
 
     RuntimeStartContext HostedCtx() => new(

@@ -400,7 +400,7 @@ public partial class ChatTabViewModelTests {
         var h = new Harness(TranscriptChat.For("claude"), input: input);
         try {
             var path = Tmp.CreateFile("discard-retry-recall.jsonl", [AssistantLine]);
-            await h.PushAsync(Dto(path) with { AwaitingInput = true });
+            await h.PushAsync(Dto(path));
             await SendAsync(h, input, "older prompt");
             var original = h.Chat.QueuedMessages.Single();
             var resend = h.Chat.SendQueuedCommand.Execute(original).ToTask();
@@ -587,8 +587,9 @@ public partial class ChatTabViewModelTests {
             var h = new Harness(TranscriptChat.For("claude"), input: input);
             try {
                 var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
-                await h.PushAsync(Dto(path) with { AwaitingInput = true });
+                await h.PushAsync(Dto(path) with { AwaitingInput = false });
                 await SendAsync(h, input, "/status");
+                await h.PushAsync(Dto(path) with { AwaitingInput = true });
                 var row = h.Chat.QueuedMessages.Single();
                 await Assert.That(row.PickupNote).IsEqualTo(QueuedChatMessage.IdlePickupNote);
                 await Assert.That(row.CanDiscard).IsTrue();
