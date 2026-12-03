@@ -71,6 +71,10 @@ internal sealed class AntigravityRuntimeRouter(AntigravityHostedAgentRuntimeFact
 
     public AttachmentPlacement AttachmentPlacementFor(LaunchKind kind) => Route.AttachmentPlacementFor(kind);
 
+    public IReadOnlyList<string> ContextCapabilities(string? cliVersion) => Route.ContextCapabilities(cliVersion);
+
+    public AgentPostureEnforcement PostureEnforcement => Route.PostureEnforcement;
+
     /// <summary>Both routes keep an agent's home in the same place, so either releases it.</summary>
     public void ReleaseResumeState(string agentId) => Route.ReleaseResumeState(agentId);
 
