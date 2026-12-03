@@ -15,7 +15,8 @@ instead, so a workspace used mostly through MCP tools would look dormant.
 - Make each one also read the new events from `kcap` (`mcp_tools_daily` with its `org`, `cli_command_ran`), or
   base it on server events (`session_ingest_started`), which do not move.
 - `mcp_tools_daily` for a day arrives after that day ends, with the device's next kcap run, so a criterion that
-  reads it needs a window of at least two days.
+  reads it needs a window of at least two days. A device that runs kcap no more after that day never sends it, so
+  check the chosen criterion against that case too.
 - The nudge workflows (finish setup, first sessions, connect the daemon) read server events only and need no
   change.
 
@@ -42,7 +43,9 @@ Build in `kcap` before the release, so the first week of data is read as it arri
 - Whether `$groups.organization` on personless events shows in Group Analytics.
 - The privacy policy covers one final `usage_data_switched` event sent when usage data is switched off, and an
   opt-out that pauses usage data under the same device id.
-- An older build sharing the config directory clears only its own files on opt-out, so on a mixed install this
-  build's spool and MCP ledger may stay on disk until this build's next opt-out.
+- An older build sharing the config directory clears only its own files on opt-out and saves no opt-out count. This
+  build's spool and MCP ledger stay on disk until this build next reads the choice: it then clears both and stamps a
+  fresh count, so nothing recorded before that opt-out is sent. Until then, they sit on disk unsent. An upgrade from an
+  older build looks the same, so it drops that build's unsent spooled events once.
 
 Every event and property is listed in [events.md](events.md).
