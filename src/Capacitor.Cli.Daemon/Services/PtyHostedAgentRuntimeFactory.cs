@@ -180,6 +180,11 @@ internal sealed partial class PtyHostedAgentRuntimeFactory(
 
         var pty = ptyFactory.Spawn(launcher.CliPath, args, ctx.Worktree.Path, env, ctx.Cols, ctx.Rows, removeEnv);
         if (inlineEntry is { } written) ctx.InputLog!.MarkWritten(written);
+        try {
+            launcher.Spawned(launcherCtx);
+        } catch (Exception ex) {
+            LogPrepareSoftFailure(ex, ctx.AgentId);
+        }
 
         var runtime = new PtyHostedAgentRuntime(ctx.Vendor, pty, time, disablesApprovalPrompts, logger,
             readyOnBracketedPaste: OperatingSystem.IsWindows(),
