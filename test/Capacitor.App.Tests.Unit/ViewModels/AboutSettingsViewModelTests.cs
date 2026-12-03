@@ -83,7 +83,7 @@ public class AboutSettingsViewModelTests {
             updateSettings: new AppUpdateSettings(Config.Root, _ => null));
 
         vm.AutomaticUpdateChecks = false;
-        await WaitFor(() => vm.UpdateSettingsMessage is not null);
+        await vm.UpdateCheckSaves;
 
         await Assert.That(vm.AutomaticUpdateChecks).IsTrue();
     });
@@ -97,18 +97,9 @@ public class AboutSettingsViewModelTests {
         vm.AutomaticUpdateChecks = false;
         vm.AutomaticUpdateChecks = true;
         vm.AutomaticUpdateChecks = false;
-        await WaitFor(() => File.Exists(AppConfig.GetConfigPath(Config.Root))
-                         && ConfigMutator.LoadPure(AppConfig.GetConfigPath(Config.Root)).Active?.UpdateCheck == false);
+        await vm.UpdateCheckSaves;
 
         await Assert.That(vm.AutomaticUpdateChecks).IsFalse();
         await Assert.That(new AppUpdateSettings(Config.Root, _ => null).Read().CheckEnabled).IsFalse();
     });
-
-    static async Task WaitFor(Func<bool> condition) {
-        var until = DateTime.UtcNow.AddSeconds(10);
-        while (!condition() && DateTime.UtcNow < until) {
-            Avalonia.Threading.Dispatcher.UIThread.RunJobs();
-            await Task.Delay(10);
-        }
-    }
 }

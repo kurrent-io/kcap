@@ -58,16 +58,18 @@ public sealed class ManagedSettings {
      && managed is JsonValue m && m.TryGetValue<string>(out var b)
      && Auth.ServerIdentity.SameServer(a, b);
 
-    // The same coercion a user's own default_visibility gets on read, so the overlay cannot put back a value the
-    // server rejects, and the stored document stays what Apply writes, for Protect to recognise.
+    // Lower-cased as a user's own default_visibility is on read, so the overlay never puts back a value the server
+    // rejects, and the stored document stays what Apply writes, for Protect to recognise.
     static void NormalizeVisibilities(JsonObject doc) {
         if (doc["profiles"] is not JsonObject profiles) return;
 
         foreach (var (_, profile) in profiles) {
             if (profile is not JsonObject p || p["default_visibility"] is not JsonValue v || !v.TryGetValue<string>(out var raw)) continue;
 
+            // An unknown value manages nothing rather than becoming org_public: it would lock in the widest default.
             var normalized = raw.ToLowerInvariant();
-            p["default_visibility"] = AppConfig.ValidVisibilities.Contains(normalized) ? normalized : "org_public";
+            if (AppConfig.ValidVisibilities.Contains(normalized)) p["default_visibility"] = normalized;
+            else p.Remove("default_visibility");
         }
     }
 
@@ -99,7 +101,7 @@ public sealed class ManagedSettings {
 
     /// <summary>Whether these settings declare profile <paramref name="name"/>, even with no values in it: the
     /// overlay lists such a profile whatever config.json says.</summary>
-    public bool DeclaresProfile(string name) => _doc["profiles"] is JsonObject profiles && profiles.ContainsKey(name);
+    public bool DeclaresProfile(string name) => _doc["profiles"] is JsonObject profiles && profiles[name] is JsonObject;
 
     /// <summary>Whether a key of profile <paramref name="profile"/>, as <c>kcap config</c> spells it
     /// (<c>server_url</c>, <c>hosts.npm_registry</c>), is managed.</summary>

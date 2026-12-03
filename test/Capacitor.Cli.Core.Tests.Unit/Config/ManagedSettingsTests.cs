@@ -133,13 +133,13 @@ public class ManagedSettingsTests {
     }
 
     [Test]
-    public async Task A_managed_visibility_gets_the_same_coercion_as_the_users() {
+    public async Task A_managed_visibility_is_lower_cased_and_an_unknown_one_manages_nothing() {
         var managed = Parse("""{"profiles":{"default":{"default_visibility":"Private"},"other":{"default_visibility":"nope"}}}""");
 
         var effective = managed.Apply(ProfileConfig.Fresh());
 
         await Assert.That(effective.Profiles["default"].DefaultVisibility).IsEqualTo("private");
-        await Assert.That(effective.Profiles["other"].DefaultVisibility).IsEqualTo("org_public");
+        await Assert.That(managed.ManagesProfileKey("other", "default_visibility")).IsFalse().Because("an unknown value must not lock in the widest default");
     }
 
     /// Writers canonicalise a server address, so the managed one can come back without its trailing slash.

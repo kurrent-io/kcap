@@ -169,6 +169,9 @@ public sealed class AboutSettingsViewModel : ReactiveObject, IDisposable {
 
     // Saves run one after another so an older choice never lands after a newer one, and only the newest decides
     // what the switch shows after a failure: the value actually saved.
+    /// <summary>Completes once every update-check save asked for so far has finished.</summary>
+    internal Task UpdateCheckSaves => _checkSaves;
+
     Task SaveCheckAsync(bool enabled) {
         var request = ++_checkRequest;
         var prior   = _checkSaves;

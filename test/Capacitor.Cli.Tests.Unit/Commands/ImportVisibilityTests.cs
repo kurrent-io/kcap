@@ -470,6 +470,33 @@ public class ImportVisibilityTests : IDisposable {
         await Assert.That(_server.LogEntries.Where(e => e.RequestMessage.Method == "PUT")).IsEmpty();
     }
 
+    /// <summary>A managed visibility is the import's default however it was started, so a share pass, from setup's
+    /// browser or its background child, writes no org visibility over it.</summary>
+    [Test]
+    public async Task HandleImport_a_managed_visibility_ignores_shareWithOrg() {
+        Config.Manage("""{"profiles":{"default":{"default_visibility":"private"}}}""");
+        _server.Given(Request.Create().WithPath("/api/sessions/*/last-line").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(404));
+        StubAllHookEndpoints();
+        _server.Given(Request.Create().WithPath("/api/sessions/*/visibility").UsingPut())
+            .RespondWith(Response.Create().WithStatusCode(200));
+
+        var projectsDir = Path.Combine(_tempDir, "claude-projects-managed");
+        WriteClaudeSession(projectsDir, "vis-chain-managed");
+
+        await new ImportCommand(Config.Root, Resolutions.At(_server.Url!, Config.Root), Home, TestHarnesses.Under(Home), new FixedCapacitorHttpClient(), router: new GitProviderRouter(), time: TimeProvider.System, console: new TestImportTerminal().Console).HandleImport(
+            filterCwd: null,
+            minLines: 1,
+            sources: [new ClaudeImportSource(Config.Root, projectsDir, router: new GitProviderRouter(), time: TimeProvider.System)],
+            scope: new ImportScope.All(),
+            skipConfirmation: true,
+            defaultVisibility: "public",
+            shareWithOrg: true
+        );
+
+        await Assert.That(_server.LogEntries.Where(e => e.RequestMessage.Method == "PUT")).IsEmpty();
+    }
+
     [Test]
     public async Task HandleImport_shareWithOrg_reaches_a_session_this_run_only_revisited() {
         // The re-run case, and the one the screen offers: a session already fully loaded is counted

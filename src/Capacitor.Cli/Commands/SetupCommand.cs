@@ -1555,7 +1555,8 @@ sealed class SetupCommand(
         var importConfig  = await AppConfig.LoadProfileConfig(config);
         var importPolicy  = importConfig.Profiles.GetValueOrDefault(activeName)?.ImportPastSessions;
         // A managed answer outranks --skip-import; the user's own does not.
-        var importSkipped = importConfig.Managed.ManagesProfileKey(activeName, "import_past_sessions") && !museAssistant
+        var importManaged = importConfig.Managed.ManagesProfileKey(activeName, "import_past_sessions") && !museAssistant;
+        var importSkipped = importManaged
             ? importPolicy == false
             : skipImport || importPolicy == false;
         if (ImportPolicyLine(importPolicy, importSkipped) is { } policyLine) AnsiConsole.MarkupLine(policyLine);
@@ -1590,7 +1591,8 @@ sealed class SetupCommand(
             ChooseProjects:      AnsiConsole.Profile.Capabilities.Interactive ? ChooseProjectsPrompt : null,
             RememberedImport:    importPolicy == true ? null : remembered?.Import,
             // Both saves build on the answers as they stand, so the second keeps what the first recorded.
-            ImportAnswered:      remembered is null ? null : import => (remembered = remembered with { Import = import }).Save(config),
+            // The organization's answer is not the user's, so it is not kept as theirs once the policy goes.
+            ImportAnswered:      remembered is null || importManaged ? null : import => (remembered = remembered with { Import = import }).Save(config),
             LeftOut:             remembered is null ? null : leftOut => (remembered = remembered with { LeftOut = leftOut }).Save(config)));
 
         _json?.Completed(outcome: importResult.Ran ? "ran" : "skipped");

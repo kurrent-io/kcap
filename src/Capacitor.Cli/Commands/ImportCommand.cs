@@ -835,6 +835,14 @@ class ImportCommand(
             bool                          nested                  = false,
             ImportSkip?                   skip                    = null
         ) {
+        // A managed visibility is every import's default, foreground or background: no caller's choice or share
+        // pass widens it, though a pass may still narrow to private.
+        if (profiles.Snapshot.Managed.ManagesProfileKey(profiles.Name, "default_visibility")
+         && profiles.Effective?.DefaultVisibility is { } managedVisibility) {
+            defaultVisibility = managedVisibility;
+            shareWithOrg      = false;
+        }
+
         // A caller that wants the figures rather than the rendering says so by handing one over; the
         // console is the default consumer, not the only one.
         var discoverySink = onDiscovered ?? (result => WriteDiscoveryReport(console.Out, result.Summary, discoverJson));
