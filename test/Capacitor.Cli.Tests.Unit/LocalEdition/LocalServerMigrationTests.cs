@@ -300,7 +300,7 @@ public class LocalServerMigrationTests {
         _pipe.Answer = _ => null;
         _log.Clear();
 
-        await Assert.ThrowsAsync<LocalLifecycleException>(ToTaskAsync);
+        await Assert.ThrowsAsync<LocalLifecycleException>(() => ToTaskAsync());
 
         await Assert.That(_store.Current!.Stopped).IsFalse();
         await Assert.That(_log).IsEmpty();
