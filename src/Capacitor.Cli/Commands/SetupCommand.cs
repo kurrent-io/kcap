@@ -2819,13 +2819,26 @@ sealed class SetupCommand(
     static readonly TimeSpan LoginShellProbeBudget = TimeSpan.FromSeconds(12);
 
     /// <summary>
-    /// The profile the import lane runs under. <see cref="ImportCommand"/> reads its base URL from the
-    /// context it is handed, and <c>profiles</c> is resolved at process start, before setup has asked
-    /// for a server — on a first run it names none at all, and the one this run chose is not persisted
-    /// until after this leg returns.
+    /// The profile the import lane runs under: setup's own, read now. <c>profiles</c> is resolved at process start,
+    /// before setup has asked for a server, and can name another profile, whose settings (managed visibility among
+    /// them) are not this import's; the server this run chose is not persisted until after this leg returns.
     /// </summary>
-    internal static ProfileContext ImportContext(ProfileContext profiles, string serverUrl, LocalEndpoints local) =>
-        new(profiles.Resolution.Retargeted(serverUrl, local), profiles.Snapshot);
+    internal static ProfileContext ImportContext(
+            ProfileContext profiles, ProfileConfig snapshot, string profileName, string serverUrl, LocalEndpoints local) =>
+        new(profiles.Resolution.Retargeted(serverUrl, local) with {
+                ProfileName = profileName,
+                Profile     = snapshot.Profiles.GetValueOrDefault(profileName) ?? (profiles.Name == profileName ? profiles.Resolution.Profile : null),
+            },
+            snapshot);
+
+    /// <summary>The lane the browser's Import step reaches: with <c>import_past_sessions</c> set, one that reports an
+    /// empty disk so the screen moves on and the terminal import step applies the policy.</summary>
+    internal static IFirstRunImportLane? BrowserImportLane(bool? importPolicy, IFirstRunImportLane? own) =>
+        importPolicy is null ? own : PolicyImportLane.Instance;
+
+    /// <summary>What the browser's answer about importing decides: nothing once the policy has.</summary>
+    internal static FirstRunImportAnswer? BrowserImportAnswer(bool? importPolicy, FirstRunFlowResult result) =>
+        importPolicy is null ? FirstRunFlowOutcomes.Import(result) : null;
 
     /// <summary>Creates the first-run flow, opens the browser on it, and polls it as itself, returning
     /// the Agents decision for Step 4 to apply. <b>Nothing is configured here</b> — what crosses is
@@ -2846,7 +2859,7 @@ sealed class SetupCommand(
 
         FirstRunFlowResult result;
         SetupImportLane?   importing = null;
-        var                policyDecidesImport = false;
+        bool?              importPolicy        = null;
 
         // Through the ONE authenticated-client choke point, so the bearer refreshes and a 401 is
         // recovered rather than ending a wait that can outlive a short-lived WorkOS token. The try
@@ -2882,10 +2895,10 @@ sealed class SetupCommand(
                     Environment.MachineName, await LoginShellFindsCliAsync(time), time);
 
                 // import_past_sessions answers whether to import, so the browser is not asked; the import step runs it.
-                var importPolicy = (await AppConfig.LoadProfileConfig(config)).Profiles.GetValueOrDefault(profileName)?.ImportPastSessions;
-                policyDecidesImport = importPolicy is not null;
-                importing = policyDecidesImport ? null : new SetupImportLane(
-                    config, ImportContext(profiles, serverUrl, LocalEndpoints.Read(localRoot)), home, flowHttp, harnesses, router, time,
+                var importSnapshot = await AppConfig.LoadProfileConfig(config);
+                importPolicy = importSnapshot.Profiles.GetValueOrDefault(profileName)?.ImportPastSessions;
+                importing = importPolicy is not null ? null : new SetupImportLane(
+                    config, ImportContext(profiles, importSnapshot, profileName, serverUrl, LocalEndpoints.Read(localRoot)), home, flowHttp, harnesses, router, time,
                     spawner, serverUrl, profileName, defaultVisibility, workdir.Path, paths, accounts: accounts);
 
                 using var progress = new SpectreFirstRunFlowProgress(time);
@@ -2893,7 +2906,7 @@ sealed class SetupCommand(
                 result = await new BrowserFirstRunFlow(
                         new FirstRunFlowClient(client, time), progress, browser, time,
                         actions:   new SetupMachineActions(time),
-                        importing: policyDecidesImport ? PolicyImportLane.Instance : importing)
+                        importing: BrowserImportLane(importPolicy, importing))
                     .RunAsync(serverUrl, report, CancellationToken.None);
             }
         } catch (Exception ex) when (ex is not OperationCanceledException) {
@@ -2915,8 +2928,7 @@ sealed class SetupCommand(
 
         return new BrowserFlowAnswers(
             FirstRunFlowOutcomes.Agents(result),
-            // What the browser said about importing decides nothing once the policy has.
-            policyDecidesImport ? null : FirstRunFlowOutcomes.Import(result),
+            BrowserImportAnswer(importPolicy, result),
             importing?.Failed == true,
             FlowId(result),
             result is FirstRunFlowResult.Finished,

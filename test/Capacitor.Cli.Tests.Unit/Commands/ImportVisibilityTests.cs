@@ -470,8 +470,8 @@ public class ImportVisibilityTests : IDisposable {
         await Assert.That(_server.LogEntries.Where(e => e.RequestMessage.Method == "PUT")).IsEmpty();
     }
 
-    /// <summary>A managed visibility is the import's default however it was started, so a share pass, from setup's
-    /// browser or its background child, writes no org visibility over it.</summary>
+    /// <summary>A managed visibility is the stamp a new session is created with however the import was started, and a
+    /// share pass, from setup's browser or its background child, writes no org visibility over it.</summary>
     [Test]
     public async Task HandleImport_a_managed_visibility_ignores_shareWithOrg() {
         Config.Manage("""{"profiles":{"default":{"default_visibility":"private"}}}""");
@@ -494,6 +494,7 @@ public class ImportVisibilityTests : IDisposable {
             shareWithOrg: true
         );
 
+        await Assert.That(SessionStartBody("claude")["default_visibility"]?.GetValue<string>()).IsEqualTo("private");
         await Assert.That(_server.LogEntries.Where(e => e.RequestMessage.Method == "PUT")).IsEmpty();
     }
 

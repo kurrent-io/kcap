@@ -528,23 +528,39 @@ public class SetupImportLaneTests {
     public async Task The_import_context_names_the_server_this_run_resolved() {
         var beforeSetup = new ProfileContext(new(null, "default", null, null), new ProfileConfig());
 
-        var forImport = SetupCommand.ImportContext(beforeSetup, "https://tenant.kcap.ai", NoLocalInstallation.Endpoints);
+        var forImport = SetupCommand.ImportContext(beforeSetup, beforeSetup.Snapshot, "default", "https://tenant.kcap.ai", NoLocalInstallation.Endpoints);
 
         await Assert.That(forImport.Resolution.ServerUrl).IsEqualTo("https://tenant.kcap.ai");
     }
 
-    /// <summary>Only the server moves: the profile the run is configuring still decides everything the
-    /// import reads off it, visibility included.</summary>
+    /// <summary>Only the server moves when setup configures the profile the process started with: that profile
+    /// still decides everything the import reads off it, visibility included.</summary>
     [Test]
     public async Task The_import_context_keeps_the_rest_of_the_resolution() {
         var profile     = new Profile { ServerUrl = "https://stale.kcap.ai", DefaultVisibility = "org_public" };
         var beforeSetup = new ProfileContext(new("https://stale.kcap.ai", "work", profile, null), new ProfileConfig());
 
-        var forImport = SetupCommand.ImportContext(beforeSetup, "https://tenant.kcap.ai", NoLocalInstallation.Endpoints);
+        var forImport = SetupCommand.ImportContext(beforeSetup, beforeSetup.Snapshot, "work", "https://tenant.kcap.ai", NoLocalInstallation.Endpoints);
 
         await Assert.That(forImport.Resolution.ProfileName).IsEqualTo("work");
         await Assert.That(forImport.Resolution.Profile).IsSameReferenceAs(profile);
         await Assert.That(forImport.Snapshot).IsSameReferenceAs(beforeSetup.Snapshot);
+    }
+
+    /// <summary>The browser import runs under the profile setup is configuring, read now, not the one the process
+    /// started with, so that profile's managed visibility applies</summary>
+    [Test]
+    public async Task The_browser_import_runs_under_setups_profile() {
+        Config.Manage("""{"profiles":{"default":{"default_visibility":"private"}}}""");
+        var started  = Resolutions.Of(new Profile { ServerUrl = "https://other.example" }, name: "other");
+        var snapshot = await AppConfig.LoadProfileConfig(Config.Root);
+
+        var context = SetupCommand.ImportContext(started, snapshot, "default", "https://kcap.example", NoLocalInstallation.Endpoints);
+
+        await Assert.That(context.Name).IsEqualTo("default");
+        await Assert.That(context.Snapshot.Managed.ManagesProfileKey(context.Name, "default_visibility")).IsTrue();
+        await Assert.That(context.Effective?.DefaultVisibility).IsEqualTo("private");
+        await Assert.That(context.Resolution.ServerUrl).IsEqualTo("https://kcap.example");
     }
 
     // ---- The remainder's child and the handoff.
