@@ -60,7 +60,9 @@ public sealed record AgentRow(
         // Whether CreatedAt is the registry's session start rather than its registration time.
         bool CreatedAtIsSessionStart = false,
         // The daemon's launch kind. Null from an older server, which still attaches files.
-        string? LaunchKind = null) {
+        string? LaunchKind = null,
+        // An attached agent whose mod stops its running turn when its owner interrupts it.
+        bool ModInterrupts = false) {
 
     /// A terminal session a daemon steers rather than hosts, from either lane.
     public bool IsAttached => Kind == AgentKinds.Attached;
@@ -121,7 +123,8 @@ public sealed record AgentRow(
             OwnerUserId: dto.OwnerUserId,
             AccountDirectory: dto.AccountDirectory, AccountId: dto.AccountId, AccountLabel: dto.AccountLabel,
             TerminalInput: dto.TerminalInput, ViewerRights: dto.ViewerRights,
-            CreatedAtIsSessionStart: dto.SessionStartedAt is not null, LaunchKind: dto.LaunchKind);
+            CreatedAtIsSessionStart: dto.SessionStartedAt is not null, LaunchKind: dto.LaunchKind,
+            ModInterrupts: attached && dto.ModInterrupts);
     }
 
     /// A row from the server's listing. The status is the daemon vocabulary the rail already reads:

@@ -21,8 +21,7 @@ internal static class PermissionSettlements {
                         SourceNoUi = "no_ui", SourceDaemonShutdown = "daemon_shutdown",
                         SourcePolicy = "policy", SourceTimeout = "timeout";
 
-    /// <summary>The call ran, so the terminal allowed it: only a finished call's own notice settles under it.</summary>
-    public const string SourceToolSettled = "tool_settled";
+    public const string SourceToolSettled = PermissionSettlementSources.ToolSettled;
 
     /// <summary>The turn ended with the prompt still held. What the terminal answered is the transcript's to say.</summary>
     public const string SourceTurnEnded = "turn_ended";
@@ -30,8 +29,7 @@ internal static class PermissionSettlements {
     /// <summary>The app saw the call's result in the transcript, which a terminal deny writes as well as an allow.</summary>
     public const string SourceTranscript = "transcript";
 
-    /// <summary>A steered session's hook went away while it waited, which is how a terminal deny shows.</summary>
-    public const string SourceHookGone = "hook_gone";
+    public const string SourceHookGone = PermissionSettlementSources.HookGone;
 
     /// <summary>The owner interrupted the turn the prompt was held in: refused, and the refusal ends the turn.</summary>
     public const string SourceInterrupted = "interrupted";
