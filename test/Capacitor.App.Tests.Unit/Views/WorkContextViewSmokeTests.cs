@@ -143,7 +143,7 @@ public class WorkContextViewSmokeTests {
             await Assert.That(await host.Window.Clipboard!.TryGetTextAsync()).IsEqualTo("https://kcap.test/pages/p1");
             await Assert.That(host.Opener.Opened).Count().IsEqualTo(1);
             await Assert.That(ToolTip.GetTip(row)).IsEqualTo("Copied");
-            await Task.Delay(TimeSpan.FromSeconds(2));
+            host.Time.Advance(WorkContextView.CopiedFor);
             Dispatcher.UIThread.RunJobs();
             await Assert.That(ToolTip.GetTip(row)).IsEqualTo("https://kcap.test/pages/p1");
 
