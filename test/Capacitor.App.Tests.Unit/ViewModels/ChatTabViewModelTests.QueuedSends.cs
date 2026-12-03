@@ -1110,11 +1110,11 @@ public partial class ChatTabViewModelTests {
         });
     }
 
-    /// A retry goes out without its predecessor's chips, so a lane change hands the retry's text over once and the
-    /// predecessor's files with it.
+    /// A retry would go out text-only, so an attachment row is never retried and a lane change hands it over with its
+    /// own files.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Taking_a_retried_attachment_send_carries_the_predecessor_files() {
+    public async Task An_attachment_send_is_not_retried_and_a_lane_change_takes_it_with_its_files() {
         await RunOnUiAsync(async () => {
             var input = new ScriptedInput();
             var uploader = new HoldingUploader();
@@ -1131,14 +1131,15 @@ public partial class ChatTabViewModelTests {
                 input.Pending!.SetResult(ChatSendOutcome.Accepted);
                 await send;
                 await Assert.That(h.Chat.Tray.Count).IsEqualTo(0);
+                var queued = h.Chat.QueuedMessages.Single();
+                await Assert.That(queued.CanSendNow).IsFalse();
 
-                var retry = h.Chat.SendQueuedCommand.Execute(h.Chat.QueuedMessages.Single()).ToTask();
-                input.Pending!.SetResult(ChatSendOutcome.Accepted);
-                await retry;
+                await h.Chat.SendQueuedCommand.Execute(queued).ToTask();
+                await Assert.That(input.Sends).Count().IsEqualTo(1);
 
                 var (taken, _) = h.Chat.TakeUnconfirmedSends();
 
-                await Assert.That(taken.Select(q => q.Text).ToList()).IsEquivalentTo(["look at this"]);
+                await Assert.That(taken).IsEquivalentTo([queued]);
                 await Assert.That(taken[0].Files.Select(f => f.FileName).ToList()).IsEquivalentTo(["shot.png"]);
             } finally { await h.TeardownAsync(); }
         });

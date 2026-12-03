@@ -27,7 +27,6 @@ public sealed class QueuedChatMessage(string text, int composerEdits, int genera
     internal IReadOnlyList<StagedAttachment> Files { get => _files; init => _files = value; }
     IReadOnlyList<StagedAttachment> _files = [];
     internal void ReleaseFiles() => _files = [];
-    internal void AdoptFiles(IEnumerable<StagedAttachment> files) => _files = [.. _files.Concat(files).DistinctBy(f => f.Id)];
     internal bool RefusalNoted { get; set; }
     internal int ComposerEdits { get; } = composerEdits;
     internal bool Acknowledged { get; set; }
