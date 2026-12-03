@@ -221,23 +221,30 @@ public class UpdateChannelQueryTests : IDisposable {
     }
 
     /// <summary>A body that will not parse is a failure whatever the status line said: no version
-    /// can be read from it, so the next passive caller is spared the same round trip.</summary>
+    /// can be read from it, so the next passive caller is spared the same round trip. A fetch the
+    /// client's real-time cap ends on a starved runner arms the backoff too, so the first check counts
+    /// only once the stub has logged the request it answered.</summary>
     [Test, NotInParallel("UpdateCommand_RegistryBaseUrl")]
     public async Task An_unreadable_body_arms_the_backoff() {
         const string channel = "test-unreadable-body";
-        _server.Given(Request.Create().WithPath($"/@kurrent/kcap/{channel}").UsingGet())
-            .RespondWith(Response.Create().WithStatusCode(200).WithBody("not json"));
+        var request = Request.Create().WithPath($"/@kurrent/kcap/{channel}").UsingGet();
+        _server.Given(request).RespondWith(Response.Create().WithStatusCode(200).WithBody("not json"));
+        var path = UpdateCommand.CachePathFor(channel, Config.Root);
 
-        var first = await UpdateCommand.CheckForUpdateAsync(forceCheck: false, channel, Config.Root, Npm, time: TimeProvider.System);
+        for (var attempt = 1; ; attempt++) {
+            var first = await UpdateCommand.CheckForUpdateAsync(forceCheck: false, channel, Config.Root, Npm, time: TimeProvider.System);
 
-        await Assert.That(first.Latest).IsNull();
+            await Assert.That(first.Latest).IsNull();
+            if (_server.FindLogEntries(request).Count > 0) break;
+            if (attempt == 3) throw new InvalidOperationException("the stub registry never answered a check");
+            File.Delete(path);
+        }
 
-        var second = await UpdateCommand.CheckForUpdateAsync(forceCheck: false, channel, Config.Root, Npm, time: TimeProvider.System);
+        var answered = _server.FindLogEntries(request).Count;
+        var second   = await UpdateCommand.CheckForUpdateAsync(forceCheck: false, channel, Config.Root, Npm, time: TimeProvider.System);
 
         await Assert.That(second.FromCache).IsTrue();
-
-        var hits = _server.FindLogEntries(Request.Create().WithPath($"/@kurrent/kcap/{channel}").UsingGet());
-        await Assert.That(hits.Count).IsEqualTo(1);
+        await Assert.That(_server.FindLogEntries(request).Count).IsEqualTo(answered);
     }
 
     /// <summary>The registry is a third party we are a guest of, and the agent name is what
