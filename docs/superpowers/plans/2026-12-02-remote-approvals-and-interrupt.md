@@ -255,15 +255,12 @@ The server branch merges first.
   - It takes the body the hook sends a hosting daemon's `tool-settled`, read by the same `LocalPermissionBridge.ReadToolSettled`. The broker's `WithdrawSettled`, shared with the orchestrator, retires the call it names under the attached agent's id, or with no call the turn it ended.
   - Tests in `SteeringPermissionRouteTests`: a finished call is reported allowed at the terminal and the hook is told nothing, and a turn's end withdraws the prompt and tells the server nothing. `SteeringEndpointTests` covers the bodies it refuses.
   - Commit: `Withdraw a steered prompt its terminal answered`
-- [ ] **C3. The hook.**
-  - In `PermissionRequestCommand`, add the steered branch after kcap's policy. It never exits 2.
-  - It records the prompt as today when:
-    - the daemon replies 404 or `taken: false`;
-    - the transport fails before the wait;
-    - the transport fails during the wait.
-  - In `ClaudeHookCommand`, `post-tool-use` and `post-tool-use-failure` post `/settled` when the session has no hosting daemon and the steering socket is listening. Each post is capped at 1 s, like the hosted notices.
-  - Measure the cost of one connect per tool call. If it is noticeable, send the notice only while a held prompt marks the session.
-  - Tests in `Capacitor.Cli.Tests.Unit`, against a fake steering server on a `[TempDir("short")]` socket.
+- [x] **C3. The hook.**
+  - `SteeringSocketClient` posts to the steering socket of this profile's daemon, the one `kcap daemon steering-socket` names to the mod. It sends nothing while there is no socket file, and never goes through a proxy.
+  - `PermissionRequestCommand` holds the prompt there after kcap's policy, for a session that is neither hosted nor excluded, with the payload the hosted bridge takes. It prints the daemon's decision, or nothing when the terminal answered. A 404, a non-200, `taken: false`, a reply it can't read, or a transport failure before or during the wait records the prompt as before. The hook exits 0 in every case.
+  - `ClaudeHookCommand` posts a finished call's `/settled` for a session with no hosting daemon, with the body the hosted `tool-settled` takes. `DaemonBridgeRelay.ToolSettledBody` builds both. Each post is capped at 1 s and never runs past the hook's budget.
+  - Measured with the AOT binary on a loaded Mac, 60 runs each: the `PostToolUse` hook took a median of 27.6 ms with the socket listening and 27.1 ms with none. The hook also runs async in Claude, so the notice goes on every call, and no held-prompt marker was added.
+  - Tests in `PermissionRequestSteeringTests` and `ClaudeHookSteeringSettledTests`, against `FakeSteeringSocket` on the temp daemons directory's steering socket. One checks that the hook keeps its side of the connection open while it waits, which the daemon would otherwise read as the terminal's deny. Each was seen failing against an inversion of the code it pins.
   - Commit: `Send a terminal session's prompts to its steering daemon`
 - [ ] **C4. The daemon interrupts.**
   - The controls from `/attach` go on the registration.
