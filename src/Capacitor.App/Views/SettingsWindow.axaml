@@ -746,6 +746,23 @@
         </TabControl>
         </LayoutTransformControl>
 
+        <!-- Covers the whole window, so nothing in Settings can be used while the local server restarts. -->
+        <Border x:Name="LocalServerRestartOverlay" Background="{DynamicResource KcapModernBackdropScrimBrush}"
+                IsVisible="{Binding LocalServerRestarting}">
+            <Border Classes="notice" MaxWidth="440" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    AutomationProperties.LiveSetting="Assertive">
+                <Grid ColumnDefinitions="16,*" ColumnSpacing="10">
+                    <views:AppIcon Classes="noticeIcon" Kind="LoaderCircle" Size="16"
+                                   views:BusyIndicator.IsBusy="{Binding LocalServerRestarting}"
+                                   Foreground="{StaticResource KcapActivityBrush}" />
+                    <StackPanel Grid.Column="1" Spacing="4">
+                        <TextBlock Classes="noticeTitle" Text="{x:Static vm:SettingsViewModel.LocalServerRestartTitle}" />
+                        <TextBlock Classes="noticeBody" Text="{x:Static vm:SettingsViewModel.LocalServerRestartDetail}" />
+                    </StackPanel>
+                </Grid>
+            </Border>
+        </Border>
+
         <!-- The client area extends under the title bar; this strip stands in for it. It sits outside the
              scale and takes the scaled height of the header row beneath it, so the band that drags is the
              band that looks like a title bar at any text size. Nothing interactive is drawn this high. -->

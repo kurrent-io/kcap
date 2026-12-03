@@ -2036,7 +2036,8 @@ public partial class App : Application {
                 harnesses: CreateHarnessesSettings(settings, service.DaemonName),
                 capture: new CaptureSettingsViewModel(settings, _shutdown.Token,
                     isLocal: IsLocalServer(settings.ServerUrl, _localRoot),
-                    visibilityOptions: ct => ReadSettingsVisibilityOptionsAsync(settings, ct))) {
+                    visibilityOptions: ct => ReadSettingsVisibilityOptionsAsync(settings, ct)),
+                localServerInstalled: () => LocalEndpoints.Read(_localRoot).Active is not null) {
                 Accounts = _accounts is { } accounts
                     ? new AccountsSettingsViewModel(accounts, lane.RunAsync, service.DaemonName, settings.ProfileName,
                         discover: () => AccountDiscovery.Find(
