@@ -1143,4 +1143,28 @@ public partial class ChatTabViewModelTests {
             } finally { await h.TeardownAsync(); }
         });
     }
+
+    /// A retry handed to the other lane mid-flight took the row's text there, so its refusal leaves the original row
+    /// retired rather than queued beside the moved draft.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_handed_off_retry_that_is_refused_does_not_restore_its_original_row() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
+                await h.PushAsync(Dto(path));
+                await SendAsync(h, input, "look");
+                var retry = h.Chat.SendQueuedCommand.Execute(h.Chat.QueuedMessages.Single()).ToTask();
+
+                var (taken, _) = h.Chat.TakeUnconfirmedSends();
+                input.Pending!.SetResult(ChatSendOutcome.Rejected);
+                await retry;
+
+                await Assert.That(taken.Select(q => q.Text).ToList()).IsEquivalentTo(["look"]);
+                await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
 }

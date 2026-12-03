@@ -1389,7 +1389,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     RefreshQueuedSend();
                 }
             }
-            if (_lifetimeToken.IsCancellationRequested) return;
+            // A retry handed to the other lane took this row's text with it.
+            if (_lifetimeToken.IsCancellationRequested || (replacement is not null && ReferenceEquals(replacement, _handedOff))) return;
             if (outcome is null or ChatSendOutcome.Rejected) {
                 _superseded.RemoveAll(pair => ReferenceEquals(pair.Old, message));
                 message.RetriedAs = null;
