@@ -102,6 +102,21 @@ public class UnsavedConsentTests {
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
     }
 
+    /// <summary>An opt-in saved after an opt-out ends the wait, but what was held before the opt-out stays unsent. The
+    /// spool stays: the opt-in cleared it, so what is there now other processes spooled since.</summary>
+    [Test]
+    public async Task An_opt_out_and_opt_in_saved_while_waiting_drop_what_waited() {
+        var probe = Start(UnsavedConsent.Pending);
+        probe.Funnel.EditionOffered();
+
+        TelemetryState.SetEnabled(false, Config.Root);
+        TelemetryState.SetEnabled(true, Config.Root);
+
+        await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(0);
+        await Assert.That(probe.Sink.Abandoned).IsTrue();
+        await Assert.That(probe.Sink.Discarded).IsFalse();
+    }
+
     [Test]
     public async Task A_choice_saved_before_the_run_is_honoured_and_never_waited_on() {
         TelemetryState.SetEnabled(true, Config.Root);

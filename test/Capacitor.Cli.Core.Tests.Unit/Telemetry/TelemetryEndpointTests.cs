@@ -32,7 +32,7 @@ public class TelemetryEndpointTests : IDisposable {
         var sent   = DateTimeOffset.UnixEpoch.AddMinutes(2);
         TelemetrySpool.For(Config.Root).Append([Event("first_run", parked)]);
 
-        var sink = CliTelemetry.LiveSink(Startup(_host.Urls[0]), Config.Root, TimeProvider.System);
+        var sink = CliTelemetry.LiveSink(Startup(_host.Urls[0]), Config.Root, TimeProvider.System, default, optOuts: 0);
         sink.Enqueue(Event("first_run", sent));
 
         await Assert.That(await sink.FlushAsync("device-1", TimeSpan.FromSeconds(5))).IsTrue();
@@ -51,7 +51,7 @@ public class TelemetryEndpointTests : IDisposable {
             "https://kcap.example", "https://signup.example", UnsavedConsent.Share, _host.Urls[0], TelemetryEdition.SelfHosted);
         TelemetrySpool.For(Config.Root).Append([Event("parked")]);
 
-        var sink = CliTelemetry.LiveSink(startup, Config.Root, TimeProvider.System);
+        var sink = CliTelemetry.LiveSink(startup, Config.Root, TimeProvider.System, default, optOuts: 0);
         sink.Enqueue(Event("first_run"));
 
         await Assert.That(await sink.FlushAsync("device-1", TimeSpan.FromSeconds(5))).IsTrue();

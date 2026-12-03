@@ -203,10 +203,10 @@ public class DesktopTelemetryTests {
 
         await Assert.That(telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings)).IsTrue();
         await inFlight.WaitAsync(TimeSpan.FromSeconds(10));
-        await WaitFor(() => handler.Posted.Count > 0);
+        await WaitFor(() => handler.Snapshot().Count > 0);
         await Task.Delay(200);
 
-        await Assert.That(handler.Posted).IsEquivalentTo(new List<string[]> { new[] { "usage_data_switched" } });
+        await Assert.That(handler.Snapshot()).IsEquivalentTo(new List<string[]> { new[] { "usage_data_switched" } });
         await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
     }
 
@@ -308,6 +308,114 @@ public class DesktopTelemetryTests {
         await Assert.That(sent.Select(f => f.DistinctId).Distinct().ToList()).IsEquivalentTo(new List<string?> { id });
         await Assert.That(sent.SelectMany(f => f.Events).Select(e => e.Name).ToList())
             .IsEquivalentTo(new List<string> { "setup_workspace_offered" });
+    }
+
+    /// <summary>An opt-out and an opt-in saved elsewhere between two touches still end what was queued before them:
+    /// it is dropped, and what is captured after goes out under the same device id.</summary>
+    [Test]
+    public async Task An_opt_out_and_opt_in_saved_elsewhere_drop_what_was_queued_before_them() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        var id = TelemetryDeviceId.ReadPersisted(Config.Root);
+        telemetry.Capture(new SetupEditionOfferedEvent());
+
+        TelemetryState.SetEnabled(false, Config.Root);
+        TelemetryState.SetEnabled(true, Config.Root);
+        await telemetry.FlushAndClose();
+        telemetry.Capture(new SetupWorkspaceOfferedEvent());
+        await telemetry.FlushAndClose();
+
+        await Assert.That(telemetry.Enabled).IsTrue();
+        var sent = sink.Sent.Where(f => f.Events.Count > 0).ToList();
+        await Assert.That(sent.SelectMany(f => f.Events).Select(e => e.Name).ToList())
+            .IsEquivalentTo(new List<string> { "setup_workspace_offered" });
+        await Assert.That(sent.Select(f => f.DistinctId).Distinct().ToList()).IsEquivalentTo(new List<string?> { id });
+        await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsEqualTo(id);
+    }
+
+    /// <summary>What an app waiting on a usage-data choice holds goes with an opt-in, but not across an opt-out
+    /// saved before it: the opt-out ends the wait and drops what was held.</summary>
+    [Test]
+    public async Task An_opt_out_and_opt_in_saved_elsewhere_while_waiting_drop_what_was_held() {
+        var sink      = new RecordingTelemetrySink();
+        var telemetry = CliTelemetry.Start(
+            TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl, UnsavedConsent.Pending),
+            Config.Root, TimeProvider.System, () => sink);
+        await Assert.That(telemetry.AwaitingChoice).IsTrue();
+        telemetry.Capture(new SetupEditionOfferedEvent());
+
+        TelemetryState.SetEnabled(false, Config.Root);
+        TelemetryState.SetEnabled(true, Config.Root);
+        await telemetry.FlushAndClose();
+        telemetry.Capture(new SetupWorkspaceOfferedEvent());
+        await telemetry.FlushAndClose();
+
+        await Assert.That(sink.Sent.SelectMany(f => f.Events).Select(e => e.Name).ToList())
+            .IsEquivalentTo(new List<string> { "setup_workspace_offered" });
+    }
+
+    /// <summary>A desktop sink sends and spools nothing across an opt-out saved after it was built, even when an opt-in
+    /// followed. What other processes spooled since is theirs and stays; only a choice saved off withdraws it all.</summary>
+    [Test]
+    public async Task A_sink_built_before_an_opt_out_sends_nothing_and_leaves_the_spool() {
+        TelemetryState.SetEnabled(true, Config.Root);
+        var handler = new BatchHandler();
+        var consent = CliTelemetry.SinkConsent(Config.Root, default, TelemetryState.Read(Config.Root).OptOuts);
+        var client  = new TelemetryClient(handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System, consent);
+        client.Enqueue(DesktopEvent(At(1)));
+
+        TelemetryState.SetEnabled(false, Config.Root);
+        TelemetryState.SetEnabled(true, Config.Root);
+        TelemetrySpool.For(Config.Root).Append([DesktopEvent(At(2))]);
+        await client.FlushAsync("device-1", TimeSpan.FromSeconds(5));
+
+        await Assert.That(handler.Batches).IsEmpty();
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll().Select(e => e.Timestamp).ToList())
+            .IsEquivalentTo(new List<DateTimeOffset> { At(2) });
+        await Assert.That(consent()).IsNull();
+        TelemetryState.SetEnabled(false, Config.Root);
+        await Assert.That(consent()).IsFalse();
+    }
+
+    /// <summary>The app noticing an opt-out and an opt-in saved elsewhere drops only what it held itself: what other
+    /// processes spooled after the opt-in goes out with its next flush.</summary>
+    [Test]
+    public async Task An_opt_out_and_opt_in_saved_elsewhere_leave_what_others_spooled_since() {
+        var handler   = new BatchHandler();
+        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, optOuts => new TelemetryClient(
+            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System,
+            CliTelemetry.SinkConsent(Config.Root, default, optOuts)));
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        telemetry.Capture(new FirstRunEvent(), At(1));
+
+        TelemetryState.SetEnabled(false, Config.Root);
+        TelemetryState.SetEnabled(true, Config.Root);
+        TelemetrySpool.For(Config.Root).Append([DesktopEvent(At(2))]);
+        await telemetry.FlushAndClose();
+
+        await Assert.That(handler.Batches.SelectMany(b => b.Events).ToList()).IsEquivalentTo(new List<DateTimeOffset> { At(2) });
+    }
+
+    static TelemetryEvent DesktopEvent(DateTimeOffset at) => new("first_run", new JsonObject { ["source"] = "desktop" }, at);
+
+    /// <summary>An app that was waiting on a choice when the user switched usage data off reports switching it back on:
+    /// the opt-out ended the wait, though the device never sent an off report.</summary>
+    [Test]
+    public async Task Switching_on_after_switching_off_while_waiting_reports_the_switch_once() {
+        var sink      = new RecordingTelemetrySink();
+        var telemetry = CliTelemetry.Start(
+            TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl, UnsavedConsent.Pending),
+            Config.Root, TimeProvider.System, () => sink);
+        await Assert.That(telemetry.AwaitingChoice).IsTrue();
+
+        await Assert.That(telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings)).IsTrue();
+        telemetry.OptIn(Config.Root, UsageDataVia.DesktopSettings);
+        await WaitFor(() => sink.Sent.Count > 0);
+        await Task.Delay(100);
+
+        var switches = sink.Sent.SelectMany(f => f.Events).Where(e => e.Name == "usage_data_switched").ToList();
+        await Assert.That(switches.Select(e => e.Properties["state"]!.GetValue<string>()).ToList())
+            .IsEquivalentTo(new List<string> { "on" });
     }
 
     /// <summary>An opt-out the app could not save stops it for the run: a choice that reads as on again does not undo it.</summary>
@@ -480,13 +588,17 @@ public class DesktopTelemetryTests {
     /// <summary>Holds the first request until it is cancelled; records the event names of every later one.</summary>
     sealed class HoldingHandler : HttpMessageHandler {
         public TaskCompletionSource Held { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
-        public List<string[]> Posted { get; } = [];
+        readonly List<string[]> _posted = [];
+
+        public List<string[]> Snapshot() {
+            lock (_posted) return [.. _posted];
+        }
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
             if (Held.TrySetResult()) await Task.Delay(Timeout.Infinite, ct);
 
             var batch = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!["batch"]!.AsArray();
-            lock (Posted) Posted.Add([.. batch.Select(e => e!["event"]!.GetValue<string>())]);
+            lock (_posted) _posted.Add([.. batch.Select(e => e!["event"]!.GetValue<string>())]);
 
             return new HttpResponseMessage(HttpStatusCode.OK);
         }

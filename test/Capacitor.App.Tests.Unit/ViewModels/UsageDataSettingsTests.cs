@@ -107,11 +107,16 @@ public class UsageDataSettingsTests {
         var capturing = Task.Run(() => {
             while (!stop.IsCancellationRequested) probe.Funnel.WorkspaceOffered();
         });
-        await Task.Delay(50);
-        await Assert.That(notice.TurnOn(UsageDataVia.DesktopNotice)).IsTrue();
-        await Task.Delay(50);
-        await stop.CancelAsync();
-        await capturing;
+        bool turnedOn;
+        try {
+            await Task.Delay(50);
+            turnedOn = notice.TurnOn(UsageDataVia.DesktopNotice);
+            await Task.Delay(50);
+        } finally {
+            await stop.CancelAsync();
+            await capturing;
+        }
+        await Assert.That(turnedOn).IsTrue();
         await probe.Telemetry.FlushAndClose();
 
         var after = probe.Sink.Sent.Skip(1).SelectMany(f => f.Events).ToList();
