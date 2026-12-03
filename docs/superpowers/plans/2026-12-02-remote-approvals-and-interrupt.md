@@ -234,8 +234,11 @@ The server branch merges first.
   - In `AgentInputSlot`, the permission card takes the slot ahead of the terminal-approval notice, and says "Also waiting at the terminal" for an attached agent.
   - Tests in `AgentPromptTests`, `AgentLiveStateViewMappingTests`, `AgentLiveServiceTests`, `AgentInstanceViewMappingTests`, `AgentInputSlotTests` and `HostedAgentLiveBindingTests`. 15 inversions each failed their tests.
   - Commit: `[AI-6367] Answer and interrupt a steered session from the web`
-- [ ] **S6. Mobile** (if the owner agrees).
-  - `MobilePermissionState`, `NowRows.AwaitsTerminalApproval` and `AgentViewModel` read `Answerable`.
+- [x] **S6. Mobile** (if the owner agrees).
+  - `MobilePermissionState.WaitsAtTerminal` holds for an attached session's interrupt unless it is a permission marked `Answerable`. `CanAnswer` and `WaitingOn` follow it, so the owner answers a held permission from the app; a question stays at the terminal whatever it is marked.
+  - The agent screen writes its "waiting at the terminal" line only for what `WaitsAtTerminal`. A held permission is the request card the Decisions feed already gives it.
+  - `NowRows` needed no change: the server's `AwaitsTerminalApproval` already counts only recorded prompts (S1), and a held prompt's decision makes the row "Waiting on you".
+  - Tests in `MobilePermissionStatePrivilegeTests` and `AgentViewModelTests`. 5 inversions each failed their tests.
   - Commit: `[AI-6367] Answer a steered session's prompts from the mobile app`
 
 ### CLI branch
