@@ -4,7 +4,9 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Remote.Models;
 using Microsoft.Extensions.Logging.Abstractions;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Codex;
 
@@ -39,7 +41,7 @@ public class CodexAppServerHostedAgentRuntimeTests {
             Build(Func<int, FakeCodexAppServer> fakeFor, CodexAppServerLaunch launch,
                   bool emitEnvelopes = false, bool deferFirstTurn = false,
                   Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
-                  CodexHostedPolicySeam? policy = null) {
+                  CodexHostedPolicySeam? policy = null, TimeProvider? time = null) {
         var seeds  = new List<string?>();
         var fakes  = new List<FakeCodexAppServer>();
         var index  = 0;
@@ -57,7 +59,7 @@ public class CodexAppServerHostedAgentRuntimeTests {
             emitEnvelopeTranscript: emitEnvelopes, deferFirstTurn: deferFirstTurn,
             agentId: requestInteraction is null ? null : "agent-1",
             requestInteraction: requestInteraction,
-            approvalTimeout: TimeSpan.FromSeconds(5), timeProvider: TimeProvider.System, policy: policy);
+            approvalTimeout: TimeSpan.FromSeconds(5), timeProvider: time ?? TimeProvider.System, policy: policy);
         return (runtime, seeds, i => fakes[i]);
     }
 
@@ -493,6 +495,93 @@ public class CodexAppServerHostedAgentRuntimeTests {
 
         await fake.CompleteHeldTurnAsync();
         await runtime.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await runtime.DisposeAsync();
+    }
+
+    /// <summary>Escape is the hosted UI's interrupt: it must stop the running turn, and the turn Codex then ends as
+    /// interrupted must leave the agent idle, taking the next input as a new turn.</summary>
+    [Test]
+    public async Task Escape_interrupts_the_active_turn_and_the_next_input_starts_a_new_one() {
+        var fake = new FakeCodexAppServer { HoldTurnOpen = true };
+        var (runtime, _, _) = Build(_ => fake, Launch());
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await runtime.SendUserInputAsync("first").WaitAsync(HangGuard);
+
+        await runtime.SendSpecialKeyAsync(SpecialKeys.Escape).WaitAsync(HangGuard);
+        await runtime.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        await Assert.That(fake.LastInterruptThreadId).IsEqualTo("thread-abc");
+        await Assert.That(fake.LastInterruptTurnId).IsEqualTo("turn-1");
+
+        fake.HoldTurnOpen = false;
+        await runtime.SendUserInputAsync("second").WaitAsync(HangGuard);
+        await runtime.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        await Assert.That(fake.ReceivedMethods.Count(m => m == "turn/start")).IsEqualTo(2);
+        await Assert.That(fake.ReceivedMethods).DoesNotContain("turn/steer");
+        await runtime.DisposeAsync();
+    }
+
+    /// <summary>Only Escape on a running turn interrupts; the input sent afterwards is the barrier, since the
+    /// connection writes frames in order.</summary>
+    [Test]
+    [Arguments(SpecialKeys.Escape, false)]
+    [Arguments(SpecialKeys.Tab, true)]
+    [Arguments(SpecialKeys.CtrlC, true)]
+    public async Task A_key_that_is_not_an_interrupt_sends_nothing(string key, bool turnActive) {
+        var fake = new FakeCodexAppServer { HoldTurnOpen = true };
+        var (runtime, _, _) = Build(_ => fake, Launch());
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        if (turnActive) await runtime.SendUserInputAsync("first").WaitAsync(HangGuard);
+
+        await runtime.SendSpecialKeyAsync(key).WaitAsync(HangGuard);
+        await runtime.SendUserInputAsync("barrier").WaitAsync(HangGuard);
+
+        await Assert.That(fake.ReceivedMethods).DoesNotContain("turn/interrupt");
+        await fake.CompleteHeldTurnAsync();
+        await runtime.DisposeAsync();
+    }
+
+    /// <summary>A hung model request can leave turn/interrupt unanswered, and the hub delivers keys one at a time:
+    /// Escape must return once the interrupt is sent, never throw, and leave the turn to end as Codex reports it.</summary>
+    [Test]
+    [Arguments(InterruptReply.Unanswered)]
+    [Arguments(InterruptReply.Error)]
+    public async Task An_interrupt_that_fails_or_goes_unanswered_neither_blocks_nor_throws(InterruptReply reply) {
+        var fake = new FakeCodexAppServer { HoldTurnOpen = true, OnInterrupt = reply };
+        var (runtime, _, _) = Build(_ => fake, Launch());
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await runtime.SendUserInputAsync("first").WaitAsync(HangGuard);
+
+        await runtime.SendSpecialKeyAsync(SpecialKeys.Escape).WaitAsync(HangGuard);
+
+        await fake.CompleteHeldTurnAsync("interrupted");
+        await runtime.WaitForTurnIdleAsync(CancellationToken.None).WaitAsync(HangGuard);
+        fake.HoldTurnOpen = false;
+        await runtime.SendUserInputAsync("second").WaitAsync(HangGuard);
+
+        await Assert.That(fake.LastInterruptTurnId).IsEqualTo("turn-1");
+        await Assert.That(fake.ReceivedMethods.Count(m => m == "turn/start")).IsEqualTo(2);
+        await runtime.DisposeAsync();
+    }
+
+    /// <summary>A stop on a turn whose interrupt goes unanswered still closes the app server's stdin once the
+    /// interrupt's bound passes, rather than waiting out the orchestrator's grace and being killed.</summary>
+    [Test]
+    public async Task A_graceful_stop_closes_stdin_when_the_interrupt_goes_unanswered() {
+        var time = new FakeTimeProvider();
+        var fake = new FakeCodexAppServer { HoldTurnOpen = true, OnInterrupt = InterruptReply.Unanswered };
+        var (runtime, _, _) = Build(_ => fake, Launch(), time: time);
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await runtime.SendUserInputAsync("first").WaitAsync(HangGuard);
+
+        var stop = runtime.RequestGracefulStopAsync();
+        var deadline = DateTime.UtcNow + HangGuard;
+        while (fake.LastInterruptTurnId is null && DateTime.UtcNow < deadline) await Task.Delay(10);
+        time.Advance(TimeSpan.FromSeconds(5));
+
+        await stop.WaitAsync(HangGuard);
+        await fake.InputClosed.WaitAsync(HangGuard);
         await runtime.DisposeAsync();
     }
 

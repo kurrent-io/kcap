@@ -9,6 +9,7 @@ using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Services;
+using Capacitor.Remote.Models;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Harness.Codex;
@@ -708,7 +709,41 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         yield break;
     }
 
-    public Task SendSpecialKeyAsync(string key) => Task.CompletedTask;
+    // A hung model request can leave turn/interrupt unanswered; nothing waits on it longer than this.
+    static readonly TimeSpan InterruptAnswerBound = TimeSpan.FromSeconds(5);
+
+    /// <summary>Escape interrupts the running turn. Returns once the interrupt is written, not answered: the hub
+    /// delivers keys one at a time, and an unanswered interrupt must not hold the rest.</summary>
+    public Task SendSpecialKeyAsync(string key) {
+        if (!string.Equals(key, SpecialKeys.Escape, StringComparison.OrdinalIgnoreCase)) {
+            _logger.LogDebug("codex app-server: ignoring special key {Key}.", key);
+            return Task.CompletedTask;
+        }
+
+        var written   = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var interrupt = TryInterruptTurnAsync(() => written.TrySetResult());
+        return Task.WhenAny(written.Task, interrupt);
+    }
+
+    /// <summary>Asks the app server to interrupt the active turn, which it then completes as interrupted.
+    /// False when there was no turn, or the request failed or went unanswered within the bound; never throws.</summary>
+    async Task<bool> TryInterruptTurnAsync(Action? onWritten = null) {
+        if (_connection is not { } connection || ThreadId is not { } threadId || _dispatcher.CurrentTurnId is not { } turnId) {
+            _logger.LogDebug("codex app-server: no active turn to interrupt.");
+            return false;
+        }
+
+        try {
+            using var bound  = new CancellationTokenSource(InterruptAnswerBound, _time);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(bound.Token, _cts.Token);
+            var interruptParams = ToElement(new JsonObject { ["threadId"] = threadId, ["turnId"] = turnId });
+            await connection.RequestAsync("turn/interrupt", interruptParams, linked.Token, onWritten).ConfigureAwait(false);
+            return true;
+        } catch (Exception ex) {
+            _logger.LogWarning(ex, "codex app-server: turn/interrupt for turn {TurnId} failed or went unanswered.", turnId);
+            return false;
+        }
+    }
 
     public Task SendRawInputAsync(byte[] data) =>
         throw new NotSupportedException("codex app-server hosted agents have no local-attach terminal surface.");
@@ -720,18 +755,12 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         if (connection is null)
             return;
 
-        // If a turn is in flight, interrupt it first so the app-server isn't mid-generation when we ask
-        // it to shut down. Best-effort; never let it block teardown.
-        var threadId = ThreadId;
-        var turnId   = _dispatcher.CurrentTurnId;
-        if (threadId is not null && turnId is not null) {
+        // Interrupt a running turn so the app server is not mid-generation when asked to exit.
+        if (await TryInterruptTurnAsync().ConfigureAwait(false)) {
             try {
-                var interruptParams = ToElement(new JsonObject { ["threadId"] = threadId, ["turnId"] = turnId });
-                await connection.RequestAsync("turn/interrupt", interruptParams, _cts.Token).ConfigureAwait(false);
-                // Bounded wait for the interrupted turn to settle before we close stdin; never block teardown.
                 await WaitForTurnIdleAsync(_cts.Token).WaitAsync(TimeSpan.FromSeconds(5), _time).ConfigureAwait(false);
             } catch (Exception ex) {
-                _logger.LogDebug(ex, "codex app-server: turn/interrupt during graceful stop failed; continuing to shutdown.");
+                _logger.LogDebug(ex, "codex app-server: the interrupted turn did not settle during graceful stop; continuing to shutdown.");
             }
         }
 
