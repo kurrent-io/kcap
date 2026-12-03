@@ -18,7 +18,7 @@ public class CodexLauncherTests {
     CodexLauncher NewLauncher(string? codexVersion = "0.172.0") =>
         new(new DaemonConfig { CodexPath = "codex" }, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
             ReadInheritedMcpServers = static _ => [],
-            ReadCodexVersion        = () => codexVersion,
+            ResolveCodexVersion     = _ => codexVersion,
         };
 
     static LauncherContext NewCtx(
@@ -837,6 +837,8 @@ public class CodexLauncherTests {
     [Arguments("0.46.0", false)]
     [Arguments("0.47.0", true)]
     [Arguments("0.172.0", true)]
+    [Arguments("0.48.0-alpha.2", true)]
+    [Arguments("0.47.0-alpha.1", false)]
     [Arguments(null, false)]
     public async Task The_session_lookup_is_forwarded_only_to_a_codex_that_supports_env_vars(string? version, bool forwarded) {
         WriteCodexConfig("""
@@ -863,7 +865,7 @@ public class CodexLauncherTests {
     CodexLauncher NewFlowResultLauncher(string? codexVersion = "0.172.0") =>
         new(new DaemonConfig { CodexPath = "codex", CapacitorPath = "/opt/kcap", ServerUrl = "https://t.example" }, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) {
             ReadInheritedMcpServers = static _ => [],
-            ReadCodexVersion        = () => codexVersion,
+            ResolveCodexVersion     = _ => codexVersion,
         };
 
     static LauncherContext NewFlowCtx(string[]? allowlist) => new(
