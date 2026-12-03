@@ -62,17 +62,18 @@ public static partial class ImportScopePrompt {
     /// <param name="indent">Shifts the whole block, label included: it belongs to whatever section the
     /// caller has open rather than heading one of its own.</param>
     public static string FormatSummary(
-            ImportScope           scope,
-            int                   matchedCount,
-            IReadOnlyList<string> repoSamples,
-            string                visibilityDescription,
-            string                indent = ""
+            ImportScope              scope,
+            ImportSkip?              skip,
+            ImportConfirmationCounts counts,
+            string                   visibilityDescription,
+            string                   indent = ""
         ) {
         var sb = new StringBuilder();
         sb.AppendLine($"{indent}About to import:");
-        sb.AppendLine($"{indent}  scope:   {ScopeLabel(scope)}");
-        sb.AppendLine($"{indent}{MatchedPrefix}{matchedCount}{MatchedSuffix(matchedCount, repoSamples.Count)}");
-        sb.AppendLine($"{indent}  repos:   {RepoLine(repoSamples)}");
+        sb.AppendLine($"{indent}  scope:   {ScopeLine(scope, skip)}");
+        sb.AppendLine($"{indent}{MatchedPrefix}{counts.Matched}{MatchedSuffix(counts)}");
+        if (LeftOutLine(counts) is { } leftOut) sb.AppendLine($"{indent}  left out: {leftOut}");
+        sb.AppendLine($"{indent}  repos:   {RepoLine(counts.Repos)}");
         sb.Append($"{indent}  visibility: {visibilityDescription}");
 
         return sb.ToString();
@@ -99,8 +100,34 @@ public static partial class ImportScopePrompt {
         _                  => "?"
     };
 
-    static string MatchedSuffix(int matchedCount, int repoCount) =>
-        $" session{(matchedCount == 1 ? "" : "s")} across {repoCount} repo{(repoCount == 1 ? "" : "s")}";
+    /// <summary>The picker's scope, then what <c>--skip-repo</c>/<c>--skip-folder</c> (or setup's unticked
+    /// projects) take out of it, which the scope alone would hide.</summary>
+    static string ScopeLine(ImportScope scope, ImportSkip? skip) {
+        if (skip is not { IsEmpty: false }) return ScopeLabel(scope);
+
+        var except = RepoLine([.. skip.Labels]);
+
+        return scope is ImportScope.All ? $"everything except {except}" : $"{ScopeLabel(scope)}, except {except}";
+    }
+
+    static string MatchedSuffix(ImportConfirmationCounts counts) {
+        var sessions = $" session{(counts.Matched == 1 ? "" : "s")}";
+        var repos    = $"across {counts.Repos.Count} repo{(counts.Repos.Count == 1 ? "" : "s")}";
+
+        if (counts.OutsideRepo == 0) return $"{sessions} {repos}";
+        if (counts.InRepos == 0) return $"{sessions}, all outside any repository";
+
+        return $"{sessions}: {counts.InRepos} {repos}, {counts.OutsideRepo} outside any repository";
+    }
+
+    static string? LeftOutLine(ImportConfirmationCounts counts) {
+        var parts = new List<string>(2);
+        if (counts.ExcludedBySettings > 0) parts.Add($"{counts.ExcludedBySettings} excluded by your settings");
+        if (counts is { BeforeSince: > 0, Since: { } since })
+            parts.Add($"{counts.BeforeSince} started before {since.ToString("yyyy-MM-dd", System.Globalization.CultureInfo.InvariantCulture)}");
+
+        return parts.Count == 0 ? null : string.Join(", ", parts);
+    }
 
     static string RepoLine(IReadOnlyList<string> repoSamples) {
         const int sampleLimit = 5;
@@ -196,16 +223,16 @@ public static partial class ImportScopePrompt {
     /// Returns true to proceed with the import.
     /// </summary>
     public static bool PromptConfirm(
-            IAnsiConsole          ansi,
-            TextWriter            stderr,
-            ImportScope           scope,
-            int                   matchedCount,
-            IReadOnlyList<string> repoSamples,
-            string                visibilityDescription,
-            bool                  skip,
-            string                indent = ""
+            IAnsiConsole             ansi,
+            TextWriter               stderr,
+            ImportScope              scope,
+            ImportSkip?              importSkip,
+            ImportConfirmationCounts counts,
+            string                   visibilityDescription,
+            bool                     skip,
+            string                   indent = ""
         ) {
-        WriteSummaryToStderr(stderr, scope, matchedCount, repoSamples, visibilityDescription, indent);
+        WriteSummaryToStderr(stderr, scope, importSkip, counts, visibilityDescription, indent);
 
         if (skip) return true;
 
@@ -222,23 +249,24 @@ public static partial class ImportScopePrompt {
     // non-TTY stderr (e.g. CI), so the printed text matches FormatSummary
     // byte-for-byte in CI logs.
     static void WriteSummaryToStderr(
-            TextWriter            stderr,
-            ImportScope           scope,
-            int                   matchedCount,
-            IReadOnlyList<string> repoSamples,
-            string                visibilityDescription,
-            string                indent
+            TextWriter               stderr,
+            ImportScope              scope,
+            ImportSkip?              skip,
+            ImportConfirmationCounts counts,
+            string                   visibilityDescription,
+            string                   indent
         ) {
         var console = AnsiConsole.Create(
             new AnsiConsoleSettings { Out = new AnsiConsoleOutput(stderr) }
         );
 
         console.WriteLine($"{indent}About to import:");
-        console.WriteLine($"{indent}  scope:   {ScopeLabel(scope)}");
+        console.WriteLine($"{indent}  scope:   {ScopeLine(scope, skip)}");
         console.MarkupLine(
-            $"{indent}{MatchedPrefix}[bold cyan]{matchedCount}[/]{Markup.Escape(MatchedSuffix(matchedCount, repoSamples.Count))}"
+            $"{indent}{MatchedPrefix}[bold cyan]{counts.Matched}[/]{Markup.Escape(MatchedSuffix(counts))}"
         );
-        console.WriteLine($"{indent}  repos:   {RepoLine(repoSamples)}");
+        if (LeftOutLine(counts) is { } leftOut) console.WriteLine($"{indent}  left out: {leftOut}");
+        console.WriteLine($"{indent}  repos:   {RepoLine(counts.Repos)}");
         console.WriteLine($"{indent}  visibility: {visibilityDescription}");
     }
 }

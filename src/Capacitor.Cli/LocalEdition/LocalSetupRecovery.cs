@@ -48,7 +48,10 @@ sealed class LocalSetupRecovery(
 
             if (entry.Phase == LocalSetupJournal.Committing) await LocalSetupCommit.PublishAsync(lease, entry, details);
 
-            return await LocalSetupCommit.ConfirmAsync(lease, details, service, home, local, time, LocalInstallFailureCode.RecoveryFailed);
+            var committed = await LocalSetupCommit.ConfirmAsync(lease, details, service, home, local, time, LocalInstallFailureCode.RecoveryFailed);
+            LocalBundleStager.DropCache(lease.Root);
+
+            return committed;
         } catch (Exception ex) when (ex is not LocalInstallFailure) {
             throw new LocalInstallFailure(LocalInstallFailureCode.CommitFailed,
                 $"Setup could not finish its commit ({ex.Message}). Nothing was removed; run kcap setup --local again to finish it.");

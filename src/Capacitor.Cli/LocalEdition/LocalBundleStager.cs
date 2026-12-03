@@ -7,8 +7,9 @@ namespace Capacitor.Cli.LocalEdition;
 /// <summary>Downloads, verifies and unpacks one bundle version into <c>bin/&lt;version&gt;</c>. It never touches
 /// <c>bin/current</c>: setup switches it straight away, an upgrade only once the old server is down.
 ///
-/// <para><c>cache/</c> holds a bundle fetched ahead of an install. Only its archive is staged, and only when the
-/// archive's digest matches a manifest verified in this run. A successful stage empties it.</para></summary>
+/// <para><c>cache/</c> holds a bundle fetched ahead of an install, or the archive a stage took, until the caller calls
+/// <see cref="DropCache"/> once a rollback can no longer delete what was staged: setup at its commit, an upgrade at its
+/// switch. Only its archive is staged, and only when the archive's digest matches a manifest verified in this run.</para></summary>
 sealed class LocalBundleStager(LocalRoot root, LocalBundleClient bundles, ECDsa manifestKey, LocalPlatform platform) {
     const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
 
@@ -44,38 +45,40 @@ sealed class LocalBundleStager(LocalRoot root, LocalBundleClient bundles, ECDsa 
         if (Directory.Exists(staging)) Directory.Delete(staging, recursive: true);
         DurableDirectory.Ensure(staging, root.Directory, OwnerOnly);
 
-        var (manifest, _, _) = await VerifiedManifestAsync(version, rid, fromCache: true, ct);
-        var archive          = Path.Combine(staging, "archive.tar.gz");
+        var (manifest, bytes, signature) = await VerifiedManifestAsync(version, rid, fromCache: true, ct);
+        var archive                      = Path.Combine(staging, "archive.tar.gz");
+        var versionDir                   = Path.Combine(Bin, version);
 
-        if (await TakeCachedAsync(manifest, archive, ct)) {
-            _log.Write($"Archive {manifest.Archive}, {manifest.Size} bytes: taken from the cache");
-        } else {
-            var url = $"{bundles.BaseUrl}/{rid}/{manifest.Archive}";
-            progress.Report(new LocalInstallEvent.Downloading(url, manifest.Size));
-            _log.Write($"Archive {url}, {manifest.Size} bytes: downloading");
+        // Once the archive leaves cache/ it always goes back: a setup rollback deletes bin/, staging included.
+        try {
+            if (await TakeCachedAsync(manifest, archive, ct)) {
+                _log.Write($"Archive {manifest.Archive}, {manifest.Size} bytes: taken from the cache");
+            } else {
+                await CacheArchiveAsync(manifest, bytes, signature, progress, ct);
 
-            await bundles.DownloadAsync(manifest, archive,
-                new SyncProgress<long>(received => progress.Report(new LocalInstallEvent.DownloadProgress(received, manifest.Size))), ct);
+                if (!await TakeCachedAsync(manifest, archive, ct))
+                    throw new LocalBundleException(LocalInstallFailureCode.VerificationFailed,
+                        $"The downloaded {manifest.Archive} could not be taken from {CacheDirectory(root)}.");
+            }
 
-            _log.Write("Archive downloaded");
+            progress.Report(new LocalInstallEvent.Verified(manifest.Sha256));
+            _log.Write($"SHA-256 {manifest.Sha256} matches the manifest");
+
+            ct.ThrowIfCancellationRequested();
+
+            var tree = Path.Combine(staging, "tree");
+            await LocalBundleUnpacker.UnpackAsync(archive, tree, ct);
+
+            if (Directory.Exists(versionDir)) Directory.Delete(versionDir, recursive: true);
+
+            Directory.Move(tree, versionDir);
+            DurableDirectory.Sync(Bin);
+        } finally {
+            ReturnToCache(archive, manifest);
         }
-
-        progress.Report(new LocalInstallEvent.Verified(manifest.Sha256));
-        _log.Write($"SHA-256 {manifest.Sha256} matches the manifest");
-
-        var tree = Path.Combine(staging, "tree");
-        await LocalBundleUnpacker.UnpackAsync(archive, tree, ct);
-
-        var versionDir = Path.Combine(Bin, version);
-        if (Directory.Exists(versionDir)) Directory.Delete(versionDir, recursive: true);
-
-        Directory.Move(tree, versionDir);
-        DurableDirectory.Sync(Bin);
 
         Directory.Delete(staging, recursive: true);
         DurableDirectory.Sync(Bin);
-
-        DropCache();
 
         progress.Report(new LocalInstallEvent.Unpacked(versionDir));
         _log.Write($"Unpacked into {versionDir}");
@@ -99,8 +102,26 @@ sealed class LocalBundleStager(LocalRoot root, LocalBundleClient bundles, ECDsa 
     async Task<LocalBundleManifest> FetchLoggedAsync(string version, IProgress<LocalInstallEvent> progress, CancellationToken ct) {
         var rid                          = platform.Rid;
         var (manifest, bytes, signature) = await VerifiedManifestAsync(version, rid, fromCache: false, ct);
-        var cache                        = CacheDirectory(root);
-        var manifestName                 = ManifestName(version, rid);
+        await CacheArchiveAsync(manifest, bytes, signature, progress, ct);
+
+        var cache = CacheDirectory(root);
+
+        progress.Report(new LocalInstallEvent.Verified(manifest.Sha256));
+        _log.Write($"SHA-256 {manifest.Sha256} matches the manifest");
+
+        progress.Report(new LocalInstallEvent.Fetched(version, cache));
+        _log.Write($"Cached in {cache}");
+
+        return manifest;
+    }
+
+    /// <summary>Puts the verified archive in <c>cache/</c> beside its manifest and signature, removing whatever else is
+    /// there. An archive already there with the right digest is kept.</summary>
+    async Task CacheArchiveAsync(LocalBundleManifest manifest, byte[] bytes, string signature, IProgress<LocalInstallEvent> progress,
+        CancellationToken ct) {
+        var rid          = manifest.Rid;
+        var cache        = CacheDirectory(root);
+        var manifestName = ManifestName(manifest.Version, rid);
 
         root.EnsureCreated();
         DurableDirectory.Ensure(cache, root.Directory, OwnerOnly);
@@ -130,17 +151,9 @@ sealed class LocalBundleStager(LocalRoot root, LocalBundleClient bundles, ECDsa 
             _log.Write("Archive downloaded");
         }
 
-        progress.Report(new LocalInstallEvent.Verified(manifest.Sha256));
-        _log.Write($"SHA-256 {manifest.Sha256} matches the manifest");
-
         await File.WriteAllBytesAsync(Path.Combine(cache, manifestName), bytes, ct);
         await File.WriteAllTextAsync(Path.Combine(cache, manifestName + ".sig"), signature, ct);
         DurableDirectory.Sync(cache);
-
-        progress.Report(new LocalInstallEvent.Fetched(version, cache));
-        _log.Write($"Cached in {cache}");
-
-        return manifest;
     }
 
     /// <summary>The manifest from the publication or, with <paramref name="fromCache"/> and the publication out of
@@ -197,6 +210,22 @@ sealed class LocalBundleStager(LocalRoot root, LocalBundleClient bundles, ECDsa 
         return false;
     }
 
+    /// <summary>Best effort, and never in place of the failure that got here. A setup rollback deletes <c>bin/</c> but
+    /// keeps <c>cache/</c>, so a retry takes the archive from there instead of downloading it again.</summary>
+    void ReturnToCache(string archive, LocalBundleManifest manifest) {
+        try {
+            if (!File.Exists(archive)) return;
+
+            var cache = CacheDirectory(root);
+            DurableDirectory.Ensure(cache, root.Directory, OwnerOnly);
+            File.Move(archive, Path.Combine(cache, manifest.Archive), overwrite: true);
+            DurableDirectory.Sync(cache);
+            _log.Write($"Archive {manifest.Archive} kept in {cache}");
+        } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException) {
+            _log.Write($"Archive {manifest.Archive} could not be kept in the cache: {ex.Message}");
+        }
+    }
+
     void LogFailure(Exception ex) {
         var code = ex switch {
             LocalInstallFailure failure => failure.Code.Wire(),
@@ -220,7 +249,7 @@ sealed class LocalBundleStager(LocalRoot root, LocalBundleClient bundles, ECDsa 
     }
 
     /// <summary>Best effort: a fetch still writing into it leaves it for the next stage.</summary>
-    void DropCache() {
+    public static void DropCache(LocalRoot root) {
         try {
             if (Directory.Exists(CacheDirectory(root))) Directory.Delete(CacheDirectory(root), recursive: true);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
