@@ -285,16 +285,13 @@ The server branch merges first.
     - on a poll carrying `interrupt`, calls `$.turn.abort` with that id and posts `/interrupted` with `aborted`. It posts `no_turn` when the engine refuses the id because the turn has ended, or when no id was kept, as in a store an older load wrote.
   - Tests in `register.test.ts`, whose test world now plays the engine's running turn and the daemon's queued interrupts. Each was seen failing against an inversion of the code it pins. `claude plugin validate --strict kcap/steering` and `claude plugin test kcap/steering` pass on Claude Code 2.1.335.
   - Commit: `Abort the turn when kcap interrupts a steered session`
-- [ ] **C6. The desktop app.**
-  - `PendingCardViewModel.OffersAnswers` follows the request:
-    - on the server lane, its `Answerable` (an older server sends none, so an attached agent's prompt stays at the terminal);
-    - on the local lane, always answerable.
-  - The card shows "Also waiting at the terminal", and ends with "Answered at the terminal".
-  - Interrupt follows the agent's `mod_interrupts`.
-  - Tests in `RemoteSessionViewModelTests`:
-    - `A_session_waiting_for_approval_shows_that_it_is_waiting_at_the_terminal` stays, for a record-only prompt;
-    - new cases: the owner answers, the terminal answered, interrupt.
-  - The same cases go in the chat tab's tests.
+- [x] **C6. The desktop app.**
+  - `AgentViewerAccess.WaitsAtTerminal` holds for a steered session's question, and for a permission no hook waits on kcap to answer. `PendingPermissionRequest.Answerable` is true for every prompt this machine's daemon holds and every live push. A reconciled Claude permission takes the server's `answerable` mark, and an ACP one is always answerable. `OffersAnswers`, `CanAnswer`, `WaitingOn` and the desktop notification's actions follow it.
+  - A remote workspace admits the local lane's card for the same agent in the same session, when this machine's daemon is on the app's server. The app opens a steered session as its server row, and the daemon's copy of a held prompt hides the server's, so without this the prompt showed no card at all.
+  - While a card offers answers for a steered session, it says "Also waiting at the terminal". A held prompt that leaves under `tool_settled` or `hook_gone` (`PermissionSettlementSources`, shared with the broker) leaves "Answered at the terminal" in the composer hint, until the owner types or another prompt arrives. The server lane carries no settlement source, so only a prompt this machine's daemon held can say it.
+  - `mod_interrupts` reaches `AgentRow.ModInterrupts` for an attached agent only. `ServerChatInput.CanInterrupt` and the chat tab's interrupt follow it, and send Escape through the server lane.
+  - Tests in `RemoteSessionViewModelTests` (through the chat tab it hosts), `PendingCardViewModelTests`, `PendingCardsViewModelTests`, `PermissionServiceTests`, `InterruptReconciliationTests`, `DesktopNotificationCoordinatorTests`, `AgentRowTests` and `WireShapeTests`. 15 inversions each failed their tests.
+  - The web and mobile cards do not end with "Answered at the terminal": S5 and S6 left it out.
   - Commit: `Answer and interrupt a steered session from the desktop app`
 - [ ] **Before each PR:**
   - the AOT publish check;
