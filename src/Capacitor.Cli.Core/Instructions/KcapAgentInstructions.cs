@@ -17,7 +17,8 @@ public static class KcapAgentInstructions {
         ## Prefer kcap tools for "why", history, prior work, and review requests
 
         This project records coding-session history with kcap and can run agent review
-        flows, both through kcap's MCP servers.
+        flows. The kcap MCP servers (`kcap-review`, `kcap-sessions`, `kcap-memory`, `kcap-flows`)
+        expose them.
 
         For **why / history / prior-work** questions, prefer these over `git blame` / `git log`,
         GitHub's diff, or grep — they surface the implementer's actual reasoning, which diffs and
@@ -36,8 +37,8 @@ public static class KcapAgentInstructions {
         When asked to **request or submit a review** — e.g. "request a review", "request a codex
         review", "submit this PR for review", "re-review after I address the findings" — the user
         wants a *separate reviewer* to review it, not you. Call `kcap-flows` `start_review_flow`
-        (it hands the target to a separate reviewer agent that a kcap agent daemon runs, and
-        iterates to sign-off); pass the PR/branch as the target. Do NOT run the review yourself or spawn your own reviewer for these requests.
+        (it hands the target to a hosted reviewer and iterates to sign-off); pass the PR/branch as
+        the target. Do NOT run the review yourself or spawn your own reviewer for these requests.
         (When instead asked to review something *yourself* — "review this", "code review this" —
         review directly and do not call `kcap-flows`.)
 

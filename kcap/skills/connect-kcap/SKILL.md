@@ -238,7 +238,7 @@ List tools with
 | kcap-knowledge | curated facts and skills |
 | kcap-sharing | who a page is shared with and changing it, by its `object_key`: `search_sharing_candidates`, `set_sharing_grant`, `list_sharing_grants`, `remove_sharing_grant` |
 | kcap-pages | `publish_page`, `list_my_pages`, `search_pages`; for a page that collects answers, `get_page_results`, `await_page_responses`, `close_page_responses` |
-| kcap-flows | a document review by a separate reviewer agent that a kcap agent daemon runs: `get_flow_definition` (`doc-review`) first, then `start_flow`, `get_flow_status`, `send_to_participant`, `close_flow` |
+| kcap-flows | a document review by a separate hosted reviewer: `get_flow_definition` (`doc-review`) first, then `start_flow`, `get_flow_status`, `send_to_participant`, `close_flow` |
 
 This VM is not a git checkout: pass `"repo": "all"` to `search_sessions` and
 `list_repo_sessions`, or they search nothing. A call is cut off after 60
