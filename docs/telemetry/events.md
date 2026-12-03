@@ -334,7 +334,7 @@ No properties beyond the shared ones.
 
 - **Question:** How many people switch usage data off or back on, and from where?
 - **Sources:** cli, desktop
-- **Fires:** A user switches usage data off (sent immediately, before telemetry stops) or back on (sent first after it resumes).
+- **Fires:** A user switches usage data off (sent on its own as usage data stops, carrying nothing captured before it) or back on (sent first after it resumes).
 - **Must not fire:** For environment switches (DO_NOT_TRACK, KCAP_TELEMETRY, CI, dev builds), when the state does not change, or when telemetry was already off.
 - **Volume:** < 1 per device per month.
 - **Read by:** Usage-data consent dashboard tile.

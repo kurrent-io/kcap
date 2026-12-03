@@ -59,8 +59,12 @@ public static class TelemetryEnvironment {
         return plus >= 0 ? s[..plus] : s;
     }
 
-    /// <summary>"release" | "prerelease". The build metadata goes first: it may itself contain a hyphen.</summary>
-    public static string BuildChannel(string version) => AppVersion(version).Contains('-') ? "prerelease" : "release";
+    /// <summary>"release" | "prerelease" | "other" for a version that is blank or unknown. The build metadata goes first:
+    /// it may itself contain a hyphen.</summary>
+    public static string BuildChannel(string version) => AppVersion(version) switch {
+        "" or "unknown" => "other",
+        var v           => v.Contains('-') ? "prerelease" : "release",
+    };
 
     static IReadOnlyDictionary<string, string?> ReadEnv() {
         var env = new Dictionary<string, string?>(ProviderVariables.Length + 1) {

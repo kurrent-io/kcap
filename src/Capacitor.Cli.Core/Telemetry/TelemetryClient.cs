@@ -136,14 +136,9 @@ public sealed class TelemetryClient(
         }
 
         try {
-            // Drained OUTSIDE the lock: it is file I/O, and blocking a concurrent Enqueue on disk
-            // is not what the queue lock is for. Moved inside try as belt-and-braces: even if
-            // TelemetrySpool.DrainAll now catches broadly, a pathological config path can still
-            // escape a third category of exception, and we must never throw to the NativeAOT runtime.
-            //
-            // Spooled and queued events are kept apart deliberately. DrainAll is a read, not a take,
-            // so re-appending the spooled ones on failure would duplicate them on every retry, and
-            // the eventual success would ship the duplicates. Only the queued ones need spilling.
+            // Drained outside the queue lock, so a concurrent Enqueue never waits on disk, and inside the try,
+            // since nothing here may throw to the NativeAOT runtime. DrainAll reads without taking, so only the
+            // queued events are spilled on failure; re-spilling the spooled ones would duplicate them.
             var spooled = spool.DrainAll();
             var pending = new List<TelemetryEvent>(spooled.Count + queued.Count);
             pending.AddRange(spooled);   // spool first: previously-failed events keep their place in the funnel

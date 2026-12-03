@@ -339,14 +339,9 @@ public class SetupJoinTests {
         await Assert.That(SharedOf(probe)["web_device_id_capacitor"]).IsNull();
     }
 
-    // The return hop is merged on a background thread while the foreground is still running the
-    // sign-in funnel — and those two moments coincide by design, because the funnel's
-    // signin_completed fires immediately after the browser call returns, which is exactly when the
-    // hop lands. Both touch the same shared property bag.
-    //
-    // Losing that race is silent: the merge invalidates the capture's enumeration, the exception is
-    // swallowed on the way out (telemetry must never throw), and the event simply never appears.
-    // The event most likely to vanish is the one the feature exists to measure.
+    // The return hop merges into the shared property bag on a background thread just as the funnel's
+    // setup_signin_finished is captured after the browser call returns. A lost race is silent: the
+    // capture's enumeration faults, the exception is swallowed, and that event never appears.
     [Test]
     public async Task Capturing_while_the_return_hop_merges_never_drops_an_event() {
         var probe = StartCapturing();

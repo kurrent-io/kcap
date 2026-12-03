@@ -288,7 +288,7 @@ public class OnboardingFacadeTests {
         var facade = NewFacade(Config.Root, new RecordingAuthProgress(), handler, telemetry: probe.Telemetry);
 
         await facade.LoginAsync("https://acme.kcap.ai", forceDevice: true, "acme", CancellationToken.None,
-            adoptServer: true, reportSignin: true);
+            adoptServer: true, signin: SigninReport.Detected);
 
         await Assert.That(probe.Only("setup_signin_started").Properties["mode"]!.GetValue<string>()).IsEqualTo("device");
         await Assert.That(probe.Only("setup_signin_started").Properties["provider"]!.GetValue<string>()).IsEqualTo("github");
@@ -304,7 +304,7 @@ public class OnboardingFacadeTests {
             devicePoll: () => AuthHttp.Json("""{"error":"access_denied"}"""));
         var facade = NewFacade(Config.Root, new RecordingAuthProgress(), handler, telemetry: probe.Telemetry);
 
-        await facade.LoginAsync("https://acme.kcap.ai", forceDevice: true, "acme", CancellationToken.None, reportSignin: true);
+        await facade.LoginAsync("https://acme.kcap.ai", forceDevice: true, "acme", CancellationToken.None, signin: SigninReport.Detected);
 
         await Assert.That(Signin(probe.Only("setup_signin_finished"))).IsEqualTo("error/github/denied/");
     }
@@ -326,7 +326,7 @@ public class OnboardingFacadeTests {
             });
         var facade = NewFacade(Config.Root, new RecordingAuthProgress(), handler, telemetry: probe.Telemetry);
 
-        await facade.LoginAsync("https://acme.kcap.ai", forceDevice: true, "acme", CancellationToken.None, reportSignin: true);
+        await facade.LoginAsync("https://acme.kcap.ai", forceDevice: true, "acme", CancellationToken.None, signin: SigninReport.Detected);
 
         await Assert.That(Signin(probe.Only("setup_signin_finished"))).IsEqualTo("cancelled/github//");
     }

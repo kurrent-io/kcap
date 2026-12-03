@@ -282,10 +282,7 @@ public sealed class CliTelemetry {
         }
 
         // Stamped here rather than at flush, so a spooled event keeps the org it was captured under.
-        if (org is not null) {
-            properties["org"]     = org;
-            properties["$groups"] = new JsonObject { ["organization"] = org };
-        }
+        if (org is not null) properties["org"] = org;
 
         var e = new TelemetryEvent(name, properties, at ?? _time.GetUtcNow());
 
@@ -595,7 +592,7 @@ public sealed class CliTelemetry {
             if (TelemetryState.TryRead(config) is not { NoticeShown: false }) return;
 
             Console.Error.WriteLine(
-                "kcap collects pseudonymous usage data — command and flag names only, never argument values,");
+                "kcap collects pseudonymous usage data — command names, never flag names, argument values,");
             Console.Error.WriteLine(
                 "file paths, or transcript content. It can be associated with your workspace and its creator.");
             Console.Error.WriteLine(

@@ -2648,7 +2648,7 @@ sealed class SetupCommand(
         }
 
         var result = await facades.Create(provisioner: null)
-            .LoginAsync(serverUrl, forceDevice, activeProfile, CancellationToken.None, adoptServer: true, reportSignin: true);
+            .LoginAsync(serverUrl, forceDevice, activeProfile, CancellationToken.None, adoptServer: true, signin: SigninReport.Detected);
 
         if (result is not AuthResult.Committed { CredentialSaved: true }) {
             await Console.Error.WriteLineAsync("  Login failed.");

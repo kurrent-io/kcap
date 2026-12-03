@@ -67,6 +67,13 @@ public class TelemetryEnvironmentTests {
         await Assert.That(TelemetryEnvironment.BuildChannel(version)).IsEqualTo(expected);
 
     [Test]
+    [Arguments("")]
+    [Arguments("  ")]
+    [Arguments("unknown")]
+    public async Task An_unknown_version_has_the_other_channel(string version) =>
+        await Assert.That(TelemetryEnvironment.BuildChannel(version)).IsEqualTo("other");
+
+    [Test]
     public async Task Hyphen_inside_build_metadata_does_not_imply_prerelease() =>
         await Assert.That(TelemetryEnvironment.BuildChannel("0.11.17+feature-branch.1")).IsEqualTo("release");
 

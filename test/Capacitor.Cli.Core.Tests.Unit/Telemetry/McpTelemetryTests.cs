@@ -179,7 +179,6 @@ public class McpTelemetryTests {
         await Assert.That(McpTelemetry.SendDue(sameHost.Telemetry, Config.Root, _time)).IsEqualTo(1);
         var sent = sameHost.Only("mcp_tools_daily").Properties;
         await Assert.That(sent["org"]!.GetValue<string>()).IsEqualTo("acme");
-        await Assert.That(sent["$groups"]!["organization"]!.GetValue<string>()).IsEqualTo("acme");
         await Assert.That(sent["edition"]!.GetValue<string>()).IsEqualTo("cloud");
     }
 

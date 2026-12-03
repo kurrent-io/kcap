@@ -40,5 +40,7 @@ Build in `kcap` before the release, so the first week of data is read as it arri
 - Whether `$groups.organization` on personless events shows in Group Analytics.
 - The privacy policy covers one final `usage_data_switched` event sent when usage data is switched off, and an
   opt-out that pauses usage data under the same device id.
+- An older build sharing the config directory clears only its own files on opt-out, so on a mixed install this
+  build's spool and MCP ledger may stay on disk until this build's next opt-out.
 
 Every event and property is listed in [events.md](events.md).

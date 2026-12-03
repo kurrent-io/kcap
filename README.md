@@ -149,7 +149,7 @@ dotnet test --solution Capacitor.slnx
 
 ### Telemetry
 
-In the cloud edition, `kcap` reports pseudonymous usage data by default (command and flag names, exit codes, durations, MCP tool names, and setup steps — never transcripts, file paths, repo names, or argument values); the local edition reports nothing until you opt in. During sign-in, `kcap setup` and `kcap login` mint a single-use `join_id` to pair the install with your website analytics (`web_device_id_capacitor` / `web_device_id_www`) and created workspace, which is why usage data is pseudonymous rather than anonymous.
+In the cloud edition, `kcap` reports pseudonymous usage data by default (command names, exit codes, durations and setup steps; the desktop app's screen and feature use; and a daily count of MCP tool calls per tool — never flag names, transcripts, file paths, repo names, or argument values); the local edition reports nothing until you opt in. During sign-in, `kcap setup` and `kcap login` mint a single-use `join_id` to pair the install with your website analytics (`web_device_id_capacitor` / `web_device_id_www`) and created workspace, which is why usage data is pseudonymous rather than anonymous.
 
 Opting out suppresses all of it — no key, no navigation, and no events:
 

@@ -199,7 +199,7 @@ static class CommitBoundary {
 /// </summary>
 sealed record LoginTarget(
     string Profile, string CanonicalServer, string ServerUrl, bool PointsAtServer, bool AdoptServer,
-    bool ExistedAtRead = true, CommitPrecondition? Precondition = null, bool ReportSignin = false) {
+    bool ExistedAtRead = true, CommitPrecondition? Precondition = null, SigninReport Signin = SigninReport.None) {
     internal bool Adopting  => !PointsAtServer && AdoptServer;
     internal bool Foreign   => !PointsAtServer && !AdoptServer;
     internal bool WriteStamp => !Foreign;
@@ -282,14 +282,13 @@ public sealed class OnboardingFacade(
     /// What must still hold about the profile when config is written: a profile removed or repointed
     /// while the browser was open is refused rather than committed over.
     /// </param>
-    /// <param name="reportSignin">Report the server's sign-in to the setup funnel; false for a caller that reports
-    /// its own.</param>
+    /// <param name="signin">Whether and how the server's sign-in is reported to the setup funnel.</param>
     public async Task<AuthResult> LoginAsync(
             string serverUrl, bool forceDevice, string profile, CancellationToken ct, bool adoptServer = false,
-            CommitPrecondition? precondition = null, bool reportSignin = false) {
+            CommitPrecondition? precondition = null, SigninReport signin = SigninReport.None) {
         var result = await GuardAsync(
-            () => LoginCoreAsync(serverUrl, forceDevice, profile, adoptServer, precondition, reportSignin, ct), ct);
-        if (reportSignin) ServerSigninOutcome.Settle(telemetry.Funnel, result);
+            () => LoginCoreAsync(serverUrl, forceDevice, profile, adoptServer, precondition, signin, ct), ct);
+        if (signin != SigninReport.None) ServerSigninOutcome.Settle(telemetry.Funnel, result);
 
         return result;
     }
@@ -301,7 +300,7 @@ public sealed class OnboardingFacade(
 
     async Task<AuthResult> LoginCoreAsync(
             string serverUrl, bool forceDevice, string profile, bool adoptServer, CommitPrecondition? precondition,
-            bool reportSignin, CancellationToken ct) {
+            SigninReport signin, CancellationToken ct) {
         using var http = httpFactory.CreateClient(CapacitorClients.Anonymous);
 
         var config = await OAuthLoginFlow.FetchAuthConfigAsync(http, serverUrl, ct, progress);
@@ -323,7 +322,7 @@ public sealed class OnboardingFacade(
             AdoptServer: adoptServer,
             ExistedAtRead: configured is not null,
             Precondition: precondition,
-            ReportSignin: reportSignin);
+            Signin: signin);
 
         return config.Provider switch {
             AuthProvider.None      => await LoginNoneAsync(target, ct),
@@ -358,12 +357,9 @@ public sealed class OnboardingFacade(
 
     async Task<AuthResult> LoginGitHubAsync(
             HttpClient http, AuthDiscoveryResponse config, bool forceDevice, LoginTarget target, CancellationToken ct) {
-        if (target.ReportSignin) {
-            var flow = OAuthLoginFlow.ChooseGitHubFlow(
-                forceDevice, HeadlessEnvironment.IsHeadless(), OAuthLoginFlow.IsValidExchangeUrl(config.GithubCodeExchangeUrl));
-            telemetry.Funnel.SigninStarted(
-                flow == GitHubFlow.Device ? SigninMode.Device : SigninMode.Browser, SigninProviders.From(config.Provider));
-        }
+        var flow = OAuthLoginFlow.ChooseGitHubFlow(
+            forceDevice, HeadlessEnvironment.IsHeadless(), OAuthLoginFlow.IsValidExchangeUrl(config.GithubCodeExchangeUrl));
+        ReportSigninStarted(target, flow == GitHubFlow.Device, config.Provider);
 
         var accessToken = await OAuthLoginFlow.AcquireGitHubTokenAsync(
             github, config.GithubClientId!, config.GithubCodeExchangeUrl, forceDevice, launcher,
@@ -387,11 +383,7 @@ public sealed class OnboardingFacade(
 
         if (refused) progress.Error(WorkOSApiBaseRule.RefusedWarning(target.ServerUrl, config.ApiBaseUrl!));
 
-        if (target.ReportSignin) {
-            telemetry.Funnel.SigninStarted(
-                OAuthLoginFlow.ChooseWorkOSFlow(forceDevice) == WorkOSFlow.Device ? SigninMode.Device : SigninMode.Browser,
-                SigninProviders.From(config.Provider));
-        }
+        ReportSigninStarted(target, OAuthLoginFlow.ChooseWorkOSFlow(forceDevice) == WorkOSFlow.Device, config.Provider);
 
         var authenticated = await OAuthLoginFlow.WorkOSTokensForServerAsync(
             workos, apiBase, target.ServerUrl, config.ClientId!, config.OrganizationId, forceDevice, launcher,
@@ -401,6 +393,15 @@ public sealed class OnboardingFacade(
 
         return await CommitTokensAsync(
             authenticated.Value.Tokens, authenticated.Value.Username, AuthProvider.WorkOS, target, ct);
+    }
+
+    void ReportSigninStarted(LoginTarget target, bool device, string provider) {
+        var mode = target.Signin switch {
+            SigninReport.None  => (SigninMode?)null,
+            SigninReport.Paste => SigninMode.Paste,
+            _                  => device ? SigninMode.Device : SigninMode.Browser,
+        };
+        if (mode is { } reported) telemetry.Funnel.SigninStarted(reported, SigninProviders.From(provider));
     }
 
     async Task<AuthResult> CommitTokensAsync(

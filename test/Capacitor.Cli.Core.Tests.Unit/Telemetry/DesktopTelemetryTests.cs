@@ -63,7 +63,6 @@ public class DesktopTelemetryTests {
         await Assert.That(after["edition"]!.GetValue<string>()).IsEqualTo("cloud");
         await Assert.That(after["logged_in"]!.GetValue<bool>()).IsTrue();
         await Assert.That(after["org"]!.GetValue<string>()).IsEqualTo("acme");
-        await Assert.That(after["$groups"]!["organization"]!.GetValue<string>()).IsEqualTo("acme");
     }
 
     [Test]
