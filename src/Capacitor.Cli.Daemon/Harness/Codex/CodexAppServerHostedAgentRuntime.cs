@@ -445,18 +445,22 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
         // A resume the app-server rejects is a clean JSON-RPC error out of RequestAsync -> the launch fails
         // coded; it NEVER silently starts a new thread (that would fork the transcript).
-        var result = await RequestAsync(method, startParams, ct).ConfigureAwait(false);
+        // A restart that killed Codex mid-turn leaves that turn in progress in the resumed thread, which never ends it: the
+        // marker an interrupted turn records ends it in the session. The agent waits; the turn is not run again here.
+        // Written on the read loop, the forward buffer's one writer, in the response's place among the notifications.
+        Action<JsonElement>? markCutTurn = isResume && _emitEnvelopeTranscript
+            ? resumed => {
+                if (LastTurnStatus(resumed) == "inProgress")
+                    _forwardBuffer.Emit(CodexNotificationMapper.InterruptMarker() with { TimestampIso = _time.GetUtcNow().ToString("O") });
+            }
+            : null;
+        var result = await RequestAsync(method, startParams, ct, markCutTurn).ConfigureAwait(false);
 
         ThreadId      = result.Obj("thread")?.Str("id"); // same read for both start and resume
         // Codex can answer with an empty model; usage attributed to "" can never be priced.
         ResolvedModel = result.Str("model") is { Length: > 0 } model ? model
                        : CodexLauncher.IsConcreteModel(_launch.Model) ? _launch.Model : null;
         _clock?.SetLaunchStage(isResume ? "thread_resumed" : "thread_started");
-
-        // A restart that killed Codex mid-turn leaves that turn in progress in the resumed thread, which never ends it: the
-        // marker an interrupted turn records ends it in the session. The agent waits; the turn is not run again here.
-        if (isResume && _emitEnvelopeTranscript && LastTurnStatus(result) == "inProgress")
-            _forwardBuffer.Emit(CodexNotificationMapper.InterruptMarker() with { TimestampIso = _time.GetUtcNow().ToString("O") });
 
         // A started thread has every approval it will raise pass through this runtime; a resumed one may not.
         if (!isResume && ThreadId is { Length: > 0 } started) _policy?.MarkBridgedSinceStart(started);
@@ -629,6 +633,9 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             _approvalBridge?.FileChanges.Observe(itemId, changes);
         }
 
+        // A sub-thread's turn end is not this agent's: it must not end this session's turn.
+        if (n.Method == "turn/completed" && n.Params?.Str("threadId") is { } turnThread && turnThread != ThreadId) return;
+
         // Translate every notification into canonical/ephemeral envelopes and
         // drain them through the forward buffer. Runs on the read-loop thread, so a full buffer blocks
         // here (a canonical emit) — the intended lossless backpressure onto the app-server's stdout.
@@ -687,12 +694,12 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
     /// <summary>Every client→server request goes through a bounded retry on the app-server's
     /// <c>-32001</c> bounded-ingress rejection; exhaustion surfaces the RPC error rather than
     /// spinning.</summary>
-    async Task<JsonElement> RequestAsync(string method, JsonNode @params, CancellationToken ct) {
+    async Task<JsonElement> RequestAsync(string method, JsonNode @params, CancellationToken ct, Action<JsonElement>? onResult = null) {
         var element = ToElement(@params);
         for (var attempt = 1; ; attempt++) {
             try {
                 var connection = _connection ?? throw new InvalidOperationException("codex app-server: no connection.");
-                return await connection.RequestAsync(method, element, ct).ConfigureAwait(false);
+                return await connection.RequestAsync(method, element, ct, onResult: onResult).ConfigureAwait(false);
             } catch (CodexAppServerRpcException rpc) when (rpc.Code == -32001 && attempt < BackpressureMaxAttempts) {
                 var delay = TimeSpan.FromMilliseconds(50 * attempt + (attempt * 17 % 40));
                 await Task.Delay(delay, _time, ct).ConfigureAwait(false);

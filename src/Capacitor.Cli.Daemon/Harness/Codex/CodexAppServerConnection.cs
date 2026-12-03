@@ -54,6 +54,7 @@ internal sealed partial class CodexAppServerConnection : IAsyncDisposable {
     readonly ILogger                                                       _logger;
     readonly bool                                                          _debugFrames;
     readonly ConcurrentDictionary<long, TaskCompletionSource<JsonElement>> _pending = new();
+    readonly ConcurrentDictionary<long, Action<JsonElement>>               _onResult = new();
     readonly SemaphoreSlim                                                 _writeGate = new(1, 1);
 
     long _nextId;
@@ -94,16 +95,20 @@ internal sealed partial class CodexAppServerConnection : IAsyncDisposable {
     /// <see cref="OperationCanceledException"/>; a running turn is cancelled separately via the
     /// app-server's own interrupt method (<see cref="NotifyAsync"/> / <see cref="RequestAsync"/>).
     /// </summary>
+    /// <param name="onResult">Runs on the read loop with a successful result, before the caller resumes and before any
+    /// later line is read: for work that must be ordered with the notifications around the response.</param>
     public async Task<JsonElement> RequestAsync(
-            string method, JsonElement? @params, CancellationToken ct, Action? onWritten = null) {
+            string method, JsonElement? @params, CancellationToken ct, Action? onWritten = null, Action<JsonElement>? onResult = null) {
         var id  = Interlocked.Increment(ref _nextId);
         var tcs = new TaskCompletionSource<JsonElement>(TaskCreationOptions.RunContinuationsAsynchronously);
 
         if (!_pending.TryAdd(id, tcs))
             throw new InvalidOperationException($"Duplicate app-server request id {id} — id allocation is broken.");
+        if (onResult is not null) _onResult[id] = onResult;
 
         await using var registration = ct.Register(() => {
             _pending.TryRemove(id, out _);
+            _onResult.TryRemove(id, out _);
             tcs.TrySetCanceled(ct);
         }).ConfigureAwait(false);
 
@@ -115,6 +120,7 @@ internal sealed partial class CodexAppServerConnection : IAsyncDisposable {
             onWritten?.Invoke();
         } catch {
             _pending.TryRemove(id, out _);
+            _onResult.TryRemove(id, out _);
             tcs.TrySetCanceled(CancellationToken.None);
             throw;
         }
@@ -234,6 +240,7 @@ internal sealed partial class CodexAppServerConnection : IAsyncDisposable {
             _logger.LogDebug("app-server: no pending request for response id={Id}; ignoring", id);
             return;
         }
+        _onResult.TryRemove(id, out var onResult);
 
         if (errorElement is { } error) {
             // TryRemove already took the pending TCS — from here on we MUST complete it, no matter
@@ -262,6 +269,7 @@ internal sealed partial class CodexAppServerConnection : IAsyncDisposable {
         }
 
         var result = resultElement?.Clone() ?? default;
+        onResult?.Invoke(result);
         tcs.TrySetResult(result);
     }
 

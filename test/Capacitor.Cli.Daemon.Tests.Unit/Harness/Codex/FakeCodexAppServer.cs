@@ -47,6 +47,8 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
     public InterruptReply OnInterrupt = InterruptReply.CompleteTurn;
     // The turns thread/resume reports, as Codex rebuilds them from the rollout.
     public JsonArray?  ResumeTurns;
+    // Sent right after the thread/resume response, as the app server streams on.
+    public (string Method, JsonObject Params)? NotifyAfterResume;
     // When set, turn/start is recorded at once but answered only when this completes.
     public TaskCompletionSource? HoldTurnStartResponse;
     // The next turn/start is answered with an error once released.
@@ -182,6 +184,7 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
                     ["model"]         = Model,
                     ["modelProvider"] = "openai",
                 }, ct);
+                if (NotifyAfterResume is var (after, afterParams)) await NotifyAsync(after, afterParams.DeepClone(), ct);
                 break;
             }
 
