@@ -39,18 +39,20 @@ public static class KcapBinaryCommand {
     /// in the agent worktree — a wasted resident process, never a lost or suppressed
     /// registration.</para>
     /// </summary>
-    public static string? ResolveCliSibling() {
-        var processPath = Environment.ProcessPath;
+    public static string? ResolveCliSibling() => ResolveCliSibling(Environment.ProcessPath, File.Exists);
+
+    /// <summary><see cref="ResolveCliSibling()"/> for <paramref name="processPath"/>; null when no kcap sits beside it.</summary>
+    public static string? ResolveCliSibling(string? processPath, Func<string, bool> fileExists) {
         if (string.IsNullOrWhiteSpace(processPath)) return null;
 
         if (string.Equals(Path.GetFileNameWithoutExtension(processPath), "kcap", StringComparison.OrdinalIgnoreCase))
-            return InstallPaths.Stabilize(processPath);
+            return InstallPaths.Stabilize(processPath, fileExists);
 
         var dir = Path.GetDirectoryName(processPath);
         if (string.IsNullOrEmpty(dir)) return null;
 
         var sibling = Path.Combine(dir, OperatingSystem.IsWindows() ? "kcap.exe" : "kcap");
-        return File.Exists(sibling) ? InstallPaths.Stabilize(sibling) : null;
+        return fileExists(sibling) ? InstallPaths.Stabilize(sibling, fileExists) : null;
     }
 
     /// <summary>Whether a registered command runs kcap: the bare literal, or an absolute path (either
