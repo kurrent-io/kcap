@@ -57,10 +57,12 @@ public class LanguageServerStartupTests {
             throw new NotSupportedException();
     }
 
+    // A call cancelled at its bound finishes on the thread pool, which a bare yield can starve on a busy runner, so each
+    // step gives the startup a moment of real time to settle before the clock moves on.
     static async Task Drive(FakeTimeProvider time, Task task) {
         for (var i = 0; i < 2000 && !task.IsCompleted; i++) {
             time.Advance(TimeSpan.FromMilliseconds(250));
-            await Task.Yield();
+            await task.WaitAsync(TimeSpan.FromMilliseconds(5)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
         }
     }
 
