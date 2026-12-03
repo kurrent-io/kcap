@@ -421,6 +421,7 @@ internal partial class AgentOrchestrator {
 
                     return entry with {
                         State                 = ResumeState.Resuming,
+                        CutTurnId             = agent.Runtime.InFlightTurnId,
                         PredecessorInstanceId = _config.InstanceId,
                         ResumingAt            = now,
                         UpdatedAt             = now,
@@ -2258,6 +2259,7 @@ internal partial class AgentOrchestrator {
                 SessionId             = agent.SessionId ?? entry.SessionId,
                 VendorSession         = agent.VendorSession ?? entry.VendorSession,
                 State                 = ResumeState.Running,
+                CutTurnId             = null,
                 LastError             = null,
                 PredecessorInstanceId = null,
                 ResumingAt            = null,

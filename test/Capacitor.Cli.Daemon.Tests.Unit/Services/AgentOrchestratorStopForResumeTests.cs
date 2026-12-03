@@ -40,6 +40,20 @@ public class AgentOrchestratorStopForResumeTests {
         }
     }
 
+    /// <summary>The turn in flight at a keep stop may never reach the server as interrupted: the stop records it on the
+    /// entry for the successor, and an idle agent records none.</summary>
+    [Test]
+    [Arguments("turn-7")]
+    [Arguments(null)]
+    public async Task KeepAgents_records_the_turn_it_cut(string? inFlight) {
+        var orch = Build(new CaptureServerConnection());
+        Seed(orch, "cut-1", runtime: new FakeHostedAgentRuntime("codex", emitsTerminalOutput: false) { InFlightTurnId = inFlight });
+
+        await orch.DisposeAsync();
+
+        await Assert.That(Ledger().TryRead("cut-1")!.CutTurnId).IsEqualTo(inFlight);
+    }
+
     /// <summary>Another process can remove a live agent's entry: the daemon still knows everything it holds, so a keep
     /// records it again rather than ending the agent.</summary>
     [Test]

@@ -30,10 +30,10 @@ public class CodexAppServerHostedAgentRuntimeTests {
     }
 
     static CodexAppServerLaunch Launch(string? model = null, string? prompt = null, string sandbox = "read-only",
-            string? effort = null, string approval = "never", string? resumeSessionId = null) =>
+            string? effort = null, string approval = "never", string? resumeSessionId = null, string? cutTurnId = null) =>
         new(Cwd: "/tmp/wt", Model: model, Effort: effort, InitialPrompt: prompt, Sandbox: sandbox,
             Approval: approval, WritableRoots: ["/tmp/wt"], ClientVersion: "0.146.0",
-            ResumeSessionId: resumeSessionId);
+            ResumeSessionId: resumeSessionId, CutTurnId: cutTurnId);
 
     /// <summary>Builds a spawn delegate that hands each spawn a fresh fake (indexed), recording the
     /// seed passed on each call so the restart path is assertable.</summary>
@@ -634,6 +634,28 @@ public class CodexAppServerHostedAgentRuntimeTests {
         await Assert.That(markers.Count).IsEqualTo(marked ? 1 : 0);
         if (marked) await Assert.That(markers[0].Kind).IsEqualTo(AcpEventKind.UserMessage);
         await Assert.That(fake.ReceivedMethods).DoesNotContain("turn/start");
+        await runtime.DisposeAsync();
+    }
+
+    /// <summary>A clean keep stop interrupts the turn, so Codex 0.173 resumes it as `interrupted`, and the stopping daemon
+    /// could not forward the marker. The turn the stop recorded as cut gets it once on resume; an interrupted turn the
+    /// stop did not cut (the user's own Escape, marked when it happened) gets none.</summary>
+    [Test]
+    [Arguments("turn-9", "interrupted", "turn-9", true)]
+    [Arguments("turn-9", "inProgress", "turn-9", true)]
+    [Arguments("turn-9", "interrupted", null, false)]
+    [Arguments("turn-9", "interrupted", "turn-8", false)]
+    [Arguments("turn-9", "completed", "turn-9", false)]
+    public async Task The_turn_a_keep_stop_cut_records_the_interrupt_marker_on_resume(string lastId, string lastStatus, string? cutTurnId, bool marked) {
+        var fake = new FakeCodexAppServer {
+            ResumeTurns = [new JsonObject { ["id"] = lastId, ["status"] = lastStatus, ["items"] = new JsonArray() }],
+        };
+        var (runtime, _, _) = Build(_ => fake, Launch(resumeSessionId: "thread-abc", cutTurnId: cutTurnId), emitEnvelopes: true);
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        var markers = DrainAvailable(runtime).Count(e => e.Text == "[Request interrupted by user]");
+
+        await Assert.That(markers).IsEqualTo(marked ? 1 : 0);
         await runtime.DisposeAsync();
     }
 

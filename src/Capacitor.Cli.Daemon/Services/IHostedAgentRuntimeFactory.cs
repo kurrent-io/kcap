@@ -274,5 +274,7 @@ internal sealed record RuntimeStartContext(
         // runtime writes its entries; every other runtime ignores it.
         InputLog?           InputLog = null,
         // The dispatch the server minted for the prompt a PTY runtime pastes; null for the daemon's own text
-        Guid?               LaunchDispatchId = null
+        Guid?               LaunchDispatchId = null,
+        // A restart resume: the turn the keep stop cut, which the resumed session records as interrupted.
+        string?             CutTurnId = null
     );

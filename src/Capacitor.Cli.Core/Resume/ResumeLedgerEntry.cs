@@ -51,7 +51,10 @@ public sealed record ResumeLedgerEntry(
     // Whether the agent had nothing in flight (waiting for input, no live or unsettled subagent) when the entry was
     // last written; a running daemon keeps it current, so it is set while Running too. Null in an entry from an
     // older daemon, which reads as interrupted mid-turn.
-    bool? AwaitingInput = null
+    bool? AwaitingInput = null,
+    // The turn a keep stop cut, as the vendor names it, while its interrupt may not have reached the server; its
+    // successor records the interruption once. Null when nothing was in flight, and after the resume.
+    string? CutTurnId = null
 ) {
     public const int CurrentSchemaVersion = 1;
 }

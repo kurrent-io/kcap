@@ -221,7 +221,8 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
             // Non-null only for a parked reviewer relaunch: the runtime reopens this thread via
             // thread/resume instead of thread/start (and the orchestrator suppresses the second
             // SessionStarted, since the resumed thread keeps its canonical id).
-            ResumeSessionId: ctx.ResumeSessionId);
+            ResumeSessionId: ctx.ResumeSessionId,
+            CutTurnId: ctx.CutTurnId);
 
         CodexAppServerSpawn spawn = (seed, _) =>
             _spawnFactory(_launcher.CliPath, appServerArgs, seed, ctx.Worktree.Path, env, removeEnv, _config, _loggerFactory);

@@ -157,6 +157,9 @@ internal interface IHostedAgentRuntime : IAsyncDisposable {
     /// </summary>
     Task SendSpecialKeyAsync(string key);
 
+    /// <summary>The vendor's id for the turn in flight, or null when idle or when the runtime cannot name it.</summary>
+    string? InFlightTurnId => null;
+
     /// <summary>
     /// Raw byte input from a local-attached terminal (`kcap agent attach` Stdin frames). PTY runtimes
     /// write the bytes verbatim. Local attach is a PTY-only surface, so the ACP runtime throws

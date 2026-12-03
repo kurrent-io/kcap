@@ -49,7 +49,8 @@ internal sealed record CodexAppServerLaunch(
     IReadOnlyList<string> WritableRoots,
     string                ClientVersion,
     string?               ApprovalsReviewer = null,
-    string?               ResumeSessionId   = null);
+    string?               ResumeSessionId   = null,
+    string?               CutTurnId         = null);
 
 /// <summary>
 /// A <see cref="IHostedAgentRuntime"/> that hosts a Codex agent over the <c>codex app-server</c>
@@ -445,12 +446,15 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
         // A resume the app-server rejects is a clean JSON-RPC error out of RequestAsync -> the launch fails
         // coded; it NEVER silently starts a new thread (that would fork the transcript).
-        // A restart that killed Codex mid-turn leaves that turn in progress in the resumed thread, which never ends it: the
-        // marker an interrupted turn records ends it in the session. The agent waits; the turn is not run again here.
-        // Written on the read loop, the forward buffer's one writer, in the response's place among the notifications.
+        // A restart can leave the session's last turn without an end: a kill leaves it in progress in the resumed thread,
+        // and a clean keep stop interrupts it after the stopping daemon stopped forwarding, so Codex resumes it interrupted
+        // with no marker sent. Either gets the marker an interrupted turn records; an interrupted turn the stop did not cut
+        // was marked when it happened. The agent waits; the turn is not run again here. Written on the read loop, the
+        // forward buffer's one writer, in the response's place among the notifications.
         Action<JsonElement>? markCutTurn = isResume && _emitEnvelopeTranscript
             ? resumed => {
-                if (LastTurnStatus(resumed) == "inProgress")
+                if (LastTurn(resumed) is var (id, status)
+                 && (status == "inProgress" || status == "interrupted" && id is not null && id == _launch.CutTurnId))
                     _forwardBuffer.Emit(CodexNotificationMapper.InterruptMarker() with { TimestampIso = _time.GetUtcNow().ToString("O") });
             }
             : null;
@@ -767,6 +771,8 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
     public Task SendRawInputAsync(byte[] data) =>
         throw new NotSupportedException("codex app-server hosted agents have no local-attach terminal surface.");
 
+    public string? InFlightTurnId => _dispatcher.CurrentTurnId;
+
     public void Resize(ushort cols, ushort rows) { /* no terminal */ }
 
     public async Task RequestGracefulStopAsync() {
@@ -853,8 +859,10 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
     // ── JSON helpers ───────────────────────────────────────────────────────────────────────────
 
-    static string? LastTurnStatus(JsonElement result) =>
-        result.Obj("thread")?.Arr("turns") is { } turns && turns.GetArrayLength() > 0 ? turns[turns.GetArrayLength() - 1].Str("status") : null;
+    static (string? Id, string? Status)? LastTurn(JsonElement result) =>
+        result.Obj("thread")?.Arr("turns") is { } turns && turns.GetArrayLength() > 0 && turns[turns.GetArrayLength() - 1] is var last
+            ? (last.Str("id"), last.Str("status"))
+            : null;
 
     static string MapEffort(string effort) =>
         string.Equals(effort, "max", StringComparison.OrdinalIgnoreCase) ? "xhigh" : effort;

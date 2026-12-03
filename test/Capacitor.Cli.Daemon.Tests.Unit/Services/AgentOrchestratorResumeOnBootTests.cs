@@ -188,6 +188,22 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Orch.GetAgentForTest("posture-1")!.InGroup).IsEqualTo(grouped);
     }
 
+    /// <summary>The resumed runtime is handed the turn the keep stop cut, and the entry forgets it once resumed, so a later
+    /// restart does not record that interruption again.</summary>
+    [Test]
+    public async Task A_resume_hands_the_cut_turn_to_the_runtime_and_forgets_it() {
+        var f = Build();
+        await using var _ = f.Orch;
+        var entry = Entry(f, "cut-resume-1");
+        f.Orch.ResumeLedger!.Write(entry with { CutTurnId = "turn-7" });
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+
+        await Assert.That(f.Factory.Contexts.Single().CutTurnId).IsEqualTo("turn-7");
+        await Assert.That(f.Orch.ResumeLedger!.TryRead("cut-resume-1")!.CutTurnId).IsNull();
+    }
+
     sealed class BrokenClock : TimeProvider {
         public override long GetTimestamp() => throw new InvalidOperationException("The recorder's restore failed.");
     }
