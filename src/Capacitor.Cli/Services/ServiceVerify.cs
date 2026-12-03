@@ -612,7 +612,8 @@ sealed class ServiceVerify(
         if (!string.IsNullOrEmpty(unitProfile) && !string.Equals(envProfile, unitProfile, StringComparison.Ordinal))
             return StartGateReason.IdentityMismatch;
 
-        var unitResolved = !string.IsNullOrEmpty(unitUrl) ? unitUrl : BakedProfileServerUrl(unitEnv, unitProfile, config);
+        var unitResolved = ManagedUnitServerUrl(unitEnv, unitProfile, unitUrl, config)
+                        ?? (!string.IsNullOrEmpty(unitUrl) ? unitUrl : BakedProfileServerUrl(unitEnv, unitProfile, config));
         if (string.IsNullOrEmpty(unitResolved)) return StartGateReason.IdentityMismatch; // unresolvable unit server
 
         string? canonical = null;
@@ -637,6 +638,24 @@ sealed class ServiceVerify(
     /// the caller's try/catch reports that as <see cref="StartGateReason.EvidenceUnreadable"/>,
     /// never silently folded into the same "server unresolvable" outcome an absent/unconfigured
     /// profile gets. <c>DaemonCommands</c>' UX-only counterpart fails soft to null instead.</summary>
+    /// <summary>The server the unit's daemon resolves when device management fixes it, which outranks
+    /// the baked <c>KCAP_URL</c>; null when nothing managed decides it. Unreadable config is unreadable
+    /// evidence here too.</summary>
+    static string? ManagedUnitServerUrl(
+            IReadOnlyDictionary<string, string> unitEnv, string? profile, string? url, ConfigRoot root) {
+        var managed = root.Managed.Load();
+        if (managed.IsEmpty) return null;
+
+        var configPath = UnitIdentity.ConfigPathFromUnitEnv(unitEnv, root);
+        if (!ConfigMutator.TryLoadPure(configPath, out var user))
+            throw new InvalidDataException($"unreadable config at '{configPath}'");
+
+        var resolved = new ProfileResolver(managed.Apply(user), cliServerUrl: null, url, profile,
+            repoConfig: null, repoRemoteUrls: [], repoPath: null).Resolve();
+
+        return resolved.Source == UrlSource.Managed ? resolved.ServerUrl : null;
+    }
+
     static string? BakedProfileServerUrl(
             IReadOnlyDictionary<string, string> unitEnv, string? profile, ConfigRoot root) {
         if (string.IsNullOrEmpty(profile)) return null;

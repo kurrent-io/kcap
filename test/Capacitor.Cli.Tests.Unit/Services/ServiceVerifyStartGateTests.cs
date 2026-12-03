@@ -133,6 +133,32 @@ public class ServiceVerifyStartGateTests {
         await Assert.That(r).IsNull();
     }
 
+    /// <summary>A managed server_url outranks the unit's baked KCAP_URL in the daemon's own resolution,
+    /// so the gate measures the managed server: a unit and invocation expecting it pass, and the
+    /// pinned server no longer does.</summary>
+    [Test]
+    [Arguments("https://corp.example", true)]
+    [Arguments("https://s.example", false)]
+    public async Task A_managed_server_outranks_the_units_baked_url(string expected, bool passes) {
+        using var config = new TempConfigRoot();
+        config.Manage("""{"profiles":{"a":{"server_url":"https://corp.example"}}}""");
+        var unit = new Dictionary<string, string> {
+            ["KCAP_CONSENT_SEED_DEFAULT"] = "prompt",
+            ["KCAP_PROFILE"] = "a",
+            ["KCAP_URL"] = "https://s.example",
+            ["KCAP_EXPECT_SERVER_URL"] = expected,
+        };
+        string? Env(string k) => k switch {
+            "KCAP_CONSENT_SEED_DEFAULT" => "prompt",
+            "KCAP_PROFILE" => "a",
+            "KCAP_EXPECT_SERVER_URL" => expected,
+            _ => null };
+
+        var r = ServiceVerify.EvaluateStartGate(unit, "/b", "/b", Env, config.Root, digestMatches: _ => true);
+
+        await Assert.That(r).IsEqualTo(passes ? null : StartGateReason.IdentityMismatch);
+    }
+
     // A present-but-empty baked unit expectation is a deliberate value, not absence — it must
     // MISMATCH rather than be silently skipped the way a null/missing value never would be either.
     [Test]

@@ -96,11 +96,14 @@ public static class AppConfig {
         var idx          = Array.IndexOf(args, "--server-url");
         var cliServerUrl = (idx >= 0 && idx + 1 < args.Length) ? args[idx + 1] : null;
 
-        // Short-circuit: if an explicit URL is provided, skip all profile/repo resolution. Empty is
-        // not one — the resolver skips an empty value, so short-circuiting on it would withhold the
-        // repo inputs from the very resolution that then has to fall back to them.
-        if (!string.IsNullOrEmpty(cliServerUrl) || env.Url is not null) {
-            var config = await LoadProfileConfig(root);
+        var loaded = await LoadProfileConfig(root);
+
+        // Short-circuit: an explicit URL skips repository resolution. Empty is not one — the resolver
+        // skips an empty value, so short-circuiting on it would withhold the repo inputs from the very
+        // resolution that then has to fall back to them. Managed settings never short-circuit: a managed
+        // server for the profile the repository selects outranks the explicit URL.
+        if ((!string.IsNullOrEmpty(cliServerUrl) || env.Url is not null) && loaded.Managed.IsEmpty) {
+            var config = loaded;
 
             var resolver = new ProfileResolver(
                 config,
@@ -118,7 +121,7 @@ public static class AppConfig {
         }
 
         {
-            var config = await LoadProfileConfig(root);
+            var config = loaded;
 
             // A named profile outranks every repository input, and remotes only matter to a profile that
             // lists some: each git probe costs a process start, paid by every hook.
