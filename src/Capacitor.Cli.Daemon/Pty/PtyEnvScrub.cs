@@ -3,13 +3,10 @@ using Capacitor.Cli.Daemon.Services;
 namespace Capacitor.Cli.Daemon.Pty;
 
 internal static class PtyEnvScrub {
+    /// <summary>Provider keys a PTY spawn drops; the launching Claude session's own variables go through
+    /// <see cref="Core.Harness.Claude.InheritedClaudeSession"/>.</summary>
     public static readonly string[] ClaudeSessionVars = [
-        "CLAUDECODE",
-        "CLAUDE_CODE_ENTRYPOINT",
         "ANTHROPIC_API_KEY",
-        "CLAUDE_CODE_CHILD_SESSION",
-        "CLAUDE_CODE_SESSION_ID",
-        "CLAUDE_ENV_FILE",
         "ANTHROPIC_API_KEY_CLAUDE_CODE_BACKUP"
     ];
 

@@ -181,8 +181,7 @@ static class ClaudeCliRunner {
                 [HostedAgent.SkipVar] = "1"
             }
         };
-        psi.Environment.Remove("CLAUDECODE");
-        psi.Environment.Remove("CLAUDE_CODE_ENTRYPOINT");
+        InheritedClaudeSession.Remove(psi.Environment);
         // A globally-set ANTHROPIC_API_KEY overrides subscription auth in `claude -p`,
         // which surfaced as (API error text leaking into session titles).
         // Users on PAYG/API-key auth opt back in via profile flag or
