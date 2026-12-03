@@ -105,7 +105,11 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     /// is exactly why a borrowed-ness predicate could not reach it.</summary>
     public bool ReviewFlowRedirectsHome => true;
 
+    /// <summary>A resume reopens the conversation from the agent's own home, which a keep-agents shutdown leaves in
+    /// place (<see cref="AntigravityAgentHome"/>).</summary>
     public bool SupportsRestartResume(string? runtimeTransport) => true;
+
+    public void ReleaseResumeState(string agentId) => AntigravityAgentHome.Release(ReviewerStateDir(config), agentId, _logger);
 
     /// <summary>
     /// Advertisement keeps the FULL ladder, consent included, because advertising is specifically an
@@ -240,12 +244,14 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         // measured, a run under the operator's real HOME is recorded a SECOND time by the hook lane as
         // its own watcher session, while this runtime is already the transcript source. An inherited
         // HOME would duplicate capture, not add it.
-        var stateDir = ReviewerStateDir(config);
-        var home     = CreateLaunchHome(config, ctx.AgentId, injected, ctx.IsReviewFlow, _macHost, _windowsHost, _logger);
-
         var model = ResolveModel(config, ctx);
 
         ctx.Journal?.Open(ctx.Worktree.Path, model);
+
+        // After everything that can fail without a runtime to release it: from here the home is in use.
+        var stateDir = ReviewerStateDir(config);
+        var resume   = IsResume(ctx);
+        var home     = CreateLaunchHome(config, ctx.AgentId, injected, ctx.IsReviewFlow, resume, _macHost, _windowsHost, _logger);
 
         // Recorded so a failed launch can explain ITSELF — an unauthenticated agy produces no `init`,
         // and "the conversation id never arrived" is not a reason anyone can act on.
@@ -268,10 +274,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             cwd: ctx.Worktree.Path,
             launchDeadline: TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerLaunchTimeoutSeconds)),
             turnDeadline: TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerTurnTimeoutSeconds)),
-            // Disposal, not disk hygiene: the home holds the reviewer's own conversation JSONL — the
-            // caller's diff, source excerpts and findings. The daemon-epoch sweep is the crash
-            // backstop, not the disposal path.
-            onDisposed: () => AntigravityReviewerHome.Delete(home, stateDir, _logger),
+            onDisposed: HomeDisposal(ctx, home, stateDir, _logger),
             journal: ctx.Journal,
             resumeConversationId: ctx.ResumeSessionId);
 
@@ -287,12 +290,16 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerLaunchTimeoutSeconds)), time);
         using var launchDeadline = CancellationTokenSource.CreateLinkedTokenSource(ct, launchCap.Token);
 
-        try {
-            // A dispose racing this launch can already have closed the turn queue; the launch still
-            // proceeds to the barrier below, which is where that shows up as a real failure.
-            try { await runtime.SendUserInputAsync(ctx.Prompt ?? "").ConfigureAwait(false); }
-            catch (InputNotAdmittedException ex) { _logger.LogDebug(ex, "Antigravity: initial prompt not queued — the runtime is already being torn down."); }
+        // A dispose racing this launch can already have closed the turn queue; a first launch still
+        // proceeds to the barrier below, which is where that shows up as a real failure.
+        try { await runtime.SendUserInputAsync(ctx.Prompt ?? "").ConfigureAwait(false); }
+        catch (InputNotAdmittedException ex) { _logger.LogDebug(ex, "Antigravity: initial prompt not queued — the runtime is already being torn down."); }
 
+        // A resume already knows its id, and its turn is held until the orchestrator releases it; the
+        // orchestrator then judges the reopen by the runtime's Reopening.
+        if (resume) return new HostedRuntimeStart(runtime, McpConfigPath: null, Transcript: runtime);
+
+        try {
             // The ordering guarantee. SendUserInputAsync returns as soon as the turn is enqueued, and
             // WaitForTurnIdleAsync is not a substitute (its enqueue→gate hand-off is itself async), so
             // this barrier is the only thing standing between the orchestrator and a transcript bound
@@ -304,6 +311,8 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
             // nobody downstream will ever dispose for us. DisposeAsync does both (it terminates, joins
             // the worker, then runs onDisposed).
             await runtime.DisposeAsync().ConfigureAwait(false);
+
+            if (!ctx.IsReviewFlow) ReleaseResumeState(ctx.AgentId);
 
             // A genuine shutdown propagates AS a cancellation. Dressing it up as a launch failure
             // would put a coded reviewer error in the record for every agent in flight when the
@@ -320,24 +329,39 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         return new HostedRuntimeStart(runtime, McpConfigPath: null, Transcript: runtime);
     }
 
-    /// <summary>The per-launch home, ready for a turn. The launch and the live containment check both build
-    /// it here, so the check certifies the home a launch actually gets.</summary>
+    /// <summary>Whether this launch reopens a hosted agent's conversation. A reviewer always starts afresh.</summary>
+    internal static bool IsResume(RuntimeStartContext ctx) => !ctx.IsReviewFlow && ctx.ResumeSessionId is not null;
+
+    /// <summary>What a runtime does with its home once its children are confirmed gone: a reviewer's goes, since it
+    /// holds review context; a hosted agent's stays for <see cref="AntigravityAgentHome.Release"/>.</summary>
+    internal static Action HomeDisposal(RuntimeStartContext ctx, string home, string stateDir, ILogger log) =>
+        ctx.IsReviewFlow ? () => AntigravityReviewerHome.Delete(home, stateDir, log) : () => AntigravityAgentHome.Vacate(home);
+
+    /// <summary>The launch's home, ready for a turn: a reviewer's per launch, a hosted agent's per agent and reused
+    /// when <paramref name="resume"/>, and in use until its runtime vacates it. The launch and the live containment
+    /// check both build it here, so the check certifies the home a launch actually gets.</summary>
     internal static string CreateLaunchHome(
             DaemonConfig config, string agentId, IReadOnlyList<AcpMcpServerSpec> injected, bool reviewFlow,
-            bool macHost, bool windowsHost, ILogger log) {
+            bool resume, bool macHost, bool windowsHost, ILogger log) {
+        var stateDir = ReviewerStateDir(config);
+
         // The grant is review-only for the same reason the result channel is: a hosted launch already
         // runs with --dangerously-skip-permissions, so an allow-rule for it would be dead config, and
         // its injected servers are a caller's rather than a review definition's.
-        var home = AntigravityReviewerHome.Create(
-            ReviewerStateDir(config), config.DaemonEpoch ?? "unpinned", agentId, injected,
-            grantInjectedMcpTools: reviewFlow, log);
+        var home = reviewFlow
+            ? AntigravityReviewerHome.Create(stateDir, config.DaemonEpoch ?? "unpinned", agentId, injected,
+                grantInjectedMcpTools: true, log)
+            : AntigravityReviewerHome.CreateAt(stateDir, AntigravityAgentHome.PathFor(stateDir, agentId), injected,
+                grantInjectedMcpTools: false, reuse: resume, log);
 
         // Created here rather than left to agy: the temp and profile directories the environment names
         // must exist before the child writes into them, and they sit inside the home so they inherit its
         // restriction and are removed with it.
         foreach (var dir in LaunchDirectoriesIn(home, windowsHost)) Directory.CreateDirectory(dir);
 
-        if (macHost) AntigravityHomeKeychain.Apply(config.Home.Path, home, log);
+        if (macHost && !Path.Exists(Path.Combine(home, "Library", "Keychains"))) AntigravityHomeKeychain.Apply(config.Home.Path, home, log);
+
+        if (!reviewFlow) AntigravityAgentHome.Occupy(home);
 
         return home;
     }
@@ -350,7 +374,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     /// <para>Fails closed rather than launching a reviewer with a missing or partial channel: such a
     /// reviewer starts, runs and can never report, so the flow waits for a verdict that cannot
     /// arrive.</para></summary>
-    static IReadOnlyList<AcpMcpServerSpec> BuildReviewFlowMcp(RuntimeStartContext ctx) {
+    internal static IReadOnlyList<AcpMcpServerSpec> BuildReviewFlowMcp(RuntimeStartContext ctx) {
         // A blank agent id would still yield a non-empty server list and slip past a count-only guard,
         // so all three result-channel inputs are checked — a dead channel wedges the round.
         if (string.IsNullOrWhiteSpace(ctx.ServerUrl) || string.IsNullOrWhiteSpace(ctx.CapacitorPath)

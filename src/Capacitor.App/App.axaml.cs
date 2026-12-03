@@ -1306,6 +1306,7 @@ public partial class App : Application {
         var localMachine = new LocalMachine(new MachineId(_config));
         var machineId = localMachine.Id;
         var sessionHttp = ServerHttp(profiles);
+        serverLane.LaunchFailureDetailsFetch = ServerLaunchFailureHttp.Details(sessionHttp, profiles);
         var remoteAgents = new RemoteAgentsService(
             serverLane, RemoteAgentsService.HttpFetch(sessionHttp, profiles),
             postRename: RemoteAgentsService.HttpRename(sessionHttp, profiles),
@@ -1475,10 +1476,10 @@ public partial class App : Application {
         Func<FeedbackSubmission, FeedbackMailOutcome>? feedbackMail = isLocalServer
             ? s => FeedbackMail.Send(s, SystemBrowser.Instance, Clipboard.TryCopy)
             : null;
-        Action<FeedbackCategory>? openFeedback = feedbackApi is null
+        Action<FeedbackCategory, string?>? openFeedback = feedbackApi is null
             ? null
-            : category => OpenFeedback(feedbackApi, feedbackTrailer, requestSignIn, category, feedbackMail);
-        _menuBar?.SetFeedbackAction(openFeedback);
+            : (category, message) => OpenFeedback(feedbackApi, feedbackTrailer, requestSignIn, category, message, feedbackMail);
+        _menuBar?.SetFeedbackAction(openFeedback is null ? null : category => openFeedback(category, null));
 
         var appSubject = SignedInSubject.From(serverLane.Status);
         var commands = new SessionRunActivity((key, report, ended, handoff) =>
@@ -2113,17 +2114,17 @@ public partial class App : Application {
             .StartWith(FeedbackTrailer.Build(appVersion, service.DaemonName, null, cliVersion())));
 
     internal void OpenFeedback(IFeedbackApi api, IObservable<string> trailer, Action? signIn, FeedbackCategory category,
-            Func<FeedbackSubmission, FeedbackMailOutcome>? mail = null) {
+            string? initialMessage = null, Func<FeedbackSubmission, FeedbackMailOutcome>? mail = null) {
         if (_shutdownStarted) return;
         if (_feedbackWindow is { } open) {
             if (open.WindowState == WindowState.Minimized) open.WindowState = WindowState.Normal;
             open.Activate();
-            ((FeedbackViewModel)open.DataContext!).Reopen(category);
+            ((FeedbackViewModel)open.DataContext!).Reopen(category, initialMessage);
             return;
         }
 
         var vm = new FeedbackViewModel(api, category, trailer, RuntimeInformation.OSDescription,
-            signIn: signIn, appLifetime: _shutdown.Token, mail: mail);
+            signIn: signIn, appLifetime: _shutdown.Token, mail: mail, initialMessage: initialMessage);
 
         var window = new FeedbackWindow { DataContext = vm };
         _feedbackWindow = window;
@@ -2615,7 +2616,7 @@ public partial class App : Application {
             Func<string, RemoteSessionViewModel?>? remoteWorkspaceFactory = null,
             IObservable<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>>? modelCatalog = null,
             IAttachmentUploader? uploader = null, string? appServerUrl = null,
-            Action<FeedbackCategory>? openFeedback = null, IObservable<Action?>? settingsAction = null,
+            Action<FeedbackCategory, string?>? openFeedback = null, IObservable<Action?>? settingsAction = null,
             (MainWindow Window, AppState State)? adopt = null, AppState? state = null, bool show = true,
             Action? requestSetup = null, HistoryImportRun? historyImport = null,
             IObservable<bool>? backgroundPriority = null, IObservable<ReloadState?>? reloadState = null,
@@ -2697,7 +2698,8 @@ public partial class App : Application {
             retryListing: remoteAgents is null ? null : remoteAgents.RefreshDaemonsAsync, readings: readings,
             branches: new GitBranchReader(new ProcessRunner(time), time),
             pickers: pickers,
-            launchFailed: agentId => vm?.CloseFailedLaunch(agentId)) {
+            launchFailed: agentId => vm?.CloseFailedLaunch(agentId),
+            openFeedback: openFeedback, launchFailureDetails: lane is null ? null : lane.GetLaunchFailureDetailsAsync) {
                 LocalStack = localStack, UsageNotice = usageNotice, NextWork = nextWorkBand,
                 OpenFolderPrivacySettings = OperatingSystem.IsMacOS() ? () => MacPrivacySettings.OpenFilesAndFolders(new ShellUrlOpener()) : null,
             };
@@ -2780,7 +2782,7 @@ public partial class App : Application {
             originOf: originOf, remoteWorkspaceFactory: remoteWorkspaceFactory, directory: resolvedDirectory,
             serverWorkspaceFactory: serverWorkspaceFactory, sessions: sessions,
             searchFactory: searchFactory, appServerUrl: appServerUrl,
-            openFeedback: openFeedback, opener: new ShellUrlOpener(), requestSignIn: requestSignIn,
+            openFeedback: openFeedback is null ? null : category => openFeedback(category, null), opener: new ShellUrlOpener(), requestSignIn: requestSignIn,
             settingsAction: settingsAction, requestSetup: requestSetup, historyImport: historyImport,
             backgroundPriority: backgroundPriority, reloadState: reloadState, isReloading: isReloading, reloadDaemon: reloadDaemon, openLaunchApprovals: openLaunchApprovals,
             movingToWindowsService: movingToWindowsService) {

@@ -48,6 +48,11 @@ sealed class SpyHostedAgentRuntimeFactory(string vendor) : IHostedAgentRuntimeFa
 
     public FakeHostedAgentRuntime? LastRuntime { get; private set; }
 
+    /// <summary>Every agent whose resume state the orchestrator released, in order.</summary>
+    public System.Collections.Concurrent.ConcurrentQueue<string> Released { get; } = new();
+
+    public void ReleaseResumeState(string agentId) => Released.Enqueue(agentId);
+
     public bool IsAvailable() => true;
 
     /// <summary>Runs at the instant the runtime would start, before anything the launch does

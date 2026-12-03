@@ -1495,8 +1495,8 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         }
     }
 
-    public virtual Task LaunchFailedAsync(string agentId, string reason)
-        => _hub.InvokeAsync("LaunchFailed", new LaunchFailed(agentId, reason), cancellationToken: _ct);
+    public virtual Task LaunchFailedAsync(string agentId, string reason, string? details = null)
+        => _hub.InvokeAsync("LaunchFailed", new LaunchFailed(agentId, reason, details), cancellationToken: _ct);
 
     /// <summary>
     /// Tells the server to end the AgentSession for a daemon-hosted agent. Used when

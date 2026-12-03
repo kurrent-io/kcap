@@ -2550,9 +2550,12 @@ public readonly record struct AgentUnregistered(
         bool?   WorktreeRemoved    = null
     );
 
+/// <param name="Details">Diagnostics for the user who launched the agent, served to no one else; a server that predates it ignores the field.</param>
 public readonly record struct LaunchFailed(
         string AgentId,
-        string Reason
+        string Reason,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? Details = null
     );
 
 public readonly record struct TerminalOutput(
