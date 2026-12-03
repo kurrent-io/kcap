@@ -641,7 +641,7 @@ internal sealed partial class CodexLauncher(
     static string TomlString(string value) => CodexToml.Quote(value);
 
     /// <summary>Codex's startup update prompt defaults to "Update now", so the first Enter a hosted agent receives runs
-    /// Codex's installer and the agent exits. The key arrived in Codex 0.64, below every Codex these launches accept.</summary>
+    /// Codex's installer and the agent exits. Codex reads the key from 0.64 on; an older Codex ignores an unknown config key.</summary>
     static void SkipUpdateCheck(List<string> args) {
         args.Add("-c");
         args.Add("check_for_update_on_startup=false");
