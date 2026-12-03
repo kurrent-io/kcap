@@ -870,6 +870,12 @@ internal partial class AgentOrchestrator {
     readonly Dictionary<string, ResumeAttempt> _resumeAttempts = new(StringComparer.Ordinal);
     readonly List<ResumeLedgerEntry> _resumeOrder = [];
     readonly List<(ResumeLedgerEntry Entry, string Reason)> _interruptedAtBoot = [];
+
+    /// <summary>Entries boot interrupted because the reaper could not yet prove their predecessor's process gone;
+    /// each resumes once it can.</summary>
+    readonly ConcurrentDictionary<string, byte> _awaitingPredecessor = new(StringComparer.Ordinal);
+
+    int _bootInterruptsReported;
     string[] _ledgerWorktrees = [];
     string[] _ledgerAgentIds  = [];
 
@@ -1178,7 +1184,7 @@ internal partial class AgentOrchestrator {
 
             var reason = !_config.AutoResume                                 ? "auto_resume_off"
                        : _config.ResumeMaxAge > TimeSpan.Zero && now - LastAlive(entry, beat) > _config.ResumeMaxAge ? "too_old"
-                       : blocked.Contains(entry.AgentId)                     ? "predecessor_process_unresolved"
+                       : blocked.Contains(entry.AgentId)                     ? PredecessorProcessUnresolved
                        : !Directory.Exists(entry.Launch.WorktreePath)        ? "worktree_missing"
                        :                                                       null;
 
@@ -1188,6 +1194,7 @@ internal partial class AgentOrchestrator {
             } else {
                 InterruptEntry(entry.AgentId, reason);
                 _interruptedAtBoot.Add((entry, reason));
+                if (reason == PredecessorProcessUnresolved && entry.Participant is null) _awaitingPredecessor[entry.AgentId] = 0;
             }
         }
     }
@@ -1407,6 +1414,9 @@ internal partial class AgentOrchestrator {
             foreach (var (entry, reason) in _participantFailuresAtBoot)
                 await FailParticipantAsync(entry, reason, null, ct);
 
+            // Only now may a resume follow the failure each of these reported.
+            Volatile.Write(ref _bootInterruptsReported, 1);
+
             if (_resumeCandidates.Values.Any(e => e.Participant is not null)) _ = ObserveDeadlineAsync(ct);
 
             await Task.WhenAll(_resumeOrder.Select(entry => RunResumeThroughLaneAsync(entry, ct)));
@@ -1523,11 +1533,31 @@ internal partial class AgentOrchestrator {
         return Task.FromResult("resuming");
     }
 
+    const string PredecessorProcessUnresolved = "predecessor_process_unresolved";
+
+    /// <summary>Resumes each entry boot interrupted on an unresolved predecessor whose process the reaper has
+    /// since proven gone, as an operator's retry would. Never throws.</summary>
+    internal async Task ResumeUnblockedPredecessorsAsync() {
+        if (Volatile.Read(ref _bootInterruptsReported) == 0 || _awaitingPredecessor.IsEmpty) return;
+
+        var blocked = (_orphanReaper?.BlockedCandidates() ?? []).Select(c => c.AgentId).ToHashSet(StringComparer.Ordinal);
+
+        foreach (var agentId in _awaitingPredecessor.Keys) {
+            if (blocked.Contains(agentId) || !_awaitingPredecessor.TryRemove(agentId, out _)) continue;
+
+            try {
+                LogPredecessorResolved(agentId, await ResumeInterruptedAsync(agentId, _shutdownCts.Token));
+            } catch (Exception ex) {
+                LogResumeFailed(ex, agentId);
+            }
+        }
+    }
+
     /// <summary>Why a retry must not run: a second process beside one the reaper could not prove gone, or a
     /// rewrite of an entry whose schema this daemon does not know.</summary>
     string? ResumeBlockedReason(ResumeLedgerEntry entry) =>
         entry.LastError == ResumeLedgerStore.NewerSchemaReason ? ResumeLedgerStore.NewerSchemaReason
-      : _orphanReaper?.BlockedCandidates().Any(c => c.AgentId == entry.AgentId) == true ? "predecessor_process_unresolved"
+      : _orphanReaper?.BlockedCandidates().Any(c => c.AgentId == entry.AgentId) == true ? PredecessorProcessUnresolved
       : null;
 
     /// <summary>Native resume, then kcap continue, then interrupted.</summary>
@@ -2221,6 +2251,9 @@ internal partial class AgentOrchestrator {
         ResumeOutcome.Stopped   => "was stopped before it came back",
         _                       => reason is { Length: > 0 } ? $"was not resumed ({reason})" : "was not resumed",
     };
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Resume: agent {AgentId}'s predecessor process is gone; retried its resume ({Result})")]
+    partial void LogPredecessorResolved(string agentId, string result);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Resume: agent {AgentId} {Outcome}")]
     partial void LogResumeOutcome(string agentId, string outcome);

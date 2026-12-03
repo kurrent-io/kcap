@@ -2274,7 +2274,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         if (_orphanReaper is null) return;
         if (Interlocked.CompareExchange(ref _orphanSweepRunning, 1, 0) != 0) return; // a sweep is already in flight
 
-        try { await _orphanReaper.ReapOnceAsync(ct); }
+        try {
+            await _orphanReaper.ReapOnceAsync(ct);
+            await ResumeUnblockedPredecessorsAsync();
+        }
         catch (OperationCanceledException) when (ct.IsCancellationRequested) { }
         catch (Exception ex) { _logger.LogWarning(ex, "OrphanReaper sweep faulted — continuing"); }
         finally { Interlocked.Exchange(ref _orphanSweepRunning, 0); }

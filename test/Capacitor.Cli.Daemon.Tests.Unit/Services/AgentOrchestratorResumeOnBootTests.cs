@@ -1444,6 +1444,26 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Orch.ResumingClaims()).IsEmpty();
     }
 
+    /// <summary>Once the reaper proves the old process gone, the entry it blocked at boot resumes with no retry.</summary>
+    [Test]
+    public async Task An_entry_blocked_on_its_predecessor_resumes_once_the_reaper_clears_it() {
+        var f = Build();
+        await using var _ = f.Orch;
+        Entry(f, "ambiguous-3");
+        f.Orch.WritePidRecordForTest(new AgentPidRecord(
+            "ambiguous-3", 999_999, "", PidIdentityKind.IdentityUnavailable, "Default", "cursor", null, null,
+            f.Orch.DaemonIdForTest, "previous-epoch", TimeProvider.System.GetUtcNow()));
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        await Assert.That(f.Factory.Contexts).IsEmpty();
+
+        await f.Orch.ReapOrphansOnceAsync();
+
+        await WaitHarness.PollUntilAsync(() => f.Factory.Contexts.Count == 1);
+        await Assert.That(f.Orch.ResumeLedger!.TryRead("ambiguous-3")!.State).IsNotEqualTo(ResumeState.Interrupted);
+    }
+
     /// <summary>The reaper could not prove the old process gone, so an operator's retry would run a second
     /// process on the session.</summary>
     [Test]
