@@ -54,12 +54,12 @@ public class SteeringPermissionRouteTests {
         }
 
         /// <summary>A hook's request, left waiting on its connection.</summary>
-        public async Task<Socket> SendAsync(string json, CancellationToken ct) {
+        public async Task<Socket> SendAsync(string json, CancellationToken ct, string path = "/permission") {
             var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
             await socket.ConnectAsync(new UnixDomainSocketEndPoint(_socket), ct);
             var body = Encoding.UTF8.GetBytes(json);
             await using var stream = new NetworkStream(socket, ownsSocket: false);
-            byte[] request = [.. Encoding.ASCII.GetBytes($"POST /permission HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\n\r\n"), .. body];
+            byte[] request = [.. Encoding.ASCII.GetBytes($"POST {path} HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\n\r\n"), .. body];
             await stream.WriteAsync(request, ct);
 
             return socket;
@@ -136,6 +136,48 @@ public class SteeringPermissionRouteTests {
         await WaitUntil(() => rig.Server.Responds.Count == 1, "the card is resolved");
         await Assert.That(rig.Server.Responds[0].Decision.Behavior).IsEqualTo(ServerConnection.AbandonedInteractionOutcome);
         await Assert.That(rig.Server.TerminalAnswers).IsEmpty();
+    }
+
+    /// <summary>The call ran, so the terminal allowed it: the hook is told nothing, and the server hears the terminal's
+    /// answer.</summary>
+    [Test]
+    public async Task A_finished_call_its_hook_reports_was_allowed_at_the_terminal() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        rig.Server.AwaitScript = (_, ct) => Never(ct);
+        await rig.AttachAsync();
+
+        using var hook = await rig.SendAsync(Prompt, cts.Token);
+        await rig.WaitHeldAsync();
+        var sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        using var settled = await rig.SendAsync(
+            $$$"""{"session_id":"{{{Canonical}}}","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"},"sent_at":{{{sentAt}}}}""",
+            cts.Token, "/settled");
+
+        await Assert.That(await AnswerOf(settled, cts.Token)).IsEqualTo(("200", "{}"));
+        await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", """{"taken":true}"""));
+        await WaitUntil(() => rig.Server.TerminalAnswers.Count == 1, "the terminal's answer is reported");
+        await Assert.That(rig.Server.TerminalAnswers.Single()).IsEqualTo((Canonical, "srv-1", "allow"));
+        await Assert.That(rig.Server.Responds).IsEmpty();
+    }
+
+    /// <summary>A turn's end says nothing of how the terminal answered, so the server settles the prompt from the
+    /// transcript.</summary>
+    [Test]
+    public async Task A_turn_end_its_hook_reports_withdraws_the_prompt_and_tells_the_server_nothing() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        rig.Server.AwaitScript = (_, ct) => Never(ct);
+        await rig.AttachAsync();
+
+        using var hook = await rig.SendAsync(Prompt, cts.Token);
+        await rig.WaitHeldAsync();
+        using var settled = await rig.SendAsync($$"""{"session_id":"{{Canonical}}"}""", cts.Token, "/settled");
+
+        await Assert.That(await AnswerOf(settled, cts.Token)).IsEqualTo(("200", "{}"));
+        await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", """{"taken":true}"""));
+        await Assert.That(rig.Server.TerminalAnswers).IsEmpty();
+        await Assert.That(rig.Server.Responds).IsEmpty();
     }
 
     [Test]

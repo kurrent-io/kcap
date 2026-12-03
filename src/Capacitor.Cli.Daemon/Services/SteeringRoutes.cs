@@ -2,14 +2,14 @@ using System.Collections.Frozen;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
-using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Claude;
 
 namespace Capacitor.Cli.Daemon.Services;
 
 /// <summary>
-/// The steering socket's routes. The kcap-steering mod calls every one but <c>/permission</c>, which the session's
-/// permission hook calls. A body that is not what a route takes is answered 400 <c>invalid_request</c>; every other
+/// The steering socket's routes. The kcap-steering mod calls every one but <c>/permission</c> and <c>/settled</c>, which
+/// the session's hooks call. A body that is not what a route takes is answered 400 <c>invalid_request</c>; every other
 /// answer is 200, except <c>/next</c> with nothing to hand over, which is 204, and a report the daemon could not save,
 /// which is 503 <c>not_saved</c>: the mod keeps a report through any 5xx and sends it again.
 /// </summary>
@@ -42,6 +42,7 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
             ["/undelivered"] = UndeliveredAsync,
             ["/detach"]      = DetachAsync,
             ["/permission"]  = PermissionAsync,
+            ["/settled"]     = SettledAsync,
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
     async Task<SteeringHttpResponse> AttachAsync(SteeringHttpRequest request, CancellationToken ct) {
@@ -111,19 +112,7 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
     /// <summary>Holds the prompt while the hook waits, when the session's owner may answer it remotely; the hook going
     /// away withdraws it.</summary>
     async Task<SteeringHttpResponse> PermissionAsync(SteeringHttpRequest request, CancellationToken ct) {
-        JsonNode? node;
-
-        try {
-            node = JsonNode.Parse(request.Body);
-        } catch (JsonException) {
-            return Invalid;
-        }
-
-        if (node is not JsonObject body || body["session_id"] is not JsonValue sessionValue
-         || !sessionValue.TryGetValue<string>(out var session) || !Guid.TryParse(session, out _))
-            return Invalid;
-
-        var canonical = SessionIds.Canonical(session)!;
+        if (ReadHook(request) is not var (body, canonical)) return Invalid;
 
         if (permissions is null || attachments.SteeredBy(canonical) is not (var agentId, var processKey)) return NotTaken;
 
@@ -141,6 +130,29 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
                 SteeringJsonContext.Default.SteeringPermissionReply);
         } finally {
             Interlocked.Decrement(ref _held);
+        }
+    }
+
+    /// <summary>The session's hook reporting a finished call, or with no call a finished turn: what the daemon held for it
+    /// was answered at the terminal.</summary>
+    Task<SteeringHttpResponse> SettledAsync(SteeringHttpRequest request, CancellationToken ct) {
+        if (ReadHook(request) is not var (body, canonical) || LocalPermissionBridge.ReadToolSettled(body, canonical) is not { } notice)
+            return Task.FromResult(Invalid);
+
+        permissions?.SettleSteered(ModAttachments.AgentIdFor(canonical), notice);
+
+        return Task.FromResult(new SteeringHttpResponse(200, Done));
+    }
+
+    /// <summary>A hook's body, in the hosted bridge's snake_case shape, with its session's canonical id.</summary>
+    static (JsonObject Body, string Canonical)? ReadHook(SteeringHttpRequest request) {
+        try {
+            return JsonNode.Parse(request.Body) is JsonObject body && body["session_id"] is JsonValue session && session.TryGetValue<string>(out var id)
+                && PermissionWire.Canonical(id) is { } canonical
+                ? (body, canonical)
+                : null;
+        } catch (JsonException) {
+            return null;
         }
     }
 

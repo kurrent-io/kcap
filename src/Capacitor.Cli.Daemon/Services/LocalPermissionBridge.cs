@@ -1252,12 +1252,23 @@ internal sealed partial class LocalPermissionBridge(
     async Task HandleToolSettledAsync(HttpListenerContext context, string path) {
         if (await ReadRelayAsync(context, path, ToolSettledSuffix, reviewerAllowed: false) is not (var node, var sessionId, _)) return;
 
-        if (!TryScope(node, "tool_use_id", PermissionWire.MaxToolUseIdBytes, out var toolUseId)
-         || !TryScope(node, "subagent_id", PermissionWire.MaxAgentIdBytes, out var subagentId)) {
+        if (ReadToolSettled(node, sessionId) is not { } notice) {
             Close(context, 400);
 
             return;
         }
+
+        var attributed = AttributeHandler?.Invoke(new PermissionAttribution(Str(node, "agent_id"), sessionId, Str(node, "cwd")));
+        if (attributed is { } agent) ToolSettledHandler?.Invoke(agent.AgentId, notice);
+
+        Close(context, 204);
+    }
+
+    /// <summary>A hook's tool-settled body, or null when an id in it is not one a prompt could have been held under.</summary>
+    internal static ToolSettledNotice? ReadToolSettled(JsonObject node, string sessionId) {
+        if (!TryScope(node, "tool_use_id", PermissionWire.MaxToolUseIdBytes, out var toolUseId)
+         || !TryScope(node, "subagent_id", PermissionWire.MaxAgentIdBytes, out var subagentId))
+            return null;
 
         // Only a match key, never a scope: a name or input past the prompt's own caps was never
         // held, so it is dropped and the notice still retires by id.
@@ -1269,12 +1280,11 @@ internal sealed partial class LocalPermissionBridge(
         var sentAt = node["sent_at"] is JsonValue stamp && stamp.TryGetValue<long>(out var ms) && ms > 0
             ? DateTimeOffset.FromUnixTimeMilliseconds(ms) : (DateTimeOffset?)null;
 
-        var attributed = AttributeHandler?.Invoke(new PermissionAttribution(Str(node, "agent_id"), sessionId, Str(node, "cwd")));
-        if (attributed is { } agent)
-            ToolSettledHandler?.Invoke(agent.AgentId, new ToolSettledNotice(sessionId, toolUseId, subagentId, toolName, toolInput, sentAt));
-
-        Close(context, 204);
+        return new ToolSettledNotice(sessionId, toolUseId, subagentId, toolName, toolInput, sentAt);
     }
+
+    /// <summary>A steered session's hook reported a finished call or turn under the attached agent.</summary>
+    internal void SettleSteered(string agentId, ToolSettledNotice notice) => _broker.WithdrawSettled(agentId, notice);
 
     /// A Claude subagent's hook reporting the subagent alive or gone: <c>/{token}/claude/subagent</c>
     /// with <c>session_id</c>, <c>subagent_id</c>, <c>live</c>, and the <c>agent_id</c>/<c>cwd</c> the

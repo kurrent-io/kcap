@@ -203,6 +203,13 @@ internal sealed class PermissionPromptBroker {
         }
     }
 
+    /// <summary>What a hook's notice retires: the call it names, or with no call the turn it ended.</summary>
+    public void WithdrawSettled(string agentId, ToolSettledNotice notice) {
+        if (notice.ToolUseId is { } toolUseId)
+            TryWithdrawTool(agentId, notice.SessionId, toolUseId, notice.SubagentId, notice.ToolName, notice.ToolInput, notice.SentAt);
+        else WithdrawTurn(agentId, notice.SessionId, notice.SubagentId, notice.SentAt);
+    }
+
     /// <summary>A steered session's attachment ended, so nothing can answer what it held. Unlike
     /// <see cref="WithdrawForAgent"/>, the agent may register prompts again: an attached agent's id is its session's,
     /// and the session attaches again under it.</summary>

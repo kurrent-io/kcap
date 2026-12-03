@@ -325,6 +325,10 @@ public class SteeringEndpointTests {
     [Arguments("/permission", """{"tool_name":"Bash"}""")]
     [Arguments("/permission", """{"session_id":"not-a-session","tool_name":"Bash"}""")]
     [Arguments("/permission", """{"session_id":42,"tool_name":"Bash"}""")]
+    [Arguments("/settled", "not json")]
+    [Arguments("/settled", """{"tool_use_id":"toolu_1"}""")]
+    [Arguments("/settled", """{"session_id":"0f8fad5b-d9cb-469f-a165-70867728950e","tool_use_id":42}""")]
+    [Arguments("/settled", """{"session_id":"0f8fad5b-d9cb-469f-a165-70867728950e","subagent_id":""}""")]
     public async Task A_body_a_route_does_not_take_is_refused(string path, string body) {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var server = new CaptureServerConnection();
