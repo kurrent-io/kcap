@@ -1247,6 +1247,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(AgentRunHeartbeat))]
 [JsonSerializable(typeof(PermissionDecision))]
 [JsonSerializable(typeof(HostedPermissionRequest))]
+[JsonSerializable(typeof(PermissionAnsweredAtTerminalRequest))]
 [JsonSerializable(typeof(PermissionResolution))]
 [JsonSerializable(typeof(EndAgentSessionResult))]
 [JsonSerializable(typeof(MachineIdFile))]

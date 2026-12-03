@@ -20,6 +20,9 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
 
     public ModAttachmentRecord Attachment { get { lock (_gate) return _attachment; } }
 
+    /// <summary>Whether the server, on its latest registration, let the owner answer the prompts held for this agent.</summary>
+    public bool RemoteApprovals { get; set; }
+
     public string AgentId => Attachment.AgentId;
 
     public string ProcessKey => Attachment.ProcessKey;

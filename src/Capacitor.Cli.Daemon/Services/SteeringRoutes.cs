@@ -1,17 +1,20 @@
 using System.Collections.Frozen;
 using System.Text.Json;
+using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Harness.Claude;
 
 namespace Capacitor.Cli.Daemon.Services;
 
 /// <summary>
-/// The steering socket's routes, which the kcap-steering mod is the only client of. A body that is not what a route
-/// takes is answered 400 <c>invalid_request</c>; every other answer is 200, except <c>/next</c> with nothing to hand
-/// over, which is 204, and a report the daemon could not save, which is 503 <c>not_saved</c>: the mod keeps a report
-/// through any 5xx and sends it again.
+/// The steering socket's routes. The kcap-steering mod calls every one but <c>/permission</c>, which the session's
+/// permission hook calls. A body that is not what a route takes is answered 400 <c>invalid_request</c>; every other
+/// answer is 200, except <c>/next</c> with nothing to hand over, which is 204, and a report the daemon could not save,
+/// which is 503 <c>not_saved</c>: the mod keeps a report through any 5xx and sends it again.
 /// </summary>
-internal sealed class SteeringRoutes(ModAttachments attachments) {
+/// <param name="permissions">Absent, every prompt is handed back to its terminal.</param>
+internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermissionBridge? permissions = null) {
     static readonly byte[] Done = "{}"u8.ToArray();
 
     static readonly SteeringHttpResponse Invalid = SteeringHttpResponse.Error(400, "invalid_request");
@@ -23,6 +26,14 @@ internal sealed class SteeringRoutes(ModAttachments attachments) {
 
     const int MaxReason = 100;
 
+    /// <summary>How many prompts may wait here at once: half the socket's connections, so the mods' polls always find
+    /// one.</summary>
+    internal const int MaxHeldPrompts = 8;
+
+    static readonly SteeringHttpResponse NotTaken = Json(new SteeringPermissionReply(false), SteeringJsonContext.Default.SteeringPermissionReply);
+
+    int _held;
+
     public IReadOnlyDictionary<string, Func<SteeringHttpRequest, CancellationToken, Task<SteeringHttpResponse>>> Table() =>
         new Dictionary<string, Func<SteeringHttpRequest, CancellationToken, Task<SteeringHttpResponse>>>(StringComparer.Ordinal) {
             ["/attach"]      = AttachAsync,
@@ -30,6 +41,7 @@ internal sealed class SteeringRoutes(ModAttachments attachments) {
             ["/link"]        = LinkAsync,
             ["/undelivered"] = UndeliveredAsync,
             ["/detach"]      = DetachAsync,
+            ["/permission"]  = PermissionAsync,
         }.ToFrozenDictionary(StringComparer.Ordinal);
 
     async Task<SteeringHttpResponse> AttachAsync(SteeringHttpRequest request, CancellationToken ct) {
@@ -94,6 +106,42 @@ internal sealed class SteeringRoutes(ModAttachments attachments) {
         await attachments.DetachAsync(agentId, body.ProcessKey);
 
         return new SteeringHttpResponse(200, Done);
+    }
+
+    /// <summary>Holds the prompt while the hook waits, when the session's owner may answer it remotely; the hook going
+    /// away withdraws it.</summary>
+    async Task<SteeringHttpResponse> PermissionAsync(SteeringHttpRequest request, CancellationToken ct) {
+        JsonNode? node;
+
+        try {
+            node = JsonNode.Parse(request.Body);
+        } catch (JsonException) {
+            return Invalid;
+        }
+
+        if (node is not JsonObject body || body["session_id"] is not JsonValue sessionValue
+         || !sessionValue.TryGetValue<string>(out var session) || !Guid.TryParse(session, out _))
+            return Invalid;
+
+        var canonical = SessionIds.Canonical(session)!;
+
+        if (permissions is null || attachments.SteeredBy(canonical) is not (var agentId, var processKey)) return NotTaken;
+
+        if (Interlocked.Increment(ref _held) > MaxHeldPrompts) {
+            Interlocked.Decrement(ref _held);
+
+            return NotTaken;
+        }
+
+        try {
+            var (taken, output) = await permissions.HoldSteeredAsync(
+                agentId, canonical, body, () => attachments.HoldsAs(agentId, processKey), request.Closed, ct);
+
+            return Json(new SteeringPermissionReply(taken, output is null ? null : JsonElement.Parse(output)),
+                SteeringJsonContext.Default.SteeringPermissionReply);
+        } finally {
+            Interlocked.Decrement(ref _held);
+        }
     }
 
     static T? Read<T>(SteeringHttpRequest request, JsonTypeInfo<T> type) where T : class {

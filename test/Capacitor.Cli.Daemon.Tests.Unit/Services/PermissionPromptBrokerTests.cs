@@ -491,7 +491,7 @@ public class PermissionPromptBrokerTests {
     public async Task A_withdrawal_on_transcript_evidence_is_still_owed_the_call() {
         var broker = new PermissionPromptBroker();
         _ = broker.Register(Dto("r1", input: """{"command":"ls"}"""));
-        broker.TrySettle("r1", PermissionSettlements.DenyDecision, "withdrawn", "tool_settled");
+        broker.TrySettle("r1", PermissionSettlements.DenyDecision, "withdrawn", PermissionSettlements.SourceTranscript);
         var later = broker.Register(Dto("r2", input: """{"command":"ls"}"""));
 
         await Assert.That(broker.TryWithdrawTool("a1", "s1", "toolu_1", toolName: "Bash", toolInput: Json("""{"command":"ls"}"""))).IsFalse();
@@ -580,9 +580,40 @@ public class PermissionPromptBrokerTests {
 
         var settled = await WaitBounded(main, "main turn withdrawn");
         await Assert.That(settled.Outcome).IsEqualTo("withdrawn");
-        await Assert.That(settled.Source).IsEqualTo("tool_settled");
+        await Assert.That(settled.Source).IsEqualTo("turn_ended");
         await Assert.That(sub.IsCompleted).IsFalse();
         await Assert.That(broker.PendingSnapshot().Single().RequestId).IsEqualTo("r2");
+    }
+
+    /// A steered session attaches again under the same agent id, so ending its attachment withdraws
+    /// what it held without barring the agent's later prompts.
+    [Test]
+    public async Task An_ended_attachment_withdraws_its_prompts_and_its_agent_may_prompt_again() {
+        var broker = new PermissionPromptBroker();
+        var held   = broker.Register(Dto("r1", "a1", input: """{"command":"ls"}"""));
+        var other  = broker.Register(Dto("r2", "a2"));
+
+        await Assert.That(broker.WithdrawAttachment("a1")).IsEqualTo(1);
+
+        var settled = await WaitBounded(held, "attachment withdrawn");
+        await Assert.That(settled.Outcome).IsEqualTo("withdrawn");
+        await Assert.That(settled.Source).IsEqualTo("agent_gone");
+        await Assert.That(other.IsCompleted).IsFalse();
+        await Assert.That(broker.OwedCountForTesting).IsEqualTo(0);
+        await Assert.That(broker.Register(Dto("r3", "a1")).IsCompleted).IsFalse();
+    }
+
+    /// A call whose hook went away was refused at its terminal and never runs, so no notice of it
+    /// comes: the next identical call's notice is that call's own.
+    [Test]
+    public async Task A_settlement_for_a_call_that_never_ran_owes_nothing() {
+        var broker = new PermissionPromptBroker();
+        _ = broker.Register(Dto("r1", input: """{"command":"ls"}"""));
+        broker.TrySettle("r1", PermissionSettlements.DenyDecision, "withdrawn", PermissionSettlements.SourceHookGone, owesCall: false);
+        var later = broker.Register(Dto("r2", input: """{"command":"ls"}"""));
+
+        await Assert.That(broker.TryWithdrawTool("a1", "s1", "toolu_1", toolName: "Bash", toolInput: Json("""{"command":"ls"}"""))).IsTrue();
+        await Assert.That(later.IsCompleted).IsTrue();
     }
 
     [Test]

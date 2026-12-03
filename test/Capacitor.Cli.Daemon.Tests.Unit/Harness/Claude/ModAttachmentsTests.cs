@@ -164,6 +164,50 @@ public class ModAttachmentsTests {
         await Assert.That(server.HandoverRequests.Select(r => r.DispatchId)).IsEquivalentTo([settled, next]);
     }
 
+    /// <summary>The owner may answer a session's prompts remotely only while the server says so on the registration that
+    /// holds it; a lost connection takes that back until a registration says it again.</summary>
+    [Test]
+    public async Task A_session_is_steered_for_its_prompts_only_while_its_registration_allows_it() {
+        var server = new CaptureServerConnection { AttachedRegistrationAnswer = _ => new AgentRegisteredResponse(true, RemoteApprovals: true) };
+        await using var attachments = Attachments(server);
+        var canonical = SessionIds.Canonical(Session)!;
+        var agentId   = await AttachAsync(attachments);
+
+        await Assert.That(attachments.SteeredBy(canonical)).IsEqualTo((agentId, Key));
+
+        server.RaiseConnectionLost();
+        await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+
+        await attachments.ReRegisterAsync();
+        await Assert.That(attachments.SteeredBy(canonical)).IsEqualTo((agentId, Key));
+
+        server.AttachedRegistrationAnswer = _ => AgentRegisteredResponse.Accepted;
+        await attachments.ReRegisterAsync();
+        await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+        await Assert.That(attachments.HoldsAs(agentId, Key)).IsTrue();
+    }
+
+    /// <summary>A session's prompts are its attached process's hooks': each way that process stops being the attached one
+    /// is reported, and the same process attaching again is not.</summary>
+    [Test]
+    public async Task An_attachment_ending_is_reported_and_the_same_process_attaching_again_is_not() {
+        var server = new CaptureServerConnection();
+        await using var attachments = Attachments(server);
+        var ended = new List<string>();
+        attachments.Ended = ended.Add;
+
+        var agentId = await AttachAsync(attachments);
+        await AttachAsync(attachments);
+        await Assert.That(ended).IsEmpty();
+
+        await AttachAsync(attachments, key: OtherKey);
+        await Assert.That(ended).IsEquivalentTo([agentId]);
+        await Assert.That(attachments.HoldsAs(agentId, Key)).IsFalse();
+
+        await attachments.DetachAsync(agentId, OtherKey);
+        await Assert.That(ended).IsEquivalentTo([agentId, agentId]);
+    }
+
     [Test]
     public async Task Held_dispatches_are_dropped_when_the_connection_drops() {
         var server = new CaptureServerConnection();

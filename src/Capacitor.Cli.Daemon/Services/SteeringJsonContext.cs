@@ -10,4 +10,5 @@ namespace Capacitor.Cli.Daemon.Services;
 [JsonSerializable(typeof(SteeringDetachRequest))]
 [JsonSerializable(typeof(SteeringAttachReply))]
 [JsonSerializable(typeof(SteeringNextReply))]
+[JsonSerializable(typeof(SteeringPermissionReply))]
 internal sealed partial class SteeringJsonContext : JsonSerializerContext;

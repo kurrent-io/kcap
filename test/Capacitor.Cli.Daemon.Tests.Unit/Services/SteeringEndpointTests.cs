@@ -189,6 +189,37 @@ public class SteeringEndpointTests {
         await Assert.That(StatusOf(await RequestAsync(Ascii("POST /echo HTTP/1.1\r\n\r\n"), cts.Token))).IsEqualTo("200");
     }
 
+    /// <summary>A waiting client closing is how it says the answer is no longer wanted, and the route learns of it while
+    /// it still runs.</summary>
+    [Test]
+    public async Task A_route_learns_its_client_closed_while_it_runs() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        var entered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var learned = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var routes = new Dictionary<string, Func<SteeringHttpRequest, CancellationToken, Task<SteeringHttpResponse>>> {
+            ["/wait"] = async (request, ct) => {
+                entered.SetResult();
+                try {
+                    await Task.Delay(Timeout.Infinite, request.Closed).WaitAsync(ct);
+                } catch (OperationCanceledException) when (request.Closed.IsCancellationRequested) {
+                    learned.SetResult();
+                }
+
+                return new SteeringHttpResponse(200, "{}"u8.ToArray());
+            },
+        };
+        await using var endpoint = Endpoint(routes: routes);
+        endpoint.TryBind(out _);
+
+        var client = await ConnectAsync(cts.Token);
+        await SendAsync(client, Ascii("POST /wait HTTP/1.1\r\nContent-Length: 2\r\n\r\n{}"), cts.Token);
+        await entered.Task.WaitAsync(cts.Token);
+        client.Dispose();
+
+        await learned.Task.WaitAsync(cts.Token);
+        await Assert.That(Log.Warnings).IsEmpty();
+    }
+
     const string ModSession = "0f8fad5b-d9cb-469f-a165-70867728950e";
 
     ModAttachments Attachments(CaptureServerConnection server) =>
@@ -289,6 +320,11 @@ public class SteeringEndpointTests {
     [Arguments("/undelivered", """{"agentId":"mod-0123456789abcdef","dispatchId":"5a8f3c5e-2b9e-4c1d-9f41-6b1c2a7d8e90","outcome":"lost","reason":"stopped"}""")]
     [Arguments("/undelivered", """{"agentId":"mod-0123456789abcdef","dispatchId":"5a8f3c5e-2b9e-4c1d-9f41-6b1c2a7d8e90","outcome":"rejected","reason":"not a token"}""")]
     [Arguments("/detach", """{"processKey":"4242:start"}""")]
+    [Arguments("/permission", "not json")]
+    [Arguments("/permission", "[]")]
+    [Arguments("/permission", """{"tool_name":"Bash"}""")]
+    [Arguments("/permission", """{"session_id":"not-a-session","tool_name":"Bash"}""")]
+    [Arguments("/permission", """{"session_id":42,"tool_name":"Bash"}""")]
     public async Task A_body_a_route_does_not_take_is_refused(string path, string body) {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         var server = new CaptureServerConnection();

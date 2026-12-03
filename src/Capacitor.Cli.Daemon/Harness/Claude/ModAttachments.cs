@@ -149,6 +149,23 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// orchestrator, which holds them.</summary>
     public Func<string, int, bool> Hosts { get; set; } = static (_, _) => false;
 
+    /// <summary>Told the agent id whenever an attachment's process stops being the one attached, so nothing waits on
+    /// the prompts its hooks raised. Runs under the attachments' lock, so it must not call back in.</summary>
+    public Action<string> Ended { get; set; } = static _ => { };
+
+    /// <summary>The live attachment of the session, by its canonical id, when its owner may answer its prompts.</summary>
+    public (string AgentId, string ProcessKey)? SteeredBy(string canonicalSessionId) {
+        lock (_gate)
+            return _live.TryGetValue(AgentIdFor(canonicalSessionId), out var runtime) && runtime.RemoteApprovals
+                ? (runtime.AgentId, runtime.ProcessKey)
+                : null;
+    }
+
+    /// <summary>Whether <paramref name="processKey"/> is still the process attached as the agent.</summary>
+    public bool HoldsAs(string agentId, string processKey) {
+        lock (_gate) return _live.TryGetValue(agentId, out var runtime) && runtime.ProcessKey == processKey;
+    }
+
     bool SteeringOn => _offered && _steeringOn();
 
     /// <summary>The attached agent's id: derived from the session alone, so the same session gets the same id from any
@@ -226,7 +243,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
         var record = new ModAttachmentRecord(agentId, sessionId, processKey, replacesAgentId, _time.GetUtcNow());
 
-        if (Admit(record) is { } refused) {
+        if (Admit(record, answer.RemoteApprovals == true) is { } refused) {
             await UnregisterAsync(agentId);
 
             return SteeringAttachReply.Refusal(refused, retry: false);
@@ -340,7 +357,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// <summary>Why the registration may not stand, checked again now that the server has answered, or null once it
     /// is admitted. An agent the process carried on from leaves without an unregistration: the server ended it when this
     /// one registered, and ending it again would discard what it still waits behind.</summary>
-    string? Admit(ModAttachmentRecord record) {
+    string? Admit(ModAttachmentRecord record, bool remoteApprovals) {
         var session = SessionIds.Canonical(record.SessionId)!;
 
         // A hosted agent can learn this session while the server answers.
@@ -356,9 +373,16 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
             if (current is not null && current.ProcessKey == record.ProcessKey) {
                 current.Reattach(record);
             } else {
-                current?.DropHeld();
-                _live[record.AgentId] = NewRuntime(record);
+                // Another process: the prompts held for the one it replaces are that process's hooks'.
+                if (current is not null) {
+                    current.DropHeld();
+                    Ended(record.AgentId);
+                }
+
+                current = _live[record.AgentId] = NewRuntime(record);
             }
+
+            current.RemoteApprovals = remoteApprovals;
 
             _unregistered.Remove(record.AgentId);
             _unregisterPending.Remove(record.AgentId);
@@ -371,6 +395,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
                 if (_live.Remove(left, out var carriedFrom)) {
                     carriedFrom.DropHeld();
+                    Ended(left);
                     _unregistered.Remove(left);
                     Tombstone(left, ReplacedAnswer, retry: false, carriedFrom.ProcessKey);
                 }
@@ -735,6 +760,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         _live.Remove(runtime.AgentId);
         _unregistered.Remove(runtime.AgentId);
         runtime.DropHeld();
+        Ended(runtime.AgentId);
         Tombstone(runtime.AgentId, reason, retry, runtime.ProcessKey);
     }
 
@@ -844,7 +870,11 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
         }
 
         if (answer.Registered) {
-            lock (_gate) _unregistered.Remove(agentId);
+            lock (_gate) {
+                _unregistered.Remove(agentId);
+                if (_live.TryGetValue(agentId, out var runtime) && runtime.Attachment == record) runtime.RemoteApprovals = answer.RemoteApprovals == true;
+            }
+
             await ReportRunningAsync(record, ReportBudget);
 
             return;
@@ -1018,7 +1048,10 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     // What the server said goes with the connection too: the next one may be to an upgraded server.
     void DropAllHeld() {
         lock (_gate) {
-            foreach (var runtime in _live.Values) runtime.DropHeld();
+            foreach (var runtime in _live.Values) {
+                runtime.DropHeld();
+                runtime.RemoteApprovals = false;
+            }
 
             _probed = null;
         }

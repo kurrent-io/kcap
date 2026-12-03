@@ -19,11 +19,23 @@ internal static class PermissionSettlements {
     public const string Allow = "allow", Deny = "deny", Withdrawn = "withdrawn";
     public const string SourceApp = "app", SourceServer = "server", SourceAgentGone = "agent_gone",
                         SourceNoUi = "no_ui", SourceDaemonShutdown = "daemon_shutdown",
-                        SourcePolicy = "policy", SourceToolSettled = "tool_settled", SourceTimeout = "timeout";
+                        SourcePolicy = "policy", SourceTimeout = "timeout";
+
+    /// <summary>The call ran, so the terminal allowed it: only a finished call's own notice settles under it.</summary>
+    public const string SourceToolSettled = "tool_settled";
+
+    /// <summary>The turn ended with the prompt still held. What the terminal answered is the transcript's to say.</summary>
+    public const string SourceTurnEnded = "turn_ended";
+
+    /// <summary>The app saw the call's result in the transcript, which a terminal deny writes as well as an allow.</summary>
+    public const string SourceTranscript = "transcript";
+
+    /// <summary>A steered session's hook went away while it waited, which is how a terminal deny shows.</summary>
+    public const string SourceHookGone = "hook_gone";
     public static readonly PermissionDecision DenyDecision = new("deny", null, null);
 }
 
-/// The single claim point for a hosted permission request. Every settlement — the app, the
+/// The single claim point for a permission request the daemon holds, hosted or steered. Every settlement — the app, the
 /// server's push, an agent's withdrawal, the no-UI deny, the shutdown claim — goes through
 /// TrySettle under one gate that replay/registration also takes, so a subscriber observes a
 /// request as nothing, or Pending then Resolved, never Pending alone. The withdrawn set is
@@ -76,12 +88,13 @@ internal sealed class PermissionPromptBroker {
         }
     }
 
-    public bool TrySettle(string requestId, PermissionDecision decision, string outcome, string source) {
-        lock (_gate) return SettleLocked(requestId, decision, outcome, source);
+    /// <param name="owesCall">False when the call is known not to have run, so no notice of it will come.</param>
+    public bool TrySettle(string requestId, PermissionDecision decision, string outcome, string source, bool owesCall = true) {
+        lock (_gate) return SettleLocked(requestId, decision, outcome, source, owesCall);
     }
 
-    public bool TrySettleIfNoSubscriber(string requestId, PermissionDecision decision, string outcome, string source) {
-        lock (_gate) return _subscribers.IsEmpty && SettleLocked(requestId, decision, outcome, source);
+    public bool TrySettleIfNoSubscriber(string requestId, PermissionDecision decision, string outcome, string source, bool owesCall = true) {
+        lock (_gate) return _subscribers.IsEmpty && SettleLocked(requestId, decision, outcome, source, owesCall);
     }
 
     /// Records the server's id for a still-pending request and re-broadcasts its Pending so a
@@ -185,7 +198,21 @@ internal sealed class PermissionPromptBroker {
             foreach (var e in _pending.Values.Where(e =>
                          e.Dto.AgentId == agentId && e.Dto.SessionId == sessionId && e.SubagentId == subagentId
                       && (sentAt is null || RequestedBy(e.Dto, sentAt.Value))).ToList())
-                if (SettleLocked(e.Dto.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Withdrawn, PermissionSettlements.SourceToolSettled, owesCall: false)) settled++;
+                if (SettleLocked(e.Dto.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Withdrawn, PermissionSettlements.SourceTurnEnded, owesCall: false)) settled++;
+            return settled;
+        }
+    }
+
+    /// <summary>A steered session's attachment ended, so nothing can answer what it held. Unlike
+    /// <see cref="WithdrawForAgent"/>, the agent may register prompts again: an attached agent's id is its session's,
+    /// and the session attaches again under it.</summary>
+    public int WithdrawAttachment(string agentId) {
+        lock (_gate) {
+            _allowedCalls.RemoveAll(c => c.AgentId == agentId);
+            foreach (var scope in _overflowed.Keys.Where(s => s.AgentId == agentId).ToList()) _overflowed.Remove(scope);
+            var settled = 0;
+            foreach (var e in _pending.Values.Where(e => e.Dto.AgentId == agentId).ToList())
+                if (SettleLocked(e.Dto.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Withdrawn, PermissionSettlements.SourceAgentGone, owesCall: false)) settled++;
             return settled;
         }
     }

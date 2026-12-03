@@ -896,13 +896,59 @@ internal sealed partial class LocalPermissionBridge(
             el is { } e && Encoding.UTF8.GetByteCount(e.GetRawText()) > PermissionWire.MaxElementBytes ? (null, true) : (el, false);
     }
 
+    /// <summary>Holds a steered session's prompt, which its terminal shows as well, until a person answers it through kcap
+    /// or the terminal does. <c>Taken</c> false hands the prompt back to the terminal alone; a null <c>Output</c> leaves
+    /// it there, with nothing for the hook to print.</summary>
+    /// <param name="node">The hook's request, in the hosted bridge's shape.</param>
+    /// <param name="stillAttached">Read once the hook has gone: false means the attachment ended first, so the terminal
+    /// answered nothing.</param>
+    /// <param name="hookGone">Cancelled when the hook's connection closes.</param>
+    internal async Task<(bool Taken, string? Output)> HoldSteeredAsync(
+            string agentId, string sessionId, JsonNode node, Func<bool> stillAttached, CancellationToken hookGone, CancellationToken stopping) {
+        var toolName    = node["tool_name"] is JsonValue name && name.TryGetValue<string>(out var n) ? n : null;
+        var toolInput   = ExtractElement(node, "tool_input");
+        var suggestions = ExtractElement(node, "permission_suggestions");
+        var pending = BuildPending(Guid.NewGuid().ToString("N"), agentId, sessionId, "claude", toolName, toolInput, suggestions,
+            time.GetUtcNow().ToString("O"), ToolUseIdOf(node));
+        if (pending is null) return (false, null);
+
+        var settlementTask = _broker.Register(pending, SubagentIdOf(node));
+        _ = RunServerLegAsync(pending, toolName, toolInput, suggestions, settlementTask, stopping, steered: true);
+
+        PermissionSettlement settlement;
+        using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(hookGone, stopping)) {
+            try {
+                settlement = await settlementTask.WaitAsync(waiting.Token);
+            } catch (OperationCanceledException) {
+                var source = stopping.IsCancellationRequested ? PermissionSettlements.SourceDaemonShutdown
+                    : stillAttached()                         ? PermissionSettlements.SourceHookGone
+                    : PermissionSettlements.SourceAgentGone;
+                _broker.TrySettle(pending.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Withdrawn, source, owesCall: false);
+                settlement = await settlementTask;
+            }
+        }
+
+        _decisionLog?.Record(new PermissionDecisionRecord(
+            time.GetUtcNow().ToString("O"), pending.AgentId, pending.SessionId, pending.Vendor,
+            pending.ToolName, settlement.Outcome, settlement.Source));
+
+        return settlement switch {
+            { Source: PermissionSettlements.SourceApp or PermissionSettlements.SourceServer, Decision.Behavior: PermissionSettlements.Allow or PermissionSettlements.Deny }
+                => (true, BuildClaudeResponse(settlement.Decision, suggestions, toolName)),
+            { Source: PermissionSettlements.SourceNoUi or PermissionSettlements.SourceDaemonShutdown } => (false, null),
+            _ => (true, null),
+        };
+    }
+
     /// Everything that touches the server for one request. Total: every exit returns normally
     /// and the bridge never awaits it. The settlement continuation only WAKES a wait — the
     /// broker's TCS runs continuations asynchronously — while the `abandoned` predicate, read
     /// synchronously before the hub invoke, is what keeps a settled request off the wire.
+    /// <param name="steered">A steered prompt is never denied here: one nobody can answer through kcap goes back to its
+    /// terminal.</param>
     async Task RunServerLegAsync(
             PermissionPendingDto pending, string? toolName, JsonElement? toolInput, JsonElement? suggestions,
-            Task<PermissionSettlement> settlement, CancellationToken daemonToken) {
+            Task<PermissionSettlement> settlement, CancellationToken daemonToken, bool steered = false) {
         using var cts = CancellationTokenSource.CreateLinkedTokenSource(daemonToken);
         _ = settlement.ContinueWith(_ => { try { cts.Cancel(); } catch (ObjectDisposedException) { } }, TaskScheduler.Default);
         try {
@@ -918,7 +964,7 @@ internal sealed partial class LocalPermissionBridge(
             } catch (Exception ex) {
                 LogServerLegBeginFailed(logger, ex, pending.RequestId);
                 _broker.TrySettleIfNoSubscriber(pending.RequestId, PermissionSettlements.DenyDecision,
-                    PermissionSettlements.Deny, PermissionSettlements.SourceNoUi);
+                    steered ? PermissionSettlements.Withdrawn : PermissionSettlements.Deny, PermissionSettlements.SourceNoUi, owesCall: !steered);
                 return;
             }
 
@@ -947,9 +993,24 @@ internal sealed partial class LocalPermissionBridge(
         }
     }
 
+    /// A withdrawal is relayed only as what it proves. A finished call was allowed at the terminal, and a steered hook
+    /// that went away was denied there; the end of a turn, or the call's result in the transcript, proves neither, so
+    /// the server settles those from the transcript. A server too old to take a terminal's answer does the same.
     async Task RelaySettlementAsync(PermissionPendingDto pending, string serverRequestId, PermissionSettlement settlement) {
-        if (settlement.Source == PermissionSettlements.SourceServer) return;
-        var outcome = await server.RespondToPermissionAsync(pending.SessionId, serverRequestId, settlement.Decision);
+        switch (settlement.Source) {
+            case PermissionSettlements.SourceServer or PermissionSettlements.SourceTurnEnded or PermissionSettlements.SourceTranscript:
+                return;
+            case PermissionSettlements.SourceToolSettled or PermissionSettlements.SourceHookGone:
+                var behavior = settlement.Source == PermissionSettlements.SourceToolSettled ? PermissionSettlements.Allow : PermissionSettlements.Deny;
+                if (await server.PermissionAnsweredAtTerminalAsync(pending.SessionId, serverRequestId, behavior) == ServerConnection.TerminalAnswerOutcome.NotSettled)
+                    LogTerminalAnswerNotSettled(logger, pending.RequestId, behavior);
+                return;
+        }
+
+        var decision = settlement.Source is PermissionSettlements.SourceAgentGone or PermissionSettlements.SourceDaemonShutdown
+            ? new PermissionDecision(ServerConnection.AbandonedInteractionOutcome, null, null)
+            : settlement.Decision;
+        var outcome = await server.RespondToPermissionAsync(pending.SessionId, serverRequestId, decision);
         switch (outcome.Kind) {
             case ServerConnection.RespondOutcomeKind.NotPending:
                 LogServerNoLongerHeld(logger, pending.RequestId, settlement.Decision.Behavior);
@@ -1472,4 +1533,7 @@ internal sealed partial class LocalPermissionBridge(
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Relaying the local decision for permission request {RequestId} to the server failed: {Reason}")]
     static partial void LogRespondFailed(ILogger logger, string requestId, string reason);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "The server did not settle permission request {RequestId} as answered at the terminal ({Behavior}); it had already settled, or it no longer held the prompt")]
+    static partial void LogTerminalAnswerNotSettled(ILogger logger, string requestId, string behavior);
 }

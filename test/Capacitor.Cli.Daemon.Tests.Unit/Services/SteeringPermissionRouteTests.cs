@@ -1,0 +1,216 @@
+using System.Net.Sockets;
+using System.Runtime.Versioning;
+using System.Text;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Daemon.Harness.Claude;
+using Capacitor.Cli.Daemon.Services;
+using Microsoft.Extensions.Logging.Abstractions;
+using TUnit.Core.Enums;
+
+namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
+
+/// <summary>A steered session's permission hook over the steering socket: which prompts the daemon holds, what the hook
+/// is told, and what the server hears when the terminal or the attachment settles one first.</summary>
+[ExcludeOn(OS.Windows)] // steering isn't offered on Windows
+[UnsupportedOSPlatform("windows")]
+public class SteeringPermissionRouteTests {
+    [TempDaemonPaths] public required TempDaemonStore Daemons { get; init; }
+
+    [TempDir] public required TempDir Tmp { get; init; }
+
+    const string Session    = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const string ProcessKey = "4242:start";
+
+    static readonly string Canonical = SessionIds.Canonical(Session)!;
+    static readonly string AgentId   = ModAttachments.AgentIdFor(Canonical);
+    static readonly string Prompt    = $$$"""{"session_id":"{{{Canonical}}}","tool_name":"Bash","tool_input":{"command":"ls"}}""";
+
+    const string HandedBack = """{"taken":false}""";
+
+    sealed class Rig : IAsyncDisposable {
+        public CaptureServerConnection Hub { get; } = new();
+        public FakeServerConnection Server { get; } = new(respond: null);
+        public PermissionPromptBroker Broker { get; } = new();
+        public ModAttachments Attachments { get; }
+        readonly SteeringEndpoint _endpoint;
+        readonly string _socket;
+
+        public Rig(TempDaemonStore daemons, TempDir tmp, bool? remoteApprovals) {
+            Hub.AttachedRegistrationAnswer = _ => new AgentRegisteredResponse(true, RemoteApprovals: remoteApprovals);
+            Attachments = new ModAttachments(
+                Hub, new ModAttachmentStore(daemons.Store.SteeringAttachmentsPath("t"), NullLogger.Instance), () => true,
+                TimeProvider.System, NullLogger.Instance, offered: true) { Ended = agentId => Broker.WithdrawAttachment(agentId) };
+            var bridge = new LocalPermissionBridge(Server, NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance,
+                TimeProvider.System, Broker, new PermissionDecisionLog(tmp.Path, NullLogger.Instance));
+            _socket   = daemons.Store.SteeringSocketPath("t");
+            _endpoint = new SteeringEndpoint(_socket, new SteeringRoutes(Attachments, bridge).Table(), TimeProvider.System, NullLogger.Instance);
+            _endpoint.TryBind(out _);
+        }
+
+        public async Task AttachAsync() {
+            var reply = await Attachments.AttachAsync(Session, ProcessKey, null, CancellationToken.None);
+            if (reply.AgentId is null) throw new InvalidOperationException($"refused: {reply.Refused}");
+        }
+
+        /// <summary>A hook's request, left waiting on its connection.</summary>
+        public async Task<Socket> SendAsync(string json, CancellationToken ct) {
+            var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+            await socket.ConnectAsync(new UnixDomainSocketEndPoint(_socket), ct);
+            var body = Encoding.UTF8.GetBytes(json);
+            await using var stream = new NetworkStream(socket, ownsSocket: false);
+            byte[] request = [.. Encoding.ASCII.GetBytes($"POST /permission HTTP/1.1\r\nContent-Type: application/json\r\nContent-Length: {body.Length}\r\n\r\n"), .. body];
+            await stream.WriteAsync(request, ct);
+
+            return socket;
+        }
+
+        /// <summary>The prompt once its server leg holds a server request, which is what a settlement is relayed against.</summary>
+        public async Task<PermissionPendingDto> WaitHeldAsync() {
+            await WaitUntil(() => Broker.PendingSnapshot() is [{ ServerRequestId: not null }], "the prompt is held with its server request");
+
+            return Broker.PendingSnapshot().Single();
+        }
+
+        public async ValueTask DisposeAsync() {
+            await _endpoint.DisposeAsync();
+            await Attachments.DisposeAsync();
+        }
+    }
+
+    Rig NewRig(bool? remoteApprovals = true) => new(Daemons, Tmp, remoteApprovals);
+
+    static Task<PermissionDecision> Never(CancellationToken ct) => new TaskCompletionSource<PermissionDecision>().Task.WaitAsync(ct);
+
+    [Test]
+    public async Task A_remote_allow_answers_the_hook() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        var decided = new TaskCompletionSource<PermissionDecision>();
+        rig.Server.AwaitScript = (_, ct) => decided.Task.WaitAsync(ct);
+        await rig.AttachAsync();
+
+        using var hook = await rig.SendAsync(Prompt, cts.Token);
+        var held = await rig.WaitHeldAsync();
+        decided.SetResult(new PermissionDecision("allow", null, null));
+
+        await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200",
+            """{"taken":true,"output":{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"allow"}}}}"""));
+        await Assert.That(held.AgentId).IsEqualTo(AgentId);
+        await Assert.That(held.SessionId).IsEqualTo(Canonical);
+        await Assert.That(rig.Server.Calls.Single().SessionId).IsEqualTo(Canonical);
+    }
+
+    /// <summary>Claude ends the hook when its terminal answers no, and nothing else reports that answer.</summary>
+    [Test]
+    public async Task A_hook_that_goes_away_is_reported_denied_at_the_terminal() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        rig.Server.AwaitScript = (_, ct) => Never(ct);
+        await rig.AttachAsync();
+
+        var hook = await rig.SendAsync(Prompt, cts.Token);
+        await rig.WaitHeldAsync();
+        hook.Dispose();
+
+        await WaitUntil(() => rig.Server.TerminalAnswers.Count == 1, "the terminal's answer is reported");
+        await Assert.That(rig.Server.TerminalAnswers.Single()).IsEqualTo((Canonical, "srv-1", "deny"));
+        await Assert.That(rig.Broker.PendingSnapshot()).IsEmpty();
+        await Assert.That(rig.Server.Responds).IsEmpty();
+    }
+
+    /// <summary>Once the attachment ends nobody can answer through kcap: the card is cancelled and the terminal keeps the
+    /// prompt.</summary>
+    [Test]
+    public async Task A_detach_cancels_a_held_prompt_and_leaves_it_with_the_terminal() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        rig.Server.AwaitScript = (_, ct) => Never(ct);
+        await rig.AttachAsync();
+
+        using var hook = await rig.SendAsync(Prompt, cts.Token);
+        await rig.WaitHeldAsync();
+        await rig.Attachments.DetachAsync(AgentId, ProcessKey);
+
+        await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", """{"taken":true}"""));
+        await WaitUntil(() => rig.Server.Responds.Count == 1, "the card is resolved");
+        await Assert.That(rig.Server.Responds[0].Decision.Behavior).IsEqualTo(ServerConnection.AbandonedInteractionOutcome);
+        await Assert.That(rig.Server.TerminalAnswers).IsEmpty();
+    }
+
+    [Test]
+    [Arguments("not_attached")]
+    [Arguments("server_said_nothing")]
+    [Arguments("connection_lost")]
+    public async Task A_prompt_nobody_may_answer_remotely_is_handed_back(string why) {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig(remoteApprovals: why == "server_said_nothing" ? null : true);
+        if (why != "not_attached") await rig.AttachAsync();
+        if (why == "connection_lost") rig.Hub.RaiseConnectionLost();
+
+        using var hook = await rig.SendAsync(Prompt, cts.Token);
+
+        await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", HandedBack));
+        await Assert.That(rig.Server.Calls).IsEmpty();
+        await Assert.That(rig.Broker.PendingSnapshot()).IsEmpty();
+    }
+
+    /// <summary>A steered prompt is never refused for want of an answer: one the server can't take and no app shows goes
+    /// back to its terminal.</summary>
+    [Test]
+    public async Task A_prompt_the_server_cannot_take_is_handed_back_not_denied() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        rig.Server.BeginScript = (_, _) => throw new InvalidOperationException("boom");
+        await rig.AttachAsync();
+
+        using var hook = await rig.SendAsync(Prompt, cts.Token);
+
+        await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", HandedBack));
+    }
+
+    /// <summary>Held prompts keep their connections, so past the cap the mods' polls would find none.</summary>
+    [Test]
+    public async Task Past_the_cap_a_prompt_is_handed_back() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        rig.Server.AwaitScript = (_, ct) => Never(ct);
+        await rig.AttachAsync();
+
+        var held = new List<Socket>();
+
+        try {
+            for (var i = 0; i < SteeringRoutes.MaxHeldPrompts; i++) held.Add(await rig.SendAsync(Prompt, cts.Token));
+            await WaitUntil(() => rig.Broker.PendingSnapshot().Count == SteeringRoutes.MaxHeldPrompts, "every prompt is held");
+
+            using var extra = await rig.SendAsync(Prompt, cts.Token);
+
+            await Assert.That(await AnswerOf(extra, cts.Token)).IsEqualTo(("200", HandedBack));
+            await Assert.That(rig.Broker.PendingSnapshot().Count).IsEqualTo(SteeringRoutes.MaxHeldPrompts);
+        } finally {
+            foreach (var socket in held) socket.Dispose();
+        }
+    }
+
+    static async Task<(string? Status, string Body)> AnswerOf(Socket socket, CancellationToken ct) {
+        using var received = new MemoryStream();
+        var buffer = new byte[4096];
+
+        while (await socket.ReceiveAsync(buffer, SocketFlags.None, ct) is var n and > 0) received.Write(buffer, 0, n);
+
+        var response = Encoding.UTF8.GetString(received.ToArray());
+        var split    = response.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+
+        return (response.Length == 0 ? null : response.Split(' ', 3)[1], split < 0 ? "" : response[(split + 4)..]);
+    }
+
+    static async Task WaitUntil(Func<bool> condition, string what) {
+        var deadline = DateTime.UtcNow.AddSeconds(15);
+
+        while (!condition()) {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException($"Timed out waiting for: {what}");
+
+            await Task.Delay(10);
+        }
+    }
+}

@@ -1616,6 +1616,28 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         }
     }
 
+    public enum TerminalAnswerOutcome { Settled, NotSettled, Unsupported, Failed }
+
+    /// <summary>Tells the server the agent's terminal answered <paramref name="serverRequestId"/> with
+    /// <paramref name="behavior"/>, settling it as the call's transcript result would. A server without the method
+    /// settles it from the transcript alone. Never throws.</summary>
+    public virtual async Task<TerminalAnswerOutcome> PermissionAnsweredAtTerminalAsync(string sessionId, string serverRequestId, string behavior) {
+        try {
+            return await _hub.InvokeAsync<bool>(PermissionAnsweredAtTerminalMethod,
+                    new PermissionAnsweredAtTerminalRequest(sessionId, serverRequestId, behavior), _ct)
+                ? TerminalAnswerOutcome.Settled
+                : TerminalAnswerOutcome.NotSettled;
+        } catch (Exception ex) when (IsUnknownHubMethod(ex, PermissionAnsweredAtTerminalMethod)) {
+            return TerminalAnswerOutcome.Unsupported;
+        } catch (Exception ex) {
+            _logger.LogDebug(ex, "Terminal answer to permission request {RequestId} not reported", serverRequestId);
+
+            return TerminalAnswerOutcome.Failed;
+        }
+    }
+
+    const string PermissionAnsweredAtTerminalMethod = "PermissionAnsweredAtTerminal";
+
     internal static RespondOutcome ClassifyRespondFailure(Exception ex) =>
         ex is Microsoft.AspNetCore.SignalR.HubException he && he.Message.Contains("no longer pending", StringComparison.Ordinal)
             ? new RespondOutcome(RespondOutcomeKind.NotPending, he.Message)
