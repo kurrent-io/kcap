@@ -190,27 +190,45 @@ The server branch merges first.
     - an attached session's question stays the terminal's;
     - nobody can answer a record-only prompt, live or restored.
   - Commit: `[AI-6367] Let an attached agent's owner answer its daemon-raised prompts`
-- [ ] **S2. Let the daemon report a terminal answer.**
-  - The transcript already settles a tracked prompt as answered at the terminal, but the daemon knows sooner. A daemon-only hub method, `PermissionAnsweredAtTerminal`, settles the prompt the same way through `PermissionRequestTracker`, with the allow or deny the daemon saw.
-  - Only the daemon connection that owns the agent may call it.
-  - Tests:
-    - the owning daemon's call settles the prompt as a terminal answer;
-    - another connection's call is refused;
-    - a call after the transcript has settled the prompt changes nothing.
+- [x] **S2. Let the daemon report a terminal answer.**
+  - A daemon-only hub method, `PermissionAnsweredAtTerminal(PermissionAnsweredAtTerminalRequest)`, takes the allow or deny the daemon saw and settles the prompt through `PermissionRequestTracker.SettleAtTerminal`, as the transcript would.
+  - The call still owes its transcript result. When that result arrives, it pays the debt instead of settling an identical prompt raised later.
+  - Only the daemon connection holding the agent may call it, and a report naming neither allow nor deny is refused.
+  - Tests in `CapacitorHubPermissionAnsweredAtTerminalTests` and `PermissionRequestTrackerTests`:
+    - the owning daemon's report settles the prompt as the terminal's answer;
+    - another connection's report is refused;
+    - a report after the transcript settled the prompt changes nothing;
+    - an answer the reporter may not give leaves the prompt pending.
   - Commit: `[AI-6367] Let the daemon report a prompt its terminal answered`
-- [ ] **S3. Cancel the prompts of a registration that ended.**
-  - When an attached registration ends, or a new attach replaces it, the server resolves its open daemon-raised prompts as `cancel`.
-  - Tests: one for the daemon disconnecting, one for a replacing attach.
+- [x] **S3. Cancel the prompts of a registration that ended.**
+  - A daemon-raised prompt records the daemon instance that raised it, as `AttachedPromptOrigin` on `PermissionRequestEntry.RaisedThrough`. Only that process holds the prompt's hook.
+  - `AttachedPromptExpiry` sweeps on `AgentSignal.InstancesChanged`. It cancels a prompt once its daemon no longer holds a live attachment of the agent, and records the prompt as ended with its agent.
+  - A reconnect of the same process keeps the prompt, because the registry moves an agent to another process only by re-stamping its instance. A restarted daemon loses it.
+  - Tests in `AttachedAgentPromptTests` and `PermissionRequestTrackerTests`:
+    - the agent unregistering;
+    - a replacing attach;
+    - the attachment lapsing while its daemon is away;
+    - the daemon reconnecting, and restarting;
+    - another agent's prompts staying pending.
   - Commit: `[AI-6367] Cancel the prompts of an attached agent that went away`
-- [ ] **S4. Advertise remote approvals and interrupt.**
-  - `AgentRegisteredResponse.RemoteApprovals`, a trailing `bool?`.
-  - `AgentRegistered.Controls`, a trailing `string[]?`. The server keeps it on the entry and shows it to the clients as `CanInterrupt`.
-  - `AgentInputGate` lets Escape through from the owner to an attached agent with the interrupt control.
-  - Tests: Escape from the owner passes, Escape from anyone else is refused, other keys stay refused, and an agent without the control refuses Escape.
+- [x] **S4. Advertise remote approvals and interrupt.**
+  - `AgentRegisteredResponse.RemoteApprovals`, a trailing `bool?`: true for every registered attachment.
+  - `AgentRegisteredArgs.Controls`, a trailing `string[]?`, sent on every announcement. Its tokens are in `AttachedAgentControls`, so far only `interrupt`.
+  - The server keeps the control on the entry as `ModInterrupts`, and shows it to the clients as `mod_interrupts` on the public `AgentInstance`.
+  - The new `AgentInputKind.Escape`, mapped by `AgentInputGate.KindOfKey`, is decided like `Keys` for a hosted agent. `AgentInputGate` lets Escape through from the owner to an attached agent with `ModInterrupts`, through the hub and the web route.
+  - Tests:
+    - in `AttachedAgentTests`, `AgentInputGateTests`, `CapacitorHubInputGateTests` and `AgentControlWebDataServiceTests`:
+      - Escape from the owner passes;
+      - Escape from anyone else is refused;
+      - other keys stay refused;
+      - an agent without the control refuses Escape;
+    - the registration answer and the stored control;
+    - the store mapping;
+    - the wire shape.
   - Commit: `[AI-6367] Let an attached agent's owner interrupt it when its mod can`
 - [ ] **S5. Web.**
   - In `AgentInputSlot.razor`, the terminal-approval arm shows only for a prompt that is not `Answerable`. A prompt the daemon raised gets the hosted card, with "Also waiting at the terminal".
-  - `InterruptBlocked` applies only when the agent has no `CanInterrupt`.
+  - `InterruptBlocked` applies only when the agent has no `ModInterrupts`.
   - Tests in the UI test project.
   - Commit: `[AI-6367] Answer and interrupt a steered session from the web`
 - [ ] **S6. Mobile** (if the owner agrees).
@@ -263,7 +281,7 @@ The server branch merges first.
     - on the server lane, its `Answerable` (an older server sends none, so an attached agent's prompt stays at the terminal);
     - on the local lane, always answerable.
   - The card shows "Also waiting at the terminal", and ends with "Answered at the terminal".
-  - Interrupt follows `CanInterrupt`.
+  - Interrupt follows the agent's `mod_interrupts`.
   - Tests in `RemoteSessionViewModelTests`:
     - `A_session_waiting_for_approval_shows_that_it_is_waiting_at_the_terminal` stays, for a record-only prompt;
     - new cases: the owner answers, the terminal answered, interrupt.
