@@ -50,6 +50,17 @@ public class ObservedVendorVersionShapeTests {
                    + "documented limitation, not a defect this test is asking anyone to fix");
     }
 
+    /// <summary>A caller that orders versions rather than matching a certified set can take a prerelease build; the
+    /// default keeps reading one as unknown.</summary>
+    [Test]
+    [Arguments("codex-cli 0.48.0-alpha.2", "0.48.0-alpha.2")]
+    [Arguments("codex-cli 0.172.0", "0.172.0")]
+    [Arguments("codex-cli 0.47.0+build.5", "0.47.0+build.5")]
+    public async Task A_prerelease_token_is_read_only_when_asked_for(string output, string expected) {
+        await Assert.That(VendorVersionResolver.ExtractVersionToken(output, allowPrerelease: true)).IsEqualTo(expected);
+        await Assert.That(VendorVersionResolver.ExtractVersionToken("codex-cli 0.48.0-alpha.2")).IsNull();
+    }
+
     /// <summary>The garbage class, which IS closed: none of these can affirm a floor at all.</summary>
     [Test]
     [Arguments("unknown")]

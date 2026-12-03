@@ -75,15 +75,41 @@ internal sealed partial class CodexLauncher(
     internal Func<LauncherContext, IReadOnlyList<InheritedMcpServer>> ReadInheritedMcpServers { get; init; } =
         ctx => ListLaunchServers(config, harnesses, ctx);
 
-    /// <summary>The installed Codex's version, or null when it cannot be read. Probed per launch, and only by a launch
-    /// that would forward the session lookup, so a Codex upgraded under a running daemon is seen.</summary>
-    internal Func<string?> ReadCodexVersion { get; init; } = () => {
+    /// <summary>The version of the Codex binary at a path, or null when it cannot be read. The resolver bounds a hung
+    /// binary; <see cref="CodexVersion"/> keeps its answer per build.</summary>
+    internal Func<string, string?> ResolveCodexVersion { get; init; } = path => {
         try {
-            return new VendorVersionResolver(config.Binaries).Resolve(config.CodexPath);
+            return new VendorVersionResolver(config.Binaries).Resolve(path, allowPrerelease: true);
         } catch (InvalidOperationException) {
             return null;
         }
     };
+
+    readonly Lock _versionLock = new();
+    (string Path, DateTime? WrittenAt, string? Version)? _version;
+
+    /// <summary>The launched Codex's version, probed once per binary path and modification time, so a launch probes at
+    /// most once and an upgraded or swapped Codex is probed again.</summary>
+    string? CodexVersion() {
+        var path = CliPath;
+        var writtenAt = ModifiedAt(path);
+        lock (_versionLock) {
+            if (_version is { } known && known.Path == path && known.WrittenAt == writtenAt) return known.Version;
+        }
+
+        var version = ResolveCodexVersion(path);
+        lock (_versionLock) _version = (path, writtenAt, version);
+        return version;
+    }
+
+    DateTime? ModifiedAt(string path) {
+        try {
+            var resolved = Path.IsPathRooted(path) ? path : config.Binaries.Resolve(path);
+            return resolved is not null && File.Exists(resolved) ? File.GetLastWriteTimeUtc(resolved) : null;
+        } catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException) {
+            return null;
+        }
+    }
 
     static IReadOnlyList<InheritedMcpServer> ListLaunchServers(DaemonConfig config, HarnessRegistry harnesses, LauncherContext ctx) {
         var overlay = new Dictionary<string, string>(StringComparer.Ordinal);
@@ -462,12 +488,13 @@ internal sealed partial class CodexLauncher(
             HostedAgent.DaemonAgentIdVar, DaemonNameResolver.NameVar, DaemonStore.DaemonsDirEnvVar, ConfigRoot.ConfigDirEnvVar,
         }.Select(TomlString))}]";
 
-    /// <summary>The Codex release that added <c>mcp_servers.&lt;name&gt;.env_vars</c>; an older one fails the launch on the key.</summary>
+    /// <summary>The Codex release that added <c>mcp_servers.&lt;name&gt;.env_vars</c>; an older one fails the launch on the key.
+    /// A prerelease orders below its release, so a 0.47.0 prerelease is not trusted with it.</summary>
     internal const string EnvVarsSince = "0.47.0";
 
     /// <summary>Whether the installed Codex is known to take <c>env_vars</c>; an unreadable version is not.</summary>
     bool TakesEnvVars() {
-        var version = ReadCodexVersion();
+        var version = CodexVersion();
         if (version is not null && PrereleaseSemver.Compare(version, EnvVarsSince) >= 0) return true;
 
         LogSessionLookupWithheld(version ?? "unknown");

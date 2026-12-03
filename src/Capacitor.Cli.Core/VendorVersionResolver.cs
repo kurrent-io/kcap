@@ -8,7 +8,11 @@ namespace Capacitor.Cli.Core;
 /// which every caller treats as unknown, and therefore denies.
 /// </summary>
 public sealed class VendorVersionResolver(BinaryProbe binaries) {
-    public string? Resolve(string binaryPath) {
+    public string? Resolve(string binaryPath) => Resolve(binaryPath, allowPrerelease: false);
+
+    /// <param name="allowPrerelease">Also read a SemVer prerelease or build suffix (<c>0.48.0-alpha.2</c>), for a caller
+    /// that orders versions rather than matching a certified set.</param>
+    public string? Resolve(string binaryPath, bool allowPrerelease) {
         Process? proc = null;
         CancellationTokenSource? stop = null;
         try {
@@ -49,7 +53,7 @@ public sealed class VendorVersionResolver(BinaryProbe binaries) {
             // one: vendors already emit banner lines on other paths, and a build that added an "update
             // available" notice would make the gate fail closed and silently disable the reviewer.
             return proc.ExitCode == 0
-                ? ExtractVersionToken(stdout.Result) ?? ExtractVersionToken(stderr.Result)
+                ? ExtractVersionToken(stdout.Result, allowPrerelease) ?? ExtractVersionToken(stderr.Result, allowPrerelease)
                 : null;
         } catch {
             // Any failure to interrogate the binary is "unknown version", which the capability denies. A
@@ -73,13 +77,16 @@ public sealed class VendorVersionResolver(BinaryProbe binaries) {
     /// certified-version check compares against an exact set, so anything that is not recognisably a version
     /// must read as UNKNOWN (and therefore denied) rather than as some near-miss string.
     /// </summary>
-    public static string? ExtractVersionToken(string? output) {
+    public static string? ExtractVersionToken(string? output, bool allowPrerelease = false) {
         if (string.IsNullOrWhiteSpace(output)) return null;
 
         foreach (var raw in output.Split([' ', '\t', '\r', '\n'], StringSplitOptions.RemoveEmptyEntries)) {
             var tok = raw.Trim().TrimStart('v', 'V');
+            var cut = allowPrerelease ? tok.IndexOfAny(['-', '+']) : -1;
+            var core = cut < 0 ? tok : tok[..cut];
 
-            if (tok.Length > 0 && tok.All(c => char.IsAsciiDigit(c) || c == '.') && tok.Contains('.'))
+            if (core.Length > 0 && core.All(c => char.IsAsciiDigit(c) || c == '.') && core.Contains('.')
+             && (cut < 0 || cut < tok.Length - 1 && tok[(cut + 1)..].All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '-' or '+')))
                 return tok;
         }
 
