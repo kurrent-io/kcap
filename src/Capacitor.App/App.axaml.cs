@@ -1036,6 +1036,17 @@ public partial class App : Application {
         return false;
     }
 
+    async Task AdoptAppWideExperimentsAsync(string profile) {
+        try {
+            var store = new ExperimentalSettingsStore(_config);
+            if (!await store.AdoptAppWideAsync(profile, _shutdown.Token))
+                Console.Error.WriteLine($"kcap: {store.Path} could not be read; experimental switches stay per profile until it is fixed");
+        } catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) {
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: could not move the desktop experimental switches to the app: {ex.Message}");
+        }
+    }
+
     async Task RetirePreviousBundleAsync(string? bundleRoot) {
         try {
             await Task.Run(() => new ApplicationRetirement(_config, _time).RunPendingAsync(bundleRoot, _shutdown.Token));
@@ -1495,6 +1506,8 @@ public partial class App : Application {
                 && vm.OpenSession(AgentLinkLabels.HeldIdOf(directory.Rows, agentId) ?? agentId));
         var pageLinks = new PageLinkRouter(() => profiles?.Resolution.ServerUrl);
         var webView = new WebViewAvailability();
+        // Desktop-only switches used to be saved per profile; the profile the app opened on sets them for all.
+        if (profiles?.Resolution.ProfileName is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
         var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.InAppPages);
         var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.LauncherNextWork);
         var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
@@ -2051,6 +2064,10 @@ public partial class App : Application {
                     ? NewIntelligenceSettings(settings, service.DaemonName, upgrade, search)
                     : null,
                 Experimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
+                    ExperimentalFeatures.All.Where(f => !ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
+                    saved: () => _experimentalSaved.OnNext(Unit.Default)),
+                AppExperimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
+                    ExperimentalFeatures.All.Where(f => ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
                     saved: () => _experimentalSaved.OnNext(Unit.Default)),
                 About = new AboutSettingsViewModel(service, SettingsCli(settings, service.DaemonName).Cli.VersionAsync, _localStack,
                     _updates?.MenuItem, _updates is not null ? RunUpdateMenuActionAsync : null,

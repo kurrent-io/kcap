@@ -52,6 +52,12 @@ public sealed class ProfileCommand(ConfigRoot config, ICapacitorHttpClient http,
     }
 
     internal async Task<int> AddProfile(string name, string serverUrl, string[] remotes, bool skipProbe = true) {
+        if (!TokenStore.IsValidProfileName(name)) {
+            await Console.Error.WriteLineAsync($"'{name}' cannot be a profile name. Profile names are used as file names, so pick one without a path separator.");
+
+            return 1;
+        }
+
         var stored = await LoadConfig();
 
         if (stored.Profiles.ContainsKey(name)) {
