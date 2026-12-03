@@ -70,7 +70,7 @@
         </Style>
         <Style Selector="Button.railPr:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.railPr:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
         </Style>
         <!-- Hover paints the raised surface, so the open row needs its own background and a
              heavier title to read as selected beside a hovered sibling. No left accent: a
@@ -92,24 +92,24 @@
         <Style Selector="Button.railSegmentItem.active">
             <Setter Property="AutomationProperties.HelpText" Value="Selected" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Border.railSegment">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideFieldBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSideRimBrush}" />
+        <Style Selector="Border.railSegment">
+            <Setter Property="Background" Value="{StaticResource KcapSideFieldBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Border.railSegment Border.kcapSegmentThumb">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideSelectionBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSideRimBrush}" />
+        <Style Selector="Border.railSegment Border.kcapSegmentThumb">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Border.railSegment:not(.pillReady) Button.railSegmentItem.active /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Border.railSegment:not(.pillReady) Button.railSegmentItem.active:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Border.railSegment:not(.pillReady) Button.railSegmentItem.active:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideSelectionBrush}" />
+        <Style Selector="Border.railSegment:not(.pillReady) Button.railSegmentItem.active /template/ ContentPresenter#PART_ContentPresenter,
+                         Border.railSegment:not(.pillReady) Button.railSegmentItem.active:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Border.railSegment:not(.pillReady) Button.railSegmentItem.active:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.railSegmentItem:not(.active):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideHoverBrush}" />
+        <Style Selector="Button.railSegmentItem:not(.active):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.railSegmentItem:not(.active):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSidePressedBrush}" />
+        <Style Selector="Button.railSegmentItem:not(.active):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
         </Style>
         <Style Selector="Border.railScopeSegment:disabled">
             <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
@@ -152,11 +152,11 @@
         </Style>
         <Style Selector="Button.railPicker:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.railHarness:not(.narrowed):pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
         </Style>
         <Style Selector="Button.railPicker:pressed /template/ ContentPresenter#PART_ContentPresenter,
                          Button.railHarness:not(.narrowed):pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
         </Style>
         <Style Selector="Button.railPickerRow">
             <Setter Property="HorizontalAlignment" Value="Stretch" />
@@ -237,7 +237,7 @@
         </Style>
         <Style Selector="Button.railRow:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.railRow:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector="Button.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
@@ -245,9 +245,9 @@
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Border.railSession.selected">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideSelectionBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSideRimBrush}" />
+        <Style Selector="Border.railSession.selected">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
             <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.selected">
@@ -260,32 +260,32 @@
             <Setter Property="Background" Value="Transparent" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.railHarness.narrowed /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.railHarness.narrowed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideSelectionBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSideRimBrush}" />
+        <Style Selector="Button.railHarness.narrowed /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.railHarness.narrowed:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.railHarness.narrowed">
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.railRow:not(.selected):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.railPr:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.railPicker:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.railHarness:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideHoverBrush}" />
+        <Style Selector="Button.railRow:not(.selected):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.railPr:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.railPicker:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.railHarness:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.railRow:not(.selected):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.railPr:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.railPicker:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.railHarness:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSidePressedBrush}" />
+        <Style Selector="Button.railRow:not(.selected):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.railPr:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.railPicker:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.railHarness:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Border.railSession.selected Button.railPr:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideFieldBrush}" />
+        <Style Selector="Border.railSession.selected Button.railPr:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSideFieldBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Border.railSession.selected Button.railPr:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernRailCutoutBrush}" />
+        <Style Selector="Border.railSession.selected Button.railPr:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSidePaneBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Border.railSession">
             <Setter Property="CornerRadius" Value="8" />
@@ -319,7 +319,7 @@
             <Setter Property="Margin" Value="10,0,0,0" />
         </Style>
         <Style Selector="Border.railInboxBadge#RailInboxBadge">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSidePaneBrush}" />
             <Setter Property="Margin" Value="0,-6,-6,0" />
             <Setter Property="MinWidth" Value="18" />
             <Setter Property="Height" Value="18" />
@@ -428,9 +428,9 @@
         <Style Selector="views|SessionRailView.simplified Button#SimplifiedFilterButton.active /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modernGlass views|SessionRailView.simplified Button#SimplifiedFilterButton.active /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modernGlass Button#RailFilterButton.active /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideSelectionBrush}" />
+        <Style Selector="views|SessionRailView.simplified Button#SimplifiedFilterButton.active /template/ ContentPresenter#PART_ContentPresenter,
+                         Button#RailFilterButton.active /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         </Style>
         <Style Selector="views|SessionRailView.simplified Button#SimplifiedFilterButton.custom">
             <Setter Property="ToolTip.Tip" Value="View and filter sessions · Custom settings applied" />
@@ -444,7 +444,7 @@
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector="Border.simplifiedFilterDotRing">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSidePaneBrush}" />
         </Style>
         <Style Selector="Ellipse.simplifiedFilterDot">
             <Setter Property="Fill" Value="{StaticResource KcapInfoBrush}" />
@@ -500,7 +500,7 @@
         </Style>
         <Style Selector="RadioButton.simplifiedMenuChoice:pointerover,
                          RadioButton.simplifiedMenuChoice:pressed">
-            <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
@@ -519,28 +519,28 @@
         <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice">
             <Setter Property="CornerRadius" Value="8" />
         </Style>
-        <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice:not(:checked)">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideFieldBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSideRimBrush}" />
+        <Style Selector="RadioButton.simplifiedMenuChoice:not(:checked)">
+            <Setter Property="Background" Value="{StaticResource KcapSideFieldBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice:not(:checked):pointerover">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideHoverBrush}" />
+        <Style Selector="RadioButton.simplifiedMenuChoice:not(:checked):pointerover">
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice:not(:checked):pressed">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSidePressedBrush}" />
+        <Style Selector="RadioButton.simplifiedMenuChoice:not(:checked):pressed">
+            <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice:checked,
-                         :is(TopLevel).modern RadioButton.simplifiedMenuChoice:checked:pointerover,
-                         :is(TopLevel).modern RadioButton.simplifiedMenuChoice:checked:pressed">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideSelectionBrush}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSideRimBrush}" />
+        <Style Selector="RadioButton.simplifiedMenuChoice:checked,
+                         RadioButton.simplifiedMenuChoice:checked:pointerover,
+                         RadioButton.simplifiedMenuChoice:checked:pressed">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice:focus-visible /template/ Border#ChoiceBorder">
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFlyoutFocusRing}" />
         </Style>
@@ -638,31 +638,31 @@
         </Style>
         <Style Selector="views|SessionRailView.simplified Button#RailInboxButton:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          views|SessionRailView.simplified Button#RailHelpButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
         </Style>
         <Style Selector="views|SessionRailView.simplified Button#RailInboxButton:pressed /template/ ContentPresenter#PART_ContentPresenter,
                          views|SessionRailView.simplified Button#RailHelpButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapControlPressedBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modernGlass views|SessionRailView.simplified Button#RailInboxButton:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modernGlass views|SessionRailView.simplified Button#RailHelpButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideHoverBrush}" />
+        <Style Selector="views|SessionRailView.simplified Button#RailInboxButton:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         views|SessionRailView.simplified Button#RailHelpButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modernGlass views|SessionRailView.simplified Button#RailInboxButton:pressed /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modernGlass views|SessionRailView.simplified Button#RailHelpButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSidePressedBrush}" />
+        <Style Selector="views|SessionRailView.simplified Button#RailInboxButton:pressed /template/ ContentPresenter#PART_ContentPresenter,
+                         views|SessionRailView.simplified Button#RailHelpButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Button#RailInboxButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
                          :is(TopLevel).modern views|SessionRailView.simplified Button#RailHelpButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modernGlass Border.simplifiedFilterDotRing">
-            <Setter Property="Background" Value="{DynamicResource KcapModernRailCutoutBrush}" />
+        <Style Selector="Border.simplifiedFilterDotRing">
+            <Setter Property="Background" Value="{StaticResource KcapSidePaneBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modernGlass Border.railInboxBadge#RailInboxBadge">
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernRailCutoutBrush}" />
+        <Style Selector="Border.railInboxBadge#RailInboxBadge">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSidePaneBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Ellipse.simplifiedFilterDot">
+        <Style Selector="Ellipse.simplifiedFilterDot">
             <Setter Property="Fill" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Button#SimplifiedSearchButton,

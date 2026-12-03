@@ -40,7 +40,7 @@ public sealed class BackdropBlur : Control {
     public static readonly StyledProperty<CornerRadius> CornerRadiusProperty =
         AvaloniaProperty.Register<BackdropBlur, CornerRadius>(nameof(CornerRadius));
 
-    const string WorkspaceBrushKey = "KcapModernWorkspaceBrush";
+    const string WorkspaceBrushKey = "KcapReadingPaneBrush";
 
     public static readonly StyledProperty<double> TintOpacityProperty =
         AvaloniaProperty.Register<BackdropBlur, double>(nameof(TintOpacity), 0.68);

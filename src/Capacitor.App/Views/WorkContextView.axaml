@@ -132,7 +132,7 @@
             <Setter Property="CornerRadius" Value="12" />
         </Style>
         <Style Selector="Button.toggle:focus-visible Border.card">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         </Style>
         <Style Selector="Button.toggle:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.toggle:pressed /template/ ContentPresenter#PART_ContentPresenter">
@@ -145,10 +145,10 @@
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
         <Style Selector="Button.toggle.runRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.toggle.runRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
             <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
         </Style>
         <!-- Header refresh: a square hit target, not a 13px orphan path. -->
@@ -164,18 +164,18 @@
         </Style>
         <Style Selector="Button.iconButton:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.iconButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.iconButton:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.copyValue:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.toggle.runRow:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSideHoverBrush}" />
+        <Style Selector="Button.iconButton:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.copyValue:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.toggle.runRow:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.iconButton:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.copyValue:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
-                         :is(TopLevel).modern Button.toggle.runRow:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSidePressedBrush}" />
+        <Style Selector="Button.iconButton:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.copyValue:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.toggle.runRow:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
         </Style>
         <Style Selector="Button.iconButton:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
