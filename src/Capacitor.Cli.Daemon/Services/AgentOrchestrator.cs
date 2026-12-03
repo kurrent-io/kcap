@@ -366,7 +366,8 @@ internal record AgentInstance(
 
     public AgentPostureState Posture { get; init; } = new();
 
-    /// <summary>Launched into a group chat: with a posture, the context tools or a shared workspace.</summary>
+    /// <summary>Launched into a group chat: with the context tools or a shared workspace. Not a posture: every ledger entry
+    /// records one, so a resumed solo agent carries it too.</summary>
     public bool InGroup { get; init; }
 
     /// <summary>
@@ -3731,7 +3732,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                 ContextBridge       = contextBridge,
                 ContextServer       = contextServer,
                 Posture             = new AgentPostureState(PostureOf(cmd)),
-                InGroup             = cmd.Posture is not null || cmd.ContextTools is { Length: > 0 } || work == WorkLocation.Shared,
+                InGroup             = cmd.ContextTools is { Length: > 0 } || work == WorkLocation.Shared,
                 BorrowedSnapshotSource = borrowedSnapshotSource,
                 Placement           = placement,
                 Kind                = cmd.Kind,       // flow identity + kind for LiveAgents/status report

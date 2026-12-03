@@ -209,11 +209,9 @@ public class AgentOrchestratorSourceClaimTests {
 
     /// <summary>A group participant whose transcript the server still refuses after the forwarder's rejection bound runs
     /// unrecorded, so the group could never see its turns end: it is failed and torn down, which the server reads as a
-    /// stopped agent. A posture or the context tools are what mark a group launch.</summary>
+    /// stopped agent. The context tools mark the group launch here; a posture alone does not.</summary>
     [Test]
-    [Arguments(true, false)]
-    [Arguments(false, true)]
-    public async Task A_group_participant_whose_transcript_the_server_keeps_refusing_is_failed_and_torn_down(bool posture, bool contextTools) {
+    public async Task A_group_participant_whose_transcript_the_server_keeps_refusing_is_failed_and_torn_down() {
         using var repoPath = GitRepo.CreateWithCommit();
         var launchFailed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
         var server = new CaptureServerConnection {
@@ -229,8 +227,7 @@ public class AgentOrchestratorSourceClaimTests {
         orch.AcpRejectionRetryBound = TimeSpan.FromMilliseconds(200);
 
         await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-blind", repoPath) with {
-            Posture      = posture ? AgentPostures.Write : null,
-            ContextTools = contextTools ? ["read_context"] : null,
+            Posture = AgentPostures.Write, ContextTools = ["read_context"],
         });
 
         await launchFailed.Task.WaitAsync(WaitHarness.AcpHangGuard);
@@ -245,7 +242,9 @@ public class AgentOrchestratorSourceClaimTests {
     /// <summary>Outside a group nothing waits on the agent's turns, so a refused transcript only stops the recording:
     /// the agent keeps running, as it did before group chat.</summary>
     [Test]
-    public async Task An_agent_outside_a_group_keeps_running_when_its_transcript_is_refused() {
+    [Arguments(null)]
+    [Arguments(AgentPostures.Write)]
+    public async Task An_agent_outside_a_group_keeps_running_when_its_transcript_is_refused(string? posture) {
         using var repoPath = GitRepo.CreateWithCommit();
         var server = new CaptureServerConnection { AcpEventsAckOverride = _ => new AcpBatchAck(-1, -1, Rejected: true) };
         var factory = DeferredFactory();
@@ -256,7 +255,7 @@ public class AgentOrchestratorSourceClaimTests {
         orch.AcpFinalDrainBudget     = TimeSpan.FromMilliseconds(200);
         orch.AcpRejectionRetryBound = TimeSpan.FromMilliseconds(200);
 
-        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-solo", repoPath));
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("agent-solo", repoPath) with { Posture = posture });
         await server.AcpEventsCallSignal.Reader.ReadAsync().AsTask().WaitAsync(WaitHarness.AcpHangGuard);
         var agent = orch.GetAgentForTest("agent-solo")!;
 

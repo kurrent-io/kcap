@@ -144,7 +144,7 @@ public class AgentOrchestratorResumeOnBootTests {
             string? predecessor = "instance-old", string? daemonInstanceId = null, bool standalone = false,
             string vendor = "cursor", string? permissionMode = null, string title = "the thing", bool? titleDerived = null,
             IReadOnlyList<string>? inherited = null, bool? awaitingInput = null, WorkLocation work = WorkLocation.OwnedWorktree,
-            string? store = null, string[]? contextTools = null) {
+            string? store = null, string[]? contextTools = null, string? posture = null) {
         var stamp = at ?? TimeProvider.System.GetUtcNow();
         var path  = worktree ?? Tmp.CreateDir($"wt-{agentId}");
         // An in-place entry records its directory as both, as the launch does.
@@ -158,7 +158,8 @@ public class AgentOrchestratorResumeOnBootTests {
             WorktreeBranch: $"capacitor/custom-{agentId}", WorktreeIsStandalone: standalone, WorktreeSourceRepo: f.Repo,
             PermissionMode: permissionMode, TitleDerived: titleDerived,
             // An in-place entry records the store it was resumed under, as the launch does.
-            AccountDirectory: store ?? (work == WorkLocation.InPlace ? CursorStore(f) : null), ContextTools: contextTools);
+            AccountDirectory: store ?? (work == WorkLocation.InPlace ? CursorStore(f) : null), ContextTools: contextTools,
+            Posture: posture);
         var entry = new ResumeLedgerEntry(
             ResumeLedgerEntry.CurrentSchemaVersion, agentId, "daemon-1", stamp, stamp, vendor, "acp",
             $"session-{agentId}", vendorSession, launch, state, Attempts: 0, LastError: null,
@@ -167,6 +168,24 @@ public class AgentOrchestratorResumeOnBootTests {
         f.Orch.ResumeLedger!.Write(entry);
 
         return entry;
+    }
+
+    /// <summary>Every entry records a posture, a solo agent's included, so a resumed agent is a group participant only
+    /// for what a group launch alone carries: its context tools (or a shared workspace). A solo agent read as grouped
+    /// would be failed once the server refused its transcript.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_resumed_agent_is_a_group_participant_only_when_its_launch_was(bool grouped) {
+        var f = Build();
+        await using var _ = f.Orch;
+        Entry(f, "posture-1", posture: Capacitor.Cli.Core.GroupChats.AgentPostures.Write,
+            contextTools: grouped ? [ContextServerWire.ReadLog] : null);
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None);
+
+        await Assert.That(f.Orch.GetAgentForTest("posture-1")!.InGroup).IsEqualTo(grouped);
     }
 
     sealed class BrokenClock : TimeProvider {
