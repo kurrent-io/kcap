@@ -221,18 +221,23 @@ public class UpdateChannelQueryTests : IDisposable {
     }
 
     /// <summary>A body that will not parse is a failure whatever the status line said: no version
-    /// can be read from it, so the next passive caller is spared the same round trip.</summary>
+    /// can be read from it, so the next passive caller is spared the same round trip. The client has
+    /// no 5 s cap: a timeout arms the same backoff, and one that ends the fetch before the stub logs
+    /// it leaves nothing to count.</summary>
     [Test, NotInParallel("UpdateCommand_RegistryBaseUrl")]
     public async Task An_unreadable_body_arms_the_backoff() {
         const string channel = "test-unreadable-body";
         _server.Given(Request.Create().WithPath($"/@kurrent/kcap/{channel}").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(200).WithBody("not json"));
 
-        var first = await UpdateCommand.CheckForUpdateAsync(forceCheck: false, channel, Config.Root, Npm, time: TimeProvider.System);
+        using var client = new HttpClient { BaseAddress = new Uri(_server.Url! + "/"), Timeout = TimeSpan.FromMinutes(2) };
+        var npm = new NpmRegistryClient(client);
+
+        var first = await UpdateCommand.CheckForUpdateAsync(forceCheck: false, channel, Config.Root, npm, time: TimeProvider.System);
 
         await Assert.That(first.Latest).IsNull();
 
-        var second = await UpdateCommand.CheckForUpdateAsync(forceCheck: false, channel, Config.Root, Npm, time: TimeProvider.System);
+        var second = await UpdateCommand.CheckForUpdateAsync(forceCheck: false, channel, Config.Root, npm, time: TimeProvider.System);
 
         await Assert.That(second.FromCache).IsTrue();
 
