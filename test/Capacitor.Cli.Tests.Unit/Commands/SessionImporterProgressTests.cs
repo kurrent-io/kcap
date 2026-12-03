@@ -526,38 +526,112 @@ public class SessionImporterProgressTests : IDisposable {
             [TranscriptIds.CodexRecord(Rollout[0]), TranscriptIds.CodexRecord(Rollout[1])], CollectionOrdering.Matching);
     }
 
+    const string ParentId = "0199a000-0000-7000-8000-000000000001";
+    const string ChildId  = "0199a000-0000-7000-8000-000000000003";
+
+    static readonly string[] Child = [
+        $$$"""{"timestamp":"2026-05-07T15:51:00.000Z","type":"session_meta","payload":{"id":"{{{ChildId}}}","parent_thread_id":"{{{ParentId}}}","thread_source":"subagent","agent_path":"/root/helper","cwd":"/x"}}""",
+        """{"timestamp":"2026-05-07T15:51:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"help"}]}}""",
+        """{"timestamp":"2026-05-07T15:51:02.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}""",
+        """{"timestamp":"2026-05-07T15:51:03.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7,"reasoning_output_tokens":3},"model_context_window":258400}}}""",
+    ];
+
+    /// <returns>The one canonical batch the import sent for the child.</returns>
+    async Task<JsonElement> ImportWithChildAsync() => (await ImportWithChildBatchesAsync()).Single();
+
+    /// <returns>Every canonical batch the imports so far sent for the child.</returns>
+    async Task<JsonElement[]> ImportWithChildBatchesAsync(TranscriptImportLedger? ledger = null) {
+        using var tmp = new TempDir();
+        var day    = tmp.CreateDir("2026", "05", "07");
+        var parent = day.PathTo($"rollout-2026-05-07T15-50-21-{ParentId}.jsonl");
+        await File.WriteAllLinesAsync(parent, Rollout);
+        await File.WriteAllLinesAsync(day.PathTo($"rollout-2026-05-07T15-51-00-{ChildId}.jsonl"), Child);
+
+        using var client = new HttpClient();
+        await SessionImporter.ImportSessionAsync(
+            client, _server.Url!, parent, SessionIds.Canonical(ParentId)!, new SessionMetadata { Cwd = "/x" }, encodedCwd: null,
+            TimeProvider.System, vendor: HarnessId.Codex, canonical: new IngestCapability(client, _server.Url!, TimeProvider.System), ledger: ledger);
+
+        await Assert.That(TranscriptPosts().Distinct()).IsEquivalentTo([CanonicalRoute.HttpPath]);
+
+        return [
+            .. _server.LogEntries.Where(e => e.RequestMessage.Path == CanonicalRoute.HttpPath)
+                .Select(e => JsonElement.Parse(e.RequestMessage.Body!))
+                .Where(b => b.TryGetProperty("agent_id", out var a) && a.ValueKind == JsonValueKind.String),
+        ];
+    }
+
     /// <summary>A collab child's rollout goes canonical as its parent's does, filed under the parent's session and the
     /// child's dashless id.</summary>
     [Test]
     public async Task A_codex_import_sends_its_subagents_rollout_canonical() {
         ServeCanonical();
 
-        const string parentId = "0199a000-0000-7000-8000-000000000001";
-        const string childId  = "0199a000-0000-7000-8000-000000000003";
-        string[] child = [
-            $$$"""{"timestamp":"2026-05-07T15:51:00.000Z","type":"session_meta","payload":{"id":"{{{childId}}}","parent_thread_id":"{{{parentId}}}","thread_source":"subagent","agent_path":"/root/helper","cwd":"/x"}}""",
-            """{"timestamp":"2026-05-07T15:51:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"help"}]}}""",
-        ];
+        var sent = await ImportWithChildAsync();
 
-        using var tmp = new TempDir();
-        var day = tmp.CreateDir("2026", "05", "07");
-        var parent = day.PathTo($"rollout-2026-05-07T15-50-21-{parentId}.jsonl");
-        await File.WriteAllLinesAsync(parent, Rollout);
-        await File.WriteAllLinesAsync(day.PathTo($"rollout-2026-05-07T15-51-00-{childId}.jsonl"), child);
+        await Assert.That(sent.GetProperty("session_id").GetString()).IsEqualTo(SessionIds.Canonical(ParentId));
+        await Assert.That(sent.GetProperty("agent_id").GetString()).IsEqualTo(SessionIds.Canonical(ChildId));
+        await Assert.That(sent.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("event_id").GetGuid()).Take(2))
+            .IsEquivalentTo([TranscriptIds.CodexRecord(Child[1]), TranscriptIds.CodexRecord(Child[2])], CollectionOrdering.Matching);
+    }
 
-        using var client = new HttpClient();
-        await SessionImporter.ImportSessionAsync(
-            client, _server.Url!, parent, SessionIds.Canonical(parentId)!, new SessionMetadata { Cwd = "/x" }, encodedCwd: null,
-            TimeProvider.System, vendor: HarnessId.Codex, canonical: new IngestCapability(client, _server.Url!, TimeProvider.System));
+    void ServeChildWatermark(int line) =>
+        _server.Given(Request.Create().WithPath($"/api/sessions/{SessionIds.Canonical(ParentId)}/last-line")
+                .WithParam("agentId", SessionIds.Canonical(ChildId)!).UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json").WithBody($$"""{"last_line_number":{{line}}}"""));
 
-        await Assert.That(TranscriptPosts().Distinct()).IsEquivalentTo([CanonicalRoute.HttpPath]);
-        var sent = _server.LogEntries.Where(e => e.RequestMessage.Path == CanonicalRoute.HttpPath)
-            .Select(e => JsonElement.Parse(e.RequestMessage.Body!))
-            .Single(b => b.TryGetProperty("agent_id", out var a) && a.ValueKind == JsonValueKind.String);
-        await Assert.That(sent.GetProperty("session_id").GetString()).IsEqualTo(SessionIds.Canonical(parentId));
-        await Assert.That(sent.GetProperty("agent_id").GetString()).IsEqualTo(SessionIds.Canonical(childId));
-        await Assert.That(sent.GetProperty("events").EnumerateArray().Select(e => (e.GetProperty("type").GetString()!, e.GetProperty("event_id").GetGuid())))
-            .IsEquivalentTo([(CanonicalEventTypes.UserMessageReceived, TranscriptIds.CodexRecord(child[1]))], CollectionOrdering.Matching);
+    /// <summary>The server holds the child's first three lines. A child its last import marked delivered there resumes
+    /// after them, so the usage on its next line backfills the message the server stored instead of stamping a copy of it
+    /// in a batch the server drops it from. The watermark alone does not move an unmarked child, which starts over.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_codex_import_resumes_a_subagent_only_at_the_mark_its_last_import_left(bool marked) {
+        ServeCanonical();
+        ServeChildWatermark(2);
+        using var config = new TempDir();
+        var root = new ConfigRoot(config.Path);
+        if (marked) {
+            var earlier = TranscriptImportLedger.Load(root);
+            earlier.Record(_server.Url!, SessionIds.Canonical(ParentId)!, new TranscriptImportMark(3, 2, null), SessionIds.Canonical(ChildId));
+            earlier.Save();
+        }
+
+        var sent = (await ImportWithChildBatchesAsync(TranscriptImportLedger.Load(root))).Single();
+
+        var uninterrupted = CanonicalRoute.For("codex", SessionIds.Canonical(ParentId)!, SessionIds.Canonical(ChildId), true)!;
+        var from          = marked ? 3 : 0;
+        if (marked) {
+            uninterrupted.Encode(new() { SessionId = "s", Lines = Child[..3], LineNumbers = [0, 1, 2] }, null, DateTimeOffset.UnixEpoch);
+            uninterrupted.Acknowledged();
+        }
+        var expected = uninterrupted.Encode(
+            new() { SessionId = "s", Lines = Child[from..], LineNumbers = [.. Enumerable.Range(from, Child.Length - from)] }, null, DateTimeOffset.UnixEpoch);
+
+        await Assert.That(expected.Events.Any(e => e.Type == CanonicalEventTypes.CodexUsageBackfilled)).IsEqualTo(marked);
+        await Assert.That(sent.GetProperty("events").GetRawText())
+            .IsEqualTo(JsonSerializer.Serialize(expected.Events, CapacitorJsonContext.Default.CanonicalBatchEventArray));
+    }
+
+    /// <summary>The server's watermark sits on the child's last message, below the usage line that stamped it without a row
+    /// of its own. A child imported whole is marked delivered there, so importing its parent again sends none of it rather
+    /// than the usage line, which would add a backfill for usage the message already carries.</summary>
+    [Test]
+    public async Task A_codex_import_does_not_resend_a_subagent_tail_an_earlier_import_delivered() {
+        ServeCanonical();
+        ServeChildWatermark(2);
+        using var config = new TempDir();
+        var root  = new ConfigRoot(config.Path);
+        var first = TranscriptImportLedger.Load(root);
+
+        var sent = await ImportWithChildBatchesAsync(first);
+        first.Save();
+        var next = TranscriptImportLedger.Load(root);
+        var resent = await ImportWithChildBatchesAsync(next);
+
+        await Assert.That(next.ResumeFrom(_server.Url!, SessionIds.Canonical(ParentId)!, 2, SessionIds.Canonical(ChildId))).IsEqualTo(Child.Length);
+        await Assert.That(sent.Length).IsEqualTo(1);
+        await Assert.That(resent.Length).IsEqualTo(1);
     }
 
     /// <summary>A server that takes canonical batches but not Codex's refuses the first, and the rollout goes raw.</summary>

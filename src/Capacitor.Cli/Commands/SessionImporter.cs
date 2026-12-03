@@ -45,6 +45,8 @@ static class SessionImporter {
     /// A refused or undeliverable parent batch, subagent batch or subagent hook throws instead of being
     /// passed over. The parent watermark then stays short of the failed subagent, so the next resume replays it.
     /// </param>
+    /// <param name="ledger">Where a Codex subagent resumes from and records how far it was delivered, as its parent's
+    /// import does.</param>
     internal static async Task<ImportResult> ImportSessionAsync(
             HttpClient                 httpClient,
             string                     baseUrl,
@@ -58,7 +60,8 @@ static class SessionImporter {
             IngestCapability?          canonical  = null,
             bool                       stopAtLoss = false,
             int                        startLine  = 0,
-            bool                       strict     = false
+            bool                       strict     = false,
+            TranscriptImportLedger?    ledger     = null
         ) {
         if (!strict && !File.Exists(transcriptPath))
             return new(sessionId, [], 0);
@@ -197,14 +200,19 @@ static class SessionImporter {
                 progress?.Report(new SubagentStarted(subAgentId));
 
                 int subLines;
+                var subComplete = new StrongBox<int>();
 
                 try {
                     subLines = await SendTranscriptBatches(
-                        httpClient, baseUrl, sessionId, sub.FilePath, subAgentId,
-                        startLine: 0, time, progress: progress, vendor: HarnessId.Codex, failOnError: true, canonical: canonical, requireFile: strict);
+                        httpClient, baseUrl, sessionId, sub.FilePath, subAgentId, await SubagentStartLineAsync(subAgentId), time,
+                        progress: progress, vendor: HarnessId.Codex, failOnError: true, completeLines: subComplete, canonical: canonical,
+                        requireFile: strict);
                 } catch (HttpRequestException) when (!strict) {
                     continue;
                 }
+
+                if (ledger is not null)
+                    await ledger.RecordAsync(httpClient, baseUrl, sessionId, subComplete.Value, CancellationToken.None, agentId: subAgentId);
 
                 progress?.Report(new SubagentFinished(subAgentId, subLines));
 
@@ -214,6 +222,17 @@ static class SessionImporter {
 
                 agentIds.Add(subAgentId);
             }
+        }
+
+        // A child resumes where its last import marked it delivered, while the server holds what it held then, so a usage
+        // after that line backfills the events stored there. An unmarked child starts over: the server's watermark counts
+        // only lines that produced an event, so it cannot tell a tail it took without one from a tail it never got.
+        async Task<int> SubagentStartLineAsync(string agentId) {
+            if (ledger is null) return 0;
+
+            var held = await new RoutedImportClient(httpClient, time, baseUrl).FetchServerLastLineAsync(sessionId, CancellationToken.None, agentId);
+
+            return ledger.ResumeFrom(baseUrl, sessionId, held ?? TranscriptImportLedger.NoLines, agentId) ?? 0;
         }
     }
 

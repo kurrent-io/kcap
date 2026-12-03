@@ -3469,7 +3469,7 @@ class ImportCommand(
         var loaded    = 0;
         var resumed   = 0;
         var errored   = 0;
-        var ledger    = TranscriptImportLedger.ForRecording(config);
+        var ledger    = TranscriptImportLedger.Load(config);
         var canonical = new IngestCapability(httpClient, baseUrl, time);
 
         var queue = Channel.CreateUnbounded<List<SessionClassification>>(
@@ -3610,7 +3610,8 @@ class ImportCommand(
                     canonical: canonical,
                     stopAtLoss: stopAtLoss,
                     startLine: session.ResumeFromLine,
-                    strict: true
+                    strict: true,
+                    ledger: ledger
                 );
                 var (_, _, linesSent, completeLines) = resumed;
                 if (resumed.TailDeferred || completeLines <= session.ResumeFromLine) {
@@ -3789,7 +3790,8 @@ class ImportCommand(
                 perSessionProgress,
                 session.Vendor,
                 canonical,
-                stopAtLoss
+                stopAtLoss,
+                ledger: ledger
             );
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             throw;
