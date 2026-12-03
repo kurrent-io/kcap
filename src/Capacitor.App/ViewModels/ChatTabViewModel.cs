@@ -451,23 +451,31 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// their files go back in the tray and the notice says why the text is there.
     void TakeBackReturnedSends() {
         if (_drafts?.TakeReturned(_origin, _agentId) is not { } files) return;
-        if (files.Count > 0) Tray.AddAll(files);
-        Notice(QueuedChatMessage.ReturnedNote);
+        Notice(RefusalNotice.Render(Tray.AddAll(files)) is { } refused
+            ? $"{QueuedChatMessage.ReturnedNote} Not every file came back: {refused}"
+            : QueuedChatMessage.ReturnedNote);
     }
 
     /// Own sends no echo or server state has settled, in send order, retired from this tab so the session's workspace
-    /// on its next lane can hand them back. A message the server holds for an attached agent stays with the server.
-    internal IReadOnlyList<QueuedChatMessage> TakeUnconfirmedSends() {
-        var sends = _queuedMessages.Where(q => q is { IsForeign: false, Acknowledged: false, DeliveryState: null })
+    /// on its next lane can hand them back, with the one whose text the composer still shows unedited. A send still in
+    /// flight goes too, and its late answer is not queued here. A message the server holds for an attached agent stays
+    /// with the server.
+    internal (IReadOnlyList<QueuedChatMessage> Sends, QueuedChatMessage? InComposer) TakeUnconfirmedSends() {
+        var sends = Tracked.Where(q => q is { IsForeign: false, Acknowledged: false, DeliveryState: null })
             .OrderBy(q => q.SendOrder).ToList();
         foreach (var send in sends) {
             _queuedMessages.Remove(send);
             _unechoed.Remove(send);
             _superseded.RemoveAll(pair => ReferenceEquals(pair.Old, send) || ReferenceEquals(pair.Replacement, send));
             if (ReferenceEquals(_lastSent, send)) _lastSent = null;
+            if (ReferenceEquals(_sending, send)) _handedOff = send;
         }
-        return sends;
+        var inComposer = sends.LastOrDefault(q =>
+            q.ComposerEdits == _composerEdits && string.Equals(q.Text, _composerText, StringComparison.Ordinal));
+        return (sends, inComposer);
     }
+
+    QueuedChatMessage? _handedOff;
 
     readonly ComposerHistory _history = new();
     // Own sends, until the transcript echoes them into the history. The queue's acknowledgement
@@ -2011,8 +2019,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             outcome = ChatSendOutcome.Unconfirmed;
         }
         finally { _sending = null; }
-        if (_lifetimeToken.IsCancellationRequested) {
-            // The tab is gone, so nothing else will clear the stored copy of a delivered prompt.
+        if (_lifetimeToken.IsCancellationRequested || ReferenceEquals(queued, _handedOff)) {
+            // The tab is gone, or the send went back to the composer on the session's other lane, so nothing else
+            // will clear the stored copy of a delivered prompt.
             if (outcome == ChatSendOutcome.Accepted) {
                 _drafts?.ClearDelivered(draftRevision);
                 delivered?.Invoke();

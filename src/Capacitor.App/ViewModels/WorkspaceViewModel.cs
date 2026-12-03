@@ -591,7 +591,9 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     public void HandDraftTo(AgentOrigin origin) {
         if (_drafts is null) return;
         _drafts.Move(AgentOrigin.Local, origin, AgentId);
-        if (Chat is { } chat) _drafts.Return(origin, AgentId, chat.TakeUnconfirmedSends());
+        if (Chat is not { } chat) return;
+        var (sends, inComposer) = chat.TakeUnconfirmedSends();
+        _drafts.Return(origin, AgentId, sends, inComposer);
     }
 
     /// A subagent's transcript sits beside its parent's on this machine, written as it runs.

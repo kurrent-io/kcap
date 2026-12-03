@@ -1029,9 +1029,33 @@ public partial class ChatTabViewModelTests {
             await h.TickAsync();
             await Assert.That(h.Chat.QueueSummary).IsEqualTo("2 messages queued");
 
-            var taken = h.Chat.TakeUnconfirmedSends();
+            var (taken, _) = h.Chat.TakeUnconfirmedSends();
 
             await Assert.That(taken.Select(q => q.Text).ToList()).IsEquivalentTo(["second", "third"], CollectionOrdering.Matching);
+            await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+            await h.TeardownAsync();
+        });
+    }
+
+    /// A send still in flight at a lane change goes with the unconfirmed ones, named as the composer's own text while
+    /// the user has not edited it, and its late answer queues nothing in the tab it left.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Taking_unconfirmed_sends_takes_one_in_flight_and_its_late_answer_queues_nothing() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
+            await h.PushAsync(Dto(path));
+            h.Chat.ComposerText = "hello";
+            var send = h.Chat.SendCommand.Execute().ToTask();
+
+            var (taken, inComposer) = h.Chat.TakeUnconfirmedSends();
+            input.Pending!.SetResult(ChatSendOutcome.Unconfirmed);
+            await send;
+
+            await Assert.That(taken.Select(q => q.Text).ToList()).IsEquivalentTo(["hello"]);
+            await Assert.That(inComposer).IsSameReferenceAs(taken[0]);
             await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
             await h.TeardownAsync();
         });

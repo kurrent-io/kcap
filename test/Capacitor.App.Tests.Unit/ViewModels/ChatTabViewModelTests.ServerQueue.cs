@@ -947,7 +947,8 @@ public partial class ChatTabViewModelTests {
 
             await remote.TeardownAsync();
             drafts.Move(AgentOrigin.Remote, AgentOrigin.Local, "a1");
-            drafts.Return(AgentOrigin.Local, "a1", remote.TakeUnconfirmedSends());
+            var (sends, inComposer) = remote.TakeUnconfirmedSends();
+            drafts.Return(AgentOrigin.Local, "a1", sends, inComposer);
 
             await Assert.That(remote.QueuedMessages.Select(q => q.Text).ToList()).IsEquivalentTo(["from a teammate"]);
             await Assert.That(local.Chat.ComposerText).IsEqualTo("half a thought\n\nReply with the word cobalt.");

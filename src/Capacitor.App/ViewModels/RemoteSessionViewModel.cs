@@ -752,7 +752,8 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     public void HandDraftTo(AgentOrigin origin) {
         if (_drafts is null) return;
         _drafts.Move(AgentOrigin.Remote, origin, AgentId);
-        _drafts.Return(origin, AgentId, Chat.TakeUnconfirmedSends());
+        var (sends, inComposer) = Chat.TakeUnconfirmedSends();
+        _drafts.Return(origin, AgentId, sends, inComposer);
     }
 
     /// The server keeps a subagent's events on a stream of its own, which only its events route serves.

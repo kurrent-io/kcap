@@ -45,17 +45,25 @@ public sealed class ComposerDrafts {
         else _drafts.Remove(target);
         if (_stashes.Remove(source, out var stash)) _stashes[target] = stash;
         else _stashes.Remove(target);
+        if (_returned.Remove(source, out var files))
+            _returned[target] = _returned.TryGetValue(target, out var held) ? [.. held, .. files] : files;
         Notify(source);
         Notify(target);
     }
 
     /// Puts sends the session's other lane never confirmed into its draft here, after any text already there. A
-    /// resend stays the user's call: the send may still have landed.
-    public void Return(AgentOrigin origin, string agentId, IReadOnlyList<QueuedChatMessage> sends) {
+    /// resend stays the user's call: the send may still have landed. <paramref name="inDraft"/> is the send whose
+    /// text the draft still is, unedited; matching text alone never stands in for it, or a send whose words the draft
+    /// happens to contain would vanish.
+    public void Return(AgentOrigin origin, string agentId, IReadOnlyList<QueuedChatMessage> sends, QueuedChatMessage? inDraft = null) {
         if (sends.Count == 0) return;
         var key = Key(origin, agentId);
-        var text = sends.Aggregate(TextAt(key), (draft, send) =>
-            string.IsNullOrWhiteSpace(send.Text) ? draft : ChatTabViewModel.WithDraft(draft, send.Text));
+        var draft = TextAt(key);
+        var shown = inDraft is not null && string.Equals(draft, inDraft.Text, StringComparison.Ordinal) ? inDraft : null;
+        var text = sends.Aggregate(draft, (current, send) =>
+            ReferenceEquals(send, shown) || string.IsNullOrWhiteSpace(send.Text) ? current
+            : string.IsNullOrWhiteSpace(current) ? send.Text
+            : current.TrimEnd() + "\n\n" + send.Text);
         if (text.Length > 0) _drafts[key] = (text, ++_revision);
         IReadOnlyList<StagedAttachment> earlier = _returned.TryGetValue(key, out var held) ? held : [];
         _returned[key] = [.. earlier, .. sends.SelectMany(s => s.Files)];

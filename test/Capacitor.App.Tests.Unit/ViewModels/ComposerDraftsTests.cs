@@ -49,4 +49,36 @@ public class ComposerDraftsTests {
         await Assert.That(drafts.TakeStash(AgentOrigin.Local, "a1")).IsEqualTo("typing");
         await Assert.That(drafts.TakeStash(AgentOrigin.Local, "a1")).IsEqualTo("");
     }
+
+    /// A returned send whose words the draft happens to contain is still added; only the send the draft still is,
+    /// unedited, is not repeated.
+    [Test]
+    [Arguments(false, "Do not delete the database.\n\ndelete the database.")]
+    [Arguments(true, "delete the database.")]
+    public async Task A_returned_send_is_left_out_only_when_the_draft_is_that_send(bool draftIsTheSend, string expected) {
+        var drafts = new ComposerDrafts();
+        var send = new QueuedChatMessage("delete the database.", 0, 0, null, []);
+        drafts.Set(AgentOrigin.Local, "a1", draftIsTheSend ? "delete the database." : "Do not delete the database.");
+
+        drafts.Return(AgentOrigin.Local, "a1", [send], draftIsTheSend ? send : null);
+
+        await Assert.That(drafts.Get(AgentOrigin.Local, "a1")).IsEqualTo(expected);
+    }
+
+    /// Files returned to a lane no composer has taken them on yet follow the session when it moves again, after the
+    /// ones already waiting there.
+    [Test]
+    public async Task Returned_files_follow_their_session_to_the_other_lane() {
+        var drafts = new ComposerDrafts();
+        var waiting = new StagedAttachment("waiting.log", "text/plain", new byte[4]);
+        var moved = new StagedAttachment("moved.log", "text/plain", new byte[4]);
+        drafts.Return(AgentOrigin.Remote, "a1", [new QueuedChatMessage("first", -1, 0, null, []) { Files = [waiting] }]);
+        drafts.Return(AgentOrigin.Local, "a1", [new QueuedChatMessage("second", -1, 0, null, []) { Files = [moved] }]);
+
+        drafts.Move(AgentOrigin.Local, AgentOrigin.Remote, "a1");
+
+        await Assert.That(drafts.TakeReturned(AgentOrigin.Local, "a1")).IsNull();
+        await Assert.That(drafts.TakeReturned(AgentOrigin.Remote, "a1")!.Select(f => f.FileName).ToList())
+            .IsEquivalentTo(["waiting.log", "moved.log"], CollectionOrdering.Matching);
+    }
 }
