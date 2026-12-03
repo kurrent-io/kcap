@@ -11,6 +11,25 @@ namespace Capacitor.Cli.Core.Tests.Unit.Harness.Claude;
 public class ClaudeCliRunnerDetailedTests {
     [TempHome] public required TempHome Home { get; init; }
 
+    /// <summary>The daemon's headless `claude -p` drops the launching Claude session's variables, as a hosted agent's
+    /// spawn does, and keeps the user's own Claude settings.</summary>
+    [Test]
+    public async Task RunDetailedAsync_drops_the_launching_sessions_variables_and_keeps_user_settings() {
+        Skip.When(OperatingSystem.IsWindows(), "the fake claude is a POSIX shell script");
+
+        using var socket = EnvScope.Exclusive("CLAUDE_CODE_MESSAGING_SOCKET", "/tmp/launching.sock");
+        using var pid    = EnvScope.Exclusive("CLAUDE_PID", "4242");
+        using var bash   = EnvScope.Exclusive("CLAUDE_CODE_GIT_BASH_PATH", "/opt/git/bash");
+        using var fake   = new FakeClaudeOnPath(
+            "#!/bin/sh\nprintf '{\"result\":\"%s|%s|%s\"}' \"$CLAUDE_CODE_MESSAGING_SOCKET\" \"$CLAUDE_PID\" \"$CLAUDE_CODE_GIT_BASH_PATH\"\n");
+
+        var outcome = await ClaudeCliRunner.RunDetailedAsync(
+            "irrelevant", TimeSpan.FromSeconds(10), TimeProvider.System, _ => { }, null,
+            TestHarnesses.Under(Home, BinaryProbe.FromEnvironment()));
+
+        await Assert.That(outcome.Result!.Result).IsEqualTo("||/opt/git/bash");
+    }
+
     [Test]
     public async Task RunDetailedAsync_returns_timeout_when_the_process_outlives_the_deadline() {
         Skip.When(OperatingSystem.IsWindows(), "the fake claude is a POSIX shell script");

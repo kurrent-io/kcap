@@ -6,14 +6,9 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Pty;
 
 public class PtyEnvScrubTests {
     [Test]
-    public async Task Claude_session_vars_are_shared_by_pty_implementations() {
+    public async Task Provider_keys_are_dropped_by_pty_implementations() {
         await Assert.That(PtyEnvScrub.ClaudeSessionVars).IsEquivalentTo(new[] {
-            "CLAUDECODE",
-            "CLAUDE_CODE_ENTRYPOINT",
             "ANTHROPIC_API_KEY",
-            "CLAUDE_CODE_CHILD_SESSION",
-            "CLAUDE_CODE_SESSION_ID",
-            "CLAUDE_ENV_FILE",
             "ANTHROPIC_API_KEY_CLAUDE_CODE_BACKUP"
         }, CollectionOrdering.Matching);
     }
@@ -45,6 +40,8 @@ public class PtyEnvScrubTests {
     /// but keeps what the launch sets on purpose and what configures Claude for the user (a Bedrock or Vertex account).</summary>
     [Test, NotInParallel]
     [Arguments("CLAUDECODE")]
+    [Arguments("CLAUDE_CODE_SSE_PORT")]
+    [Arguments("CLAUDE_ENV_FILE")]
     [Arguments("CLAUDE_CODE_MESSAGING_SOCKET")]
     [Arguments("CLAUDE_CODE_MESSAGING_TOKEN")]
     [Arguments("CLAUDE_CODE_SESSION_ATTENDED")]
@@ -62,6 +59,21 @@ public class PtyEnvScrubTests {
         await Assert.That(env["CLAUDE_CODE_USE_BEDROCK"]).IsEqualTo("1");
     }
 
+    /// <summary>Only the launching session's own variables go: every other `CLAUDE_CODE_*` setting configures Claude for
+    /// the user (a git-bash path on Windows, a gateway's client certificate, telemetry) and reaches the hosted agent.</summary>
+    [Test, NotInParallel]
+    [Arguments("CLAUDE_CODE_GIT_BASH_PATH")]
+    [Arguments("CLAUDE_CODE_CLIENT_CERT")]
+    [Arguments("CLAUDE_CODE_ENABLE_TELEMETRY")]
+    [Arguments("CLAUDE_CODE_MAX_OUTPUT_TOKENS")]
+    public async Task A_user_setting_of_the_same_prefix_reaches_the_pty_child(string name) {
+        using var setting = EnvScope.Exclusive(name, "the-users-setting");
+
+        var env = UnixPtyProcess.BuildChildEnv(null, removeEnv: null, cols: 80, rows: 24);
+
+        await Assert.That(env[name]).IsEqualTo("the-users-setting");
+    }
+
     /// <summary>Every other hosted spawn (ACP vendors, Pi, Muse, Antigravity through the launch markers, and Codex's app
     /// server) seeds its child from the daemon's environment: the same variables leave it.</summary>
     [Test]
@@ -69,6 +81,7 @@ public class PtyEnvScrubTests {
         static Dictionary<string, string?> Seeded() => new(StringComparer.Ordinal) {
             ["CLAUDECODE"] = "1", ["CLAUDE_CODE_SESSION_ID"] = "s", ["CLAUDE_CODE_MESSAGING_SOCKET"] = "/tmp/sock",
             ["CLAUDE_PID"] = "42", ["CLAUDE_EFFORT"] = "high", ["CLAUDE_CODE_USE_VERTEX"] = "1", ["PATH"] = "/bin",
+            ["CLAUDE_CODE_CLIENT_CERT"] = "/certs/me.pem",
         };
         var markers = Seeded();
         var codex   = Seeded();
@@ -80,7 +93,8 @@ public class PtyEnvScrubTests {
         Capacitor.Cli.Daemon.Harness.Codex.CodexHostedAgentRuntimeFactory.ApplyChildEnv(codex, new Dictionary<string, string>(), []);
 
         foreach (var env in new[] { markers, codex }) {
-            await Assert.That(env.Keys.Where(k => k.StartsWith("CLAUDE", StringComparison.Ordinal)).ToArray()).IsEquivalentTo(["CLAUDE_CODE_USE_VERTEX"]);
+            await Assert.That(env.Keys.Where(k => k.StartsWith("CLAUDE", StringComparison.Ordinal)).ToArray())
+                .IsEquivalentTo(["CLAUDE_CODE_USE_VERTEX", "CLAUDE_CODE_CLIENT_CERT"]);
             await Assert.That(env["PATH"]).IsEqualTo("/bin");
         }
     }
