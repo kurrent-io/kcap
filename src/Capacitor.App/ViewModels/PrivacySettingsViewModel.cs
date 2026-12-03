@@ -64,7 +64,6 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
             if (!CanChange || value == _send) return;
 
             if (value) {
-                // A facade that is off stays off until the app opens again; only one still waiting for a choice resumes now.
                 var saved = TelemetryState.SetEnabled(true, _config);
                 // Raised either way: the switch already moved, and an unsaved choice must move it back.
                 if (saved) {
@@ -72,7 +71,8 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
                     _telemetry.OptedIn(_config);
                 }
                 this.RaisePropertyChanged();
-                Hint = saved ? TakesEffectOnRelaunch : CouldNotSave;
+                // A facade off since launch has nothing to resume; one paused in this run sends again now.
+                Hint = !saved ? CouldNotSave : _telemetry.Enabled ? null : TakesEffectOnRelaunch;
             } else {
                 this.RaiseAndSetIfChanged(ref _send, false);
                 Hint = UsageDataNotice.TurnOff(_telemetry, _config, _notice) ? null : UsageDataNotice.NotSaved;

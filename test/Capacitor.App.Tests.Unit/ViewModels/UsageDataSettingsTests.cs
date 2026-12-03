@@ -57,6 +57,20 @@ public class UsageDataSettingsTests {
         privacy.SendUsageData = true;
 
         await Assert.That(TelemetryState.PersistedEnabled(Config.Root) == true).IsTrue();
+        await Assert.That(probe.Telemetry.Enabled).IsTrue();
+        await Assert.That(privacy.Hint).IsNull();
+    }
+
+    /// <summary>A facade that started opted out has nothing to resume, so the switch says the next launch sends.</summary>
+    [Test]
+    public async Task Turning_it_on_after_starting_opted_out_takes_effect_on_relaunch() {
+        TelemetryState.SetEnabled(false, Config.Root);
+        var probe = TelemetryProbe.Start(TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl), Config.Root);
+        using var privacy = new PrivacySettingsViewModel(probe.Telemetry, Config.Root, new UsageDataNotice(probe.Telemetry, Config.Root));
+
+        privacy.SendUsageData = true;
+
+        await Assert.That(probe.Telemetry.Enabled).IsFalse();
         await Assert.That(privacy.Hint).IsEqualTo(PrivacySettingsViewModel.TakesEffectOnRelaunch);
     }
 

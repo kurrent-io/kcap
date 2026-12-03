@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Net;
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Telemetry;
@@ -145,15 +148,71 @@ public class DesktopTelemetryTests {
         await Assert.That(sink.Events.Select(e => e.Name).ToList()).IsEquivalentTo(new List<string> { "setup_workspace_offered" });
     }
 
-    /// <summary>An opt-out and an opt-in made elsewhere between two captures replace the device id; sending on
-    /// under the old one would link the two sides of the opt-out, so the app stops instead.</summary>
+    /// <summary>Switching usage data off and on again in the running app is a pause: it sends again under the same
+    /// device id, and nothing captured, queued or spooled before or during the pause goes out.</summary>
+    [Test]
+    public async Task Usage_data_switched_back_on_resumes_sending_under_the_same_device_id() {
+        var handler   = new BatchHandler(HttpStatusCode.OK, HttpStatusCode.InternalServerError, HttpStatusCode.OK);
+        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, () => new TelemetryClient(
+            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System,
+            () => TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(Config.Root), default).Enabled));
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        var sentBefore = At(1);
+        var spooled    = At(2);
+        var paused     = At(3);
+        var resumed    = At(4);
+
+        telemetry.Capture(new FirstRunEvent(), sentBefore);
+        await telemetry.FlushAndClose();
+        telemetry.Capture(new FirstRunEvent(), spooled);
+        await telemetry.FlushAndClose();
+
+        telemetry.DiscardAndDisable();
+        TelemetryState.SetEnabled(false, Config.Root);
+        telemetry.Capture(new FirstRunEvent(), paused);
+        await telemetry.FlushAndClose();
+
+        TelemetryState.SetEnabled(true, Config.Root);
+        telemetry.OptedIn(Config.Root);
+        telemetry.Capture(new FirstRunEvent(), resumed);
+        await telemetry.FlushAndClose();
+
+        await Assert.That(telemetry.Enabled).IsTrue();
+        await Assert.That(handler.Batches.Count).IsEqualTo(3);
+        var (firstId, first) = handler.Batches[0];
+        var (lastId, last)   = handler.Batches[^1];
+        await Assert.That(first).IsEquivalentTo(new[] { sentBefore });
+        await Assert.That(last).IsEquivalentTo(new[] { resumed });
+        await Assert.That(lastId).IsEqualTo(firstId);
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
+    }
+
+    /// <summary>A facade the build or environment kept off stays off when the user opts in; only a relaunch can
+    /// change what the environment decided.</summary>
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task Opting_in_never_turns_on_a_facade_the_environment_kept_off(bool devBuild, bool ci) {
+        var sink      = new RecordingTelemetrySink();
+        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, () => sink, new TelemetryHost(devBuild, ci));
+        await Assert.That(telemetry.Enabled).IsFalse();
+
+        TelemetryState.SetEnabled(true, Config.Root);
+        telemetry.OptedIn(Config.Root);
+        telemetry.Capture(new FirstRunEvent());
+
+        await Assert.That(telemetry.Enabled).IsFalse();
+        await Assert.That(sink.Events).IsEmpty();
+    }
+
+    /// <summary>A device id deleted and minted again while the app runs is a different device to analytics; sending
+    /// on under the old one would link the two, so the app stops instead.</summary>
     [Test]
     public async Task A_device_id_replaced_while_the_app_runs_stops_it_sending() {
         var (telemetry, sink) = Start(new RecordingTelemetrySink());
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
 
-        TelemetryState.SetEnabled(false, Config.Root);
-        TelemetryState.SetEnabled(true, Config.Root);
+        File.Delete(Config.Root.Path("telemetry-device.json"));
         TelemetryDeviceId.GetOrCreate(Config.Root);
         telemetry.Capture(new FirstRunEvent());
 
@@ -205,6 +264,21 @@ public class DesktopTelemetryTests {
 
         await Assert.That(sink.Names).DoesNotContain("first_run");
         await Assert.That(telemetry.NoticeDue(Config.Root)).IsTrue();
+    }
+
+    static DateTimeOffset At(int minute) => DateTimeOffset.UnixEpoch.AddMinutes(minute);
+
+    /// <summary>Answers each batch with the next status, recording its distinct id and its events' timestamps.</summary>
+    sealed class BatchHandler(params HttpStatusCode[] statuses) : HttpMessageHandler {
+        public List<(string Id, DateTimeOffset[] Events)> Batches { get; } = [];
+
+        protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
+            var batch = JsonNode.Parse(await request.Content!.ReadAsStringAsync(ct))!["batch"]!.AsArray();
+            Batches.Add((batch[0]!["properties"]!["distinct_id"]!.GetValue<string>(),
+                [.. batch.Select(e => DateTimeOffset.Parse(e!["timestamp"]!.GetValue<string>(), CultureInfo.InvariantCulture))]));
+
+            return new HttpResponseMessage(statuses[Batches.Count - 1]);
+        }
     }
 
     sealed class HeldSink : ITelemetrySink {

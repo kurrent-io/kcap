@@ -47,12 +47,9 @@ public static class TelemetryState {
     public static bool? PersistedEnabled(ConfigRoot config) => TryRead(config) is { } state ? state.Enabled : false;
 
     /// <summary>
-    /// Persists the enable flag. Disabling also deletes the device id file (see
-    /// <see cref="TelemetryDeviceId.Delete"/>): the spec's rationale for keeping the analytics id
-    /// separate from <c>machine.json</c> is that opt-out can delete it outright, not merely stop
-    /// minting new ones. Re-enabling later mints a fresh id on the next
-    /// <see cref="TelemetryDeviceId.GetOrCreate"/> call, which is more private than resurrecting the
-    /// discarded one.
+    /// Persists the enable flag. Turning it off clears every spool and the MCP tool use not yet sent, so nothing
+    /// captured before or during the opt-out is sent after a later opt-in; the device id is kept, so turning it back
+    /// on reports as the same device.
     /// </summary>
     /// <returns>Whether the choice was written: every write failure is swallowed, so a caller that must
     /// not report an unsaved choice as saved reads it here.</returns>
@@ -62,14 +59,8 @@ public static class TelemetryState {
             was = state?.Enabled;
             return (state ?? default) with { Enabled = enabled };
         });
-        // Events another process spooled before the opt-out would otherwise go out after a later opt-in. Cleared again
-        // when the opt-out ends, for one saved by an older build that knew only its own spool.
-        if (!enabled) {
-            TelemetryDeviceId.Delete(config);
-            TelemetrySpool.ClearAll(config);
-        } else if (saved && was == false) {
-            TelemetrySpool.ClearAll(config);
-        }
+        // Cleared again when the opt-out ends: another process may have spooled during it.
+        if (!enabled || (saved && was == false)) TelemetrySpool.ClearAll(config);
 
         return saved;
     }

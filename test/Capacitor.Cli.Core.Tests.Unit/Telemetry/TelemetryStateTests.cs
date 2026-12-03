@@ -2,9 +2,6 @@ using Capacitor.Cli.Core.Telemetry;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
-// A root per test covers both files: SetEnabled(false) deletes the device id as a side effect (see
-// TelemetryState.SetEnabled), and one root puts it where this test alone can see it. See
-// TelemetryDeviceIdTests for the device-id-specific tests.
 public class TelemetryStateTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 

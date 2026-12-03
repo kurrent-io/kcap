@@ -24,7 +24,10 @@ public sealed class CliTelemetry {
 
     static readonly TimeSpan FlushBudget = TimeSpan.FromSeconds(1.5);
 
-    readonly ITelemetrySink _sink;
+    volatile ITelemetrySink _sink;
+    // Desktop only: an opt-out latches a sink shut, so a resume ships through a fresh one.
+    readonly Func<ITelemetrySink>? _newSink;
+    readonly object         _sinkGate = new();
     readonly TimeProvider   _time;
     readonly string         _command;
     // Null while the run waits on a usage-data choice: minting it would save telemetry state nobody consented to.
@@ -66,7 +69,8 @@ public sealed class CliTelemetry {
             ITelemetrySink sink, string command, bool enabled, string? deviceId, string? orgGroup,
             bool debug, string signupUrl, JsonObject shared, TimeProvider time, ConfigRoot? desktopConfig = null,
             UnsavedConsent unsaved = UnsavedConsent.Share, ConfigRoot? root = null, TelemetryHost host = default,
-            string endpoint = HostsSettings.DefaultTelemetry, TelemetryEdition edition = TelemetryEdition.None) {
+            string endpoint = HostsSettings.DefaultTelemetry, TelemetryEdition edition = TelemetryEdition.None,
+            Func<ITelemetrySink>? newSink = null) {
         Host      = host;
         Endpoint  = endpoint;
         _edition  = edition;
@@ -76,6 +80,7 @@ public sealed class CliTelemetry {
         _unsaved  = unsaved;
         _choiceOpen = unsaved == UnsavedConsent.Pending;
         _sink     = sink;
+        _newSink  = desktopConfig is null ? null : newSink;
         _time     = time;
         _command  = command;
         _deviceIdSaved = desktopConfig is not null && deviceId is not null && TelemetryDeviceId.ReadPersisted(desktopConfig) == deviceId;
@@ -199,7 +204,8 @@ public sealed class CliTelemetry {
                 root: config,
                 host: host,
                 endpoint: startup.Endpoint,
-                edition: startup.Edition);
+                edition: startup.Edition,
+                newSink: sink);
 
             // Minted here rather than in Announce so the key is in the shared bag before ANY event
             // can be captured — first_run included, which is once per device and unrepairable by
@@ -290,7 +296,8 @@ public sealed class CliTelemetry {
     /// </summary>
     public void Retarget(string? serverUrl, TelemetryEdition edition, bool loggedIn) {
         try {
-            if (!Enabled) return;
+            // The desktop app follows its server while paused too, so a resume sends under the current one.
+            if (!Enabled && _config is null) return;
 
             lock (_sharedGate) {
                 _orgGroup            = PostHogPayload.OrgGroup(serverUrl);
@@ -393,15 +400,29 @@ public sealed class CliTelemetry {
         } catch { /* ignored */ }
     }
 
-    /// <summary>The caller saved an opt-in: the wait ends, and what was held goes with the next flush.</summary>
+    /// <summary>The caller saved an opt-in: the wait ends, and what was held goes with the next flush. The desktop app,
+    /// paused by an opt-out earlier in this run, sends again under the same device id.</summary>
     public void OptedIn(ConfigRoot config) {
         try {
             _choiceOpen = false;
+            Resume();
             if (!Enabled || _unsaved != UnsavedConsent.Pending) return;
 
             _unsaved = UnsavedConsent.Share;
             Announce(config);
         } catch { /* ignored */ }
+    }
+
+    void Resume() {
+        if (Enabled || _config is null || _newSink is null) return;
+
+        lock (_sinkGate) {
+            // The build and environment still decide: only a saved opt-in they allow resumes.
+            if (Enabled || SavedConsent(_config, Host) != true) return;
+
+            _sink   = _newSink();
+            Enabled = true;
+        }
     }
 
     /// <summary>A choice saved since the wait began, by this process or another, ends it.</summary>
@@ -434,33 +455,31 @@ public sealed class CliTelemetry {
                 return false;
         }
         if (!_deviceIdSaved) return true;
-        // The id this process sends under is gone or replaced only if an opt-out came between; sending on would
-        // link the two sides of it. An id that cannot be read just now sends nothing, as an unreadable choice does.
+        // A device id deleted while the app runs makes a new device; sending on under the old one would link the two.
+        // One that cannot be read just now sends nothing, as an unreadable choice does.
         if (!TelemetryDeviceId.TryReadPersisted(_config, out var saved)) return false;
         if (saved == _deviceId) return true;
-        // The opt-out in between already cleared the spool; what is there now was queued under the new id.
+        // The spool is shared, and what other processes put there now is theirs, under the new id.
         try {
-            _sink.Abandon();
-            Enabled = false;
+            lock (_sinkGate) {
+                _sink.Abandon();
+                Enabled = false;
+            }
         } catch { /* ignored */ }
         return false;
     }
 
     /// <summary>
-    /// Tears telemetry down in THIS process the instant the persisted flag flips to false.
-    /// Program.cs starts the facade before any command handler runs, so by the time
-    /// `kcap config set telemetry off` executes, telemetry has already resolved enabled (no file
-    /// on a fresh machine), minted a device id, and possibly queued <c>first_run</c> — the
-    /// persisted flag alone would not stop THIS process's own ProcessExit flush from shipping it.
-    /// Called from <c>ConfigCommand.TryApplyTelemetry</c> right after
-    /// <see cref="TelemetryState.SetEnabled"/> persists the "off" (which already clears the
-    /// on-disk id — this drops the queue it was minted for).
+    /// Stops this process sending and drops what it queued. The saved opt-out alone would not stop it: the facade
+    /// resolved live before the command that saves it ran, and may already hold <c>first_run</c>.
     /// </summary>
     public void DiscardAndDisable() {
         try {
             _choiceOpen = false;
-            _sink.Discard();
-            Enabled = false;
+            lock (_sinkGate) {
+                _sink.Discard();
+                Enabled = false;
+            }
         } catch { /* ignored */ }
     }
 

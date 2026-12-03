@@ -179,19 +179,14 @@ public class CliTelemetryTests {
         await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsNotNull();
     }
 
-    // Program.cs pre-applies `config set telemetry off` to disk before starting the facade, so the
-    // plain case never activates telemetry at all. But the facade CAN still come up live despite a
-    // persisted "off" — KCAP_TELEMETRY=1 legitimately overrides it — so this simulates that:
-    // telemetry is already live with first_run queued by the time `config set telemetry off`
-    // runs, and asserts TryApplyTelemetry's DiscardAndDisable tears it down completely in the SAME
-    // process — dropping what is queued, disabling the facade, and deleting the id — rather than
-    // leaving it to survive to this process's own ProcessExit flush.
+    /// <summary>A facade live over a saved opt-out (KCAP_TELEMETRY=1 overrides it) is torn down by
+    /// `config set telemetry off` in the same process: its queue is dropped and its exit flush sends nothing.
+    /// The device id stays, so a later opt-in reports as the same device.</summary>
     [Test]
-    public async Task Opting_out_via_config_tears_down_telemetry_in_the_same_process_and_deletes_the_id() {
+    public async Task Opting_out_via_config_tears_down_telemetry_in_the_same_process() {
         var probe = TelemetryProbe.Start("config", Config.Root);
 
-        // Sanity: telemetry actually came up live and minted an id — otherwise the assertions
-        // below would trivially pass having exercised nothing.
+        // Live and holding first_run, or the assertions below pass having exercised nothing.
         await Assert.That(probe.Telemetry.Enabled).IsTrue();
         await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsNotNull();
         await Assert.That(probe.Names.Contains("first_run")).IsTrue();
@@ -202,7 +197,6 @@ public class CliTelemetryTests {
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
         await Assert.That(probe.Events).IsEmpty();
-        await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsNull();
         await Assert.That(TelemetryState.PersistedEnabled(Config.Root)).IsFalse();
 
         // The disabled facade must not resurrect anything on the exit-time flush either.
