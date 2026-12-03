@@ -103,6 +103,13 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
 
         switch (payload.Str("role")) {
             case "user": {
+                // Codex's history item for an interrupted turn, written just before the abort event: it records the marker
+                // in its place, so one Esc is one interruption.
+                if (IsWhollyTurnAborted(text)) {
+                    ctx.AbortMarked = true;
+                    return ProjectionResult.Of([rec.Event(new UserMessageReceived { Content = UserPromptDisplay.InterruptMarker, Timestamp = rec.Ts })]);
+                }
+
                 var evt = new UserMessageReceived { Content = text, Timestamp = rec.Ts };
                 if (TurnFacts(payload) is { } facts)
                     evt.Extensions[CodexExtension.Slug] = CodexExtension.Pack(facts, CodexJsonContext.Default.CodexUserMessageExtension);
@@ -276,17 +283,27 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
         "exec_command_end" => ExecEnd(payload, ctx),
         "patch_apply_end"  => PatchEnd(payload, ctx),
         "task_complete"    => TaskComplete(payload, ctx),
-        "turn_aborted"     => TurnAborted(payload, rec),
+        "turn_aborted"     => TurnAborted(payload, rec, ctx),
         "web_search_end"   => WebSearchEnd(payload, ctx),
         _                  => ProjectionResult.Empty,
     };
 
-    // An interrupted turn writes nothing else, so the session would read busy: it records Claude's interrupt marker,
-    // the one the server ends a turn on. A turn another replaced is not interrupted.
-    static ProjectionResult TurnAborted(JsonElement payload, Record rec) =>
-        payload.Str("reason") == "interrupted"
+    // Without a marker an interrupted turn leaves the session reading busy: it records Claude's interrupt marker, the one
+    // the server ends a turn on, unless the history item just before already did. A turn another replaced is not interrupted.
+    static ProjectionResult TurnAborted(JsonElement payload, Record rec, CodexRolloutContext ctx) {
+        var marked = ctx.AbortMarked;
+        ctx.AbortMarked = false;
+
+        return payload.Str("reason") == "interrupted" && !marked
             ? ProjectionResult.Of([rec.Event(new UserMessageReceived { Timestamp = rec.Ts, Content = UserPromptDisplay.InterruptMarker })])
             : ProjectionResult.Empty;
+    }
+
+    static bool IsWhollyTurnAborted(string text) {
+        var trimmed = text.Trim();
+        return trimmed.StartsWith("<turn_aborted>", StringComparison.Ordinal) && trimmed.EndsWith("</turn_aborted>", StringComparison.Ordinal)
+            && trimmed.IndexOf("<turn_aborted>", 1, StringComparison.Ordinal) < 0;
+    }
 
     static ProjectionResult WebSearchEnd(JsonElement payload, CodexRolloutContext ctx) {
         if (payload.Str("call_id") is { } callId && ctx.EnqueuedWebSearchCallIds.Add(callId))
