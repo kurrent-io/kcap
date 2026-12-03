@@ -453,6 +453,11 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
                        : CodexLauncher.IsConcreteModel(_launch.Model) ? _launch.Model : null;
         _clock?.SetLaunchStage(isResume ? "thread_resumed" : "thread_started");
 
+        // A restart that killed Codex mid-turn leaves that turn in progress in the resumed thread, which never ends it: the
+        // marker an interrupted turn records ends it in the session. The agent waits; the turn is not run again here.
+        if (isResume && _emitEnvelopeTranscript && LastTurnStatus(result) == "inProgress")
+            _forwardBuffer.Emit(CodexNotificationMapper.InterruptMarker() with { TimestampIso = _time.GetUtcNow().ToString("O") });
+
         // A started thread has every approval it will raise pass through this runtime; a resumed one may not.
         if (!isResume && ThreadId is { Length: > 0 } started) _policy?.MarkBridgedSinceStart(started);
 
@@ -840,6 +845,9 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
     }
 
     // ── JSON helpers ───────────────────────────────────────────────────────────────────────────
+
+    static string? LastTurnStatus(JsonElement result) =>
+        result.Obj("thread")?.Arr("turns") is { } turns && turns.GetArrayLength() > 0 ? turns[turns.GetArrayLength() - 1].Str("status") : null;
 
     static string MapEffort(string effort) =>
         string.Equals(effort, "max", StringComparison.OrdinalIgnoreCase) ? "xhigh" : effort;

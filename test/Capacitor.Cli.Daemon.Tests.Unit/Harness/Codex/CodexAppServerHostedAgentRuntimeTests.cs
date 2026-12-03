@@ -612,6 +612,31 @@ public class CodexAppServerHostedAgentRuntimeTests {
         while (!fake.ReceivedMethods.Contains(method) && DateTime.UtcNow < deadline) await Task.Delay(10);
     }
 
+    /// <summary>A keep-agents restart kills Codex mid-turn; the resumed thread reports that turn still in progress and
+    /// never ends it. The session records the interrupt marker for it once, so the server sees the turn over, and nothing
+    /// re-runs it on the agent's side.</summary>
+    [Test]
+    [Arguments("inProgress", true)]
+    [Arguments("completed", false)]
+    [Arguments("interrupted", false)]
+    public async Task A_resumed_thread_whose_last_turn_never_ended_records_the_interrupt_marker(string lastStatus, bool marked) {
+        var fake = new FakeCodexAppServer {
+            ResumeTurns = [
+                new JsonObject { ["id"] = "turn-0", ["status"] = "completed", ["items"] = new JsonArray() },
+                new JsonObject { ["id"] = "turn-9", ["status"] = lastStatus, ["items"] = new JsonArray() },
+            ],
+        };
+        var (runtime, _, _) = Build(_ => fake, Launch(resumeSessionId: "thread-abc"), emitEnvelopes: true);
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        var markers = DrainAvailable(runtime).Where(e => e.Text == "[Request interrupted by user]").ToList();
+
+        await Assert.That(markers.Count).IsEqualTo(marked ? 1 : 0);
+        if (marked) await Assert.That(markers[0].Kind).IsEqualTo(AcpEventKind.UserMessage);
+        await Assert.That(fake.ReceivedMethods).DoesNotContain("turn/start");
+        await runtime.DisposeAsync();
+    }
+
     /// <summary>A stop on a turn whose interrupt goes unanswered still closes the app server's stdin once the
     /// interrupt's bound passes, rather than waiting out the orchestrator's grace and being killed.</summary>
     [Test]
