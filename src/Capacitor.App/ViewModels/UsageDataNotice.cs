@@ -65,9 +65,8 @@ public sealed class UsageDataNotice : ReactiveObject {
     /// Saves the opt-in every kcap process reads, then lets this process send what it held.
     /// <returns>Whether it was saved; an unsaved one sends nothing.</returns>
     public bool TurnOn(UsageDataVia via = UsageDataVia.DesktopNotice) {
-        if (!TelemetryState.SetEnabled(true, _config)) return false;
+        if (!_telemetry.OptIn(_config, via)) return false;
 
-        _telemetry.OptedIn(_config, via);
         Acknowledge();
 
         return true;

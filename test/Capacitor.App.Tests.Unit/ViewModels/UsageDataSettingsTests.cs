@@ -1,6 +1,7 @@
 using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using System.Reactive.Threading.Tasks;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
@@ -91,6 +92,49 @@ public class UsageDataSettingsTests {
         await Assert.That(probe.Telemetry.Enabled).IsTrue();
         await Assert.That(privacy.Hint).IsNull();
         await Assert.That(await Switches(probe, 1)).IsEquivalentTo(new List<string> { "on desktop_settings" });
+    }
+
+    /// <summary>Turning usage data back on while the app keeps capturing on other threads: the `on` report is the
+    /// first event sent after the switch, never skipped by a capture that resumes the app first.</summary>
+    [Test]
+    public async Task Turning_it_back_on_reports_the_switch_before_anything_captured_meanwhile() {
+        var probe  = Desktop();
+        var notice = new UsageDataNotice(probe.Telemetry, Config.Root);
+        await Assert.That(notice.TurnOff()).IsTrue();
+        await Switches(probe, 1);
+
+        using var stop = new CancellationTokenSource();
+        var capturing = Task.Run(() => {
+            while (!stop.IsCancellationRequested) probe.Funnel.WorkspaceOffered();
+        });
+        await Task.Delay(50);
+        await Assert.That(notice.TurnOn(UsageDataVia.DesktopNotice)).IsTrue();
+        await Task.Delay(50);
+        await stop.CancelAsync();
+        await capturing;
+        await probe.Telemetry.FlushAndClose();
+
+        var after = probe.Sink.Sent.Skip(1).SelectMany(f => f.Events).ToList();
+        await Assert.That(after).IsNotEmpty();
+        await Assert.That(after[0].Name).IsEqualTo("usage_data_switched");
+        await Assert.That(after.Count(e => e.Name == "usage_data_switched")).IsEqualTo(1);
+    }
+
+    /// <summary>Turning usage data on from the Privacy tab after launching opted out shows the disclosure as seen:
+    /// the notice is marked shown and <c>first_run</c> goes out after the `on` report.</summary>
+    [Test]
+    public async Task Turning_it_on_after_launching_opted_out_acknowledges_the_notice() {
+        TelemetryState.SetEnabled(false, Config.Root);
+        var probe = TelemetryProbe.Start(TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl), Config.Root);
+        using var privacy = new PrivacySettingsViewModel(probe.Telemetry, Config.Root, new UsageDataNotice(probe.Telemetry, Config.Root));
+
+        privacy.SendUsageData = true;
+        await Switches(probe, 1);
+        await probe.Telemetry.FlushAndClose();
+
+        await Assert.That(TelemetryState.Read(Config.Root).NoticeShown).IsTrue();
+        await Assert.That(probe.Sink.Sent.SelectMany(f => f.Events).Select(e => e.Name).ToList())
+            .IsEquivalentTo(new List<string> { "usage_data_switched", "first_run" }, TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     /// <summary>`kcap config set telemetry on` run while the app is paused by an opt-out resumes it, and the Privacy

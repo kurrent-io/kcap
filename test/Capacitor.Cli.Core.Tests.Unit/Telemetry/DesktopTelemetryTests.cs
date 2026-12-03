@@ -172,8 +172,7 @@ public class DesktopTelemetryTests {
         telemetry.Capture(new FirstRunEvent(), paused);
         await telemetry.FlushAndClose();
 
-        TelemetryState.SetEnabled(true, Config.Root);
-        telemetry.OptedIn(Config.Root);
+        telemetry.OptIn(Config.Root, UsageDataVia.DesktopSettings);
         telemetry.Capture(new FirstRunEvent(), resumed);
         await telemetry.FlushAndClose();
 
@@ -218,7 +217,7 @@ public class DesktopTelemetryTests {
     public async Task Switching_off_saves_the_opt_out_and_sends_only_the_switch() {
         var (telemetry, sink) = Start(new RecordingTelemetrySink());
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
-        telemetry.Funnel.EditionOffered();
+        telemetry.Capture(new FirstRunEvent());
 
         await Assert.That(telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings)).IsTrue();
 
@@ -239,8 +238,7 @@ public class DesktopTelemetryTests {
         telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopNotice);
         await WaitFor(() => sink.Sent.Count > 0);
 
-        TelemetryState.SetEnabled(true, Config.Root);
-        telemetry.OptedIn(Config.Root, UsageDataVia.DesktopNotice);
+        telemetry.OptIn(Config.Root, UsageDataVia.DesktopNotice);
 
         await WaitFor(() => sink.Sent.Count >= 2);
         await Assert.That(sink.Sent.Count).IsEqualTo(2);
@@ -255,8 +253,7 @@ public class DesktopTelemetryTests {
         var (telemetry, sink) = Start(new RecordingTelemetrySink());
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
 
-        TelemetryState.SetEnabled(true, Config.Root);
-        telemetry.OptedIn(Config.Root, UsageDataVia.DesktopSettings);
+        telemetry.OptIn(Config.Root, UsageDataVia.DesktopSettings);
         await telemetry.FlushAndClose();
 
         await Assert.That(sink.Names).DoesNotContain("usage_data_switched");
@@ -276,8 +273,8 @@ public class DesktopTelemetryTests {
         await Assert.That(telemetry.Enabled).IsFalse();
     }
 
-    /// <summary>KCAP_TELEMETRY outranks the saved choice, so saving one switches nothing and reports nothing,
-    /// either way; this process still stops on the opt-out.</summary>
+    /// <summary>Under KCAP_TELEMETRY the saved choice decides nothing, so switching it off or on reports nothing;
+    /// the opt-out still stops this process until the opt-in resumes it.</summary>
     [Test, NotInParallel]
     public async Task A_switch_the_environment_overrides_reports_nothing() {
         using var env = EnvScope.Exclusive("KCAP_TELEMETRY", "1");
@@ -285,8 +282,7 @@ public class DesktopTelemetryTests {
         await Assert.That(telemetry.Enabled).IsTrue();
 
         telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings);
-        TelemetryState.SetEnabled(true, Config.Root);
-        telemetry.OptedIn(Config.Root, UsageDataVia.DesktopSettings);
+        telemetry.OptIn(Config.Root, UsageDataVia.DesktopSettings);
         await telemetry.FlushAndClose();
         await Task.Delay(100);
 
@@ -326,6 +322,28 @@ public class DesktopTelemetryTests {
         await Assert.That(telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings)).IsFalse();
         Directory.Delete(state);
         telemetry.Funnel.EditionOffered();
+        await Task.Delay(100);
+
+        await Assert.That(telemetry.Enabled).IsFalse();
+        await Assert.That(sink.Events).IsEmpty();
+        await Assert.That(sink.Sent).IsEmpty();
+    }
+
+    /// <summary>An opt-out the app could not save, made while an opt-out saved elsewhere had paused it, still stops it
+    /// for the run: the earlier pause leaves nothing behind that a choice reading on again could resume.</summary>
+    [Test]
+    public async Task An_unsaved_opt_out_during_a_pause_is_not_undone_by_the_saved_choice() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        TelemetryState.SetEnabled(false, Config.Root);
+        telemetry.Funnel.EditionOffered();
+        var state = Config.Root.Path("telemetry.json");
+        File.Delete(state);
+        Directory.CreateDirectory(state);
+
+        await Assert.That(telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings)).IsFalse();
+        Directory.Delete(state);
+        telemetry.Funnel.WorkspaceOffered();
 
         await Assert.That(telemetry.Enabled).IsFalse();
         await Assert.That(sink.Events).IsEmpty();
@@ -347,8 +365,7 @@ public class DesktopTelemetryTests {
         await Assert.That(built).IsEqualTo(0);
         await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsNull();
 
-        TelemetryState.SetEnabled(true, Config.Root);
-        telemetry.OptedIn(Config.Root, UsageDataVia.DesktopSettings);
+        telemetry.OptIn(Config.Root, UsageDataVia.DesktopSettings);
         telemetry.Funnel.WorkspaceOffered();
         await WaitFor(() => sink.Sent.SelectMany(f => f.Events).Count() >= 2);
 
@@ -373,8 +390,7 @@ public class DesktopTelemetryTests {
         var sink      = new RecordingTelemetrySink();
         var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, () => sink, new TelemetryHost(devBuild, ci));
 
-        TelemetryState.SetEnabled(true, Config.Root);
-        telemetry.OptedIn(Config.Root, UsageDataVia.DesktopSettings);
+        telemetry.OptIn(Config.Root, UsageDataVia.DesktopSettings);
         telemetry.Capture(new FirstRunEvent());
 
         await Assert.That(telemetry.Enabled).IsFalse();

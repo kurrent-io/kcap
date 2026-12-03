@@ -415,29 +415,47 @@ public sealed class CliTelemetry {
         } catch { /* ignored */ }
     }
 
-    /// <summary>The caller saved an opt-in: the wait ends, and what was held goes with the next flush. The desktop app,
-    /// paused by an opt-out earlier in this run, sends again under the same device id.</summary>
-    public void OptedIn(ConfigRoot config, UsageDataVia via = UsageDataVia.Other) {
+    /// <summary>The caller saved an opt-in: the wait ends, and what was held goes with the next flush.</summary>
+    public void OptedIn(ConfigRoot config) {
         try {
             _choiceOpen = false;
-            var resumed = Resume();
-            if (Enabled && _unsaved == UnsavedConsent.Pending) {
-                _unsaved = UnsavedConsent.Share;
-                Announce(config);
-            }
-            if (resumed) SwitchedOn(via);
+            if (!Enabled || _unsaved != UnsavedConsent.Pending) return;
+
+            _unsaved = UnsavedConsent.Share;
+            Announce(config);
         } catch { /* ignored */ }
     }
 
-    /// <summary>The user saved an opt-in that ended a saved opt-out: reported with the next flush, or at once in the
-    /// desktop app.</summary>
+    /// <summary>
+    /// The user switches usage data on: saves the opt-in and, in the desktop app paused by an opt-out, resumes under
+    /// the same device id with the report of the switch queued first and sent at once. Captures wait while it runs, so
+    /// none can resume the app first or go ahead of the report.
+    /// </summary>
+    /// <returns>Whether the opt-in was saved.</returns>
+    public bool OptIn(ConfigRoot config, UsageDataVia via) {
+        var saved    = false;
+        var reported = false;
+        try {
+            lock (_sinkGate) {
+                saved = TelemetryState.SetEnabled(true, config);
+                if (saved && Resume() && _unsaved != UnsavedConsent.Pending && !EnvironmentDecides()) {
+                    _sink.Enqueue(Stamp(UsageDataSwitchedEvent.Spec.Name, new UsageDataSwitchedEvent(UsageDataState.On, via).Properties()));
+                    reported = true;
+                }
+            }
+            if (saved) OptedIn(config);
+            if (reported) _ = Task.Run(FlushAndClose);
+        } catch { /* ignored */ }
+
+        return saved;
+    }
+
+    /// <summary>The CLI saved an opt-in that ended a saved opt-out: reported with the exit flush.</summary>
     public void SwitchedOn(UsageDataVia via) {
         try {
             if (!Enabled || _unsaved == UnsavedConsent.Pending || EnvironmentDecides()) return;
 
-            var e = new UsageDataSwitchedEvent(UsageDataState.On, via);
-            if (_desktop) CaptureNow(e);
-            else Capture(e);
+            Capture(new UsageDataSwitchedEvent(UsageDataState.On, via));
         } catch { /* ignored */ }
     }
 
@@ -461,7 +479,7 @@ public sealed class CliTelemetry {
         var sink = _sink;
         DiscardAndDisable();
         var saved = TelemetryState.SetEnabled(false, config);
-        if (saved) _resumeOnSavedOptIn = true;
+        _resumeOnSavedOptIn = saved;
 
         try {
             if (saved && report is not null && id is not null) {
@@ -503,8 +521,7 @@ public sealed class CliTelemetry {
                 return false;
             case false:
                 _choiceOpen = false;
-                DiscardAndDisable();
-                _resumeOnSavedOptIn = true;
+                Stop(resumeOnSavedOptIn: true);
                 return true;
             default:
                 return true;
@@ -512,15 +529,15 @@ public sealed class CliTelemetry {
     }
 
     bool StillEnabled() {
-        if (!Enabled && !(_resumeOnSavedOptIn && Resume())) return false;
+        if (!Enabled && _resumeOnSavedOptIn) Resume();
+        if (!Enabled) return false;
         if (_config is null) return true;
 
         switch (SavedConsent(_config, Host)) {
             case null:
                 return false;
             case false:
-                DiscardAndDisable();
-                _resumeOnSavedOptIn = true;
+                Stop(resumeOnSavedOptIn: true);
                 return false;
         }
         if (!_deviceIdSaved) return true;
@@ -532,7 +549,8 @@ public sealed class CliTelemetry {
         try {
             lock (_sinkGate) {
                 _sink.Abandon();
-                Enabled = false;
+                _resumeOnSavedOptIn = false;
+                Enabled             = false;
             }
         } catch { /* ignored */ }
         return false;
@@ -542,12 +560,16 @@ public sealed class CliTelemetry {
     /// Stops this process sending and drops what it queued. The saved opt-out alone would not stop it: the facade
     /// resolved live before the command that saves it ran, and may already hold <c>first_run</c>.
     /// </summary>
-    public void DiscardAndDisable() {
+    public void DiscardAndDisable() => Stop(resumeOnSavedOptIn: false);
+
+    /// <param name="resumeOnSavedOptIn">Whether the stop is a saved opt-out, which a saved opt-in from any process ends.</param>
+    void Stop(bool resumeOnSavedOptIn) {
         try {
             _choiceOpen = false;
             lock (_sinkGate) {
                 _sink.Discard();
-                Enabled = false;
+                _resumeOnSavedOptIn = resumeOnSavedOptIn;
+                Enabled             = false;
             }
         } catch { /* ignored */ }
     }

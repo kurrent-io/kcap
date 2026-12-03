@@ -64,12 +64,10 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
             if (!CanChange || value == _send) return;
 
             if (value) {
-                var saved = TelemetryState.SetEnabled(true, _config);
+                // Also acknowledges the disclosure, which an app launched opted out never showed.
+                var saved = _notice.TurnOn(UsageDataVia.DesktopSettings);
                 // Raised either way: the switch already moved, and an unsaved choice must move it back.
-                if (saved) {
-                    _send = true;
-                    _telemetry.OptedIn(_config, UsageDataVia.DesktopSettings);
-                }
+                if (saved) _send = true;
                 this.RaisePropertyChanged();
                 Hint = saved ? null : CouldNotSave;
             } else {

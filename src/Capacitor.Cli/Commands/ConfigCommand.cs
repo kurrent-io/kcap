@@ -170,7 +170,7 @@ public sealed class ConfigCommand(
     /// Saves a <c>telemetry</c> toggle before the facade starts, where the facade must start under it: an off on a
     /// device not yet sending, so this run mints no id, shows no notice and queues no <c>first_run</c>; an on that ends
     /// a saved opt-out, so this run can report it. An off on a device already sending is left to
-    /// <see cref="TryApplyTelemetry"/>, which reports it first.
+    /// <see cref="TryApplyTelemetry"/>, which saves it and then reports it.
     /// </summary>
     /// <returns>Whether it ended a saved opt-out.</returns>
     internal static bool PreApplyTelemetry(bool enabled, ConfigRoot config) {
