@@ -87,7 +87,7 @@ No properties beyond the shared ones.
 
 | Property | Type | Allowed values | Description |
 | --- | --- | --- | --- |
-| `edition` | enum | `local`, `cloud`, `existing_workspace`, `other` | The edition picked. |
+| `edition_choice` | enum | `local`, `cloud`, `existing_workspace`, `other` | The edition picked. |
 
 ## `setup_local_install_finished`
 

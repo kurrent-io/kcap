@@ -106,7 +106,7 @@ public class SetupJoinTests {
         probe.Telemetry.Capture(new SetupEditionChosenEvent(SetupEditionChoice.ExistingWorkspace));
 
         await Assert.That(console.GetCapturedError()).DoesNotContain("[set]");
-        await Assert.That(console.GetCapturedError()).Contains("\"edition\":\"existing_workspace\"");
+        await Assert.That(console.GetCapturedError()).Contains("\"edition_choice\":\"existing_workspace\"");
     }
 
     // The key lives in memory for one auth attempt only, so nothing on the machine can replay it

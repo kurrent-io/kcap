@@ -9,11 +9,11 @@ public sealed record SetupEditionChosenEvent(SetupEditionChoice Edition) : ITele
         Sources: "cli, desktop",
         Fires: "An edition is picked, again after Back.",
         MustNotFire: "Without a picker shown.",
-        Properties: [CatalogProperties.Enum<SetupEditionChoice>("edition", "The edition picked.", c => c.Wire())],
+        Properties: [CatalogProperties.Enum<SetupEditionChoice>("edition_choice", "The edition picked.", c => c.Wire())],
         Volume: "< 1 per device per day.",
         ReadBy: "Edition choice.");
 
     public string Name => Spec.Name;
 
-    public JsonObject Properties() => new() { ["edition"] = Edition.Wire() };
+    public JsonObject Properties() => new() { ["edition_choice"] = Edition.Wire() };
 }

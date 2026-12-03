@@ -19,6 +19,34 @@ public partial class TelemetryCatalogTests {
         await Assert.That(names.Distinct().Count()).IsEqualTo(names.Count);
     }
 
+    /// <summary>An event property named like a shared one replaces it on that event, so it must mean the same thing:
+    /// the same kind and the same values.</summary>
+    [Test]
+    public async Task No_event_property_reuses_a_shared_name_for_another_meaning() {
+        var shared = TelemetryCatalog.Current.Shared.ToDictionary(p => p.Name);
+
+        var clashes = TelemetryCatalog.Current.Events
+            .SelectMany(e => e.Properties.Select(p => (Event: e.Name, Property: p)))
+            .Where(x => shared.TryGetValue(x.Property.Name, out var s)
+                     && (s.Kind != x.Property.Kind || !(s.Values ?? []).ToHashSet().SetEquals(x.Property.Values ?? [])))
+            .Select(x => $"{x.Event}.{x.Property.Name}")
+            .ToList();
+
+        await Assert.That(clashes).IsEmpty();
+    }
+
+    /// <summary>The picker's choice and the server's edition are separate properties, and both reach the payload.</summary>
+    [Test]
+    public async Task The_chosen_edition_travels_beside_the_servers_edition() {
+        var chosen = new TelemetryEvent("setup_edition_chosen",
+            new JsonObject { ["edition_choice"] = "local", ["edition"] = "cloud" }, DateTimeOffset.UnixEpoch);
+
+        var sent = JsonNode.Parse(PostHogPayload.Build([chosen], "phc_test", "device-1", TelemetryCatalog.Current)!)!["batch"]![0]!["properties"]!;
+
+        await Assert.That(sent["edition_choice"]!.GetValue<string>()).IsEqualTo("local");
+        await Assert.That(sent["edition"]!.GetValue<string>()).IsEqualTo("cloud");
+    }
+
     [Test]
     public async Task Every_string_property_is_an_enum_or_a_fixed_shape_id() {
         var properties = AllProperties.ToList();

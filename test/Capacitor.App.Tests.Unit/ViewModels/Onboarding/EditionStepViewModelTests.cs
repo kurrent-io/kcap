@@ -17,7 +17,7 @@ public class EditionStepViewModelTests {
 
     TelemetryProbe Probe() => TelemetryProbe.Live("setup", Config.Root);
 
-    static string Edition(TelemetryEvent e) => e.Properties["edition"]!.GetValue<string>();
+    static string Edition(TelemetryEvent e) => e.Properties["edition_choice"]!.GetValue<string>();
 
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -42,6 +42,8 @@ public class EditionStepViewModelTests {
         await Assert.That(probe.Names).IsEquivalentTo(
             ["setup_edition_offered", "setup_edition_chosen"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
         await Assert.That(Edition(probe.Only("setup_edition_chosen"))).IsEqualTo(wire);
+        // The server's edition still goes out beside the choice.
+        await Assert.That(probe.Only("setup_edition_chosen").Properties["edition"]!.GetValue<string>()).IsEqualTo("none");
     }
 
     [Test]
