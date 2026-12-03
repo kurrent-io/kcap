@@ -263,8 +263,10 @@ ISessionsApi Api() => sp.GetRequiredService<ISessionsApi>();
 // ProcessExit handler outlives that block anyway.
 var commandStart = time.GetTimestamp();
 
-// An unrecognised value is left for ConfigCommand to report.
-var telemetryToggle = args.Length >= 4 && command == "config" && args[1] == "set" && args[2] == "telemetry"
+var commandHelp = args.Skip(1).Any(a => a is "--help" or "-h");
+
+// An unrecognised value is left for ConfigCommand to report; a help request saves nothing.
+var telemetryToggle = !commandHelp && args.Length >= 4 && command == "config" && args[1] == "set" && args[2] == "telemetry"
     ? ConfigCommand.TryParseTelemetryToggle(args[3])
     : null;
 var switchedOn = telemetryToggle is { } toggle && ConfigCommand.PreApplyTelemetry(toggle, config);
@@ -318,7 +320,7 @@ if (command is "--help" or "-h" or "help") {
 }
 
 // Per-command help: kcap <command> --help / -h
-if (args.Skip(1).Any(a => a is "--help" or "-h")) {
+if (commandHelp) {
     return await PrintCommandHelp(command == "artefact" ? "page" : command);
 }
 
