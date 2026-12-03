@@ -421,8 +421,9 @@ internal partial class AgentOrchestrator {
 
                     return entry with {
                         State                 = ResumeState.Resuming,
-                        // A turn cut by an earlier stop whose marker never reached the server is still owed.
-                        CutTurnId             = agent.Runtime.InFlightTurnId ?? entry.CutTurnId,
+                        // A turn cut by an earlier stop is still owed until its marker is accepted; once it is, the entry
+                        // may still name it on disk, and carrying it forward would mark the turn twice.
+                        CutTurnId             = agent.Runtime.InFlightTurnId ?? (agent.CutTurnRecorded ? null : entry.CutTurnId),
                         PredecessorInstanceId = _config.InstanceId,
                         ResumingAt            = now,
                         UpdatedAt             = now,
@@ -2260,7 +2261,7 @@ internal partial class AgentOrchestrator {
 
     /// <summary>Rewrites a resumed agent's entry as running under this daemon, keeping the original
     /// launch descriptor: the agent's own prompt is the nudge.</summary>
-    void WriteResumedLedger(AgentInstance agent, ResumeLedgerEntry entry) {
+    internal void WriteResumedLedger(AgentInstance agent, ResumeLedgerEntry entry) {
         if (ResumeLedger is null) return;
 
         lock (_ledgerLock) {

@@ -98,7 +98,7 @@ public sealed class UnixPtyProcess : IPtyProcess {
 
         // Clear what the daemon inherited (hosted-agent identity, another harness's session, Claude's
         // session vars, supervision state) before extraEnv, which re-adds what this launch sets.
-        foreach (var key in PtyEnvScrub.ClaudeSessionVars) env.Remove(key);
+        foreach (var key in PtyEnvScrub.ProviderKeyVars) env.Remove(key);
         Core.Harness.Claude.InheritedClaudeSession.Remove(env);
         foreach (var key in PtyEnvScrub.InheritedSessionVars) env.Remove(key);
         foreach (var key in PtyEnvScrub.HostedAgentVars) env.Remove(key);

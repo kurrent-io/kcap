@@ -107,7 +107,7 @@ public sealed class ConPtyProcess : IPtyProcess {
 
         env["TERM"] = "xterm-256color";
 
-        foreach (var key in PtyEnvScrub.ClaudeSessionVars) {
+        foreach (var key in PtyEnvScrub.ProviderKeyVars) {
             env.Remove(key);
         }
 
