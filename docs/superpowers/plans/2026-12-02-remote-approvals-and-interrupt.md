@@ -226,10 +226,13 @@ The server branch merges first.
     - the store mapping;
     - the wire shape.
   - Commit: `[AI-6367] Let an attached agent's owner interrupt it when its mod can`
-- [ ] **S5. Web.**
-  - In `AgentInputSlot.razor`, the terminal-approval arm shows only for a prompt that is not `Answerable`. A prompt the daemon raised gets the hosted card, with "Also waiting at the terminal".
-  - `InterruptBlocked` applies only when the agent has no `ModInterrupts`.
-  - Tests in the UI test project.
+- [x] **S5. Web.**
+  - `AgentPrompt` marks every permission a tracker holds `Answerable`, since only a waiting hook or ACP agent raises one there. Built as not answerable, a daemon-held prompt would have read as waiting at the terminal.
+  - `AnswerablePrompts.OfAttached()` keeps the answerable permissions and drops the question. The web's live view offers those for an attached agent, and `AgentLiveService` takes an answer to them; the store still lets only the owner answer, as S1 made it.
+  - `AwaitsTerminalApproval` holds only for a permission the session only recorded, read from the tracked prompts and the events, as `AgentActivityShaping` reads it.
+  - `AgentInstanceView.ModInterrupts` reaches `AgentChatContext`. `InterruptBlocked` applies to an attached agent without it, and Interrupt sends Escape.
+  - In `AgentInputSlot`, the permission card takes the slot ahead of the terminal-approval notice, and says "Also waiting at the terminal" for an attached agent.
+  - Tests in `AgentPromptTests`, `AgentLiveStateViewMappingTests`, `AgentLiveServiceTests`, `AgentInstanceViewMappingTests`, `AgentInputSlotTests` and `HostedAgentLiveBindingTests`. 15 inversions each failed their tests.
   - Commit: `[AI-6367] Answer and interrupt a steered session from the web`
 - [ ] **S6. Mobile** (if the owner agrees).
   - `MobilePermissionState`, `NowRows.AwaitsTerminalApproval` and `AgentViewModel` read `Answerable`.
