@@ -232,6 +232,7 @@ public partial class SessionRailView : UserControl {
             Content = new ScrollViewer { Content = rows, MaxHeight = 400, HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled },
         };
         flyout.FlyoutPresenterClasses.Add("kcapPanel");
+        flyout.FlyoutPresenterClasses.Add("sidePaneFlyout");
         foreach (var item in summary.MenuItems) {
             var body = new StackPanel { Spacing = 3 };
             body.Children.Add(new TextBlock {
