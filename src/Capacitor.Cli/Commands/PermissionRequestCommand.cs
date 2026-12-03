@@ -13,7 +13,7 @@ namespace Capacitor.Cli.Commands;
 
 class PermissionRequestCommand(
         ConfigRoot config, ProfileContext profiles, HostedAgent hosted,
-        ICapacitorHttpClient http, WatcherManager watchers, TimeProvider time) {
+        ICapacitorHttpClient http, WatcherManager watchers, TimeProvider time, SteeringSocketClient? steering = null) {
 
     string Url => profiles.Resolution.ServerUrl!;
 
@@ -76,7 +76,15 @@ class PermissionRequestCommand(
             return await HandleRenderedAgent(node, sessionId, stdout);
         }
 
-        // Non-rendered agent: record the permission event and return immediately
+        // A terminal session the daemon steers: its owner can answer remotely while Claude's dialog stays up, and the
+        // first answer wins. Never exits 2, so a failure leaves the dialog to the terminal.
+        if (selfHealWatcher && !hosted.IsHosted && steering is not null
+         && await steering.HoldAsync(BuildBridgePayload(node, sessionId, agentId: null), CancellationToken.None) is (true, var output)) {
+            if (output is not null) (stdout ?? Console.Out).Write(output);
+
+            return 0;
+        }
+
         return await HandleRecordOnly(node, sessionId);
     }
 

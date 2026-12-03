@@ -32,7 +32,7 @@ public sealed class ClaudeHookCommand(
         ConfigRoot config, ProfileContext profiles, HookClock clock, UserHome home,
         HarnessRegistry harnesses, HostedAgent hosted, ICapacitorHttpClient http, WatcherManager watchers,
         IProcessStarter starter, GitProviderRouter router, WorkingDirectory workdir, AccountStore accounts,
-        Func<ProcessIncarnation?>? endingProcess = null) {
+        Func<ProcessIncarnation?>? endingProcess = null, SteeringSocketClient? steering = null) {
 
     string Url => profiles.Resolution.ServerUrl!;
 
@@ -480,9 +480,15 @@ public sealed class ClaudeHookCommand(
         // Claude's permission prompt carries no tool id; a finished turn covers a terminal deny,
         // which runs no tool; a finished subagent covers its own prompts, since the parent's turn
         // ending says nothing about a background subagent's.
-        if (command is "post-tool-use" or "post-tool-use-failure" && toolUseId is not null)
-            await DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, toolUseId, subagentId, budget, toolName, toolInput,
-                clock.Time.GetUtcNow().ToUnixTimeMilliseconds());
+        if (command is "post-tool-use" or "post-tool-use-failure" && toolUseId is not null) {
+            var sentAt = clock.Time.GetUtcNow().ToUnixTimeMilliseconds();
+
+            if (hosted.IsHosted)
+                await DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, toolUseId, subagentId, budget, toolName, toolInput, sentAt);
+            else if (steering is not null)
+                await steering.NotifySettledAsync(
+                    DaemonBridgeRelay.ToolSettledBody(sessionId, cwd, toolUseId, subagentId, toolName, toolInput, sentAt), budget);
+        }
 
         if (command == "stop" && agentId is null)
             await DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, toolUseId: null, subagentId: null, budget,
@@ -855,7 +861,7 @@ public sealed class ClaudeHookCommand(
             var selfHeal    = !excludedRun && !await IsSessionExcludedAsync(permProfile, body, budget);
 
             // Read after the watcher self-heal inside Handle, which spends from the same budget.
-            return await new PermissionRequestCommand(config, profiles, hosted, http, watchers, clock.Time)
+            return await new PermissionRequestCommand(config, profiles, hosted, http, watchers, clock.Time, steering)
                 .Handle(body, selfHeal, stdout, () => JudgeShare(budget));
         }
 
