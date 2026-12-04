@@ -4,6 +4,7 @@ using Capacitor.Cli.Recording;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Recording.Capture;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Transcripts;
 using Capacitor.Cli.Tests.Unit.Capture;
@@ -670,7 +671,7 @@ public class SessionImporterProgressTests : IDisposable {
         ServeCanonical();
         ServeChildWatermark(2);
         using var config = new TempDir();
-        var root = new ConfigRoot(config.Path);
+        var root = new ConfigRoot(config.Path, ManagedSource.None);
         if (marked) {
             var earlier = TranscriptImportLedger.Load(root);
             earlier.Record(_server.Url!, SessionIds.Canonical(ParentId)!, new TranscriptImportMark(3, 2, null), SessionIds.Canonical(ChildId));
@@ -697,7 +698,7 @@ public class SessionImporterProgressTests : IDisposable {
     public async Task A_codex_subagent_sent_whole_again_restates_no_usage_for_a_message_the_server_held(bool answered) {
         ServeCanonical();
         using var config = new TempDir();
-        var root = new ConfigRoot(config.Path);
+        var root = new ConfigRoot(config.Path, ManagedSource.None);
         if (answered) ServeChildWatermark(CodexBatchBoundary.MessageLine);
         else MarkChild(root, CodexBatchBoundary.MessageLine);
 
@@ -715,7 +716,7 @@ public class SessionImporterProgressTests : IDisposable {
     public async Task A_codex_subagent_backfills_a_message_stored_past_a_lower_watermark_than_its_mark(int watermark) {
         ServeCanonical();
         using var config = new TempDir();
-        var root = new ConfigRoot(config.Path);
+        var root = new ConfigRoot(config.Path, ManagedSource.None);
         ServeChildWatermark(watermark);
         MarkChild(root, CodexBatchBoundary.MessageLine);
 
