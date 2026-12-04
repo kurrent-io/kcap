@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Diagnostics;
 
 namespace Capacitor.Cli.Core.Config;
@@ -11,6 +12,9 @@ namespace Capacitor.Cli.Core.Config;
 public sealed class ManagedSource {
     public const string FileName  = "managed.json";
     public const string MacDomain = "io.kurrent.kcap.managed";
+
+    // Every config read loads these afresh, so a command would otherwise repeat the warning once per read.
+    static readonly ConcurrentDictionary<string, bool> Warned = new();
 
     readonly string?   _file;
     readonly string[]  _profiles;
@@ -79,6 +83,8 @@ public sealed class ManagedSource {
                                         or global::System.ComponentModel.Win32Exception) {
             // Reported below.
         }
+
+        if (!Warned.TryAdd(origin, true)) return ManagedSettings.None;
 
         try {
             Console.Error.WriteLine($"Warning: ignoring managed settings at {origin}: it could not be read as a JSON object of config.json keys.");
