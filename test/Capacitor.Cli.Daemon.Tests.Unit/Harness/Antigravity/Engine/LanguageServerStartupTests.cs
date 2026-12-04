@@ -57,13 +57,16 @@ public class LanguageServerStartupTests {
             throw new NotSupportedException();
     }
 
-    // A call cancelled at its bound finishes on the thread pool, which a bare yield can starve on a busy runner, so each
-    // step gives the startup a moment of real time to settle before the clock moves on.
+    // A call the deadline cancels finishes on the thread pool, which the Task.Yield() steps can outrun on a busy
+    // runner, so once the clock is past every deadline the task gets real time to settle.
     static async Task Drive(FakeTimeProvider time, Task task) {
         for (var i = 0; i < 2000 && !task.IsCompleted; i++) {
             time.Advance(TimeSpan.FromMilliseconds(250));
-            await task.WaitAsync(TimeSpan.FromMilliseconds(5)).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            await Task.Yield();
         }
+
+        // The caller asserts the outcome; only settling matters here.
+        try { await task.WaitAsync(TimeSpan.FromSeconds(10)); } catch (Exception) { }
     }
 
     static async Task<AppEngineLaunchException> Failure(Task task, FakeTimeProvider time) {

@@ -42,13 +42,33 @@ public sealed class ConfigCommand(
         // Telemetry is machine-scoped (see TryApplyTelemetry), so it isn't part of the profile
         // JSON above. Reporting the Reason alongside the state is what lets a user with an
         // inherited DO_NOT_TRACK tell that apart from their own `config set telemetry off`.
-        var decision = TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(config), telemetry.Host, telemetry.Unsaved);
+        var decision = TelemetrySettings.Resolve(config, TelemetryState.PersistedEnabled(config), telemetry.Host, telemetry.Unsaved);
         await Console.Out.WriteLineAsync($"  Telemetry: {(decision.Enabled ? "on" : "off")} (source: {decision.Reason})");
+
+        if (profileConfig.Managed.AllKeys is { Count: > 0 } managed) {
+            await Console.Out.WriteLineAsync();
+            await Console.Out.WriteLineAsync($"  Managed by your organization ({string.Join(", ", profileConfig.Managed.Origins)}):");
+            foreach (var key in managed) await Console.Out.WriteLineAsync($"    {key}");
+        }
 
         return 0;
     }
 
+    /// <summary>The line refusing a change to <paramref name="key"/> on <paramref name="profile"/>, or null
+    /// when the key is the user's to change.</summary>
+    internal static string? ManagedRefusal(ProfileConfig effective, string profile, string key) =>
+        effective.Managed.ManagesProfileKey(profile, key)
+            ? $"{key} is managed by your organization on profile '{profile}', so it cannot be changed here."
+            : null;
+
     async Task<int> Set(string key, string value, bool skipProbe) {
+        var effective = await AppConfig.LoadProfileConfig(config);
+        if (ManagedRefusal(effective, effective.ActiveName, key) is { } refusal) {
+            await Console.Error.WriteLineAsync(refusal);
+
+            return 1;
+        }
+
         // Telemetry consent is a property of the machine, not of whichever profile happens to be
         // active — switching profiles must never silently re-enable reporting. So it is
         // special-cased ahead of the profile load, the same way server_url is normalized below.
@@ -73,7 +93,7 @@ public sealed class ConfigCommand(
         Profile updated     = new();
 
         await ConfigMutator.MutateAsync(config, c => {
-            profileName = c.ActiveName;
+            profileName = effective.ActiveName;
             updated     = ApplySet(c.Profiles.GetValueOrDefault(profileName) ?? new Profile(), key, value);
 
             return c with { Profiles = new Dictionary<string, Profile>(c.Profiles) { [profileName] = updated } };
@@ -95,7 +115,8 @@ public sealed class ConfigCommand(
                 "the server has the authoritative list and will reject an unknown vendor at start time.");
 
         if (key == "daemon.max_agents" && updated.Daemon is { } daemon) {
-            var name = DaemonNameResolver.Resolve([], daemon.Name);
+            // The running daemon is named by the effective profile, which a managed daemon.name can set.
+            var name = DaemonNameResolver.Resolve([], effective.Profiles.GetValueOrDefault(profileName)?.Daemon?.Name);
             await Console.Out.WriteLineAsync(
                 await ApplyCapacityLiveAsync(new LocalControlOps(daemons, name, time), name, daemon.MaxAgents ?? DaemonSettings.DefaultMaxAgents, CancellationToken.None));
         }
@@ -128,10 +149,17 @@ public sealed class ConfigCommand(
     }
 
     async Task<int> Unset(string key) {
+        var effective = await AppConfig.LoadProfileConfig(config);
+        if (ManagedRefusal(effective, effective.ActiveName, key) is { } refusal) {
+            await Console.Error.WriteLineAsync(refusal);
+
+            return 1;
+        }
+
         var profileName = "default";
 
         await ConfigMutator.MutateAsync(config, c => {
-            profileName = c.ActiveName;
+            profileName = effective.ActiveName;
             var profile = ApplyUnset(c.Profiles.GetValueOrDefault(profileName) ?? new Profile(), key);
 
             return c with { Profiles = new Dictionary<string, Profile>(c.Profiles) { [profileName] = profile } };
@@ -223,6 +251,10 @@ public sealed class ConfigCommand(
             "disable_harness_nudge" => throw new ArgumentException($"Invalid value for disable_harness_nudge: '{value}'. Must be true or false."),
             "disable_repo_instructions_upload" when bool.TryParse(value, out var b) => profile with { DisableRepoInstructionsUpload = b },
             "disable_repo_instructions_upload" => throw new ArgumentException($"Invalid value for disable_repo_instructions_upload: '{value}'. Must be true or false."),
+            "git_hook" when bool.TryParse(value, out var b) => profile with { GitHook = b },
+            "git_hook" => throw new ArgumentException($"Invalid value for git_hook: '{value}'. Must be true or false."),
+            "import_past_sessions" when bool.TryParse(value, out var b) => profile with { ImportPastSessions = b },
+            "import_past_sessions" => throw new ArgumentException($"Invalid value for import_past_sessions: '{value}'. Must be true or false."),
             "use_provider_api_key" when bool.TryParse(value, out var b) => profile with { UseProviderApiKey = b },
             "use_provider_api_key" => throw new ArgumentException($"Invalid value for use_provider_api_key: '{value}'. Must be true or false."),
             "default_visibility" when value is "private" or "project" or "org_public" or "public" => profile with { DefaultVisibility = value },
@@ -245,7 +277,13 @@ public sealed class ConfigCommand(
                 profile with { Hosts = (profile.Hosts ?? new HostsSettings()) with { NpmRegistry = value.Trim() } },
             "hosts.docs" when HostsSettings.IsValid(value) =>
                 profile with { Hosts = (profile.Hosts ?? new HostsSettings()) with { Docs = value.Trim() } },
-            "hosts.telemetry" or "hosts.npm_registry" or "hosts.docs" =>
+            "hosts.install_base" when HostsSettings.IsValid(value) =>
+                profile with { Hosts = (profile.Hosts ?? new HostsSettings()) with { InstallBase = value.Trim() } },
+            "hosts.install_releases" when HostsSettings.IsValid(value) =>
+                profile with { Hosts = (profile.Hosts ?? new HostsSettings()) with { InstallReleases = value.Trim() } },
+            "hosts.desktop_app_feed" when HostsSettings.IsValid(value) =>
+                profile with { Hosts = (profile.Hosts ?? new HostsSettings()) with { DesktopAppFeed = value.Trim() } },
+            "hosts.telemetry" or "hosts.npm_registry" or "hosts.docs" or "hosts.install_base" or "hosts.install_releases" or "hosts.desktop_app_feed" =>
                 throw new ArgumentException($"Invalid value for {key}: '{value}'. Must be an absolute http or https URL."),
             _ => throw new ArgumentException($"Unknown config key: {key}")
         };
@@ -263,6 +301,11 @@ public sealed class ConfigCommand(
             "hosts.telemetry" => profile with { Hosts = (profile.Hosts ?? new HostsSettings()) with { Telemetry = null } },
             "hosts.npm_registry" => profile with { Hosts = (profile.Hosts ?? new HostsSettings()) with { NpmRegistry = null } },
             "hosts.docs" => profile with { Hosts = (profile.Hosts ?? new HostsSettings()) with { Docs = null } },
+            "hosts.install_base" => profile with { Hosts = (profile.Hosts ?? new HostsSettings()) with { InstallBase = null } },
+            "hosts.install_releases" => profile with { Hosts = (profile.Hosts ?? new HostsSettings()) with { InstallReleases = null } },
+            "hosts.desktop_app_feed" => profile with { Hosts = (profile.Hosts ?? new HostsSettings()) with { DesktopAppFeed = null } },
+            "git_hook" => profile with { GitHook = null },
+            "import_past_sessions" => profile with { ImportPastSessions = null },
             _ => throw new ArgumentException($"Unknown or non-unsettable config key: {key}")
         };
 
@@ -295,6 +338,11 @@ public sealed class ConfigCommand(
         Console.Error.WriteLine("  hosts.telemetry             PostHog host usage data is sent to (default https://phog.kurrent.io)");
         Console.Error.WriteLine("  hosts.npm_registry          npm registry the update check reads, with its _authToken from ~/.npmrc (default https://registry.npmjs.org/)");
         Console.Error.WriteLine("  hosts.docs                  Base of the documentation links kcap prints (default https://capacitor.kurrent.io/docs/)");
+        Console.Error.WriteLine("  hosts.install_base          Host of the script installer's manifests (default https://www.kurrent.io)");
+        Console.Error.WriteLine("  hosts.install_releases      Host of the script installer's release archives (default GitHub releases)");
+        Console.Error.WriteLine("  hosts.desktop_app_feed      The desktop app's update feed (default the kurrent.io feed for this platform)");
+        Console.Error.WriteLine("  git_hook                    Setup installs the global git hook that records commits (true/false, default true)");
+        Console.Error.WriteLine("  import_past_sessions        Setup imports past sessions: true without asking, false never; unset asks");
         Console.Error.WriteLine("  telemetry                   Anonymous CLI usage reporting, machine-wide (on/off)");
         Console.Error.WriteLine();
         Console.Error.WriteLine("Flags:");

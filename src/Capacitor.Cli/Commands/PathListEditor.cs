@@ -35,6 +35,8 @@ sealed class PathListEditor(ConfigRoot root, ProfileContext profiles, UserHome h
         }
 
         var (profileName, profile) = LoadActive();
+        if (await RefusedAsManaged(profileName)) return 1;
+
         var before = list.Get(profile).Length;
 
         profile = ApplyAdd(list, profile, normalized, home);
@@ -62,6 +64,8 @@ sealed class PathListEditor(ConfigRoot root, ProfileContext profiles, UserHome h
         }
 
         var (profileName, profile) = LoadActive();
+        if (await RefusedAsManaged(profileName)) return 1;
+
         var before = list.Get(profile).Length;
 
         profile = ApplyRemove(list, profile, normalized, home);
@@ -164,6 +168,14 @@ sealed class PathListEditor(ConfigRoot root, ProfileContext profiles, UserHome h
 
     // The startup snapshot, not a re-read: the write goes through ConfigMutator, which re-reads
     // under its own lock anyway.
+    async Task<bool> RefusedAsManaged(string profileName) {
+        if (ConfigCommand.ManagedRefusal(profiles.Snapshot, profileName, list.Key) is not { } refusal) return false;
+
+        await Console.Error.WriteLineAsync(refusal);
+
+        return true;
+    }
+
     (string ProfileName, Profile Profile) LoadActive() => (profiles.Name, profiles.Effective ?? new Profile());
 
     int Usage() {

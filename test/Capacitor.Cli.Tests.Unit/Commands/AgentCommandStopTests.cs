@@ -23,9 +23,10 @@ public class AgentCommandStopTests {
     StringWriter Out { get; } = new() { NewLine = "\n" };
     StringWriter Err { get; } = new() { NewLine = "\n" };
 
-    AgentCommand Command(TextReader? input = null) =>
+    AgentCommand Command(TextReader? input = null, TextWriter? output = null) =>
         new(Daemons.Store, AccountStore.Beside(Daemons.Store), Config.Root, Resolutions.None(Config.Root), Home, TestHarnesses.All(),
-            TestBinaries.None, new WorkingDirectory(Daemons.Root), TimeProvider.System, new StandardStreams(Out, Err, input ?? TextReader.Null));
+            TestBinaries.None, new WorkingDirectory(Daemons.Root), TimeProvider.System,
+            new StandardStreams(output ?? Out, Err, input ?? TextReader.Null));
 
     static LocalFrame List => new(FrameType.AgentList) { Text = Table };
 
@@ -66,6 +67,26 @@ public class AgentCommandStopTests {
         await Assert.That(forced).Contains($"Stopped {Hosted}.");
         await Assert.That(forced).DoesNotContain("review agent");
         await Assert.That(forced).DoesNotContain($"Stopped {Steered}");
+    }
+
+    /// <summary>The confirmed stops run at once, yet no two of them write to the console at the same time: its writer
+    /// need not be thread-safe. The probe holds each write until every connection to the daemon is closed, so a stop
+    /// that writes while its exchange is still open is made to collide with the other stop's write.</summary>
+    [Test]
+    public async Task Concurrent_stops_never_write_to_the_console_at_once() {
+        var ledger = new ConnectionLedger();
+        var output = new OverlapProbeWriter(() => ledger.AllClosed) { NewLine = "\n" };
+        var received = FakeControlSocket.AnswerInOrder(Daemons.Store, "probe",
+            [List, LocalFrame.StopAck($"{Hosted}\tstopped"), LocalFrame.StopAck($"{Steered}\tstopped")], ledger);
+
+        await Assert.That(await Command(output: output).HandleAsync(
+            ["agent", "stop", "--all", "-y", "--force", "--daemon", "probe"], baseUrl: null)).IsEqualTo(0);
+        await received.WaitAsync(TimeSpan.FromSeconds(30));
+
+        await Assert.That(output.Overlapped).IsFalse();
+        await Assert.That(output.ToString()).Contains($"\nStopped {Hosted}.\n");
+        await Assert.That(output.ToString()).Contains(
+            $"\nDisconnected steering from {Steered}. Its Claude Code session keeps running in its terminal.\n");
     }
 
     [Test]

@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
@@ -10,7 +11,7 @@ namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 public class SetupJoinTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
-    TelemetryProbe StartCapturing() => TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path));
+    TelemetryProbe StartCapturing() => TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path, ManagedSource.None));
 
     [Test]
     public async Task Mint_returns_32_lowercase_hex_and_sets_Current() {
@@ -62,7 +63,7 @@ public class SetupJoinTests {
     /// default would hold just as well for a facade that ignored what it was handed.</summary>
     [Test]
     public async Task FirstHopUrl_targets_the_started_host_with_key_and_port() {
-        var probe = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path), signupUrl: "https://signup.test");
+        var probe = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path, ManagedSource.None), signupUrl: "https://signup.test");
         var key   = probe.Join.Mint();
 
         var url = probe.Join.FirstHopUrl(54321);
@@ -83,7 +84,7 @@ public class SetupJoinTests {
     public async Task Debug_output_prints_a_placeholder_never_the_key() {
         using var console = ConsoleOutput.StartErrorCapture();
 
-        var probe = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path), debug: true);
+        var probe = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path, ManagedSource.None), debug: true);
         var key   = probe.Join.Mint();
 
         probe.Telemetry.Capture("cli_test_event", new JsonObject());
@@ -100,7 +101,7 @@ public class SetupJoinTests {
     public async Task Debug_output_is_unchanged_for_an_event_with_no_key() {
         using var console = ConsoleOutput.StartErrorCapture();
 
-        var probe = TelemetryProbe.Live("recap", new ConfigRoot(Tmp.Path), debug: true);
+        var probe = TelemetryProbe.Live("recap", new ConfigRoot(Tmp.Path, ManagedSource.None), debug: true);
 
         probe.Telemetry.Capture("cli_test_event", new JsonObject { ["k"] = "v" });
 
@@ -118,7 +119,7 @@ public class SetupJoinTests {
     public async Task Minting_writes_nothing_to_the_telemetry_state_files() {
         var dir = Tmp.CreateDir("state");
 
-        var probe = TelemetryProbe.Live("setup", new ConfigRoot(dir.Path));
+        var probe = TelemetryProbe.Live("setup", new ConfigRoot(dir.Path, ManagedSource.None));
 
         var key = probe.Join.Mint();
         await probe.Telemetry.FlushAndClose();
@@ -136,7 +137,7 @@ public class SetupJoinTests {
     [Test]
     public async Task Each_facade_mints_its_own_key() {
         var probe = StartCapturing();
-        var next  = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.CreateDir("second").Path));
+        var next  = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.CreateDir("second").Path, ManagedSource.None));
 
         await Assert.That(probe.Join.Current).IsNotNull();
         await Assert.That(next.Join.Current).IsNotNull();
@@ -302,7 +303,7 @@ public class SetupJoinTests {
     public async Task A_mismatched_value_never_reaches_debug_output() {
         using var console = ConsoleOutput.StartErrorCapture();
 
-        var probe = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path), debug: true);
+        var probe = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path, ManagedSource.None), debug: true);
         probe.Join.Mint();
 
         probe.Join.Accept("?j=00000000000000000000000000000000&w1=attacker-chosen-value");
