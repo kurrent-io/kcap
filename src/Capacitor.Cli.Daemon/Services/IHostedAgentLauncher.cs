@@ -189,6 +189,10 @@ internal sealed record LauncherContext(
 
     /// <summary>The launch's <see cref="Core.GroupChats.AgentPostures"/> token.</summary>
     public string Posture { get; init; } = Core.GroupChats.AgentPostures.Write;
+
+    /// <summary>The Codex permissions profile a read-only launch runs under, chosen once so its args and its thread
+    /// requests name the same one; null to let the launcher choose.</summary>
+    public string? CodexGuestProfile { get; init; }
 }
 
 /// <param name="SessionId">The vendor session a local launch runs under, when its args pin or name one.</param>

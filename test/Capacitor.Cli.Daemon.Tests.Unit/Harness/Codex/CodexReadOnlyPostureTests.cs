@@ -30,8 +30,8 @@ public class CodexReadOnlyPostureTests {
     ContextServerLaunch Server => _server ??= ContextServerLaunch.For(
         Home.CreateDir("state"), ContextBridgeFiles.Write(Home.CreateDir("state"), "http://127.0.0.1:47011/ctx"), [ContextServerWire.ReadLog]);
 
-    CodexLauncher Launcher(Func<LauncherContext, IReadOnlyList<InheritedMcpServer>> inventory) =>
-        new(Config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) { ReadInheritedMcpServers = inventory };
+    CodexLauncher Launcher(Func<LauncherContext, IReadOnlyList<InheritedMcpServer>> inventory, string? version = CodexGuestPermissions.ProfileSince) =>
+        new(Config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) { ReadInheritedMcpServers = inventory, ResolveCodexVersion = _ => version };
 
     LauncherContext Ctx(string posture) => new(
         AgentId: "guest-1", SourceRepoPath: Worktree, Worktree: new WorktreeInfo(Worktree, "wt", Worktree),
@@ -141,8 +141,96 @@ public class CodexReadOnlyPostureTests {
         await Assert.That(args).DoesNotContain("web_search=\"disabled\"");
     }
 
+    static string? Profile(string[] args) =>
+        args.FirstOrDefault(a => a.StartsWith("default_permissions=", StringComparison.Ordinal)) is { } arg
+            ? arg["default_permissions=".Length..].Trim('"')
+            : null;
+
     static string? Filesystem(string[] args) =>
-        args.FirstOrDefault(a => a.StartsWith($"permissions.{CodexGuestPermissions.Profile}.filesystem=", StringComparison.Ordinal));
+        Profile(args) is { } profile ? args.FirstOrDefault(a => a.StartsWith($"permissions.{profile}.filesystem=", StringComparison.Ordinal)) : null;
+
+    static readonly string[] EnvRestrictions = [
+        "web_search=\"disabled\"", "shell_environment_policy.inherit=\"all\"", "shell_environment_policy.ignore_default_excludes=false",
+        "shell_environment_policy.exclude=[\"*PASSWORD*\",\"*PASSWD*\",\"*CREDENTIAL*\"]",
+    ];
+
+    /// <summary>A trusted worktree's `.codex/config.toml` merges into any profile it can name, so a guest's profile is new
+    /// per launch, and its network and workspace roots are stated rather than left to a merge.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_guests_profile_is_new_per_launch_and_states_its_network_and_roots(bool appServer) {
+        var launcher = Launcher(_ => []);
+
+        var first  = Build(launcher, Ctx(AgentPostures.ReadOnly), appServer);
+        var second = Build(launcher, Ctx(AgentPostures.ReadOnly), appServer);
+
+        var profile = Profile(first)!;
+        await Assert.That(profile).StartsWith("kcap-guest-");
+        await Assert.That(Profile(second)).IsNotEqualTo(profile);
+        await Assert.That(first).Contains($"permissions.{profile}.network.enabled=false");
+        await Assert.That(first).Contains($"permissions.{profile}.workspace_roots={{}}");
+    }
+
+    /// <summary>Codex turns its own `*KEY*`/`*SECRET*`/`*TOKEN*` excludes off by default, so a guest's shell would see the
+    /// daemon's credentials; a guest gets them back, plus passwords and credentials, on every Codex.</summary>
+    [Test]
+    [Arguments(false, CodexGuestPermissions.ProfileSince)]
+    [Arguments(true, CodexGuestPermissions.ProfileSince)]
+    [Arguments(false, "0.172.0")]
+    [Arguments(true, "0.172.0")]
+    public async Task A_guests_shell_sees_no_secrets_and_no_web(bool appServer, string version) {
+        var args = Build(Launcher(_ => [], version), Ctx(AgentPostures.ReadOnly), appServer);
+
+        foreach (var arg in EnvRestrictions) await Assert.That(args).Contains(arg);
+    }
+
+    /// <summary>A Codex older than the verified profile, or one whose version cannot be read, keeps the legacy read-only
+    /// sandbox: a guest never runs with neither.</summary>
+    [Test]
+    [Arguments("0.172.0")]
+    [Arguments(null)]
+    public async Task A_codex_too_old_for_the_profile_keeps_the_read_only_sandbox(string? version) {
+        var launcher = Launcher(_ => [], version);
+        var ctx      = Ctx(AgentPostures.ReadOnly);
+
+        var args = Build(launcher, ctx, appServer: false);
+
+        await Assert.That(ArgAfter(args, "--sandbox")).IsEqualTo("read-only");
+        await Assert.That(Profile(args)).IsNull();
+        await Assert.That(launcher.GuestProfileFor(ctx)).IsNull();
+    }
+
+    /// <summary>A review flow keeps its own isolation and the legacy read-only sandbox even when read-only, never neither.</summary>
+    [Test]
+    public async Task A_read_only_review_flow_keeps_the_read_only_sandbox() {
+        var launcher = Launcher(_ => []);
+        var ctx      = Ctx(AgentPostures.ReadOnly) with { IsReviewFlow = true };
+
+        var args = Build(launcher, ctx, appServer: false);
+
+        await Assert.That(ArgAfter(args, "--sandbox")).IsEqualTo("read-only");
+        await Assert.That(Profile(args)).IsNull();
+        await Assert.That(launcher.GuestProfileFor(ctx)).IsNull();
+    }
+
+    /// <summary>An npm install's link chain ends at its JavaScript wrapper, which starts the native binary from a platform
+    /// package beside it; the whole package scope stays readable.</summary>
+    [Test]
+    public async Task An_npm_installed_codex_keeps_its_native_package_readable() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need privileges on Windows");
+        var scope = Home.CreateDir(".nvm", "versions", "node", "v22", "lib", "node_modules", "@openai");
+        var wrapper = Home.CreateDir(".nvm", "versions", "node", "v22", "lib", "node_modules", "@openai", "codex", "bin");
+        File.WriteAllText(Path.Join(Path.GetDirectoryName(wrapper)!, "package.json"), "{}");
+        File.WriteAllText(Path.Join(wrapper, "codex.js"), "");
+        Home.CreateDir(".nvm", "versions", "node", "v22", "lib", "node_modules", "@openai", "codex-darwin-arm64", "vendor");
+        var bin = Home.CreateDir(".nvm", "versions", "node", "v22", "bin");
+        File.CreateSymbolicLink(Path.Join(bin, "codex"), Path.Join("..", "lib", "node_modules", "@openai", "codex", "bin", "codex.js"));
+
+        var dirs = CodexGuestPermissions.ExecutableDirectories(Path.Join(bin, "codex"));
+
+        await Assert.That(dirs).Contains((string)scope);
+    }
 
     /// <summary>Codex's read-only sandbox reads the whole disk and its web search opens any URL, so what a guest reads could
     /// leave in one. A guest runs under its own permissions profile: the disk outside the home, the worktree and the
@@ -155,8 +243,7 @@ public class CodexReadOnlyPostureTests {
 
         var args = Build(Launcher(_ => []), Ctx(AgentPostures.ReadOnly) with { AttachmentsDirectory = attachments }, appServer);
 
-        await Assert.That(args).Contains($"default_permissions=\"{CodexGuestPermissions.Profile}\"");
-        await Assert.That(args).Contains("web_search=\"disabled\"");
+        await Assert.That(Profile(args)).StartsWith("kcap-guest-");
         var filesystem = Filesystem(args)!;
         await Assert.That(filesystem).Contains("\":root\"=\"read\"");
         await Assert.That(filesystem).Contains($"\"{Home.Path}\"=\"deny\"");
@@ -206,7 +293,7 @@ public class CodexReadOnlyPostureTests {
         await start.Runtime.DisposeAsync();
 
         await Assert.That(pty.LastArgs!).DoesNotContain("--sandbox");
-        await Assert.That(pty.LastArgs!).Contains($"default_permissions=\"{CodexGuestPermissions.Profile}\"");
+        await Assert.That(Profile(pty.LastArgs!)).StartsWith("kcap-guest-");
         await Assert.That(ArgAfter(pty.LastArgs!, "--ask-for-approval")).IsEqualTo("never");
         await Assert.That(launcher.DisablesApprovalPrompts(Ctx(AgentPostures.ReadOnly))).IsTrue();
         await Assert.That(outcome).IsEqualTo(AgentPostureOutcomes.RelaunchRequired);
@@ -243,6 +330,7 @@ public class CodexReadOnlyPostureTests {
 
         await Assert.That(outcome).IsEqualTo(AgentPostureOutcomes.RelaunchRequired);
         await Assert.That(fake.LastThreadStartSandbox).IsEqualTo(threadSandbox);
+        await Assert.That(fake.LastThreadProfile).IsEqualTo(launched == AgentPostures.ReadOnly ? Profile([.. spawnedWith!]) : null);
         await Assert.That(fake.LastTurnSandboxType).IsEqualTo(sandboxType);
         await Assert.That(fake.LastTurnApprovalPolicy).IsEqualTo(approval);
         await Assert.That(spawnedWith!.Any(a => a.StartsWith("mcp_servers={", StringComparison.Ordinal)))
