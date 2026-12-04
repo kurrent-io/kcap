@@ -145,6 +145,16 @@ public class ManagedSettingsTests {
     }
 
     [Test]
+    public async Task A_key_config_json_does_not_have_manages_nothing() {
+        var managed = Parse("""
+            {"PayloadVersion":1,"profiles":{"default":{"server_url":"https://corp.example","PayloadUUID":"x"},"other":{"Unknown":true}}}
+            """);
+
+        await Assert.That(managed.AllKeys).IsEquivalentTo(["profiles.default.server_url"]);
+        await Assert.That(managed.DeclaresProfile("other")).IsFalse();
+    }
+
+    [Test]
     public async Task A_managed_host_that_is_not_a_usable_url_manages_nothing() {
         var managed = Parse("""{"profiles":{"default":{"hosts":{"desktop_app_feed":"not a url","install_base":"https://mirror.example"}},"other":{"hosts":{"install_base":"ftp://x"}}}}""");
 

@@ -62,13 +62,15 @@ public sealed class ManagedSettings {
     // org_public, the widest default, and a host that is not a usable URL would be ignored yet still refuse edits.
     // A known visibility is lower-cased as a user's own is on read, so the stored document stays what Apply writes,
     // for Protect to recognise.
+    // A key config.json does not have, such as a configuration profile's own Payload keys, manages nothing either.
     static void Normalize(JsonObject doc) {
+        DropUnknown(doc, ConfigKeys);
         if (doc["profiles"] is not JsonObject profiles) return;
 
         foreach (var (name, node) in profiles.ToList()) {
             if (node is not JsonObject profile) continue;
 
-            var dropped = false;
+            var dropped = DropUnknown(profile, ProfileKeyNames);
             if (profile["default_visibility"] is JsonValue v && v.TryGetValue<string>(out var raw)) {
                 var normalized = raw.ToLowerInvariant();
                 if (AppConfig.ValidVisibilities.Contains(normalized)) profile["default_visibility"] = normalized;
@@ -89,6 +91,16 @@ public sealed class ManagedSettings {
             // Nor does it declare a profile it alone put there.
             if (dropped && profile.Count == 0) profiles.Remove(name);
         }
+    }
+
+    static readonly HashSet<string> ConfigKeys      = [.. ProfileConfigJsonContext.Default.ProfileConfig.Properties.Select(p => p.Name)];
+    static readonly HashSet<string> ProfileKeyNames = [.. ProfileConfigJsonContext.Default.Profile.Properties.Select(p => p.Name)];
+
+    static bool DropUnknown(JsonObject obj, HashSet<string> known) {
+        var dropped = false;
+        foreach (var key in obj.Select(p => p.Key).Where(k => !known.Contains(k)).ToList()) dropped = obj.Remove(key) | dropped;
+
+        return dropped;
     }
 
     /// <summary>These settings with <paramref name="later"/>'s values laid over them.</summary>
