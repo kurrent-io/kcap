@@ -33,6 +33,8 @@ public partial class ContextServerToolSchemaTests {
     public async Task The_read_log_description_teaches_reading_a_long_message_by_item_cursor() {
         await Assert.That(ContextServerToolSchemas.ReadLogDescription).Contains("item:");
         await Assert.That(ContextServerToolSchemas.ReadLogDescription).Contains("next_from");
+        // A multi-line message keeps its lines, each after the first indented two spaces.
+        await Assert.That(ContextServerToolSchemas.ReadLogDescription).Contains("indented two spaces");
     }
 
     /// <summary>Some harnesses drop a server's instructions, so the tool description carries the pull workflow itself.</summary>

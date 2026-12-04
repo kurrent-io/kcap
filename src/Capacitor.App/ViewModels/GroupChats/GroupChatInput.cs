@@ -265,6 +265,7 @@ public sealed class GroupChatInput : ChatInput {
         }
         if (!CanAcceptText || ct.IsCancellationRequested) return ChatSendOutcome.Rejected;
         if (attachmentIds.Count > 0) return Settle(ChatSendOutcome.Rejected, AttachUnavailable);
+        if (GroupChatCopy.IsEmptyMessage(text)) return Settle(ChatSendOutcome.Rejected, GroupChatCopy.EmptyMessage);
         var typed = addressed as ParticipantMention;
         var recipient = Recipient?.ParticipantId ?? typed?.ParticipantId;
         var recipientDisplay = Recipient?.Display ?? typed?.Display;

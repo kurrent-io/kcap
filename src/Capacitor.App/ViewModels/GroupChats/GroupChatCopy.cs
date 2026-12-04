@@ -24,6 +24,7 @@ public static partial class GroupChatCopy {
         GroupChatRefusalCodes.AgentNotLive =>
             "This session's agent isn't running, so another agent can't join it. Start it again, then try again.",
         GroupChatRefusalCodes.InvalidRequest => "kcap couldn't accept that request. Try again, and update kcap if it keeps happening.",
+        GroupChatRefusalCodes.InvalidText    => "This message has control characters, such as terminal colour codes. Remove them, then send it again.",
         GroupChatRefusalCodes.TurnNotCancellable => "That message has already finished.",
         GroupChatRefusalCodes.HostCannotLeave    => "The agent this conversation started with can't leave it.",
         GroupChatRefusalCodes.RecipientIsMain    => $"{recipientLabel ?? AnotherAgent} is the main agent now. Remove @{recipientLabel ?? AnotherAgent} and send again.",
@@ -42,6 +43,18 @@ public static partial class GroupChatCopy {
     };
 
     const string AnotherAgent = "That agent";
+
+    public const string EmptyMessage = "That message is empty. Write something, then send it.";
+
+    /// Nothing a reader would see: only whitespace and format characters such as zero-width spaces, which the server refuses
+    /// as an empty message.
+    public static bool IsEmptyMessage(string text) {
+        foreach (var rune in text.EnumerateRunes())
+            if (!System.Text.Rune.IsWhiteSpace(rune) && System.Text.Rune.GetUnicodeCategory(rune) != System.Globalization.UnicodeCategory.Format)
+                return false;
+
+        return true;
+    }
 
     /// Why an invite brought no guest in.
     public static string InviteRefusal(string? code, string agentLabel, string daemonName) => code switch {

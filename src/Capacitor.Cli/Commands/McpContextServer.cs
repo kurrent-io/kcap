@@ -215,6 +215,7 @@ static class McpContextServer {
                 GroupChatReplyOutcomes.TurnNotOpen    => ("That question is closed; nothing was recorded.", true),
                 GroupChatReplyOutcomes.NotSentToAgent => ("That turn was not sent to you; nothing was recorded.", true),
                 GroupChatReplyOutcomes.TooLong        => (TooLong, true),
+                GroupChatReplyOutcomes.Empty          => ("post_reply refused: the reply is empty; write your answer in text and call post_reply again.", true),
                 var other                             => ($"Error: post_reply refused: {other}.", true),
             };
         } catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException) {

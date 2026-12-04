@@ -109,6 +109,20 @@ public class GroupChatInputTests {
         await Assert.That(input.Hint).IsEqualTo("This conversation is closed.");
     });
 
+    /// A message of only whitespace and invisible characters, such as zero-width spaces, is an empty message: it is not
+    /// sent, and the composer says so rather than reporting a refused request.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task An_invisible_message_reads_as_empty_and_is_not_sent() => Run(async () => {
+        using var rig = new GroupChatRig();
+        Answer(rig, GroupChatCallKind.Ok);
+        using var input = await Grouped(rig);
+
+        await Assert.That(await input.SendAsync("\u200b\u200b \u2060", [], default)).IsEqualTo(ChatSendOutcome.Rejected);
+        await Assert.That(input.Hint).IsEqualTo(GroupChatCopy.EmptyMessage);
+        await Assert.That(Posts(rig)).IsEmpty();
+    });
+
     /// A rejected sign-in says to sign in again, not that this conversation refuses the viewer.
     [Test]
     [NotInParallel("AvaloniaSession")]

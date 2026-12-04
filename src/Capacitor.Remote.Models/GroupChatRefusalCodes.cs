@@ -3,6 +3,8 @@ namespace Capacitor.Remote.Models;
 /// Refusal codes a group chat write answers with.
 public static class GroupChatRefusalCodes {
     public const string InvalidRequest = "invalid_request";
+    /// <summary>The text holds a control character other than tab and newline, such as the ESC of a colour code.</summary>
+    public const string InvalidText = "invalid_text";
     public const string AgentNotEligible = "agent_not_eligible";
     public const string AlreadyGrouped = "already_grouped";
     public const string HostNotResumable = "host_not_resumable";
