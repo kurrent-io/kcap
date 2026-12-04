@@ -625,6 +625,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     /// refused only while the session still runs, which nothing else re-checks while both stay connected.
     async Task<bool?> ResumeOfferedAsync(CancellationToken ct) {
         if (_drafts.ResumeFailed(_session.SessionId)) return false;
+        if (_session.GroupChat is { Left: true }) return false;
         var refusal = await ResumeInPlace.RefusalAsync(
             _session, _localMachineId?.Invoke(), token => _serverConnected ? FeaturesAsync(token) : Task.FromResult<IReadOnlySet<string>?>(null),
             _attach, _snapshot?.Daemon.ServerUrl, _appServerUrl,

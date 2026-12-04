@@ -40,15 +40,18 @@ public static partial class HandoffFailureText {
             : $"Couldn't resume this session here ({ResumeReason(reason)}). Hand off starts a new session with its context.";
 
     /// Whether the resume was attempted and refused, by the server, the daemon or its owner, for a reason that lasts,
-    /// rather than failing to reach the server at all.
+    /// rather than failing to reach the server at all. A session whose agent left an open conversation is resumable once
+    /// it closes; the listing's membership withdraws the offer until then.
     public static bool RulesOutResume(string? reason) =>
-        Code(reason) is { } code && (code.StartsWith("resume_", StringComparison.Ordinal) || code == OwnerDenied)
+        Code(reason) is { } code && code != LeftGroup
+     && (code.StartsWith("resume_", StringComparison.Ordinal) || code == OwnerDenied)
      && !RefusesOnlyForNow(reason);
 
     /// A refusal that lasts only while the session is still running, such as while a stop is still ending its agent,
     /// or while another resume or hand-off of it is under way.
     public static bool RefusesOnlyForNow(string? reason) => Code(reason) is SourceActive or SourceReserved;
 
+    const string LeftGroup      = "resume_left_group";
     const string OwnerDenied    = "launch_denied_by_owner";
     const string SourceActive   = Cli.Core.LocalIpc.ResumeInPlaceRefusals.SourceActive;
     const string SourceReserved = "resume_source_reserved";
@@ -65,7 +68,7 @@ public static partial class HandoffFailureText {
             "resume_directory_missing"     => "its directory is gone",
             "resume_directory_not_allowed" => "your local kcap daemon isn't allowed to work in its directory",
             "resume_failed"                => "the agent couldn't pick it up",
-            "resume_left_group"            => "its agent left a conversation that's still open",
+            LeftGroup                      => "its agent left a conversation that's still open",
             "resume_other_machine" or "resume_not_resumable" or "resume_store_changed" or "resume_unsupported_vendor"
              or "resume_invalid" or "resume_not_owner" or "resume_source_unavailable" => "what it ran under isn't available here",
             OwnerDenied => "that machine's consent policy refused the launch",

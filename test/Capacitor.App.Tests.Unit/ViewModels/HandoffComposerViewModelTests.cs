@@ -1727,6 +1727,7 @@ public class HandoffComposerViewModelTests {
     [Arguments("daemon-refuses")]
     [Arguments("daemon-silent")]
     [Arguments("resume-failed-before")]
+    [Arguments("left-open-group")]
     public Task Resume_is_not_offered_where_it_cannot_work(string gap) => Run(async rig => {
         OfferResume(rig);
         switch (gap) {
@@ -1742,6 +1743,9 @@ public class HandoffComposerViewModelTests {
             case "daemon-refuses": rig.Ops.ResumeNext = new(ResumeInPlaceRefusals.DirectoryMissing); break;
             case "daemon-silent": rig.Ops.ResumeNext = null; break;
             case "resume-failed-before": rig.Drafts.MarkResumeFailed(SessionId); break;
+            case "left-open-group":
+                rig.Session = rig.Session with { GroupChat = new() { GroupId = "g1", Role = GroupChatRoles.Host, Left = true } };
+                break;
         }
         var vm = await rig.ReadyAsync();
 
