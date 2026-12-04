@@ -3155,6 +3155,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
         // already-live incarnation holds it" — a pre-publish failure on the latter would route
         // through CleanupAgentAsync for the WRONG agent and leave this launch's own journal parked.
         var published = false;
+        // The launched agent's read token, which its stop cancels.
+        CancellationTokenSource? agentStop = null;
 
         // Hoisted so the finally below can let go of a claim no agent ever ran under.
         RecordedSource? recording = null;
@@ -3662,6 +3664,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             LogAgentSpawned(agentId, runtime.Pid, worktree.Path, runtimeFactory.Vendor);
 
             var cts = new CancellationTokenSource();
+            agentStop = cts;
 
             // Applied-posture echo, stamped only for an interactive Codex launch on a daemon-owned
             // worktree. A review-flow or PR-review launch reports nothing (its posture is the
@@ -3946,11 +3949,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // find agentId already occupied by a DIFFERENT, live incarnation, and CleanupAgentAsync
             // would then tear down that unrelated agent while leaking this launch's own journal.
             if (published) {
+                // A launch a stop cancelled did not fail: a daemon stop leaves a resume's entry for the next boot, and an
+                // agent's own stop ends it as a stop. Read before cleanup, which cancels the agent's token itself.
+                var stopped = ex is OperationCanceledException
+                           && (_shutdownCts.IsCancellationRequested || resume?.Token.IsCancellationRequested == true
+                            || agentStop?.IsCancellationRequested == true);
                 await CleanupAgentAsync(agentId);
-                // A resume a stop cancelled did not fail: a daemon stop leaves its entry for the next boot, and an agent's
-                // own stop ends it as a stop.
-                if (ex is OperationCanceledException && (resume is not null || _shutdownCts.IsCancellationRequested))
-                    return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
+                if (stopped) return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
                 // Never forward a null/whitespace ex.Message raw.
                 await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);

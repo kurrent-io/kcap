@@ -203,6 +203,9 @@ sealed class CaptureServerConnection : ServerConnection {
     /// <summary>Number of times to fail AgentRegisteredAsync before succeeding (drives
     /// the bounded per-agent re-registration retry test).</summary>
     public int AgentRegisteredFailTimes { get; init; }
+
+    /// <summary>What a failing AgentRegisteredAsync throws; a transient InvalidOperationException when unset.</summary>
+    public Func<Exception>? AgentRegisteredFailure { get; init; }
     public int AgentRegisteredCallCount { get; private set; }
 
     /// <summary>Completed the instant AgentRegisteredAsync is entered — lets a test hold
@@ -272,7 +275,7 @@ sealed class CaptureServerConnection : ServerConnection {
         if (AgentRegisteredGate is { } gate) await gate.Task.ConfigureAwait(false);
 
         if (AgentRegisteredCallCount <= AgentRegisteredFailTimes)
-            throw new InvalidOperationException("transient re-register failure");
+            throw AgentRegisteredFailure?.Invoke() ?? new InvalidOperationException("transient re-register failure");
 
         return RegistrationResponse?.Invoke(agentId) ?? AgentRegisteredResponse.Accepted;
     }

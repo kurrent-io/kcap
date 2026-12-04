@@ -310,6 +310,25 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Orch.ResumeLedger!.TryRead("stop-wait-3")?.State).IsNotEqualTo(ResumeState.Interrupted);
     }
 
+    /// <summary>Only a stop makes a cancelled resume launch no failure: a registration cancelled by anything else, here an
+    /// invocation the transport keeps cancelling past the wait, is reported as a failed launch.</summary>
+    [Test]
+    public async Task A_resume_cancelled_by_something_other_than_a_stop_reports_the_failed_launch() {
+        var server = new CaptureServerConnection {
+            AgentRegisteredFailTimes = int.MaxValue, AgentRegisteredFailure = () => new OperationCanceledException("invocation cancelled"),
+        };
+        var f = Build(server: server);
+        await using var _ = f.Orch;
+        f.Orch.ResumeConnectionPoll = TimeSpan.FromMilliseconds(20);
+        f.Orch.ResumeConnectionWait = TimeSpan.FromMilliseconds(200);
+        Entry(f, "cancelled-1");
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(server.LaunchFailedCalls.Select(c => c.AgentId)).Contains("cancelled-1");
+    }
+
     /// <summary>A server that stays away is waited for only so long: the resume then runs, and fails or not as it would
     /// have without the wait.</summary>
     [Test]
