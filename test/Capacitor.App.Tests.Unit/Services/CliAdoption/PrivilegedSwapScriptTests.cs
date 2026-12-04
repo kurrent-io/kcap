@@ -863,6 +863,42 @@ public class PrivilegedSwapScriptTests {
         await Assert.That(() => PrivilegedSwapScript.Arguments(refused, PrivilegedSwap.CurrentUid())).Throws<ArgumentException>();
     }
 
+    /// <summary>macOS shares each <c>/dev/fd</c> entry among all processes and retypes it on every lookup, so a type test
+    /// on that path can answer for another process's descriptor. Two processes holding descriptors 3 and 5 as other kinds
+    /// look both up throughout: a helper that tests the paths, not its own descriptors, ends early in about one run in
+    /// four, so forty runs all but never miss it.</summary>
+    [Test]
+    public async Task The_channel_checks_hold_while_other_processes_look_up_the_same_descriptors() {
+        var spec   = new PrivilegedSpec([], [], Tmp.PathTo("helper", "control"), Tmp.PathTo("helper", "status"),
+            PrivilegedNpmInstall.DefaultGoWait, PrivilegedNpmInstall.Staging, Tmp.CreateDir("homes"));
+        var racer  = Tmp.CreateExecutable("racer.sh", """
+            #!/bin/bash
+            exec 3<"$0" 5</dev/null
+            # Bounded, so a racer whose test host died does not spin on.
+            end=$((SECONDS + 60))
+            while [ $SECONDS -lt $end ]; do [ -e /dev/fd/3 ]; [ -e /dev/fd/5 ]; done
+            """);
+        var racers = Enumerable.Range(0, 2).Select(_ => Process.Start(new ProcessStartInfo(racer) { UseShellExecute = false })!).ToList();
+        try {
+            for (var i = 0; i < 40; i++) {
+                await using var run = Run.Start(Tmp, spec);
+
+                await run.WaitForAsync("swapped");
+                run.Send("put-back");
+                var result = await run.ExitAsync();
+
+                await Assert.That(result.ExitCode).IsEqualTo(0);
+                await Assert.That(run.Words()).IsEquivalentTo(["swapped", "restored"]);
+            }
+        } finally {
+            foreach (var process in racers) {
+                process.Kill();
+                await process.WaitForExitAsync();
+                process.Dispose();
+            }
+        }
+    }
+
     static readonly (string Name, PrivilegedEntryKind Kind)[] Layout = [
         ("versions", PrivilegedEntryKind.Directory), ("current", PrivilegedEntryKind.Link), ("install.json", PrivilegedEntryKind.File),
     ];
