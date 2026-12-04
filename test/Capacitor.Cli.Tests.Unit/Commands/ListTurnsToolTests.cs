@@ -49,7 +49,8 @@ public class ListTurnsToolTests {
     [Arguments("offset", -1)]
     [Arguments("limit", -1)]
     [Arguments("last", -2)]
-    public async Task A_negative_paging_argument_is_refused_by_name(string key, int value) {
+    [Arguments("limit", 0)]
+    public async Task An_out_of_range_paging_argument_is_refused_by_name(string key, int value) {
         var ex = Assert.Throws<ArgumentException>(() => ListTurnsTool.BuildUrl("http://srv", new JsonObject { ["session_id"] = "abc", [key] = value }, out _));
 
         await Assert.That(ex.Message).Contains(key);

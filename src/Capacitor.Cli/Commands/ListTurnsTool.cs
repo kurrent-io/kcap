@@ -39,7 +39,7 @@ static class ListTurnsTool {
                 ["session_id"] = new("string", "Session ID (from search_sessions or get_session_summary)."),
                 ["last"]       = new("integer", "The N most recent turns. Cannot be combined with offset."),
                 ["offset"]     = new("integer", "Turns to skip from the start. Default 0."),
-                ["limit"]      = new("integer", $"Most turns to return. Default {DefaultPageSize} unless last is given."),
+                ["limit"]      = new("integer", $"Most turns to return, at least 1. Default {DefaultPageSize} unless last is given."),
                 ["full_text"]  = new("boolean", $"Return user_prompt, assistant_text and plan uncut. Default false (cut at {TextLimit} characters).")
             },
             ["session_id"]
@@ -50,6 +50,9 @@ static class ListTurnsTool {
     internal static Paging ReadPaging(JsonObject? args) {
         var offset = ReadNonNegative(args, "offset");
         var limit  = ReadNonNegative(args, "limit");
+
+        // A zero-row page would answer next_offset equal to offset, a continuation that never moves.
+        if (limit == 0) throw new ArgumentException("limit must be at least 1.");
         var last   = ReadNonNegative(args, "last");
 
         if (offset is not null && last is not null)
