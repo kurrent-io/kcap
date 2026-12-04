@@ -874,6 +874,10 @@ internal partial class AgentOrchestrator {
         /// <summary>Ends the runtime start with the attempt: a stop during the handshake must not wait for the vendor.</summary>
         public CancellationToken Token { get; init; }
 
+        /// <summary>The registration waits out a server outage. Only the resume lane's launches do: a launch a server
+        /// command started runs inside that command's handler.</summary>
+        public bool WaitsForServer { get; init; }
+
         /// <summary>The agent was waiting when its predecessor stopped it and resumes with no turn: it is published
         /// waiting, before anything can deliver it input.</summary>
         public bool StartsWaiting { get; init; }
@@ -1818,7 +1822,7 @@ internal partial class AgentOrchestrator {
         // A member's cut turn is still its group's turn in flight, which only an answer settles. A member resumes with no
         // prompt whatever its runtime, so it comes back waiting: a runtime that starts no turn on its own would otherwise
         // read as working until the group next writes to it.
-        var resume  = new ResumeLaunch(entry, ResumedWorktree(entry)) { Token = ct, StartsWaiting = silent || grouped, Lease = lease, RerunsCutTurn = grouped };
+        var resume  = new ResumeLaunch(entry, ResumedWorktree(entry)) { Token = ct, StartsWaiting = silent || grouped, Lease = lease, RerunsCutTurn = grouped, WaitsForServer = true };
 
         try {
             var command = BuildResumeCommand(entry, InterruptedAt(entry), _server.CurrentConnectionId) is var built && (silent || grouped)
@@ -2152,7 +2156,7 @@ internal partial class AgentOrchestrator {
             // The server admits a repeated hand-off begin only for the session it continued the source as.
             Launch = entry.Launch with { HandoffSource = null }
         };
-        var launch  = new ResumeLaunch(successor, ResumedWorktree(entry)) { AttemptOf = entry.AgentId, DefersLedger = true, Token = ct };
+        var launch  = new ResumeLaunch(successor, ResumedWorktree(entry)) { AttemptOf = entry.AgentId, DefersLedger = true, Token = ct, WaitsForServer = true };
         var cmd     = BuildResumeCommand(entry, InterruptedAt(entry), _server.CurrentConnectionId) with { AgentId = agentId, Prompt = prompt, ResumeSessionId = null };
         var outcome = await LaunchAdmittedAsync(cmd, consent, hold, launch, cancel: CancellationToken.None); // the resume's own token ends its start
 

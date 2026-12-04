@@ -3776,7 +3776,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // routes it through the single-flight cleanup (the agent is already in _agents).
             PersistPidRecordOrThrow(agent, runtime.Pid, runtime.StartIdentity);
 
-            var registration = await RegisterAgentAsync(agent, waitForServer: resume is not null);
+            var registration = await RegisterAgentAsync(agent, waitForServer: resume?.WaitsForServer == true);
 
             // A resume the server refused must not run under an id it holds no entry for; the resume
             // lane takes it from here, and the pending resume keeps the worktree and ledger entry.
