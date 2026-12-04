@@ -83,8 +83,9 @@ public class LocalBundleCacheTests {
         await Assert.That(File.Exists(older)).IsFalse();
     }
 
+    /// <summary>The caller drops the cache once nothing can roll the staged version back; until then a retry needs it.</summary>
     [Test, ExcludeOn(OS.Windows)]
-    public async Task A_stage_takes_the_fetched_archive_without_downloading_it_then_empties_the_cache() {
+    public async Task A_stage_takes_the_fetched_archive_without_downloading_it_and_puts_it_back_in_the_cache() {
         await FetchAsync();
         Bundle.Requests.Clear();
 
@@ -92,7 +93,8 @@ public class LocalBundleCacheTests {
 
         await Assert.That(ArchiveRequests).IsEqualTo(0);
         await Assert.That(Directory.Exists(Path.Combine(Root.Directory, "bin", Version))).IsTrue();
-        await Assert.That(Directory.Exists(Cache)).IsFalse();
+        await Assert.That(File.ReadAllBytes(CachedArchive)).IsEquivalentTo(File.ReadAllBytes(Tmp.PathTo("bundle.tar.gz")));
+        await Assert.That(Directory.EnumerateDirectories(Path.Combine(Root.Directory, "bin"), ".staging-*")).IsEmpty();
     }
 
     /// <summary>The cache is written by whoever ran the fetch, and only the digest the stage verified vouches for it.</summary>
@@ -105,6 +107,68 @@ public class LocalBundleCacheTests {
 
         await Assert.That(ArchiveRequests).IsEqualTo(1);
         await Assert.That(Directory.Exists(Path.Combine(Root.Directory, "bin", Version))).IsTrue();
-        await Assert.That(Directory.Exists(Cache)).IsFalse();
+        await Assert.That(File.ReadAllBytes(CachedArchive)).IsEquivalentTo(File.ReadAllBytes(Tmp.PathTo("bundle.tar.gz")));
+    }
+
+    [Test, ExcludeOn(OS.Windows)]
+    public async Task A_stage_with_nothing_cached_downloads_once_and_keeps_the_archive_in_the_cache() {
+        Root.EnsureCreated();
+
+        await Stager().StageAsync(Version, "0123456789abcdef", _events, CancellationToken.None);
+
+        await Assert.That(ArchiveRequests).IsEqualTo(1);
+        await Assert.That(Directory.Exists(Path.Combine(Root.Directory, "bin", Version))).IsTrue();
+        await Assert.That(File.ReadAllBytes(CachedArchive)).IsEquivalentTo(File.ReadAllBytes(Tmp.PathTo("bundle.tar.gz")));
+    }
+
+    /// <summary>A setup rollback deletes <c>bin/</c>, staging included, but keeps <c>cache/</c>. Nothing is unpacked
+    /// before the cancellation, so this runs on every platform.</summary>
+    [Test]
+    public async Task A_stage_cancelled_after_the_archive_is_verified_leaves_it_in_the_cache() {
+        Root.EnsureCreated();
+
+        await Assert.That(CancelledOnVerifiedAsync).Throws<OperationCanceledException>();
+
+        await Assert.That(ArchiveRequests).IsEqualTo(1);
+        await Assert.That(File.ReadAllBytes(CachedArchive)).IsEquivalentTo(File.ReadAllBytes(Tmp.PathTo("bundle.tar.gz")));
+    }
+
+    [Test, ExcludeOn(OS.Windows)]
+    public async Task A_retry_after_a_stage_cancelled_once_the_archive_is_verified_does_not_download_it() {
+        Root.EnsureCreated();
+
+        await Assert.That(CancelledOnVerifiedAsync).Throws<OperationCanceledException>();
+
+        await Stager().StageAsync(Version, "0123456789abcdef", _events, CancellationToken.None);
+
+        await Assert.That(ArchiveRequests).IsEqualTo(1);
+        await Assert.That(Directory.Exists(Path.Combine(Root.Directory, "bin", Version))).IsTrue();
+    }
+
+    async Task CancelledOnVerifiedAsync() {
+        using var cts      = new CancellationTokenSource();
+        var       progress = new SyncProgress<LocalInstallEvent>(e => {
+            if (e is LocalInstallEvent.Verified) cts.Cancel();
+        });
+
+        await Stager().StageAsync(Version, "0123456789abcdef", progress, cts.Token);
+    }
+
+    [Test, ExcludeOn(OS.Windows)]
+    public async Task A_stage_whose_unpack_fails_keeps_the_verified_archive_and_the_retry_takes_it_from_the_cache() {
+        Root.EnsureCreated();
+
+        using var bad = new FakeBundle(Tmp.PathTo("bad.tar.gz"), Version, "osx-arm64",
+            TestBundles.RegularFile($"./{LocalServerConditions.ServerFileName}", "#!/bin/sh\n"), TestBundles.RegularFile("./a/../../evil", "x"));
+        var stager = new LocalBundleStager(Root, bad.Client(), bad.Key, MacArm);
+
+        await Assert.That(() => stager.StageAsync(Version, "0123456789abcdef", _events, CancellationToken.None)).Throws<LocalBundleException>();
+
+        await Assert.That(File.ReadAllBytes(CachedArchive)).IsEquivalentTo(File.ReadAllBytes(Tmp.PathTo("bad.tar.gz")));
+
+        await Assert.That(() => stager.StageAsync(Version, "0123456789abcdef", _events, CancellationToken.None)).Throws<LocalBundleException>();
+
+        await Assert.That(bad.Requests.Count(r => r.EndsWith(".tar.gz", StringComparison.Ordinal))).IsEqualTo(1);
+        await Assert.That(File.Exists(CachedArchive)).IsTrue();
     }
 }

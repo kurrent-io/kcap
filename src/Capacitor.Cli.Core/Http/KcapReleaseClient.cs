@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Install;
 
 namespace Capacitor.Cli.Core.Http;
@@ -17,11 +18,29 @@ public sealed class KcapReleaseClient(HttpClient http, TimeProvider time) : IRel
     /// otherwise hang <c>kcap update</c>, since the client's own timeout ends at the headers.</summary>
     public TimeSpan DownloadTimeout { get; init; } = TimeSpan.FromMinutes(10);
 
-    public string BaseUrl { get; init; } =
-        (Environment.GetEnvironmentVariable(BaseUrlEnvVar) is { Length: > 0 } b ? b : "https://www.kurrent.io").TrimEnd('/');
+    public string BaseUrl { get; init; } = BaseUrlFor(null);
 
-    public string ReleasesUrl { get; init; } =
-        (Environment.GetEnvironmentVariable(ReleasesUrlEnvVar) is { Length: > 0 } r ? r : "https://github.com/kurrent-io/kcap-cli/releases/download").TrimEnd('/');
+    public string ReleasesUrl { get; init; } = ReleasesUrlFor(null);
+
+    /// <summary>The manifest host for <paramref name="profiles"/>: <c>hosts.install_base</c> when managed,
+    /// then <see cref="BaseUrlEnvVar"/>, then the user's <c>hosts.install_base</c>.</summary>
+    public static string BaseUrlFor(ProfileContext? profiles) =>
+        HostsSettings.Pick(
+            Manages(profiles, "hosts.install_base"),
+            HostsSettings.ConfiguredInstallBase(profiles?.Effective?.Hosts),
+            Environment.GetEnvironmentVariable(BaseUrlEnvVar),
+            HostsSettings.DefaultInstallBase).TrimEnd('/');
+
+    /// <summary>The archive host for <paramref name="profiles"/>, by the same precedence as <see cref="BaseUrlFor"/>.</summary>
+    public static string ReleasesUrlFor(ProfileContext? profiles) =>
+        HostsSettings.Pick(
+            Manages(profiles, "hosts.install_releases"),
+            HostsSettings.ConfiguredInstallReleases(profiles?.Effective?.Hosts),
+            Environment.GetEnvironmentVariable(ReleasesUrlEnvVar),
+            HostsSettings.DefaultInstallReleases).TrimEnd('/');
+
+    static bool Manages(ProfileContext? profiles, string key) =>
+        profiles is not null && profiles.Snapshot.Managed.ManagesProfileKey(profiles.Name, key);
 
     public string ChannelManifestUrl(string channel) => $"{BaseUrl}/download/cli/channels/{channel}.json";
 

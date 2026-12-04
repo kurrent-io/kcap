@@ -6,7 +6,6 @@ using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
 using Avalonia.Layout;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.ViewModels;
 
@@ -135,13 +134,15 @@ public partial class WorkContextView : UserControl {
         control.PointerExited += _copyRestore;
         // A copy from a context menu lands after the pointer has already left the row, so no exit will clear it.
         var mine = ++_copies;
-        if (!control.IsPointerOver)
-            DispatcherTimer.RunOnce(() => { if (_copies == mine) ClearCopyFlash(); }, CopiedFor);
+        if (control.IsPointerOver) return;
+        // The pane's clock, not a DispatcherTimer, so a test ends the flash by advancing it.
+        await Task.Delay(CopiedFor, (DataContext as WorkContextViewModel)?.Time ?? TimeProvider.System);
+        if (_copies == mine) ClearCopyFlash();
     }
 
     int _copies;
 
-    static readonly TimeSpan CopiedFor = TimeSpan.FromSeconds(1.5);
+    internal static readonly TimeSpan CopiedFor = TimeSpan.FromSeconds(1.5);
 
     Control? _copyTarget;
     string? _copyRestoreText;

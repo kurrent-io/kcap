@@ -103,6 +103,8 @@ public class AgentOrchestratorClaudeDiscoveryTests {
         await Assert.That(agent.TranscriptPath).IsEqualTo(own);
         await Assert.That(agent.SessionId).IsEqualTo(SessionIds.Canonical(Own));
         await Assert.That(orch.ResumeLedger!.TryRead(agent.Id)!.VendorSession).IsEqualTo(Own);
+        await WaitHarness.PollUntilAsync(() => orch.ResumeLedger!.TryRead(agent.Id)!.TranscriptPath is not null);
+        await Assert.That(orch.ResumeLedger!.TryRead(agent.Id)!.TranscriptPath).IsEqualTo(own);
         await Assert.That(Reported(server, agent.Id)).DoesNotContain(SessionIds.Canonical(Foreign));
     }
 
@@ -130,6 +132,35 @@ public class AgentOrchestratorClaudeDiscoveryTests {
         await Assert.That(agent.SessionId).IsEqualTo(SessionIds.Canonical(Own));
         await Assert.That(orch.ResumeLedger!.TryRead("resumed")!.VendorSession).IsEqualTo(Own);
         await Assert.That(Reported(server, "resumed")).DoesNotContain(SessionIds.Canonical(Foreign));
+    }
+
+    /// <summary>An interrupted entry an older daemon wrote has no transcript path; boot finds it by the session,
+    /// so the status row still names the transcript the chat opens.</summary>
+    [Test]
+    public async Task An_interrupted_entry_without_a_transcript_path_reports_the_one_its_session_names() {
+        var cwd = Tmp.CreateDir("repo");
+        await using var orch = Build(new ScriptedPtyProcess(), cwd);
+        var own = Stage(cwd, Own);
+        orch.ResumeLedger!.Write(InPlaceEntry("gone", cwd, Own) with { State = ResumeState.Interrupted, ResumingAt = null, LastError = "too_old" });
+
+        orch.LoadResumeLedger();
+
+        await Assert.That(orch.SnapshotAgentsForStatus().Single(r => r.Id == "gone").TranscriptPath).IsEqualTo(own);
+        await Assert.That(orch.ResumeLedger!.TryRead("gone")!.TranscriptPath).IsEqualTo(own);
+    }
+
+    /// <summary>A newer daemon's entry is never rewritten, even with its transcript findable: this version would drop
+    /// the fields it does not know.</summary>
+    [Test]
+    public async Task A_newer_schema_entry_is_not_rewritten_with_a_transcript_path() {
+        var cwd = Tmp.CreateDir("repo");
+        await using var orch = Build(new ScriptedPtyProcess(), cwd);
+        Stage(cwd, Own);
+        orch.ResumeLedger!.Write(InPlaceEntry("newer", cwd, Own) with { SchemaVersion = ResumeLedgerEntry.CurrentSchemaVersion + 1 });
+
+        orch.LoadResumeLedger();
+
+        await Assert.That(orch.ResumeLedger!.TryRead("newer")!.TranscriptPath).IsNull();
     }
 
     [Test]

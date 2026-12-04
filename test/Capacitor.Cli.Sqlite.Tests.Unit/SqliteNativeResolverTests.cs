@@ -1,14 +1,12 @@
 using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using System.Text.Json;
-using Capacitor.Cli.Commands;
 
-namespace Capacitor.Cli.Tests.Unit.Commands;
+namespace Capacitor.Cli.Sqlite.Tests.Unit;
 
 /// <summary>
-/// Covers the on-demand native-SQLite loader used by `kcap import --opencode`.
-/// The AOT binary doesn't bundle e_sqlite3; <see cref="SqliteNativeResolver"/> downloads
-/// the pristine per-RID native, integrity-checks it, caches it, and loads it.
+/// Covers the on-demand native-SQLite loader. Neither AOT binary bundles e_sqlite3; <see cref="SqliteNativeResolver"/>
+/// downloads the pristine per-RID native, integrity-checks it, caches it, and loads it.
 /// </summary>
 public class SqliteNativeResolverTests {
     /// <summary>

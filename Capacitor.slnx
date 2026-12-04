@@ -14,6 +14,7 @@
     <Project Path="src\Capacitor.Cli.Daemon\Capacitor.Cli.Daemon.csproj" />
     <Project Path="src\Capacitor.Cli.Recording\Capacitor.Cli.Recording.csproj" />
     <Project Path="src\Capacitor.Cli.Service\Capacitor.Cli.Service.csproj" />
+    <Project Path="src\Capacitor.Cli.Sqlite\Capacitor.Cli.Sqlite.csproj" />
     <Project Path="src\Capacitor.Cli\Capacitor.Cli.csproj" />
     <Project Path="src\Capacitor.Models.Transcripts\Capacitor.Models.Transcripts.csproj" />
     <Project Path="src\Capacitor.Remote.Models\Capacitor.Remote.Models.csproj" />
@@ -28,6 +29,7 @@
     <Project Path="test\Capacitor.Cli.Daemon.Tests.Unit\Capacitor.Cli.Daemon.Tests.Unit.csproj" />
     <Project Path="test\Capacitor.Cli.Recording.Tests.Unit\Capacitor.Cli.Recording.Tests.Unit.csproj" />
     <Project Path="test\Capacitor.Cli.Service.Tests.Unit\Capacitor.Cli.Service.Tests.Unit.csproj" />
+    <Project Path="test\Capacitor.Cli.Sqlite.Tests.Unit\Capacitor.Cli.Sqlite.Tests.Unit.csproj" />
     <Project Path="test\Capacitor.Cli.Tests.Integration\Capacitor.Cli.Tests.Integration.csproj" />
     <Project Path="test\Capacitor.Remote.Models.Tests.Unit\Capacitor.Remote.Models.Tests.Unit.csproj" />
     <Project Path="test\Capacitor.Cli.Tests.Unit\Capacitor.Cli.Tests.Unit.csproj" />

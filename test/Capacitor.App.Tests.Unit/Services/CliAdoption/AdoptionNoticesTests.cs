@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Reactive.Subjects;
 using Capacitor.App.Services;
 using Capacitor.App.Services.CliAdoption;
@@ -10,7 +11,7 @@ public class AdoptionNoticesTests {
 
     static readonly TimeSpan Bounded = TimeSpan.FromSeconds(10);
 
-    AdoptionRecordStore Store() => new(new ConfigRoot(Tmp.CreateDir("config")));
+    AdoptionRecordStore Store() => new(new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None));
 
     /// <summary>A toast fired while no window is on screen is never seen, as when the app starts hidden in the menu bar:
     /// the notice waits for a window, and is recorded as shown only once that window's notifier has it.</summary>

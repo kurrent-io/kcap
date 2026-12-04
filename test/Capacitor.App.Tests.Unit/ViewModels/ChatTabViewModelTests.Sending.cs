@@ -629,13 +629,15 @@ public partial class ChatTabViewModelTests {
             var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
             await h.PushAsync(Dto(path) with { AwaitingInput = true });
             await SendAsync(h, input, "look");
-            var queued = h.Chat.QueuedMessages.Single();
 
             await TickForAsync(h, ChatTabViewModel.PickupWait);
             await Assert.That(input.Resubmits).IsEqualTo(1);
-            await Assert.That(queued.IsNotPickedUp).IsFalse();
+            await Assert.That(h.Chat.QueuedMessages).IsEmpty();
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Single(t => t.IsSending).Text).IsEqualTo("look");
 
             await TickForAsync(h, ChatTabViewModel.PickupWait);
+            var queued = h.Chat.QueuedMessages.Single();
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Any(t => t.IsSending)).IsFalse();
             await Assert.That(queued.IsNotPickedUp).IsTrue();
             await Assert.That(queued.PickupNote).IsEqualTo(QueuedChatMessage.NotPickedUpNote);
             await Assert.That(queued.CanSendNow).IsTrue();
@@ -683,7 +685,6 @@ public partial class ChatTabViewModelTests {
             var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
             await h.PushAsync(Dto(path) with { AwaitingInput = true });
             await SendAsync(h, input, "look");
-            var queued = h.Chat.QueuedMessages.Single();
 
             await h.PushAsync(Dto(path) with { AwaitingInput = false, TurnAttested = true });
             await TickForAsync(h, ChatTabViewModel.PickupWait);
@@ -691,8 +692,8 @@ public partial class ChatTabViewModelTests {
             await TickForAsync(h, ChatTabViewModel.PickupWait * 4);
 
             await Assert.That(input.Resubmits).IsEqualTo(0);
-            await Assert.That(queued.IsNotPickedUp).IsFalse();
-            await Assert.That(h.Chat.QueuedMessages).Contains(queued);
+            await Assert.That(h.Chat.QueuedMessages).IsEmpty().Because("a row not picked up would move to the banner");
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Single(t => t.IsSending).Text).IsEqualTo("look");
             await h.TeardownAsync();
         });
     }
@@ -732,7 +733,6 @@ public partial class ChatTabViewModelTests {
             var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
             await h.PushAsync(Dto(path) with { AwaitingInput = true });
             await SendAsync(h, input, "look");
-            var queued = h.Chat.QueuedMessages.Single();
 
             await h.PushAsync(Dto(path) with { AwaitingInput = false });
             await TickForAsync(h, ChatTabViewModel.PickupWait);
@@ -740,7 +740,7 @@ public partial class ChatTabViewModelTests {
             await TickForAsync(h, ChatTabViewModel.PickupWait);
             await Assert.That(input.Resubmits).IsEqualTo(1);
             await TickForAsync(h, ChatTabViewModel.PickupWait);
-            await Assert.That(queued.IsNotPickedUp).IsTrue();
+            await Assert.That(h.Chat.QueuedMessages.Single().IsNotPickedUp).IsTrue();
             await h.TeardownAsync();
         });
     }

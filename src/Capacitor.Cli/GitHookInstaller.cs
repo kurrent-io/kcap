@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Globalization;
 using System.Text.RegularExpressions;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Core.Skills;
 using Capacitor.Cli.Recording;
@@ -29,6 +30,9 @@ sealed partial class GitHookInstaller(UserHome home, Func<string?>? resolveBinar
     const string Section = $"hook.{GitHookProbe.Name}";
 
     public string HookFilePath => GitHookProbe.FileIn(home);
+
+    /// <summary>Whether the profile wants the hook: only an explicit <c>git_hook: false</c> says no.</summary>
+    public static bool Wanted(Profile? profile) => profile?.GitHook != false;
 
     public bool Install() => Install(out _);
 

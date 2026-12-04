@@ -5,7 +5,8 @@ namespace Capacitor.Cli.Core.Config;
 
 /// The ONE writer of config.json. Field-scoped mutation under
 /// ConfigFileLock: lock → re-read fresh → migrate in memory → apply the caller's mutation →
-/// publish via UNIQUE temp + rename. The critical section is synchronous on one thread —
+/// publish via UNIQUE temp + rename. A managed value is never published: whatever a mutation
+/// does to a managed path is put back to what the file held. The critical section is synchronous on one thread —
 /// ConfigFileLock is a thread-affine named Mutex (WaitOne/ReleaseMutex), so no await may
 /// occur while it is held; async callers are wrapped in Task.Run here.
 public static class ConfigMutator {
@@ -21,7 +22,7 @@ public static class ConfigMutator {
 
         using (config.AcquireLock(AppConfig.ConfigFileName)) {
             var current = LoadPure(path);           // fresh re-read + in-memory migration
-            var next    = mutate(current);
+            var next    = config.Managed.Load().Protect(current, mutate(current));
             Publish(path, next);
             return next;
         }
@@ -55,7 +56,7 @@ public static class ConfigMutator {
 
         using (config.AcquireLock(AppConfig.ConfigFileName)) {
             if (!TryLoadPure(path, out var current)) throw new ConfigUnreadableException(path);
-            var next = mutate(current);
+            var next = config.Managed.Load().Protect(current, mutate(current));
             Publish(path, next, durable);
             return next;
         }
@@ -124,6 +125,14 @@ public static class ConfigMutator {
             config = FreshDefault();
             return false;
         }
+    }
+
+    /// <summary><see cref="TryLoadPure"/> over <paramref name="config"/>'s file, with the managed settings
+    /// laid over what it read — for a caller that reads settings rather than deciding a write.</summary>
+    public static bool TryLoadEffective(ConfigRoot config, out ProfileConfig effective) {
+        var ok = TryLoadPure(AppConfig.GetConfigPath(config), out var user);
+        effective = config.Managed.Load().Apply(user);
+        return ok;
     }
 
     // On Windows a read that overlaps Publish's replace-into-place can hit a sharing violation; that

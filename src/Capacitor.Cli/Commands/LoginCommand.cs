@@ -15,8 +15,16 @@ public sealed class LoginCommand(
         ConfigRoot config, ProfileContext profiles, TokenStore tokens, IHttpClientFactory httpFactory,
         IAuthProxyClient proxy, GitHubOAuthClient github, WorkOSClient workos, IBrowserLauncher browser,
         TenantProvisioningClient provisioning, CliTelemetry telemetry, AuthEndpoints endpoints, TimeProvider time) {
-    public Task<int> HandleAsync(string[] args, string? baseUrl) =>
-        HandleAsync(args, baseUrl, profiles.Name, NewFacade(), ConsoleAuthProgress.Instance);
+    public Task<int> HandleAsync(string[] args, string? baseUrl) {
+        // A managed server is the only one this machine signs in to, so there is nothing to discover.
+        if (profiles.Resolution is { Source: UrlSource.Managed, ServerUrl: { } managed }) {
+            ConsoleAuthProgress.Instance.Notice($"Signing in to {managed}, the server address your organization manages.");
+            args    = [.. args.Where(a => a != "--discover")];
+            baseUrl = managed;
+        }
+
+        return HandleAsync(args, baseUrl, profiles.Name, NewFacade(), ConsoleAuthProgress.Instance);
+    }
 
     /// <summary>The dispatch with its facade handed in — independent of the root, which only the
     /// entry point above needs to build one.</summary>

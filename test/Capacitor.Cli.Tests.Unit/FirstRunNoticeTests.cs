@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Setup;
@@ -6,7 +7,7 @@ namespace Capacitor.Cli.Tests.Unit;
 
 public class FirstRunNoticeTests {
     static (FirstRunNoticeStore Store, ConfigRoot Config) Fresh(TempDir dir) {
-        var config = new ConfigRoot(dir.Path);
+        var config = new ConfigRoot(dir.Path, ManagedSource.None);
 
         return (new FirstRunNoticeStore(config), config);
     }

@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Runtime.Versioning;
 using Capacitor.App.Services.CliAdoption;
 using Capacitor.Cli.Core;
@@ -8,7 +9,7 @@ namespace Capacitor.App.Tests.Unit.Services.CliAdoption;
 public class AdoptionRecordStoreTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
-    ConfigRoot Config => new(Tmp.PathTo("config"));
+    ConfigRoot Config => new(Tmp.PathTo("config"), ManagedSource.None);
     string FilePath => Config.Path("cli-adoption.json");
 
     static OtherCliInstall Install(string root) => new(

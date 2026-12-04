@@ -60,7 +60,9 @@ public sealed record AgentRow(
         // Whether CreatedAt is the registry's session start rather than its registration time.
         bool CreatedAtIsSessionStart = false,
         // The daemon's launch kind. Null from an older server, which still attaches files.
-        string? LaunchKind = null) {
+        string? LaunchKind = null,
+        // The daemon hosting or steering a remote row, or the one a listed session was recorded by; null on a local or pending row.
+        string? DaemonName = null) {
 
     /// A terminal session a daemon steers rather than hosts, from either lane.
     public bool IsAttached => Kind == AgentKinds.Attached;
@@ -121,7 +123,7 @@ public sealed record AgentRow(
             OwnerUserId: dto.OwnerUserId,
             AccountDirectory: dto.AccountDirectory, AccountId: dto.AccountId, AccountLabel: dto.AccountLabel,
             TerminalInput: dto.TerminalInput, ViewerRights: dto.ViewerRights,
-            CreatedAtIsSessionStart: dto.SessionStartedAt is not null, LaunchKind: dto.LaunchKind);
+            CreatedAtIsSessionStart: dto.SessionStartedAt is not null, LaunchKind: dto.LaunchKind, DaemonName: dto.DaemonName);
     }
 
     /// A row from the server's listing. The status is the daemon vocabulary the rail already reads:
@@ -145,7 +147,7 @@ public sealed record AgentRow(
             OwnerAvatarUrl: dto.Owner?.AvatarUrl,
             LastActivityAt: dto.LastActivityAt.UtcDateTime, EndedAt: dto.EndedAt?.UtcDateTime,
             IsStale: dto.Stale && !parked, IsTerminalSession: active && !parked && !hostedPresentation, AccessLevel: dto.AccessLevel,
-            ListedPullRequests: dto.PullRequests, Branch: dto.Branch, Recording: dto.Recording);
+            ListedPullRequests: dto.PullRequests, Branch: dto.Branch, Recording: dto.Recording, DaemonName: dto.Recording?.DaemonName);
     }
 
     /// The checkout a listing names for its session. The listing names only the cwd. A hosted agent's is its worktree,
@@ -193,7 +195,7 @@ public sealed record AgentRow(
         Title: title, Model: string.IsNullOrEmpty(model) ? null : model, RequesterDisplay: null,
         WorktreePath: null, WorkLocation: null, BorrowedFrom: null,
         MachineBadge: machine, RepoGroupKey: repo.Key, RepoGroupLabel: repo.Label,
-        CheckoutKey: $"@{daemonKey}", CheckoutLabel: $"on {machine}", IsPlaceholder: true);
+        CheckoutKey: $"@{daemonKey}", CheckoutLabel: $"on {machine}", IsPlaceholder: true, DaemonName: machine);
 
     public static string? TitleFromPrompt(string? prompt) {
         if (string.IsNullOrWhiteSpace(prompt)) return null;
