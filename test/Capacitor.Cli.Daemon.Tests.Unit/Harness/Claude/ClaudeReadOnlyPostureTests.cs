@@ -67,13 +67,15 @@ public class ClaudeReadOnlyPostureTests {
     }
 
     /// <summary>The deny names every tool source `--tools` and `--strict-mcp-config` leave open: the writing built-ins,
-    /// Claude in Chrome and an IDE's server. A new in-process integration belongs here too.</summary>
+    /// Claude in Chrome and an IDE's server. A new in-process integration belongs here too. EndConversation is denied too:
+    /// Claude 2.1.309 marks it read-only, so a guest could call it without asking, and two calls end the conversation.</summary>
     [Test]
-    public async Task A_read_only_launch_denies_exactly_the_writing_tools_chrome_and_the_ide() {
+    public async Task A_read_only_launch_denies_exactly_the_writing_tools_end_conversation_chrome_and_the_ide() {
         var denied = ValueAfter(Args(AgentPostures.ReadOnly), "--disallowedTools")!.Split(',');
 
         await Assert.That(denied).IsEquivalentTo(
-            ["Agent", "Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "PowerShell", "mcp__claude-in-chrome", "mcp__ide"]);
+            ["Agent", "Edit", "MultiEdit", "Write", "NotebookEdit", "Bash", "PowerShell", "EndConversation",
+             "mcp__claude-in-chrome", "mcp__ide"]);
     }
 
     /// <summary>The probe runs the Claude the launch runs, resolved on the daemon's search path (an npm install is
