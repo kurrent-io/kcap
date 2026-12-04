@@ -104,6 +104,10 @@ internal sealed partial class ClaudeLauncher(
     /// settings, and an IDE's server. Denied whatever the environment says, since settings can set it back.</summary>
     const string IntegrationServers = "mcp__claude-in-chrome,mcp__ide";
 
+    /// <summary>A built-in Claude 2.1.309 marks read-only, so it runs without asking, though two calls end the
+    /// conversation: a guest's group text could have it called.</summary>
+    const string GuestDeniedTools = "EndConversation";
+
     public void Prepare(LauncherContext ctx) {
         if (ctx is { IsReviewFlow: true, Work: WorkLocation.BorrowedCwd })
             throw new UnattendedReviewPolicyException(
@@ -268,7 +272,7 @@ internal sealed partial class ClaudeLauncher(
                 args.Add("--tools");
                 args.Add(ReadingTools);
                 args.Add("--disallowedTools");
-                args.Add($"{WritingTools},{IntegrationServers}");
+                args.Add($"{WritingTools},{GuestDeniedTools},{IntegrationServers}");
                 // Only the --mcp-config files load: no plugin, user or repository server. Claude in Chrome is not one of
                 // them, so it is denied above and, where the build takes it, switched off.
                 args.Add("--strict-mcp-config");
