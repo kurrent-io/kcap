@@ -190,7 +190,10 @@ public partial class LaunchChipsView : UserControl {
         // default panel (a daemon advertising more harnesses) leaves no dead band under it.
         right.Children.Add(new ScrollViewer { Content = rows });
 
-        var rail = new Border { BorderThickness = new Thickness(0, 0, 1, 0), BorderBrush = border, Child = tabs };
+        var rail = new Border {
+            BorderThickness = new Thickness(0, 0, 1, 0), BorderBrush = border,
+            Child = new ScrollViewer { Content = tabs },
+        };
 
         var root = new Grid { ColumnDefinitions = new ColumnDefinitions("52,*"), Width = 440 };
         void FitRail() {
@@ -205,6 +208,7 @@ public partial class LaunchChipsView : UserControl {
             Placement = PlacementMode.BottomEdgeAlignedLeft, Content = root, VerticalOffset = 6,
         };
         flyout.FlyoutPresenterClasses.Add("kcapPanel");
+        ChoiceMenus.CapToWindow(flyout, root);
 
         async void Pick(string vendor, string slug) {
             await vm.ChooseHarnessAsync(vendor);

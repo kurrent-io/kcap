@@ -30,7 +30,13 @@ internal static class ChoiceMenus {
             VerticalOffset = 6,
         };
         flyout.FlyoutPresenterClasses.Add("kcapPanel");
+        CapToWindow(flyout, host);
+        return flyout;
+    }
 
+    /// Keeps <paramref name="host"/> within MaxHeightFraction of the anchor's window while the
+    /// flyout is open, following resizes; the host's content must scroll what no longer fits.
+    internal static void CapToWindow(Flyout flyout, Control host) {
         TopLevel? window = null;
         void Cap(object? sender, AvaloniaPropertyChangedEventArgs e) {
             if (e.Property == TopLevel.ClientSizeProperty) host.MaxHeight = window!.ClientSize.Height * MaxHeightFraction;
@@ -45,7 +51,6 @@ internal static class ChoiceMenus {
             if (window is not null) window.PropertyChanged -= Cap;
             window = null;
         };
-        return flyout;
     }
 
     internal static Button ChoiceRow(this Control scope, string label, bool selected, Action pick) {

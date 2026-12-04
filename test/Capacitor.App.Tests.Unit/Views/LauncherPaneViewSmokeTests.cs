@@ -1025,6 +1025,28 @@ public class LauncherPaneViewSmokeTests {
         });
     }
 
+    /// Pins that the harness and model picker, whose panel has a fixed height of its own, keeps to
+    /// the same 70% cap in a short window.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_agent_picker_stays_within_seventy_percent_of_a_short_window() {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var (vm, _, _, tmp) = Build();
+            using var _tmp = tmp;
+            var view = new LauncherPaneView { DataContext = vm };
+            var window = new Window { Content = view, Width = 900, Height = 400 };
+            window.Show();
+
+            var (menu, _) = await OpenMenuAsync(window, view, "AgentChip");
+            await Assert.That(((Control)menu.Content!).Bounds.Height).IsLessThanOrEqualTo(280.5);
+
+            menu.Hide();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            vm.Dispose();
+        });
+    }
+
     /// Pins that a remote machine's repository menu never opens this machine's folder picker: its
     /// add row opens a focused path field, a relative path is refused in place, and Enter on a full
     /// path selects it and closes the field.
@@ -1225,7 +1247,8 @@ public class LauncherPaneViewSmokeTests {
             var (agent, _) = await OpenMenuAsync(window, view, "AgentChip");
             var panel = (Control)agent.Content!;
             var tiles = panel.GetVisualDescendants().OfType<Button>().Where(b => b.Width == 34).ToList();
-            var list = panel.GetVisualDescendants().OfType<ScrollViewer>().Single(s => s.FindAncestorOfType<TextBox>() is null);
+            var list = panel.GetVisualDescendants().OfType<ScrollViewer>()
+                .Single(s => s.FindAncestorOfType<TextBox>() is null && s.FindAncestorOfType<DockPanel>() is not null);
             var lastTile = tiles[^1].TranslatePoint(new Point(0, tiles[^1].Bounds.Height), panel)!.Value.Y;
             var listBottom = list.TranslatePoint(new Point(0, list.Bounds.Height), panel)!.Value.Y;
 
