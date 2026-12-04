@@ -268,6 +268,7 @@ internal sealed partial class CodexLauncher(
             args.AddRange(["--disable", "apps"]);
             DisableAmbientMcpServers(args, ctx, [TerminalUiServer]);
             args.AddRange(GuestPermissions(ctx, profile));
+            if (profile is null) LogGuestOnLegacySandbox(ctx.AgentId, CodexVersion() ?? "unknown");
         }
 
         AddContextServer(args, ctx, appServer: false);
@@ -323,6 +324,7 @@ internal sealed partial class CodexLauncher(
             DisableAmbientMcpServers(args, ctx, []);
             // The factory chose the profile, which the thread requests name too; deciding again could disagree.
             args.AddRange(GuestPermissions(ctx, ctx.CodexGuestProfile));
+            if (ctx.CodexGuestProfile is null) LogGuestOnLegacySandbox(ctx.AgentId, CodexVersion() ?? "unknown");
         }
 
         AddContextServer(args, ctx, appServer: true);
@@ -714,6 +716,12 @@ internal sealed partial class CodexLauncher(
             return false;
         }
     }
+
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Read-only Codex agent {AgentId} runs in Codex's legacy read-only sandbox, "
+        + "since Codex {Version} is not known to take the guest permissions profile (verified on " + CodexGuestPermissions.ProfileSince + "): "
+        + "it can read the whole disk, the home included; it cannot write, reach the network or search the web, and its shell "
+        + "gets only the core environment")]
+    partial void LogGuestOnLegacySandbox(string agentId, string version);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Codex {Version} is not known to take mcp_servers env_vars (added in " + EnvVarsSince + "); its kcap MCP servers get no session lookup")]
     partial void LogSessionLookupWithheld(string version);
