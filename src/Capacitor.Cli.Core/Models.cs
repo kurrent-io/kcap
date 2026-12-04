@@ -2745,10 +2745,7 @@ public record AgentRunStarted(
         string? Effort,
         string? RepoPath,
         string? WorktreePath,
-        string  Vendor,
-        // The kcap session id the launch carried or minted, for the session the run started in. Null from a run that
-        // reopened a session without being handed its id.
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KcapSessionId = null
+        string  Vendor
     );
 
 /// <summary><see cref="DaemonInstanceId"/> names the daemon process that holds the stopped run on the server, the

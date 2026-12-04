@@ -185,8 +185,9 @@ running notes file that every PR edits.
   launch mints it (the server for a launch it accepts, the daemon for one it starts with no id);
   every other session's is a UUIDv5 of the id the server files it under, derived the same way by
   `KcapSessionIds` here and `KcapSessionId` on the server, which pin the same literals. A resume
-  carries the session's id and never mints. A lane change is an upsert under the same id, never a
-  remove and an add, and two lanes listing one session are one row.
+  carries the session's id and never mints. A row that leaves one lane and reaches another comes
+  back under the same id, even when the two lanes report it apart, and two lanes listing one
+  session are one row.
 - **What a `kcap ide` client chooses or sets belongs to its connection.** Subscription ids and the
   scope are per connection: a host that ever serves several keeps them per connection, and the wire
   carries no connection handle.

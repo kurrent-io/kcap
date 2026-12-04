@@ -5959,7 +5959,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             _ = _server.AppendAgentRunEventAsync(
                 agent.Id,
-                new AgentRunStarted(agent.Prompt, agent.Model, agent.Effort, agent.RepoPath, agent.Worktree.Path, agent.Vendor, agent.KcapSessionId)
+                new AgentRunStarted(agent.Prompt, agent.Model, agent.Effort, agent.RepoPath, agent.Worktree.Path, agent.Vendor)
             );
         }
 
