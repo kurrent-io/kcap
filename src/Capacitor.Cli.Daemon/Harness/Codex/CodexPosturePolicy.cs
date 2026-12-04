@@ -107,6 +107,13 @@ internal static class CodexPosturePolicy {
                 ? CodexApprovalsReviewers.AutoReview
                 : null;
 
+    /// <summary>Whether an applied pair takes away what the permission bridge guards: it can never prompt under
+    /// <c>never</c>, and <c>danger-full-access</c> reaches outside the worktree. A read-only agent's approvals are off by
+    /// design, with nothing to ask for.</summary>
+    public static bool DefeatsTheBridge((string Sandbox, string Approval) applied, string? agentPosture) =>
+        !(agentPosture == AgentPostures.ReadOnly && applied == ReadOnly)
+     && (applied.Approval == "never" || applied.Sandbox == "danger-full-access");
+
     /// <summary>A read-only agent's pair. Approvals stay off, so nothing can ask its way out of the sandbox.</summary>
     public static readonly (string Sandbox, string Approval) ReadOnly = ("read-only", "never");
 
