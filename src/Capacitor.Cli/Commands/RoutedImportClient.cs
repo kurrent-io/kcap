@@ -12,7 +12,7 @@ internal sealed class RoutedImportClient(HttpClient http, TimeProvider time, str
     /// <exception cref="SessionDeletedException">The server deleted the session.</exception>
     /// <exception cref="HttpRequestException">Any other unsuccessful status, carried on the exception.</exception>
     public async Task<int?> FetchServerLastLineAsync(string sessionId, CancellationToken ct, string? agentId = null) =>
-        await FetchServerWatermarkAsync(sessionId, ct, agentId) is int line and >= 0 ? line : null;
+        await FetchServerWatermarkAsync(sessionId, ct, agentId) is { } line and >= 0 ? line : null;
 
     /// <summary>As <see cref="FetchServerLastLineAsync"/>, except that a stream the server holds without a line answers
     /// <see cref="TranscriptImportLedger.NoLines"/>, and null is one it does not know, which is also how it answers a
