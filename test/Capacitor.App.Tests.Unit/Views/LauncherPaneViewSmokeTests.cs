@@ -991,6 +991,40 @@ public class LauncherPaneViewSmokeTests {
         });
     }
 
+    /// Pins that a long repository list scrolls inside a panel no taller than 70% of the window,
+    /// and that the cap follows a resize while the menu is open.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_long_repository_menu_scrolls_within_seventy_percent_of_the_window() {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var repos = Enumerable.Range(0, 60).Select(i => Tmp.CreateDir($"repo-{i:D2}").Path).ToArray();
+            var service = new FakeDaemonClientService();
+            service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap());
+            service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, null));
+            var vm = new HomeViewModel(
+                service, new AppStateStore(Tmp.PathTo("app-state.json")), new RecordingLaunchClient(),
+                () => Task.FromResult(repos), TimeProvider.System);
+            var view = new LauncherPaneView { DataContext = vm };
+            var window = new Window { Content = view, Width = 900, Height = 700 };
+            window.Show();
+
+            var (menu, _) = await OpenMenuAsync(window, view, "RepositoryChip");
+            var host = (Control)menu.Content!;
+            var scroller = host.GetVisualDescendants().OfType<ScrollViewer>().First();
+            await Assert.That(host.Bounds.Height).IsLessThanOrEqualTo(490.5);
+            await Assert.That(scroller.Extent.Height).IsGreaterThan(scroller.Viewport.Height);
+
+            window.Height = 400;
+            Settle(window);
+            await Assert.That(host.Bounds.Height).IsLessThanOrEqualTo(280.5);
+
+            menu.Hide();
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            vm.Dispose();
+        });
+    }
+
     /// Pins that a remote machine's repository menu never opens this machine's folder picker: its
     /// add row opens a focused path field, a relative path is refused in place, and Enter on a full
     /// path selects it and closes the field.
