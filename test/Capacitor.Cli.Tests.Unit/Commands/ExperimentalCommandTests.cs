@@ -26,7 +26,7 @@ public class ExperimentalCommandTests {
     static readonly ProbeResult NotRunning = new(false, null, null, false);
 
     Task<(int Exit, string Out, string Err)> Run(Func<int, ProbeResult> probe, params string[] args) =>
-        Run(Resolutions.None(new ConfigRoot(Tmp.Path)), (_, n) => probe(n), args);
+        Run(Resolutions.None(new ConfigRoot(Tmp.Path, ManagedSource.None)), (_, n) => probe(n), args);
 
     Task<(int Exit, string Out, string Err)> Run(
             ProfileContext profiles, Func<string, int, ProbeResult> probe, params string[] args) =>
@@ -38,7 +38,7 @@ public class ExperimentalCommandTests {
         var time  = new FakeTimeProvider();
         var calls = 0;
         var sut = new ExperimentalCommand(
-            new ConfigRoot(Tmp.Path), profiles, time,
+            new ConfigRoot(Tmp.Path, ManagedSource.None), profiles, time,
             (daemon, _) => Task.FromResult(probe(daemon, calls++)),
             (span, _) => { time.Advance(span); return Task.CompletedTask; },
             features);
@@ -56,7 +56,7 @@ public class ExperimentalCommandTests {
 
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(output).Contains("Applied live");
-        await Assert.That(new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path)).Load("default").IsEnabled(Id)).IsTrue();
+        await Assert.That(new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path, ManagedSource.None)).Load("default").IsEnabled(Id)).IsTrue();
     }
 
     [Test]
@@ -145,7 +145,7 @@ public class ExperimentalCommandTests {
                             "work": { "daemon": { "name": "work-daemon" } } } }
             """);
         using var env = EnvScope.Exclusive(ProfileOverrides.ProfileVar, "work");
-        var config   = new ConfigRoot(Tmp.Path);
+        var config   = new ConfigRoot(Tmp.Path, ManagedSource.None);
         var profiles = await AppConfig.ResolveActiveProfile([], config, ProfileOverrides.FromEnvironment(), LocalEndpoints.None);
         var asked    = new List<string>();
 
@@ -195,10 +195,10 @@ public class ExperimentalCommandTests {
 
     [Test]
     public async Task List_labels_a_desktop_app_feature_instead_of_asking_the_daemon() {
-        await new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path)).SetAsync("default", "in-app-pages", true, CancellationToken.None);
+        await new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path, ManagedSource.None)).SetAsync("default", "in-app-pages", true, CancellationToken.None);
 
         var (exit, output, _) = await RunWith(
-            Resolutions.None(new ConfigRoot(Tmp.Path)), (_, _) => Running(Status([Feature(false, false)])), ExperimentalFeatures.All);
+            Resolutions.None(new ConfigRoot(Tmp.Path, ManagedSource.None)), (_, _) => Running(Status([Feature(false, false)])), ExperimentalFeatures.All);
 
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(output).Contains($"in-app-pages  on  {ExperimentalCommand.DesktopAppOnlyText}");
@@ -215,7 +215,7 @@ public class ExperimentalCommandTests {
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(output).Contains(ExperimentalCommand.AppliesInDesktopAppText);
         await Assert.That(probes).IsEqualTo(0);
-        await Assert.That(new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path)).Load("default").IsEnabled("in-app-pages")).IsTrue();
+        await Assert.That(new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path, ManagedSource.None)).Load("default").IsEnabled("in-app-pages")).IsTrue();
     }
 
     [Test]
@@ -232,7 +232,7 @@ public class ExperimentalCommandTests {
         var defaultOn = ExperimentalFeatures.CodexAppServer with { OnByDefault = true };
 
         var (exit, output, _) = await RunWith(
-            Resolutions.None(new ConfigRoot(Tmp.Path)),
+            Resolutions.None(new ConfigRoot(Tmp.Path, ManagedSource.None)),
             (_, _) => Running(Status([Feature(false, true) with { ResolvedOn = true }])),
             [defaultOn]);
 

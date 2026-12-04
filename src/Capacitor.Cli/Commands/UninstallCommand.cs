@@ -136,6 +136,7 @@ sealed class UninstallCommand(
         await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<CodexHarness>().Paths.UserHooksJson}");
         await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<CursorHarness>().Paths.UserHooksJson}");
         await console.Out.WriteLineAsync($"  • Remove {harnesses.Of<CopilotHarness>().Paths.KcapHooksJson}");
+        await console.Out.WriteLineAsync($"  • Turn Copilot tool search back off in {harnesses.Of<CopilotHarness>().Paths.SettingsJson} if kcap turned it on");
         await console.Out.WriteLineAsync($"  • Remove kcap entries from {harnesses.Of<GeminiHarness>().Paths.SettingsJson}");
         await console.Out.WriteLineAsync($"  • Remove {harnesses.Of<KiroHarness>().Paths.KcapAgentJson} and restore the previous default Kiro agent");
         await console.Out.WriteLineAsync($"  • Remove {harnesses.Of<PiHarness>().Paths.KcapExtension}");

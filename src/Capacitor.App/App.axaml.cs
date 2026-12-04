@@ -77,6 +77,7 @@ public partial class App : Application {
 
     // And its one read of KCAP_CONFIG_DIR, besides Program's for the crash log.
     readonly ConfigRoot _config = ConfigRoot.FromEnvironment();
+    AppUpdateSettings UpdateSettings => field ??= new AppUpdateSettings(_config, Environment.GetEnvironmentVariable);
 
     // And its one read of KCAP_URL / KCAP_PROFILE.
     readonly ProfileOverrides _serverEnv  = ProfileOverrides.FromEnvironment();
@@ -363,11 +364,11 @@ public partial class App : Application {
     // Outside a packed bundle Velopack reports not-installed and the coordinator stays inert; a
     // constructor failure degrades the same way rather than taking startup down. In a snap, snapd
     // owns updates and the install is a read-only mount, so Velopack is never consulted.
-    static IAppUpdater CreateUpdater(BetaUpdatesSetting betaUpdates) {
+    static IAppUpdater CreateUpdater(BetaUpdatesSetting betaUpdates, AppUpdateSettings settings) {
         if (SnapLayout.OfRunningBinary() is not null) return InertAppUpdater.Instance;
 
         try {
-            return new VelopackAppUpdater(Environment.GetEnvironmentVariable, () => betaUpdates.Choice);
+            return new VelopackAppUpdater(settings.Read().EffectiveFeed, () => betaUpdates.Choice);
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap app: updater unavailable: {ex.Message}");
             return InertAppUpdater.Instance;
@@ -464,7 +465,7 @@ public partial class App : Application {
                 if (RunInstallLocationGuard(desktop)) return; // the guard window owns the rest of this run
                 if (await RunLegacyInstallGuardAsync(desktop)) return;
             }
-            _updater = CreateUpdater(_betaUpdates);
+            _updater = CreateUpdater(_betaUpdates, UpdateSettings);
             if (UpdateCoordinator.TryApplyPendingAtStartup(_updater, Program.Host.UpdateRelaunch,
                     HandOver(AppUpdateTransition.PendingAtStartup), LifecycleLog)) return; // the process is being replaced
             TakeUpdateTransition();
@@ -1233,7 +1234,7 @@ public partial class App : Application {
                 ShowUpdateClosingWindow();
                 desktop.TryShutdown();
             }), _shutdown.Token,
-            handingOver: HandOver(AppUpdateTransition.InApp), log: LifecycleLog,
+            handingOver: HandOver(AppUpdateTransition.InApp), log: LifecycleLog, automatic: () => UpdateSettings.Read().CheckEnabled,
             daemonStop: UpdateDaemonStop.ForPlatform(OperatingSystem.IsWindows(), lane, _daemonStore, service.DaemonName, expectedRestart, _time));
         _updateCheckSubscription = _updates.CheckProgress.Subscribe(progress =>
             Dispatcher.UIThread.Post(() => ShowUpdateCheckProgress(progress)));
@@ -2054,7 +2055,8 @@ public partial class App : Application {
                     saved: () => _experimentalSaved.OnNext(Unit.Default)),
                 About = new AboutSettingsViewModel(service, SettingsCli(settings, service.DaemonName).Cli.VersionAsync, _localStack,
                     _updates?.MenuItem, _updates is not null ? RunUpdateMenuActionAsync : null,
-                    followsBetas: () => _updater.AllowsPrerelease, setBetaUpdates: SetBetaUpdatesAsync, appLifetime: _shutdown.Token),
+                    followsBetas: () => _updater.AllowsPrerelease, setBetaUpdates: SetBetaUpdatesAsync, updateSettings: UpdateSettings,
+                    appLifetime: _shutdown.Token),
             };
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not open settings: {ex.Message}");
@@ -2966,7 +2968,7 @@ public partial class App : Application {
     // Deliberately literal ActiveProfile (no KCAP_PROFILE layering) — a divergence there is fail-safe
     // via the daemon's own identity-conditional ack.
     internal static (string Profile, string Server, string DaemonName) ResolveConsentFlipIdentity(ConfigRoot root, LocalRoot local) {
-        if (!ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(root), out var config)) return ("", "", "");
+        if (!ConfigMutator.TryLoadEffective(root, out var config)) return ("", "", "");
 
         var profileName = config.ActiveProfile;
         var profile     = config.Profiles.GetValueOrDefault(profileName);
@@ -2983,7 +2985,7 @@ public partial class App : Application {
     /// an empty-string sentinel — when nothing resolves, which is what keeps its factories fail-closed.
     /// </summary>
     internal static (string Profile, string Server, string DaemonName)? ResolveWizardIdentity(ConfigRoot root, ProfileOverrides env, LocalRoot local) {
-        if (!ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(root), out var config)) return null;
+        if (!ConfigMutator.TryLoadEffective(root, out var config)) return null;
 
         var resolved = new ProfileResolver(
             config, cliServerUrl: null, env.Url, env.Profile,
@@ -3001,7 +3003,7 @@ public partial class App : Application {
 
     /// The daemon name the resolved profile carries, or null when it never saved one.
     internal static string? ResolveConfiguredDaemonName(ConfigRoot root, ProfileOverrides env, LocalRoot local) {
-        if (!ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(root), out var config)) return null;
+        if (!ConfigMutator.TryLoadEffective(root, out var config)) return null;
 
         var resolved = new ProfileResolver(
             config, cliServerUrl: null, env.Url, env.Profile,

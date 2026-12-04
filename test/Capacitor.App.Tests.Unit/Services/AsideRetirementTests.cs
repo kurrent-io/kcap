@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core;
 
@@ -8,7 +9,7 @@ public class AsideRetirementTests {
 
     [TempDir] public required TempDir Tmp { get; init; }
 
-    ConfigRoot Config() => new(Tmp.CreateDir("config"));
+    ConfigRoot Config() => new(Tmp.CreateDir("config"), ManagedSource.None);
 
     string Package(string name, string packageName) {
         var dir = Tmp.CreateDir("prefix", "lib", "node_modules", "@kurrent", name);

@@ -83,6 +83,38 @@ public class SessionsArgsTests {
     }
 
     [Test]
+    public async Task Offset_parses_and_defaults_to_zero() {
+        var opts = SessionsArgs.Parse(["sessions", "--repo", "all", "--offset", "100", "--limit", "100"], Clock, out var error);
+
+        await Assert.That(error).IsNull();
+        await Assert.That(opts!.Offset).IsEqualTo(100);
+        await Assert.That(SessionsArgs.Parse(["sessions"], Clock, out _)!.Offset).IsEqualTo(0);
+    }
+
+    [Test]
+    [Arguments("-1")]
+    [Arguments("ten")]
+    public async Task Offset_below_zero_or_not_a_number_is_a_usage_error(string offset) {
+        var opts = SessionsArgs.Parse(["sessions", "--offset", offset], Clock, out var error);
+
+        await Assert.That(opts).IsNull();
+        await Assert.That(error).Contains("--offset");
+    }
+
+    /// <summary>A period listing pages by its cursor, so an offset beside one would name a page the server never
+    /// returns in that order.</summary>
+    [Test]
+    [Arguments("--since", "14d")]
+    [Arguments("--until", "2026-09-28")]
+    [Arguments("--cursor", "eyJ2IjoxfQ")]
+    public async Task Offset_beside_a_period_or_cursor_is_refused(string flag, string value) {
+        var opts = SessionsArgs.Parse(["sessions", "--offset", "100", flag, value], Clock, out var error);
+
+        await Assert.That(opts).IsNull();
+        await Assert.That(error).Contains("--offset");
+    }
+
+    [Test]
     public async Task Unknown_flag_is_a_usage_error() {
         var opts = SessionsArgs.Parse(["sessions", "--everyone"], Clock, out var error);
 

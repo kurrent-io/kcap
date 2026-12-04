@@ -119,4 +119,31 @@ public class TelemetrySettingsTests {
             await Assert.That(decision).IsEqualTo(new TelemetryDecision(enabled, reason));
         }
     }
+
+    [Test]
+    [Arguments(false, "1", true)]
+    [Arguments(true, "0", false)]
+    public async Task A_managed_choice_outranks_the_environment_and_the_saved_choice(bool managed, string kcapTelemetry, bool persisted) {
+        var env = new Dictionary<string, string?> { ["KCAP_TELEMETRY"] = kcapTelemetry, ["DO_NOT_TRACK"] = "1" };
+
+        var decision = TelemetrySettings.Resolve(env, persisted, configured: new TelemetryConfigured(managed));
+
+        await Assert.That(decision).IsEqualTo(new TelemetryDecision(managed, TelemetrySettings.ManagedReason));
+    }
+
+    [Test]
+    public async Task A_managed_telemetry_key_is_read_from_the_root() {
+        using var config = new TempConfigRoot();
+        config.Manage("""{"profiles":{"default":{"telemetry":false}}}""");
+
+        await Assert.That(TelemetryConfigured.From(config.Root)).IsEqualTo(new TelemetryConfigured(false));
+    }
+
+    [Test]
+    public async Task A_telemetry_key_in_the_users_own_config_is_not_read() {
+        using var config = new TempConfigRoot();
+        config.CreateFile("config.json", """{"version":3,"profiles":{"default":{"telemetry":false}}}""");
+
+        await Assert.That(TelemetryConfigured.From(config.Root)).IsEqualTo(default(TelemetryConfigured));
+    }
 }

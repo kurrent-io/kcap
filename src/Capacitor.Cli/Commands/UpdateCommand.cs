@@ -243,55 +243,36 @@ public sealed class UpdateCommand(
     }
 
     /// <summary>
-    /// Two-tier budget over <see cref="CheckForUpdateAsync"/> for a passive, exit-time caller
-    /// (<see cref="Capacitor.Cli.UpdateNotice"/>): the common cache-fresh case (a local file
-    /// read, no network — see <see cref="UpdateCacheRecord.IsFresh"/>) is bound by a defensive
-    /// <paramref name="cacheFreshBudget"/> (default ~300ms); a stale/missing cache instead rides
-    /// the fetch's own cancellation deadline (<paramref name="networkCancelAfter"/>, default
-    /// ~3s, passed as the fetch's <c>ct</c>) plus a short <paramref name="cleanupGrace"/>
-    /// (default ~500ms) so the failure/backoff write — deliberately unbound by that token, see
-    /// <see cref="WriteCacheRecordAsync"/> — can still land on disk.
+    /// <see cref="CheckForUpdateAsync"/> for a passive, exit-time caller (<see cref="Capacitor.Cli.UpdateNotice"/>), with
+    /// only the registry under a budget. The cache read is not: it is no slower than the config reads the command has
+    /// already made, so on a host whose disk stalls a bound on it drops the notice without shortening the exit. A
+    /// refresh gets <paramref name="networkCancelAfter"/> (default 3s) as its fetch's token, plus
+    /// <paramref name="cleanupGrace"/> (default 500ms) for the backoff write, which that token does not bind.
     /// </summary>
-    /// <returns>
-    /// The completed result, or <c>null</c> if neither tier produced one in time. A still-running
-    /// check past that point is abandoned (never awaited further by the caller) but not orphaned:
-    /// a continuation disposes its <see cref="CancellationTokenSource"/> once it eventually
-    /// finishes and observes any fault so it can't surface as an unobserved task exception.
-    /// </returns>
+    /// <returns>The result, or null when a refresh did not finish in time. The abandoned refresh disposes its token
+    /// source and observes its fault once it ends.</returns>
     internal static async Task<UpdateCheckResult?> CheckForUpdateWithBudgetAsync(
             ConfigRoot root,
             string channel,
             IReleaseFeed npm,
             TimeProvider time,
-            TimeSpan? cacheFreshBudget = null,
             TimeSpan? networkCancelAfter = null,
             TimeSpan? cleanupGrace = null) {
-        var cacheFreshBudgetVal   = cacheFreshBudget ?? TimeSpan.FromMilliseconds(300);
+        var cached = await ReadCacheAsync(CachePathFor(channel, root));
+        if (CachedAnswer(cached, GetCurrentVersion(), time.GetUtcNow()) is { } answer) return answer;
+
         var networkCancelAfterVal = networkCancelAfter ?? TimeSpan.FromSeconds(3);
         var cleanupGraceVal       = cleanupGrace ?? TimeSpan.FromMilliseconds(500);
 
         var cts       = new CancellationTokenSource(networkCancelAfterVal, time);
-        var checkTask = CheckForUpdateAsync(forceCheck: false, channel, root, npm, time, cts.Token);
+        var checkTask = RefreshAsync(channel, root, npm, time, cached, cts.Token);
 
-        // Dispose only once the task reaches a terminal state — never synchronously here, since
-        // an abandoned check (either tier below giving up) may still be running past this method's
-        // own return. Also observes a fault so a late exception can't become unobserved.
         _ = checkTask.ContinueWith(static (t, state) => {
             ((CancellationTokenSource)state!).Dispose();
             if (t.IsFaulted) _ = t.Exception;
         }, cts, TaskScheduler.Default);
 
-        var answered = await checkTask.FinishedWithinAsync(cacheFreshBudgetVal, time);
-        if (answered) {
-            return checkTask.IsCompletedSuccessfully ? checkTask.Result : null;
-        }
-
-        // Cache was stale/missing (the fetch above didn't return from a local file read within
-        // the defensive bound) — a network refresh is in flight. Let the cancellation already
-        // armed on `cts` cut the HTTP request at networkCancelAfterVal, then allow cleanupGraceVal
-        // more for the CancellationToken.None-guarded backoff write to persist.
-        var remaining = networkCancelAfterVal - cacheFreshBudgetVal + cleanupGraceVal;
-        await checkTask.FinishedWithinAsync(remaining > TimeSpan.Zero ? remaining : TimeSpan.Zero, time);
+        await checkTask.FinishedWithinAsync(networkCancelAfterVal + cleanupGraceVal, time);
 
         return checkTask.IsCompletedSuccessfully ? checkTask.Result : null;
     }
@@ -395,29 +376,36 @@ public sealed class UpdateCommand(
     internal static async Task<UpdateCheckResult> CheckForUpdateAsync(
             bool forceCheck, string channel, ConfigRoot root, IReleaseFeed npm, TimeProvider time,
             CancellationToken ct = default) {
+        var cached = await ReadCacheAsync(CachePathFor(channel, root));
+        if (!forceCheck && CachedAnswer(cached, GetCurrentVersion(), time.GetUtcNow()) is { } answer) return answer;
+
+        return await RefreshAsync(channel, root, npm, time, cached, ct);
+    }
+
+    /// <summary>Null for a missing, unreadable or corrupt file, which a refresh then replaces.</summary>
+    static async Task<UpdateCacheRecord?> ReadCacheAsync(string cachePath) {
+        if (!File.Exists(cachePath)) return null;
+
+        try {
+            return UpdateCacheRecord.Parse(await File.ReadAllTextAsync(cachePath, CancellationToken.None));
+        } catch {
+            return null;
+        }
+    }
+
+    /// <summary>What a fresh record, or a failure still backing off, answers without the network: its retained
+    /// version, null only if no check has ever succeeded. Null when the registry has to be asked.</summary>
+    static UpdateCheckResult? CachedAnswer(UpdateCacheRecord? cached, string? current, DateTimeOffset now) =>
+        cached is not null && (cached.IsFresh(now, CacheTtl) || cached.InFailureBackoff(now, FailureBackoff))
+            ? new UpdateCheckResult(current, cached.LatestVersion, IsNewer(cached.LatestVersion, current), FromCache: true)
+            : null;
+
+    static async Task<UpdateCheckResult> RefreshAsync(
+            string channel, ConfigRoot root, IReleaseFeed npm, TimeProvider time, UpdateCacheRecord? cached,
+            CancellationToken ct) {
         var current   = GetCurrentVersion();
         var cachePath = CachePathFor(channel, root);
         var now       = time.GetUtcNow();
-
-        UpdateCacheRecord? cached = null;
-        if (File.Exists(cachePath)) {
-            try {
-                // Never bound this local read by the (possibly short, passive)
-                // request token — only the network fetch below should be.
-                cached = UpdateCacheRecord.Parse(await File.ReadAllTextAsync(cachePath, CancellationToken.None));
-            } catch {
-                // Corrupted/unreadable cache file — fall through to a fresh fetch.
-            }
-        }
-
-        if (!forceCheck && cached is not null
-         && (cached.IsFresh(now, CacheTtl) || cached.InFailureBackoff(now, FailureBackoff))) {
-            // Either a fresh success record, or a still-backed-off failure
-            // record — both cases serve the retained LatestVersion (which is
-            // null only if no check has ever succeeded) without touching the
-            // network.
-            return new UpdateCheckResult(current, cached.LatestVersion, IsNewer(cached.LatestVersion, current), FromCache: true);
-        }
 
         try {
             var lookup = await npm.GetDistTagAsync(channel, ct);

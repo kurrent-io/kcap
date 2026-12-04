@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Net;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -48,7 +49,7 @@ public class LocalUpgradeTests {
     }
 
     LocalStack Stack() =>
-        new(Root, Home, Service, new HttpClient(Server), TimeProvider.System, new FakeOutgoingRecorders([]), new ConfigRoot(Tmp.PathTo("cfg"))) {
+        new(Root, Home, Service, new HttpClient(Server), TimeProvider.System, new FakeOutgoingRecorders([]), new ConfigRoot(Tmp.PathTo("cfg"), ManagedSource.None)) {
             FindHolder = _ => null,
         };
 

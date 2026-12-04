@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Security.Cryptography;
 using System.Text;
 using Capacitor.Cli.Commands;
@@ -38,7 +39,7 @@ sealed class SkillsSyncFixture {
         GitDir   = GitRepository.ResolveGitDir(checkout)!;
         RepoHash = RepoHashHelper.ComputeRepoHash(owner, repoName);
         RepoHome = $"repo:{owner}/{repoName}";
-        Config   = new ConfigRoot(tmp.CreateDir("config"));
+        Config   = new ConfigRoot(tmp.CreateDir("config"), ManagedSource.None);
         Identity = installedAt is null
             ? new SkillsIdentity(subject, ServerUrl)
             : new SkillsIdentity($"installation:{InstallationId}", installedAt);

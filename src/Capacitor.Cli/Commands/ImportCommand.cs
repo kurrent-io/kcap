@@ -563,6 +563,77 @@ class ImportCommand(
         internal int Eligible => New + Partial;
     }
 
+    /// <summary>Names the sessions the Plan grid counts as too short, which nothing else names: the first
+    /// <paramref name="limit"/>, each with its folder and line count, under the <c>--min-lines</c> that would import
+    /// every one of them. Empty when there are none.</summary>
+    /// <remarks>Both classifiers count a short session as too short even when the capture scope excludes it, so a
+    /// session in <paramref name="ignored"/> is left out: a lower <c>--min-lines</c> would not import it, and its
+    /// folder is one the user asked kcap to leave alone.</remarks>
+    internal static List<string> TooShortLines(
+            IReadOnlyList<SessionClassification> classifications,
+            int                                  minLines,
+            Func<string, string?>                folderOf,
+            IReadOnlySet<string>                 ignored,
+            int                                  limit = 5
+        ) {
+        var tooShort = classifications
+            .Where(c => c.Status == ClassificationStatus.TooShort && !ignored.Contains(c.SessionId))
+            .ToList();
+        if (tooShort.Count == 0) return [];
+
+        var lowest = Math.Max(1, tooShort.Min(c => c.TotalLines));
+        var lines  = new List<string>(Math.Min(tooShort.Count, limit) + 2) {
+            $"Too short (under {minLines} lines; --min-lines {lowest} imports {(tooShort.Count == 1 ? "it" : "them")}):",
+        };
+
+        foreach (var c in tooShort.Take(limit)) {
+            var folder = folderOf(c.SessionId) ?? c.Meta.Cwd;
+            lines.Add($"  {SessionIds.Display(c.SessionId)}{(folder is null ? "" : $" in {folder}")}, {c.TotalLines} line{(c.TotalLines == 1 ? "" : "s")}");
+        }
+
+        if (tooShort.Count > limit) lines.Add($"  and {tooShort.Count - limit} more");
+
+        return lines;
+    }
+
+    /// <summary>The counts the confirmation summary shows for <paramref name="scoped"/>: a session the capture scope
+    /// excludes is left out first, then one dated before <paramref name="since"/>, by the same rule <c>--since</c>
+    /// applies later.</summary>
+    internal static ImportConfirmationCounts ConfirmationCounts(
+            IEnumerable<(string SessionId, DateTimeOffset? StartedAt)>  scoped,
+            IReadOnlySet<string>                                        ignored,
+            DateOnly?                                                   since,
+            IReadOnlyDictionary<string, (string Owner, string Name)?>   resolved
+        ) {
+        var repos    = new List<string>();
+        var seen     = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var inRepos  = 0;
+        var outside  = 0;
+        var excluded = 0;
+        var before   = 0;
+
+        foreach (var (sessionId, startedAt) in scoped) {
+            if (ignored.Contains(sessionId)) {
+                excluded++;
+                continue;
+            }
+
+            if (since is { } cutoff && startedAt is { } at && DateOnly.FromDateTime(at.UtcDateTime) < cutoff) {
+                before++;
+                continue;
+            }
+
+            if (resolved.GetValueOrDefault(sessionId) is { } repo) {
+                inRepos++;
+                if (seen.Add($"{repo.Owner}/{repo.Name}")) repos.Add($"{repo.Owner}/{repo.Name}");
+            } else {
+                outside++;
+            }
+        }
+
+        return new(inRepos, repos, outside, excluded, before, since);
+    }
+
     /// <summary>
     /// The line that makes a capped run's split visible before it starts, so the batch it imports is not
     /// read as all the work there was.
@@ -835,6 +906,14 @@ class ImportCommand(
             bool                          nested                  = false,
             ImportSkip?                   skip                    = null
         ) {
+        // A managed visibility is every import's default, foreground or background: no caller's choice or share
+        // pass widens it, though a pass may still narrow to private.
+        if (profiles.Snapshot.Managed.ManagesProfileKey(profiles.Name, "default_visibility")
+         && profiles.Effective?.DefaultVisibility is { } managedVisibility) {
+            defaultVisibility = managedVisibility;
+            shareWithOrg      = false;
+        }
+
         // A caller that wants the figures rather than the rendering says so by handing one over; the
         // console is the default consumer, not the only one.
         var discoverySink = onDiscovered ?? (result => WriteDiscoveryReport(console.Out, result.Summary, discoverJson));
@@ -1197,12 +1276,18 @@ class ImportCommand(
             ? "private (--private)"
             : defaultVisibility is { } stamped ? $"{stamped} (from profile)" : "the server's default";
 
+        var confirmationCounts = ConfirmationCounts(
+            sources.SelectMany((src, i) => filteredPerSource[i].Select(d => (d.SessionId, since is null ? null : src.DiscoveryAge(d)))),
+            ignored,
+            since,
+            resolved);
+
         if (!ImportScopePrompt.PromptConfirm(
                 console.Ansi,
                 console.Error,
                 scope,
-                totalAfterScope,
-                sampleRepos,
+                skip,
+                confirmationCounts,
                 visibilityDesc,
                 skipConfirmation,
                 display.Indented
@@ -1447,6 +1532,8 @@ class ImportCommand(
 
         display.BeginPhase("Plan");
         display.WritePlanGrid(planCounts, planBySource);
+
+        foreach (var line in TooShortLines(classifications, minLines, sessionCwds.GetValueOrDefault, ignored)) display.Line(line);
 
         // A probe error alone cannot tell a down server from a bad session, and the Done grid's "re-run
         // to retry" reads as a transient blip unless the cause is named.

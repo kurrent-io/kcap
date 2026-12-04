@@ -29,7 +29,19 @@ static class StatusGlyphs {
 
     /// <summary>Whether standard output carries every mark. A Windows console stream does not when the
     /// other stream is redirected: it keeps the console's OEM code page.</summary>
-    internal static bool ConsoleEncodable => Encodable(Console.Out.Encoding);
+    internal static bool ConsoleEncodable => ConsoleEncodableFor(Console.Out.Encoding, asciiOnly);
+
+    /// <summary>A stream in ASCII-decoration mode reports UTF-8 yet writes its marks as ASCII, so a cut cell picks
+    /// "..." itself rather than leave the stand-in to the writer.</summary>
+    internal static bool ConsoleEncodableFor(Encoding encoding, bool asciiDecoration) => !asciiDecoration && Encodable(encoding);
+
+    static bool asciiOnly;
+
+    /// <summary>Set once at startup, before any output, by <see cref="WindowsConsoleOutput"/>.</summary>
+    internal static void UseAsciiDecoration() => asciiOnly = true;
+
+    /// <summary>Every mark and punctuation glyph with its stand-in; each glyph is one UTF-16 character.</summary>
+    internal static IEnumerable<(string Glyph, string Plain)> Substitutes => Marks.Concat(Punctuation);
 
     internal static string Plain(string text) => Substitute(Substitute(text, Marks), Punctuation);
 
