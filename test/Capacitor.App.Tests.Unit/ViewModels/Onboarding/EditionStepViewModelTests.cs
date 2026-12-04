@@ -70,7 +70,7 @@ public class EditionStepViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Local_is_unavailable_off_macos() {
+    public async Task Local_is_unavailable_on_a_machine_with_no_bundle() {
         var (reason, canChoose) = await AvaloniaSession.DispatchAsync(async () => {
             using var harness = new WizardFixtures.GraphHarness(Config.Root) { LocalEditionSupported = false };
             var graph = WizardComposition.BuildGraph(harness.Options());
@@ -81,7 +81,7 @@ public class EditionStepViewModelTests {
         });
 
         await Assert.That(reason).IsEqualTo(
-            "The local edition runs only on Apple silicon Macs and x64 Windows PCs for now, so it isn't available on this machine.");
+            "The local edition runs only on Apple silicon Macs, x64 Windows PCs and x64 Linux for now, so it isn't available on this machine.");
         await Assert.That(canChoose).IsFalse();
     }
 

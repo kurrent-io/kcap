@@ -44,8 +44,8 @@ public class StaleClientRepairTests {
 
     string AppCli() => Tmp.CreateExecutable("kcap.app/Contents/MacOS/kcap", "#!/bin/sh\nexit 0\n");
 
-    static StaleClientRepair Repair(Runner runner, string appCli, Copies copies, string terminalPath = "/usr/bin:/bin") =>
-        new(runner, new FakeLoginShellProbe { TerminalPathBehavior = _ => Task.FromResult<string?>(terminalPath) }, appCli, copies.For);
+    static StaleClientRepair Repair(Runner runner, string appCli, Copies copies, string terminalPath = "/usr/bin:/bin", bool relinks = true) =>
+        new(runner, new FakeLoginShellProbe { TerminalPathBehavior = _ => Task.FromResult<string?>(terminalPath) }, appCli, relinks, copies.For);
 
     [Test]
     public async Task Nothing_older_changes_nothing() {
@@ -139,6 +139,36 @@ public class StaleClientRepairTests {
         await Assert.That(new FileInfo(Tmp.PathTo("bin", "kcap")).LinkTarget).IsEqualTo(app);
     }
 
+    /// Off macOS there is no relink, so a copy outside npm stays as it is and the user is told to update or remove it.
+    [Test]
+    public async Task Without_a_relink_an_older_kcap_outside_npm_is_left_for_the_user() {
+        var app    = AppCli();
+        var stale  = Tmp.CreateExecutable("bin/kcap", "#!/bin/sh\nexit 0\n");
+        var runner = new Runner((_, _) => Ok);
+
+        var outcome = await Repair(runner, app, new Copies(stale, app), relinks: false).RunAsync(CancellationToken.None);
+
+        await Assert.That(outcome).IsEqualTo(new ClientRepairOutcome.Unrepairable(stale));
+        await Assert.That(new FileInfo(stale).LinkTarget).IsNull();
+        await Assert.That(runner.Ran).IsEmpty();
+    }
+
+    [Test]
+    public async Task Without_a_relink_an_npm_install_npm_cannot_update_reports_npm_s_reason() {
+        var app     = AppCli();
+        var package = Tmp.CreateExecutable("lib/node_modules/@kurrent/kcap/bin/kcap", "#!/bin/sh\nexit 0\n");
+        Tmp.CreateDir("bin");
+        File.CreateSymbolicLink(Tmp.PathTo("bin", "kcap"), package);
+        Tmp.CreateExecutable("bin/npm", "#!/bin/sh\nexit 0\n");
+        var runner = new Runner((_, _) => new ProcessResult(243, "", "npm error code EACCES\nnpm error EACCES: permission denied", false));
+
+        var outcome = await Repair(runner, app, new Copies(Tmp.PathTo("bin", "kcap"), app), Tmp.PathTo("bin"), relinks: false)
+            .RunAsync(CancellationToken.None);
+
+        await Assert.That(outcome).IsEqualTo(new ClientRepairOutcome.Failed(Tmp.PathTo("bin", "kcap"), "npm could not update it (EACCES: permission denied)."));
+        await Assert.That(new FileInfo(Tmp.PathTo("bin", "kcap")).LinkTarget).IsEqualTo(package);
+    }
+
     [Test]
     public async Task An_older_desktop_app_is_left_for_the_user() {
         var app   = AppCli();
@@ -159,7 +189,7 @@ public class StaleClientRepairTests {
         var stale  = Tmp.CreateExecutable("bin/kcap", "#!/bin/sh\nexit 0\n");
         var runner = new Runner((_, _) => Ok);
 
-        var outcome = await new StaleClientRepair(runner, new FakeLoginShellProbe(), app,
+        var outcome = await new StaleClientRepair(runner, new FakeLoginShellProbe(), app, relinks: true,
             _ => new Scripted(() => [new ClientCopy(ClientCopyKind.OnPath, stale, null)])).RunAsync(CancellationToken.None);
 
         await Assert.That(outcome).IsTypeOf<ClientRepairOutcome.Failed>();
@@ -192,7 +222,7 @@ public class StaleClientRepairTests {
         var finds  = 0;
         var runner = new Runner((_, _) => Ok);
 
-        var outcome = await new StaleClientRepair(runner, new FakeLoginShellProbe(), app,
+        var outcome = await new StaleClientRepair(runner, new FakeLoginShellProbe(), app, relinks: true,
             _ => new Scripted(() => ++finds == 1 ? [new ClientCopy(ClientCopyKind.OnPath, stale, "1.3.0-beta.8")] : [])).RunAsync(CancellationToken.None);
 
         await Assert.That(outcome).IsEqualTo(new ClientRepairOutcome.Clear());

@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Auth;
@@ -60,7 +61,7 @@ public class JoinChainBrowserTests {
             $"Set {GateEnvVar}=<base url> and {HandshakeEnvVar}=<path> to run the browser chain.");
 
         try {
-            var probe = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path), signupUrl: new AuthEndpoints(null, baseUrl).SignupUrl);
+            var probe = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path, ManagedSource.None), signupUrl: new AuthEndpoints(null, baseUrl).SignupUrl);
             var key   = probe.Join.Mint();
             await Assert.That(key).IsNotNull();
 

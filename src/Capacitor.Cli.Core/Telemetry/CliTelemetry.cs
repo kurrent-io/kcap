@@ -179,7 +179,7 @@ public sealed class CliTelemetry {
     /// The saved choice and opt-out count, or null when the file cannot be read: it may hold an opt-out, so nothing is
     /// sent on it, but a read that fails for a moment is not an opt-out either.
     static (bool Enabled, int OptOuts)? SavedConsent(ConfigRoot config, TelemetryHost host) =>
-        TelemetryState.TryRead(config) is { OptOuts: { } optOuts } state ? (TelemetrySettings.Resolve(state.Enabled, host).Enabled, optOuts) : null;
+        TelemetryState.TryRead(config) is { OptOuts: { } optOuts } state ? (TelemetrySettings.Resolve(config, state.Enabled, host).Enabled, optOuts) : null;
 
     /// <param name="sink">
     /// Invoked only when the facade comes up live, so a run that is opted out builds no HTTP
@@ -202,7 +202,7 @@ public sealed class CliTelemetry {
 
             // Read once: the opt-out count the sink is built under must be the one this decision saw.
             var saved    = TelemetryState.TryRead(config);
-            var decision = TelemetrySettings.Resolve(saved is { } state ? state.Enabled : false, host, startup.Unsaved);
+            var decision = TelemetrySettings.Resolve(config, saved is { } state ? state.Enabled : false, host, startup.Unsaved);
             var waiting  = decision.Reason == TelemetrySettings.NotChosenReason;
             var desktop  = startup.Source == TelemetryStartup.DesktopSource;
             // The app outlives the opt-out it starts under, so an opt-in saved later resumes it; it holds no sink until then.
@@ -521,8 +521,10 @@ public sealed class CliTelemetry {
         return saved;
     }
 
-    /// An environment variable or the build outranks a saved choice, so saving one switches nothing.
-    bool EnvironmentDecides() => TelemetrySettings.Resolve(false, Host).Reason != TelemetrySettings.ConfigReason;
+    /// A managed setting, an environment variable or the build outranks a saved choice, so saving one switches nothing.
+    bool EnvironmentDecides() =>
+        (_config is { } config ? TelemetrySettings.Resolve(config, false, Host) : TelemetrySettings.Resolve(false, Host)).Reason
+            != TelemetrySettings.ConfigReason;
 
     bool CanResume => _newSink is not null;
 
@@ -688,8 +690,9 @@ public sealed class CliTelemetry {
                 "kcap collects pseudonymous usage data — command names, never flag names, argument values,");
             Console.Error.WriteLine(
                 "file paths, or transcript content. It can be associated with your workspace and its creator.");
-            Console.Error.WriteLine(
-                "Opt out: kcap config set telemetry off (or DO_NOT_TRACK=1).");
+            Console.Error.WriteLine(TelemetryConfigured.From(config).Managed is not null
+                ? "Your organization manages this setting; ask your administrator to change it."
+                : "Opt out: kcap config set telemetry off (or DO_NOT_TRACK=1).");
             Console.Error.WriteLine("https://capacitor.kurrent.io/privacy");
 
             // Once per device only if the marker that says so was saved; otherwise the next run shows it again.

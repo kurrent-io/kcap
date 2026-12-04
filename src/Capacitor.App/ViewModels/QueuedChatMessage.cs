@@ -207,6 +207,13 @@ public sealed class QueuedChatMessage(string text, int composerEdits, int genera
         MarkUnconfirmed();
     }
 
+    /// A send with no transcript to measure against yet: nothing before the transcript's first
+    /// line can have been missed, so the send stays awaiting pickup.
+    internal void Anchor(int generation, long offset) {
+        _generation = generation;
+        _offset = offset;
+    }
+
     /// The daemon appends the trailer to a prompt that carried files, so that turn — and not the
     /// bare text, which may be replayed history — is the only receipt an attachment send has. The
     /// trailer follows the prompt untrimmed, so whatever trailing whitespace Normalize took off the

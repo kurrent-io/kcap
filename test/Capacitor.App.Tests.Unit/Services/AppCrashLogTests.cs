@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core;
 
@@ -14,7 +15,7 @@ public class AppCrashLogTests {
         }
     }
 
-    AppCrashLog NewLog() => new(new ConfigRoot(Tmp.PathTo("config")), TimeProvider.System);
+    AppCrashLog NewLog() => new(new ConfigRoot(Tmp.PathTo("config"), ManagedSource.None), TimeProvider.System);
 
     [Test]
     public async Task Record_creates_the_config_dir_and_writes_source_type_message_and_stack() {

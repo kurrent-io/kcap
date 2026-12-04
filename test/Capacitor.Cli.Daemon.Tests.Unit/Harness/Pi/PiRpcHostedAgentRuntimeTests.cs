@@ -36,6 +36,31 @@ public class PiRpcHostedAgentRuntimeTests {
 
     // ---- Ready barrier ----
 
+    /// <summary>A message held for a reopened session is admitted at once, but its write reports the truth: it
+    /// completes when the message reaches Pi on the release, and fails when the runtime ends before that, so a stop
+    /// or a fallback does not lose it silently.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_held_message_is_written_on_release_and_fails_if_the_runtime_ends_first(bool released) {
+        var (runtime, process) = NewRuntime(reopened: true);
+        await using var _ = runtime;
+        await runtime.WaitForSessionReadyAsync(CancellationToken.None).WaitAsync(HangGuard);
+
+        await runtime.SendUserInputAsync("admitted").WaitAsync(HangGuard);
+        var written = runtime.SendUserInputAndWaitForWriteAsync("held");
+
+        if (released) {
+            runtime.ReleaseFirstTurn();
+            await written.WaitAsync(HangGuard);
+        } else {
+            await runtime.TerminateAsync(TimeSpan.Zero);
+            await Assert.ThrowsAsync<InvalidOperationException>(() => written.WaitAsync(HangGuard));
+        }
+
+        await Assert.That(process.Writes.Count(w => w.Contains("\"type\":\"prompt\"", StringComparison.Ordinal))).IsEqualTo(released ? 2 : 0);
+    }
+
     [Test]
     public async Task Ready_barrier_resolves_the_session_identity_from_get_state() {
         var (rt, proc) = NewRuntime();

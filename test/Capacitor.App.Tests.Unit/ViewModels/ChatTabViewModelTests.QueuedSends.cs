@@ -20,9 +20,10 @@ public partial class ChatTabViewModelTests {
             var input = new ScriptedInput();
             var h = new Harness(TranscriptChat.For("claude"), input: input);
             var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
-            await h.PushAsync(Dto(path) with { AwaitingInput = true });
+            await h.PushAsync(Dto(path) with { AwaitingInput = false });
             await SendAsync(h, input, "look");
             var queued = h.Chat.QueuedMessages.Single();
+            await h.PushAsync(Dto(path) with { AwaitingInput = true });
             await Assert.That(queued.CanSendNow).IsTrue();
             await Assert.That(queued.PickupNote).IsEqualTo(QueuedChatMessage.IdlePickupNote);
 
@@ -49,9 +50,8 @@ public partial class ChatTabViewModelTests {
             input.Pending!.SetResult(ChatSendOutcome.Accepted);
             await forced;
             await Assert.That(input.Sends).Count().IsEqualTo(2);
-            await Assert.That(h.Chat.QueuedMessages).Count().IsEqualTo(1);
-            await Assert.That(h.Chat.QueuedMessages.Single()).IsNotSameReferenceAs(queued);
-            await Assert.That(h.Chat.QueuedMessages.Single().Text).IsEqualTo("look");
+            await Assert.That(h.Chat.QueuedMessages).IsEmpty().Because("an idle agent takes the resend at once");
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Single(t => t.IsSending).Text).IsEqualTo("look");
             await h.TeardownAsync();
         });
     }
@@ -341,16 +341,21 @@ public partial class ChatTabViewModelTests {
                 var retry = h.Chat.SendQueuedCommand.Execute(queued).ToTask();
                 input.Pending!.SetResult(outcome);
                 await retry;
-                var remaining = h.Chat.QueuedMessages.Single();
-                if (outcome == ChatSendOutcome.Rejected) await Assert.That(remaining).IsSameReferenceAs(queued);
-                else await Assert.That(remaining).IsNotSameReferenceAs(queued);
-                await Assert.That(remaining.IsUnconfirmed).IsEqualTo(outcome == ChatSendOutcome.Rejected);
-                await Assert.That(remaining.CanSendNow).IsTrue();
+                if (outcome == ChatSendOutcome.Rejected) {
+                    var remaining = h.Chat.QueuedMessages.Single();
+                    await Assert.That(remaining).IsSameReferenceAs(queued);
+                    await Assert.That(remaining.IsUnconfirmed).IsTrue();
+                    await Assert.That(remaining.CanSendNow).IsTrue();
+                } else {
+                    await Assert.That(h.Chat.QueuedMessages).IsEmpty().Because("an idle agent takes the retry at once");
+                    await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Single(t => t.IsSending).Text).IsEqualTo("look");
+                }
                 await Assert.That(h.Chat.ComposerText).IsEqualTo(outcome == ChatSendOutcome.Accepted ? "" : "look");
 
                 File.AppendAllText(path, User("look") + "\n");
                 await h.TickAsync();
                 await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+                await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Any(t => t.IsSending)).IsFalse();
             } finally { await h.TeardownAsync(); }
         });
     }
@@ -936,23 +941,67 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// An agent that creates its transcript on the first prompt writes that prompt's echo as the file's first line.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task Initial_history_and_preexisting_partial_lines_cannot_acknowledge_a_send(bool missing) {
+    public async Task A_send_made_before_the_transcript_existed_is_acknowledged_by_its_first_line() {
         await RunOnUiAsync(async () => {
             var input = new ScriptedInput();
             var h = new Harness(TranscriptChat.For("claude"), input: input);
             try {
-                var path = missing ? Tmp.PathTo("missing.jsonl") : Tmp.CreateFile("partial.jsonl", UserLine);
+                var path = Tmp.PathTo("missing.jsonl");
                 await h.PushAsync(Dto(path));
                 h.Chat.ComposerText = "hello";
                 var send = h.Chat.SendCommand.Execute().ToTask();
                 input.Pending!.SetResult(ChatSendOutcome.Accepted);
                 await send;
-                if (missing) File.WriteAllText(path, UserLine + "\n");
-                else File.AppendAllText(path, "\n");
+                await Assert.That(h.Chat.QueuedMessages).Count().IsEqualTo(1);
+                File.WriteAllText(path, UserLine + "\n");
+                await h.TickAsync();
+                await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// The file can appear with that echo half written: a read that finds no complete line must not
+    /// measure the send from past it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_first_line_still_being_written_acknowledges_a_send_made_before_the_transcript_existed() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                var path = Tmp.PathTo("missing.jsonl");
+                await h.PushAsync(Dto(path));
+                h.Chat.ComposerText = "hello";
+                var send = h.Chat.SendCommand.Execute().ToTask();
+                input.Pending!.SetResult(ChatSendOutcome.Accepted);
+                await send;
+                File.WriteAllText(path, UserLine);
+                await h.TickAsync();
+                await Assert.That(h.Chat.HasQueuedMessages).IsTrue();
+                File.AppendAllText(path, "\n");
+                await h.TickAsync();
+                await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_preexisting_partial_line_cannot_acknowledge_a_send() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                var path = Tmp.CreateFile("partial.jsonl", UserLine);
+                await h.PushAsync(Dto(path));
+                h.Chat.ComposerText = "hello";
+                var send = h.Chat.SendCommand.Execute().ToTask();
+                input.Pending!.SetResult(ChatSendOutcome.Accepted);
+                await send;
+                File.AppendAllText(path, "\n");
                 await h.TickAsync();
                 await Assert.That(h.Chat.QueuedMessages).Count().IsEqualTo(1);
                 File.AppendAllText(path, UserLine + "\n");

@@ -1,6 +1,7 @@
 using Capacitor.App.Tests.Unit.Services;
 using System.Reactive.Linq;
 using System.Reactive.Threading.Tasks;
+using System.Runtime.InteropServices;
 using Avalonia.Threading;
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.App.ViewModels;
@@ -592,7 +593,7 @@ public class InstallStepViewModelTests {
 
     [Test]
     public async Task An_older_app_on_a_mac_is_moved_to_the_trash() {
-        var text = InstallStepViewModel.ProblemText(new ClientRepairOutcome.OldApp("/Applications/kcap.app/Contents/MacOS/kcap"), windows: false);
+        var text = InstallStepViewModel.ProblemText(new ClientRepairOutcome.OldApp("/Applications/kcap.app/Contents/MacOS/kcap"), OSPlatform.OSX);
 
         await Assert.That(text).IsEqualTo("An older copy of the kcap app is at /Applications/kcap.app/Contents/MacOS/kcap. Move it to the Trash, then try again.");
     }
@@ -602,7 +603,7 @@ public class InstallStepViewModelTests {
     public async Task An_older_app_on_windows_is_updated() {
         const string app = @"C:\Users\me\AppData\Local\kcap\current\bin\kcap.exe";
 
-        var text = InstallStepViewModel.ProblemText(new ClientRepairOutcome.OldApp(app), windows: true);
+        var text = InstallStepViewModel.ProblemText(new ClientRepairOutcome.OldApp(app), OSPlatform.Windows);
 
         await Assert.That(text).Contains(app);
         await Assert.That(text).Contains("Update the kcap app");
@@ -613,17 +614,25 @@ public class InstallStepViewModelTests {
     public async Task A_kcap_npm_updated_but_still_too_old_says_npm_updated_it_and_asks_for_it_removed() {
         const string stale = @"C:\oldkcap\kcap.cmd";
 
-        var text = InstallStepViewModel.ProblemText(new ClientRepairOutcome.StillOld(stale, "1.4.0+290d19aedd978ffae84540c011f315d8b8eaf421"), windows: true);
+        var text = InstallStepViewModel.ProblemText(new ClientRepairOutcome.StillOld(stale, "1.4.0+290d19aedd978ffae84540c011f315d8b8eaf421"), OSPlatform.Windows);
 
         await Assert.That(text).IsEqualTo(
             @"npm updated the kcap at C:\oldkcap\kcap.cmd to 1.4.0, but that version can't run the local edition on Windows yet. Remove it, or take its folder off PATH, then try again.");
     }
 
     [Test]
+    public async Task On_linux_a_kcap_npm_updated_but_still_too_old_names_linux() {
+        var text = InstallStepViewModel.ProblemText(new ClientRepairOutcome.StillOld("/home/me/.npm-global/bin/kcap", "1.4.1"), OSPlatform.Linux);
+
+        await Assert.That(text).IsEqualTo(
+            "npm updated the kcap at /home/me/.npm-global/bin/kcap to 1.4.1, but that version can't run the local edition on Linux yet. Remove it, or take its folder off PATH, then try again.");
+    }
+
+    [Test]
     public async Task An_older_kcap_setup_cannot_update_names_it_and_asks_for_it_to_be_updated_or_removed() {
         const string stale = @"C:\tools\kcap.exe";
 
-        var text = InstallStepViewModel.ProblemText(new ClientRepairOutcome.Unrepairable(stale), windows: true);
+        var text = InstallStepViewModel.ProblemText(new ClientRepairOutcome.Unrepairable(stale), OSPlatform.Windows);
 
         await Assert.That(text).Contains(stale);
         await Assert.That(text).Contains("Update or remove it");

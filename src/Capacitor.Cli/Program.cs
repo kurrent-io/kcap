@@ -25,7 +25,7 @@ using Capacitor.Cli.Recording;
 HookTiming.Begin(args, Environment.GetEnvironmentVariable);
 
 // Ahead of every Console.SetOut: on a console, setting the encoding discards whatever writer Console.Out holds.
-WindowsConsoleOutput.UseUnicode(args.Length > 0 ? args[0] : "");
+WindowsConsoleOutput.UseUnicode(args);
 
 if (args.Length < 1) {
     await PrintUsage();
@@ -265,8 +265,10 @@ var commandStart = time.GetTimestamp();
 
 var commandHelp = args.Skip(1).Any(a => a is "--help" or "-h");
 
-// An unrecognised value is left for ConfigCommand to report; a help request saves nothing.
+// An unrecognised value is left for ConfigCommand to report; a help request, or a managed setting the command refuses,
+// saves nothing.
 var telemetryToggle = !commandHelp && args.Length >= 4 && command == "config" && args[1] == "set" && args[2] == "telemetry"
+                      && TelemetryConfigured.From(config).Managed is null
     ? ConfigCommand.TryParseTelemetryToggle(args[3])
     : null;
 var switchedOn = telemetryToggle is { } toggle && ConfigCommand.PreApplyTelemetry(toggle, config);

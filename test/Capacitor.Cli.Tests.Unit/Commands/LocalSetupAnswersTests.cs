@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 
@@ -10,7 +11,7 @@ public class LocalSetupAnswersTests {
 
     [TempDir] public required TempDir Tmp { get; init; }
 
-    ConfigRoot Config => field ??= new(Tmp.PathTo("config"));
+    ConfigRoot Config => field ??= new(Tmp.PathTo("config"), ManagedSource.None);
 
     [Test]
     public async Task Answers_round_trip_for_their_installation() {

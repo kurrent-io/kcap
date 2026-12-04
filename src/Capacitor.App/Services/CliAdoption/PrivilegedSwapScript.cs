@@ -72,17 +72,19 @@ internal static class PrivilegedSwapScript {
             # A link put at the folder's path between these checks is followed, into a folder the check of . refuses.
             [ -d "$dir" ] && ! [ -L "$dir" ] && cd -P -- "$dir" && [ "$(/usr/bin/stat -f '%u %Lp' .)" = "$owner 700" ] \
                 || { echo "kcap: $dir is not a private folder of user $owner" >&2; exit 2; }
+            # A stat of /dev/fd/N fails with EBADF while another process looks up the same name, so the type comes from fstat.
+            fd_type() { /usr/bin/stat -f %HT <&"$1"; }
             set -C
             exec 5>"${status##*/}" || exit 2
             set +C
-            [ -f /dev/fd/5 ] || exit 2
+            [ "$(fd_type 5)" = "Regular File" ] || exit 2
             say() { echo "$1" >&5; }
             say $$
 
             # Read-only, so nothing is ever created through a link put at its name. The app holds the write end open, so
             # this returns at once; the watchdog ends a helper whose app died first.
             ( sleep {{wait}}; kill -TERM $$ ) </dev/null >/dev/null 2>&1 & watchdog=$!
-            [ -p "${control##*/}" ] && ! [ -L "${control##*/}" ] && exec 3<"${control##*/}" && [ -p /dev/fd/3 ]; opened=$?
+            [ -p "${control##*/}" ] && ! [ -L "${control##*/}" ] && exec 3<"${control##*/}" && [ "$(fd_type 3)" = "Fifo File" ]; opened=$?
             kill $watchdog 2>/dev/null
             [ $opened = 0 ] || { echo "kcap: $control is not the control pipe" >&2; say {{Restored}}; exit 3; }
 

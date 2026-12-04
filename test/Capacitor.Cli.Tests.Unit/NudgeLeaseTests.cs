@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.SessionStartMemory;
 using Capacitor.Cli.Core.Harness;
@@ -64,7 +65,7 @@ public class NudgeLeaseTests {
     public async Task an_uncreatable_store_root_reads_as_unclaimed() {
         using var root = new TempDir();
         var file = root.CreateFile("occupied");
-        var config = new ConfigRoot(Path.Combine(file, "under-a-file"));
+        var config = new ConfigRoot(Path.Combine(file, "under-a-file"), ManagedSource.None);
 
         await Assert.That(await NudgeLease.TryClaimAsync(config, TimeProvider.System, HarnessId.Kiro, "kiro-session", Budget)).IsFalse();
     }

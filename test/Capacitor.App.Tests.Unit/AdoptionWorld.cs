@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Reactive.Subjects;
 using System.Runtime.Versioning;
 using Capacitor.App.Services;
@@ -39,7 +40,7 @@ sealed class AdoptionWorld {
         tmp.CreateDir("home", "Library", "LaunchAgents");
         Home    = tmp.GetResolvedPath("home");
         Stable  = [Path.Combine(Home, ".local", "bin")];
-        Config  = new ConfigRoot(tmp.CreateDir("config"));
+        Config  = new ConfigRoot(tmp.CreateDir("config"), ManagedSource.None);
 
         tmp.CreateExecutable("Applications/kcap.app/Contents/MacOS/kcap", "#!/bin/sh\nexit 0\n");
         tmp.CreateExecutable("Applications/kcap.app/Contents/MacOS/kcap-daemon", "#!/bin/sh\nexit 0\n");

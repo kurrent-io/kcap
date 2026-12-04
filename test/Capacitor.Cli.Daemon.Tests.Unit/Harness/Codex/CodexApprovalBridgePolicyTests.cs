@@ -31,7 +31,7 @@ public class CodexApprovalBridgePolicyTests {
             new PolicyScopeDocument(PolicyScope.Repo, "/wt/.kcap/approvals.yaml", Policy, PolicyDocumentBinder.Bind(Policy, PolicyScope.Repo))], false, []);
         var seam = new CodexHostedPolicySeam(snapshot, null, _ => { }, _refusals, () => null, "agent-1", TimeProvider.System, NullLogger.Instance);
         seam.MarkBridgedSinceStart(ThreadId);
-        return new((_, _) => { _cards++; return Task.FromResult(card); }, "agent-1", NullLogger.Instance, TimeSpan.FromSeconds(30),
+        return new((_, _, _) => { _cards++; return Task.FromResult(card); }, "agent-1", NullLogger.Instance, TimeSpan.FromSeconds(30),
             TimeProvider.System, seam);
     }
 
@@ -69,7 +69,7 @@ public class CodexApprovalBridgePolicyTests {
             new PolicyScopeDocument(PolicyScope.Repo, "/wt/.kcap/approvals.yaml", Policy, PolicyDocumentBinder.Bind(Policy, PolicyScope.Repo))], false, []);
         var seam = new CodexHostedPolicySeam(snapshot, null, _ => { }, _refusals, () => null, "agent-1", TimeProvider.System, NullLogger.Instance);
         seam.MarkBridgedSinceStart(ThreadId);
-        var bridge = new CodexApprovalBridge((_, _) => throw new InvalidOperationException("card lost"), "agent-1", NullLogger.Instance,
+        var bridge = new CodexApprovalBridge((_, _, _) => throw new InvalidOperationException("card lost"), "agent-1", NullLogger.Instance,
             TimeSpan.FromSeconds(30), TimeProvider.System, seam);
 
         var result = await bridge.HandleAsync(Command("curl https://example.com"), CancellationToken.None);

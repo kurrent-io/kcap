@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Net;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
@@ -13,7 +14,7 @@ public class SessionEndPosterTests {
 
     [TempDir] public required TempDir Tmp { get; init; }
 
-    ConfigRoot Config => field ??= new(Tmp.CreateDir("config"));
+    ConfigRoot Config => field ??= new(Tmp.CreateDir("config"), ManagedSource.None);
 
     readonly List<(string Session, string Vendor)> _whatsDone = [];
 

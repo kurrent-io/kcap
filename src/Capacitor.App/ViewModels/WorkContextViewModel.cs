@@ -332,6 +332,8 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     public ReactiveCommand<Unit, Unit> OpenWorkItemCommand { get; }
     public ReactiveCommand<Unit, Unit> SignInCommand { get; }
 
+    internal TimeProvider Time => _time;
+
     /// Test-only seam: the current lease's read, or the last one started.
     internal Task? PendingReadForTesting => _reader.PendingReadForTesting;
 

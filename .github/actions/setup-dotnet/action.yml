@@ -29,7 +29,8 @@ runs:
         sdk=$(latest_sdk "$channel") || sdk=""
         echo "SDK: ${sdk:-none resolved, global.json decides}"
         versions=$sdk
-        targets=$(git ls-files -z '*.csproj' | xargs -0 sed -n 's/.*<TargetFrameworks\{0,1\}>\([^<]*\)<.*/\1/p' \
+        # In a container job root does not own the checkout, and git refuses it without safe.directory.
+        targets=$(git -c safe.directory="$PWD" ls-files -z '*.csproj' | xargs -0 sed -n 's/.*<TargetFrameworks\{0,1\}>\([^<]*\)<.*/\1/p' \
           | tr ';' '\n' | sed -n 's/^net\([0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | sort -u)
         for target in $targets; do
           if [ "$target" = "$channel" ]; then continue; fi

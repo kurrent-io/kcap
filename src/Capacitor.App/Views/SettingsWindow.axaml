@@ -720,6 +720,56 @@
                             </Border>
                         </StackPanel>
 
+                        <StackPanel Classes="settingsGroup" IsVisible="{Binding About.UpdateSettingsVisible, FallbackValue=False}">
+                            <TextBlock Classes="settingsGroupTitle" Text="Update checks" />
+                            <Border Classes="settingsCard">
+                                <StackPanel>
+                                    <Grid Classes="settingsRow" ColumnDefinitions="*,Auto">
+                                        <StackPanel Classes="settingsRowText">
+                                            <TextBlock Classes="kcapLabel" Text="Check for updates automatically" />
+                                            <TextBlock Classes="kcapHint" TextWrapping="Wrap"
+                                                       Text="Also turns off the command line's update notices. You can still check from the menu." />
+                                            <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="Your organization manages this setting."
+                                                       IsVisible="{Binding About.AutomaticUpdateChecksManaged, FallbackValue=False}" />
+                                        </StackPanel>
+                                        <ToggleSwitch x:Name="AutomaticUpdateChecksSwitch" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
+                                                      AutomationProperties.Name="Check for updates automatically"
+                                                      IsEnabled="{Binding About.AutomaticUpdateChecksEditable, FallbackValue=False}"
+                                                      IsChecked="{Binding About.AutomaticUpdateChecks, FallbackValue=True}" />
+                                    </Grid>
+                                    <Border Classes="settingsDivider" />
+                                    <StackPanel Margin="16,14" Spacing="6">
+                                        <TextBlock Classes="kcapLabel" Text="Update feed" />
+                                        <TextBlock Classes="kcapHint" TextWrapping="Wrap"
+                                                   Text="Where the app looks for new versions, such as a mirror inside your network. Leave empty for the default." />
+                                        <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="Your organization manages this setting."
+                                                   IsVisible="{Binding About.UpdateFeedManaged, FallbackValue=False}" />
+                                        <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
+                                            <TextBox x:Name="UpdateFeedBox" Classes="kcapField" AutomationProperties.Name="Update feed"
+                                                     Watermark="{Binding About.UpdateFeedInUse, FallbackValue={x:Null}}"
+                                                     IsEnabled="{Binding About.UpdateFeedEditable, FallbackValue=False}"
+                                                     Text="{Binding About.UpdateFeedAddress, FallbackValue={x:Null}}" />
+                                            <Button Grid.Column="1" Classes="kcapChip settingsCompact" Content="Save"
+                                                    AutomationProperties.Name="Save update feed"
+                                                    IsEnabled="{Binding About.UpdateFeedEditable, FallbackValue=False}"
+                                                    Command="{Binding About.SaveUpdateFeedCommand, FallbackValue={x:Null}}" />
+                                        </Grid>
+                                        <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="{Binding About.UpdateSettingsMessage, FallbackValue={x:Null}}"
+                                                   IsVisible="{Binding About.UpdateSettingsMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}" />
+                                    </StackPanel>
+                                </StackPanel>
+                            </Border>
+                        </StackPanel>
+
+                        <StackPanel Classes="settingsGroup" IsVisible="{Binding About.ManagedSettings, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}">
+                            <TextBlock Classes="settingsGroupTitle" Text="Managed by your organization" />
+                            <Border Classes="settingsCard">
+                                <SelectableTextBlock x:Name="ManagedSettingsText" Margin="16,14" TextWrapping="Wrap"
+                                                     FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapTextBrush}"
+                                                     Text="{Binding About.ManagedSettings, FallbackValue={x:Null}}" />
+                            </Border>
+                        </StackPanel>
+
                         <StackPanel Classes="settingsGroup">
                             <TextBlock Classes="settingsGroupTitle" Text="Help" />
                             <StackPanel Orientation="Horizontal" Spacing="8">

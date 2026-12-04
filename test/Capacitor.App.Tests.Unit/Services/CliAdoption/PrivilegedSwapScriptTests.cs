@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
@@ -881,7 +882,7 @@ public class PrivilegedSwapScriptTests {
         var old    = Path.Combine(root, "current", "bin", "kcap");
         File.CreateSymbolicLink(path, old);
 
-        var retirement = new AsideRetirement(new ConfigRoot(Tmp.CreateDir("config")), "cli-adoption-retire");
+        var retirement = new AsideRetirement(new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None), "cli-adoption-retire");
         var link       = new LinkChange(path, old, bundle);
         var spec = new PrivilegedSpec(
             [link], [.. Layout.Select(e => new PrivilegedEntry(retirement.Plan(Path.Combine(root, e.Name)), e.Kind, null, [],
@@ -921,8 +922,16 @@ public class PrivilegedSwapScriptTests {
 
         public async Task WaitForAsync(string word) {
             var deadline = DateTime.UtcNow + StepWait;
-            while (!Words().Contains(word)) {
-                if (exit.IsCompleted) throw new InvalidOperationException($"The script exited before '{word}': {(await exit).Stderr}");
+            while (true) {
+                // Exit is read before the words, so a word written just before the script exits still counts.
+                var exited = exit.IsCompleted;
+                var words  = Words();
+                if (words.Contains(word)) return;
+                if (exited) {
+                    var result = await exit;
+                    throw new InvalidOperationException(
+                        $"The script exited {result.ExitCode} before '{word}', having written [{string.Join(", ", words)}]: {result.Stderr}");
+                }
                 if (DateTime.UtcNow > deadline) throw new TimeoutException($"No '{word}' in {spec.StatusFile}.");
                 await Task.Delay(20);
             }

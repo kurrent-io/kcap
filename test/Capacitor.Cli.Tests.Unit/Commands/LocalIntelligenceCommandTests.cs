@@ -25,10 +25,10 @@ public class LocalIntelligenceCommandTests {
         };
 
     const string Settings =
-        """{"mode":"provider","harness":null,"vendor":"openai","model":"gpt-5-mini","import_outcomes":false,"import_outcomes_pinned":true,"backlog_session_touches_per_day":500,"backlog_limit_pinned":false,"resolving":["titles"]}""";
+        """{"mode":"provider","harness":null,"vendor":"openai","model":"gpt-6-luna","import_outcomes":false,"import_outcomes_pinned":true,"backlog_session_touches_per_day":500,"backlog_limit_pinned":false,"resolving":["titles"]}""";
 
     const string SettingsLine =
-        """{"ok":true,"settings":{"mode":"provider","vendor":"openai","model":"gpt-5-mini","import_outcomes":false,"import_outcomes_pinned":true,"backlog_session_touches_per_day":500,"backlog_limit_pinned":false,"resolving":["titles"]}}""";
+        """{"ok":true,"settings":{"mode":"provider","vendor":"openai","model":"gpt-6-luna","import_outcomes":false,"import_outcomes_pinned":true,"backlog_session_touches_per_day":500,"backlog_limit_pinned":false,"resolving":["titles"]}}""";
 
     static WireMockServer ServeSettings(string method, string path, int status, string body) {
         var server = WireMockServer.Start();
@@ -170,7 +170,7 @@ public class LocalIntelligenceCommandTests {
 
         var lines = stdout.GetCapturedOutput().Split('\n', StringSplitOptions.TrimEntries | StringSplitOptions.RemoveEmptyEntries);
         await Assert.That(lines).IsEquivalentTo([
-            "Background intelligence: openai (gpt-5-mini), with your API key.",
+            "Background intelligence: openai (gpt-6-luna), with your API key.",
             "Runs: titles.",
             "Imported sessions get no outcome. The server's service environment sets this.",
             "Daily limit: 500 older sessions a day.",

@@ -25,6 +25,7 @@ public sealed class NoServerLane : IServerLane {
         Task.FromResult<IReadOnlyList<DaemonInfo>?>(null);
     public Task<IReadOnlyList<DaemonAccountsDto>?> GetDaemonAccountsAsync(CancellationToken ct) =>
         Task.FromResult<IReadOnlyList<DaemonAccountsDto>?>(null);
+    public Task<string?> GetLaunchFailureDetailsAsync(string agentId, CancellationToken ct) => Task.FromResult<string?>(null);
     public Task<HubCallOutcome> RequestStopAgentAsync(string agentId, CancellationToken ct) =>
         Task.FromResult(HubCallOutcome.NotConnected);
     public Task<HubCallOutcome> SubscribeToChatAsync(string sessionId, CancellationToken ct) =>

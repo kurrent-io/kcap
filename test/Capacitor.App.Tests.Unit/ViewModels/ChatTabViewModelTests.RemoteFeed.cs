@@ -140,7 +140,9 @@ public partial class ChatTabViewModelTests {
         } finally { await second.TeardownAsync(); }
     });
 
-    /// Going to a bookmark whose message is on a page still to load pages back until it is shown.
+    /// Going to a bookmark whose message is on a page still to load pages back until it is shown. Each
+    /// layout waits for the page it asked for to be fetched, so the last page is always fetched before
+    /// the chat lays out again and shows it: the seek must not end while that page is on its way.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Going_to_a_bookmark_on_an_unloaded_page_pages_back_to_it() => RunOnUiAsync(async () => {
@@ -165,6 +167,7 @@ public partial class ChatTabViewModelTests {
         try {
             await WaitUntilAsync(() => second.Items.Count > 0, what: "the seed");
             var bookmark = second.Bookmarks.All.Single();
+            second.Topics.Laid += () => feed!.PendingOlderForTesting?.Wait(TimeSpan.FromSeconds(5));
             second.Bookmarks.RevealCommand.Execute(bookmark).Subscribe();
             await WaitUntilAsync(() => second.Items.OfType<AssistantTextItem>().Any(static row => row.Text == "m5"), what: "the bookmark's page");
             await Assert.That(second.Topics.TakeReveal()?.Row).IsSameReferenceAs(second.Items.OfType<AssistantTextItem>().Single(static row => row.Text == "m5"));
@@ -475,50 +478,4 @@ public partial class ChatTabViewModelTests {
             await Assert.That(chat.Items.OfType<AssistantTextItem>().All(item => item.Text == "live")).IsTrue();
         } finally { await chat.TeardownAsync(); }
     });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task A_send_without_a_baseline_during_an_idle_read_still_gets_rebased() => RunOnUiAsync(async () => {
-        using var session = new BehaviorSubject<ChatSessionInfo>(Session("s1"));
-        var feed = new GatedIdleFeed();
-        var time = new FakeTimeProvider();
-        var chat = new ChatTabViewModel("a1", AgentOrigin.Local, session, Observable.Return<string[]?>(null),
-            new AcceptingChatInput(), new NoAttachmentUploader(), _ => feed, new RecordingOpener(), time,
-            new FakePermissionService(), new SessionRuns(time));
-        try {
-            await chat.PendingReadForTesting!;
-            feed.BlockNext = true;
-            time.Advance(ChatTabViewModel.PollInterval);
-            await Task.Run(() => feed.Entered.Wait(TimeSpan.FromSeconds(5)));
-            await Assert.That(feed.Entered.IsSet).IsTrue();
-            feed.Offset = null;
-            chat.ComposerText = "next";
-            await chat.SendCommand.Execute();
-            await Assert.That(chat.QueuedMessages.Single().HasBaseline).IsFalse();
-            feed.Release.Set();
-            await chat.PendingReadForTesting!;
-            await Assert.That(chat.QueuedMessages.Single().HasBaseline).IsTrue();
-        } finally {
-            feed.Release.Set();
-            await chat.PendingReadForTesting!;
-            await chat.TeardownAsync();
-        }
-    });
-
-    sealed class GatedIdleFeed : IChatTranscriptFeed {
-        public ManualResetEventSlim Entered { get; } = new();
-        public ManualResetEventSlim Release { get; } = new();
-        public bool BlockNext;
-        public long? Offset = 0;
-        public long? CurrentOffset => Offset;
-        public FeedRead ReadAppended() {
-            if (BlockNext) {
-                BlockNext = false;
-                Entered.Set();
-                Release.Wait(TimeSpan.FromSeconds(10));
-            }
-            return new(FeedStatus.Ok, [], SnapshotOffset: 10);
-        }
-        public void Dispose() { Entered.Dispose(); Release.Dispose(); }
-    }
 }

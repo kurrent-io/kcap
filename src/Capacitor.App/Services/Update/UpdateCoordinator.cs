@@ -61,14 +61,18 @@ public sealed class UpdateCoordinator {
     /// this must never block on `_lock`, or a UI-thread caller blocked on the same dialog deadlocks.
     UpdateCandidate? Ready => Volatile.Read(ref _ready);
 
+    readonly Func<bool> _automatic;
+
     /// <param name="handingOver">Runs immediately before the updater takes over, so the next process can tell
     /// it finishes this update.</param>
     /// <param name="daemonStop">Stops the daemon before the restart, where the updater would end it mid-turn; null
     /// leaves it running.</param>
+    /// <param name="automatic">Asked before each scheduled check; false skips that check. A manual check always runs.</param>
     public UpdateCoordinator(
             IAppUpdater updater, ILifecycleSurface surface, TimeProvider time, Action quit, CancellationToken lifetime,
             TimeSpan? initialDelay = null, TimeSpan? interval = null, Action<UpdateCandidate>? handingOver = null,
-            LifecycleLog? log = null, IUpdateDaemonStop? daemonStop = null) {
+            LifecycleLog? log = null, Func<bool>? automatic = null, IUpdateDaemonStop? daemonStop = null) {
+        _automatic    = automatic ?? (() => true);
         _updater      = updater;
         _surface      = surface;
         _time         = time;
@@ -208,7 +212,8 @@ public sealed class UpdateCoordinator {
         try {
             await Task.Delay(_initialDelay, _time, _lifetime).ConfigureAwait(false);
             while (!_lifetime.IsCancellationRequested) {
-                await CheckAsync(manual: false).ConfigureAwait(false);
+                // Read each round, so turning automatic checks off or on applies without a relaunch.
+                if (_automatic()) await CheckAsync(manual: false).ConfigureAwait(false);
                 await Task.Delay(_interval, _time, _lifetime).ConfigureAwait(false);
             }
         } catch (OperationCanceledException) { }
