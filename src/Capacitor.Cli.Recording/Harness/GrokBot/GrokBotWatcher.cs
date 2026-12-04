@@ -182,6 +182,9 @@ public sealed class GrokBotWatcher(ConfigRoot config, ProfileContext profiles, U
 
         public HashSet<(string Chat, int LastSeq)> Rolled { get; } = [];
 
+        /// <summary>Sessions the server answered 410 for; what this run still plans for them is not sent.</summary>
+        public HashSet<string> Deleted { get; } = new(StringComparer.Ordinal);
+
         public DateTimeOffset? AcceptedAt { get; set; }
 
         /// <summary>Whether what the server accepted is ahead of what the state file holds.</summary>
@@ -270,13 +273,23 @@ public sealed class GrokBotWatcher(ConfigRoot config, ProfileContext profiles, U
                     action = cleared;
                 }
 
-                if (await SendAsync(client, action, ct) is { } refused) {
+                var session = SessionOf(action);
+
+                // A deleted session is stepped past rather than refused, or it would hold back every later chat.
+                var sent = run.Deleted.Contains(session) ? Sent.Deleted : await SendAsync(client, action, ct);
+
+                if (sent.Refused is { } refused) {
                     run.Seen.Remove(agent.Id);
                     return refused;
                 }
 
-                run.AcceptedAt = time.GetUtcNow();
-                run.Log(Describe(action));
+                if (sent.WasDeleted) {
+                    if (run.Deleted.Add(session)) run.Log($"session {session} was deleted on the server; nothing more is sent for it");
+                } else {
+                    run.AcceptedAt = time.GetUtcNow();
+                    run.Log(Describe(action));
+                }
+
                 run.States[agent.Id] = action.After;
                 run.Checkpoint();
             }
@@ -324,8 +337,22 @@ public sealed class GrokBotWatcher(ConfigRoot config, ProfileContext profiles, U
         : tries == 0              ? SecretRedactor.RedactLineWithOutcome(line, time)
                                     : SecretRedactor.RedactLineWithOutcome(line, new RedactionBudget(time, HeldLineRedaction.BudgetFor(tries)), SecretRedactor.OutOfProcessPatterns);
 
-    /// <summary>Sends one call; returns why the server refused it, or null when it was accepted.</summary>
-    async Task<string?> SendAsync(HttpClient client, GrokBotAction action, CancellationToken ct) {
+    /// <summary>What the server made of one call: accepted, refused with the reason to report, or answered
+    /// 410 because the session's owner deleted it, which is final and not a failure.</summary>
+    readonly record struct Sent(string? Refused, bool WasDeleted) {
+        public static Sent Accepted => new(null, false);
+        public static Sent Deleted  => new(null, true);
+    }
+
+    static string SessionOf(GrokBotAction action) => action switch {
+        GrokBotStartSession a => a.SessionId,
+        GrokBotSendLines a    => a.SessionId,
+        GrokBotEndSession a   => a.SessionId,
+        _                     => throw new InvalidOperationException(action.GetType().Name)
+    };
+
+    /// <summary>Sends one call and says what the server made of it.</summary>
+    async Task<Sent> SendAsync(HttpClient client, GrokBotAction action, CancellationToken ct) {
         var baseUrl = profiles.Resolution.ServerUrl!.TrimEnd('/');
 
         var (route, session, body) = action switch {
@@ -343,9 +370,11 @@ public sealed class GrokBotWatcher(ConfigRoot config, ProfileContext profiles, U
         using var response = await client.PostWithRetryAsync($"{baseUrl}/{route}", content, time, ct: ct);
 
         if (response.StatusCode == HttpStatusCode.Unauthorized)
-            return "the server refused the sign-in (401); run `kcap login --device` on this computer";
+            return new("the server refused the sign-in (401); run `kcap login --device` on this computer", false);
 
-        return response.IsSuccessStatusCode ? null : $"{route} answered {(int)response.StatusCode} for session {session}";
+        if (response.StatusCode == HttpStatusCode.Gone) return Sent.Deleted;
+
+        return response.IsSuccessStatusCode ? Sent.Accepted : new($"{route} answered {(int)response.StatusCode} for session {session}", false);
     }
 
     static string Describe(GrokBotAction action) => action switch {

@@ -15,11 +15,16 @@ public class GrokBotWatcherTests {
 
     [TempDir] public required TempDir Tmp { get; init; }
 
-    sealed class Server(HttpStatusCode status = HttpStatusCode.OK) : HttpMessageHandler {
+    sealed class Server(HttpStatusCode status = HttpStatusCode.OK, string? deleted = null) : HttpMessageHandler {
         public List<(string Path, string Body)> Posts { get; } = [];
 
         protected override async Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
-            Posts.Add((request.RequestUri!.AbsolutePath, await request.Content!.ReadAsStringAsync(ct)));
+            var body = await request.Content!.ReadAsStringAsync(ct);
+            Posts.Add((request.RequestUri!.AbsolutePath, body));
+
+            // What the server answers its owner for a session deleted there.
+            if (deleted is not null && JsonElement.Parse(body).GetProperty("session_id").GetString() == deleted)
+                return new HttpResponseMessage(HttpStatusCode.Gone) { Content = new StringContent("""{"error":"session_deleted"}""") };
 
             return new HttpResponseMessage(status) { Content = new StringContent("{}") };
         }
@@ -214,6 +219,35 @@ public class GrokBotWatcherTests {
         var accepting = new Server();
         await Assert.That(await RunAsync(accepting, options)).IsEqualTo(GrokBotWatchOutcome.Completed);
         await Assert.That(accepting.Posts.Count).IsEqualTo(3);
+    }
+
+    /// <summary>A session its owner deleted on the server answers 410. That is final: the watcher steps past
+    /// it without asking again, every other chat is still sent, and a later run sends nothing for it.</summary>
+    [Test]
+    public async Task A_session_deleted_on_the_server_is_stepped_past_and_the_other_chats_still_go() {
+        const string other = "9b1c0d2e-3f40-4a51-8b62-7c83d94ea5f6";
+
+        var options = OneOldChat();
+        Tmp.CreateFile(["chats", GrokBotChatFile.NameOfChat(other)],
+            "{\"schemaVersion\":1,\"value\":{\"entries\":["
+          + """{"kind":"message","id":"o0u","role":"user","content":"hey","timestampMs":1790595600000,"seq":1}"""
+          + "]}}");
+
+        var deleted = GrokBotSessionizer.SessionId(Chat, "t0u");
+        var server  = new Server(deleted: deleted);
+
+        await Assert.That(await RunAsync(server, options)).IsEqualTo(GrokBotWatchOutcome.Completed);
+
+        // One call finds the deletion; the session's transcript and end are never sent.
+        await Assert.That(server.Posts.Count(p => p.Body.Contains(deleted))).IsEqualTo(1);
+        await Assert.That(server.Posts.Where(p => !p.Body.Contains(deleted)).Select(p => p.Path)).IsEquivalentTo(
+            ["/hooks/session-start/grok-bot", "/hooks/transcript", "/hooks/session-end/grok-bot"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(_log.Count(l => l.Contains($"session {deleted} was deleted on the server"))).IsEqualTo(1);
+        await Assert.That(_log.Any(l => l.Contains("answered 410"))).IsFalse();
+
+        var later = new Server();
+        await Assert.That(await RunAsync(later, options)).IsEqualTo(GrokBotWatchOutcome.Completed);
+        await Assert.That(later.Posts).IsEmpty();
     }
 
     /// <summary>An empty read past the gap closes a session. A file that could not be read is not an empty
