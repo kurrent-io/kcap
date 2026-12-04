@@ -47,19 +47,20 @@ public class NpmrcAuthTokenTests {
     public async Task The_most_specific_entry_for_the_registry_supplies_the_token(string registry, string npmrc, string? expected) =>
         await Assert.That(NpmrcAuthToken.Find(new Uri(registry), npmrc, Env)).IsEqualTo(expected);
 
-    /// <summary>The file npm reads: <c>npm_config_userconfig</c>, a leading <c>~/</c> resolved under the home as npm
-    /// does, otherwise the home's <c>.npmrc</c>.</summary>
+    /// <summary>The file npm reads: <c>npm_config_userconfig</c>, its <c>${VAR}</c> references expanded and a leading
+    /// <c>~/</c> resolved under the home as npm does, otherwise the home's <c>.npmrc</c>.</summary>
     [Test]
     [Arguments(null, ".npmrc")]
     [Arguments("~/cfg/npmrc", "cfg/npmrc")]
     [Arguments("<home>/cfg/npmrc", "cfg/npmrc")]
+    [Arguments("${HOME}/cfg/npmrc", "cfg/npmrc")]
     public async Task The_user_config_npm_reads_supplies_the_token(string? userconfig, string file) {
         using var home = new TempDir();
         Directory.CreateDirectory(Path.Combine(home.Path, "cfg"));
         File.WriteAllText(Path.Combine(home.Path, file), "//npm.example.com/:_authToken=from-file\n");
         var setting = userconfig?.Replace("<home>", home.Path);
 
-        var token = NpmrcAuthToken.Read(new Uri("https://npm.example.com/"), new UserHome(home.Path), n => n == "npm_config_userconfig" ? setting : null);
+        var token = NpmrcAuthToken.Read(new Uri("https://npm.example.com/"), new UserHome(home.Path), n => n switch { "npm_config_userconfig" => setting, "HOME" => home.Path, _ => null });
 
         await Assert.That(token).IsEqualTo("from-file");
     }

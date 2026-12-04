@@ -8,10 +8,12 @@ namespace Capacitor.Cli.Core.Http;
 public static class NpmrcAuthToken {
     const string Suffix = ":_authToken";
 
-    /// <summary>Reads the file npm reads: <c>npm_config_userconfig</c> when set, a leading <c>~/</c> under the home,
-    /// otherwise <c>~/.npmrc</c>.</summary>
+    /// <summary>Reads the file npm reads: <c>npm_config_userconfig</c> when set, its <c>${VAR}</c> references expanded
+    /// and a leading <c>~/</c> under the home, otherwise <c>~/.npmrc</c>.</summary>
     public static string? Read(Uri request, UserHome home, Func<string, string?> env) {
-        var path = Named(env("npm_config_userconfig")) ?? Named(env("NPM_CONFIG_USERCONFIG")) ?? Path.Combine(home.Path, ".npmrc");
+        var setting = Named(env("npm_config_userconfig")) ?? Named(env("NPM_CONFIG_USERCONFIG"));
+        var path    = setting is null ? Path.Combine(home.Path, ".npmrc") : Expand(setting, env);
+        if (path is null) return null;
         if (path.Length >= 2 && path[0] == '~' && path[1] is '/' or '\\') path = Path.Combine(home.Path, path[2..]);
 
         try {
