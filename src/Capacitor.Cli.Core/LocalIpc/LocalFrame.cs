@@ -52,6 +52,7 @@ public sealed record LocalFrame(FrameType Type) {
     public static LocalFrame CommandsQueryReply(string json) => new(FrameType.CommandsQueryReply) { Text = json };
     public static LocalFrame FilesQuery(string json) => new(FrameType.FilesQuery) { Text = json };
     public static LocalFrame FilesQueryReply(string json) => new(FrameType.FilesQueryReply) { Text = json };
+    public static LocalFrame LiveReplyWatch(string agentId) => new(FrameType.LiveReplyWatch) { Text = agentId };
     public static LocalFrame Stop(string agentId)      => new(FrameType.Stop)       { Text = agentId };
     public static LocalFrame StopAck(string payload)    => new(FrameType.StopAck)    { Text = payload };
     public static LocalFrame StopV2(bool force, string agentId) => FrameCodec.StopV2(force, agentId);

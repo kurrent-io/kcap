@@ -68,6 +68,7 @@ public enum FrameType : byte {
     CompactAgent = 43, // Text = agent id; goes only to a daemon advertising InputWire.CompactCapability; answered on SendTextAck
     CommandsQuery = 44, // Text = CommandsQueryDto JSON; goes only to a daemon advertising AgentLookupIpc.Capability; answered on CommandsQueryReply
     FilesQuery = 45, // Text = FilesQueryDto JSON; goes only to a daemon advertising AgentLookupIpc.Capability; answered on FilesQueryReply
+    LiveReplyWatch = 46, // long-lived: Text = agent id; goes only to a daemon advertising LiveReply.Capability; answered with LiveReply frames
     // daemon → client
     Attached  = 64,
     Stdout    = 65,
@@ -106,4 +107,5 @@ public enum FrameType : byte {
     AgentCommandsReply = 96, // Text = JSON array of HostedAgentCommand; empty when the agent is unknown or reported none
     CommandsQueryReply = 97, // Text = CommandsQueryReplyDto JSON
     FilesQueryReply = 98, // Text = FileSearchResult JSON
+    LiveReply = 99, // the agent's reply so far: [item id:LP][text], pushed on LiveReplyWatch
 }

@@ -1,4 +1,5 @@
 using System.Net.Sockets;
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using System.Text.Json.Serialization.Metadata;
 using Capacitor.Cli.Core.Handoff;
@@ -48,6 +49,10 @@ public interface ILocalControlOps {
 
     /// <summary>Goes only to a daemon advertising <see cref="AgentLookupIpc.Capability"/>.</summary>
     Task<Files.FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct);
+
+    /// The agent's reply so far, the newest piece only, until the daemon or the agent's runtime ends.
+    /// Ask only a daemon advertising <see cref="LiveReply.Capability"/>.
+    IAsyncEnumerable<LiveReply> WatchReplyAsync(string agentId, CancellationToken ct);
 }
 
 /// One-shot Core IPC operations behind a fresh socket per call — no Hello negotiation (callers
@@ -383,6 +388,39 @@ public sealed class LocalControlOps(DaemonStore store, string daemonName, TimePr
             return reply.Type == replyType ? reply.Text : null;
         } catch (LocalControlOpsException) {
             return null;
+        }
+    }
+
+    public async IAsyncEnumerable<LiveReply> WatchReplyAsync(string agentId, [EnumeratorCancellation] CancellationToken ct) {
+        using var sock = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        NetworkStream? stream = null;
+        try {
+            try {
+                using (var connectTimeoutCts = new CancellationTokenSource(ConnectTimeout, _time))
+                using (var connectLinkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct, connectTimeoutCts.Token))
+                    await sock.ConnectAsync(new UnixDomainSocketEndPoint(store.SocketPath(daemonName)), connectLinkedCts.Token);
+                stream = new NetworkStream(sock, ownsSocket: false);
+                await FrameCodec.WriteAsync(stream, LocalFrame.LiveReplyWatch(agentId), ct);
+            } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+                throw;
+            } catch (Exception ex) when (ex is OperationCanceledException or IOException or SocketException) {
+                yield break;
+            }
+
+            while (true) {
+                LiveReply reply;
+                try {
+                    if (await FrameCodec.ReadAsync(stream, ct) is not { Type: FrameType.LiveReply } frame) yield break;
+                    reply = FrameCodec.ReadLiveReply(frame);
+                } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+                    throw;
+                } catch (Exception ex) when (ex is IOException or SocketException or InvalidDataException) {
+                    yield break;
+                }
+                yield return reply;
+            }
+        } finally {
+            if (stream is not null) await stream.DisposeAsync();
         }
     }
 

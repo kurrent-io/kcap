@@ -207,6 +207,8 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
     public int?   ExitCode            => _process?.ExitCode;
     public bool   EmitsTerminalOutput => false;
 
+    public LiveReplies LiveReplies { get; } = new();
+
     // The one runtime that reports app-server; every other runtime keeps the interface's "pty" default.
     public string RuntimeTransport    => CodexTransportDecision.AppServer;
 
@@ -636,7 +638,10 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             foreach (var mapped in _mapper.Map(n.Method, n.Params)) {
                 // A subagent's prompt is neither the user's input nor a turn of theirs, whatever its text.
                 var env = mapped.AgentId is null ? _submitted.Stamp(mapped) : mapped;
-                if (env.AgentId is null) _policy?.Turns.Observe(env);
+                if (env.AgentId is null) {
+                    _policy?.Turns.Observe(env);
+                    LiveReplies.Observe(env);
+                }
                 _forwardBuffer.Emit(env);
             }
     }
@@ -784,6 +789,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             await firstTurn.ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
 
         _forwardBuffer.Complete(); // end the envelope stream so a draining forwarder's ReadAllAsync completes
+        LiveReplies.Complete();
         _cts.Dispose();
     }
 
