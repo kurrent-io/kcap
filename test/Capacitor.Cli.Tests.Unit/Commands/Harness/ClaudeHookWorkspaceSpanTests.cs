@@ -190,6 +190,23 @@ public class ClaudeHookWorkspaceSpanTests : IDisposable {
         await Assert.That(spawner.Spawned).IsEmpty();
     }
 
+    /// <summary>A watcher process with no heartbeat an hour after it started is wedged; the prompt neither stops it
+    /// nor starts another.</summary>
+    [Test]
+    public async Task A_prompt_leaves_a_watcher_that_went_quiet_running() {
+        var spawner = new FakeWatcherSpawner();
+        var paths   = WatcherPaths.FromEnvironment(Config.Root);
+        Directory.CreateDirectory(paths.Directory);
+        using var wedged = DummyProcess.StartSleep(30);
+        WatcherHeartbeat.Touch(paths.StartedFile(Session.Replace("-", "")), DateTimeOffset.UtcNow.AddHours(-1));
+        await File.WriteAllTextAsync(paths.PidFile(Session.Replace("-", "")), $"{wedged.Pid}\n{PidIdentity.Capture(wedged.Pid)}");
+
+        await HookAsync(Hook("UserPromptSubmit", Repo.Path, $$""","transcript_path":{{JsonSerializer.Serialize(Repo.PathTo("transcript.jsonl"))}}"""), spawner: spawner);
+
+        await Assert.That(spawner.Spawned).IsEmpty();
+        await Assert.That(wedged.HasExited).IsFalse();
+    }
+
     static string JsonEncoded(string path) => JsonSerializer.Serialize(path)[1..^1];
 
     static string RepoRoot([CallerFilePath] string here = "") {

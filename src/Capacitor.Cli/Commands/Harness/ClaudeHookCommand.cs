@@ -308,10 +308,11 @@ public sealed class ClaudeHookCommand(
     }
 
     /// <summary>Starts the session's watcher when none records it. A SessionStart the host cancels before
-    /// it reaches its watcher leaves the session unrecorded, and the prompt is the next hook to see it;
-    /// with a watcher already running this is a liveness check.</summary>
+    /// it reaches its watcher leaves the session unrecorded, and the prompt is the next hook to see it.
+    /// A watcher whose process is up, even one gone quiet, is left to the turn's Stop: reaping it can
+    /// outlast the prompt's budget, and a cancel between the stop and the respawn leaves no watcher.</summary>
     async Task EnsurePromptWatcherAsync(ClaudeWorkspaceSpanEvent evt, string body, HookBudget budget) {
-        if (ClaudeHelperRun.IsHelperRun(evt.SessionId, evt.Dir)) return;
+        if (ClaudeHelperRun.IsHelperRun(evt.SessionId, evt.Dir) || watchers.PidAlive(evt.SessionId)) return;
 
         try {
             if (JsonNode.Parse(body)?["transcript_path"]?.GetValue<string>() is not { Length: > 0 } transcriptPath) return;
