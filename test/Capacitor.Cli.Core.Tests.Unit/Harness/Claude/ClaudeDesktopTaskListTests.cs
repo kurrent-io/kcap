@@ -41,6 +41,13 @@ public class ClaudeDesktopTaskListTests {
     }
 
     [Test]
+    public async Task A_wrap_up_that_waits_on_the_user_leaves_the_list_open() {
+        var tasks = Fold((Update, Three), (WrapUp, """{"recap":"r","blocked":true}"""));
+
+        await Assert.That(States(tasks)).IsEqualTo("IPP");
+    }
+
+    [Test]
     public async Task A_position_update_with_no_list_leaves_it_empty() {
         await Assert.That(Fold((Update, """{"advance":true}"""))).IsEmpty();
     }

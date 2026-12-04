@@ -28,7 +28,7 @@
 - Malformed or truncated input JSON: ignored (Task 2).
 - Switching sessions or a feed reset: no rows carried over (Task 3).
 
-**Input shapes:** `items` and `done`/`start` were seen in a real transcript; `advance` and `wrap_up` come from the tools' own descriptions. Check those two in a live Claude Desktop session before the PR.
+**Input shapes:** `items`, `done`/`start`, `advance` and `wrap_up`, blocked or not, were all seen in real transcripts.
 
 ---
 
@@ -84,7 +84,8 @@ Delete the tests that expect a moment from these tools; move the once-per-sessio
 | `mcp__ccd_turn__update_plan` | `{items:[{content,status}]}` | replaces the list; wins over the other keys |
 | | `{advance:true}` | completes the in-progress step, starts the next pending one |
 | | `{done:[1,2], start:4}` (1-based) | completes `done`, then starts `start` |
-| `mcp__ccd_turn__wrap_up` | any | completes every step |
+| `mcp__ccd_turn__wrap_up` | `{blocked:true}` | changes nothing |
+| | any other | completes every step |
 
 Statuses are `pending`, `in_progress`, `completed`; anything else reads as pending.
 

@@ -11,16 +11,19 @@ public static class ClaudeDesktopTaskList {
 
     /// <summary>The list after one call, or <paramref name="tasks"/> itself when the call changes nothing.</summary>
     public static IReadOnlyList<ClaudeDesktopTask> Apply(IReadOnlyList<ClaudeDesktopTask> tasks, string toolName, string? inputJson) {
-        if (toolName == WrapUpTool) return Changed(tasks, [.. tasks.Select(t => t with { State = ClaudeDesktopTaskState.Completed })]);
-        if (toolName != UpdateTool || string.IsNullOrWhiteSpace(inputJson)) return tasks;
+        if (!IsListTool(toolName) || string.IsNullOrWhiteSpace(inputJson)) return tasks;
 
         try {
             using var doc = JsonDocument.Parse(inputJson);
             var input = doc.RootElement;
+            // A wrap-up that waits on the user ticks nothing off: the app keeps the list and a later update advances it.
+            if (toolName == WrapUpTool)
+                return input.Bool("blocked") == true ? tasks : Changed(tasks, [.. tasks.Select(t => t with { State = ClaudeDesktopTaskState.Completed })]);
+
             if (input.Arr("items") is { } items) return Changed(tasks, Read(items));
 
             var next = tasks.ToArray();
-            if (input.Prop("advance") is { IsTrue: true }) Advance(next);
+            if (input.Bool("advance") == true) Advance(next);
             if (input.Arr("done") is { } done)
                 foreach (var position in done.EnumerateArray())
                     if (position.IsNumber && position.TryGetInt32(out var p)) Set(next, p, ClaudeDesktopTaskState.Completed);

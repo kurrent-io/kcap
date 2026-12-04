@@ -38,7 +38,8 @@ long-horizon work.
 - Shown while at least one task is unfinished; gone when all are done or the list is empty.
 - A call counts once its result arrives without an error.
 - Claude Desktop updates by position (`advance`, `done`, `start`), and its `wrap_up` call completes
-  the whole list.
+  the whole list. A `wrap_up` with `blocked: true` leaves it as it is: the work waits on the user and
+  later updates still count from the same step.
 - In an ended session an in-progress task reads as started and does not pulse.
 - An update with no list to apply to (older history not loaded) shows nothing.
 

@@ -304,12 +304,12 @@ public sealed class ClaudeHookCommand(
     }
 
     /// <summary>
-    /// <c>kcap hook --claude --task-list</c>: a synchronous PostToolUse on Claude's own task tools, on
-    /// writes that may touch a workflow ledger, on subagent dispatches, and on the kcap-plans writes.
-    /// While the session has written no kcap plan tasks it reminds the agent to keep them, once when the
-    /// list or ledger is started and once when a task is first recorded finished; once it has, each
-    /// ledger line or dispatch the plan's last reported state lags is pointed out once. Local only: it
-    /// blocks the agent's tool call, so it never waits on the server.
+    /// <c>kcap hook --claude --task-list</c>: a synchronous PostToolUse on writes that may touch a workflow
+    /// ledger, on subagent dispatches, and on the kcap-plans writes. While the session has written no kcap
+    /// plan tasks a ledger write reminds the agent to keep them, once when the ledger is started and once
+    /// when a task is first recorded finished; once it has, each ledger line or dispatch the plan's last
+    /// reported state lags is pointed out once. Local only: it blocks the agent's tool call, so it never
+    /// waits on the server.
     /// </summary>
     public async Task<int> HandleTaskList(TextReader stdin, TextWriter? stdout = null) {
         try {

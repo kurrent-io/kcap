@@ -174,7 +174,6 @@
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
-        <!-- The banner is already the raised surface, so hover steps up one more. -->
         <Style Selector="TextBlock.agentTask">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
@@ -182,6 +181,7 @@
         <Style Selector="TextBlock.agentTask.settled">
             <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
         </Style>
+        <!-- The banner is already the raised surface, so hover steps up one more. -->
         <Style Selector="Button.kcapGhost.tasksToggle">
             <Setter Property="Padding" Value="8,5" />
             <Setter Property="MinHeight" Value="30" />
