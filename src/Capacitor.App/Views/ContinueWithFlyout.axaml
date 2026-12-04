@@ -33,12 +33,25 @@
             </ItemsControl>
         </StackPanel>
 
-        <StackPanel Spacing="8">
+        <StackPanel Spacing="8" IsVisible="{Binding !IsConfirming}">
             <TextBlock Text="Another agent" Classes="sectionMeta" />
             <views:LaunchChipsView x:Name="ContinueWithChips" ShowsAgentPolicy="False" />
-            <Button x:Name="ContinueButton" Classes="kcapPrimary" HorizontalAlignment="Left" Content="{Binding ContinueLabel}"
-                    Command="{Binding ContinueCommand}" Height="28" Padding="14,0" VerticalContentAlignment="Center"
+            <Button x:Name="ContinueButton" Classes="kcapPrimary" HorizontalAlignment="Left" Content="Next"
+                    Command="{Binding AskToContinueCommand}" Height="28" Padding="14,0" VerticalContentAlignment="Center"
                     FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
+        </StackPanel>
+        <StackPanel Spacing="8" IsVisible="{Binding IsConfirming}">
+            <TextBlock x:Name="ContinueWithConfirm" Text="{Binding ConfirmText}" TextWrapping="Wrap"
+                       FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapTextBrush}" />
+            <StackPanel Orientation="Horizontal" Spacing="8">
+                <Button x:Name="ConfirmContinueButton" Classes="kcapPrimary" Content="{Binding ContinueLabel}"
+                        Command="{Binding ContinueCommand}" Height="28" Padding="14,0" VerticalContentAlignment="Center"
+                        FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
+                <Button Classes="kcapGhost" Content="Back" Command="{Binding BackCommand}" Height="28" Padding="14,0"
+                        VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" />
+            </StackPanel>
+        </StackPanel>
+        <StackPanel Spacing="8">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="6" IsVisible="{Binding HasRefusal}">
                 <views:AppIcon Kind="CircleAlert" Size="14" VerticalAlignment="Top" Margin="0,2,0,0"
                                Foreground="{StaticResource KcapMutedBrush}" />

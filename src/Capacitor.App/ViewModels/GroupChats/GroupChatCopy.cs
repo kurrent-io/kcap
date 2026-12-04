@@ -110,7 +110,20 @@ public static partial class GroupChatCopy {
     public static string ContinuedTheWork(string newMain, string formerHost) => $"{newMain} continued the work · {formerHost} left";
 
     public static string MainNotRunningYet(string newMain, string host) =>
-        $"{newMain} isn't running yet, so {host} stays in the conversation. Try again once {newMain} runs.";
+        $"{newMain} isn't running yet, so {host} stays in the conversation. Finish switching once {newMain} runs.";
+
+    public static string MainFailedToStart(string newMain, string host) =>
+        $"{newMain} failed to start, so {host} stays in the conversation.";
+
+    public static string ContinueConfirm(string host, string newAgent) =>
+        $"{host} leaves this conversation and its session ends. {newAgent} continues the work in this worktree.";
+
+    // The hand-over's steps, shown above the composer while they run.
+    public static string HandOverJoining(string newAgent) => $"Bringing in {newAgent}…";
+    public static string HandOverMakingMain(string newAgent) => $"Making {newAgent} the main agent…";
+    public static string HandOverSending(string newAgent) => $"Sending your message to {newAgent}…";
+    public static string HandOverWaiting(string newAgent) => $"Waiting for {newAgent} to start…";
+    public static string HandOverLeaving(string host) => $"{host} is leaving…";
 
     // A crew chip's status, short enough for the bar.
     public static string CrewWorking(TimeSpan elapsed) => $"working {Clock(elapsed)}";

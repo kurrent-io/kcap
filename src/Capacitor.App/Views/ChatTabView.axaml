@@ -1132,9 +1132,27 @@
                     </ItemsControl>
                 </ScrollViewer>
 
-                <!-- The group's agents and their turns, above the queue: both are messages on their way to an agent. -->
-                <views:GroupCrewBarView x:Name="CrewBar" Grid.Row="2" Margin="0,0,0,8" DataContext="{Binding CrewBar}"
-                                        IsVisible="{Binding IsShown, FallbackValue=False}" />
+                <!-- The group's agents above the queue; a solo session's hand-over to another agent stays here until it ends. -->
+                <StackPanel Grid.Row="2">
+                    <Border x:Name="HandOverLine" Classes="composerTrayCard" Margin="0,0,0,8" Padding="13,8"
+                            DataContext="{Binding ContinueWith}" IsVisible="{Binding IsHandingOver, FallbackValue=False}">
+                        <DockPanel>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Spacing="6" Margin="12,0,0,0"
+                                        VerticalAlignment="Center" IsVisible="{Binding IsHandOverFailed, FallbackValue=False}">
+                                <Button x:Name="FinishSwitchingButton" Classes="kcapPrimary" Content="Finish switching"
+                                        Command="{Binding FinishSwitchingCommand}" IsVisible="{Binding CanFinishSwitching}"
+                                        Height="26" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" />
+                                <Button x:Name="KeepBothButton" Classes="kcapGhost" Content="Keep both" Command="{Binding KeepBothCommand}"
+                                        Height="26" Padding="12,0" VerticalContentAlignment="Center" FontSize="{StaticResource KcapFontSizeBody}" />
+                            </StackPanel>
+                            <TextBlock x:Name="HandOverText" Text="{Binding HandOverText}" TextWrapping="Wrap" VerticalAlignment="Center"
+                                       AutomationProperties.LiveSetting="Polite"
+                                       FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapTextBrush}" />
+                        </DockPanel>
+                    </Border>
+                    <views:GroupCrewBarView x:Name="CrewBar" Margin="0,0,0,8" DataContext="{Binding CrewBar}"
+                                            IsVisible="{Binding IsShown, FallbackValue=False}" />
+                </StackPanel>
 
                 <Panel Grid.Row="3" Margin="0,0,0,8" IsVisible="{Binding HasQueuedMessages}" IsHitTestVisible="False">
                     <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />

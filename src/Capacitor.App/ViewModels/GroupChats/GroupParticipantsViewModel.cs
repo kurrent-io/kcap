@@ -69,12 +69,13 @@ public sealed class GroupParticipantsViewModel : ReactiveObject, IDisposable {
         } else {
             _plainHost = null;
             var ordered = state.Detail.Participants.OrderBy(p => p.IsHost ? 0 : 1).ToList();
+            var hostMayLeave = ordered.FirstOrDefault(p => p.IsMain) is { IsHost: false, State: GroupChatStates.Live, SessionId: not null };
             foreach (var participant in ordered) {
                 if (!_rows.TryGetValue(participant.ParticipantId, out var row))
                     _rows[participant.ParticipantId] = row = new GroupParticipantRow(participant.ParticipantId, MakeMainAsync, LeaveAsync,
                         (sessionId, title) => LinkedSessionOpened?.Invoke(sessionId, title));
                 row.Update(participant, participant.Display is { Length: > 0 } display ? display : _agentLabel(participant.Vendor),
-                    Joining(state, participant), state.IsOpen);
+                    Joining(state, participant), state.IsOpen, hostMayLeave);
             }
             foreach (var gone in _rows.Keys.Except(ordered.Select(p => p.ParticipantId)).ToList()) _rows.Remove(gone);
             if (!Rows.Select(r => r.ParticipantId).SequenceEqual(ordered.Select(p => p.ParticipantId)))

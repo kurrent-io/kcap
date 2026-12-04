@@ -21,7 +21,8 @@ public sealed class GroupParticipantRow : ReactiveObject {
         });
     }
 
-    internal void Update(GroupChatParticipantDto participant, string agentLabel, bool joining, bool groupOpen) {
+    /// hostMayLeave: another agent is main with a running session, so the host's leave leaves the conversation one.
+    internal void Update(GroupChatParticipantDto participant, string agentLabel, bool joining, bool groupOpen, bool hostMayLeave = false) {
         Vendor = participant.Vendor;
         AgentLabel = agentLabel;
         Label = participant.Model is { Length: > 0 } model ? $"{agentLabel} · {model}" : agentLabel;
@@ -37,7 +38,7 @@ public sealed class GroupParticipantRow : ReactiveObject {
         };
         CanMakeMain = !IsMain && participant.State != GroupChatStates.Left && groupOpen;
         MakeMainName = $"Make {agentLabel} the main agent";
-        CanLeave = !participant.IsHost && !IsMain && participant.State != GroupChatStates.Left && groupOpen;
+        CanLeave = (!participant.IsHost || hostMayLeave) && !IsMain && participant.State != GroupChatStates.Left && groupOpen;
         LeaveName = $"Remove {agentLabel} from this conversation";
         List<GroupParticipantSession> sessions = [];
         if (participant.SessionId is { } current)
@@ -70,7 +71,7 @@ public sealed class GroupParticipantRow : ReactiveObject {
     public bool CanMakeMain { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public string MakeMainName { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
     public ReactiveCommand<Unit, Unit> MakeMainCommand { get; }
-    /// A guest that is not main can be taken out of the conversation; the host never leaves.
+    /// A participant that is not main can be taken out of the conversation; the host only once another agent runs as main.
     public bool CanLeave { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public string LeaveName { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = "";
     public ReactiveCommand<Unit, Unit> LeaveCommand { get; }

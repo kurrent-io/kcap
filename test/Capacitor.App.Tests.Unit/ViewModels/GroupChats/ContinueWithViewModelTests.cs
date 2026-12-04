@@ -357,11 +357,13 @@ public class ContinueWithViewModelTests {
         await Assert.That(f.Cleared).IsEqualTo(1);
     });
 
+    /// In a group, a guest whose make-main failed stays a guest: another pick is another guest.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Picking_another_harness_after_a_failure_brings_in_a_new_guest() => Run(async f => {
+    public Task Picking_another_harness_after_a_failure_in_a_group_brings_in_a_new_guest() => Run(async f => {
+        await f.Rig.ReadyAsync();
         f.Vendors.OnNext(["claude", "codex", "gemini"]);
-        f.Creates(participant: "p2");
+        f.Rig.Client.InviteAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written("p2")));
         f.Rig.Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(
             new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.DaemonOffline)));
         await f.Vm.ContinueCommand.Execute();
@@ -372,13 +374,192 @@ public class ContinueWithViewModelTests {
         await f.Vm.ChooseHarnessAsync("gemini");
         await f.Vm.ContinueCommand.Execute();
 
-        var created = f.Requests<CreateGroupChatRequestDto>(nameof(IGroupChatClient.CreateAsync)).Single();
-        var invited = f.Requests<InviteGroupChatParticipantRequestDto>(nameof(IGroupChatClient.InviteAsync)).Single();
-        await Assert.That(invited.Vendor).IsEqualTo("gemini");
-        await Assert.That(invited.RequestId).IsNotEqualTo(created.RequestId);
+        var invited = f.Requests<InviteGroupChatParticipantRequestDto>(nameof(IGroupChatClient.InviteAsync));
+        await Assert.That(invited.Select(i => i.Vendor ?? "")).IsEquivalentTo(["codex", "gemini"], CollectionOrdering.Matching);
+        await Assert.That(invited[1].RequestId).IsNotEqualTo(invited[0].RequestId);
         await f.Rig.Client.Received(1).MakeMainAsync("g1", "p3", Arg.Any<CancellationToken>());
-        await f.Rig.Client.Received(1).MakeMainAsync("g1", "p2", Arg.Any<CancellationToken>());
+    }, listedGroup: "g1");
+
+    static GroupChatCall<GroupChatWriteResponseDto> Refused(string code) => new(GroupChatCallKind.Refused, null, code);
+
+    /// Once a solo session's group exists the attempt has its guest: picking another harness and continuing repeats only
+    /// the host's leave, and brings in no third agent.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_harness_picked_after_a_failed_leave_invites_no_one() => Run(async f => {
+        f.Creates(participant: "codex");
+        f.Rig.Detail = DetailWith("codex");
+        f.Rig.Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Refused(GroupChatRefusalCodes.DaemonOffline)));
+        await f.Vm.ChooseHarnessAsync("codex");
+        await f.Vm.ContinueCommand.Execute();
+        await Assert.That(f.Vm.IsHandOverFailed).IsTrue();
+
+        f.Rig.Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
+        f.Rig.Client.InviteAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written("p3")));
+        f.Vm.Opened();
+        await f.Vm.ChooseHarnessAsync("claude");
+        await f.Vm.ContinueCommand.Execute();
+
+        await Assert.That(f.Calls()).IsEquivalentTo([nameof(IGroupChatClient.CreateAsync), nameof(IGroupChatClient.MakeMainAsync),
+            nameof(IGroupChatClient.LeaveAsync), nameof(IGroupChatClient.LeaveAsync)], CollectionOrdering.Matching);
+        await Assert.That(f.Vm.IsHandingOver).IsFalse();
     });
+
+    /// Finishing a stopped hand-over repeats only what is left: no second create, make-main or post.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Finish_switching_repeats_only_the_leave() => Run(async f => {
+        f.Creates(participant: "codex");
+        f.Rig.Detail = DetailWith("codex");
+        f.Composer = "go on";
+        f.Vm.Opened();
+        f.Rig.Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Refused(GroupChatRefusalCodes.DaemonOffline)));
+        await f.Vm.ContinueCommand.Execute();
+        await Assert.That(f.Vm.CanFinishSwitching).IsTrue();
+
+        f.Rig.Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
+        await f.Vm.FinishSwitchingCommand.Execute();
+
+        await Assert.That(f.Calls()).IsEquivalentTo([nameof(IGroupChatClient.CreateAsync), nameof(IGroupChatClient.MakeMainAsync),
+            nameof(IGroupChatClient.PostAsync), nameof(IGroupChatClient.LeaveAsync), nameof(IGroupChatClient.LeaveAsync)], CollectionOrdering.Matching);
+        await Assert.That(f.Vm.IsHandingOver).IsFalse();
+        await Assert.That(f.Vm.HandOverText).IsNull();
+    });
+
+    /// Whatever stops the leave stays on the chat's hand-over line, with the way to finish or keep both.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments("leave", GroupChatRefusalCodes.GroupClosed, "This conversation is closed.")]
+    [Arguments("leave", GroupChatRefusalCodes.DaemonOffline, "mac-mini is offline. Continue once it reconnects.")]
+    [Arguments("read", null, "Couldn't continue with Codex. Try again.")]
+    public Task A_stopped_leave_stays_on_the_hand_over_line(string step, string? code, string expected) => Run(async f => {
+        f.Creates(participant: "codex");
+        f.Rig.Detail = DetailWith("codex");
+        if (step == "leave")
+            f.Rig.Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Refused(code!)));
+        else f.Rig.DetailKind = GroupChatCallKind.Unknown;
+        await f.Vm.ChooseHarnessAsync("codex");
+
+        await f.Vm.ContinueCommand.Execute();
+
+        await Assert.That(f.Vm.IsHandingOver).IsTrue();
+        await Assert.That(f.Vm.IsHandOverFailed).IsTrue();
+        await Assert.That(f.Vm.HandOverText).IsEqualTo(expected);
+    });
+
+    /// A new main whose launch failed for good is not waited on: the hand-over stops at once and cannot be finished.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_main_that_failed_to_start_stops_the_hand_over() => Run(async f => {
+        f.Creates(participant: "codex");
+        f.Rig.Detail = DetailWith("codex") with {
+            Participants = [.. DetailWith("codex").Participants.Select(p => p.IsMain ? p with { State = GroupChatStates.Failed } : p)],
+        };
+        await f.Vm.ChooseHarnessAsync("codex");
+
+        await f.Vm.ContinueCommand.Execute().ToTask().WaitAsync(TimeSpan.FromSeconds(5));
+
+        await f.Rig.Client.DidNotReceiveWithAnyArgs().LeaveAsync(default!, default!, default);
+        await Assert.That(f.Vm.HandOverText).IsEqualTo("Codex failed to start, so Claude Code stays in the conversation.");
+        await Assert.That(f.Vm.CanFinishSwitching).IsFalse();
+        await Assert.That(f.Vm.IsHandOverFailed).IsTrue();
+    });
+
+    /// Keeping both ends the hand-over where it stopped: the host stays, and the line goes.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Keep_both_ends_the_hand_over() => Run(async f => {
+        f.Creates(participant: "codex");
+        f.Rig.Detail = DetailWith("codex");
+        f.Rig.Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Refused(GroupChatRefusalCodes.DaemonOffline)));
+        await f.Vm.ContinueCommand.Execute();
+
+        await f.Vm.KeepBothCommand.Execute();
+
+        await Assert.That(f.Vm.IsHandingOver).IsFalse();
+        await f.Rig.Client.Received(1).LeaveAsync("g1", "host", Arg.Any<CancellationToken>());
+    });
+
+    /// While the hand-over runs, the line says which step it is on.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task The_hand_over_line_shows_the_running_step() => Run(async f => {
+        f.Creates(participant: "codex");
+        f.Rig.Detail = DetailWith("codex") with {
+            Participants = [.. DetailWith("codex").Participants.Select(p => p.IsMain ? p with { State = GroupChatStates.Launching } : p)],
+        };
+        await f.Vm.ChooseHarnessAsync("codex");
+
+        var running = f.Vm.ContinueCommand.Execute().ToTask();
+        await Until(() => f.Vm.HandOverText == "Waiting for Codex to start…");
+        await Assert.That(f.Vm.IsHandOverFailed).IsFalse();
+
+        f.Rig.Detail = DetailWith("codex");
+        for (var i = 0; i < 200 && !running.IsCompleted; i++) {
+            await Task.Delay(5);
+            f.Rig.Time.Advance(TimeSpan.FromSeconds(1));
+        }
+        await running.WaitAsync(TimeSpan.FromSeconds(10));
+    });
+
+    /// A closed workspace stops waiting: no read or leave goes out for a view model that is gone.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Disposing_stops_the_wait_for_the_new_main() => Run(async f => {
+        f.Creates(participant: "codex");
+        f.Rig.Detail = DetailWith("codex") with {
+            Participants = [.. DetailWith("codex").Participants.Select(p => p.IsMain ? p with { State = GroupChatStates.Launching } : p)],
+        };
+        await f.Vm.ChooseHarnessAsync("codex");
+        _ = f.Vm.ContinueCommand.Execute().ToTask();
+        await Until(() => f.Vm.HandOverText == "Waiting for Codex to start…");
+
+        f.Vm.Dispose();
+        var reads = f.Rig.Client.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.GetAsync));
+        f.Rig.Detail = DetailWith("codex");
+        for (var i = 0; i < 20; i++) {
+            await Task.Delay(5);
+            f.Rig.Time.Advance(TimeSpan.FromSeconds(10));
+        }
+
+        await Assert.That(f.Rig.Client.ReceivedCalls().Count(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.GetAsync))).IsEqualTo(reads);
+        await f.Rig.Client.DidNotReceiveWithAnyArgs().LeaveAsync(default!, default!, default);
+    });
+
+    /// From a solo session the pick is confirmed first, since the agent the session started with leaves.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_solo_continue_asks_before_it_starts() => Run(async f => {
+        f.Creates();
+        await f.Vm.ChooseHarnessAsync("codex");
+
+        await f.Vm.AskToContinueCommand.Execute();
+
+        await Assert.That(f.Vm.IsConfirming).IsTrue();
+        await Assert.That(f.Vm.ConfirmText).IsEqualTo(
+            "Claude Code leaves this conversation and its session ends. Codex continues the work in this worktree.");
+        await Assert.That(f.Calls()).IsEmpty();
+
+        await f.Vm.BackCommand.Execute();
+        await Assert.That(f.Vm.IsConfirming).IsFalse();
+        await f.Vm.AskToContinueCommand.Execute();
+        await f.Vm.ContinueCommand.Execute();
+        await Assert.That(f.Vm.IsConfirming).IsFalse();
+        await Assert.That(f.Calls()).Contains(nameof(IGroupChatClient.CreateAsync));
+    });
+
+    /// In a group nobody leaves, so there is nothing to confirm.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task In_a_group_continue_starts_without_asking() => Run(async f => {
+        await f.Rig.ReadyAsync();
+        f.Rig.Client.InviteAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written("p3")));
+
+        await f.Vm.AskToContinueCommand.Execute();
+
+        await Assert.That(f.Vm.IsConfirming).IsFalse();
+        await f.Rig.Client.Received(1).MakeMainAsync("g1", "p3", Arg.Any<CancellationToken>());
+    }, listedGroup: "g1");
 
     [Test]
     [NotInParallel("AvaloniaSession")]

@@ -726,6 +726,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     /// messages the user can act on.
     public bool ShowsComposerBand =>
         HasQueuedMessages || HasDeliveryNotices || Held is { HasItems: true } || GroupTurns is { HasRows: true } || CrewBar is { IsShown: true }
+        || ContinueWith is { IsHandingOver: true }
         || !(ShowsNotResumedNotice && _input.Availability != SendAvailability.Ready);
 
     UsageLimitNoticeDto? _usageLimit;
@@ -786,8 +787,20 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     public Func<string, Action>? InputSending { get; init; }
     public ComposerPicker? Picker { get; init; }
     public HeapReclaimer? Reclaimer { get; init; }
-    /// The composer's "Continue with…" chip; null where the session cannot take another agent.
-    public ContinueWithViewModel? ContinueWith { get; init; }
+    /// Lets another agent continue the work; null where the session cannot take another agent. Its hand-over shows
+    /// above the composer, since the card it starts from hides once the group exists.
+    public ContinueWithViewModel? ContinueWith {
+        get => _continueWith;
+        init {
+            _continueWith = value;
+            if (value is null) return;
+            value.WhenAnyValue(c => c.IsHandingOver)
+                .Subscribe(_ => this.RaisePropertyChanged(nameof(ShowsComposerBand)))
+                .DisposeWith(_disposables);
+        }
+    }
+
+    readonly ContinueWithViewModel? _continueWith;
     /// The group's turn lines above the composer; null outside a workspace that can host a group.
     public GroupTurnsViewModel? GroupTurns {
         get => _groupTurns;

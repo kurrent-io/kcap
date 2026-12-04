@@ -134,9 +134,25 @@ public class GroupParticipantsViewModelTests {
         await Assert.That(vm.Rows[0].Refusal).IsNull();
     });
 
+    /// The host can be removed only once another agent runs as main: otherwise its leave would leave no running agent.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Leave_calls_the_route_and_is_absent_for_the_main_and_the_host() => Run(async () => {
+    [Arguments("host", GroupChatStates.Live, false)]
+    [Arguments("codex", GroupChatStates.Launching, false)]
+    [Arguments("codex", GroupChatStates.Live, true)]
+    public Task The_host_can_be_removed_once_another_agent_runs_as_main(string main, string mainState, bool removable) => Run(async () => {
+        using var rig = new GroupChatRig();
+        rig.Detail = DetailWith(main) with {
+            Participants = [.. DetailWith(main).Participants.Select(p => p.IsMain ? p with { State = mainState } : p)],
+        };
+        using var vm = await ReadyAsync(rig);
+
+        await Assert.That(vm.Rows.Single(r => r.ParticipantId == "host").CanLeave).IsEqualTo(removable);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Leave_calls_the_route_and_is_absent_for_the_main() => Run(async () => {
         using var rig = new GroupChatRig();
         rig.Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
         rig.Detail = DetailWith("codex") with {
@@ -146,7 +162,7 @@ public class GroupParticipantsViewModelTests {
         using var vm = await ReadyAsync(rig);
 
         await Assert.That(vm.Rows.Select(r => (r.ParticipantId, r.CanLeave))).IsEquivalentTo(
-            [("host", false), ("codex", false), ("gemini", true), ("kiro", true), ("pi", false)], CollectionOrdering.Matching);
+            [("host", true), ("codex", false), ("gemini", true), ("kiro", true), ("pi", false)], CollectionOrdering.Matching);
         await Assert.That(vm.Rows[2].LeaveName).IsEqualTo("Remove Gemini from this conversation");
 
         await vm.Rows[2].LeaveCommand.Execute();

@@ -1,4 +1,5 @@
 using System.Reactive;
+using System.Reactive.Disposables;
 using System.Reactive.Disposables.Fluent;
 using System.Reactive.Linq;
 using Capacitor.App.Services;
@@ -34,7 +35,13 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
     string? _sentText;
     /// The attempt began on a solo session, so the host leaves once the new agent is main.
     bool _leavesHost;
+    bool _madeMain;
+    bool _posted;
+    /// The new main's launch failed for good: finishing the switch cannot succeed.
+    bool _mainFailed;
+    string? _progress;
     readonly TimeProvider _time;
+    readonly CancellationTokenSource _disposed = new();
 
     /// How long the host's leave waits between tries while the new main's agent is not running yet: about a minute in all,
     /// after which the host stays and the attempt can be retried.
@@ -50,6 +57,7 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
             IObservable<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>> modelCatalog,
             Func<string> composerText, Action clearComposer, TimeProvider? time = null) : base(modelCatalog) {
         _time = time ?? TimeProvider.System;
+        Disposables.Add(Disposable.Create(() => { _disposed.Cancel(); _disposed.Dispose(); }));
         _hostAgentId = hostAgentId;
         _group = group;
         _client = client;
@@ -71,6 +79,14 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
 
         var canContinue = this.WhenAnyValue(vm => vm.CanContinue);
         ContinueCommand = ReactiveCommand.CreateFromTask(ContinueAsync, canContinue);
+        AskToContinueCommand = ReactiveCommand.CreateFromTask(AskToContinueAsync, canContinue);
+        BackCommand = ReactiveCommand.Create(() => { IsConfirming = false; });
+        FinishSwitchingCommand = ReactiveCommand.CreateFromTask(FinishSwitchingAsync, this.WhenAnyValue(vm => vm.CanFinishSwitching));
+        KeepBothCommand = ReactiveCommand.Create(Finish, this.WhenAnyValue(vm => vm.IsHandOverFailed));
+        Disposables.Add(AskToContinueCommand);
+        Disposables.Add(BackCommand);
+        Disposables.Add(FinishSwitchingCommand);
+        Disposables.Add(KeepBothCommand);
         SwitchToCommand = ReactiveCommand.CreateFromTask<ContinueWithParticipant>(SwitchToAsync,
             this.WhenAnyValue(vm => vm.IsOffered, vm => vm.IsBusy, (offered, busy) => offered && !busy));
         Disposables.Add(ContinueCommand);
@@ -97,6 +113,56 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
 
     /// Invites the chosen harness, then makes it main.
     public ReactiveCommand<Unit, Unit> ContinueCommand { get; }
+
+    /// The pick step's button: from a solo session it asks first, since the agent the session started with leaves;
+    /// in a group it continues at once.
+    public ReactiveCommand<Unit, Unit> AskToContinueCommand { get; }
+
+    /// Back from the confirm step to the pick.
+    public ReactiveCommand<Unit, Unit> BackCommand { get; }
+
+    /// Showing the confirm step: the pick is made and the host's leave awaits the user's yes.
+    public bool IsConfirming {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
+    /// What the confirm step says will happen.
+    public string ConfirmText {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    } = "";
+
+    /// A solo session's attempt once its group exists, until it finishes or the user keeps both agents: the chat shows
+    /// it, since the card it started from is gone by then.
+    public bool IsHandingOver {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
+    /// The hand-over's current step while it runs, else why it stopped.
+    public string? HandOverText {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
+    /// The hand-over stopped short: the user finishes it or keeps both agents.
+    public bool IsHandOverFailed {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
+    /// A stopped hand-over that a retry can still finish; not once the new main failed to start.
+    public bool CanFinishSwitching {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
+    /// Repeats only the steps the hand-over has not done, the host's leave last; it never invites again.
+    public ReactiveCommand<Unit, Unit> FinishSwitchingCommand { get; }
+
+    /// Ends the hand-over where it stopped: both agents stay in the conversation.
+    public ReactiveCommand<Unit, Unit> KeepBothCommand { get; }
 
     /// Raised when an attempt finished: the panel closes, and the next open starts a fresh one.
     public event Action? Completed;
@@ -135,35 +201,72 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
     public void Opened() {
         if (_busy) return;
         _failure = null;
+        IsConfirming = false;
         ContinueLabel = _composerText().Trim().Length > 0 ? "Continue and send" : "Continue";
         Refresh();
     }
 
+    async Task AskToContinueAsync() {
+        if (_group.GroupId is not null) {
+            await ContinueAsync();
+            return;
+        }
+        ConfirmText = GroupChatCopy.ContinueConfirm(LabelOf(_row?.Vendor ?? ""), LabelOf(SelectedVendor));
+        IsConfirming = true;
+    }
+
     async Task ContinueAsync() {
         if (!CanContinue) return;
+        IsConfirming = false;
         var vendor = SelectedVendor;
-        var label = LabelOf(vendor);
         var choice = (vendor, SelectedModel, SelectedEffort);
-        if (_choice != choice) {
+        // Once a solo session's group exists the attempt has its guest: another pick must not bring in a third agent.
+        if (_choice != choice && !(_leavesHost && _joined is not null)) {
             _choice = choice;
             _requestId = Guid.NewGuid();
             _joined = null;
+            _madeMain = _posted = false;
         }
+        await RunAsync(join: true);
+    }
+
+    Task FinishSwitchingAsync() => _joined is null ? Task.CompletedTask : RunAsync(join: false);
+
+    async Task RunAsync(bool join) {
+        var label = LabelOf(_choice?.Vendor ?? SelectedVendor);
+        var ct = _disposed.Token;
         IsBusy = true;
         try {
             if (_joined is not { } joined) {
+                if (!join) return;
                 _leavesHost = _group.GroupId is null;
-                if (await JoinAsync(vendor, label) is not { } fresh) return;
+                Step(GroupChatCopy.HandOverJoining(label));
+                if (await JoinAsync(_choice!.Value.Vendor, label, ct) is not { } fresh) return;
                 joined = fresh;
                 _joined = joined;
             }
-            if (!await MakeMainAsync(joined.GroupId, joined.ParticipantId, label)) return;
-            if (!await PostComposerAsync(joined.GroupId, label)) return;
-            if (_leavesHost && !await HostLeavesAsync(joined.GroupId, label)) return;
+            if (!_madeMain) {
+                Step(GroupChatCopy.HandOverMakingMain(label));
+                if (!await MakeMainAsync(joined.GroupId, joined.ParticipantId, label, ct)) return;
+                _madeMain = true;
+            }
+            if (!_posted) {
+                Step(GroupChatCopy.HandOverSending(label));
+                if (!await PostComposerAsync(joined.GroupId, label, ct)) return;
+                _posted = true;
+            }
+            if (_leavesHost && !await HostLeavesAsync(joined.GroupId, label, ct)) return;
             Finish();
+        } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
         } finally {
-            IsBusy = false;
+            _progress = null;
+            if (!ct.IsCancellationRequested) IsBusy = false;
         }
+    }
+
+    void Step(string progress) {
+        _progress = progress;
+        Refresh();
     }
 
     async Task SwitchToAsync(ContinueWithParticipant participant) {
@@ -171,19 +274,20 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
         IsBusy = true;
         try {
             _failure = null;
-            if (!await MakeMainAsync(groupId, participant.ParticipantId, participant.Label)) return;
-            if (await PostComposerAsync(groupId, participant.Label)) Finish();
+            if (!await MakeMainAsync(groupId, participant.ParticipantId, participant.Label, _disposed.Token)) return;
+            if (await PostComposerAsync(groupId, participant.Label, _disposed.Token)) Finish();
+        } catch (OperationCanceledException) when (_disposed.IsCancellationRequested) {
         } finally {
             IsBusy = false;
         }
     }
 
-    async Task<(string GroupId, string ParticipantId)?> JoinAsync(string vendor, string label) {
+    async Task<(string GroupId, string ParticipantId)?> JoinAsync(string vendor, string label, CancellationToken ct) {
         var model = SelectedModel.Length > 0 ? SelectedModel : null;
         if (_group.GroupId is not { } groupId) {
             var created = await _client.CreateAsync(new() {
                 RequestId = _requestId, HostAgentId = _hostAgentId, Vendor = vendor, Model = model, Effort = SelectedEffort,
-            }, CancellationToken.None);
+            }, ct);
             if (created is { Kind: GroupChatCallKind.Ok, Value: { ParticipantId: { } participant } value }) {
                 _group.Adopt(value.GroupId);
                 return Done<(string, string)?>((value.GroupId, participant));
@@ -196,14 +300,14 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
         }
         var invited = await _client.InviteAsync(groupId, new() {
             RequestId = _requestId, Vendor = vendor, Model = model, Effort = SelectedEffort,
-        }, CancellationToken.None);
+        }, ct);
         if (invited is { Kind: GroupChatCallKind.Ok, Value.ParticipantId: { } invitedId }) return Done<(string, string)?>((groupId, invitedId));
         Fail(invited, label);
         return null;
     }
 
-    async Task<bool> MakeMainAsync(string groupId, string participantId, string label) {
-        var made = await _client.MakeMainAsync(groupId, participantId, CancellationToken.None);
+    async Task<bool> MakeMainAsync(string groupId, string participantId, string label, CancellationToken ct) {
+        var made = await _client.MakeMainAsync(groupId, participantId, ct);
         if (made.Kind == GroupChatCallKind.Ok || made.Code == GroupChatRefusalCodes.AlreadyMain) return Done(true);
         Fail(made, label);
         return false;
@@ -212,36 +316,48 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
     /// The host leaves once the new main's agent runs: the server refuses an earlier leave, and a main that never starts
     /// keeps the host so the user is not left without a running agent. A host already gone counts as done, so a retry
     /// repeats the leave safely.
-    async Task<bool> HostLeavesAsync(string groupId, string mainLabel) {
+    async Task<bool> HostLeavesAsync(string groupId, string mainLabel, CancellationToken ct) {
+        var hostLabel = LabelOf(_row?.Vendor ?? "");
         foreach (var wait in LeaveBackoff.Prepend(TimeSpan.Zero)) {
-            if (wait > TimeSpan.Zero) await Task.Delay(wait, _time);
-            var read = await _client.GetAsync(groupId, CancellationToken.None);
+            if (wait > TimeSpan.Zero) await Task.Delay(wait, _time, ct);
+            var read = await _client.GetAsync(groupId, ct);
             if (read is not { Kind: GroupChatCallKind.Ok, Value: { } detail }) {
                 Fail(read, mainLabel);
                 return false;
             }
             if (detail.Participants.FirstOrDefault(p => p.IsHost) is not { } host || host.State == GroupChatStates.Left) return Done(true);
-            if (detail.Participants.FirstOrDefault(p => p.IsMain) is not { State: GroupChatStates.Live }) continue;
-            var left = await _client.LeaveAsync(groupId, host.ParticipantId, CancellationToken.None);
+            var main = detail.Participants.FirstOrDefault(p => p.IsMain);
+            if (main is { State: GroupChatStates.Failed }) {
+                _mainFailed = true;
+                _failure = GroupChatCopy.MainFailedToStart(mainLabel, hostLabel);
+                Refresh();
+                return false;
+            }
+            if (main is not { State: GroupChatStates.Live }) {
+                Step(GroupChatCopy.HandOverWaiting(mainLabel));
+                continue;
+            }
+            Step(GroupChatCopy.HandOverLeaving(hostLabel));
+            var left = await _client.LeaveAsync(groupId, host.ParticipantId, ct);
             if (left.Kind == GroupChatCallKind.Ok || left.Code == GroupChatRefusalCodes.ParticipantLeft) return Done(true);
             if (left.Code == GroupChatRefusalCodes.MainNotReady) continue;
             Fail(left, LabelOf(host.Vendor));
             return false;
         }
-        _failure = GroupChatCopy.MainNotRunningYet(mainLabel, LabelOf(_row?.Vendor ?? ""));
+        _failure = GroupChatCopy.MainNotRunningYet(mainLabel, hostLabel);
         Refresh();
         return false;
     }
 
     /// True once the text is out, or there was none to send.
-    async Task<bool> PostComposerAsync(string groupId, string label) {
+    async Task<bool> PostComposerAsync(string groupId, string label, CancellationToken ct) {
         var text = _composerText();
         if (text.Trim().Length == 0) return true;
         if (_sentText != text) {
             _sentText = text;
             _sendId = Guid.NewGuid();
         }
-        var posted = await _client.PostAsync(groupId, new() { MessageId = _sendId, Text = text }, CancellationToken.None);
+        var posted = await _client.PostAsync(groupId, new() { MessageId = _sendId, Text = text }, ct);
         if (posted.Kind != GroupChatCallKind.Ok) {
             Fail(posted, label);
             return false;
@@ -257,7 +373,9 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
         _choice = null;
         _sentText = null;
         _leavesHost = false;
+        _madeMain = _posted = _mainFailed = false;
         _failure = null;
+        IsConfirming = false;
         ContinueLabel = "Continue";
         Refresh();
         Completed?.Invoke();
@@ -289,6 +407,10 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
             : [];
         CanContinue = IsOffered && !_busy;
         Refusal = _failure;
+        IsHandingOver = _leavesHost && _joined is not null;
+        HandOverText = !IsHandingOver ? null : _busy && _progress is not null ? _progress : _failure;
+        IsHandOverFailed = IsHandingOver && !_busy && _failure is not null;
+        CanFinishSwitching = IsHandOverFailed && !_mainFailed;
         this.RaisePropertyChanged(nameof(HasRefusal));
         this.RaisePropertyChanged(nameof(HasParticipants));
     }
