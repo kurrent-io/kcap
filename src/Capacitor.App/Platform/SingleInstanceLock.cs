@@ -1,5 +1,6 @@
 using Capacitor.App.Platform.Linux;
 using Capacitor.App.Platform.Windows;
+using Capacitor.App.Services;
 
 namespace Capacitor.App.Platform;
 
@@ -25,6 +26,11 @@ public abstract class SingleInstanceLock : IDisposable {
 
     /// Raised on a background thread, only on Windows.
     public virtual event Action? UninstallRequested { add { } remove { } }
+
+    /// For a link a running copy did not confirm it took: the web page still opens, as it would without the app.
+    public static void OpenOnTheWeb(string link) {
+        if (AppLink.Parse(link) is { } parsed) new ShellUrlOpener().Open(parsed.WebFallback());
+    }
 
     public virtual void Dispose() => GC.SuppressFinalize(this);
 }

@@ -29,12 +29,37 @@ public class LinuxSingleInstanceLockTests {
         first.LinkRequested += link => opened.TrySetResult(link);
         const string link = "kcap://sessions/s1?server=https%3A%2F%2Facme.kcap.ai";
 
+        var untaken = new List<string>();
+
         var second = LinuxSingleInstanceLock.Acquire(Tmp.Path, TimeSpan.Zero, TimeProvider.System,
-            pid => throw new InvalidOperationException($"ended {pid}"), link);
+            pid => throw new InvalidOperationException($"ended {pid}"), link, untaken.Add);
 
         await Assert.That(second).IsNull();
         await Assert.That(await opened.Task.WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo(link);
         await Assert.That(shown).IsFalse();
+        await Assert.That(untaken).IsEmpty();
+    }
+
+    /// A copy too old to read links answers and closes; the launch then opens the link on the web itself.
+    [Test]
+    public async Task A_link_a_running_copy_does_not_confirm_goes_to_the_web() {
+        using var held = new FileStream(Tmp.PathTo("kcap-app.lock"), FileMode.OpenOrCreate, FileAccess.ReadWrite, FileShare.None);
+        using var older = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
+        older.Bind(new UnixDomainSocketEndPoint(Tmp.PathTo("kcap-app.sock")));
+        older.Listen();
+        var answered = Task.Run(async () => {
+            using var client = await older.AcceptAsync();
+            await client.SendAsync(new byte[] { 1 });
+        });
+        var untaken = new List<string>();
+        const string link = "kcap://sessions/s1?server=https%3A%2F%2Facme.kcap.ai";
+
+        var second = LinuxSingleInstanceLock.Acquire(Tmp.Path, TimeSpan.Zero, TimeProvider.System,
+            pid => throw new InvalidOperationException($"ended {pid}"), link, untaken.Add);
+        await answered;
+
+        await Assert.That(second).IsNull();
+        await Assert.That(untaken).IsEquivalentTo([link]);
     }
 
     /// The running copy can hear a link before the app has subscribed to it.

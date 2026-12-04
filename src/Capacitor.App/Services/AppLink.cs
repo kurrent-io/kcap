@@ -13,7 +13,7 @@ public sealed record AppLink(string Kind, string Id, string RawId, Uri Server) {
 
     static readonly string[] Kinds = [Sessions, Agents, Pages, WorkItems];
 
-    /// Null for anything but a link of a known kind, carrying one id and an http(s) server.
+    /// Null for anything but a link of a known kind, carrying one path segment and an http(s) server.
     public static AppLink? Parse(string? url) {
         if (!Uri.TryCreate(url, UriKind.Absolute, out var link) || !string.Equals(link.Scheme, Scheme, StringComparison.OrdinalIgnoreCase))
             return null;
@@ -23,8 +23,8 @@ public sealed record AppLink(string Kind, string Id, string RawId, Uri Server) {
 
         var rawId = link.AbsolutePath.TrimStart('/');
         if (rawId.Length == 0 || rawId.Contains('/')) return null;
+        // A decoded slash is kept: no such id opens in the app, but the web page it came from still does.
         var id = Uri.UnescapeDataString(rawId);
-        if (id.Length == 0 || id.Contains('/')) return null;
 
         if (ServerOf(link.Query) is not { } server) return null;
 

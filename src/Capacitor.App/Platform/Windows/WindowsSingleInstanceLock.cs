@@ -75,7 +75,12 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
         // The running copy is a background process, which Windows forbids from taking the
         // foreground unless the process the user just started grants it.
         AllowSetForegroundWindow(AsfwAny);
-        if (uninstall || link is null || !SendLink($"{name}.links", link)) (uninstall ? uninstallRequest : showRequest).Set();
+        if (uninstall || link is null) {
+            (uninstall ? uninstallRequest : showRequest).Set();
+        } else if (!SendLink($"{name}.links", link)) {
+            showRequest.Set();
+            OpenOnTheWeb(link);
+        }
         showRequest.Dispose();
         uninstallRequest.Dispose();
         mutex.Dispose();
@@ -109,7 +114,7 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
         return length == 0 ? null : Encoding.UTF8.GetString(buffer, 0, length);
     }
 
-    // False when the running copy does not take links, so the launch falls back to showing its window.
+    // False when the running copy does not take links: it is shown, and the link opens on the web.
     static bool SendLink(string pipeName, string link) {
         try {
             using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);

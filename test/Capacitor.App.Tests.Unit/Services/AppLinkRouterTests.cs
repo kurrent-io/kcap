@@ -44,7 +44,7 @@ public class AppLinkRouterTests {
     public async Task Anything_but_a_well_formed_link_does_not_parse() {
         foreach (var url in new[] {
                      $"https://acme.kcap.ai/sessions/{SessionId}", $"kcap://teams/t1?{ServerParam}", $"kcap://sessions/?{ServerParam}",
-                     $"kcap://sessions/a/b?{ServerParam}", $"kcap://sessions/a%2Fb?{ServerParam}", "kcap://sessions/s1",
+                     $"kcap://sessions/a/b?{ServerParam}", "kcap://sessions/s1",
                      "kcap://sessions/s1?server=file%3A%2F%2F%2Fetc", "kcap://sessions/s1?server=not-a-url", "kcap://open", "not a url",
                  })
             await Assert.That(AppLink.Parse(url)).IsNull().Because(url);
@@ -101,8 +101,11 @@ public class AppLinkRouterTests {
 
         rig.Router.Open("kcap://pages/p%201?server=https%3A%2F%2Fhost%2Fbase");
         rig.Router.Open($"kcap://work-items/w1?{ServerParam}");
+        rig.Router.Open($"kcap://agents/a%2Fb?{ServerParam}");
 
-        await Assert.That(rig.Browser.Opened).IsEquivalentTo(["https://host/base/pages/p%201?open=web", "https://acme.kcap.ai/work-items/w1?open=web"]);
+        await Assert.That(rig.Browser.Opened).IsEquivalentTo([
+            "https://host/base/pages/p%201?open=web", "https://acme.kcap.ai/work-items/w1?open=web", "https://acme.kcap.ai/agents/a%2Fb?open=web",
+        ]);
     }
 
     [Test]

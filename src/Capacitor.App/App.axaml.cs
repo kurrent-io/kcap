@@ -261,6 +261,7 @@ public partial class App : Application {
     readonly Subject<Unit> _experimentalSaved = new();
     // kcap:// links from the launch, a later launch and the operating system, held until the main window can open them.
     readonly HeldLinks _appLinks = new();
+    Action<string>? _appLinksDuringSetup;
     /// Sessions with a workspace open in the main window; notification leases establish access
     /// to every session, so established access alone does not mean open.
     readonly BehaviorSubject<IReadOnlySet<string>> _openSessions = new(FrozenSet<string>.Empty);
@@ -459,12 +460,22 @@ public partial class App : Application {
             };
     }
 
+    // Setup can take as long as the user likes, and has no profile to open an item in until it is done.
+    void SendAppLinksToTheWebDuringSetup() {
+        var web = new AppLinkRouter(new ShellUrlOpener(), () => null, _ => false, _ => false, _ => false);
+        _appLinksDuringSetup = link => web.Open(link);
+        _appLinks.Listen(_appLinksDuringSetup);
+    }
+
     // Opens a link once the main window is up, after any update hand-over, so it lands on the window the user sees.
     async Task OpenAppLinksAsync(AppLinkRouter router) {
         await _updateHandedOver.Task;
-        Dispatcher.UIThread.Post(() => _appLinks.Listen(link => Dispatcher.UIThread.Post(() => {
-            if (!_shutdownStarted) router.Open(link);
-        })));
+        Dispatcher.UIThread.Post(() => {
+            _appLinks.Ignore(_appLinksDuringSetup);
+            _appLinks.Listen(link => Dispatcher.UIThread.Post(() => {
+                if (!_shutdownStarted) router.Open(link);
+            }));
+        });
     }
 
     // A failed startup latches the coordinator but keeps it, and a quit latches it too: showing a
@@ -516,6 +527,7 @@ public partial class App : Application {
             var (gate, profiles) = await ResolveAndEvaluateGateAsync(_config, _foreignHttp.GetRequiredService<TokenStore>(), _serverEnv, _localRoot, _time, _shutdown.Token);
             var gateTook = _time.GetElapsedTime(gateStarted);
             var showWizard = ShouldShowWizard(gate, desktop.Args, Program.FirstRunAfterInstall);
+            if (showWizard) SendAppLinksToTheWebDuringSetup();
             TimeSpan? graphTook = null;
             await RunWizardThenBuildGraphAsync(
                 gate, profiles, showWizard,
