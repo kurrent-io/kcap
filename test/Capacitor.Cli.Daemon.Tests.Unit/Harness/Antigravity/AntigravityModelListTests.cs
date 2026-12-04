@@ -12,30 +12,38 @@ public class AntigravityModelListTests {
     static readonly AntigravityModelList List = new("/home/u", NullLogger.Instance);
 
     [Test]
-    public async Task Each_id_and_label_line_becomes_an_option() {
+    public async Task The_effort_variants_of_a_model_become_one_option() {
         var models = List.Parse(
             "gemini-4-neon-high\tGemini 4 Neon (High)\n"
-          + "claude-opus-5-5-high\tClaude Opus 5.5 (High)\n"
-          + "gpt-oss-120b-medium\tGPT-OSS 120B (Medium)\n");
+          + "gemini-4-neon-xhigh\tGemini 4 Neon (XHigh)\n"
+          + "gemini-4-neon-low\tGemini 4 Neon (Low)\n"
+          + "claude-opus-5-5-medium\tClaude Opus 5.5 (Medium)\n");
 
         await Assert.That(models!.SequenceEqual([
-            new VendorModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)"),
-            new VendorModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
-            new VendorModelOption("gpt-oss-120b-medium", "GPT-OSS 120B (Medium)"),
+            new VendorModelOption("gemini-4-neon", "Gemini 4 Neon", ["low", "high", "xhigh"]),
+            new VendorModelOption("claude-opus-5-5", "Claude Opus 5.5", ["medium"]),
         ])).IsTrue();
     }
 
-    /// <summary>The terminal shape: columns aligned with spaces rather than a TAB.</summary>
+    /// <summary>agy refuses <c>--effort</c> for a model it lists without variants. The columns are
+    /// space-aligned here, the shape a terminal gets rather than a pipe.</summary>
     [Test]
-    public async Task Space_aligned_columns_parse_alike() {
+    public async Task A_model_listed_without_variants_takes_no_effort() {
         var models = List.Parse(
             "gemini-4-neon-high             Gemini 4 Neon (High)\n"
           + "gemini-pro-orchestrator-argon  Orchestrator (Argon)\n");
 
         await Assert.That(models!.SequenceEqual([
-            new VendorModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)"),
-            new VendorModelOption("gemini-pro-orchestrator-argon", "Orchestrator (Argon)"),
+            new VendorModelOption("gemini-4-neon", "Gemini 4 Neon", ["high"]),
+            new VendorModelOption("gemini-pro-orchestrator-argon", "Orchestrator (Argon)", []),
         ])).IsTrue();
+    }
+
+    /// <summary>With no variant anywhere in the list, nothing says which models take an effort.</summary>
+    [Test]
+    public async Task A_list_without_any_variant_says_nothing_about_effort() {
+        await Assert.That(List.Parse("gemini-3.5-flash\tGemini 3.5 Flash\n")!.Single())
+            .IsEqualTo(new VendorModelOption("gemini-3.5-flash", "Gemini 3.5 Flash"));
     }
 
     [Test]
@@ -49,7 +57,7 @@ public class AntigravityModelListTests {
     public async Task Progress_and_error_text_is_not_a_model() {
         var models = List.Parse("Fetching available models...\r\ngemini-4-neon-high\tGemini 4 Neon (High)\r\n");
 
-        await Assert.That(models!.Single().Value).IsEqualTo("gemini-4-neon-high");
+        await Assert.That(models!.Single().Value).IsEqualTo("gemini-4-neon");
     }
 
     [Test]

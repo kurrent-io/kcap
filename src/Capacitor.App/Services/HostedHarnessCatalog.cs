@@ -7,7 +7,8 @@ public sealed record HarnessOption(string Vendor, string Label, string Transport
 
 /// One curated model suggestion for the combined harness+model picker. Slug is what the wire
 /// carries verbatim; Label is the picker's friendly name.
-public sealed record ModelChoice(string Slug, string Label);
+/// Efforts null means the catalog does not say which levels the model takes.
+public sealed record ModelChoice(string Slug, string Label, IReadOnlyList<string>? Efforts = null);
 
 public sealed record PermissionModeChoice(string Token, string Label);
 
@@ -114,6 +115,10 @@ public static class HostedHarnessCatalog {
     /// picker's Default entry (null on the wire) hands the choice back to the harness. Lives here
     /// beside the model catalog so the launch vocabularies have one authority.
     public static readonly IReadOnlyList<string> EffortLadder = ["low", "medium", "high", "xhigh", "max"];
+
+    /// The levels to offer for a model: the ones <paramref name="listed"/> names for it, else the whole ladder.
+    public static IReadOnlyList<string> EffortsFor(IReadOnlyList<ModelChoice> listed, string model) =>
+        listed.FirstOrDefault(m => string.Equals(m.Slug, model, StringComparison.OrdinalIgnoreCase))?.Efforts ?? EffortLadder;
 
     /// Shared chip/flyout word for "omit from the wire — let the harness decide". Not "Auto":
     /// that label is Claude's permission mode, a different control.

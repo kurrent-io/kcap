@@ -884,6 +884,12 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
                 if (ShouldClearSelection(SelectedVendor, SelectedModel, pair.Prev, pair.Next)) SelectedModel = "";
             })
             .DisposeWith(_disposables);
+        this.WhenAnyValue(x => x.SelectedModel, x => x.SelectedEffort, x => x.EffectiveModelCatalog)
+            .Subscribe(_ => {
+                if (SelectedEffort is { } effort && !HostedHarnessCatalog.EffortsFor(ModelChoicesFor(SelectedVendor), SelectedModel).Contains(effort))
+                    SelectedEffort = null;
+            })
+            .DisposeWith(_disposables);
 
         // A throw from viewerId (e.g. a claims-file read fault) is a missed visibility recompute,
         // never a fault that kills this OAPH's subscription forever (RemoteAgentsService's
