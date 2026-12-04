@@ -128,8 +128,8 @@ public class NpmRegistryClientTests : IDisposable {
     }
 
     /// <summary>The registered client sends npm's own token for the profile's https registry, read from the home's
-    /// <c>.npmrc</c>; the user-config variables are cleared so the developer's own file cannot answer. The stub
-    /// registry speaks plain http, which never carries a token, so the request is caught at the handler instead.</summary>
+    /// <c>.npmrc</c>; the user-config variables are cleared so the developer's own file cannot answer. The request
+    /// is caught at the handler, since only https carries a token.</summary>
     [Test, NotInParallel]
     public async Task The_registry_token_in_npmrc_goes_with_the_request() {
         using var lower = EnvScope.Exclusive("npm_config_userconfig", null);

@@ -8,9 +8,11 @@ namespace Capacitor.Cli.Core.Http;
 public static class NpmrcAuthToken {
     const string Suffix = ":_authToken";
 
-    /// <summary>Reads the file npm reads: <c>npm_config_userconfig</c> when set, otherwise <c>~/.npmrc</c>.</summary>
+    /// <summary>Reads the file npm reads: <c>npm_config_userconfig</c> when set, a leading <c>~/</c> under the home,
+    /// otherwise <c>~/.npmrc</c>.</summary>
     public static string? Read(Uri request, UserHome home, Func<string, string?> env) {
         var path = Named(env("npm_config_userconfig")) ?? Named(env("NPM_CONFIG_USERCONFIG")) ?? Path.Combine(home.Path, ".npmrc");
+        if (path.Length >= 2 && path[0] == '~' && path[1] is '/' or '\\') path = Path.Combine(home.Path, path[2..]);
 
         try {
             return Find(request, File.ReadAllText(path), env);
@@ -31,8 +33,9 @@ public static class NpmrcAuthToken {
             var equals = line.IndexOf('=');
             if (equals < 0 || line[0] is ';' or '#') continue;
 
-            var key = line[..equals].Trim();
-            if (!key.StartsWith("//", StringComparison.Ordinal) || !key.EndsWith(Suffix, StringComparison.Ordinal)) continue;
+            // npm expands ${VAR} in keys as in values.
+            var key = Expand(line[..equals].Trim(), env);
+            if (key is null || !key.StartsWith("//", StringComparison.Ordinal) || !key.EndsWith(Suffix, StringComparison.Ordinal)) continue;
 
             // npm keeps //host/repo/ and //host/repo apart and tries the slashed one first, the longer key.
             var scope = HostLowered(key[..^Suffix.Length]);
