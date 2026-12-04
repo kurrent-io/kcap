@@ -292,6 +292,8 @@ public sealed class ClaudeHookCommand(
             if (evt is { Open: WorkspaceOpen.Join, Dir: { } destination }
              && await IsSessionExcludedAsync(profiles.Effective, CwdBody(destination), budget)) return 0;
 
+            if (evt.Open is WorkspaceOpen.Turn) await EnsurePromptWatcherAsync(evt, body, budget);
+
             // An open blocks the prompt or the agent's next tool, so it never waits on the server; the
             // turn's Stop and the other hooks' drains post what it closed.
             if (evt.Open is { } mode) await spans.OpenAsync(evt.SessionId, evt.Dir, mode, budget.Remaining, drain: false);
@@ -301,6 +303,20 @@ public sealed class ClaudeHookCommand(
         } catch {
             return 0;
         }
+    }
+
+    /// <summary>Starts the session's watcher when none records it. A SessionStart the host cancels before
+    /// it reaches its watcher leaves the session unrecorded, and the prompt is the next hook to see it;
+    /// with a watcher already running this is a liveness check.</summary>
+    async Task EnsurePromptWatcherAsync(ClaudeWorkspaceSpanEvent evt, string body, HookBudget budget) {
+        try {
+            if (JsonNode.Parse(body)?["transcript_path"]?.GetValue<string>() is not { Length: > 0 } transcriptPath) return;
+
+            await watchers.EnsureWatcherRunning(evt.SessionId, transcriptPath, agentId: null, cwd: evt.Dir, handOffWithin: budget.Remaining);
+        } catch {
+            // The span still opens: it is the reason this hook runs.
+        }
+        HookTiming.Mark("watcher");
     }
 
     /// <summary>
