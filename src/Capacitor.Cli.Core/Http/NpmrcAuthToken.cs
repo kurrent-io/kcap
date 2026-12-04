@@ -41,6 +41,7 @@ public static class NpmrcAuthToken {
 
             // npm keeps //host/repo/ and //host/repo apart and tries the slashed one first, the longer key.
             var scope = HostLowered(key[..^Suffix.Length]);
+            if (scope.Length <= 2 || scope[2] == '/') continue;
             if (target.StartsWith(scope, StringComparison.Ordinal) && (scope.EndsWith('/') || target[scope.Length] == '/'))
                 scopes[scope] = line[(equals + 1)..];
         }

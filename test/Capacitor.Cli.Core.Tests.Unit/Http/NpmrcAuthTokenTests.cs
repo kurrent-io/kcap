@@ -44,6 +44,8 @@ public class NpmrcAuthTokenTests {
     [Arguments("https://npm.example.com/", "//NPM.example.com:_authToken=host-only", "host-only")]
     [Arguments("https://npm.example.com/", "//${NPM_HOST}/:_authToken=host-from-env", "host-from-env")]
     [Arguments("https://npm.example.com/", "//${UNSET}/:_authToken=unset-host", null)]
+    [Arguments("https://npm.example.com/", "//:_authToken=hostless", null)]
+    [Arguments("https://npm.example.com/", "//${UNSET?}/:_authToken=hostless-after-expansion", null)]
     public async Task The_most_specific_entry_for_the_registry_supplies_the_token(string registry, string npmrc, string? expected) =>
         await Assert.That(NpmrcAuthToken.Find(new Uri(registry), npmrc, Env)).IsEqualTo(expected);
 
