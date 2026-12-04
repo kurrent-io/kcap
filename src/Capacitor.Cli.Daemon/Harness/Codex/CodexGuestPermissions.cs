@@ -38,6 +38,9 @@ internal static class CodexGuestPermissions {
             "-c", "shell_environment_policy.inherit=\"core\"",
             "-c", "shell_environment_policy.ignore_default_excludes=false",
             "-c", "shell_environment_policy.experimental_use_profile=false",
+            // A shell snapshot replays the owner's login-shell functions and aliases into every command.
+            "-c", "features.shell_snapshot=false",
+            "-c", "features.shell_snapshot_v2=false",
             .. extras.Count == 0 ? (string[])[] : ["-c", $"shell_environment_policy.set={{{string.Join(',', extras)}}}"],
         ];
     }
