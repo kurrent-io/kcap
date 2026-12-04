@@ -113,6 +113,16 @@ public class ClaudeReadOnlyPostureTests {
         await Assert.That(File.ReadAllLines(calls).Length).IsEqualTo(2);
     }
 
+    /// <summary>Claude 2.1.309 offers `EndConversation` only to its interactive `cli` entrypoint, and no deny rule or
+    /// `--tools` list removes it; called, it ends the chat while the process lives on refusing input. A guest runs under
+    /// an entrypoint of its own, which kcap reads as interactive and Claude as no special host.</summary>
+    [Test]
+    public async Task A_read_only_launch_runs_under_an_entrypoint_that_offers_no_end_conversation() {
+        var env = NewLauncher().BuildArgs(Context(AgentPostures.ReadOnly)).Env;
+
+        await Assert.That(env!["CLAUDE_CODE_ENTRYPOINT"]).IsEqualTo("kcap-guest");
+    }
+
     /// <summary>The claude.ai connectors and an IDE connection are tool sources of their own: the guest's environment turns
     /// both off.</summary>
     [Test]

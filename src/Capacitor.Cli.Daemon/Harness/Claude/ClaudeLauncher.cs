@@ -96,10 +96,13 @@ internal sealed partial class ClaudeLauncher(
     static bool OffersDontAsk(string? help) => help?.Contains($"\"{ClaudePermissionModes.DontAsk}\"", StringComparison.Ordinal) == true;
 
     /// <summary>Tool sources a read-only launch turns off that <c>--strict-mcp-config</c> does not cover: Claude in Chrome
-    /// (added from the user's settings), claude.ai connectors and an IDE connection.</summary>
+    /// (added from the user's settings), claude.ai connectors and an IDE connection. And an entrypoint of the guest's own:
+    /// Claude offers <c>EndConversation</c> only to its <c>cli</c> entrypoint, past any deny rule or <c>--tools</c> list,
+    /// and a chat it ends refuses all input while the process lives on. kcap reads this entrypoint as interactive.</summary>
     static readonly IReadOnlyDictionary<string, string> ReadOnlyEnv = new Dictionary<string, string>(StringComparer.Ordinal) {
         ["ENABLE_CLAUDEAI_MCP_SERVERS"]  = "false",
         ["CLAUDE_CODE_AUTO_CONNECT_IDE"] = "false",
+        ["CLAUDE_CODE_ENTRYPOINT"]       = "kcap-guest",
     };
 
     /// <summary>In-process servers that <c>--strict-mcp-config</c> does not cover: Claude in Chrome, added from the user's
