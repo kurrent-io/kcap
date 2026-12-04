@@ -1,7 +1,6 @@
 using System.Collections.Frozen;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
-using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.VisualTree;
 using Capacitor.App.Services;
@@ -11,14 +10,16 @@ using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Client.GroupChats;
 using Capacitor.Remote.Models;
+using NSubstitute;
 using Microsoft.Extensions.Time.Testing;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 using static Capacitor.App.Tests.Unit.WorkspaceFixtures;
 
 namespace Capacitor.App.Tests.Unit.Views;
 
-/// A solo hosted session's side pane offers to bring in another agent, with named rows to ask it or let it continue.
+/// A solo hosted session's side pane offers to bring in another agent; letting it continue the work is confirmed first.
 public class BringInCardSmokeTests {
     sealed class Host : IAsyncDisposable {
         public readonly GroupChatRig Rig = new(listedGroup: null);
@@ -66,19 +67,32 @@ public class BringInCardSmokeTests {
         }
     }
 
+    /// What a click runs: the command the view bound to the button.
+    static void Click(Button button) => button.Command!.Execute(button.CommandParameter);
+
+    /// The card's Continue row opens the pick, whose Next asks before anything happens; only the confirm starts the group.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task The_card_offers_both_rows_named() => RunOnUiAsync(async () => {
+    public Task Continuing_from_the_card_asks_before_it_starts() => RunOnUiAsync(async () => {
         await using var host = new Host();
+        host.Rig.Client.CreateAsync(default!, default).ReturnsForAnyArgs(Task.FromResult(new GroupChatCall<GroupChatWriteResponseDto>(
+            GroupChatCallKind.Ok, new() { GroupId = "g1", ParticipantId = "p2" })));
         await host.ShowAsync();
+        var row = host.Find<Button>("BringInContinueButton");
+        row.Flyout!.ShowAt(row);
+        AppearanceScope.Pump(host.Window);
+        var panel = (ContinueWithFlyout)((Flyout)row.Flyout).Content!;
+        Button InPanel(string name) => panel.GetVisualDescendants().OfType<Button>().First(b => b.Name == name);
 
-        await Assert.That(host.Find<StackPanel>("BringInSection").IsEffectivelyVisible).IsTrue();
-        var ask = host.Find<Button>("BringInAskButton");
-        var cont = host.Find<Button>("BringInContinueButton");
-        await Assert.That((ask.IsEffectivelyVisible, cont.IsEffectivelyVisible)).IsEqualTo((true, true));
-        await Assert.That(AutomationProperties.GetName(cont)).IsEqualTo("Let another agent continue the work; this agent leaves");
-        var texts = host.Find<StackPanel>("BringInSection").GetVisualDescendants().OfType<TextBlock>().Select(t => t.Text).ToList();
-        await Assert.That(texts).Contains(BringInAgentViewModel.Eyebrow);
-        await Assert.That(texts).Contains(BringInAgentViewModel.Line);
+        Click(InPanel("ContinueButton"));
+        AppearanceScope.Pump(host.Window);
+
+        await Assert.That(InPanel("ConfirmContinueButton").IsEffectivelyVisible).IsTrue();
+        await host.Rig.Client.DidNotReceiveWithAnyArgs().CreateAsync(default!, default);
+
+        Click(InPanel("ConfirmContinueButton"));
+        await WaitUntilAsync(() => { AppearanceScope.Pump(host.Window); return host.Rig.Client.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.CreateAsync)); },
+            what: "the create");
+        row.Flyout.Hide();
     });
 }
