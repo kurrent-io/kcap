@@ -138,6 +138,10 @@ public class WorkContextViewSmokeTests {
             Dispatcher.UIThread.RunJobs();
             host.Window.UpdateLayout();
             var copy = host.Window.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "PageCopyLink");
+            // The pointer goes onto the menu item, as a user's must: left where the right-click put it, the row can still
+            // read hovered, and a copy onto a hovered row keeps "Copied" until the pointer leaves.
+            host.Window.MouseMove(copy.TranslatePoint(new Point(copy.Bounds.Width / 2, copy.Bounds.Height / 2), host.Window)!.Value);
+            await Assert.That(row.IsPointerOver).IsFalse();
             copy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
             Dispatcher.UIThread.RunJobs();
             await Assert.That(await host.Window.Clipboard!.TryGetTextAsync()).IsEqualTo("https://kcap.test/pages/p1");
