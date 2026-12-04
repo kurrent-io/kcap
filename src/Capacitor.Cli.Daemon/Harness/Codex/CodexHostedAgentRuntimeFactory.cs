@@ -222,7 +222,8 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
             // thread/resume instead of thread/start (and the orchestrator suppresses the second
             // SessionStarted, since the resumed thread keeps its canonical id).
             ResumeSessionId: ctx.ResumeSessionId,
-            CutTurnId: ctx.CutTurnId);
+            CutTurnId: ctx.CutTurnId,
+            ConfinedByProfile: ctx.Posture == Core.GroupChats.AgentPostures.ReadOnly);
 
         CodexAppServerSpawn spawn = (seed, _) =>
             _spawnFactory(_launcher.CliPath, appServerArgs, seed, ctx.Worktree.Path, env, removeEnv, _config, _loggerFactory);
@@ -277,6 +278,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         CodexPosture = ctx.CodexPosture,
         ContextServer = ctx.ContextServer,
         Posture       = ctx.Posture,
+        AttachmentsDirectory = ctx.AttachmentsDirectory,
     };
 
     internal static Dictionary<string, string> BuildEnv(RuntimeStartContext ctx, bool emitEnvelopeTranscript) {

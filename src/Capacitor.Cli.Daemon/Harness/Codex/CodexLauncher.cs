@@ -233,14 +233,9 @@ internal sealed partial class CodexLauncher(
             args.Add(Guid.TryParse(resumeId, out var resumeGuid) ? resumeGuid.ToString("D") : resumeId);
         }
 
-        args.AddRange([
-            "--cd",
-            ctx.Worktree.Path,
-            "--sandbox",
-            sandbox,
-            "--ask-for-approval",
-            approval
-        ]);
+        args.AddRange(["--cd", ctx.Worktree.Path]);
+        if (!IsReadOnly(ctx)) args.AddRange(["--sandbox", sandbox]);
+        args.AddRange(["--ask-for-approval", approval]);
 
         AddReviewerArg(args, ctx);
         SkipUpdateCheck(args);
@@ -270,6 +265,7 @@ internal sealed partial class CodexLauncher(
         } else if (IsReadOnly(ctx)) {
             args.AddRange(["--disable", "apps"]);
             DisableAmbientMcpServers(args, ctx, [TerminalUiServer]);
+            args.AddRange(GuestPermissions(ctx));
         }
 
         AddContextServer(args, ctx, appServer: false);
@@ -321,7 +317,10 @@ internal sealed partial class CodexLauncher(
         SkipUpdateCheck(args);
 
         if (ctx.IsReviewFlow) AppendMcpIsolationArgs(args, ctx, appServer: true);
-        else if (IsReadOnly(ctx)) DisableAmbientMcpServers(args, ctx, []);
+        else if (IsReadOnly(ctx)) {
+            DisableAmbientMcpServers(args, ctx, []);
+            args.AddRange(GuestPermissions(ctx));
+        }
 
         AddContextServer(args, ctx, appServer: true);
 
@@ -331,6 +330,12 @@ internal sealed partial class CodexLauncher(
     }
 
     static bool IsReadOnly(LauncherContext ctx) => ctx.Posture == AgentPostures.ReadOnly;
+
+    IReadOnlyList<string> GuestPermissions(LauncherContext ctx) =>
+        CodexGuestPermissions.Args(
+            config.Home.Path, ctx.Worktree.Path,
+            config.Binaries.Resolve(CliPath) ?? (Path.IsPathRooted(CliPath) ? CliPath : null),
+            ctx.AttachmentsDirectory);
 
     /// <summary>Codex runs MCP tools outside its sandbox, so a read-only agent may reach only its reserved server: every
     /// other server the launch would load is disabled, plus <paramref name="unlisted"/>, which the listing cannot

@@ -9,6 +9,7 @@ using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Services.ContextLog;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Microsoft.Extensions.Logging.Abstractions;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Codex;
 
@@ -21,7 +22,7 @@ public class CodexReadOnlyPostureTests {
 
     const string OwnKcap = "/opt/kcap/bin/kcap";
 
-    static DaemonConfig Config => new() { CodexPath = "codex", CapacitorPath = OwnKcap };
+    DaemonConfig Config => new() { CodexPath = "codex", CapacitorPath = OwnKcap, Home = Home, Binaries = TestBinaries.None };
 
     string Worktree => Home.CreateDir("wt");
 
@@ -136,10 +137,65 @@ public class CodexReadOnlyPostureTests {
 
         await Assert.That(listed).IsFalse();
         await Assert.That(DisableTable(args)).IsNull();
+        await Assert.That(args.Any(a => a.StartsWith("default_permissions=", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(args).DoesNotContain("web_search=\"disabled\"");
     }
 
+    static string? Filesystem(string[] args) =>
+        args.FirstOrDefault(a => a.StartsWith($"permissions.{CodexGuestPermissions.Profile}.filesystem=", StringComparison.Ordinal));
+
+    /// <summary>Codex's read-only sandbox reads the whole disk and its web search opens any URL, so what a guest reads could
+    /// leave in one. A guest runs under its own permissions profile: the disk outside the home, the worktree and the
+    /// attachments it is given, and no web search.</summary>
     [Test]
-    public async Task A_pty_read_only_launch_passes_the_read_only_sandbox() {
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_read_only_launch_reads_only_outside_the_home_and_in_its_own_tree(bool appServer) {
+        var attachments = Home.CreateDir("store", "attachments");
+
+        var args = Build(Launcher(_ => []), Ctx(AgentPostures.ReadOnly) with { AttachmentsDirectory = attachments }, appServer);
+
+        await Assert.That(args).Contains($"default_permissions=\"{CodexGuestPermissions.Profile}\"");
+        await Assert.That(args).Contains("web_search=\"disabled\"");
+        var filesystem = Filesystem(args)!;
+        await Assert.That(filesystem).Contains("\":root\"=\"read\"");
+        await Assert.That(filesystem).Contains($"\"{Home.Path}\"=\"deny\"");
+        await Assert.That(filesystem).Contains("\":project_roots\"=\"read\"");
+        await Assert.That(filesystem).Contains($"\"{(string)attachments}\"=\"read\"");
+    }
+
+    /// <summary>Codex re-executes its own binary inside the sandbox, so each directory on the launch path's symlink chain
+    /// stays readable even when the home is not.</summary>
+    [Test]
+    public async Task Every_directory_on_the_codex_symlink_chain_is_readable() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need privileges on Windows");
+        var release = Home.CreateDir("pkg", "releases", "1.0", "bin");
+        File.WriteAllText(Path.Join(release, "codex"), "");
+        Directory.CreateSymbolicLink(Home.PathTo("pkg", "current"), Path.Join("releases", "1.0"));
+        var bin = Home.CreateDir("bin");
+        File.CreateSymbolicLink(Path.Join(bin, "codex"), Home.PathTo("pkg", "current", "bin", "codex"));
+
+        var dirs = CodexGuestPermissions.ExecutableDirectories(Path.Join(bin, "codex"));
+
+        await Assert.That(dirs).IsEquivalentTo(new[] { (string)bin, Home.PathTo("pkg"), (string)release }, CollectionOrdering.Matching);
+    }
+
+    /// <summary>A linked worktree keeps its history in the main repository's git directory, which stays readable.</summary>
+    [Test]
+    public async Task A_linked_worktrees_git_store_is_readable() {
+        var common = Home.CreateDir("repo", ".git");
+        var gitDir = Home.CreateDir("repo", ".git", "worktrees", "wt");
+        File.WriteAllText(Path.Join(gitDir, "commondir"), "../..\n");
+        var tree = Home.CreateDir("trees", "wt");
+        File.WriteAllText(Path.Join(tree, ".git"), $"gitdir: {(string)gitDir}\n");
+
+        await Assert.That(CodexGuestPermissions.GitCommonDirectory(tree)).IsEqualTo((string)common);
+        await Assert.That(CodexGuestPermissions.GitCommonDirectory(Home.CreateDir("plain"))).IsNull();
+    }
+
+    /// <summary>A legacy sandbox replaces the permissions profile, so a guest's terminal launch passes none.</summary>
+    [Test]
+    public async Task A_pty_read_only_launch_is_confined_by_its_profile_not_the_legacy_sandbox() {
         var launcher = Launcher(_ => []);
         CodexHooksWriter.Install(launcher.Paths.UserHooksJson);
         var pty     = new SpyPtyProcessFactory();
@@ -149,19 +205,22 @@ public class CodexReadOnlyPostureTests {
         var outcome = await start.Runtime.SetPostureAsync(AgentPostures.Write, CancellationToken.None);
         await start.Runtime.DisposeAsync();
 
-        await Assert.That(ArgAfter(pty.LastArgs!, "--sandbox")).IsEqualTo("read-only");
+        await Assert.That(pty.LastArgs!).DoesNotContain("--sandbox");
+        await Assert.That(pty.LastArgs!).Contains($"default_permissions=\"{CodexGuestPermissions.Profile}\"");
         await Assert.That(ArgAfter(pty.LastArgs!, "--ask-for-approval")).IsEqualTo("never");
         await Assert.That(launcher.DisablesApprovalPrompts(Ctx(AgentPostures.ReadOnly))).IsTrue();
         await Assert.That(outcome).IsEqualTo(AgentPostureOutcomes.RelaunchRequired);
     }
 
     /// The thread's MCP servers are fixed when it starts, so neither direction can change without a relaunch: read-only
-    /// needs the ambient servers gone, and write needs them back.
+    /// needs the ambient servers gone, and write needs them back. A read-only thread sends no legacy sandbox, which
+    /// would replace its permissions profile.
     [Test]
     [NotInParallel]
-    [Arguments(AgentPostures.ReadOnly, AgentPostures.Write, "readOnly", "never")]
-    [Arguments(AgentPostures.Write, AgentPostures.ReadOnly, "workspaceWrite", "on-request")]
-    public async Task An_app_server_posture_change_needs_a_relaunch(string launched, string target, string sandboxType, string approval) {
+    [Arguments(AgentPostures.ReadOnly, AgentPostures.Write, null, null, "never")]
+    [Arguments(AgentPostures.Write, AgentPostures.ReadOnly, "workspace-write", "workspaceWrite", "on-request")]
+    public async Task An_app_server_posture_change_needs_a_relaunch(
+            string launched, string target, string? threadSandbox, string? sandboxType, string approval) {
         var launcher = Launcher(_ => [new("kcap-plans")]);
         CodexHooksWriter.Install(launcher.Paths.UserHooksJson);
         await using var fake = new FakeCodexAppServer();
@@ -171,7 +230,7 @@ public class CodexReadOnlyPostureTests {
             spawnedWith = args;
             return Task.FromResult<(CodexAppServerConnection, IAcpProcess)>((fake.ConnectClient(), new FakeProcess()));
         };
-        var config = new DaemonConfig { CodexPath = "codex", CapacitorPath = OwnKcap, Version = "0.146.0", Home = Home };
+        var config = new DaemonConfig { CodexPath = "codex", CapacitorPath = OwnKcap, Version = "0.146.0", Home = Home, Binaries = TestBinaries.None };
         var resolution = CodexTransportResolution.Resolve(1, true, () => "0.146.0");
         config.CodexResolution = config.AcknowledgedCodexResolution = resolution;
         var factory = new CodexHostedAgentRuntimeFactory(launcher, new SpyPtyFactory(), config, NullLoggerFactory.Instance,
@@ -183,6 +242,7 @@ public class CodexReadOnlyPostureTests {
         await start.Runtime.DisposeAsync();
 
         await Assert.That(outcome).IsEqualTo(AgentPostureOutcomes.RelaunchRequired);
+        await Assert.That(fake.LastThreadStartSandbox).IsEqualTo(threadSandbox);
         await Assert.That(fake.LastTurnSandboxType).IsEqualTo(sandboxType);
         await Assert.That(fake.LastTurnApprovalPolicy).IsEqualTo(approval);
         await Assert.That(spawnedWith!.Any(a => a.StartsWith("mcp_servers={", StringComparison.Ordinal)))

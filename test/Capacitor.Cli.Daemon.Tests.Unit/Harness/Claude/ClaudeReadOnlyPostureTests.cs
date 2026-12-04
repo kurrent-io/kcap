@@ -24,13 +24,21 @@ public class ClaudeReadOnlyPostureTests {
         Home.CreateDir("state"), ContextBridgeFiles.Write(Home.CreateDir("state"), "http://127.0.0.1:1/t"),
         [ContextServerWire.ReadLog, ContextServerWire.PostReply]);
 
-    ClaudeLauncher NewLauncher(string? help = HelpWithNoChrome) => new(
+    ClaudeLauncher NewLauncher(string? help = Help2_1_309) => new(
         new DaemonConfig { ClaudePath = "claude", ServerUrl = "", CapacitorPath = OwnKcap }, TestHarnesses.Under(Home),
         NullLogger<ClaudeLauncher>.Instance) { ReadHelp = _ => help };
 
     /// <summary>Claude 2.1.309's own lines for the flag, from `claude --help`.</summary>
     const string HelpWithNoChrome = "  --chrome                              Enable Claude in Chrome integration\n"
                                   + "  --no-chrome                           Disable Claude in Chrome integration\n";
+
+    /// <summary>Claude 2.1.309's permission-mode lines, from `claude --help`.</summary>
+    const string PermissionModes = "  --permission-mode <mode>              Permission mode to use for the session\n"
+                                 + "                                        (choices: \"acceptEdits\", \"auto\",\n"
+                                 + "                                        \"bypassPermissions\", \"manual\",\n"
+                                 + "                                        \"dontAsk\", \"plan\")\n";
+
+    const string Help2_1_309 = HelpWithNoChrome + PermissionModes;
 
     LauncherContext Context(string? posture, string? permissionMode = null, bool contextServer = true) =>
         new(AgentId: "guest-1", SourceRepoPath: Worktree, Worktree: new WorktreeInfo(Worktree, "wt", Worktree),
@@ -151,7 +159,20 @@ public class ClaudeReadOnlyPostureTests {
     public async Task A_read_only_launch_never_loosens_permissions(string? requested) {
         var args = Args(AgentPostures.ReadOnly, requested);
 
-        await Assert.That(ValuesAfter(args, "--permission-mode")).IsEquivalentTo(["manual"]);
+        await Assert.That(ValuesAfter(args, "--permission-mode")).IsEquivalentTo(["dontAsk"]);
+    }
+
+    /// <summary>A guest's reads outside its tree are refused, not asked: no prompt from a guest may reach the owner.
+    /// `dontAsk` denies whatever would prompt; the reserved server's tools stay allowed. A Claude whose help does not
+    /// list it keeps `manual`, which asks.</summary>
+    [Test]
+    [Arguments(Help2_1_309, "dontAsk")]
+    [Arguments(HelpWithNoChrome, "manual")]
+    [Arguments(null, "manual")]
+    public async Task A_read_only_launch_refuses_what_would_ask_where_claude_can(string? help, string mode) {
+        var args = NewLauncher(help).BuildArgs(Context(AgentPostures.ReadOnly)).Args;
+
+        await Assert.That(ValuesAfter(args, "--permission-mode")).IsEquivalentTo([mode]);
     }
 
     [Test]
@@ -212,7 +233,7 @@ public class ClaudeReadOnlyPostureTests {
         await start.Runtime.DisposeAsync();
 
         await Assert.That(pty.LastArgs!).Contains("--strict-mcp-config");
-        await Assert.That(ValueAfter(pty.LastArgs!, "--permission-mode")).IsEqualTo("manual");
+        await Assert.That(ValueAfter(pty.LastArgs!, "--permission-mode")).IsEqualTo("dontAsk");
         await Assert.That(ValueAfter(pty.LastArgs!, "--resume")).IsEqualTo("0b6e4a0e-3f5d-4c1e-9d55-0c3b1c1f2a77");
     }
 

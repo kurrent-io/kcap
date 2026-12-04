@@ -91,7 +91,9 @@ internal sealed partial class ClaudeLauncher(
         return help;
     }
 
-    bool OffersNoChrome() => ReadHelp(CliPath)?.Contains("--no-chrome", StringComparison.Ordinal) == true;
+    static bool OffersNoChrome(string? help) => help?.Contains("--no-chrome", StringComparison.Ordinal) == true;
+
+    static bool OffersDontAsk(string? help) => help?.Contains($"\"{ClaudePermissionModes.DontAsk}\"", StringComparison.Ordinal) == true;
 
     /// <summary>Tool sources a read-only launch turns off that <c>--strict-mcp-config</c> does not cover: Claude in Chrome
     /// (added from the user's settings), claude.ai connectors and an IDE connection.</summary>
@@ -265,10 +267,12 @@ internal sealed partial class ClaudeLauncher(
                 args.Add("--disallowedTools");
                 args.Add(ctx.Work == WorkLocation.BorrowedCwd || dontAsk ? WritingTools : "Agent");
             } else if (ctx.Posture == AgentPostures.ReadOnly) {
-                // Manual whatever was asked, so anything outside the allowlist still reaches the user's card. Not plan
-                // mode: it can block the reserved server's tools and ends a turn asking to leave plan mode.
+                // Whatever was asked: anything that would prompt (a read outside the tree) is refused, since no guest's
+                // prompt may reach the owner; the reserved server's tools are allowed below. A Claude without dontAsk asks.
+                // Not plan mode: it can block the reserved server's tools and ends a turn asking to leave plan mode.
+                var help = ReadHelp(CliPath);
                 args.Add("--permission-mode");
-                args.Add(ClaudePermissionModes.Manual);
+                args.Add(OffersDontAsk(help) ? ClaudePermissionModes.DontAsk : ClaudePermissionModes.Manual);
                 args.Add("--tools");
                 args.Add(ReadingTools);
                 args.Add("--disallowedTools");
@@ -276,7 +280,7 @@ internal sealed partial class ClaudeLauncher(
                 // Only the --mcp-config files load: no plugin, user or repository server. Claude in Chrome is not one of
                 // them, so it is denied above and, where the build takes it, switched off.
                 args.Add("--strict-mcp-config");
-                if (OffersNoChrome()) args.Add("--no-chrome");
+                if (OffersNoChrome(help)) args.Add("--no-chrome");
                 readOnlyEnv = ReadOnlyEnv;
                 if (ctx.ContextServer is null) {
                     args.Add("--mcp-config");
