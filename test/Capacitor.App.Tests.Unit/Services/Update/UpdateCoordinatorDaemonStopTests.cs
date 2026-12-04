@@ -117,8 +117,11 @@ public class UpdateCoordinatorDaemonStopTests {
         await Assert.That(h.Coordinator.ReadyVersion).IsEqualTo(Beta3.Version);
         await Assert.That(h.Coordinator.DaemonHandoff).IsEqualTo(DaemonHandoff.None);
 
-        await h.Coordinator.RunMenuActionAsync();
-        await WaitUntilAsync(() => Volatile.Read(ref h.Stop.Calls) == 2, "the second stop");
+        // The coordinator takes a new request only some time after Release returns, and drops one made before.
+        await WaitUntilAsync(() => {
+            _ = h.Coordinator.RunMenuActionAsync();
+            return Volatile.Read(ref h.Stop.Calls) == 2;
+        }, "the second stop");
     }
 
     [Test]
