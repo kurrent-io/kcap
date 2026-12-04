@@ -30,10 +30,11 @@ cat > "$root/usr/share/applications/kcap-desktop.desktop" <<'EOF'
 Type=Application
 Name=kcap
 Comment=Run and watch coding agents
-Exec=kcap-desktop
+Exec=kcap-desktop %u
 Icon=kcap-desktop
 Terminal=false
 Categories=Development;
+MimeType=x-scheme-handler/kcap;
 EOF
 
 cat > "$root/DEBIAN/control" <<EOF

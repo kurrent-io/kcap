@@ -28,6 +28,17 @@
   <string>public.app-category.developer-tools</string>
   <key>NSUserNotificationAlertStyle</key>
   <string>alert</string>
+  <key>CFBundleURLTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleURLName</key>
+      <string>io.kurrent.kcap.link</string>
+      <key>CFBundleURLSchemes</key>
+      <array>
+        <string>kcap</string>
+      </array>
+    </dict>
+  </array>
   <key>NSHumanReadableCopyright</key>
   <string>© Kurrent, Inc.</string>
 </dict>

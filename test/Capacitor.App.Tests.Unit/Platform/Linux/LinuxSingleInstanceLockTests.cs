@@ -20,6 +20,37 @@ public class LinuxSingleInstanceLockTests {
         await shown.Task.WaitAsync(TimeSpan.FromSeconds(5));
     }
 
+    [Test]
+    public async Task A_second_launch_with_a_link_hands_the_link_to_the_running_copy_instead_of_showing_it() {
+        using var first = Acquire(TimeSpan.Zero)!;
+        var shown = false;
+        first.ShowRequested += () => shown = true;
+        var opened = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        first.LinkRequested += link => opened.TrySetResult(link);
+        const string link = "kcap://sessions/s1?server=https%3A%2F%2Facme.kcap.ai";
+
+        var second = LinuxSingleInstanceLock.Acquire(Tmp.Path, TimeSpan.Zero, TimeProvider.System,
+            pid => throw new InvalidOperationException($"ended {pid}"), link);
+
+        await Assert.That(second).IsNull();
+        await Assert.That(await opened.Task.WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo(link);
+        await Assert.That(shown).IsFalse();
+    }
+
+    /// The running copy can hear a link before the app has subscribed to it.
+    [Test]
+    public async Task A_link_that_arrives_before_anyone_listens_is_kept_for_the_first_listener() {
+        using var first = Acquire(TimeSpan.Zero)!;
+        const string link = "kcap://agents/a1?server=https%3A%2F%2Facme.kcap.ai";
+
+        LinuxSingleInstanceLock.Acquire(Tmp.Path, TimeSpan.Zero, TimeProvider.System, pid => throw new InvalidOperationException($"ended {pid}"), link);
+        await Task.Delay(500);
+        var opened = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        first.LinkRequested += l => opened.TrySetResult(l);
+
+        await Assert.That(await opened.Task.WaitAsync(TimeSpan.FromSeconds(5))).IsEqualTo(link);
+    }
+
     /// A holder that never listens stands in for a suspended copy; ending it releases its lock.
     [Test, RunOn(OS.Linux)]
     public async Task A_holder_that_never_answers_is_ended_and_its_lock_taken() {
