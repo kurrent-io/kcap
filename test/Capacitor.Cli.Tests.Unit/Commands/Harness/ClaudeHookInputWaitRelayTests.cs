@@ -36,24 +36,25 @@ public class ClaudeHookInputWaitRelayTests {
 
     /// The relay rides ahead of client creation, so it is exercised through HandleWithDeps and
     /// asserted on the bridge itself, never on the server.
-    async Task<int> RunAsync(HostedAgent hosted, string eventName, HookClock? clock = null, string extraFields = "") {
+    async Task<int> RunAsync(HostedAgent hosted, string eventName, HookClock? clock = null, TextWriter? stdout = null, string extraFields = "") {
         using var client = new HttpClient(new OkHandler());
         var payload = $$$"""{"hook_event_name":"{{{eventName}}}","session_id":"{{{Sid}}}","cwd":"/tmp","tool_name":"Bash","tool_input":{"command":"ls"}{{{extraFields}}}}""";
         return await new ClaudeHookCommand(Config.Root, Resolutions.At("http://server.example", Config.Root), clock ?? new HookClock(new FakeTimeProvider()), Home, TestHarnesses.Under(Home), hosted, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://server.example", Config.Root), new FixedCapacitorHttpClient()), SystemProcessStarter.Instance, router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
-            .HandleWithDeps(new HookSpool(Config.Root, time: TimeProvider.System, server: null), new StringReader(payload), () => Task.FromResult(new AuthAttempt(client, AuthStatus.Ok, null, null)), new StringWriter());
+            .HandleWithDeps(new HookSpool(Config.Root, time: TimeProvider.System, server: null), new StringReader(payload), () => Task.FromResult(new AuthAttempt(client, AuthStatus.Ok, null, null)), stdout ?? new StringWriter());
     }
 
     [Test]
-    [Arguments("Stop", true)]
-    [Arguments("UserPromptSubmit", false)]
-    [Arguments("PreToolUse", false)]
-    public async Task Hosted_turn_boundaries_relay_to_the_daemon_bridge(string eventName, bool waiting) {
+    [Arguments("Stop", null, true)]
+    [Arguments("UserPromptSubmit", null, false)]
+    [Arguments("PreToolUse", null, false)]
+    [Arguments("PreToolUse", "toolu_01LCUSYc3zfS3cvBtUJChxfJ", false)]
+    public async Task Hosted_turn_boundaries_relay_to_the_daemon_bridge(string eventName, string? toolUseId, bool waiting) {
         using var bridge = WireMockServer.Start();
         bridge.Given(Request.Create().WithPath("/tok/claude/input-wait").UsingPost())
             .RespondWith(Response.Create().WithStatusCode(204));
         var hosted = new HostedAgent("agent-1", IsRendered: false, new DaemonBridge.Loopback($"http://127.0.0.1:{bridge.Ports[0]}/tok"));
 
-        var exit = await RunAsync(hosted, eventName);
+        var exit = await RunAsync(hosted, eventName, extraFields: toolUseId is null ? "" : $",\"tool_use_id\":\"{toolUseId}\"");
 
         await Assert.That(exit).IsEqualTo(0);
         var relayed = bridge.LogEntries.Single(e => e.RequestMessage.Path == "/tok/claude/input-wait");
@@ -90,6 +91,26 @@ public class ClaudeHookInputWaitRelayTests {
 
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(bridge.LogEntries.Count(e => e.RequestMessage.Path == "/tok/claude/input-wait")).IsEqualTo(0);
+    }
+
+    /// A mod's own tool call (<c>$.mcp.call</c>, <c>$.tool.call</c>) runs PreToolUse whenever the mod likes, the
+    /// agent idle included, and is no turn of the agent's: relayed, it would show an idle agent working. Claude
+    /// still honours a deny on it, so the session's policy answers it as it answers the agent's own calls.
+    [Test]
+    public async Task A_mods_own_tool_call_posts_no_input_wait_and_is_still_governed() {
+        using var bridge = WireMockServer.Start();
+        bridge.Given(Request.Create().WithPath("/tok/claude/input-wait").UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(204));
+        var hosted = new HostedAgent("agent-1", IsRendered: false, new DaemonBridge.Loopback($"http://127.0.0.1:{bridge.Ports[0]}/tok"));
+        File.WriteAllText(Config.Root.Path("approvals.yaml"),
+            "version: 1\nrules:\n  - match: { kind: shell, command: \"ls\" }\n    outcome: deny\n");
+        var stdout = new StringWriter();
+
+        var exit = await RunAsync(hosted, "PreToolUse", extraFields: ",\"tool_use_id\":\"toolu_plugin_c02b96932e0f4defa76e141759bdb56c\"", stdout: stdout);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(bridge.LogEntries.Count(e => e.RequestMessage.Path == "/tok/claude/input-wait")).IsEqualTo(0);
+        await Assert.That(stdout.ToString()).Contains("\"permissionDecision\":\"deny\"");
     }
 
     /// The relay spends the hook's own budget, never more: once that is gone the hint is dropped
