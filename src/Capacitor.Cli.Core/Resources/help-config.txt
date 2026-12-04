@@ -54,5 +54,7 @@ Managed settings:
   variables and command-line flags, and `kcap config set` refuses to change it.
   Two exceptions: --no-update-check still silences one command's update notice,
   and --name or KCAP_DAEMON_NAME still pick which daemon a command addresses.
+  A running daemon reads managed daemon.* values when it starts: restart it to
+  apply a change.
   A managed "telemetry": true or false on a profile also decides usage data.
   `kcap config show` lists the managed keys.
