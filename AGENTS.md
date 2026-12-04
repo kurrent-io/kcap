@@ -173,6 +173,14 @@ running notes file that every PR edits.
   deleted first and unconditionally, and the ledger is saved owning nothing and carrying no refresh
   stamp. Fetching first and deleting on success leaves a revoked account's skills loadable exactly
   when the credential that would have replaced them has stopped working.
+- **The `kcap ide` wire names everything by an id, or by the fields that together key it.** Display
+  text (a title, a short key, a label, a badge) rides beside the id and is never the only reference
+  to the thing it names. A value kcap makes up for display is not an id, so it is not sent as one. A
+  fixed word (a state, a kind, a status) that the host does not know goes out as the server's own
+  word rather than being forced into an enum. A field added to a wire record joins that record's
+  `Equals`, because the host only sends a section when it differs from the last one it sent. A user
+  id on the wire carries whether it is the viewer: the host matches the viewer's aliases, so a
+  client never has to.
 
 ## Tech stack
 

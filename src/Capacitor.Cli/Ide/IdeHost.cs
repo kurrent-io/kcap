@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
 using System.Text.Json;
@@ -25,6 +26,7 @@ internal sealed class IdeHost : IDisposable {
     readonly RepoIdentityResolver _repoIdentity;
     readonly Func<string, string> _resolveMainRoot;
     readonly string? _localMachineId;
+    readonly string? _serverUrl;
     readonly Func<Task> _reconnect;
     readonly string _cliVersion;
     readonly ITimer _batch;
@@ -36,12 +38,13 @@ internal sealed class IdeHost : IDisposable {
     readonly CompositeDisposable _feeds = new();
     IdeRpcLoop? _loop;
     ConnectionChanged? _connection;
+    IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
     bool _initialized, _announcing, _batchArmed, _disposed;
 
     public IdeHost(
             IDaemonClientService daemon, IServerLane lane, IServerSessionsService sessions, IAgentDirectory directory,
-            RepoIdentityResolver repoIdentity, Func<string, string> resolveMainRoot, string? localMachineId, Func<Task> reconnect,
-            TimeProvider time, string cliVersion) {
+            RepoIdentityResolver repoIdentity, Func<string, string> resolveMainRoot, string? localMachineId, string? serverUrl,
+            Func<Task> reconnect, TimeProvider time, string cliVersion) {
         _daemon = daemon;
         _lane = lane;
         _sessions = sessions;
@@ -49,6 +52,7 @@ internal sealed class IdeHost : IDisposable {
         _repoIdentity = repoIdentity;
         _resolveMainRoot = resolveMainRoot;
         _localMachineId = localMachineId;
+        _serverUrl = serverUrl;
         _reconnect = reconnect;
         _cliVersion = cliVersion;
         _batch = time.CreateTimer(_ => Flush(), null, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
@@ -72,8 +76,9 @@ internal sealed class IdeHost : IDisposable {
         loop.HandleThen("connection/retry", Retry);
 
         _feeds.Add(_directory.Rows.Connect().Subscribe(OnRows));
+        _feeds.Add(_sessions.ViewerIds.Subscribe(OnViewerIds));
         _feeds.Add(_daemon.Status
-            .CombineLatest(_lane.Status, (daemon, lane) => ConnectionMapping.From(daemon, _daemon.DaemonName, lane))
+            .CombineLatest(_lane.Status, (daemon, lane) => ConnectionMapping.From(daemon, _daemon.DaemonName, lane, _serverUrl))
             .Subscribe(OnConnection));
     }
 
@@ -141,7 +146,7 @@ internal sealed class IdeHost : IDisposable {
             foreach (var row in _rows.Values) {
                 if (!subscription.Scope.Matches(row)) continue;
 
-                var wire = SessionRowMapping.From(row);
+                var wire = SessionRowMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds);
                 subscription.Sent[row.Key] = wire;
                 rows.Add(wire);
             }
@@ -208,11 +213,27 @@ internal sealed class IdeHost : IDisposable {
                 if (_subscriptions.Count > 0) _changed.Add(change.Key);
             }
 
-            if (_changed.Count == 0 || _batchArmed) return;
-
-            _batchArmed = true;
-            _batch.Change(BatchWindow, Timeout.InfiniteTimeSpan);
+            Arm();
         }
+    }
+
+    /// <summary>Who the viewer is decides <c>owner_is_viewer</c> on a row the server has not listed, so every row is
+    /// sent again where that changed it.</summary>
+    void OnViewerIds(IReadOnlySet<string> ids) {
+        lock (_lock) {
+            if (_disposed) return;
+
+            _viewerIds = ids;
+            if (_subscriptions.Count > 0) _changed.UnionWith(_rows.Keys);
+            Arm();
+        }
+    }
+
+    void Arm() {
+        if (_changed.Count == 0 || _batchArmed) return;
+
+        _batchArmed = true;
+        _batch.Change(BatchWindow, Timeout.InfiniteTimeSpan);
     }
 
     void Flush() {
@@ -225,7 +246,7 @@ internal sealed class IdeHost : IDisposable {
                 List<string> removes = [];
                 foreach (var key in _changed) {
                     if (_rows.TryGetValue(key, out var row) && subscription.Scope.Matches(row)) {
-                        var wire = SessionRowMapping.From(row);
+                        var wire = SessionRowMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds);
                         if (subscription.Sent.TryGetValue(key, out var sent) && sent == wire) continue;
 
                         subscription.Sent[key] = wire;

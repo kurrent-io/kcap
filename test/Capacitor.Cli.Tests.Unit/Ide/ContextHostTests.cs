@@ -13,8 +13,8 @@ public class ContextHostTests {
     const string Session = "0f1e2d3c4b5a69788796a5b4c3d2e1f0";
     const string OtherSession = "99998888777766665555444433332222";
     const string LoadingWork =
-        """{"phase":"loading","stale":false,"title":"","blocked_by":[],"cycle":"none","parts":[],"issues":[],"people":[],"session_count":0}""";
-    const string LoadingPlan = """{"state":"loading","tasks":[],"done":0,"total":0}""";
+        """{"phase":"loading","stale":false,"title":"","blocked_by":[],"blocks":[],"cycle":"none","parts":[],"issues":[],"people":[],"session_count":0}""";
+    const string LoadingPlan = """{"state":"loading","tasks":[],"documents":[],"done":0,"total":0}""";
 
     /// <summary>Answers reads in the order they arrive, from what was queued, then with <see cref="Default"/>. A gated read
     /// ignores cancellation, as a request already on the wire does. Like the server sources, it keeps the last ready read
@@ -101,7 +101,7 @@ public class ContextHostTests {
 
         public Host() {
             Ide = new IdeHost(
-                Daemon, Lane, Sessions, Directory, new RepoIdentityResolver(_ => null), root => root, "mach-here",
+                Daemon, Lane, Sessions, Directory, new RepoIdentityResolver(_ => null), root => root, "mach-here", "https://kcap.example.test/",
                 () => Task.CompletedTask, Time, "9.8.7");
             Context = new ContextHost(Work, Plans, Lane.Status, "https://kcap.example.test/", Time, Ide.Outbox, () => Ide.IsInitialized);
             _loop = new IdeRpcLoop(Input, Output);
@@ -425,7 +425,7 @@ public class ContextHostTests {
 
         await Assert.That(Text(Latest(snapshot, first, "work"), "phase")).IsEqualTo("ready");
         await Assert.That(Text(Latest(snapshot, first, "work"), "title")).IsEqualTo("Alpha");
-        await Assert.That(Latest(snapshot, first, "plan").ToJsonString()).IsEqualTo("""{"state":"unavailable","tasks":[],"done":0,"total":0}""");
+        await Assert.That(Latest(snapshot, first, "plan").ToJsonString()).IsEqualTo("""{"state":"unavailable","tasks":[],"documents":[],"done":0,"total":0}""");
         await Assert.That(again).IsEmpty();
     }
 
@@ -488,7 +488,7 @@ public class ContextHostTests {
         await host.IdleAsync("sub-1");
         var changes = Changes(await host.SettleAsync(), "sub-1");
 
-        await Assert.That(Latest(snapshot, changes, "plan").ToJsonString()).IsEqualTo("""{"state":"unavailable","tasks":[],"done":0,"total":0}""");
+        await Assert.That(Latest(snapshot, changes, "plan").ToJsonString()).IsEqualTo("""{"state":"unavailable","tasks":[],"documents":[],"done":0,"total":0}""");
         await Assert.That(Text(Latest(snapshot, changes, "work"), "title")).IsEqualTo("Alpha");
     }
 
@@ -503,13 +503,13 @@ public class ContextHostTests {
         var changes = Changes(await host.SettleAsync(), "sub-1");
 
         await Assert.That(Latest(snapshot, changes, "work").ToJsonString()).IsEqualTo(
-            """{"phase":"no_work_item","stale":false,"title":"","blocked_by":[],"cycle":"none","parts":[],"issues":[],"people":[],"session_count":0}""");
+            """{"phase":"no_work_item","stale":false,"title":"","blocked_by":[],"blocks":[],"cycle":"none","parts":[],"issues":[],"people":[],"session_count":0}""");
         await Assert.That(Latest(snapshot, changes, "plan").ToJsonString()).IsEqualTo(
-            """{"state":"ready","tasks":[""" +
-            """{"id":"t1","title":"Write the test","status":"completed"},{"id":"t2","title":"Drop the flag","status":"skipped"},""" +
-            """{"id":"t3","title":"Make it pass","status":"in_progress"},{"id":"t4","title":"Document it","status":"pending"},""" +
-            """{"id":"t5","title":"Wire the key","status":"blocked"}""" +
-            """],"done":2,"total":5}""");
+            """{"state":"ready","plan_id":"plan-1","tasks":[""" +
+            """{"id":"t1","ordinal":0,"title":"Write the test","status":"completed"},{"id":"t2","ordinal":1,"title":"Drop the flag","status":"skipped"},""" +
+            """{"id":"t3","ordinal":2,"title":"Make it pass","status":"in_progress"},{"id":"t4","ordinal":3,"title":"Document it","status":"pending"},""" +
+            """{"id":"t5","ordinal":4,"title":"Wire the key","status":"blocked"}""" +
+            """],"documents":[],"done":2,"total":5}""");
     }
 
     [Test]

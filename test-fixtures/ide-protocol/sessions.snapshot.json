@@ -11,9 +11,10 @@
         "session_id": "fedcba9876543210fedcba9876543210",
         "kind": "session",
         "vendor": "codex",
-        "status": "Completed",
+        "status": "completed",
         "title": "Fix the parser",
         "branch": "fix/parser",
+        "repo_key": "repo:acme/app",
         "repo_label": "acme/app",
         "worktree_path": "/home/dev/src/app/.capacitor/worktrees/brave-fox",
         "created_at": "2026-01-01T03:04:05Z",
@@ -22,8 +23,20 @@
         "is_stale": false,
         "is_ended": true,
         "is_terminal_session": false,
+        "owner_user_id": "user_01J8Z3VQ4M8R2T6W9Y3B5D7F",
         "owner_name": "Dev Example",
-        "owner_is_viewer": true
+        "owner_is_viewer": true,
+        "daemon_name": "dev-laptop",
+        "machine_id": "machine-dev-laptop",
+        "account_id": "acct-codex-work",
+        "pull_requests": [
+          {
+            "owner": "acme",
+            "repo": "app",
+            "number": 128,
+            "url": "https://github.com/acme/app/pull/128"
+          }
+        ]
       },
       {
         "key": "local:0123456789abcdef0123456789abcdef",
@@ -32,10 +45,11 @@
         "session_id": "11112222333344445555666677778888",
         "kind": "agent",
         "vendor": "claude",
-        "status": "Running",
+        "status": "running",
         "title": "Add the stdio host",
         "model": "example-model",
         "branch": "feat/stdio-host",
+        "repo_key": "repo:acme/app",
         "repo_label": "acme/app",
         "worktree_path": "/home/dev/src/app/.capacitor/worktrees/calm-owl",
         "created_at": "2026-01-02T03:04:05Z",
@@ -45,8 +59,13 @@
         "is_stale": false,
         "is_ended": false,
         "is_terminal_session": false,
+        "owner_user_id": "user_01J8Z3VQ4M8R2T6W9Y3B5D7F",
         "owner_name": "Dev Example",
-        "owner_is_viewer": true
+        "owner_is_viewer": true,
+        "daemon_name": "dev-laptop",
+        "machine_id": "machine-dev-laptop",
+        "account_id": "acct-claude-work",
+        "account_label": "Work"
       },
       {
         "key": "remote:89abcdef0123456789abcdef01234567",
@@ -55,19 +74,21 @@
         "session_id": "99998888777766665555444433332222",
         "kind": "agent",
         "vendor": "claude",
-        "status": "Running",
+        "status": "running",
         "title": "Review the release notes",
         "model": "example-model",
         "branch": "docs/release-notes",
+        "repo_key": "repo:acme/app",
         "repo_label": "acme/app",
         "created_at": "2026-01-02T04:04:05Z",
         "last_activity_at": "2026-01-02T04:24:05Z",
         "is_stale": false,
         "is_ended": false,
         "is_terminal_session": false,
+        "owner_user_id": "user_01J8Z3DN5P7R9T2V4X6Z8B1C",
         "owner_name": "Other Example",
         "owner_is_viewer": false,
-        "machine_badge": "build-box"
+        "daemon_name": "build-box"
       },
       {
         "key": "local:76543210fedcba9876543210fedcba98",
@@ -75,12 +96,15 @@
         "id": "76543210fedcba9876543210fedcba98",
         "kind": "agent",
         "vendor": "claude",
-        "status": "Starting",
+        "status": "starting",
+        "repo_key": "repo:acme/app",
         "repo_label": "acme/app",
         "created_at": "2026-01-02T05:04:05Z",
         "is_stale": false,
         "is_ended": false,
-        "is_terminal_session": false
+        "is_terminal_session": false,
+        "daemon_name": "dev-laptop",
+        "machine_id": "machine-dev-laptop"
       },
       {
         "key": "pending:0f1e2d3c4b5a69788796a5b4c3d2e1f0",
@@ -88,13 +112,16 @@
         "id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
         "kind": "agent",
         "vendor": "codex",
-        "status": "Starting",
+        "status": "starting",
         "title": "Update the docs",
+        "repo_key": "repo:acme/app",
         "repo_label": "acme/app",
         "created_at": "2026-01-02T05:14:05Z",
         "is_stale": false,
         "is_ended": false,
-        "is_terminal_session": false
+        "is_terminal_session": false,
+        "daemon_name": "dev-laptop",
+        "machine_id": "machine-dev-laptop"
       }
     ]
   }
