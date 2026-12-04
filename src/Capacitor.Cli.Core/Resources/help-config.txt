@@ -46,6 +46,9 @@ Managed settings:
              profile for the preference domain io.kurrent.kcap.managed
     Windows  %ProgramData%\kcap\managed.json
     Linux    /etc/kcap/managed.json
+  Make the kcap folder writable only by administrators. On Windows a standard
+  user can create folders in %ProgramData%, and could remove a managed.json
+  placed in a kcap folder they created first.
   For example: {"active_profile": "default", "profiles": {"default": {"server_url": "https://kcap.example.com"}}}
   A managed value wins over config.json, a repo's .kcap.json, environment
   variables and command-line flags, and `kcap config set` refuses to change it.
