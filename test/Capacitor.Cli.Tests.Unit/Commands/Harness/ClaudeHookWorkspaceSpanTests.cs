@@ -179,6 +179,17 @@ public class ClaudeHookWorkspaceSpanTests : IDisposable {
         await Assert.That(spawner.Spawned).IsEmpty();
     }
 
+    /// <summary>A kcap helper run is known by its working directory alone when its session id is untagged.</summary>
+    [Test]
+    public async Task A_prompt_from_a_helper_runs_working_directory_starts_no_watcher() {
+        var spawner = new FakeWatcherSpawner();
+        var helper  = Repo.PathTo("..", "kcap-claude-" + Guid.NewGuid().ToString("N"));
+
+        await HookAsync(Hook("UserPromptSubmit", helper, $$""","transcript_path":{{JsonSerializer.Serialize(Repo.PathTo("transcript.jsonl"))}}"""), spawner: spawner);
+
+        await Assert.That(spawner.Spawned).IsEmpty();
+    }
+
     static string JsonEncoded(string path) => JsonSerializer.Serialize(path)[1..^1];
 
     static string RepoRoot([CallerFilePath] string here = "") {

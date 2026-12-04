@@ -292,12 +292,14 @@ public sealed class ClaudeHookCommand(
             if (evt is { Open: WorkspaceOpen.Join, Dir: { } destination }
              && await IsSessionExcludedAsync(profiles.Effective, CwdBody(destination), budget)) return 0;
 
-            if (evt.Open is WorkspaceOpen.Turn) await EnsurePromptWatcherAsync(evt, body, budget);
-
             // An open blocks the prompt or the agent's next tool, so it never waits on the server; the
             // turn's Stop and the other hooks' drains post what it closed.
             if (evt.Open is { } mode) await spans.OpenAsync(evt.SessionId, evt.Dir, mode, budget.Remaining, drain: false);
             else await spans.CloseAsync(evt.SessionId, budget.Remaining);
+
+            // After the open: a baseline missed now cannot be taken once the turn edits, while a watcher
+            // this prompt runs out of time for is started by the next one.
+            if (evt.Open is WorkspaceOpen.Turn) await EnsurePromptWatcherAsync(evt, body, budget);
 
             return 0;
         } catch {
@@ -309,13 +311,13 @@ public sealed class ClaudeHookCommand(
     /// it reaches its watcher leaves the session unrecorded, and the prompt is the next hook to see it;
     /// with a watcher already running this is a liveness check.</summary>
     async Task EnsurePromptWatcherAsync(ClaudeWorkspaceSpanEvent evt, string body, HookBudget budget) {
+        if (ClaudeHelperRun.IsHelperRun(evt.SessionId, evt.Dir)) return;
+
         try {
             if (JsonNode.Parse(body)?["transcript_path"]?.GetValue<string>() is not { Length: > 0 } transcriptPath) return;
 
             await watchers.EnsureWatcherRunning(evt.SessionId, transcriptPath, agentId: null, cwd: evt.Dir, handOffWithin: budget.Remaining);
-        } catch {
-            // The span still opens: it is the reason this hook runs.
-        }
+        } catch { /* fail-open: the next prompt tries again */ }
         HookTiming.Mark("watcher");
     }
 
