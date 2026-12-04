@@ -2,8 +2,9 @@
 Type=Application
 Name=kcap
 Comment=Run and watch coding agents
-Exec=kcap.desktop
+Exec=kcap.desktop %u
 Icon=${SNAP}/meta/gui/icon.png
 Terminal=false
 Categories=Development;
 StartupWMClass=kcap-desktop
+MimeType=x-scheme-handler/kcap;

@@ -2878,9 +2878,10 @@ public class ClaudeHookCommandTests {
                     return Task.FromResult<HttpClient?>(Client);
                 }, stdout);
 
-        /// <summary>One plan-edit hook invocation, posting through the stub client.</summary>
+        /// <summary>One plan-edit hook invocation, posting through the stub client on a budget that never runs down: on
+        /// the real clock a loaded host spends it before the POST, which the hook then drops.</summary>
         public Task<int> PlanEditAsync(string stdin) =>
-            new ClaudeHookCommand(Config, Profiles, new HookClock(TimeProvider.System), _home, TestHarnesses.Under(_home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient()), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
+            new ClaudeHookCommand(Config, Profiles, new HookClock(new StoppedStopwatchTimeProvider()), _home, TestHarnesses.Under(_home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient()), FakeProcessStarter.Refusing(), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
                 .HandlePlanEditCore(new StringReader(stdin), _ => Task.FromResult<HttpClient?>(Client));
 
         /// <summary>One task-list hook invocation.</summary>
@@ -2984,6 +2985,14 @@ public class ClaudeHookCommandTests {
         public override long GetTimestamp() => base.GetTimestamp() + _skipped;
 
         public override DateTimeOffset GetUtcNow() => base.GetUtcNow() + TimeSpan.FromSeconds((double) _skipped / TimestampFrequency);
+    }
+
+    /// <summary>The real clock with its stopwatch stopped: a hook budget started on it never runs down, while the waits
+    /// it bounds still come due in real time.</summary>
+    sealed class StoppedStopwatchTimeProvider : TimeProvider {
+        readonly long _stoppedAt = System.GetTimestamp();
+
+        public override long GetTimestamp() => _stoppedAt;
     }
 
     sealed class StubHandler(Func<HttpRequestMessage, CancellationToken, Task<HttpResponseMessage>> impl) : HttpMessageHandler {

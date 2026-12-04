@@ -44,6 +44,76 @@ public class WindowsSingleInstanceLockTests {
         await Assert.That(second).IsNull();
     }
 
+    /// Windows starts the app with the link as its argument, so a click while it runs arrives as a second launch.
+    [Test]
+    public async Task A_second_launch_with_a_link_hands_the_link_to_the_running_copy_instead_of_showing_it() {
+        var name = UniqueName();
+        var opened = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var shown = false;
+        using var held = new ManualResetEventSlim();
+        using var exit = new ManualResetEventSlim();
+        var owner = OnOwnThread(() => {
+            var guard = WindowsSingleInstanceLock.TryAcquire(name, TimeSpan.Zero);
+            if (guard is not null) {
+                guard.LinkRequested += link => opened.TrySetResult(link);
+                guard.ShowRequested += () => shown = true;
+            }
+            held.Set();
+            exit.Wait();
+            return guard;
+        });
+        held.Wait();
+        const string link = "kcap://sessions/s1?server=https%3A%2F%2Facme.kcap.ai";
+
+        var second = await OnOwnThread(() => WindowsSingleInstanceLock.TryAcquire(name, TimeSpan.Zero, link: link));
+        var received = await opened.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        exit.Set();
+        using var first = await owner;
+
+        await Assert.That(second).IsNull();
+        await Assert.That(received).IsEqualTo(link);
+        await Assert.That(shown).IsFalse();
+    }
+
+    /// A launch that connects first but writes late still opens before a later click, which is the one left open.
+    [Test]
+    public async Task Links_are_raised_in_the_order_their_launches_connected() {
+        var name = UniqueName();
+        var opened = new List<string>();
+        var both = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var held = new ManualResetEventSlim();
+        using var exit = new ManualResetEventSlim();
+        var owner = OnOwnThread(() => {
+            var guard = WindowsSingleInstanceLock.TryAcquire(name, TimeSpan.Zero);
+            if (guard is not null)
+                guard.LinkRequested += link => {
+                    lock (opened) {
+                        opened.Add(link);
+                        if (opened.Count == 2) both.TrySetResult();
+                    }
+                };
+            held.Set();
+            exit.Wait();
+            return guard;
+        });
+        held.Wait();
+
+        using (var first = new System.IO.Pipes.NamedPipeClientStream(".", $"{name}.links", System.IO.Pipes.PipeDirection.Out)) {
+            first.Connect(5000);
+            using (var second = new System.IO.Pipes.NamedPipeClientStream(".", $"{name}.links", System.IO.Pipes.PipeDirection.Out)) {
+                second.Connect(5000);
+                second.Write("kcap://agents/second"u8);
+            }
+            await Task.Delay(300);
+            first.Write("kcap://agents/first"u8);
+        }
+        await both.Task.WaitAsync(TimeSpan.FromSeconds(5));
+        exit.Set();
+        using var guard = await owner;
+
+        await Assert.That(opened).IsEquivalentTo(["kcap://agents/first", "kcap://agents/second"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
     /// Windows starts the uninstall as a second launch; the copy already running is the one that can ask first.
     [Test]
     public async Task A_launch_that_came_to_uninstall_asks_the_running_copy_for_its_uninstall_not_its_window() {

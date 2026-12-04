@@ -117,10 +117,10 @@ public class UpdateCoordinatorDaemonStopTests {
         await Assert.That(h.Coordinator.ReadyVersion).IsEqualTo(Beta3.Version);
         await Assert.That(h.Coordinator.DaemonHandoff).IsEqualTo(DaemonHandoff.None);
 
-        // The stop is released before the coordinator stops counting it as running, and a request in between is a
-        // duplicate it drops; asking again until the second stop starts keeps that window out of the test.
+        // The coordinator takes a new request only some time after Release returns, and drops one made before.
+        // This harness answers Not now again, so one request too many starts a third stop.
         await WaitUntilAsync(() => {
-            if (Volatile.Read(ref h.Stop.Calls) == 2) return true;
+            if (Volatile.Read(ref h.Stop.Calls) >= 2) return true;
             _ = h.Coordinator.RunMenuActionAsync();
             return false;
         }, "the second stop");
