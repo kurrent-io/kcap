@@ -649,18 +649,24 @@ public class McpSessionsServerTests : IDisposable {
         }
     }
 
+    /// <summary>The count comes from the paging server's header; an older server's full outline is not counted.</summary>
     [Test]
-    public async Task Get_session_summary_carries_the_turn_count() {
+    [Arguments(true, 57)]
+    [Arguments(false, null)]
+    public async Task Get_session_summary_carries_the_turn_count_a_paging_server_reports(bool paging, int? expected) {
         _server.Given(Request.Create().WithPath("/api/sessions/abc/recap").WithParam("chain", "false").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(200).WithBody("""[{"type":"whats_done","content":"did X"}]"""));
-        _server.Given(Request.Create().WithPath("/api/sessions/abc/turns").WithParam("last", "1").UsingGet())
-            .RespondWith(Response.Create().WithStatusCode(200).WithHeader(ListTurnsTool.TotalCountHeader, "57").WithBody(TurnRows(56, 1)));
+        var turns = paging
+            ? Response.Create().WithStatusCode(200).WithHeader(ListTurnsTool.TotalCountHeader, "57").WithBody(TurnRows(56, 1))
+            : Response.Create().WithStatusCode(200).WithBody(TurnRows(0, 57));
+        _server.Given(Request.Create().WithPath("/api/sessions/abc/turns").WithParam("last", "1").UsingGet()).RespondWith(turns);
 
         using var proc = SpawnMcpServer();
         try {
             var summary = ToolJson(await SendRequest(proc, ToolsCallRequest(4, "get_session_summary", new JsonObject { ["session_id"] = "abc" })));
 
-            await Assert.That(summary["turn_count"]!.GetValue<int>()).IsEqualTo(57);
+            await Assert.That(summary["summary_text"]!.GetValue<string>()).IsEqualTo("did X");
+            await Assert.That(summary["turn_count"]?.GetValue<int>()).IsEqualTo(expected);
         } finally {
             await ShutdownAsync(proc);
         }

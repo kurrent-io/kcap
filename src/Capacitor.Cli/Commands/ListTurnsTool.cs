@@ -118,19 +118,14 @@ static class ListTurnsTool {
         return Encoding.UTF8.GetString(buffer.WrittenSpan);
     }
 
-    /// <summary>The number of turns the outline lists, or null when it could not be read. An older server ignores
-    /// <c>last</c> and sends every turn, which is counted instead.</summary>
+    /// <summary>The outline's length from its header, or null. An older server sends no header and every turn in the
+    /// body, which is left unread: one number is not worth downloading the whole outline on every summary.</summary>
     internal static async Task<int?> FetchTurnCountAsync(HttpClient client, string baseUrl, string sessionId, CancellationToken ct) {
         try {
-            using var response = await client.GetAsync($"{baseUrl}/api/sessions/{Uri.EscapeDataString(sessionId)}/turns?last=1", ct);
+            using var response = await client.GetAsync(
+                $"{baseUrl}/api/sessions/{Uri.EscapeDataString(sessionId)}/turns?last=1", HttpCompletionOption.ResponseHeadersRead, ct);
 
-            if (!response.IsSuccessStatusCode) return null;
-
-            if (ReadTotal(response) is { } total) return total;
-
-            using var doc = JsonDocument.Parse(await response.Content.ReadAsStringAsync(ct));
-
-            return doc.RootElement.ValueKind == JsonValueKind.Array ? doc.RootElement.GetArrayLength() : null;
+            return response.IsSuccessStatusCode ? ReadTotal(response) : null;
         } catch (Exception ex) {
             await Console.Error.WriteLineAsync($"kcap mcp sessions: turn count lookup failed ({ex.GetType().Name}: {ex.Message}); returning the summary without it.", CancellationToken.None);
 
