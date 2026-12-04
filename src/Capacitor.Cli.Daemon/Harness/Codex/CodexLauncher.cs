@@ -233,8 +233,10 @@ internal sealed partial class CodexLauncher(
             args.Add(Guid.TryParse(resumeId, out var resumeGuid) ? resumeGuid.ToString("D") : resumeId);
         }
 
+        // A guest's profile is replaced by any legacy sandbox; without one it keeps the legacy read-only sandbox.
+        var profile = GuestProfileFor(ctx);
         args.AddRange(["--cd", ctx.Worktree.Path]);
-        if (!IsReadOnly(ctx)) args.AddRange(["--sandbox", sandbox]);
+        if (profile is null) args.AddRange(["--sandbox", sandbox]);
         args.AddRange(["--ask-for-approval", approval]);
 
         AddReviewerArg(args, ctx);
@@ -265,7 +267,7 @@ internal sealed partial class CodexLauncher(
         } else if (IsReadOnly(ctx)) {
             args.AddRange(["--disable", "apps"]);
             DisableAmbientMcpServers(args, ctx, [TerminalUiServer]);
-            args.AddRange(GuestPermissions(ctx));
+            args.AddRange(GuestPermissions(ctx, profile));
         }
 
         AddContextServer(args, ctx, appServer: false);
@@ -319,7 +321,7 @@ internal sealed partial class CodexLauncher(
         if (ctx.IsReviewFlow) AppendMcpIsolationArgs(args, ctx, appServer: true);
         else if (IsReadOnly(ctx)) {
             DisableAmbientMcpServers(args, ctx, []);
-            args.AddRange(GuestPermissions(ctx));
+            args.AddRange(GuestPermissions(ctx, GuestProfileFor(ctx)));
         }
 
         AddContextServer(args, ctx, appServer: true);
@@ -331,11 +333,21 @@ internal sealed partial class CodexLauncher(
 
     static bool IsReadOnly(LauncherContext ctx) => ctx.Posture == AgentPostures.ReadOnly;
 
-    IReadOnlyList<string> GuestPermissions(LauncherContext ctx) =>
-        CodexGuestPermissions.Args(
-            config.Home.Path, ctx.Worktree.Path,
-            config.Binaries.Resolve(CliPath) ?? (Path.IsPathRooted(CliPath) ? CliPath : null),
-            ctx.AttachmentsDirectory);
+    /// <summary>The permissions profile a read-only launch runs under, or null when the installed Codex is not known to
+    /// honour one. A review flow keeps its own isolation and the legacy sandbox.</summary>
+    internal string? GuestProfileFor(LauncherContext ctx) =>
+        IsReadOnly(ctx) && !ctx.IsReviewFlow && TakesGuestProfile() ? ctx.CodexGuestProfile ?? CodexGuestPermissions.NewProfile() : null;
+
+    bool TakesGuestProfile() =>
+        CodexVersion() is { } version && PrereleaseSemver.Compare(version, CodexGuestPermissions.ProfileSince) >= 0;
+
+    IReadOnlyList<string> GuestPermissions(LauncherContext ctx, string? profile) =>
+        profile is null
+            ? CodexGuestPermissions.Restrictions
+            : CodexGuestPermissions.Args(
+                profile, config.Home.Path, ctx.Worktree.Path,
+                config.Binaries.Resolve(CliPath) ?? (Path.IsPathRooted(CliPath) ? CliPath : null),
+                ctx.AttachmentsDirectory);
 
     /// <summary>Codex runs MCP tools outside its sandbox, so a read-only agent may reach only its reserved server: every
     /// other server the launch would load is disabled, plus <paramref name="unlisted"/>, which the listing cannot

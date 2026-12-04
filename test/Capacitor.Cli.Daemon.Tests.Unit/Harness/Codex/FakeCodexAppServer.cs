@@ -70,6 +70,9 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
     public readonly List<string>       ReceivedMethods    = [];
     public readonly List<string>       InitializeOptOuts  = [];
     public string?                     LastThreadStartSandbox;
+    public string?                     LastResumeSandbox;
+    /// <summary>The <c>config.default_permissions</c> the last thread start or resume named.</summary>
+    public string?                     LastThreadProfile;
     public bool                        LastThreadStartHadModel;
     public string?                     LastThreadStartModel;
     public bool                        LastTurnStartHadModel;
@@ -162,6 +165,7 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
             case "thread/start":
                 if (@params.ValueKind == JsonValueKind.Object && @params.TryGetProperty("sandbox", out var sb))
                     LastThreadStartSandbox = sb.ValueKind == JsonValueKind.String ? sb.GetString() : null;
+                LastThreadProfile = @params.Obj("config")?.Str("default_permissions");
                 LastThreadStartHadModel = @params.Prop("model") is not null;
                 LastThreadStartModel    = @params.Str("model");
                 await RespondAsync(id, new JsonObject {
@@ -175,6 +179,8 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
                 // Resume by thread_id: echo the requested thread id back (response.thread.id ==
                 // the requested id, per the app-server schema). The daemon reads it exactly as thread/start.
                 LastResumeThreadId = Str(@params, "threadId");
+                LastResumeSandbox  = Str(@params, "sandbox");
+                LastThreadProfile  = @params.Obj("config")?.Str("default_permissions");
                 var resumedId = LastResumeThreadId ?? ThreadId;
                 ThreadId = resumedId; // the resumed thread is the one its turns run on
                 if (EmitUsageOnResume is { } resumed) await NotifyUsageAsync(resumedId, turnId: null, resumed, ct);

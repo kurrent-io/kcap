@@ -39,8 +39,9 @@ internal delegate Task<(CodexAppServerConnection Connection, IAcpProcess Process
 /// minting a fresh one with <c>thread/start</c>. Non-null only for a parked reviewer relaunch; the
 /// resumed thread keeps its id, so no second SessionStarted is emitted. A resume that the app-server
 /// rejects fails the launch (coded) rather than silently starting a new thread.</param>
-/// <param name="ConfinedByProfile">The launch args select <see cref="CodexGuestPermissions"/>' profile, which a legacy
-/// <c>sandbox</c> or <c>sandboxPolicy</c> would replace, so neither is sent.</param>
+/// <param name="GuestProfile">The <see cref="CodexGuestPermissions"/> profile the launch args define. A legacy
+/// <c>sandbox</c> or <c>sandboxPolicy</c> would replace it, so neither is sent, and every thread start and resume names
+/// it, since a resumed thread otherwise restores the profile it last ran under.</param>
 internal sealed record CodexAppServerLaunch(
     string                Cwd,
     string?               Model,
@@ -53,7 +54,7 @@ internal sealed record CodexAppServerLaunch(
     string?               ApprovalsReviewer = null,
     string?               ResumeSessionId   = null,
     string?               CutTurnId         = null,
-    bool                  ConfinedByProfile = false);
+    string?               GuestProfile      = null);
 
 /// <summary>
 /// A <see cref="IHostedAgentRuntime"/> that hosts a Codex agent over the <c>codex app-server</c>
@@ -431,7 +432,8 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
         };
         // thread/{start,resume}.sandbox is the coarse SandboxMode string, a different wire shape from turn/start's
         // sandboxPolicy object, which is the load-bearing containment.
-        if (!_launch.ConfinedByProfile) startParams["sandbox"] = CodexAppServerPosture.RenderSandboxMode(_launch.Sandbox);
+        if (_launch.GuestProfile is { } profile) startParams["config"] = new JsonObject { ["default_permissions"] = profile };
+        else startParams["sandbox"] = CodexAppServerPosture.RenderSandboxMode(_launch.Sandbox);
         // Honor the "default" no-override sentinel exactly as the PTY path does (CodexLauncher.AddModelArg):
         // sending model:"default" to Codex on a ChatGPT account is rejected (400) and fails the turn.
         // Omitting it lets Codex resolve the model from ~/.codex/config.toml.
@@ -494,7 +496,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             ["approvalPolicy"]    = CodexAppServerPosture.RenderApprovalPolicy(_launch.Approval),
             ["approvalsReviewer"] = CodexAppServerPosture.RenderApprovalsReviewer(_launch.ApprovalsReviewer),
         };
-        if (!_launch.ConfinedByProfile)
+        if (_launch.GuestProfile is null)
             turnParams["sandboxPolicy"] = CodexAppServerPosture.RenderSandboxPolicy(_launch.Sandbox, _launch.WritableRoots);
         if (CodexLauncher.IsConcreteModel(_launch.Model)) turnParams["model"]  = _launch.Model; // omit the "default" sentinel (see thread/start)
         if (!string.IsNullOrEmpty(_launch.Effort))        turnParams["effort"] = MapEffort(_launch.Effort);

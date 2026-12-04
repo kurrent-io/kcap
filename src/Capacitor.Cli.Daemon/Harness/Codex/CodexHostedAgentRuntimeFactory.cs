@@ -196,6 +196,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
         finally { if (owned) WorktreeManager.RecordDaemonBaseline(launcherCtx.Worktree.Path, before); }
 
         var (sandbox, approval) = CodexPosturePolicy.Resolve(ctx.Work, ctx.IsReviewFlow, ctx.CodexPosture, ctx.Posture);
+        launcherCtx = launcherCtx with { CodexGuestProfile = _launcher.GuestProfileFor(launcherCtx) };
         var appServerArgs = _launcher.BuildAppServerLaunchArgs(launcherCtx);
 
         // The app-server path is envelope-sourced: the daemon emits the transcript and defers the first
@@ -223,7 +224,7 @@ internal sealed class CodexHostedAgentRuntimeFactory : IHostedAgentRuntimeFactor
             // SessionStarted, since the resumed thread keeps its canonical id).
             ResumeSessionId: ctx.ResumeSessionId,
             CutTurnId: ctx.CutTurnId,
-            ConfinedByProfile: ctx.Posture == Core.GroupChats.AgentPostures.ReadOnly);
+            GuestProfile: launcherCtx.CodexGuestProfile);
 
         CodexAppServerSpawn spawn = (seed, _) =>
             _spawnFactory(_launcher.CliPath, appServerArgs, seed, ctx.Worktree.Path, env, removeEnv, _config, _loggerFactory);

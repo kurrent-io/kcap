@@ -30,10 +30,27 @@ public class CodexAppServerHostedAgentRuntimeTests {
     }
 
     static CodexAppServerLaunch Launch(string? model = null, string? prompt = null, string sandbox = "read-only",
-            string? effort = null, string approval = "never", string? resumeSessionId = null, string? cutTurnId = null) =>
+            string? effort = null, string approval = "never", string? resumeSessionId = null, string? cutTurnId = null,
+            string? guestProfile = null) =>
         new(Cwd: "/tmp/wt", Model: model, Effort: effort, InitialPrompt: prompt, Sandbox: sandbox,
             Approval: approval, WritableRoots: ["/tmp/wt"], ClientVersion: "0.146.0",
-            ResumeSessionId: resumeSessionId, CutTurnId: cutTurnId);
+            ResumeSessionId: resumeSessionId, CutTurnId: cutTurnId, GuestProfile: guestProfile);
+
+    /// <summary>A resumed thread restores the permissions it last ran under unless the request names others, so a guest's
+    /// start and resume both name its profile and send no legacy sandbox, which would replace it.</summary>
+    [Test]
+    [Arguments(null)]
+    [Arguments("thread-parked-1")]
+    public async Task A_guests_thread_start_and_resume_name_its_profile(string? resumeSessionId) {
+        var fake = new FakeCodexAppServer();
+        var (runtime, _, _) = Build(_ => fake, Launch(resumeSessionId: resumeSessionId, guestProfile: "kcap-guest-0a1b"));
+
+        await runtime.StartAsync(CancellationToken.None).WaitAsync(HangGuard);
+        await runtime.DisposeAsync();
+
+        await Assert.That(fake.LastThreadProfile).IsEqualTo("kcap-guest-0a1b");
+        await Assert.That(resumeSessionId is null ? fake.LastThreadStartSandbox : fake.LastResumeSandbox).IsNull();
+    }
 
     /// <summary>Builds a spawn delegate that hands each spawn a fresh fake (indexed), recording the
     /// seed passed on each call so the restart path is assertable.</summary>
