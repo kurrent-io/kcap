@@ -36,7 +36,9 @@ internal sealed partial class CodexNotificationMapper {
     static readonly IReadOnlyList<AcpEventEnvelope> None = [];
 
     readonly CodexEphemeralAccumulator _ephemeral = new();
-    readonly CodexUsageDeltaConverter  _usage     = new();
+    // One per thread: the app-server attaches every thread it creates, a subagent's included, to this connection, and each
+    // reports its own cumulative usage. One converter would turn each alternation into a whole-total delta.
+    readonly Dictionary<string, CodexUsageDeltaConverter> _usage = new(StringComparer.Ordinal);
     readonly Func<string?>             _modelAtInstant;
     readonly ILogger                   _logger;
     readonly HashSet<string>           _loggedUnknownTypes = new(StringComparer.Ordinal);
@@ -51,13 +53,14 @@ internal sealed partial class CodexNotificationMapper {
     /// grew past this mapper — the signal to widen the switch below.</summary>
     public int UnmappedKindCount { get; private set; }
 
-    /// <summary>Exact post-resume usage baseline (from <c>thread/read</c>) so the next token delta is
-    /// exact. Mirrors <see cref="CodexUsageDeltaConverter.SetExactBaseline"/>.</summary>
-    public void SetUsageBaseline(CodexTokenUsage baseline) => _usage.SetExactBaseline(baseline);
+    /// <summary>The resumed thread's next usage snapshot is its baseline and emits nothing. Mirrors
+    /// <see cref="CodexUsageDeltaConverter.BaselineOnNextNotification"/>.</summary>
+    public void UsageBaselineOnNextNotification(string threadId) => UsageOf(threadId).BaselineOnNextNotification();
 
-    /// <summary>Fallback when no exact resume baseline is available: the next usage snapshot becomes the
-    /// baseline and emits nothing. Mirrors <see cref="CodexUsageDeltaConverter.BaselineOnNextNotification"/>.</summary>
-    public void UsageBaselineOnNextNotification() => _usage.BaselineOnNextNotification();
+    CodexUsageDeltaConverter UsageOf(string threadId) {
+        if (!_usage.TryGetValue(threadId, out var converter)) _usage[threadId] = converter = new();
+        return converter;
+    }
 
     /// <summary>Maps ONE app-server notification to its (0..n) envelopes. Never throws: a malformed or
     /// wrong-typed field reads as absent (the <see cref="JsonElementExtensions"/> contract) and yields
@@ -218,7 +221,7 @@ internal sealed partial class CodexNotificationMapper {
     IReadOnlyList<AcpEventEnvelope> MapTokenUsage(JsonElement p) {
         if (p.Obj("tokenUsage") is not { } tu || tu.Obj("total") is not { } total) return None;
 
-        var delta = _usage.Convert(CodexTokenUsage.FromTotal(total));
+        var delta = UsageOf(p.Str("threadId") ?? "").Convert(CodexTokenUsage.FromTotal(total));
         if (delta is not { } d || d.IsZero) return None; // baseline consumed, or a no-op reading
 
         return One(new AcpEventEnvelope(

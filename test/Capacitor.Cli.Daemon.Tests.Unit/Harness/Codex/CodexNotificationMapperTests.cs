@@ -2,6 +2,7 @@ using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Harness.Codex;
 using Microsoft.Extensions.Logging.Abstractions;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Harness.Codex;
 
@@ -278,6 +279,35 @@ public class CodexNotificationMapperTests {
         await Assert.That(second.UsageCachedInputTokens).IsEqualTo(10L);
         await Assert.That(second.UsageCacheWriteInputTokens).IsEqualTo(0L);
         await Assert.That(second.UsageOutputTokens).IsEqualTo(20L);
+    }
+
+    static string Usage(string thread, long input, long output) =>
+        $$$$"""{"threadId":"{{{{thread}}}}","turnId":"u","tokenUsage":{"total":{"inputTokens":{{{{input}}}},"cachedInputTokens":0,"cacheWriteInputTokens":0,"outputTokens":{{{{output}}}},"reasoningOutputTokens":0,"totalTokens":{{{{input + output}}}}}}}""";
+
+    static long?[] Inputs(CodexNotificationMapper m, params string[] notifications) =>
+        [.. notifications.Select(n => (Run(m, "thread/tokenUsage/updated", n) is [var usage] ? usage.UsageInputTokens : null))];
+
+    /// <summary>The app-server attaches every thread it creates, a subagent's included, to the connection, and each
+    /// thread's usage is cumulative on its own. Interleaved, each thread's total counts as that thread's deltas, so the
+    /// session sums to the threads' totals.</summary>
+    [Test]
+    public async Task Token_usage_of_interleaved_threads_counts_each_threads_own_deltas() {
+        var m = NewMapper();
+
+        var inputs = Inputs(m, Usage("parent", 100, 10), Usage("child", 30, 3), Usage("parent", 150, 15), Usage("child", 50, 5));
+
+        await Assert.That(inputs).IsEquivalentTo(new long?[] { 100, 30, 50, 20 }, CollectionOrdering.Matching);
+    }
+
+    /// <summary>The resume restatement is the resumed thread's baseline: a subagent's usage arriving first still counts.</summary>
+    [Test]
+    public async Task The_resume_baseline_belongs_to_the_resumed_thread() {
+        var m = NewMapper();
+        m.UsageBaselineOnNextNotification("parent");
+
+        var inputs = Inputs(m, Usage("child", 30, 3), Usage("parent", 100, 10), Usage("parent", 150, 15));
+
+        await Assert.That(inputs).IsEquivalentTo(new long?[] { 30, null, 50 }, CollectionOrdering.Matching);
     }
 
     [Test]

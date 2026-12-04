@@ -441,8 +441,8 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
 
         // Armed before the request: the app-server restates the resumed thread's cumulative usage while answering
         // thread/resume, ahead of the response, and that restatement must become the baseline, not a delta.
-        if (isResume)
-            _mapper.UsageBaselineOnNextNotification();
+        if (isResume && _launch.ResumeSessionId is { } resumed)
+            _mapper.UsageBaselineOnNextNotification(resumed);
 
         // A resume the app-server rejects is a clean JSON-RPC error out of RequestAsync -> the launch fails
         // coded; it NEVER silently starts a new thread (that would fork the transcript).
