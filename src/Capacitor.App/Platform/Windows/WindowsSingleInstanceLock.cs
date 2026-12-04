@@ -21,7 +21,6 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
 
     // A launch connects and writes its link at once, so only a stopped one takes this long.
     static readonly TimeSpan LinkTimeout = TimeSpan.FromSeconds(2);
-    const int MaxLinkBytes = 8192;
 
     public override event Action? ShowRequested;
 
@@ -87,39 +86,53 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
         return null;
     }
 
+    // Each connection is read on its own, so a stalled launch does not hold up the next one.
     async Task ReceiveLinksAsync() {
         while (!_closing.IsCancellationRequested) {
+            NamedPipeServerStream? pipe = null;
             try {
-                await using var pipe = new NamedPipeServerStream(_linkPipe, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
+                pipe = new NamedPipeServerStream(_linkPipe, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await pipe.WaitForConnectionAsync(_closing.Token);
-                if (await ReadLinkAsync(pipe) is { } link) _links.Raise(link);
+                _ = ReadThenRaiseAsync(pipe);
+                pipe = null;
             } catch (OperationCanceledException) when (_closing.IsCancellationRequested) {
                 return;
-            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or OperationCanceledException) {
-                // One launch's broken write must not stop the next one being heard.
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                // One launch's broken connection must not stop the next one being heard.
+            } finally {
+                if (pipe is not null) await pipe.DisposeAsync();
             }
+        }
+    }
+
+    async Task ReadThenRaiseAsync(NamedPipeServerStream pipe) {
+        await using (pipe) {
+            try {
+                if (await ReadLinkAsync(pipe) is { } link) _links.Raise(link);
+            } catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
         }
     }
 
     static async Task<string?> ReadLinkAsync(Stream pipe) {
         using var timeout = new CancellationTokenSource(LinkTimeout, TimeProvider.System);
-        var buffer = new byte[MaxLinkBytes];
+        var buffer = new byte[MaxLinkBytes + 1];
         var length = 0;
         while (length < buffer.Length) {
             var read = await pipe.ReadAsync(buffer.AsMemory(length), timeout.Token);
             if (read == 0) break;
             length += read;
         }
-        return length == 0 ? null : Encoding.UTF8.GetString(buffer, 0, length);
+        return length is 0 or > MaxLinkBytes ? null : Encoding.UTF8.GetString(buffer, 0, length);
     }
 
     // False when the running copy does not take links: it is shown, and the link opens on the web.
     static bool SendLink(string pipeName, string link) {
+        if (LinkBytes(link) is not { } bytes) return false;
         try {
             using var pipe = new NamedPipeClientStream(".", pipeName, PipeDirection.Out, PipeOptions.CurrentUserOnly);
             pipe.Connect((int)LinkTimeout.TotalMilliseconds);
-            pipe.Write(Encoding.UTF8.GetBytes(link));
+            pipe.Write(bytes);
             return true;
         } catch (Exception ex) when (ex is IOException or TimeoutException or UnauthorizedAccessException) {
             return false;

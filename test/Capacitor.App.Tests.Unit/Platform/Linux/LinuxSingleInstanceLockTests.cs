@@ -62,6 +62,21 @@ public class LinuxSingleInstanceLockTests {
         await Assert.That(untaken).IsEquivalentTo([link]);
     }
 
+    [Test]
+    public async Task A_link_too_long_for_the_running_copy_goes_to_the_web_instead() {
+        using var first = Acquire(TimeSpan.Zero)!;
+        var opened = new List<string>();
+        first.LinkRequested += opened.Add;
+        var untaken = new List<string>();
+        var link = $"kcap://sessions/{new string('a', 9000)}?server=https%3A%2F%2Facme.kcap.ai";
+
+        LinuxSingleInstanceLock.Acquire(Tmp.Path, TimeSpan.Zero, TimeProvider.System, pid => throw new InvalidOperationException($"ended {pid}"), link, untaken.Add);
+        await Task.Delay(300);
+
+        await Assert.That(untaken).IsEquivalentTo([link]);
+        await Assert.That(opened).IsEmpty();
+    }
+
     /// The running copy can hear a link before the app has subscribed to it.
     [Test]
     public async Task A_link_that_arrives_before_anyone_listens_is_kept_for_the_first_listener() {

@@ -463,7 +463,7 @@ public partial class App : Application {
     // Setup can take as long as the user likes, and has no profile to open an item in until it is done.
     void SendAppLinksToTheWebDuringSetup() {
         var web = new AppLinkRouter(new ShellUrlOpener(), () => null, _ => false, _ => false, _ => false);
-        _appLinksDuringSetup = link => web.Open(link);
+        _appLinksDuringSetup = link => Dispatcher.UIThread.Post(() => web.Open(link));
         _appLinks.Listen(_appLinksDuringSetup);
     }
 
@@ -1708,13 +1708,13 @@ public partial class App : Application {
         _home = (_coordinator.Window?.DataContext as MainWindowViewModel)?.Home;
         _rail = (_coordinator.Window?.DataContext as MainWindowViewModel)?.Rail;
 
-        bool Holds(string id) =>
-            directory.Rows.Lookup($"local:{id}").HasValue || directory.Rows.Lookup($"pending:{id}").HasValue
-         || directory.Rows.Lookup($"remote:{id}").HasValue || directory.Rows.Lookup($"server:{id}").HasValue;
+        bool Holds(string rowId) =>
+            directory.Rows.Lookup($"local:{rowId}").HasValue || directory.Rows.Lookup($"pending:{rowId}").HasValue
+         || directory.Rows.Lookup($"remote:{rowId}").HasValue || directory.Rows.Lookup($"server:{rowId}").HasValue;
         bool OpenInMainWindow(Func<MainWindowViewModel, bool> open) {
-            if (_shutdownStarted || _coordinator is not { } coordinator) return false;
+            if (_shutdownStarted || _coordinator is not { } shownBy) return false;
             var opened = false;
-            coordinator.ShowMainWindow(window => opened = window.DataContext is MainWindowViewModel vm && open(vm));
+            shownBy.ShowMainWindow(window => opened = window.DataContext is MainWindowViewModel main && open(main));
             return opened;
         }
         _ = OpenAppLinksAsync(new AppLinkRouter(opener, () => profiles?.Resolution.ServerUrl,

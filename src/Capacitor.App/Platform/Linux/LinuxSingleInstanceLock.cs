@@ -14,7 +14,6 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
     static readonly TimeSpan ReleaseAfterEnd = TimeSpan.FromSeconds(5);
     // A launch writes its link as soon as it has the answer, so only a stopped one takes this long.
     static readonly TimeSpan LinkTimeout = TimeSpan.FromSeconds(2);
-    const int MaxLinkBytes = 8192;
     const byte Answer = 1;
     // Sent once a link is read, so a launch can tell a copy that took it from one too old to read it.
     const byte LinkTaken = 2;
@@ -94,7 +93,7 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
     // Whatever the launch wrote before closing its end: nothing from one that only asks for the window.
     static async Task<string?> ReadLinkAsync(Socket client) {
         using var timeout = new CancellationTokenSource(LinkTimeout, TimeProvider.System);
-        var buffer = new byte[MaxLinkBytes];
+        var buffer = new byte[MaxLinkBytes + 1];
         var length = 0;
         try {
             while (length < buffer.Length) {
@@ -105,7 +104,7 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
         } catch (Exception ex) when (ex is OperationCanceledException or SocketException) {
             return null;
         }
-        return length == 0 ? null : Encoding.UTF8.GetString(buffer, 0, length);
+        return length is 0 or > MaxLinkBytes ? null : Encoding.UTF8.GetString(buffer, 0, length);
     }
 
     public override void Dispose() {
@@ -181,8 +180,9 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
 
     // A copy too old to read links closes after its answer, so only the confirmation says the link was taken.
     static bool SendLink(Socket socket, string link) {
+        if (LinkBytes(link) is not { } bytes) return false;
         try {
-            socket.Send(Encoding.UTF8.GetBytes(link));
+            socket.Send(bytes);
             socket.Shutdown(SocketShutdown.Send);
             var reply = new byte[1];
             return socket.Receive(reply) == 1 && reply[0] == LinkTaken;

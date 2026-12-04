@@ -1,5 +1,6 @@
 using Capacitor.App.Platform.Linux;
 using Capacitor.App.Platform.Windows;
+using System.Text;
 using Capacitor.App.Services;
 
 namespace Capacitor.App.Platform;
@@ -26,6 +27,12 @@ public abstract class SingleInstanceLock : IDisposable {
 
     /// Raised on a background thread, only on Windows.
     public virtual event Action? UninstallRequested { add { } remove { } }
+
+    /// The most a running copy reads of a link. A longer one opens on the web from the launch that carried it.
+    protected const int MaxLinkBytes = 8192;
+
+    protected static byte[]? LinkBytes(string link) =>
+        Encoding.UTF8.GetByteCount(link) <= MaxLinkBytes ? Encoding.UTF8.GetBytes(link) : null;
 
     /// For a link a running copy did not confirm it took: the web page still opens, as it would without the app.
     public static void OpenOnTheWeb(string link) {

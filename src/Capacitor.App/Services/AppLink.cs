@@ -38,12 +38,14 @@ public sealed record AppLink(string Kind, string Id, string RawId, Uri Server) {
     /// The web page for this item, marked so it never hands the viewer back to the app.
     public string WebFallback() => $"{Server.AbsoluteUri.TrimEnd('/')}/{Kind}/{RawId}?open=web";
 
-    /// Whether <paramref name="serverUrl"/> names the same server: scheme, host and port.
+    /// Whether <paramref name="serverUrl"/> names the same server: scheme, host, port and the path a server under a
+    /// prefix is served beneath.
     public bool IsOn(string? serverUrl) =>
         Uri.TryCreate(serverUrl, UriKind.Absolute, out var server)
      && string.Equals(server.Scheme, Server.Scheme, StringComparison.OrdinalIgnoreCase)
      && string.Equals(server.Host, Server.Host, StringComparison.OrdinalIgnoreCase)
-     && server.Port == Server.Port;
+     && server.Port == Server.Port
+     && string.Equals(server.AbsolutePath.TrimEnd('/'), Server.AbsolutePath.TrimEnd('/'), StringComparison.Ordinal);
 
     static Uri? ServerOf(string query) {
         foreach (var pair in query.TrimStart('?').Split('&', StringSplitOptions.RemoveEmptyEntries)) {

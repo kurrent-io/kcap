@@ -110,7 +110,7 @@ public class AppLinkRouterTests {
 
     [Test]
     public async Task A_link_for_another_server_or_with_no_profile_goes_back_to_the_web() {
-        foreach (var profile in new[] { "https://other.kcap.ai", "http://acme.kcap.ai", "https://acme.kcap.ai:8443", null }) {
+        foreach (var profile in new[] { "https://other.kcap.ai", "http://acme.kcap.ai", "https://acme.kcap.ai:8443", "https://acme.kcap.ai/team-b", null }) {
             var rig = new Rig { ProfileServer = profile };
             rig.HeldSessions.Add(SessionId);
 
@@ -119,6 +119,16 @@ public class AppLinkRouterTests {
             await Assert.That(rig.Opened).IsEmpty().Because(profile ?? "no profile");
             await Assert.That(rig.Browser.Opened).IsEquivalentTo([$"https://acme.kcap.ai/sessions/{SessionId}?open=web"]);
         }
+    }
+
+    [Test]
+    public async Task A_server_under_a_path_matches_its_own_profile() {
+        var rig = new Rig { ProfileServer = "https://host/team-a/" };
+        rig.HeldSessions.Add(SessionId);
+
+        rig.Router.Open($"kcap://sessions/{SessionId}?server=https%3A%2F%2Fhost%2Fteam-a");
+
+        await Assert.That(rig.Opened).IsEquivalentTo([$"held:{SessionId}"]);
     }
 
     [Test]
