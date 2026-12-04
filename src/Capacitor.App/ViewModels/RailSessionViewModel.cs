@@ -7,7 +7,7 @@ using System.Reactive.Subjects;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
-using Capacitor.Remote.Models;
+using Capacitor.App.ViewModels.GroupChats;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -285,7 +285,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     }
 
     internal static IReadOnlyList<string> ParticipantVendorsOf(AgentRow row) =>
-        row.GroupChat is { Role: GroupChatRoles.Host } group
+        row.GroupChat is { } group && GroupChatKeeper.Keeps(group)
             ? [.. group.ParticipantVendors.Where(v => !string.Equals(v, row.Vendor, StringComparison.OrdinalIgnoreCase))
                 .Distinct(StringComparer.OrdinalIgnoreCase)]
             : [];

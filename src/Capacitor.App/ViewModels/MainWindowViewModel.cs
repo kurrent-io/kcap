@@ -15,6 +15,7 @@ using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.PullRequests;
 using Capacitor.Telemetry.Catalog;
+using Capacitor.Remote.Models;
 using DynamicData;
 using ReactiveUI.Reactive;
 
@@ -1165,7 +1166,9 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
                 .ObserveOn(RxSchedulers.MainThreadScheduler)
                 .Subscribe(_ => {
                     if (!ReferenceEquals(CurrentWorkspace, workspace)) return;
-                    if (local.LastStatus == "Completed" && _localOnAppServer && local.SessionId is { Length: > 0 } sessionId && _directory is { } directory)
+                    if (local.LastStatus == "Completed" && _directory is { } rows && GroupMainAfterHostLeft(rows, local.AgentId) is { } main)
+                        OpenSession(main.Id, main.Origin);
+                    else if (local.LastStatus == "Completed" && _localOnAppServer && local.SessionId is { Length: > 0 } sessionId && _directory is { } directory)
                         ArmHandoff(local, directory, sessionId, $"local:{local.AgentId}", closeWithout: true);
                     else CloseWorkspace();
                 }),
@@ -1255,6 +1258,15 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// passed and the rail no longer shows the daemon row, nothing will arrive, so close; a row the
     /// rail still shows keeps the workspace open, and a hosted remote workspace keeps its retained
     /// transcript until the server row arrives.
+    /// A host that handed its group to another agent ends by leaving it; the conversation goes on in the main's session.
+    static AgentRow? GroupMainAfterHostLeft(IAgentDirectory directory, string agentId) {
+        var key = $"local:{agentId}";
+        var rows = directory.Rows.Items.ToList();
+        if (rows.FirstOrDefault(r => r.Key == key)?.GroupChat is not { Role: GroupChatRoles.Host, IsMain: false } host) return null;
+        return rows.FirstOrDefault(r => r.Key != key && r.GroupChat is { Role: GroupChatRoles.Participant, IsMain: true, Left: false } g
+            && g.GroupId == host.GroupId);
+    }
+
     void ArmHandoff(ISessionWorkspace open, IAgentDirectory directory, string sessionId, string daemonKey, bool closeWithout) {
         // The server spells the id its own way, so its row is found by identity rather than by key.
         AgentRow? EndedServerRow() => directory.Rows.Items.FirstOrDefault(r => r.IsEndedSession && SessionIds.SameSession(r.SessionId, sessionId));

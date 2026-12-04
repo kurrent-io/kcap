@@ -52,6 +52,23 @@ public class SessionRailGroupChatTests {
         });
     }
 
+    /// Once the host has left, the main's row keeps the conversation: it shows, and the left host and the other guests do not.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task After_the_host_left_the_mains_row_keeps_the_group() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            directory.Rows.AddOrUpdate([
+                Row("host", "claude", group: Host("claude", "codex", "gemini") with { IsMain = false, Left = true }),
+                Row("p1", "codex", group: Participant() with { IsMain = true }),
+                Row("p2", "gemini", group: Participant()),
+            ]);
+            using var rail = Build(directory);
+
+            await Assert.That(Shown(rail)).IsEqualTo("p1");
+        });
+    }
+
     /// The directory stamps a guest from the group the app holds, so it never shows on the rail while it launches.
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -195,6 +212,7 @@ public class SessionRailGroupChatTests {
     [Arguments(RailState.All, "codex", "local:a", true)]
     public async Task Rows_outside_a_group_filter_as_before(RailState state, string? shown, string? selected, bool admitted) {
         IReadOnlySet<string>? harnesses = shown is null ? null : new[] { shown }.ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-        await Assert.That(SessionRailViewModel.Admits(state, harnesses, Row("a", "claude"), selected, FrozenSet<string>.Empty)).IsEqualTo(admitted);
+        await Assert.That(SessionRailViewModel.Admits(state, harnesses, Row("a", "claude"), selected, FrozenDictionary<string, string>.Empty))
+            .IsEqualTo(admitted);
     }
 }

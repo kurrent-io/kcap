@@ -144,6 +144,30 @@ public class GroupChatWorkspaceTests {
         await rig.UntilAsync(() => rig.Group.Lane.GroupChatUnsubscribes.Contains("g1"), "the group released with the workspace");
     });
 
+    /// Once the host has left, the main keeps the conversation: its own chat follows the group, and what is sent from it
+    /// goes to the group, so to the new main.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task After_the_host_left_the_mains_chat_sends_to_the_group() => RunOnUiAsync(async () => {
+        using var rig = new Rig();
+        rig.Group.Detail = DetailWith("codex") with {
+            Participants = [.. DetailWith("codex").Participants.Select(p => p.IsHost ? p with { State = GroupChatStates.Left } : p)],
+        };
+        var main = GuestRow("a2", "codex") with { GroupChat = new() { GroupId = "g1", Role = GroupChatRoles.Participant, IsMain = true } };
+        rig.Group.Connect();
+        var vm = rig.Remote(main);
+        try {
+            await rig.UntilAsync(() => vm.Chat.HasSeed && vm.Chat.ComposerHint.StartsWith("Enter sends to Codex", StringComparison.Ordinal),
+                "the group composer on the main's chat");
+
+            vm.Chat.ComposerText = "carry on";
+            await vm.Chat.SendCommand.Execute();
+
+            await rig.UntilAsync(() => PostsTo(rig.Group, "carry on") == 1, "the group post");
+            await Assert.That(rig.Group.Lane.UserInputs).IsEmpty();
+        } finally { await vm.TeardownAsync(); }
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Continue_with_keeps_the_same_tab_and_its_rows() => RunOnUiAsync(async () => {

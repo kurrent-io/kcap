@@ -58,7 +58,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
         SendsTo = _sendsTo.DistinctUntilChanged().ObserveOn(RxSchedulers.MainThreadScheduler);
 
         _subscriptions.Add(row
-            .Select(r => r.GroupChat is { Role: GroupChatRoles.Host } membership ? membership.GroupId : null)
+            .Select(r => r.GroupChat is { } membership && GroupChatKeeper.Keeps(membership) ? membership.GroupId : null)
             .Where(id => id is not null)
             .Subscribe(id => Adopt(id!), ex => _log($"group chat row: {ex.Message}")));
         _subscriptions.Add(availability.Available.ObserveOn(RxSchedulers.MainThreadScheduler)
@@ -82,7 +82,7 @@ public sealed class GroupChatSession : ReactiveObject, IGroupChatFeedSource, IDi
 
     public IObservable<string?> GroupIds { get; }
 
-    /// The host's own row, as the workspace passed it in.
+    /// The workspace's own row; the group follows it while that row keeps it (see <see cref="GroupChatKeeper"/>).
     public IObservable<AgentRow> Row { get; }
 
     /// Replays the latest state on subscribe and delivers on the UI thread.

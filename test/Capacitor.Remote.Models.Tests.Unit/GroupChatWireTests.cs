@@ -188,6 +188,16 @@ public class GroupChatWireTests {
         await Assert.That(dto.Role).IsEqualTo("host");
         await Assert.That(dto.IsMain).IsTrue();
         await Assert.That(dto.ParticipantVendors).IsEquivalentTo(new[] { "claude", "codex" });
+        await Assert.That(dto.Left).IsFalse();
+    }
+
+    /// A membership whose participant left reads as left; one from a server that does not send the field reads as not.
+    [Test]
+    [Arguments(GroupChatWireLiterals.MembershipBeforeLeft, false)]
+    [Arguments("""{"group_id":"g1","role":"host","is_main":false,"participant_vendors":["claude"],"left":true}""", true)]
+    public async Task The_membership_reads_left_and_defaults_it_to_false(string json, bool left) {
+        var dto = JsonSerializer.Deserialize(json, RemoteModelsJsonContext.Default.GroupChatMembershipDto)!;
+        await Assert.That(dto.Left).IsEqualTo(left);
     }
 
     [Test]

@@ -29,6 +29,10 @@ public static class GroupChatWireLiterals {
         """{"entries":[{"cursor":"123","kind":"message","at":"2026-01-02T03:04:05+00:00","author":{"kind":"agent","id":"p1","display":"Claude","vendor":"claude"},"message_id":"00000000-0000-0000-0000-0000000000a1","text":"hi","participant_id":"p1","turn_id":"00000000-0000-0000-0000-000000000001","source_session_id":"s-host"}],"next_cursor":"124"}""";
 
     public const string Membership =
+        """{"group_id":"g1","role":"host","is_main":true,"participant_vendors":["claude","codex"],"left":false}""";
+
+    /// <summary>A membership as a server without <c>left</c> sends it.</summary>
+    public const string MembershipBeforeLeft =
         """{"group_id":"g1","role":"host","is_main":true,"participant_vendors":["claude","codex"]}""";
 
     public const string SubscribeRequest = """{"group_id":"g1"}""";

@@ -2561,6 +2561,35 @@ public class MainWindowViewModelTests {
         });
     }
 
+    /// A host that handed its group to another agent ends by leaving it: the window moves to the main's
+    /// session rather than closing or waiting on a hand-off.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_host_that_left_its_group_opens_the_mains_session() {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            using var host = new RemoteHost();
+            var service = new FakeDaemonClientService();
+            var time = new FakeTimeProvider();
+            service.Agents.AddOrUpdate(LocalWithSession("a1", "S"));
+            service.Agents.AddOrUpdate(LocalWithSession("a2", "T"));
+            var repo = new RepoIdentity("path:/repos/alpha", "alpha");
+            host.Directory.Rows.AddOrUpdate(AgentRow.FromLocal(LocalWithSession("a1", "S"), repo) with {
+                GroupChat = new() { GroupId = "g1", Role = GroupChatRoles.Host, Left = true },
+            });
+            host.Directory.Rows.AddOrUpdate(AgentRow.FromLocal(LocalWithSession("a2", "T"), repo) with {
+                GroupChat = new() { GroupId = "g1", Role = GroupChatRoles.Participant, IsMain = true },
+            });
+            var vm = NewVm(service, id => NewWorkspace(service, id),
+                originOf: _ => AgentOrigin.Local, serverWorkspaceFactory: id => host.NewServer(id), directory: host.Directory, time: time);
+            vm.OpenSession("a1", AgentOrigin.Local);
+
+            service.Agents.AddOrUpdate(LocalWithSession("a1", "S", "Completed"));
+
+            await WorkspaceFixtures.WaitUntilAsync(() => vm.CurrentWorkspace is WorkspaceViewModel { AgentId: "a2" }, what: "the main's session");
+            vm.CloseWorkspace();
+        });
+    }
+
     /// While the directory still carries the row as running, only a change to that row can mean it
     /// came back; another session's revision proves nothing about it.
     [Test]

@@ -11,7 +11,7 @@ using System.Reactive.Subjects;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.PullRequests;
-using Capacitor.Remote.Models;
+using Capacitor.App.ViewModels.GroupChats;
 using DynamicData;
 using DynamicData.Binding;
 using ReactiveUI.Reactive;
@@ -29,7 +29,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     readonly CompositeDisposable _disposables = new();
     readonly IAgentDirectory _directory;
     /// Groups whose host row the current filter shows; their participants stay hidden behind it.
-    IReadOnlySet<string> _hostedGroups = FrozenSet<string>.Empty;
+    IReadOnlyDictionary<string, string> _keptGroups = FrozenDictionary<string, string>.Empty;
     readonly IServerSessionsService? _sessions;
     readonly IAppNotifier? _notifier;
     // Written by the service under its lock before a read's waiters resume, so the Load more that
@@ -637,39 +637,46 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         var selected = _selectedSessionKey;
         IReadOnlySet<string>? shown = _hiddenHarnesses.Count == 0 ? null
             : Harnesses.Where(IsShown).Select(h => h.Vendor).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-        var hosted = _hostedGroups = HostedGroups(_directory.Rows.Items, state, shown, selected);
-        return row => Admits(state, shown, row, selected, hosted);
+        var kept = _keptGroups = KeptGroups(_directory.Rows.Items, state, shown, selected);
+        return row => Admits(state, shown, row, selected, kept);
     }
 
-    /// A row joining or leaving can show or hide a host row, and with it the participants behind it.
+    /// A row joining or leaving can show or hide a keeper's row, and with it the members behind it.
     void RefilterWhenHostsChange() {
         IReadOnlySet<string>? shown = _hiddenHarnesses.Count == 0 ? null
             : Harnesses.Where(IsShown).Select(h => h.Vendor).ToFrozenSet(StringComparer.OrdinalIgnoreCase);
-        if (!HostedGroups(_directory.Rows.Items, _state, shown, _selectedSessionKey).SetEquals(_hostedGroups))
+        var kept = KeptGroups(_directory.Rows.Items, _state, shown, _selectedSessionKey);
+        if (kept.Count != _keptGroups.Count || kept.Any(k => !_keptGroups.TryGetValue(k.Key, out var key) || key != k.Value))
             _stateFilter.OnNext(StateFilter());
     }
 
-    static IReadOnlySet<string> HostedGroups(IEnumerable<AgentRow> rows, RailState state, IReadOnlySet<string>? shown, string? selected) {
-        var hosted = rows.Where(row => row.GroupChat is { Role: GroupChatRoles.Host } && AdmitsOwn(state, shown, row, selected))
-            .Select(row => row.GroupChat!.GroupId).ToFrozenSet(StringComparer.Ordinal);
-        return hosted.Count == 0 ? FrozenSet<string>.Empty : hosted;
+    /// Each group whose keeper's row is shown, to that row's key.
+    static IReadOnlyDictionary<string, string> KeptGroups(IEnumerable<AgentRow> rows, RailState state, IReadOnlySet<string>? shown, string? selected) {
+        var all = rows.ToList();
+        var kept = GroupChatKeeper.KeeperKeys(all)
+            .Where(k => all.FirstOrDefault(r => r.Key == k.Value) is { } keeper && AdmitsOwn(state, shown, keeper, selected))
+            .ToFrozenDictionary(k => k.Key, k => k.Value, StringComparer.Ordinal);
+        return kept.Count == 0 ? FrozenDictionary<string, string>.Empty : kept;
     }
 
     /// A row the workspace is on is always shown, whatever the filters say. A null harness set shows
     /// every vendor, one this build has never heard of included; a narrowed one shows only its own.
-    /// A group chat participant never shows while its host's row does, selected or not: its conversation is that row.
-    internal static bool Admits(RailState state, IReadOnlySet<string>? shownHarnesses, AgentRow row, string? selectedKey, IReadOnlySet<string> hostedGroups) =>
-        !(row.GroupChat is { Role: GroupChatRoles.Participant } group && hostedGroups.Contains(group.GroupId))
+    /// A group's other rows never show while its keeper's row does, selected or not: the conversation is that row. The
+    /// keeper is the host's row, or the main's once the host has left.
+    internal static bool Admits(RailState state, IReadOnlySet<string>? shownHarnesses, AgentRow row, string? selectedKey,
+            IReadOnlyDictionary<string, string> keptGroups) =>
+        !(row.GroupChat is { } group && keptGroups.TryGetValue(group.GroupId, out var keeper) && keeper != row.Key)
         && AdmitsOwn(state, shownHarnesses, row, selectedKey);
 
     static bool AdmitsOwn(RailState state, IReadOnlySet<string>? shownHarnesses, AgentRow row, string? selectedKey) =>
         row.Key == selectedKey || (StateMatches(state, row) && (shownHarnesses is null || HarnessShown(shownHarnesses, row)));
 
-    /// Counted like its row: a participant behind a listed host counts as that host's.
+    /// Counted like its row: a member behind a listed keeper counts as that keeper's.
     static IEnumerable<string> CountedVendors(IEnumerable<AgentRow> items) {
         var rows = items.ToList();
-        var hosts = rows.Where(row => row.GroupChat is { Role: GroupChatRoles.Host }).Select(row => row.GroupChat!.GroupId).ToHashSet(StringComparer.Ordinal);
-        return rows.Where(row => !(row.GroupChat is { Role: GroupChatRoles.Participant } group && hosts.Contains(group.GroupId))).SelectMany(VendorsOf);
+        var keepers = GroupChatKeeper.KeeperKeys(rows);
+        return rows.Where(row => !(row.GroupChat is { } group && keepers.TryGetValue(group.GroupId, out var keeper) && keeper != row.Key))
+            .SelectMany(VendorsOf);
     }
 
     static bool HarnessShown(IReadOnlySet<string> shownHarnesses, AgentRow row) => VendorsOf(row).Any(shownHarnesses.Contains);
