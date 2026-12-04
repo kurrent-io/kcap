@@ -19,6 +19,7 @@ using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Capacitor.App.Platform;
 using Capacitor.App.Services;
 using Capacitor.App.Services.Composer;
 using Capacitor.App.Services.Inbox;
@@ -258,6 +259,9 @@ public partial class App : Application {
     DesktopNotificationCoordinator? _desktopNotifications;
     readonly Subject<string?> _viewedAgent = new();
     readonly Subject<Unit> _experimentalSaved = new();
+    // kcap:// links from the launch, a later launch and the operating system, held until the main window can open them.
+    readonly HeldLinks _appLinks = new();
+    Action<string>? _appLinksDuringSetup;
     /// Sessions with a workspace open in the main window; notification leases establish access
     /// to every session, so established access alone does not mean open.
     readonly BehaviorSubject<IReadOnlySet<string>> _openSessions = new(FrozenSet<string>.Empty);
@@ -435,6 +439,7 @@ public partial class App : Application {
             if (_uninstallMode is { } uninstall) {
                 RunUninstallMode(desktop, uninstall);
             } else {
+                ReceiveAppLinks(desktop);
                 // Install the menu before startup can show a window.
                 _menuBar = new AppMenuBar(new ShellUrlOpener(), () => desktop.Windows, () => MainWindowAction(_coordinator));
                 _menuBar.Install();
@@ -443,6 +448,34 @@ public partial class App : Application {
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    void ReceiveAppLinks(IClassicDesktopStyleApplicationLifetime desktop) {
+        if (AppLink.FirstIn(desktop.Args ?? []) is { } launchLink) _appLinks.Raise(launchLink);
+        Program.Host.SingleInstance.LinkRequested += _appLinks.Raise;
+        // macOS hands a link to the running copy, or to the copy it starts for one, as an activation.
+        if (this.TryGetFeature<IActivatableLifetime>() is { } activation)
+            activation.Activated += (_, e) => {
+                if (e is ProtocolActivatedEventArgs { Kind: ActivationKind.OpenUri } link) _appLinks.Raise(link.Uri.OriginalString);
+            };
+    }
+
+    // Setup can take as long as the user likes, and has no profile to open an item in until it is done.
+    void SendAppLinksToTheWebDuringSetup() {
+        var web = new AppLinkRouter(new ShellUrlOpener(), () => null, _ => false, _ => false, _ => false);
+        _appLinksDuringSetup = link => Dispatcher.UIThread.Post(() => web.Open(link));
+        _appLinks.Listen(_appLinksDuringSetup);
+    }
+
+    // Opens a link once the main window is up, after any update hand-over, so it lands on the window the user sees.
+    async Task OpenAppLinksAsync(AppLinkRouter router) {
+        await _updateHandedOver.Task;
+        Dispatcher.UIThread.Post(() => {
+            _appLinks.Ignore(_appLinksDuringSetup);
+            _appLinks.Listen(link => Dispatcher.UIThread.Post(() => {
+                if (!_shutdownStarted) router.Open(link);
+            }));
+        });
     }
 
     // A failed startup latches the coordinator but keeps it, and a quit latches it too: showing a
@@ -484,15 +517,17 @@ public partial class App : Application {
             _lane = lane;
             _adoption = BuildCliAdoption(lane, laneRunner, laneProbe);
 
-            // Before setup can open: an uninstall asked for from Installed apps while it is up should still ask.
+            // Before setup can open: an uninstall asked for from Installed apps while it is up should still ask, and a
+            // link clicked while it is up should reach it.
             if (OperatingSystem.IsWindows()
              && Platform.Windows.VelopackInstall.Current(Environment.ProcessPath, Program.Host.CliDirectory) is { } installed)
-                PointInstalledAppsAtThisUninstall(installed);
+                RegisterThisInstall(installed);
 
             var gateStarted = _time.GetTimestamp();
             var (gate, profiles) = await ResolveAndEvaluateGateAsync(_config, _foreignHttp.GetRequiredService<TokenStore>(), _serverEnv, _localRoot, _time, _shutdown.Token);
             var gateTook = _time.GetElapsedTime(gateStarted);
             var showWizard = ShouldShowWizard(gate, desktop.Args, Program.FirstRunAfterInstall);
+            if (showWizard) SendAppLinksToTheWebDuringSetup();
             TimeSpan? graphTook = null;
             await RunWizardThenBuildGraphAsync(
                 gate, profiles, showWizard,
@@ -828,14 +863,20 @@ public partial class App : Application {
         else StartUninstall(desktop, uninstall, prepareApp: false);
     }
 
-    // Best effort: an entry left as the installer wrote it still uninstalls, only without the question.
+    // Best effort: an entry left as the installer wrote it still uninstalls, only without the question, and without the
+    // link registration a kcap:// link opens nothing.
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    static void PointInstalledAppsAtThisUninstall(Platform.Windows.VelopackInstall install) {
+    static void RegisterThisInstall(Platform.Windows.VelopackInstall install) {
         if (Environment.ProcessPath is not { } exe) return;
         try {
             Platform.Windows.WindowsUninstallCommand.PointAtApp(install.Root, exe);
         } catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) {
             Console.Error.WriteLine($"kcap: could not point Installed apps at kcap's own uninstall: {ex.Message}");
+        }
+        try {
+            Platform.Windows.WindowsLinkScheme.Register(exe);
+        } catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) {
+            Console.Error.WriteLine($"kcap: could not register kcap:// links: {ex.Message}");
         }
     }
 
@@ -1666,6 +1707,24 @@ public partial class App : Application {
         // they are read back off the window's DataContext for disposal.
         _home = (_coordinator.Window?.DataContext as MainWindowViewModel)?.Home;
         _rail = (_coordinator.Window?.DataContext as MainWindowViewModel)?.Rail;
+
+        bool HoldsAgent(string rowId) =>
+            directory.Rows.Lookup($"local:{rowId}").HasValue || directory.Rows.Lookup($"pending:{rowId}").HasValue
+         || directory.Rows.Lookup($"remote:{rowId}").HasValue;
+        bool Holds(string rowId) => HoldsAgent(rowId) || directory.Rows.Lookup($"server:{rowId}").HasValue;
+        bool OpenInMainWindow(Func<MainWindowViewModel, bool> open) {
+            if (_shutdownStarted || _coordinator is not { } shownBy) return false;
+            var opened = false;
+            shownBy.ShowMainWindow(window => opened = window.DataContext is MainWindowViewModel main && open(main));
+            return opened;
+        }
+        _ = OpenAppLinksAsync(new AppLinkRouter(opener, () => profiles?.Resolution.ServerUrl,
+            tryOpenSession: id => Holds(id) && OpenInMainWindow(vm => vm.OpenSession(id)),
+            tryOpenServerSession: id => OpenInMainWindow(vm => vm.OpenSession(id, AgentOrigin.Server)),
+            tryOpenAgent: agentId => {
+                var id = AgentLinkLabels.HeldIdOf(directory.Rows, agentId) ?? agentId;
+                return HoldsAgent(id) && OpenInMainWindow(vm => vm.OpenSession(id));
+            }));
 
         var localSkipped = new BehaviorSubject<bool>(false);
         if (!_shutdownStarted) _ = SettleComponentsAsync(localUpgrade, isLocalServer, () => localSkipped.OnNext(true));
