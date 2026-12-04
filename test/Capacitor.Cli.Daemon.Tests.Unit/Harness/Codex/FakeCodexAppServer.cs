@@ -176,6 +176,7 @@ sealed class FakeCodexAppServer : IAsyncDisposable {
                 // the requested id, per the app-server schema). The daemon reads it exactly as thread/start.
                 LastResumeThreadId = Str(@params, "threadId");
                 var resumedId = LastResumeThreadId ?? ThreadId;
+                ThreadId = resumedId; // the resumed thread is the one its turns run on
                 if (EmitUsageOnResume is { } resumed) await NotifyUsageAsync(resumedId, turnId: null, resumed, ct);
                 await RespondAsync(id, new JsonObject {
                     ["thread"]        = new JsonObject {
