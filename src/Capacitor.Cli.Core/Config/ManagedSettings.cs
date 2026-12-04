@@ -78,7 +78,7 @@ public sealed class ManagedSettings {
             }
 
             if (profile["hosts"] is JsonObject hosts) {
-                var droppedHost = false;
+                var droppedHost = DropUnknown(hosts, HostKeyNames);
                 foreach (var (key, host) in hosts.ToList()) {
                     if (host is JsonValue h && h.TryGetValue<string>(out var url) && !HostsSettings.IsValid(url))
                         droppedHost = hosts.Remove(key) | droppedHost;
@@ -95,6 +95,7 @@ public sealed class ManagedSettings {
 
     static readonly HashSet<string> ConfigKeys      = [.. ProfileConfigJsonContext.Default.ProfileConfig.Properties.Select(p => p.Name)];
     static readonly HashSet<string> ProfileKeyNames = [.. ProfileConfigJsonContext.Default.Profile.Properties.Select(p => p.Name)];
+    static readonly HashSet<string> HostKeyNames    = [.. ProfileConfigJsonContext.Default.HostsSettings.Properties.Select(p => p.Name)];
 
     static bool DropUnknown(JsonObject obj, HashSet<string> known) {
         var dropped = false;

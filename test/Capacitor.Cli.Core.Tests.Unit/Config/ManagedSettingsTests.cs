@@ -147,11 +147,14 @@ public class ManagedSettingsTests {
     [Test]
     public async Task A_key_config_json_does_not_have_manages_nothing() {
         var managed = Parse("""
-            {"PayloadVersion":1,"profiles":{"default":{"server_url":"https://corp.example","PayloadUUID":"x"},"other":{"Unknown":true}}}
+            {"PayloadVersion":1,"profiles":{"default":{"server_url":"https://corp.example","PayloadUUID":"x","hosts":{"docs":"https://docs.corp.example/","unknown":"https://example.test"}},
+              "other":{"Unknown":true},"ghost":{"hosts":{"unknown":"https://example.test"}},"empty":{"hosts":{}}}}
             """);
 
-        await Assert.That(managed.AllKeys).IsEquivalentTo(["profiles.default.server_url"]);
+        await Assert.That(managed.AllKeys).IsEquivalentTo(["profiles.default.server_url", "profiles.default.hosts.docs"]);
         await Assert.That(managed.DeclaresProfile("other")).IsFalse();
+        await Assert.That(managed.DeclaresProfile("ghost")).IsFalse();
+        await Assert.That(managed.DeclaresProfile("empty")).IsTrue();
     }
 
     [Test]
