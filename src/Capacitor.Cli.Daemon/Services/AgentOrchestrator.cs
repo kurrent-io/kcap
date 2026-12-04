@@ -3404,7 +3404,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // written by THIS agent's process, not the user's earlier sessions.
             var spawnedAtUtc = _time.GetUtcNow().UtcDateTime;
 
-            if (resume is null) WritePreStartLedger(cmd, prompt, effectiveModel, effort, worktree, work, consent, pinnedSessionId, account);
+            if (resume is null) WritePreStartLedger(cmd, prompt, effectiveModel, effort, worktree, work, consent, pinnedSessionId, kcapSessionId, account);
 
             // The process's first hook can run before anything after the start has, so the claim comes first.
             var knownSession = pinnedSessionId ?? cmd.ResumeSessionId ?? resume?.Entry.VendorSession;
