@@ -262,6 +262,16 @@ public sealed class GrokBotWatcher(ConfigRoot config, ProfileContext profiles, U
             var waiting = false;
 
             foreach (var planned in actions) {
+                var session = SessionOf(planned);
+
+                // A deleted session is stepped past rather than refused, or it would hold back every later chat;
+                // ahead of redaction, so a line that never goes out cannot hold the chat either.
+                if (run.Deleted.Contains(session)) {
+                    run.States[agent.Id] = planned.After;
+                    run.Checkpoint();
+                    continue;
+                }
+
                 var action = planned;
 
                 if (planned is GrokBotSendLines batch) {
@@ -273,10 +283,7 @@ public sealed class GrokBotWatcher(ConfigRoot config, ProfileContext profiles, U
                     action = cleared;
                 }
 
-                var session = SessionOf(action);
-
-                // A deleted session is stepped past rather than refused, or it would hold back every later chat.
-                var sent = run.Deleted.Contains(session) ? Sent.Deleted : await SendAsync(client, action, ct);
+                var sent = await SendAsync(client, action, ct);
 
                 if (sent.Refused is { } refused) {
                     run.Seen.Remove(agent.Id);

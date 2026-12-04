@@ -250,6 +250,24 @@ public class GrokBotWatcherTests {
         await Assert.That(later.Posts).IsEmpty();
     }
 
+    /// <summary>The lines of a session already found deleted are never sent, so they are not redacted either:
+    /// redaction here times out on every line, and the chat still reaches its end.</summary>
+    [Test]
+    public async Task A_deleted_sessions_lines_are_stepped_past_without_redaction() {
+        var options = OneOldChat();
+        var deleted = GrokBotSessionizer.SessionId(Chat, "t0u");
+        var server  = new Server(deleted: deleted);
+        var watcher = Watcher(server, redaction: (line, _) => new RedactionOutcome(line, RedactionLossReason.RegexTimeout, line.Length, line.Length));
+
+        await Assert.That(await watcher.RunAsync(options, _log.Add, CancellationToken.None)).IsEqualTo(GrokBotWatchOutcome.Completed);
+
+        await Assert.That(_log.Any(l => l.Contains("could not be cleared of secrets"))).IsFalse();
+
+        var later = new Server();
+        await Assert.That(await RunAsync(later, options)).IsEqualTo(GrokBotWatchOutcome.Completed);
+        await Assert.That(later.Posts).IsEmpty();
+    }
+
     /// <summary>An empty read past the gap closes a session. A file that could not be read is not an empty
     /// chat, and the session waits for the read that shows what is in it.</summary>
     [Test]
