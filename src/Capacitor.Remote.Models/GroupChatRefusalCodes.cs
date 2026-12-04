@@ -24,4 +24,6 @@ public static class GroupChatRefusalCodes {
     public const string AsksUnavailable = "asks_unavailable";
     public const string ParticipantLeft = "participant_left";
     public const string AgentNotLive = "agent_not_live";
+    /// The host cannot leave yet: the main's agent is not running.
+    public const string MainNotReady = "main_not_ready";
 }

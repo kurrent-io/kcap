@@ -36,6 +36,7 @@ sealed class GroupChatRig : IDisposable {
         Client.CancelTurnAsync(default!, default, default).ReturnsForAnyArgs(Task.FromResult(Written()));
         Client.PostAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
         Client.MakeMainAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
+        Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(Task.FromResult(Written()));
         Row = new(HostRow(listedGroup));
         _session = new(() => new GroupChatSession(Row, Client, Lane, new GroupChatAvailability(Launch, Lane), Time, Logged.Add));
     }

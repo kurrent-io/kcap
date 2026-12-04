@@ -107,6 +107,31 @@ public static partial class GroupChatCopy {
 
     public static string Left(string agentLabel) => $"{agentLabel} left";
 
+    public static string ContinuedTheWork(string newMain, string formerHost) => $"{newMain} continued the work · {formerHost} left";
+
+    public static string MainNotRunningYet(string newMain, string host) =>
+        $"{newMain} isn't running yet, so {host} stays in the conversation. Try again once {newMain} runs.";
+
+    // A crew chip's status, short enough for the bar.
+    public static string CrewWorking(TimeSpan elapsed) => $"working {Clock(elapsed)}";
+    public static string CrewAnswering(TimeSpan elapsed) => $"answering {Clock(elapsed)}";
+    public static string CrewQueued(int position) => $"queued #{position}";
+    public const string CrewNeedsApproval = "needs your approval";
+    public const string CrewNeedsAnswer   = "needs your answer";
+    public const string CrewCouldntAnswer = "couldn't answer · Retry";
+    public const string CrewCouldntFinish = "couldn't finish";
+    public const string CrewCouldntJoin   = "couldn't join";
+    public const string CrewStarting      = "starting";
+    public const string CrewIntroducing   = "introducing";
+    public const string CrewOffline       = "offline";
+    public const string CrewIdle          = "idle";
+    public const string CloseFailed       = "Couldn't close the conversation. Try again.";
+
+    static string Clock(TimeSpan elapsed) {
+        var at = elapsed < TimeSpan.Zero ? TimeSpan.Zero : elapsed;
+        return $"{(int)at.TotalMinutes}:{at.Seconds:00}";
+    }
+
     public static string JoinFailed(string agentLabel) => $"{agentLabel} couldn't join";
 
     /// The daemon's reason, unless the server had none to give and sent the failure code in its place.

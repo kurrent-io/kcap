@@ -253,6 +253,10 @@ public static class GroupTimeline {
                 return Note(GroupChatCopy.Joined(name(joined)), entry.At);
             case GroupChatEntryKinds.ParticipantLeft when Find(detail, entry.ParticipantId) is { IsHost: false } left:
                 return Note(GroupChatCopy.Left(name(left)), entry.At);
+            // The host leaves only once another agent is main: that agent continued its work.
+            case GroupChatEntryKinds.ParticipantLeft when Find(detail, entry.ParticipantId) is { IsHost: true } host
+                && Find(detail, detail.MainParticipantId) is { IsHost: false } main:
+                return Note(GroupChatCopy.ContinuedTheWork(name(main), name(host)), entry.At);
             case GroupChatEntryKinds.TurnFailed when entry.Text is { Length: > 0 } reason:
                 var turn = detail.Turns.FirstOrDefault(t => t.TurnId == entry.TurnId);
                 var failed = Find(detail, turn?.ParticipantId ?? entry.ParticipantId);

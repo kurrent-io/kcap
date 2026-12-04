@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
+using System.Reactive.Threading.Tasks;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels.GroupChats;
 using Capacitor.Cli.Core;
@@ -27,7 +28,7 @@ public class ContinueWithViewModelTests {
             Rig = new GroupChatRig(listedGroup);
             Vm = new ContinueWithViewModel("a1", Rig.Session, Rig.Client, Vendors, Capabilities, Observable.Return("mac-mini"),
                 Observable.Return<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>>(FrozenDictionary<string, IReadOnlyList<ModelChoice>>.Empty),
-                () => Composer, () => { Cleared++; Composer = ""; });
+                () => Composer, () => { Cleared++; Composer = ""; }, Rig.Time);
         }
 
         public void Creates(GroupChatCallKind kind = GroupChatCallKind.Ok, string? code = null, string participant = "p2", string groupId = "g1") =>
@@ -85,19 +86,79 @@ public class ContinueWithViewModelTests {
         await Assert.That(f.Vm.AccountSection).IsFalse();
     });
 
+    /// From a solo session the chosen agent takes over: it is made main, and the agent the session started with leaves,
+    /// which ends its session.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Continue_creates_then_makes_main() => Run(async f => {
+    public Task Continue_creates_makes_main_then_the_former_host_leaves() => Run(async f => {
         f.Creates();
         await f.Vm.ChooseHarnessAsync("codex");
 
         await f.Vm.ContinueCommand.Execute();
 
-        await Assert.That(f.Calls()).IsEquivalentTo([nameof(IGroupChatClient.CreateAsync), nameof(IGroupChatClient.MakeMainAsync)], CollectionOrdering.Matching);
+        await Assert.That(f.Calls()).IsEquivalentTo([nameof(IGroupChatClient.CreateAsync), nameof(IGroupChatClient.MakeMainAsync),
+            nameof(IGroupChatClient.LeaveAsync)], CollectionOrdering.Matching);
+        await f.Rig.Client.Received(1).LeaveAsync("g1", "host", Arg.Any<CancellationToken>());
         var create = f.Requests<CreateGroupChatRequestDto>(nameof(IGroupChatClient.CreateAsync)).Single();
         await Assert.That((create.HostAgentId, create.Vendor)).IsEqualTo(("a1", "codex"));
         await Assert.That(f.Rig.Session.GroupId).IsEqualTo("g1");
         await Assert.That(f.Vm.Refusal).IsNull();
+    });
+
+    /// Runs an attempt while advancing the clock, so the leave's waits pass.
+    static async Task ContinueAdvancing(Fixture f) {
+        var running = f.Vm.ContinueCommand.Execute().ToTask();
+        for (var i = 0; i < 200 && !running.IsCompleted; i++) {
+            await Task.Delay(5);
+            f.Rig.Time.Advance(TimeSpan.FromSeconds(1));
+        }
+        await running.WaitAsync(TimeSpan.FromSeconds(10));
+    }
+
+    /// The host leaves only once the new main's agent runs: a main still launching is waited for.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task The_host_leaves_once_the_new_main_runs() => Run(async f => {
+        f.Creates(participant: "codex");
+        var launching = DetailWith("codex") with {
+            Participants = [.. DetailWith("codex").Participants.Select(p => p.IsMain ? p with { State = GroupChatStates.Launching } : p)],
+        };
+        f.Rig.Detail = launching;
+        await f.Vm.ChooseHarnessAsync("codex");
+
+        var running = f.Vm.ContinueCommand.Execute().ToTask();
+        await Task.Delay(50);
+        await f.Rig.Client.DidNotReceiveWithAnyArgs().LeaveAsync(default!, default!, default);
+
+        f.Rig.Detail = DetailWith("codex");
+        for (var i = 0; i < 200 && !running.IsCompleted; i++) {
+            await Task.Delay(5);
+            f.Rig.Time.Advance(TimeSpan.FromSeconds(1));
+        }
+        await running.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await f.Rig.Client.Received(1).LeaveAsync("g1", "host", Arg.Any<CancellationToken>());
+        await Assert.That(f.Vm.Refusal).IsNull();
+    });
+
+    /// The server's "main not ready" is retried with a bounded backoff; past it the host stays and the attempt says why.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(2, true)]
+    [Arguments(1000, false)]
+    public Task Main_not_ready_is_retried_then_given_up(int refusals, bool leaves) => Run(async f => {
+        f.Creates(participant: "codex");
+        f.Rig.Detail = DetailWith("codex");
+        var answered = 0;
+        f.Rig.Client.LeaveAsync(default!, default!, default).ReturnsForAnyArgs(_ => Task.FromResult(++answered <= refusals
+            ? new GroupChatCall<GroupChatWriteResponseDto>(GroupChatCallKind.Refused, null, GroupChatRefusalCodes.MainNotReady)
+            : Written()));
+        await f.Vm.ChooseHarnessAsync("codex");
+
+        await ContinueAdvancing(f);
+
+        await Assert.That(answered).IsEqualTo(leaves ? refusals + 1 : ContinueWithViewModel.LeaveBackoff.Length + 1);
+        await Assert.That(f.Vm.Refusal is null).IsEqualTo(leaves);
     });
 
     [Test]
@@ -111,6 +172,7 @@ public class ContinueWithViewModelTests {
 
         await Assert.That(f.Calls()).IsEquivalentTo([nameof(IGroupChatClient.InviteAsync), nameof(IGroupChatClient.MakeMainAsync)], CollectionOrdering.Matching);
         await f.Rig.Client.Received(1).MakeMainAsync("g1", "p3", Arg.Any<CancellationToken>());
+        await f.Rig.Client.DidNotReceiveWithAnyArgs().LeaveAsync(default!, default!, default);
     }, listedGroup: "g1");
 
     /// A closed group leaves the host on its own: Continue with starts a new group rather than inviting into the closed one.
@@ -128,7 +190,8 @@ public class ContinueWithViewModelTests {
 
         await f.Vm.ContinueCommand.Execute();
 
-        await Assert.That(f.Calls()).IsEquivalentTo([nameof(IGroupChatClient.CreateAsync), nameof(IGroupChatClient.MakeMainAsync)], CollectionOrdering.Matching);
+        await Assert.That(f.Calls()).IsEquivalentTo([nameof(IGroupChatClient.CreateAsync), nameof(IGroupChatClient.MakeMainAsync),
+            nameof(IGroupChatClient.LeaveAsync)], CollectionOrdering.Matching);
         await Assert.That(f.Rig.Session.GroupId).IsEqualTo("g2");
     });
 
@@ -184,7 +247,7 @@ public class ContinueWithViewModelTests {
         await f.Vm.ContinueCommand.Execute();
 
         await Assert.That(f.Calls()).IsEquivalentTo([nameof(IGroupChatClient.CreateAsync), nameof(IGroupChatClient.MakeMainAsync),
-            nameof(IGroupChatClient.PostAsync)], CollectionOrdering.Matching);
+            nameof(IGroupChatClient.PostAsync), nameof(IGroupChatClient.LeaveAsync)], CollectionOrdering.Matching);
         await f.Rig.Client.Received(1).PostAsync("g1", Arg.Is<PostGroupChatMessageRequestDto>(r => r.Text == "go on" && r.MessageId != null),
             Arg.Any<CancellationToken>());
         await Assert.That(f.Cleared).IsEqualTo(1);
@@ -199,11 +262,14 @@ public class ContinueWithViewModelTests {
         f.Composer = "go on";
         f.Vm.Opened();
 
-        await f.Vm.ContinueCommand.Execute();
+        // The post goes out before any read of the group; only the host's leave, after it, reads the detail.
+        var running = f.Vm.ContinueCommand.Execute().ToTask();
+        await Until(() => f.Rig.Client.ReceivedCalls().Any(c => c.GetMethodInfo().Name == nameof(IGroupChatClient.PostAsync)));
 
         await f.Rig.Client.Received(1).PostAsync("g1", Arg.Is<PostGroupChatMessageRequestDto>(r => r.Text == "go on"), Arg.Any<CancellationToken>());
         await Assert.That(f.Rig.Lane.UserInputs).IsEmpty();
         held.SetResult(new(GroupChatCallKind.NotFound));
+        await running.WaitAsync(TimeSpan.FromSeconds(10));
     });
 
     [Test]

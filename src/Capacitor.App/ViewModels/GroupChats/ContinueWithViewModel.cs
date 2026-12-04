@@ -9,9 +9,10 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.GroupChats;
 
-/// "Continue with" on the composer: invites another agent into the host's group (creating the group first), makes it
-/// main, then posts the composer's text to the group. The text never goes through the chat's own send: right after a
-/// create the session has not read its group yet, so the chat's input would still be the host's, which the server
+/// "Continue with": invites another agent into the host's group (creating the group first), makes it main, then posts
+/// the composer's text to the group. From a solo session the agent the session started with then leaves, which ends its
+/// session: the new agent continues the work in its place. The text never goes through the chat's own send: right after
+/// a create the session has not read its group yet, so the chat's input would still be the host's, which the server
 /// refuses once the host is no longer main. Request and message ids are fixed per attempt, so a retry repeats them.
 public sealed class ContinueWithViewModel : PinnedHarnessChoices {
     readonly string _hostAgentId;
@@ -31,6 +32,13 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
     (string Vendor, string Model, string? Effort)? _choice;
     /// The text the attempt's message id carries; edited text is another message.
     string? _sentText;
+    /// The attempt began on a solo session, so the host leaves once the new agent is main.
+    bool _leavesHost;
+    readonly TimeProvider _time;
+
+    /// How long the host's leave waits between tries while the new main's agent is not running yet: about a minute in all,
+    /// after which the host stays and the attempt can be retried.
+    internal static readonly TimeSpan[] LeaveBackoff = [.. new[] { 1, 2, 4, 8, 8, 8, 8, 8, 8 }.Select(s => TimeSpan.FromSeconds(s))];
     string? _failure;
     bool _busy;
 
@@ -40,7 +48,8 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
     public ContinueWithViewModel(string hostAgentId, GroupChatSession group, IGroupChatClient client,
             IObservable<string[]?> pinnedVendors, IObservable<string[]?> pinnedCapabilities, IObservable<string> daemonName,
             IObservable<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>> modelCatalog,
-            Func<string> composerText, Action clearComposer) : base(modelCatalog) {
+            Func<string> composerText, Action clearComposer, TimeProvider? time = null) : base(modelCatalog) {
+        _time = time ?? TimeProvider.System;
         _hostAgentId = hostAgentId;
         _group = group;
         _client = client;
@@ -143,12 +152,15 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
         IsBusy = true;
         try {
             if (_joined is not { } joined) {
+                _leavesHost = _group.GroupId is null;
                 if (await JoinAsync(vendor, label) is not { } fresh) return;
                 joined = fresh;
                 _joined = joined;
             }
             if (!await MakeMainAsync(joined.GroupId, joined.ParticipantId, label)) return;
-            await PostComposerAsync(joined.GroupId, label);
+            if (!await PostComposerAsync(joined.GroupId, label)) return;
+            if (_leavesHost && !await HostLeavesAsync(joined.GroupId, label)) return;
+            Finish();
         } finally {
             IsBusy = false;
         }
@@ -160,7 +172,7 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
         try {
             _failure = null;
             if (!await MakeMainAsync(groupId, participant.ParticipantId, participant.Label)) return;
-            await PostComposerAsync(groupId, participant.Label);
+            if (await PostComposerAsync(groupId, participant.Label)) Finish();
         } finally {
             IsBusy = false;
         }
@@ -197,12 +209,34 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
         return false;
     }
 
-    async Task PostComposerAsync(string groupId, string label) {
-        var text = _composerText();
-        if (text.Trim().Length == 0) {
-            Finish();
-            return;
+    /// The host leaves once the new main's agent runs: the server refuses an earlier leave, and a main that never starts
+    /// keeps the host so the user is not left without a running agent. A host already gone counts as done, so a retry
+    /// repeats the leave safely.
+    async Task<bool> HostLeavesAsync(string groupId, string mainLabel) {
+        foreach (var wait in LeaveBackoff.Prepend(TimeSpan.Zero)) {
+            if (wait > TimeSpan.Zero) await Task.Delay(wait, _time);
+            var read = await _client.GetAsync(groupId, CancellationToken.None);
+            if (read is not { Kind: GroupChatCallKind.Ok, Value: { } detail }) {
+                Fail(read, mainLabel);
+                return false;
+            }
+            if (detail.Participants.FirstOrDefault(p => p.IsHost) is not { } host || host.State == GroupChatStates.Left) return Done(true);
+            if (detail.Participants.FirstOrDefault(p => p.IsMain) is not { State: GroupChatStates.Live }) continue;
+            var left = await _client.LeaveAsync(groupId, host.ParticipantId, CancellationToken.None);
+            if (left.Kind == GroupChatCallKind.Ok || left.Code == GroupChatRefusalCodes.ParticipantLeft) return Done(true);
+            if (left.Code == GroupChatRefusalCodes.MainNotReady) continue;
+            Fail(left, LabelOf(host.Vendor));
+            return false;
         }
+        _failure = GroupChatCopy.MainNotRunningYet(mainLabel, LabelOf(_row?.Vendor ?? ""));
+        Refresh();
+        return false;
+    }
+
+    /// True once the text is out, or there was none to send.
+    async Task<bool> PostComposerAsync(string groupId, string label) {
+        var text = _composerText();
+        if (text.Trim().Length == 0) return true;
         if (_sentText != text) {
             _sentText = text;
             _sendId = Guid.NewGuid();
@@ -210,10 +244,10 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
         var posted = await _client.PostAsync(groupId, new() { MessageId = _sendId, Text = text }, CancellationToken.None);
         if (posted.Kind != GroupChatCallKind.Ok) {
             Fail(posted, label);
-            return;
+            return false;
         }
         if (_composerText() == text) _clearComposer();
-        Finish();
+        return true;
     }
 
     void Finish() {
@@ -222,6 +256,7 @@ public sealed class ContinueWithViewModel : PinnedHarnessChoices {
         _joined = null;
         _choice = null;
         _sentText = null;
+        _leavesHost = false;
         _failure = null;
         ContinueLabel = "Continue";
         Refresh();

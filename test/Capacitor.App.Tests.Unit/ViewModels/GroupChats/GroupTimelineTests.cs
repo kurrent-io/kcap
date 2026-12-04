@@ -343,6 +343,14 @@ public class GroupTimelineTests {
         await Assert.That(built[0].Line.Projection.Envelopes.Single().Kind).IsEqualTo(AcpEventKind.SystemNote);
     }
 
+    /// A host leaves only once another agent is main, which is how continuing the work with another agent ends.
+    [Test]
+    public async Task The_hosts_leave_reads_as_the_main_continuing_the_work() {
+        var built = Build(entries: [Note(1, T0.AddSeconds(3), GroupChatEntryKinds.ParticipantLeft, "host")], main: "codex");
+
+        await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex continued the work · Claude left" }, CollectionOrdering.Matching);
+    }
+
     [Test]
     public async Task Offsets_rise_in_delivery_order() {
         var built = Build(
@@ -591,8 +599,8 @@ public class GroupTimelineTests {
 
     static IReadOnlyList<TimelineLine> Build(
             IReadOnlyList<GroupChatEntryDto>? entries = null, IReadOnlyList<ProjectedLine>? host = null,
-            IReadOnlyList<ProjectedLine>? codex = null) =>
-        GroupTimeline.Build(new(Detail(), entries ?? [], new Dictionary<string, IReadOnlyList<ProjectedLine>> {
+            IReadOnlyList<ProjectedLine>? codex = null, string main = "host") =>
+        GroupTimeline.Build(new(Detail() with { MainParticipantId = main }, entries ?? [], new Dictionary<string, IReadOnlyList<ProjectedLine>> {
             [HostSession] = host ?? [],
             [CodexSession] = codex ?? [],
         }), Label);

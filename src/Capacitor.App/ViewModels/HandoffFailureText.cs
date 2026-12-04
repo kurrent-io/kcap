@@ -65,6 +65,7 @@ public static partial class HandoffFailureText {
             "resume_directory_missing"     => "its directory is gone",
             "resume_directory_not_allowed" => "your local kcap daemon isn't allowed to work in its directory",
             "resume_failed"                => "the agent couldn't pick it up",
+            "resume_left_group"            => "its agent left a conversation that's still open",
             "resume_other_machine" or "resume_not_resumable" or "resume_store_changed" or "resume_unsupported_vendor"
              or "resume_invalid" or "resume_not_owner" or "resume_source_unavailable" => "what it ran under isn't available here",
             OwnerDenied => "that machine's consent policy refused the launch",
