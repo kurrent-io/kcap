@@ -3947,6 +3947,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // would then tear down that unrelated agent while leaking this launch's own journal.
             if (published) {
                 await CleanupAgentAsync(agentId);
+                // A resume a stop cancelled did not fail: a daemon stop leaves its entry for the next boot, and an agent's
+                // own stop ends it as a stop.
+                if (ex is OperationCanceledException && (resume is not null || _shutdownCts.IsCancellationRequested))
+                    return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
                 // Never forward a null/whitespace ex.Message raw.
                 await LaunchFailedUnlessPrivateAsync(isPrivate, agentId, AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
@@ -6212,7 +6216,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             agent.Account?.Directory, agent.Account?.AccountId, CurrentAccountLabel(agent.Account?.AccountId, agent.Account?.Label),
             resumed, resumeFirstAnnounce: resumed is not null && !agent.ResumeAnswered);
 
-        var registration = waitForServer ? await RegisterWhenConnectedAsync(agent.Id, Register) : await Register();
+        var registration = waitForServer ? await RegisterWhenConnectedAsync(agent.Id, Register, agent.ReadCts.Token) : await Register();
 
         // The agent stays reported, so the registration that follows the connection's recovery sends it again.
         if (registration.RefusesConnection) {

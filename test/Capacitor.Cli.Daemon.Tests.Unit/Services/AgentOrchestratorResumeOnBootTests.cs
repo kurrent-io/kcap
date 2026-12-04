@@ -116,6 +116,9 @@ public class AgentOrchestratorResumeOnBootTests {
         }
     }
 
+    /// <summary>A daemon store the test owns, for what a stop leaves behind: the harness deletes its own on dispose.</summary>
+    [TempDaemonPaths] public required TempDaemonStore OwnStore { get; init; }
+
     sealed record Fixture(AgentOrchestrator Orch, CaptureServerConnection Server, ResumableFactory Factory, DaemonConfig Config, string Repo);
 
     Fixture Build(ResumableFactory? factory = null, Action<DaemonConfig>? configure = null, TimeProvider? time = null,
@@ -233,6 +236,78 @@ public class AgentOrchestratorResumeOnBootTests {
         await lane.WaitAsync(TimeSpan.FromSeconds(10));
 
         await Assert.That(f.Orch.GetAgentForTest("outage-3")).IsNotNull();
+    }
+
+    /// <summary>Holds a resume's registration in its wait for the server: the first send throws while the connection is
+    /// down, and it stays down.</summary>
+    async Task<(Fixture F, CaptureServerConnection Server, Task Lane)> RegistrationWaitingAsync(string id) {
+        var entered = new TaskCompletionSource();
+        var gate    = new TaskCompletionSource();
+        var server  = new CaptureServerConnection { AgentRegisteredFailTimes = 1, AgentRegisteredEntered = entered, AgentRegisteredGate = gate };
+        var f = Build(server: server, configure: c => c.Store = OwnStore.Store);
+        f.Orch.ResumeConnectionPoll = TimeSpan.FromMilliseconds(20);
+        Entry(f, id);
+
+        f.Orch.LoadResumeLedger();
+        var lane = f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        server.Ready = false;
+        gate.SetResult();
+        await Task.Delay(100);
+
+        return (f, server, lane);
+    }
+
+    /// <summary>A daemon stop while a resume's registration waits for the server is no failed launch: nothing is reported,
+    /// and the entry stays for the next boot to resume.</summary>
+    [Test]
+    public async Task A_daemon_stop_during_the_registration_wait_leaves_the_agent_for_the_next_boot() {
+        var (f, server, lane) = await RegistrationWaitingAsync("stop-wait-1");
+        var ledger = ResumeLedgerStore.For(OwnStore.Store, f.Config.Name);
+
+        await f.Orch.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+        await lane.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(server.LaunchFailedCalls).IsEmpty();
+        // Boot resumes any entry not interrupted; this one was published, so it reads running.
+        var entry = ledger.TryRead("stop-wait-1");
+        await Assert.That(entry).IsNotNull();
+        await Assert.That(entry!.State).IsNotEqualTo(ResumeState.Interrupted);
+    }
+
+    /// <summary>A daemon stop before the resume starts, while it waits for the server, leaves the entry as it was.</summary>
+    [Test]
+    public async Task A_daemon_stop_during_the_wait_before_a_resume_leaves_the_agent_for_the_next_boot() {
+        var server = new CaptureServerConnection { Ready = false };
+        var f = Build(server: server, configure: c => c.Store = OwnStore.Store);
+        f.Orch.ResumeConnectionPoll = TimeSpan.FromMilliseconds(20);
+        Entry(f, "stop-wait-2");
+
+        f.Orch.LoadResumeLedger();
+        var ledger = ResumeLedgerStore.For(OwnStore.Store, f.Config.Name);
+        var lane = f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        await Task.Delay(100);
+        await f.Orch.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(30));
+        await lane.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(server.AgentRegisteredCallCount).IsEqualTo(0);
+        await Assert.That(server.LaunchFailedCalls).IsEmpty();
+        await Assert.That(ledger.TryRead("stop-wait-2")?.State).IsEqualTo(ResumeState.Resuming);
+    }
+
+    /// <summary>A stop of the agent while its resume waits for the server ends it as a stop: the wait ends with it, no
+    /// failed launch is reported and nothing registers it afterwards.</summary>
+    [Test]
+    public async Task A_stop_during_the_registration_wait_ends_the_agent_as_a_stop() {
+        var (f, server, lane) = await RegistrationWaitingAsync("stop-wait-3");
+        await using var _ = f.Orch;
+
+        await f.Orch.SubmitServerStopAgentForTest("stop-wait-3");
+        await lane.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(server.LaunchFailedCalls).IsEmpty();
+        await Assert.That(server.AgentRegisteredCallCount).IsEqualTo(1);
+        await Assert.That(f.Orch.ResumeLedger!.TryRead("stop-wait-3")?.State).IsNotEqualTo(ResumeState.Interrupted);
     }
 
     /// <summary>A server that stays away is waited for only so long: the resume then runs, and fails or not as it would

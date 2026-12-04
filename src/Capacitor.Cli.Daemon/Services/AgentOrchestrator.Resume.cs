@@ -1491,7 +1491,11 @@ internal partial class AgentOrchestrator {
 
     /// <summary>The boot resume lane: reports the entries interrupted at boot, then launches the
     /// candidates at most <see cref="DaemonConfig.ResumeConcurrency"/> at a time. Never throws.</summary>
-    internal async Task ResumeOnBootAsync(CancellationToken ct) {
+    internal async Task ResumeOnBootAsync(CancellationToken stopping) {
+        // A stop the daemon starts itself ends the lane's waits as the host's does.
+        using var lane = CancellationTokenSource.CreateLinkedTokenSource(stopping, _shutdownCts.Token);
+        var ct = lane.Token;
+
         // Ahead of the resumes, whose launches claim these same sources.
         await RestoreRecordingAsync(ct);
 
@@ -1557,14 +1561,16 @@ internal partial class AgentOrchestrator {
 
     /// <summary>A resume's registration outlasts a server restart: it waits for the connection and is sent again when the
     /// connection drops under it. Past <see cref="ResumeConnectionWait"/> it is sent once more and fails as it would have.</summary>
-    async Task<AgentRegisteredResponse> RegisterWhenConnectedAsync(string agentId, Func<Task<AgentRegisteredResponse>> register) {
+    async Task<AgentRegisteredResponse> RegisterWhenConnectedAsync(
+            string agentId, Func<Task<AgentRegisteredResponse>> register, CancellationToken stopped) {
         using var window = new CancellationTokenSource(ResumeConnectionWait, _time);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(window.Token, _shutdownCts.Token);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(window.Token, _shutdownCts.Token, stopped);
 
         try {
             return await ConnectionRetry.InvokeWithConnectionRetryAsync(
                 register, () => _server.IsReady, ResumeConnectionPoll, _time, _ => LogResumeWaitsForServer(agentId), linked.Token);
-        } catch (OperationCanceledException) when (window.IsCancellationRequested && !_shutdownCts.IsCancellationRequested) {
+        } catch (OperationCanceledException) when (window.IsCancellationRequested && !_shutdownCts.IsCancellationRequested
+                                                && !stopped.IsCancellationRequested) {
             return await register();
         }
     }
