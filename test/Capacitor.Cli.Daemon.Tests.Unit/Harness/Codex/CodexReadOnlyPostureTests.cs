@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.ContextLog;
 using Capacitor.Cli.Core.GroupChats;
@@ -8,6 +9,7 @@ using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Services.ContextLog;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 using TUnit.Assertions.Enums;
 
@@ -30,8 +32,36 @@ public class CodexReadOnlyPostureTests {
     ContextServerLaunch Server => _server ??= ContextServerLaunch.For(
         Home.CreateDir("state"), ContextBridgeFiles.Write(Home.CreateDir("state"), "http://127.0.0.1:47011/ctx"), [ContextServerWire.ReadLog]);
 
-    CodexLauncher Launcher(Func<LauncherContext, IReadOnlyList<InheritedMcpServer>> inventory, string? version = CodexGuestPermissions.ProfileSince) =>
-        new(Config, TestHarnesses.Under(Home), NullLogger<CodexLauncher>.Instance) { ReadInheritedMcpServers = inventory, ResolveCodexVersion = _ => version };
+    CodexLauncher Launcher(
+            Func<LauncherContext, IReadOnlyList<InheritedMcpServer>> inventory, string? version = CodexGuestPermissions.ProfileSince,
+            ILogger<CodexLauncher>? logger = null) =>
+        new(Config, TestHarnesses.Under(Home), logger ?? NullLogger<CodexLauncher>.Instance) {
+            ReadInheritedMcpServers = inventory, ResolveCodexVersion = _ => version,
+        };
+
+    sealed class CapturingLogger : ILogger<CodexLauncher> {
+        public readonly ConcurrentQueue<(LogLevel Level, string Message)> Entries = new();
+        public IDisposable? BeginScope<TState>(TState state) where TState : notnull => null;
+        public bool IsEnabled(LogLevel logLevel) => true;
+        public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, string> formatter) =>
+            Entries.Enqueue((logLevel, formatter(state, exception)));
+    }
+
+    /// <summary>A guest on a Codex too old for the profile keeps the legacy read-only sandbox, which reads the whole disk;
+    /// the operator is told so, and a confined guest raises nothing.</summary>
+    [Test]
+    [Arguments(false, "0.172.0", true)]
+    [Arguments(true, "0.172.0", true)]
+    [Arguments(false, CodexGuestPermissions.ProfileSince, false)]
+    [Arguments(true, CodexGuestPermissions.ProfileSince, false)]
+    public async Task A_guest_left_on_the_legacy_sandbox_is_warned_what_it_can_read(bool appServer, string version, bool warned) {
+        var logger = new CapturingLogger();
+
+        Build(Launcher(_ => [], version, logger), Ctx(AgentPostures.ReadOnly), appServer);
+
+        var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning && e.Message.Contains("whole disk", StringComparison.Ordinal));
+        await Assert.That(warnings.Any()).IsEqualTo(warned);
+    }
 
     LauncherContext Ctx(string posture) => new(
         AgentId: "guest-1", SourceRepoPath: Worktree, Worktree: new WorktreeInfo(Worktree, "wt", Worktree),
