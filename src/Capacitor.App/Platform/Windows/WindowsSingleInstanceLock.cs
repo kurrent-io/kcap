@@ -21,6 +21,7 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
 
     // A launch connects and writes its link at once, so only a stopped one takes this long.
     static readonly TimeSpan LinkTimeout = TimeSpan.FromSeconds(2);
+    static readonly TimeSpan BrokenConnectionPause = TimeSpan.FromMilliseconds(100);
 
     public override event Action? ShowRequested;
 
@@ -45,7 +46,7 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
             _showRequest, (_, _) => ShowRequested?.Invoke(), null, Timeout.Infinite, executeOnlyOnce: false);
         _uninstallRegistration = ThreadPool.RegisterWaitForSingleObject(
             _uninstallRequest, (_, _) => _uninstall.Raise(), null, Timeout.Infinite, executeOnlyOnce: false);
-        _ = ReceiveLinksAsync();
+        _ = Task.Run(ReceiveLinksAsync);
     }
 
     // The path is hashed because a kernel object name cannot contain a backslash.
@@ -87,23 +88,39 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
     }
 
     // Each connection is read on its own, so a stalled launch holds up the next one only until its read times out, and
-    // links are raised in the order their launches connected, so the latest click is the one left open.
+    // links are raised in the order their launches connected, so the latest click is the one left open. A pipe that
+    // cannot be created stays that way, so reception ends there: launches then show this copy and open links on the web.
     async Task ReceiveLinksAsync() {
         var delivered = Task.CompletedTask;
+        var broken = false;
         while (!_closing.IsCancellationRequested) {
-            NamedPipeServerStream? pipe = null;
+            NamedPipeServerStream? pipe;
             try {
                 pipe = new NamedPipeServerStream(_linkPipe, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
+            } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
+                Console.Error.WriteLine($"kcap: kcap:// links from later launches will open on the web: {ex.Message}");
+                return;
+            }
+            try {
                 await pipe.WaitForConnectionAsync(_closing.Token);
                 delivered = RaiseInTurnAsync(delivered, ReadAndCloseAsync(pipe));
                 pipe = null;
             } catch (OperationCanceledException) when (_closing.IsCancellationRequested) {
                 return;
             } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) {
-                // One launch's broken connection must not stop the next one being heard.
+                // One launch's broken connection must not stop the next one being heard, nor spin while it persists.
+                broken = true;
             } finally {
                 if (pipe is not null) await pipe.DisposeAsync();
+            }
+            if (broken) {
+                broken = false;
+                try {
+                    await Task.Delay(BrokenConnectionPause, TimeProvider.System, _closing.Token);
+                } catch (OperationCanceledException) {
+                    return;
+                }
             }
         }
     }
