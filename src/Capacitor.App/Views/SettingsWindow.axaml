@@ -733,10 +733,10 @@
                                             <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="Your organization manages this setting."
                                                        IsVisible="{Binding About.AutomaticUpdateChecksManaged, FallbackValue=False}" />
                                         </StackPanel>
-                                        <ToggleSwitch x:Name="AutomaticUpdateChecksSwitch" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
-                                                      AutomationProperties.Name="Check for updates automatically"
-                                                      IsEnabled="{Binding About.AutomaticUpdateChecksEditable, FallbackValue=False}"
-                                                      IsChecked="{Binding About.AutomaticUpdateChecks, FallbackValue=True}" />
+                                        <views:KcapToggleSwitch x:Name="AutomaticUpdateChecksSwitch" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
+                                                                AutomationProperties.Name="Check for updates automatically"
+                                                                IsEnabled="{Binding About.AutomaticUpdateChecksEditable, FallbackValue=False}"
+                                                                IsChecked="{Binding About.AutomaticUpdateChecks, FallbackValue=True}" />
                                     </Grid>
                                     <Border Classes="settingsDivider" />
                                     <StackPanel Margin="16,14" Spacing="6">
