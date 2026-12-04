@@ -428,6 +428,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             } else {
                 try {
                     var ack = await _ops.PutDaemonSettingsAsync(new DaemonSettingsPutDto(capacity), _lifetime.Token);
+                    if (ack is { Reason: DaemonSettingsReasons.Managed, MaxAgents: { } held }) Capacity = _savedCapacity = held;
                     Message = ack switch {
                         { Ok: true } when ack.MaxAgents == capacity => "Saved and applied to the running daemon.",
                         { Reason: DaemonSettingsReasons.Managed } => ManagedByOrganization,
