@@ -45,7 +45,7 @@ public class AppLinkRouterTests {
         foreach (var url in new[] {
                      $"https://acme.kcap.ai/sessions/{SessionId}", $"kcap://teams/t1?{ServerParam}", $"kcap://sessions/?{ServerParam}",
                      $"kcap://sessions/a/b?{ServerParam}", "kcap://sessions/s1",
-                     "kcap://sessions/s1?server=file%3A%2F%2F%2Fetc", "kcap://sessions/s1?server=not-a-url", "kcap://open", "not a url",
+                     "kcap://sessions/s1?server=file%3A%2F%2F%2Fetc", "kcap://sessions/s1?server=https%3A%2F%2Fhost%2F%3Fx%3D1", "kcap://sessions/s1?server=https%3A%2F%2Fhost%2F%23f", "kcap://sessions/s1?server=not-a-url", "kcap://open", "not a url",
                  })
             await Assert.That(AppLink.Parse(url)).IsNull().Because(url);
     }

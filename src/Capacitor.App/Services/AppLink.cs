@@ -52,7 +52,10 @@ public sealed record AppLink(string Kind, string Id, string RawId, Uri Server) {
             var separator = pair.IndexOf('=');
             if (separator < 0 || pair[..separator] != "server") continue;
             var value = Uri.UnescapeDataString(pair[(separator + 1)..].Replace('+', ' '));
-            return Uri.TryCreate(value, UriKind.Absolute, out var server) && (server.Scheme == Uri.UriSchemeHttps || server.Scheme == Uri.UriSchemeHttp)
+            // A base address only: the web fallback appends the item's path and its own query to it.
+            return Uri.TryCreate(value, UriKind.Absolute, out var server)
+                && (server.Scheme == Uri.UriSchemeHttps || server.Scheme == Uri.UriSchemeHttp)
+                && server.Query.Length == 0 && server.Fragment.Length == 0
                 ? server
                 : null;
         }

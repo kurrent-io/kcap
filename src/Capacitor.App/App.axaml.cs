@@ -1708,9 +1708,10 @@ public partial class App : Application {
         _home = (_coordinator.Window?.DataContext as MainWindowViewModel)?.Home;
         _rail = (_coordinator.Window?.DataContext as MainWindowViewModel)?.Rail;
 
-        bool Holds(string rowId) =>
+        bool HoldsAgent(string rowId) =>
             directory.Rows.Lookup($"local:{rowId}").HasValue || directory.Rows.Lookup($"pending:{rowId}").HasValue
-         || directory.Rows.Lookup($"remote:{rowId}").HasValue || directory.Rows.Lookup($"server:{rowId}").HasValue;
+         || directory.Rows.Lookup($"remote:{rowId}").HasValue;
+        bool Holds(string rowId) => HoldsAgent(rowId) || directory.Rows.Lookup($"server:{rowId}").HasValue;
         bool OpenInMainWindow(Func<MainWindowViewModel, bool> open) {
             if (_shutdownStarted || _coordinator is not { } shownBy) return false;
             var opened = false;
@@ -1722,7 +1723,7 @@ public partial class App : Application {
             tryOpenServerSession: id => OpenInMainWindow(vm => vm.OpenSession(id, AgentOrigin.Server)),
             tryOpenAgent: agentId => {
                 var id = AgentLinkLabels.HeldIdOf(directory.Rows, agentId) ?? agentId;
-                return Holds(id) && OpenInMainWindow(vm => vm.OpenSession(id));
+                return HoldsAgent(id) && OpenInMainWindow(vm => vm.OpenSession(id));
             }));
 
         var localSkipped = new BehaviorSubject<bool>(false);

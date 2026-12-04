@@ -77,8 +77,9 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
                 using var client = await _listener.AcceptAsync();
                 await client.SendAsync(new[] { Answer });
                 if (await ReadLinkAsync(client) is { } link) {
-                    await client.SendAsync(new[] { LinkTaken });
+                    // Held before confirming, so a copy that exits in between has not let the launch drop its fallback.
                     _links.Raise(link);
+                    await client.SendAsync(new[] { LinkTaken });
                 } else {
                     ShowRequested?.Invoke();
                 }
