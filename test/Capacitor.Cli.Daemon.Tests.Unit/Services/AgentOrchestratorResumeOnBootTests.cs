@@ -188,6 +188,70 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Orch.GetAgentForTest("posture-1")!.InGroup).IsEqualTo(grouped);
     }
 
+    /// <summary>A server restart can drop the connection under a resume, whose registration then fails "connection is not
+    /// active". The resume waits for the server and runs again, rather than leaving the agent interrupted.</summary>
+    [Test]
+    public async Task A_resume_the_connection_drops_under_waits_for_the_server_and_runs_again() {
+        var entered = new TaskCompletionSource();
+        var gate    = new TaskCompletionSource();
+        var server  = new CaptureServerConnection { AgentRegisteredFailTimes = 1, AgentRegisteredEntered = entered, AgentRegisteredGate = gate };
+        var f = Build(server: server);
+        await using var _ = f.Orch;
+        f.Orch.ResumeConnectionPoll = TimeSpan.FromMilliseconds(20);
+        Entry(f, "outage-1");
+
+        f.Orch.LoadResumeLedger();
+        var lane = f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        await entered.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        server.Ready = false;
+        gate.SetResult();
+        await Task.Delay(200);
+        server.Ready = true;
+        await lane.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(f.Orch.GetAgentForTest("outage-1")).IsNotNull();
+        await Assert.That(server.AgentRegisteredCallCount).IsEqualTo(2);
+        await Assert.That(f.Orch.ResumeLedger!.TryRead("outage-1")!.State).IsNotEqualTo(ResumeState.Interrupted);
+    }
+
+    /// <summary>During an outage the session's lease reads as unreachable, which leaves the agent interrupted once the
+    /// hand-off window passes; the resume starts only once the server is back.</summary>
+    [Test]
+    public async Task A_resume_starts_once_the_server_is_back() {
+        var server = new CaptureServerConnection { Ready = false };
+        server.BeginResume = _ => server.Ready ? new HandoffTakeoverAdmission("lease-1", null, 60) : null;
+        var f = Build(server: server);
+        await using var _ = f.Orch;
+        f.Orch.ResumeConnectionPoll = TimeSpan.FromMilliseconds(20);
+        f.Orch.HandoffSuccessorWindow = TimeSpan.FromMilliseconds(100);
+        Entry(f, "outage-3");
+
+        f.Orch.LoadResumeLedger();
+        var lane = f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        await Task.Delay(400);
+        server.Ready = true;
+        await lane.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(f.Orch.GetAgentForTest("outage-3")).IsNotNull();
+    }
+
+    /// <summary>A server that stays away is waited for only so long: the resume then runs, and fails or not as it would
+    /// have without the wait.</summary>
+    [Test]
+    public async Task A_resume_waits_for_the_server_only_so_long() {
+        var server = new CaptureServerConnection { Ready = false };
+        var f = Build(server: server);
+        await using var _ = f.Orch;
+        f.Orch.ResumeConnectionPoll = TimeSpan.FromMilliseconds(20);
+        f.Orch.ResumeConnectionWait = TimeSpan.FromMilliseconds(300);
+        Entry(f, "outage-2");
+
+        f.Orch.LoadResumeLedger();
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(server.AgentRegisteredCallCount).IsEqualTo(1);
+    }
+
     /// <summary>The resumed runtime is handed the turn the keep stop cut. The entry keeps it until the server has accepted
     /// the resumed session's first event, which carries the marker: a stop or crash before that would otherwise lose the
     /// marker and the record of the cut together.</summary>

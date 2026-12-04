@@ -1540,6 +1540,39 @@ internal partial class AgentOrchestrator {
         }
     }
 
+    /// <summary>How long a resume waits for the server connection, before it starts and after one drops under it. A
+    /// dev server's rebuild or a deploy takes a minute or two; past this the resume runs and fails as it would have.</summary>
+    internal TimeSpan ResumeConnectionWait { get; set; } = TimeSpan.FromMinutes(10);
+
+    internal TimeSpan ResumeConnectionPoll { get; set; } = TimeSpan.FromSeconds(1);
+
+    /// <summary>A resume leases its session and registers with the server, so it starts once the connection is up: during
+    /// an outage the lease reads as unreachable and the agent would be left interrupted. A private agent does neither and
+    /// does not wait.</summary>
+    async Task<ResumeOutcome> ResumeWhenConnectedAsync(ResumeLedgerEntry entry, CancellationToken ct, Action back) {
+        if (!entry.Launch.IsPrivate) await WaitForServerAsync(_time.GetUtcNow() + ResumeConnectionWait, ct);
+
+        return await ResumeEntryAsync(entry, ct, back);
+    }
+
+    /// <summary>A resume's registration outlasts a server restart: it waits for the connection and is sent again when the
+    /// connection drops under it. Past <see cref="ResumeConnectionWait"/> it is sent once more and fails as it would have.</summary>
+    async Task<AgentRegisteredResponse> RegisterWhenConnectedAsync(string agentId, Func<Task<AgentRegisteredResponse>> register) {
+        using var window = new CancellationTokenSource(ResumeConnectionWait, _time);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(window.Token, _shutdownCts.Token);
+
+        try {
+            return await ConnectionRetry.InvokeWithConnectionRetryAsync(
+                register, () => _server.IsReady, ResumeConnectionPoll, _time, _ => LogResumeWaitsForServer(agentId), linked.Token);
+        } catch (OperationCanceledException) when (window.IsCancellationRequested && !_shutdownCts.IsCancellationRequested) {
+            return await register();
+        }
+    }
+
+    async Task WaitForServerAsync(DateTimeOffset deadline, CancellationToken ct) {
+        while (!_server.IsReady && _time.GetUtcNow() < deadline) await Task.Delay(ResumeConnectionPoll, _time, ct);
+    }
+
     async Task RunResumeThroughLaneAsync(ResumeLedgerEntry entry, CancellationToken ct) {
         await ResumeLane.WaitAsync(ct);
 
@@ -1554,7 +1587,7 @@ internal partial class AgentOrchestrator {
                 _resumeAttempts[entry.AgentId] = attempt;
             }
 
-            var outcome = await ResumeEntryAsync(entry, attempt.Token, attempt.ReleaseLane);
+            var outcome = await ResumeWhenConnectedAsync(entry, attempt.Token, attempt.ReleaseLane);
             LogResumeOutcome(entry.AgentId, DescribeResume(outcome, outcome == ResumeOutcome.Interrupted ? TryReadLedger(entry.AgentId)?.LastError : null));
         } catch (OperationCanceledException) when (attempt is not null && IsWithdrawn(entry.AgentId) && !ct.IsCancellationRequested) {
             // The withdrawal already removed the entry.
@@ -2337,6 +2370,9 @@ internal partial class AgentOrchestrator {
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resume ledger: the ledger could not be read; nothing resumes")]
     partial void LogResumeLedgerUnreadable(Exception ex);
+
+    [LoggerMessage(Level = LogLevel.Information, Message = "Resume: the server connection dropped under agent {AgentId}'s registration; sending it again once the connection is back")]
+    partial void LogResumeWaitsForServer(string agentId);
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "Resume: resuming agent {AgentId} failed")]
     partial void LogResumeFailed(Exception ex, string agentId);

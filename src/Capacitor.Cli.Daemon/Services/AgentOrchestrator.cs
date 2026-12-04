@@ -3776,7 +3776,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
             // routes it through the single-flight cleanup (the agent is already in _agents).
             PersistPidRecordOrThrow(agent, runtime.Pid, runtime.StartIdentity);
 
-            var registration = await RegisterAgentAsync(agent);
+            var registration = await RegisterAgentAsync(agent, waitForServer: resume is not null);
 
             // A resume the server refused must not run under an id it holds no entry for; the resume
             // lane takes it from here, and the pending resume keeps the worktree and ledger entry.
@@ -6204,13 +6204,15 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
     /// further: the server holds no entry for the dims or the run to attach to. After a refusal about
     /// the reporting connection, they follow the next registration the server takes.
     /// </summary>
-    async Task<AgentRegisteredResponse> RegisterAgentAsync(AgentInstance agent) {
+    async Task<AgentRegisteredResponse> RegisterAgentAsync(AgentInstance agent, bool waitForServer = false) {
         if (agent.IsPrivate) return AgentRegisteredResponse.Accepted;
 
-        var resumed      = agent.AnnouncedResumedSessionId;
-        var registration = await _server.AgentRegisteredAsync(agent.Id, agent.Prompt, agent.Model, agent.Effort, agent.RepoPath, agent.SandboxPolicy, agent.ApprovalPolicy, agent.PermissionPreset, agent.RuntimeTransport, agent.Vendor, agent.StartTitle, agent.ContinuesAgentId,
+        var resumed = agent.AnnouncedResumedSessionId;
+        Task<AgentRegisteredResponse> Register() => _server.AgentRegisteredAsync(agent.Id, agent.Prompt, agent.Model, agent.Effort, agent.RepoPath, agent.SandboxPolicy, agent.ApprovalPolicy, agent.PermissionPreset, agent.RuntimeTransport, agent.Vendor, agent.StartTitle, agent.ContinuesAgentId,
             agent.Account?.Directory, agent.Account?.AccountId, CurrentAccountLabel(agent.Account?.AccountId, agent.Account?.Label),
             resumed, resumeFirstAnnounce: resumed is not null && !agent.ResumeAnswered);
+
+        var registration = waitForServer ? await RegisterWhenConnectedAsync(agent.Id, Register) : await Register();
 
         // The agent stays reported, so the registration that follows the connection's recovery sends it again.
         if (registration.RefusesConnection) {
