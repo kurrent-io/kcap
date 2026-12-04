@@ -11,6 +11,10 @@ namespace Capacitor.Cli.Core.Telemetry;
 /// Failure fallback for the in-memory queue: events that could not be delivered land here and
 /// are replayed by the next successful flush from any kcap process. Bounded and drop-oldest, so
 /// a permanently offline machine can never grow the file without limit.
+/// <para>Each line carries the saved opt-out count of the sink that spilled it, and only a sink built under the same
+/// count replays it: a line from before an opt-out, which a spill or a failed clear can leave behind, is never sent
+/// after a later opt-in. A successful flush still clears the whole file, so a sink outlived by a switch drops the
+/// lines spilled under the newer count; that loses data, never consent.</para>
 /// </summary>
 public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
     const string DefaultName = "telemetry-events.jsonl";
@@ -59,12 +63,13 @@ public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
         } catch { /* ignored */ }
     }
 
-    public void Append(IReadOnlyList<TelemetryEvent> events) {
+    /// <param name="optOuts">The saved opt-out count the spilling sink was built under, stamped on every line.</param>
+    public void Append(IReadOnlyList<TelemetryEvent> events, int optOuts) {
         if (events.Count == 0) return;
 
         try {
             Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-            var lines = events.Select(Serialize).ToList();
+            var lines = events.Select(e => Serialize(e, optOuts)).ToList();
             File.AppendAllLines(path, lines);
             Trim();
         } catch {
@@ -74,12 +79,14 @@ public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
         }
     }
 
-    public IReadOnlyList<TelemetryEvent> DrainAll() {
+    /// <summary>What a sink built under <paramref name="optOuts"/> may replay; a line with no count, or another count,
+    /// is left out, and goes with the spool when it is cleared.</summary>
+    public IReadOnlyList<TelemetryEvent> DrainAll(int optOuts) {
         try {
             if (!File.Exists(path)) return [];
 
             return File.ReadAllLines(path)
-                       .Select(Deserialize)
+                       .Select(line => Deserialize(line, optOuts))
                        .OfType<TelemetryEvent>()
                        .ToList();
         } catch {
@@ -156,7 +163,7 @@ public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
     }
 
     /// <summary>
-    /// One parked event, as one line.
+    /// One parked event, as one line, stamped <c>opt_outs</c>.
     /// <para>The join key is removed here, and this is the only place it can be: the spool writes
     /// properties verbatim, so an undeliverable event would otherwise park a value that is supposed
     /// to live in memory for one auth run and nowhere else. Delivery fails on a blocked, offline or
@@ -168,7 +175,7 @@ public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
     /// debug renderer, whose reader wants to know whether the key was attached, a replayed event has
     /// no use for a value it cannot correlate with.</para>
     /// </summary>
-    static string Serialize(TelemetryEvent e) {
+    static string Serialize(TelemetryEvent e, int optOuts) {
         var properties = e.Properties.DeepClone().AsObject();
         properties.Remove(SetupJoin.PropertyName);
 
@@ -176,12 +183,13 @@ public sealed class TelemetrySpool(string path, int maxEvents = 2000) {
             ["event"]      = e.Name,
             ["properties"] = properties,
             ["timestamp"]  = e.Timestamp.ToString("o"),
+            ["opt_outs"]   = optOuts,
         }.ToJsonString();
     }
 
-    static TelemetryEvent? Deserialize(string line) {
+    static TelemetryEvent? Deserialize(string line, int optOuts) {
         try {
-            if (JsonNode.Parse(line) is not JsonObject o) return null;
+            if (JsonNode.Parse(line) is not JsonObject o || o["opt_outs"]?.GetValue<int>() != optOuts) return null;
             var name = o["event"]?.GetValue<string>();
             var ts   = o["timestamp"]?.GetValue<string>();
             if (name is null || ts is null || o["properties"] is not JsonObject props) return null;

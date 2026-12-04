@@ -18,7 +18,7 @@ public class TelemetryStateTests {
     [Test]
     public async Task A_file_an_older_build_wrote_is_taken_over_once_clearing_what_it_left() {
         await File.WriteAllTextAsync(Config.Root.Path("telemetry.json"), """{"enabled":true,"notice_shown":true}""");
-        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", [], DateTimeOffset.UnixEpoch)]);
+        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", [], DateTimeOffset.UnixEpoch)], 0);
         Directory.CreateDirectory(Config.PathTo(McpUsageLedger.DirectoryName, "default"));
 
         var first  = TelemetryState.TryRead(Config.Root);
@@ -28,17 +28,17 @@ public class TelemetryStateTests {
         await Assert.That(second?.OptOuts).IsEqualTo(first?.OptOuts);
         await Assert.That(second?.Enabled).IsTrue();
         await Assert.That(second?.NoticeShown).IsTrue();
-        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll(0)).IsEmpty();
         await Assert.That(Directory.Exists(Config.PathTo(McpUsageLedger.DirectoryName))).IsFalse();
     }
 
     /// <summary>No saved file is a device that has never chosen, not one an older build wrote: nothing is cleared.</summary>
     [Test]
     public async Task No_saved_file_reads_as_no_opt_out_and_clears_nothing() {
-        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", [], DateTimeOffset.UnixEpoch)]);
+        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", [], DateTimeOffset.UnixEpoch)], 0);
 
         await Assert.That(TelemetryState.TryRead(Config.Root)?.OptOuts).IsEqualTo(0);
-        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll().Count).IsEqualTo(1);
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll(0).Count).IsEqualTo(1);
         await Assert.That(File.Exists(Config.Root.Path("telemetry.json"))).IsFalse();
     }
 
@@ -98,11 +98,11 @@ public class TelemetryStateTests {
     /// Spooled events from before an opt-out never go out after a later opt-in.
     [Test]
     public async Task Opting_out_clears_the_shared_spool() {
-        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)]);
+        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)], 0);
 
         TelemetryState.SetEnabled(false, Config.Root);
 
-        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll(0)).IsEmpty();
     }
 
     /// <summary>An opt-out saved by an older build deletes only its own spool, so the opt-in that ends it deletes this
@@ -110,8 +110,8 @@ public class TelemetryStateTests {
     [Test]
     public async Task Opting_back_in_clears_what_an_older_build_s_opt_out_left() {
         TelemetryState.SetEnabled(false, Config.Root);
-        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)]);
-        TelemetrySpool.For(Config.Root, "https://ph.example").Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)]);
+        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)], 0);
+        TelemetrySpool.For(Config.Root, "https://ph.example").Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)], 0);
         var mcp = Config.CreateFile(Path.Combine(McpUsageLedger.DirectoryName, "default", "2026-11-30", "kcap-memory-1-x.json"), "{}");
 
         TelemetryState.SetEnabled(true, Config.Root);
@@ -123,12 +123,12 @@ public class TelemetryStateTests {
     /// <summary>Only the change from an opt-out clears: an opt-in over no saved choice keeps what waits to be sent.</summary>
     [Test]
     public async Task Opting_in_over_no_saved_choice_keeps_the_spool() {
-        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)]);
+        TelemetrySpool.For(Config.Root).Append([new TelemetryEvent("first_run", new(), DateTimeOffset.UnixEpoch)], 0);
 
         TelemetryState.SetEnabled(true, Config.Root);
         TelemetryState.SetEnabled(true, Config.Root);
 
-        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).Count().IsEqualTo(1);
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll(0)).Count().IsEqualTo(1);
     }
 
     [Test]

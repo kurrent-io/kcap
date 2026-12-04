@@ -16,12 +16,12 @@ public class TelemetrySpoolTests {
         var legacy = Config.CreateFile("telemetry-spool.jsonl", "{\"event\":\"cli_command\",\"timestamp\":\"1970-01-01T00:00:00+00:00\",\"properties\":{}}\n");
         var spool  = TelemetrySpool.For(Config.Root);
 
-        spool.Append([Event("first_run")]);
-        TelemetrySpool.For(Config.Root, "https://ph.example").Append([Event("first_run")]);
+        spool.Append([Event("first_run")], 0);
+        TelemetrySpool.For(Config.Root, "https://ph.example").Append([Event("first_run")], 0);
 
         await Assert.That(File.Exists(Config.PathTo("telemetry-events.jsonl"))).IsTrue();
         await Assert.That(Directory.EnumerateFiles(Config.Directory, "telemetry-events-*.jsonl")).IsNotEmpty();
-        await Assert.That(spool.DrainAll().Select(e => e.Name)).IsEquivalentTo(["first_run"]);
+        await Assert.That(spool.DrainAll(0).Select(e => e.Name)).IsEquivalentTo(["first_run"]);
 
         spool.Clear();
         await Assert.That(File.Exists(legacy)).IsTrue();
@@ -48,16 +48,16 @@ public class TelemetrySpoolTests {
         using var tmp = TempDir.WithPathTo("telemetry-spool.jsonl", out var spoolPath);
         var spool = new TelemetrySpool(spoolPath);
 
-        await Assert.That(spool.DrainAll().Count).IsEqualTo(0);
+        await Assert.That(spool.DrainAll(0).Count).IsEqualTo(0);
     }
 
     [Test]
     public async Task Appended_events_round_trip() {
         using var tmp = TempDir.WithPathTo("telemetry-spool.jsonl", out var spoolPath);
         var spool = new TelemetrySpool(spoolPath);
-        spool.Append([Event("a"), Event("b")]);
+        spool.Append([Event("a"), Event("b")], 0);
 
-        var drained = spool.DrainAll();
+        var drained = spool.DrainAll(0);
 
         await Assert.That(drained.Count).IsEqualTo(2);
         await Assert.That(drained[0].Name).IsEqualTo("a");
@@ -68,20 +68,20 @@ public class TelemetrySpoolTests {
     [Test]
     public async Task Appends_accumulate_across_instances() {
         using var tmp = TempDir.WithPathTo("telemetry-spool.jsonl", out var path);
-        new TelemetrySpool(path).Append([Event("a")]);
-        new TelemetrySpool(path).Append([Event("b")]);
+        new TelemetrySpool(path).Append([Event("a")], 0);
+        new TelemetrySpool(path).Append([Event("b")], 0);
 
-        await Assert.That(new TelemetrySpool(path).DrainAll().Count).IsEqualTo(2);
+        await Assert.That(new TelemetrySpool(path).DrainAll(0).Count).IsEqualTo(2);
     }
 
     [Test]
     public async Task Clear_empties_the_spool() {
         using var tmp = TempDir.WithPathTo("telemetry-spool.jsonl", out var path);
         var spool = new TelemetrySpool(path);
-        spool.Append([Event("a")]);
+        spool.Append([Event("a")], 0);
         spool.Clear();
 
-        await Assert.That(spool.DrainAll().Count).IsEqualTo(0);
+        await Assert.That(spool.DrainAll(0).Count).IsEqualTo(0);
     }
 
     [Test]
@@ -89,9 +89,9 @@ public class TelemetrySpoolTests {
         using var tmp = TempDir.WithPathTo("telemetry-spool.jsonl", out var path);
         File.WriteAllText(path, "{ not json\n");
         var spool = new TelemetrySpool(path);
-        spool.Append([Event("good")]);
+        spool.Append([Event("good")], 0);
 
-        var drained = spool.DrainAll();
+        var drained = spool.DrainAll(0);
 
         await Assert.That(drained.Count).IsEqualTo(1);
         await Assert.That(drained[0].Name).IsEqualTo("good");
@@ -102,11 +102,11 @@ public class TelemetrySpoolTests {
         using var tmp = TempDir.WithPathTo("telemetry-spool.jsonl", out var path);
         // Structurally valid JSON with a wrong field type: GetValue<string>() throws
         // InvalidOperationException, not JsonException, so a narrow filter lets it escape.
-        File.WriteAllText(path, "{\"event\":123,\"timestamp\":\"1970-01-01T00:00:00+00:00\",\"properties\":{}}\n");
+        File.WriteAllText(path, "{\"event\":123,\"timestamp\":\"1970-01-01T00:00:00+00:00\",\"properties\":{},\"opt_outs\":0}\n");
         var spool = new TelemetrySpool(path);
-        spool.Append([Event("good")]);
+        spool.Append([Event("good")], 0);
 
-        var drained = spool.DrainAll();
+        var drained = spool.DrainAll(0);
 
         await Assert.That(drained.Count).IsEqualTo(1);
         await Assert.That(drained[0].Name).IsEqualTo("good");
@@ -118,9 +118,9 @@ public class TelemetrySpoolTests {
         using var tmp = TempDir.WithPathTo("telemetry-spool.jsonl", out var path);
         var spool = new TelemetrySpool(path, maxEvents: 10);
 
-        for (var i = 0; i < 25; i++) spool.Append([Event($"e{i}")]);
+        for (var i = 0; i < 25; i++) spool.Append([Event($"e{i}")], 0);
 
-        var drained = spool.DrainAll();
+        var drained = spool.DrainAll(0);
 
         await Assert.That(drained.Count).IsEqualTo(10);
         await Assert.That(drained[0].Name).IsEqualTo("e15");
@@ -136,12 +136,12 @@ public class TelemetrySpoolTests {
         var spool = new TelemetrySpool("bad\0path.jsonl");
 
         // Append must degrade, not throw — this exercises the widened catch
-        spool.Append([Event("a")]);
+        spool.Append([Event("a")], 0);
 
         // DrainAll and Clear don't actually exercise their catches on this path
         // (File.Exists swallows the ArgumentException internally and returns false),
         // but calling them proves they don't throw on a junk path.
-        await Assert.That(spool.DrainAll().Count).IsEqualTo(0);
+        await Assert.That(spool.DrainAll(0).Count).IsEqualTo(0);
         spool.Clear();
     }
 
@@ -159,7 +159,7 @@ public class TelemetrySpoolTests {
         spool.Append([new TelemetryEvent(
             "cli_setup_started",
             new JsonObject { ["source"] = "cli", [SetupJoin.PropertyName] = key },
-            DateTimeOffset.UnixEpoch)]);
+            DateTimeOffset.UnixEpoch)], 0);
 
         await Assert.That(await File.ReadAllTextAsync(path)).DoesNotContain(key);
     }
@@ -178,9 +178,9 @@ public class TelemetrySpoolTests {
                 ["has_existing_profile"] = true,
                 [SetupJoin.PropertyName] = "0123456789abcdef0123456789abcdef",
             },
-            DateTimeOffset.UnixEpoch)]);
+            DateTimeOffset.UnixEpoch)], 0);
 
-        var replayed = spool.DrainAll();
+        var replayed = spool.DrainAll(0);
 
         await Assert.That(replayed.Count).IsEqualTo(1);
         await Assert.That(replayed[0].Name).IsEqualTo("cli_setup_started");
@@ -198,7 +198,7 @@ public class TelemetrySpoolTests {
         var props = new JsonObject { [SetupJoin.PropertyName] = "0123456789abcdef0123456789abcdef" };
         var e     = new TelemetryEvent("cli_setup_started", props, DateTimeOffset.UnixEpoch);
 
-        spool.Append([e]);
+        spool.Append([e], 0);
 
         await Assert.That(props[SetupJoin.PropertyName]).IsNotNull();
     }

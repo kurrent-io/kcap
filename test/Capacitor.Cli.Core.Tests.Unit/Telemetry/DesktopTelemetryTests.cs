@@ -152,8 +152,8 @@ public class DesktopTelemetryTests {
     [Test]
     public async Task Usage_data_switched_back_on_resumes_sending_under_the_same_device_id() {
         var handler   = new BatchHandler(HttpStatusCode.OK, HttpStatusCode.InternalServerError, HttpStatusCode.OK);
-        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, () => new TelemetryClient(
-            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System,
+        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, optOuts => new TelemetryClient(
+            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System, optOuts,
             () => TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(Config.Root), default).Enabled));
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
         var sentBefore = At(1);
@@ -185,7 +185,7 @@ public class DesktopTelemetryTests {
         await Assert.That(sent).DoesNotContain(spooled);
         await Assert.That(sent).DoesNotContain(paused);
         await Assert.That(after.Select(b => b.Id).Distinct().ToList()).IsEquivalentTo(new List<string> { firstId });
-        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll(0)).IsEmpty();
     }
 
     /// <summary>A flush in flight when usage data is switched off is cancelled and dropped, not spooled to go out
@@ -193,8 +193,8 @@ public class DesktopTelemetryTests {
     [Test]
     public async Task Switching_off_during_a_flush_posts_the_report_alone() {
         var handler   = new HoldingHandler();
-        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, () => new TelemetryClient(
-            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System,
+        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, optOuts => new TelemetryClient(
+            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System, optOuts,
             () => TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(Config.Root), default).Enabled));
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
         telemetry.Capture(new FirstRunEvent());
@@ -207,7 +207,7 @@ public class DesktopTelemetryTests {
         await Task.Delay(200);
 
         await Assert.That(handler.Snapshot()).IsEquivalentTo(new List<string[]> { new[] { "usage_data_switched" } });
-        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll()).IsEmpty();
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll(0)).IsEmpty();
     }
 
     /// <summary>Switching usage data off saves the opt-out, then sends that switch alone; nothing queued before it goes
@@ -360,17 +360,18 @@ public class DesktopTelemetryTests {
     public async Task A_sink_built_before_an_opt_out_sends_nothing_and_leaves_the_spool() {
         TelemetryState.SetEnabled(true, Config.Root);
         var handler = new BatchHandler();
-        var consent = CliTelemetry.SinkConsent(Config.Root, default, TelemetryState.Read(Config.Root).OptOuts!.Value);
-        var client  = new TelemetryClient(handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System, consent);
+        var built   = TelemetryState.Read(Config.Root).OptOuts!.Value;
+        var consent = CliTelemetry.SinkConsent(Config.Root, default, built);
+        var client  = new TelemetryClient(handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System, built, consent);
         client.Enqueue(DesktopEvent(At(1)));
 
         TelemetryState.SetEnabled(false, Config.Root);
         TelemetryState.SetEnabled(true, Config.Root);
-        TelemetrySpool.For(Config.Root).Append([DesktopEvent(At(2))]);
+        TelemetrySpool.For(Config.Root).Append([DesktopEvent(At(2))], SavedOptOuts);
         await client.FlushAsync("device-1", TimeSpan.FromSeconds(5));
 
         await Assert.That(handler.Batches).IsEmpty();
-        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll().Select(e => e.Timestamp).ToList())
+        await Assert.That(TelemetrySpool.For(Config.Root).DrainAll(SavedOptOuts).Select(e => e.Timestamp).ToList())
             .IsEquivalentTo(new List<DateTimeOffset> { At(2) });
         await Assert.That(consent()).IsNull();
         TelemetryState.SetEnabled(false, Config.Root);
@@ -383,14 +384,14 @@ public class DesktopTelemetryTests {
     public async Task An_opt_out_and_opt_in_saved_elsewhere_leave_what_others_spooled_since() {
         var handler   = new BatchHandler();
         var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, optOuts => new TelemetryClient(
-            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System,
+            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System, optOuts,
             CliTelemetry.SinkConsent(Config.Root, default, optOuts)));
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
         telemetry.Capture(new FirstRunEvent(), At(1));
 
         TelemetryState.SetEnabled(false, Config.Root);
         TelemetryState.SetEnabled(true, Config.Root);
-        TelemetrySpool.For(Config.Root).Append([DesktopEvent(At(2))]);
+        TelemetrySpool.For(Config.Root).Append([DesktopEvent(At(2))], SavedOptOuts);
         await telemetry.FlushAndClose();
 
         await Assert.That(handler.Batches.SelectMany(b => b.Events).ToList()).IsEquivalentTo(new List<DateTimeOffset> { At(2) });
@@ -404,12 +405,12 @@ public class DesktopTelemetryTests {
     public async Task What_was_held_across_an_older_builds_opt_out_is_not_sent(bool startedAfter) {
         TelemetryState.SetEnabled(true, Config.Root);
         if (startedAfter) {
-            TelemetrySpool.For(Config.Root).Append([DesktopEvent(At(1))]);
+            TelemetrySpool.For(Config.Root).Append([DesktopEvent(At(1))], 0);
             await File.WriteAllTextAsync(Config.Root.Path("telemetry.json"), """{"enabled":true,"notice_shown":true}""");
         }
         var handler   = new BatchHandler();
         var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, optOuts => new TelemetryClient(
-            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System,
+            handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System, optOuts,
             CliTelemetry.SinkConsent(Config.Root, default, optOuts)));
         if (!startedAfter) {
             telemetry.Capture(new FirstRunEvent(), At(1));
@@ -421,6 +422,30 @@ public class DesktopTelemetryTests {
 
         await Assert.That(handler.Batches.SelectMany(b => b.Events).ToList()).IsEquivalentTo(new List<DateTimeOffset> { At(2) });
     }
+
+    /// <summary>A sink that cannot be built when the app restarts across an opt-out saved elsewhere leaves the app as it
+    /// was, so the next capture builds one rather than sending through the sink it dropped.</summary>
+    [Test]
+    public async Task A_restart_whose_sink_fails_to_build_is_retried_on_the_next_capture() {
+        var handler   = new BatchHandler();
+        var builds    = 0;
+        var telemetry = CliTelemetry.Start(Desktop, Config.Root, TimeProvider.System, optOuts => ++builds == 2
+            ? throw new IOException("disk full")
+            : new TelemetryClient(handler, TelemetrySpool.For(Config.Root), "phc_test", "https://phog.example", TimeProvider.System,
+                optOuts, CliTelemetry.SinkConsent(Config.Root, default, optOuts)));
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        TelemetryState.SetEnabled(false, Config.Root);
+        TelemetryState.SetEnabled(true, Config.Root);
+
+        telemetry.Capture(new FirstRunEvent(), At(1));
+        telemetry.Capture(new FirstRunEvent(), At(2));
+        await telemetry.FlushAndClose();
+
+        await Assert.That(builds).IsEqualTo(3);
+        await Assert.That(handler.Batches.SelectMany(b => b.Events).ToList()).IsEquivalentTo(new List<DateTimeOffset> { At(2) });
+    }
+
+    int SavedOptOuts => TelemetryState.Read(Config.Root).OptOuts!.Value;
 
     static TelemetryEvent DesktopEvent(DateTimeOffset at) => new("first_run", new JsonObject { ["source"] = "desktop" }, at);
 

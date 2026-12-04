@@ -107,8 +107,8 @@ public class PostHogPayloadTests {
         probe.Telemetry.Capture(new FirstRunEvent());
 
         var spool = TelemetrySpool.For(Config.Root);
-        spool.Append(probe.Events);
-        var props = JsonNode.Parse(PostHogPayload.Build(spool.DrainAll(), "phc_test", "device-1", TelemetryCatalog.Current)!)!
+        spool.Append(probe.Events, 0);
+        var props = JsonNode.Parse(PostHogPayload.Build(spool.DrainAll(0), "phc_test", "device-1", TelemetryCatalog.Current)!)!
             ["batch"]![0]!["properties"]!.AsObject();
 
         await Assert.That(props["org"]!.GetValue<string>()).IsEqualTo("acme");

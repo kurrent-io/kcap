@@ -9,12 +9,14 @@ namespace Capacitor.Cli.Core.Telemetry;
 /// A flush that fails for any reason spills to the spool instead of retrying inline — the
 /// caller is on a user's command path and must not wait on a broken network.
 /// </summary>
+/// <param name="optOuts">The saved opt-out count this sink was built under: stamped on what it spools, and the only
+/// count whose spooled lines it replays.</param>
 /// <param name="consent">The saved choice, asked before a send or a spill, for a process that outlives an opt-out
 /// saved by another: false withdraws the send and drops what is queued and spooled; null, a choice that cannot be
 /// read, sends and spools nothing but leaves the spool. Omitted for a process that never needs it.</param>
 public sealed class TelemetryClient(
         HttpMessageHandler handler, TelemetrySpool spool, string token, string endpoint,
-        TimeProvider timeProvider, Func<bool?>? consent = null) : ITelemetrySink {
+        TimeProvider timeProvider, int optOuts, Func<bool?>? consent = null) : ITelemetrySink {
     readonly List<TelemetryEvent> _queue = [];
     readonly Lock                 _flushLock = new();
     Task<bool>                    _lastFlush = Task.FromResult(true);
@@ -89,7 +91,7 @@ public sealed class TelemetryClient(
                 case null when consent is not null:
                     return;
             }
-            spool.Append(queued);
+            spool.Append(queued, optOuts);
         }
     }
 
@@ -139,7 +141,7 @@ public sealed class TelemetryClient(
             // Drained outside the queue lock, so a concurrent Enqueue never waits on disk, and inside the try,
             // since nothing here may throw to the NativeAOT runtime. DrainAll reads without taking, so only the
             // queued events are spilled on failure; re-spilling the spooled ones would duplicate them.
-            var spooled = spool.DrainAll();
+            var spooled = spool.DrainAll(optOuts);
             var pending = new List<TelemetryEvent>(spooled.Count + queued.Count);
             pending.AddRange(spooled);   // spool first: previously-failed events keep their place in the funnel
             pending.AddRange(queued);

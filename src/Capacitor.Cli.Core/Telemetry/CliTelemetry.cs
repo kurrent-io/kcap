@@ -163,7 +163,7 @@ public sealed class CliTelemetry {
     /// <param name="optOuts">The saved opt-out count the facade read when it chose to build this sink.</param>
     internal static TelemetryClient LiveSink(
             TelemetryStartup startup, ConfigRoot config, TimeProvider time, TelemetryHost host, int optOuts) =>
-        new(FailFastConnect.Handler(), TelemetrySpool.For(config, startup.Endpoint), Token, startup.Endpoint, time,
+        new(FailFastConnect.Handler(), TelemetrySpool.For(config, startup.Endpoint), Token, startup.Endpoint, time, optOuts,
             consent: startup.Source == TelemetryStartup.DesktopSource ? SinkConsent(config, host, optOuts) : null);
 
     /// <summary>The consent a desktop sink asks before it sends or spools. A saved opt-out withdraws it. One saved after
@@ -212,7 +212,8 @@ public sealed class CliTelemetry {
             if (!enabled) return Disabled(time, startup.Unsaved, host);
 
             var version = TelemetryEnvironment.AppVersion(Version());
-            var optOuts = saved?.OptOuts ?? 0;
+            // Unreadable: a count no saved file holds, so this run's spool lines match none spooled under a known one.
+            var optOuts = saved?.OptOuts ?? -1;
 
             var telemetry = new CliTelemetry(
                 paused ? new NullTelemetrySink() : sink(optOuts),
@@ -535,8 +536,10 @@ public sealed class CliTelemetry {
             // The build and environment still decide: only a saved opt-in they allow resumes.
             if (Enabled || SavedConsent(_config, Host) is not { Enabled: true } saved) return false;
 
+            // Built first, so a factory that throws leaves the facade as it was.
+            var next            = _newSink(saved.OptOuts);
             _optOuts            = saved.OptOuts;
-            _sink               = _newSink(saved.OptOuts);
+            _sink               = next;
             _resumeOnSavedOptIn = false;
             Enabled             = true;
             return true;
@@ -622,11 +625,13 @@ public sealed class CliTelemetry {
             // Another thread may have restarted it already.
             if (saved.OptOuts == _optOuts) return true;
 
+            // Built first, so a factory that throws leaves the facade as it was.
+            var next = _newSink(saved.OptOuts);
             _choiceOpen = false;
             EndWait();
             _sink.Abandon();
             _optOuts = optOuts = saved.OptOuts;
-            _sink    = _newSink(saved.OptOuts);
+            _sink    = next;
             return true;
         }
     }
