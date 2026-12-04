@@ -203,7 +203,10 @@ public static class CapacitorHttpServices {
             c.BaseAddress = Uri.TryCreate(registry, UriKind.Absolute, out var uri) ? uri : new Uri(HostsSettings.DefaultNpmRegistry);
             c.Timeout     = TimeSpan.FromSeconds(5);
             c.DefaultRequestHeaders.Add("User-Agent", "kcap-cli");
-        }).ConfigurePrimaryHttpMessageHandler(FailFastConnect.Handler);
+        })
+        // npm's own token for the registry, so a private one answers the update check as it answers npm.
+        .AddHttpMessageHandler(sp => new NpmrcBearerHandler(sp.GetService<UserHome>() ?? UserHome.FromEnvironment()))
+        .ConfigurePrimaryHttpMessageHandler(FailFastConnect.Handler);
 
         // Downloads a release archive, so the whole-request cap is generous; manifest reads carry their own.
         // GitHub answers a release asset with a redirect to its storage host, which the default handler follows.

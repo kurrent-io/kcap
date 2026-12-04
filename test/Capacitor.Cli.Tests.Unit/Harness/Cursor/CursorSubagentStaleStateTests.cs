@@ -5,6 +5,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Harness.Cursor;
 using Capacitor.Cli.Recording.PrDetection;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.Cli.Tests.Unit.Harness.Cursor;
 
@@ -32,6 +33,9 @@ public class CursorSubagentStaleStateTests {
         Path.Combine(Config.Root.Path("cursor-subagent-links"), child);
 
     static string NewSessionId() => Guid.NewGuid().ToString("N");
+
+    // A hook's 2 s budget runs on its clock; on the real one a loaded runner spends it before the drain or the divert.
+    static HookClock FrozenClock() => new(new FakeTimeProvider(DateTimeOffset.UtcNow));
 
     // ---------------------------------------------------------------------------------
     // Contract pins. Each must fail when the behaviour it guards is removed.
@@ -102,7 +106,7 @@ public class CursorSubagentStaleStateTests {
             using var client = new HttpClient(handler);
             var spool = new HookSpool(tmp.PathTo("spool"), time: TimeProvider.System);
 
-            await new CursorHookCommand(Config.Root, Resolutions.At("http://s", Config.Root), new HookClock(TimeProvider.System), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://s", Config.Root), new FixedCapacitorHttpClient(), spawner), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleCore(
+            await new CursorHookCommand(Config.Root, Resolutions.At("http://s", Config.Root), FrozenClock(), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://s", Config.Root), new FixedCapacitorHttpClient(), spawner), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleCore(
                 client,
                 new StringReader($$"""{"hook_event_name":"afterAgentThought","session_id":"{{child}}","generation_id":"g","text":"t","transcript_path":"{{childFile.Replace(@"\", @"\\")}}"}"""),
                 spool);
@@ -162,7 +166,7 @@ public class CursorSubagentStaleStateTests {
             // posted), so a test that bypassed it by calling HandleSubagentChildEventAsync would
             // keep passing after the remedy landed — defeating the whole point of a
             // characterization test.
-            await new CursorHookCommand(Config.Root, Resolutions.At("http://s", Config.Root), new HookClock(TimeProvider.System), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://s", Config.Root), new FixedCapacitorHttpClient(), spawner), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleCore(
+            await new CursorHookCommand(Config.Root, Resolutions.At("http://s", Config.Root), FrozenClock(), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://s", Config.Root), new FixedCapacitorHttpClient(), spawner), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleCore(
                 client,
                 new StringReader($$"""{"hook_event_name":"sessionStart","session_id":"{{child}}","transcript_path":"{{childPath.Replace(@"\", @"\\")}}"}"""),
                 spool);
@@ -209,7 +213,7 @@ public class CursorSubagentStaleStateTests {
             var spool = new HookSpool(tmp.PathTo("spool"), time: TimeProvider.System);
 
             // Again through the REAL CALLER — see the note in the test above.
-            await new CursorHookCommand(Config.Root, Resolutions.At("http://s", Config.Root), new HookClock(TimeProvider.System), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://s", Config.Root), new FixedCapacitorHttpClient(), spawner), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleCore(
+            await new CursorHookCommand(Config.Root, Resolutions.At("http://s", Config.Root), FrozenClock(), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://s", Config.Root), new FixedCapacitorHttpClient(), spawner), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleCore(
                 client,
                 new StringReader($$"""{"hook_event_name":"sessionStart","session_id":"{{child}}","transcript_path":"{{childPath.Replace(@"\", @"\\")}}"}"""),
                 spool);
@@ -223,7 +227,7 @@ public class CursorSubagentStaleStateTests {
             // ordinary top-level route. THE FINDING: two watchers now tail the SAME transcript,
             // one under the parent and one as the child's own session.
             routes.Clear();
-            await new CursorHookCommand(Config.Root, Resolutions.At("http://s", Config.Root), new HookClock(TimeProvider.System), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://s", Config.Root), new FixedCapacitorHttpClient(), spawner), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleCore(
+            await new CursorHookCommand(Config.Root, Resolutions.At("http://s", Config.Root), FrozenClock(), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, new FixedCapacitorHttpClient(), TestWatchers.For(Config.Root, Resolutions.At("http://s", Config.Root), new FixedCapacitorHttpClient(), spawner), router: new GitProviderRouter(), workdir: new WorkingDirectory(AppContext.BaseDirectory)).HandleCore(
                 client,
                 new StringReader($$"""{"hook_event_name":"afterAgentResponse","session_id":"{{child}}","transcript_path":"{{childPath.Replace(@"\", @"\\")}}"}"""),
                 spool);

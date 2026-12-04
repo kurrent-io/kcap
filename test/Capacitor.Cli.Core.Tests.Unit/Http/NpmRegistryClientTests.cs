@@ -126,4 +126,42 @@ public class NpmRegistryClientTests : IDisposable {
 
         await Assert.That(result.Version).IsEqualTo("7.7.7");
     }
+
+    /// <summary>The registered client sends npm's own token for the URI it actually requests, read from the home's
+    /// <c>.npmrc</c>: the profile's https registry gets it, and a client aimed elsewhere after registration does not.
+    /// The user-config variables are cleared so the developer's own file cannot answer.</summary>
+    [Test, NotInParallel]
+    [Arguments(null, "https://npm.example.com/mirror/@kurrent/kcap/latest", "Bearer npm_secret")]
+    [Arguments("https://stub.example.com/", "https://stub.example.com/@kurrent/kcap/latest", null)]
+    public async Task The_registry_token_in_npmrc_goes_only_with_a_request_to_its_registry(string? repointed, string sentTo, string? authorization) {
+        using var lower = EnvScope.Exclusive("npm_config_userconfig", null);
+        using var upper = EnvScope.Exclusive("NPM_CONFIG_USERCONFIG", null);
+        using var tmp   = new TempDir();
+        tmp.CreateFile(".npmrc", "//npm.example.com/mirror/:_authToken=npm_secret\n");
+
+        var registry = new RecordingRegistry();
+        var profile  = new Profile { Hosts = new HostsSettings { NpmRegistry = "https://npm.example.com/mirror" } };
+        using var sp = new ServiceCollection()
+            .AddSingleton(Resolutions.Of(profile))
+            .AddSingleton(new UserHome(tmp.Path))
+            .AddCapacitorForeignClients()
+            .AddHttpClient<NpmRegistryClient>(c => { if (repointed is not null) c.BaseAddress = new Uri(repointed); })
+            .ConfigurePrimaryHttpMessageHandler(() => registry)
+            .Services.BuildServiceProvider();
+
+        await sp.GetRequiredService<NpmRegistryClient>().GetDistTagAsync("latest", CancellationToken.None);
+
+        await Assert.That(registry.Sent?.RequestUri?.ToString()).IsEqualTo(sentTo);
+        await Assert.That(registry.Sent?.Headers.Authorization?.ToString()).IsEqualTo(authorization);
+    }
+
+    sealed class RecordingRegistry : HttpMessageHandler {
+        public HttpRequestMessage? Sent { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
+            Sent = request;
+
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.OK) { Content = new StringContent("""{"version":"7.7.7"}""") });
+        }
+    }
 }

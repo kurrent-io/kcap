@@ -30,7 +30,7 @@ Config keys:
   update_check                Enable update check (true/false)
   flows.reviewer_vendor       Preferred review-flow reviewer vendor (used only when the definition names none)
   hosts.telemetry             PostHog host usage data is sent to (default https://phog.kurrent.io)
-  hosts.npm_registry          npm registry the update check reads (default https://registry.npmjs.org/)
+  hosts.npm_registry          npm registry the update check reads, with its _authToken from ~/.npmrc (default https://registry.npmjs.org/)
   hosts.docs                  Base of the documentation links kcap prints (default https://capacitor.kurrent.io/docs/)
   hosts.install_base          Host of the script installer's manifests (default https://www.kurrent.io)
   hosts.install_releases      Host of the script installer's release archives (default https://github.com/kurrent-io/kcap-cli/releases/download)
