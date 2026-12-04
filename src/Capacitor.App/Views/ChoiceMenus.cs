@@ -2,6 +2,7 @@ using Lucide.Avalonia;
 using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
+using Avalonia.Controls.Primitives;
 using Avalonia.Media;
 
 namespace Capacitor.App.Views;
@@ -10,16 +11,46 @@ namespace Capacitor.App.Views;
 /// by SelectionCheck in every menu. The extension members resolve theme brushes from the control
 /// that hosts the menu.
 internal static class ChoiceMenus {
+    /// Share of the window's height a panel may take before its rows scroll.
+    internal const double MaxHeightFraction = 0.7;
+
     /// Left-aligned: a menu wider than its chip, centred, overhangs the composer's left edge.
+    /// The kcapPanel presenter turns its own scrolling off, so the rows scroll here, capped against
+    /// the anchor's window for as long as the panel is open.
     internal static Flyout PanelFlyout(Control content, double minWidth) {
-        var host = new Border { Child = content, MinWidth = minWidth };
+        var scroller = new ScrollViewer {
+            Content = content,
+            HorizontalScrollBarVisibility = ScrollBarVisibility.Disabled,
+            VerticalScrollBarVisibility = ScrollBarVisibility.Auto,
+        };
+        var host = new Border { Child = scroller, MinWidth = minWidth };
         var flyout = new Flyout {
             Placement = PlacementMode.BottomEdgeAlignedLeft, Content = host,
             // A few pixels of air between the chip and the panel — flush looks glued on.
             VerticalOffset = 6,
         };
         flyout.FlyoutPresenterClasses.Add("kcapPanel");
+        CapToWindow(flyout, host);
         return flyout;
+    }
+
+    /// Keeps <paramref name="host"/> within MaxHeightFraction of the anchor's window while the
+    /// flyout is open, following resizes; the host's content must scroll what no longer fits.
+    internal static void CapToWindow(Flyout flyout, Control host) {
+        TopLevel? window = null;
+        void Cap(object? sender, AvaloniaPropertyChangedEventArgs e) {
+            if (e.Property == TopLevel.ClientSizeProperty) host.MaxHeight = window!.ClientSize.Height * MaxHeightFraction;
+        }
+        flyout.Opening += (_, _) => {
+            window = TopLevel.GetTopLevel(flyout.Target);
+            if (window is null) return;
+            host.MaxHeight = window.ClientSize.Height * MaxHeightFraction;
+            window.PropertyChanged += Cap;
+        };
+        flyout.Closed += (_, _) => {
+            if (window is not null) window.PropertyChanged -= Cap;
+            window = null;
+        };
     }
 
     internal static Button ChoiceRow(this Control scope, string label, bool selected, Action pick) {
