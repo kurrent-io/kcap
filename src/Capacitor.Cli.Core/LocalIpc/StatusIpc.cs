@@ -136,7 +136,10 @@ public sealed record AgentStatusDto(
     bool? IsPrivate = null,
     // The launch prompt was pasted and submitted but no turn was reported after it, so it may still
     // sit unsent in the agent's composer. Cleared by the next reported turn. Null = older daemon.
-    bool? LaunchPromptUnconfirmed = null);
+    bool? LaunchPromptUnconfirmed = null,
+    // The kcap session id: the same on every lane for the session's whole life. Null from an older daemon, and for an
+    // agent that reopened a session without being handed its id.
+    string? KcapSessionId = null);
 
 /// Wire tokens for <see cref="AgentStatusDto.WorkLocation"/>, compared literally by every
 /// client, so they never change.

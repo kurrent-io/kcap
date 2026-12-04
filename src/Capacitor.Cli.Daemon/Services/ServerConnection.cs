@@ -1101,12 +1101,12 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
             string? sandboxPolicy = null, string? approvalPolicy = null, string? permissionPreset = null,
             string? runtimeTransport = null, string? vendor = null, AgentStartTitle? title = null, string? continuesAgentId = null,
             string? accountDirectory = null, string? accountId = null, string? accountLabel = null,
-            string? resumedSessionId = null, bool resumeFirstAnnounce = false) {
+            string? resumedSessionId = null, bool resumeFirstAnnounce = false, string? kcapSessionId = null) {
         var activeCount = GetActiveCount?.Invoke();
         var registration = new AgentRegistered(
             agentId, prompt, model, effort, repoPath, sandboxPolicy, approvalPolicy, permissionPreset, runtimeTransport,
             title?.Text, title?.Derived ?? false, activeCount?.Count, activeCount?.Version, vendor, continuesAgentId, accountDirectory, accountId, accountLabel,
-            resumedSessionId, resumeFirstAnnounce);
+            resumedSessionId, resumeFirstAnnounce, KcapSessionId: kcapSessionId);
         var connection = CurrentConnectionId ?? "";
 
         if (!string.Equals(Volatile.Read(ref _registrationAckMissingOn), connection, StringComparison.Ordinal)) {

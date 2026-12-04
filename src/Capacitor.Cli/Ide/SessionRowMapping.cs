@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using Capacitor.Client;
 
 namespace Capacitor.Cli.Ide;
@@ -7,10 +8,11 @@ internal static class SessionRowMapping {
     /// <param name="localDaemonName">The local daemon's name, which hosts local and pending rows.</param>
     /// <param name="viewerIds">Every id the signed-in user goes by, empty until the server has said.</param>
     public static SessionRow From(AgentRow row, string? localMachineId, string? localDaemonName, IReadOnlySet<string> viewerIds) => new(
-        Key: row.Key,
+        Id: row.KcapSessionId ?? KcapSessionIds.Derive(row.SessionId) ?? row.Key,
         Origin: Origin(row.Origin),
-        Id: row.Id,
-        SessionId: row.SessionId,
+        AgentId: row.Origin == AgentOrigin.Server ? null : row.Id,
+        SessionId: row.ListedSessionId ?? SessionIds.Canonical(row.SessionId),
+        Continues: row.ContinuesKcapSessionId,
         Kind: Kind(row.Kind),
         Vendor: row.Vendor,
         Status: Status(row.Status),

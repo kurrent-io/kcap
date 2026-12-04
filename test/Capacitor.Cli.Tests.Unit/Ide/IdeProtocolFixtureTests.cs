@@ -87,7 +87,7 @@ public class IdeProtocolFixtureTests {
             .Single(r => r!["origin"]!.GetValue<string>() == "pending")!;
         var launch = new PendingLaunchDto(
             "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "codex", "/home/dev/src/app", "Update the docs",
-            new DateTime(2026, 1, 2, 5, 14, 5, DateTimeKind.Utc), Stage: "spawning");
+            new DateTime(2026, 1, 2, 5, 14, 5, DateTimeKind.Utc), Stage: "spawning", KcapSessionId: "0193a8e7-2c4d-7e5f-8a6b-7c8d9e0f1a2b");
 
         var row = SessionRowMapping.From(AgentRow.FromPending(launch, new RepoIdentity("repo:acme/app", "acme/app")), "machine-dev-laptop", "dev-laptop", new HashSet<string>());
 
