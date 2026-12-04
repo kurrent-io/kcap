@@ -197,9 +197,9 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         if (LaunchRefusal(ctx.IsReviewFlow) is { } refusal) throw new InvalidOperationException(refusal);
 
         // A property of THIS RUNTIME, not of reviews: there is no sandbox-exec substrate here, so
-        // nothing bounds what a launch could read out of a checkout it does not own. Worded for either
-        // shape — a borrowed request is review-only today, but the guard reads ctx.Work, not IsReviewFlow.
-        if (ctx.Work != WorkLocation.OwnedWorktree)
+        // nothing bounds what a launch could read out of the user's own checkout. A group's shared tree
+        // is a daemon-made worktree, admitted like an owned one; the orchestrator never removes it.
+        if (!RunsIn(ctx.Work))
             throw new InvalidOperationException(
                 "antigravity_reviewer_requires_owned_worktree: this runtime has no containment "
               + "strategy for a borrowed workspace, so it runs only in a daemon-owned worktree.");
@@ -313,6 +313,9 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         // the orchestrator delete a file out of a directory it knows nothing about.
         return new HostedRuntimeStart(runtime, McpConfigPath: null, Transcript: runtime);
     }
+
+    /// <summary>Whether this runtime may work in <paramref name="work"/>: a daemon-made tree, never the user's checkout.</summary>
+    internal static bool RunsIn(WorkLocation work) => work is WorkLocation.OwnedWorktree or WorkLocation.Shared;
 
     /// <summary>Whether this launch reopens a hosted agent's conversation. A reviewer always starts afresh.</summary>
     internal static bool IsResume(RuntimeStartContext ctx) => !ctx.IsReviewFlow && ctx.ResumeSessionId is not null;

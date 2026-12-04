@@ -8,7 +8,6 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness.Antigravity;
-using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging;
@@ -153,7 +152,7 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
                 "antigravity_app_engine_missing: neither the Antigravity CLI (`agy`) nor the Antigravity app is "
               + "installed on this machine. Install either one and start the agent again.");
 
-        if (ctx.Work != WorkLocation.OwnedWorktree)
+        if (!AntigravityHostedAgentRuntimeFactory.RunsIn(ctx.Work))
             throw new InvalidOperationException(
                 "antigravity_reviewer_requires_owned_worktree: this runtime has no containment "
               + "strategy for a borrowed workspace, so it runs only in a daemon-owned worktree.");

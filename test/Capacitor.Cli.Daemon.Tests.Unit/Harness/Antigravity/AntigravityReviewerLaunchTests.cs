@@ -919,20 +919,48 @@ public class AntigravityReviewerLaunchTests {
         await start.Runtime.DisposeAsync();
     }
 
-    /// <summary>A borrowed workspace is refused because this runtime has no containment strategy for
+    /// <summary>The user's own checkout is refused because this runtime has no containment strategy for
     /// one — a fact about the runtime, not about reviews — so the refusal must not describe the launch
-    /// as a review. Reachable from the hosted arm, which is exactly where the old wording read wrong.
-    /// </summary>
+    /// as a review.</summary>
     [Test]
-    public async Task A_borrowed_workspace_is_refused_without_calling_the_launch_a_review() {
+    [Arguments(WorkLocation.BorrowedCwd)]
+    [Arguments(WorkLocation.InPlace)]
+    public async Task A_borrowed_workspace_is_refused_without_calling_the_launch_a_review(WorkLocation work) {
         var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
             Factory(EnabledConfig(), new SpyTurnSource().SpawnAsync)
-                .StartAsync(Ctx(isReviewFlow: false) with { Work = WorkLocation.BorrowedCwd },
+                .StartAsync(Ctx(isReviewFlow: false) with { Work = work },
                             CancellationToken.None));
 
         await Assert.That(ex!.Message).StartsWith("antigravity_reviewer_requires_owned_worktree");
         await Assert.That(ex.Message).Contains("daemon-owned worktree");
         await Assert.That(ex.Message).DoesNotContain("a review must run");
+    }
+
+    /// <summary>A group chat's guest runs in the host's daemon-made tree, which the group owns: the launch works
+    /// there, and stopping the agent leaves the tree and its contents in place.</summary>
+    [Test]
+    public async Task A_shared_workspace_launches_in_the_tree_and_leaves_it_on_stop() {
+        var tree = Directory.CreateTempSubdirectory("agy-shared-");
+
+        try {
+            var marker = Path.Combine(tree.FullName, "work.txt");
+            await File.WriteAllTextAsync(marker, "group work");
+            var spy = new SpyTurnSource();
+
+            var start = await Factory(EnabledConfig(), spy.SpawnAsync)
+                .StartAsync(Ctx(isReviewFlow: false) with { Work = WorkLocation.Shared, Worktree = WorktreeInfo.Borrowed(tree.FullName) },
+                            CancellationToken.None)
+                .WaitAsync(HangGuard);
+
+            await Assert.That(start.Transcript!.AcpSessionId).IsEqualTo(FixedConversationId);
+            await Assert.That(spy.Spawns[0].WorkingDirectory).IsEqualTo(tree.FullName);
+
+            await start.Runtime.DisposeAsync();
+
+            await Assert.That(File.Exists(marker)).IsTrue();
+        } finally {
+            tree.Delete(recursive: true);
+        }
     }
 
     // ── the injected MCP surface ───────────────────────────────────────────────────────────────────

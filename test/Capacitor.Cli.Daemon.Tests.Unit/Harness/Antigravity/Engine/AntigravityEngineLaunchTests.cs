@@ -3,6 +3,7 @@ using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.Harness.Antigravity;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
 using Capacitor.Cli.Daemon.Services;
@@ -245,6 +246,44 @@ public class AntigravityEngineLaunchTests {
         await Assert.That(sent.GetProperty("items")[0].GetProperty("text").GetString()).IsEqualTo("do the work");
         await Assert.That(RequestedModel(sent)).IsEqualTo("M_CARBON_HIGH");
         await Assert.That((rt.AcpSessionId, rt.ResolvedModel)).IsEqualTo(("cascade-new", (string?)"gemini-4-carbon-high"));
+    }
+
+    /// <summary>A group chat's guest runs in the host's daemon-made tree, which the group owns: the cascade works
+    /// there, and stopping the agent leaves the tree and its contents in place.</summary>
+    [Test]
+    public async Task A_shared_workspace_launches_in_the_tree_and_leaves_it_on_stop() {
+        var tree = Directory.CreateTempSubdirectory("agy-engine-shared-");
+
+        try {
+            var marker = Path.Combine(tree.FullName, "work.txt");
+            await File.WriteAllTextAsync(marker, "group work");
+
+            await using var rig = new Rig();
+            var rt = await Launch(rig, Config(), Ctx() with { Work = WorkLocation.Shared, Worktree = WorktreeInfo.Borrowed(tree.FullName) });
+
+            var started = await rig.Client.NextCall("StartCascade");
+            await Assert.That(started.GetProperty("workspaceUris")[0].GetString()).IsEqualTo(new Uri(tree.FullName).AbsoluteUri);
+
+            await rt.DisposeAsync();
+
+            await Assert.That(File.Exists(marker)).IsTrue();
+        } finally {
+            tree.Delete(recursive: true);
+        }
+    }
+
+    /// <summary>The user's own checkout is refused: this runtime has no containment strategy for one.</summary>
+    [Test]
+    [Arguments(WorkLocation.BorrowedCwd)]
+    [Arguments(WorkLocation.InPlace)]
+    public async Task A_borrowed_workspace_is_refused(WorkLocation work) {
+        await using var rig = new Rig();
+
+        var ex = await Assert.ThrowsAsync<InvalidOperationException>(
+            async () => await Launch(rig, Config(), Ctx() with { Work = work }));
+
+        await Assert.That(ex!.Message).StartsWith("antigravity_reviewer_requires_owned_worktree");
+        await Assert.That(rig.Starts).IsEmpty();
     }
 
     [Test]
