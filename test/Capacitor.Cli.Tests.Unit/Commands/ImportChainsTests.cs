@@ -284,6 +284,53 @@ public class ImportChainsTests : IDisposable {
         await Assert.That(TranscriptImportLedger.Load(Config.Root).ResumeFrom(_server.Url!, session.SessionId, 0)).IsEqualTo(1);
     }
 
+    /// <summary>A Codex session whose subagent's watermark the server fails to read is left open, its last batch unsent, and
+    /// marked delivered up to where its parent stopped, so the next import resumes the parent there and comes back for the
+    /// subagent.</summary>
+    [Test]
+    public async Task A_codex_session_whose_subagent_watermark_read_fails_stays_open_and_resumes_there() {
+        StubAllHookEndpoints();
+        var parentId = Guid.ParseExact(CodexSid, "N");
+        var childId  = Guid.Parse("0199a2b3-c4d5-7e6f-8819-2a3b4c5d6e80");
+        var day      = Directory.CreateDirectory(Path.Combine(_tempDir, "2026", "05", "07")).FullName;
+        var parent   = Path.Combine(day, $"rollout-2026-05-07T15-50-21-{parentId:D}.jsonl");
+        await File.WriteAllLinesAsync(parent, CodexBatchBoundary.Rollout(
+            $$$"""{"timestamp":"2026-05-07T15:50:21.989Z","type":"session_meta","payload":{"id":"{{{parentId:D}}}","cwd":"/x"}}"""));
+        await File.WriteAllLinesAsync(Path.Combine(day, $"rollout-2026-05-07T15-51-00-{childId:D}.jsonl"), [
+            $$$"""{"timestamp":"2026-05-07T15:51:00.000Z","type":"session_meta","payload":{"id":"{{{childId:D}}}","parent_thread_id":"{{{parentId:D}}}","thread_source":"subagent","agent_path":"/root/helper","cwd":"/x"}}""",
+            """{"timestamp":"2026-05-07T15:51:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"help"}]}}""",
+        ]);
+        _server.Given(Request.Create().WithPath($"/api/sessions/{CodexSid}/last-line").WithParam("agentId", childId.ToString("N")).UsingGet())
+            .AtPriority(1).RespondWith(Response.Create().WithStatusCode(503));
+        _server.Given(Request.Create().WithPath($"/api/sessions/{CodexSid}/last-line").UsingGet())
+            .AtPriority(2).RespondWith(Response.Create().WithStatusCode(200).WithBody($$"""{"last_line_number":{{CodexBatchBoundary.MessageLine}}}"""));
+        var errors = new List<string>();
+        var events = new ImportCommand.ChainWorkerEvents {
+            OnSessionStarted      = (_, _) => { },
+            OnSubagentStarted     = (_, _, _) => { },
+            OnSubagentFinished    = (_, _, _, _) => { },
+            OnSessionProgress     = (_, _, _) => { },
+            OnSessionErrored      = (_, _, message) => errors.Add(message),
+            OnSessionWarning      = (_, _, _) => { },
+            OnSessionEnded        = (_, _, _, _) => { },
+            OnTitleTaskReady      = _ => { },
+            OnBackgroundWorkReady = _ => { },
+        };
+
+        using var client = new HttpClient();
+        var result = await Import().ImportChainsAsync(
+            client, _server.Url!, [[CodexSession() with { FilePath = parent, TotalLines = CodexBatchBoundary.MessageLine + 2 }]], events,
+            CancellationToken.None);
+
+        await Assert.That(result.Errored).IsEqualTo(1);
+        await Assert.That(errors.Single()).Contains("subagent");
+        await Assert.That(_server.LogEntries.Any(e => e.RequestMessage.Path.StartsWith("/hooks/session-end", StringComparison.Ordinal))).IsFalse();
+        await Assert.That(_server.LogEntries.Any(e => e.RequestMessage.Path == "/hooks/subagent-start")).IsFalse();
+        await Assert.That(_server.LogEntries.Count(e => e.RequestMessage.Path == "/hooks/transcript")).IsEqualTo(1);
+        await Assert.That(TranscriptImportLedger.Load(Config.Root).ResumeFrom(_server.Url!, CodexSid, CodexBatchBoundary.MessageLine))
+            .IsEqualTo(CodexBatchBoundary.MessageLine + 1);
+    }
+
     /// <summary>A Codex session its last import marked, read as new because the server answered no line, which it also
     /// answers for a read that failed. The mark's watermark says the server held the message closing the first batch, so the
     /// usage opening the next restates nothing for it.</summary>

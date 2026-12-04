@@ -111,6 +111,7 @@ static class SessionImporter {
         DateTimeOffset? endTimestamp = null;
         var lineIndex = 0;
         var held      = false;
+        var hold      = ImportHold.Redaction;
         // The first parent line no flushed batch covers, where the next import starts when an agent after it is held.
         var unsentFrom = startLine;
 
@@ -180,7 +181,7 @@ static class SessionImporter {
             TailDeferred = snapshotEnd is { } end && stream.Length > end,
         };
 
-        ImportResult HeldAt(int line) => new(sessionId, agentIds, totalSent, line) { Held = true };
+        ImportResult HeldAt(int line) => new(sessionId, agentIds, totalSent, line) { Hold = hold };
 
         async Task FlushAsync() {
             totalSent += await FlushBatchAsync(
@@ -204,7 +205,8 @@ static class SessionImporter {
             return true;
         }
 
-        // False when a line of an agent's could not be redacted in time.
+        // False when the import holds: a line of an agent's could not be redacted in time, or a subagent's watermark could
+        // not be read.
         async Task<bool> SendTrailingAgentsAsync() {
             foreach (var (agentId, agentPath) in agentTranscripts) {
                 if (sentAgents.Contains(agentId)) continue;
@@ -226,12 +228,15 @@ static class SessionImporter {
                 var subType    = CodexSubagentDiscovery.AgentTypeFrom(sub.AgentPath, sub.AgentNickname);
                 var subAgentId = sub.ChildDashlessId;
 
-                // Before the start hook, so a read that fails leaves no child started without a stop.
+                // Before the start hook, so a read that fails leaves no child started without a stop. It holds the parent:
+                // once the parent's last batch lands, the next import takes the session for loaded and skips the child.
                 (int Start, int HeldThrough) subResume;
                 try {
                     subResume = await SubagentResumeAsync(subAgentId);
-                } catch (HttpRequestException) when (!strict) {
-                    continue;
+                } catch (HttpRequestException) {
+                    hold = ImportHold.AgentWatermark;
+
+                    return false;
                 }
 
                 if (!await PostSubagentHookAsync(httpClient, baseUrl, "subagent-start",
@@ -1054,7 +1059,9 @@ public record ImportResult(string SessionId, List<string> AgentIds, int LinesSen
     internal DateTimeOffset? EndTimestamp { get; init; }
     internal bool TailDeferred { get; init; }
 
-    /// <summary>The import stopped at a line it could not redact in time, its own or an agent's; the next one starts
-    /// the main transcript at <see cref="CompleteLines"/>.</summary>
-    internal bool Held { get; init; }
+    /// <summary>Why the import stopped short, when it did; the next one starts the main transcript at
+    /// <see cref="CompleteLines"/>.</summary>
+    internal ImportHold? Hold { get; init; }
+
+    internal bool Held => Hold is not null;
 }
