@@ -288,7 +288,7 @@ public class ClaudeHookCommandTests {
         var watchers = new WatcherManager(
             Config.Root, profiles, new FixedCapacitorHttpClient(), SystemProcessStarter.Instance, paths, spawner, time,
             new LocalDaemonRecording(daemons.Store, HostedAgent.Terminal, daemonName: null,
-                new TerminalHandOff("daemon-a", "default", "http://127.0.0.1:1", Config.Root.Directory, paths.Directory, _ => Home.Path, _ => new ProcessIncarnation(4242, "test:claude")), time),
+                new TerminalHandOff("daemon-a", "default", "http://127.0.0.1:1", Config.Root.Directory, paths.Directory, _ => Home.Path, (_, _) => new ProcessIncarnation(4242, "test:claude")), time),
             HostedAgent.Terminal);
         using var input = new StringReader($$"""{"hook_event_name":"SessionStart","session_id":"{{Sid}}","transcript_path":"/t/{{Sid}}.jsonl","cwd":"/tmp"}""");
 

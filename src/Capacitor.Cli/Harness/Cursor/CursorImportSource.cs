@@ -9,6 +9,7 @@ using Capacitor.Cli.Harness.Titles;
 using Capacitor.Cli.Recording.Harness.Titles;
 using Capacitor.Cli.Recording.PrDetection;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Sqlite.Harness.Cursor;
 
 namespace Capacitor.Cli.Harness.Cursor;
 

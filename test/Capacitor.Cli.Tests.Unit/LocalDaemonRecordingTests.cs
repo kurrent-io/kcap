@@ -19,16 +19,20 @@ public class LocalDaemonRecordingTests {
     [TempDaemonPaths] public required TempDaemonStore Daemons { get; init; }
 
     int _reads;
+    int _claudeHomeReads;
+    readonly List<string> _followedVendors = [];
 
     TerminalHandOff Terminal(ProcessIncarnation? process = null, string daemonName = DaemonName) => new(
         daemonName, "work", "https://kcap.example", "/config", "/config/watchers",
         _ => {
             _reads++;
+            _claudeHomeReads++;
 
             return "/home/claude";
         },
-        follows => {
+        (vendor, follows) => {
             _reads++;
+            _followedVendors.Add(vendor);
 
             return follows is { } pid ? new ProcessIncarnation(pid, "test:followed") : process;
         });
@@ -142,8 +146,35 @@ public class LocalDaemonRecordingTests {
         await Assert.That(daemon.Received).IsEmpty();
     }
 
+    /// <summary>The daemon finds a Cursor transcript under its own Cursor home, and the process the source follows is the
+    /// one running Cursor.</summary>
     [Test]
-    public async Task Only_Claude_goes_to_the_daemon(CancellationToken ct) {
+    public async Task A_terminal_cursor_hook_names_no_claude_directory(CancellationToken ct) {
+        await using var daemon = Daemon(RecordingIpc.TerminalCapability);
+        var cursor = Source with { AgentId = null, Vendor = "cursor" };
+
+        var handOver = await Client(HostedAgent.Terminal, daemonName: null, Terminal(Claude)).TryRecordAsync(cursor, skipTitle: false, follows: null, ct);
+
+        await Assert.That(handOver).IsEqualTo(RecordingHandOver.Taken);
+        var sent = JsonSerializer.Deserialize(daemon.Received[^1].Text, RecordingIpcJsonContext.Default.RecordTerminalSourceDto)!;
+        await Assert.That((sent.Vendor, sent.SubagentId, sent.ClaudeHome)).IsEqualTo(("cursor", (string?)null, (string?)null));
+        await Assert.That(_claudeHomeReads).IsEqualTo(0);
+        await Assert.That(_followedVendors).IsEquivalentTo(["cursor"]);
+    }
+
+    /// <summary>A Cursor subagent's source stays with a watcher, and the daemon records no hosted agent's Cursor session.</summary>
+    [Test]
+    public async Task A_cursor_subagent_or_hosted_cursor_session_asks_no_daemon(CancellationToken ct) {
+        await using var daemon = Daemon(RecordingIpc.Capability, RecordingIpc.TerminalCapability);
+        var cursor = Source with { Vendor = "cursor" };
+
+        await Assert.That(await Client(HostedAgent.Terminal, null, Terminal(Claude)).TryRecordAsync(cursor, false, null, ct)).IsEqualTo(RecordingHandOver.Unanswered);
+        await Assert.That(await Client().TryRecordAsync(cursor with { AgentId = null }, false, null, ct)).IsEqualTo(RecordingHandOver.Unanswered);
+        await Assert.That(daemon.Received).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_vendor_the_daemon_does_not_record_asks_no_daemon(CancellationToken ct) {
         await using var daemon = Daemon(RecordingIpc.Capability, RecordingIpc.TerminalCapability);
 
         await Assert.That(await Client().TryRecordAsync(Source with { Vendor = "codex" }, false, null, ct)).IsEqualTo(RecordingHandOver.Unanswered);

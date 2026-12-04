@@ -6,6 +6,7 @@ using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Harness.Titles;
+using Capacitor.Cli.Sqlite.Harness.Antigravity;
 using Capacitor.Models.Transcripts.Harness.Antigravity;
 
 namespace Capacitor.Cli.Harness.Antigravity;
