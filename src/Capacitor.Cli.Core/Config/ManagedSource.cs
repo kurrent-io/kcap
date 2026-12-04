@@ -89,7 +89,8 @@ public sealed class ManagedSource {
         return ManagedSettings.None;
     }
 
-    /// <summary>Configuration profiles are usually binary plists; <c>plutil</c> ships with every macOS.</summary>
+    /// <summary>Configuration profiles are usually binary plists; <c>plutil</c> ships with every macOS. It goes
+    /// through XML, because its JSON output refuses a whole list holding a date or data value.</summary>
     static string? PlistAsJson(string plist) {
         var psi = new ProcessStartInfo("/usr/bin/plutil") {
             RedirectStandardOutput = true,
@@ -97,7 +98,7 @@ public sealed class ManagedSource {
             UseShellExecute        = false,
             CreateNoWindow         = true
         };
-        foreach (var arg in new[] { "-convert", "json", "-o", "-", plist }) psi.ArgumentList.Add(arg);
+        foreach (var arg in new[] { "-convert", "xml1", "-o", "-", plist }) psi.ArgumentList.Add(arg);
 
         using var proc = Process.Start(psi);
         if (proc is null) return null;
@@ -107,6 +108,6 @@ public sealed class ManagedSource {
 
         if (!proc.WaitForExit(5000)) return null;
 
-        return proc.ExitCode == 0 ? stdout.GetAwaiter().GetResult() : null;
+        return proc.ExitCode == 0 ? PlistJson.FromXml(stdout.GetAwaiter().GetResult())?.ToJsonString() : null;
     }
 }
