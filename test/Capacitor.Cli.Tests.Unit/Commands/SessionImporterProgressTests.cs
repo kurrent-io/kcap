@@ -610,7 +610,7 @@ public class SessionImporterProgressTests : IDisposable {
 
     async Task<ImportResult> ImportParentAndChildAsync(
             TranscriptImportLedger? ledger = null, TimeProvider? redactionClock = null, string[]? parentLines = null, int startLine = 0,
-            string[]? childLines = null) {
+            string[]? childLines = null, bool strict = false) {
         using var tmp = new TempDir();
         var day    = tmp.CreateDir("2026", "05", "07");
         var parent = day.PathTo($"rollout-2026-05-07T15-50-21-{ParentId}.jsonl");
@@ -622,7 +622,7 @@ public class SessionImporterProgressTests : IDisposable {
         return await SessionImporter.ImportSessionAsync(
             client, _server.Url!, parent, SessionIds.Canonical(ParentId)!, new SessionMetadata { Cwd = "/x" }, encodedCwd: null,
             TimeProvider.System, vendor: HarnessId.Codex, canonical: new IngestCapability(client, _server.Url!, TimeProvider.System),
-            startLine: startLine, ledger: ledger, redactionClock: redactionClock);
+            startLine: startLine, ledger: ledger, redactionClock: redactionClock, strict: strict);
     }
 
     /// <returns>Every canonical batch the imports so far sent for the child.</returns>
@@ -724,6 +724,32 @@ public class SessionImporterProgressTests : IDisposable {
 
         await Assert.That(sent[1].GetProperty("events").EnumerateArray().Select(e => e.GetProperty("type").GetString()!))
             .IsEquivalentTo([CanonicalEventTypes.CodexUsageBackfilled], CollectionOrdering.Matching);
+    }
+
+    /// <summary>A child whose watermark the server fails to read is not started, so no start hook is left without its stop: a
+    /// lenient import skips it and finishes the parent, a strict one fails.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_codex_subagent_whose_watermark_read_fails_is_not_started(bool strict) {
+        ServeCanonical();
+        _server.Given(Request.Create().WithPath($"/api/sessions/{SessionIds.Canonical(ParentId)}/last-line")
+                .WithParam("agentId", SessionIds.Canonical(ChildId)!).UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(503));
+        using var config = new TempDir();
+        var ledger = TranscriptImportLedger.Load(new ConfigRoot(config.Path, ManagedSource.None));
+
+        if (strict) {
+            await Assert.That(async () => await ImportParentAndChildAsync(ledger, strict: true)).Throws<HttpRequestException>();
+        } else {
+            var result = await ImportParentAndChildAsync(ledger);
+
+            await Assert.That(result.AgentIds).IsEmpty();
+            await Assert.That(result.CompleteLines).IsEqualTo(Rollout.Length);
+        }
+
+        await Assert.That(_server.LogEntries.Count(e => e.RequestMessage.Path == "/hooks/subagent-start")).IsEqualTo(0);
+        await Assert.That(CanonicalBatches(agent: true)).IsEmpty();
     }
 
     void MarkChild(ConfigRoot root, int watermark) {

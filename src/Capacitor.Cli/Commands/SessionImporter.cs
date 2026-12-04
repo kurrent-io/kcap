@@ -226,6 +226,14 @@ static class SessionImporter {
                 var subType    = CodexSubagentDiscovery.AgentTypeFrom(sub.AgentPath, sub.AgentNickname);
                 var subAgentId = sub.ChildDashlessId;
 
+                // Before the start hook, so a read that fails leaves no child started without a stop.
+                (int Start, int HeldThrough) subResume;
+                try {
+                    subResume = await SubagentResumeAsync(subAgentId);
+                } catch (HttpRequestException) when (!strict) {
+                    continue;
+                }
+
                 if (!await PostSubagentHookAsync(httpClient, baseUrl, "subagent-start",
                         SubagentHookPayloads.Start(sessionId, subAgentId, subType, sub.FilePath,
                             CodexSubagentDiscovery.SpawnCallFor(codexSpawnCalls, sub.AgentPath), strict), time)) {
@@ -238,13 +246,12 @@ static class SessionImporter {
 
                 int? subLines;
                 var  subComplete = new StrongBox<int>();
-                var  (subStart, subHeld) = await SubagentStartAsync(subAgentId);
 
                 try {
                     subLines = await SendTranscriptBatches(
-                        httpClient, baseUrl, sessionId, sub.FilePath, subAgentId, subStart, time,
+                        httpClient, baseUrl, sessionId, sub.FilePath, subAgentId, subResume.Start, time,
                         progress: progress, vendor: HarnessId.Codex, failOnError: true, completeLines: subComplete, canonical: canonical,
-                        requireFile: strict, redactionClock: redactionClock, serverHeldThrough: subHeld);
+                        requireFile: strict, redactionClock: redactionClock, serverHeldThrough: subResume.HeldThrough);
                 } catch (CaptureLineHeldException) {
                     subLines = null;
                 } catch (HttpRequestException) when (!strict) {
@@ -271,15 +278,15 @@ static class SessionImporter {
         // A child resumes where its last import marked it delivered, while the server holds what it held then. An unmarked
         // child starts over: the server's watermark counts only lines that produced an event, so it cannot tell a tail it
         // took without one from a tail it never got. The second value is the last line the server already held.
-        async Task<(int Start, int HeldThrough)> SubagentStartAsync(string agentId) {
+        async Task<(int Start, int HeldThrough)> SubagentResumeAsync(string agentId) {
             if (ledger is null) return (0, TranscriptImportLedger.NoLines);
 
             var read = await new RoutedImportClient(httpClient, time, baseUrl).FetchServerWatermarkAsync(sessionId, CancellationToken.None, agentId);
-            var held = read ?? TranscriptImportLedger.NoLines;
+            var watermark = read ?? TranscriptImportLedger.NoLines;
 
             // A stream the server does not know is also how it answers a read that failed, so the mark's watermark stands in.
-            return ledger.ResumeFrom(baseUrl, sessionId, held, agentId) is { } marked
-                ? (marked, held)
+            return ledger.ResumeFrom(baseUrl, sessionId, watermark, agentId) is { } marked
+                ? (marked, watermark)
                 : (0, read ?? ledger.RecordedWatermark(baseUrl, sessionId, agentId) ?? TranscriptImportLedger.NoLines);
         }
     }
