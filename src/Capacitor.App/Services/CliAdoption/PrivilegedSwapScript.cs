@@ -77,7 +77,7 @@ internal static class PrivilegedSwapScript {
             set -C
             exec 5>"${status##*/}" || exit 2
             set +C
-            [ "$(fd_type 5)" = "Regular File" ] || exit 2
+            [ "$(fd_type 5)" = "Regular File" ] || { echo "kcap: $status is not a file" >&2; exit 2; }
             say() { echo "$1" >&5; }
             say $$
 
