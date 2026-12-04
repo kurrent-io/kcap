@@ -38,7 +38,7 @@ public class WatcherManagerHandoffTests {
             new TerminalHandOff(daemonName, profile, Url, Config.Root.Directory, Paths.Directory, _ => "/home/claude", Follow), _time),
         HostedAgent.Terminal);
 
-    static ProcessIncarnation Follow(int? follows) => follows is { } pid ? new ProcessIncarnation(pid, "test:followed") : Claude;
+    static ProcessIncarnation Follow(string vendor, int? follows) => follows is { } pid ? new ProcessIncarnation(pid, "test:followed") : Claude;
 
     /// <summary>A hook inside an agent that <see cref="OwnDaemon"/> hosts.</summary>
     WatcherManager HostedHook() {
@@ -82,6 +82,22 @@ public class WatcherManagerHandoffTests {
 
         var sent = JsonSerializer.Deserialize(daemon.Received[^1].Text, RecordingIpcJsonContext.Default.RecordTerminalSourceDto)!;
         await Assert.That((sent.ProcessId, sent.ProcessToken, sent.SkipTitle)).IsEqualTo((777, "test:followed", true));
+    }
+
+    /// <summary>A Cursor session goes to the daemon as a Claude one does, and one the daemon refuses, as a daemon that
+    /// records no Cursor session does, gets a watcher.</summary>
+    [Test]
+    [Arguments(RecordingIpc.Recording, 0)]
+    [Arguments(RecordingIpc.Refused, 1)]
+    public async Task A_cursor_session_goes_to_its_daemon_or_else_to_a_watcher(string answer, int watchers) {
+        await using var daemon = Daemon(OwnDaemon, RecordingIpc.TerminalCapability);
+        daemon.Answer = answer;
+
+        await Hook().EnsureWatcherRunning(Session, Transcript, agentId: null, vendor: "cursor");
+
+        var sent = JsonSerializer.Deserialize(daemon.Received[^1].Text, RecordingIpcJsonContext.Default.RecordTerminalSourceDto)!;
+        await Assert.That((sent.Vendor, sent.ClaudeHome)).IsEqualTo(("cursor", (string?)null));
+        await Assert.That(Spawner.Keys.Count).IsEqualTo(watchers);
     }
 
     /// <summary>Profile B's hook asks the daemon profile B names, which isn't running, and A's daemon hears nothing. A
@@ -184,7 +200,7 @@ public class WatcherManagerHandoffTests {
         var hook = new WatcherManager(
             Config.Root, Resolutions.At(Url, Config.Root), new FixedCapacitorHttpClient(), SystemProcessStarter.Instance, Paths, spawner, _time,
             new LocalDaemonRecording(Daemons.Store, HostedAgent.Terminal, daemonName: null,
-                new TerminalHandOff(OwnDaemon, "default", Url, Config.Root.Directory, Paths.Directory, _ => "/home/claude", _ => Claude), _time),
+                new TerminalHandOff(OwnDaemon, "default", Url, Config.Root.Directory, Paths.Directory, _ => "/home/claude", (_, _) => Claude), _time),
             HostedAgent.Terminal);
 
         Claims.TryTake(Session, OwnDaemon, isHosted: false);

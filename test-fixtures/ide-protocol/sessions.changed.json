@@ -11,13 +11,18 @@
         "session_id": "fedcba9876543210fedcba9876543210",
         "kind": "session",
         "vendor": "codex",
-        "status": "Running",
+        "status": "running",
+        "repo_key": "repo:acme/app",
         "repo_label": "acme/app",
         "created_at": "2026-01-01T03:04:05Z",
         "last_activity_at": "2026-01-02T05:04:05Z",
         "is_stale": false,
         "is_ended": false,
-        "is_terminal_session": true
+        "is_terminal_session": true,
+        "owner_user_id": "user_01J8Z3VQ4M8R2T6W9Y3B5D7F",
+        "daemon_name": "dev-laptop",
+        "machine_id": "machine-dev-laptop",
+        "pull_requests": []
       }
     ],
     "removes": [

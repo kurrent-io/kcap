@@ -37,6 +37,6 @@ static class UnitIdentity {
     public static string ConfigPathFromUnitEnv(IReadOnlyDictionary<string, string> unitEnv, ConfigRoot config) =>
         AppConfig.GetConfigPath(
             unitEnv.TryGetValue(ConfigRoot.ConfigDirEnvVar, out var dir) && !string.IsNullOrEmpty(dir)
-                ? new ConfigRoot(dir)
+                ? new ConfigRoot(dir, ManagedSource.System)
                 : config);
 }

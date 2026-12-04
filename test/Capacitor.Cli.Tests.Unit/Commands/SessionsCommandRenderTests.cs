@@ -21,9 +21,10 @@ public class SessionsCommandRenderTests {
             bool            allRepos = false,
             DateTimeOffset? since    = null,
             string?         cursor   = null,
-            int             limit    = 20
+            int             limit    = 20,
+            int             offset   = 0
         ) =>
-        new(state, repo, null, false, null, limit, false, allRepos, since, null, cursor);
+        new(state, repo, null, false, null, limit, false, allRepos, since, null, cursor, offset);
 
     [Test]
     public async Task Table_shows_stale_in_place_of_active_and_blanks_branch_below_full() {
@@ -66,20 +67,38 @@ public class SessionsCommandRenderTests {
 
         var text = SessionsCommand.Render(page, "acme/widgets", Options());
 
-        await Assert.That(text).Contains(
-            "Showing 1 of 5; raise --limit (up to 100), page by period with --since/--until, or narrow with --mine / --touching.");
+        await Assert.That(text).Contains("Showing 1 of 5; raise --limit (up to 100) or narrow with --mine / --touching.");
+        await Assert.That(text).Contains("More: kcap sessions --repo acme/widgets --offset 1 --limit 20");
     }
 
-    /// <summary>A listing without a period cannot page, and at the largest limit there is no --limit left to
-    /// raise, so the line names the period listing, the one that prints a next-page command.</summary>
+    /// <summary>At the largest limit there is no --limit left to raise, so the rows past it are reached by offset:
+    /// the line names the next page's command, filters included, since an offset carries none of them.</summary>
     [Test]
-    public async Task At_the_largest_limit_the_overflow_line_offers_only_a_period() {
+    public async Task At_the_largest_limit_the_overflow_line_names_the_next_offset() {
         var rows = Enumerable.Range(0, 100).Select(i => Row($"s-{i}", "ended", "full", "main")).ToList();
 
-        var text = SessionsCommand.Render(new RepoSessionsResponse(rows, 107, 100, 0), "acme/widgets", Options("all", limit: 100));
+        var text = SessionsCommand.Render(new RepoSessionsResponse(rows, 107, 100, 0), "all", Options("all", "all", allRepos: true, limit: 100));
 
-        await Assert.That(text).Contains("Showing 100 of 107; page by period with --since/--until, which prints the next page's command.");
+        await Assert.That(text).Contains("Showing 100 of 107.");
+        await Assert.That(text).Contains("More: kcap sessions --all --repo all --offset 100 --limit 100");
         await Assert.That(text).DoesNotContain("raise --limit");
+    }
+
+    [Test]
+    public async Task The_last_offset_page_shows_its_rows_and_offers_no_more() {
+        var rows = Enumerable.Range(100, 7).Select(i => Row($"s-{i}", "ended", "full", "main")).ToList();
+
+        var text = SessionsCommand.Render(new RepoSessionsResponse(rows, 107, 100, 100), "all", Options("all", "all", allRepos: true, limit: 100, offset: 100));
+
+        await Assert.That(text).Contains("Showing 101-107 of 107.");
+        await Assert.That(text).DoesNotContain("More:");
+    }
+
+    [Test]
+    public async Task Url_carries_an_offset() {
+        var url = SessionsCommand.BuildUrl("http://srv", null, Options("all", "all", allRepos: true, limit: 100, offset: 100));
+
+        await Assert.That(url).IsEqualTo("http://srv/api/sessions/listing?state=all&limit=100&offset=100");
     }
 
     [Test]

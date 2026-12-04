@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.App.Platform.Mac;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core;
@@ -17,7 +18,7 @@ public class ApplicationRetirementTests {
         return root;
     }
 
-    ConfigRoot Config() => new(Tmp.CreateDir("config"));
+    ConfigRoot Config() => new(Tmp.CreateDir("config"), ManagedSource.None);
 
     [Test]
     public async Task The_handed_over_bundle_is_removed_once_its_process_has_exited() {

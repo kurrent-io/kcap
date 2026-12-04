@@ -30,6 +30,27 @@ Config keys:
   update_check                Enable update check (true/false)
   flows.reviewer_vendor       Preferred review-flow reviewer vendor (used only when the definition names none)
   hosts.telemetry             PostHog host usage data is sent to (default https://phog.kurrent.io)
-  hosts.npm_registry          npm registry the update check reads (default https://registry.npmjs.org/)
+  hosts.npm_registry          npm registry the update check reads, with its _authToken from ~/.npmrc (default https://registry.npmjs.org/)
   hosts.docs                  Base of the documentation links kcap prints (default https://capacitor.kurrent.io/docs/)
+  hosts.install_base          Host of the script installer's manifests (default https://www.kurrent.io)
+  hosts.install_releases      Host of the script installer's release archives (default https://github.com/kurrent-io/kcap-cli/releases/download)
+  hosts.desktop_app_feed      The desktop app's update feed (default the kurrent.io feed for this platform)
+  git_hook                    Setup installs the global git hook that records commits (true/false, default true); false removes it
+  import_past_sessions        Setup imports past sessions: true without asking, false never; unset asks
   telemetry                   Pseudonymous CLI usage reporting, machine-wide (on/off)
+
+Managed settings:
+  A company can set and lock any of these keys through device management, in a
+  file whose keys mirror config.json:
+    macOS    /Library/Application Support/kcap/managed.json, or a configuration
+             profile for the preference domain io.kurrent.kcap.managed
+    Windows  %ProgramData%\kcap\managed.json
+    Linux    /etc/kcap/managed.json
+  Make the kcap folder writable only by administrators. On Windows a standard
+  user can create folders in %ProgramData%, and could remove a managed.json
+  placed in a kcap folder they created first.
+  For example: {"active_profile": "default", "profiles": {"default": {"server_url": "https://kcap.example.com"}}}
+  A managed value wins over config.json, a repo's .kcap.json, environment
+  variables and command-line flags, and `kcap config set` refuses to change it.
+  A managed "telemetry": true or false on a profile also decides usage data.
+  `kcap config show` lists the managed keys.

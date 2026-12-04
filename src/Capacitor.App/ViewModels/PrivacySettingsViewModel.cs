@@ -10,6 +10,7 @@ namespace Capacitor.App.ViewModels;
 public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
     internal const string TakesEffectOnRelaunch = "Usage data starts again the next time the app opens.";
     internal const string CouldNotSave          = "Could not save this choice.";
+    internal const string ManagedByOrganization = "Your organization manages this setting.";
     internal const string DevBuildOff           =
         "This is a development build of kcap, so it sends no usage data. Set KCAP_TELEMETRY=1 where kcap starts to send it.";
     internal const string CiOff                 =
@@ -32,7 +33,7 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
 
         // A choice that cannot be read sends nothing, so the switch shows it off; no choice reads as the edition says.
         var decision = TelemetrySettings.Resolve(
-            TelemetryState.TryRead(config) is { } saved ? saved.Enabled : false, telemetry.Host, telemetry.Unsaved);
+            config, TelemetryState.TryRead(config) is { } saved ? saved.Enabled : false, telemetry.Host, telemetry.Unsaved);
         _send      = decision.Enabled;
         Overridden = decision.Reason switch {
             // Unset in a dev build or CI run, the switch stays locked off, so it is the only way to send.
@@ -40,6 +41,7 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
             "KCAP_TELEMETRY" when telemetry.Host.Ci       => CiEnvOnly,
             "KCAP_TELEMETRY" or "DO_NOT_TRACK" =>
                 $"{decision.Reason} is set where kcap was started, so it decides this. Unset it and relaunch kcap to choose here.",
+            TelemetrySettings.ManagedReason  => ManagedByOrganization,
             TelemetrySettings.DevBuildReason => DevBuildOff,
             TelemetrySettings.CiReason       => CiOff,
             _                                => null,

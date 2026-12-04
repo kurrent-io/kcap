@@ -137,6 +137,19 @@ internal sealed partial class SetupLocalArmTests : IDisposable {
     }
 
     [Test]
+    public async Task Json_with_a_managed_server_is_refused_before_anything_is_installed() {
+        Config.Manage("""{"profiles":{"default":{"server_url":"https://corp.example"}}}""");
+
+        var (exit, stdout, _, _) = await Run("setup", "--local", "--json", "--single-user", "--yes");
+
+        await Assert.That(exit).IsEqualTo(SetupExit.Refused);
+        var last = JsonNode.Parse(stdout[^1])!;
+        await Assert.That(last["code"]?.GetValue<string>()).IsEqualTo("other_server");
+        await Assert.That(last["message"]?.GetValue<string>()).Contains("https://corp.example");
+        await Assert.That(_log).DoesNotContain("install");
+    }
+
+    [Test]
     public async Task Json_success_ends_with_committed_and_exit_0() {
         // A local setup leaves the stored visibility alone, so a non-default value must survive the run.
         File.WriteAllText(AppConfig.GetConfigPath(Config.Root),

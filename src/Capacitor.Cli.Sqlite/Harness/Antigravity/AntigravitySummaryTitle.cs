@@ -1,18 +1,16 @@
-using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.Harness.Titles;
 using Capacitor.Cli.Core.Http;
 using Microsoft.Data.Sqlite;
 
-namespace Capacitor.Cli.Harness.Antigravity;
+namespace Capacitor.Cli.Sqlite.Harness.Antigravity;
 
 /// <summary>The product root's single <c>conversation_summaries.db</c> (beside <c>brain/</c> and
 /// <c>conversations/</c>, keyed by the dashed <c>conversation_id</c>) carries one auto-generated <c>title</c> per
 /// conversation. Antigravity records no rename signal, so a title here always reads as
 /// <see cref="HarnessTitleKind.Auto"/>. The per-conversation <c>conversations/&lt;id&gt;.db</c> has no summary table.
 ///
-/// <para>Lives in the CLI project, not Core, so the SQLite native bundle never reaches the AOT-published daemon.
-/// Opened read-only and unpooled, so no handle outlives a read and blocks Antigravity replacing its own file.</para></summary>
+/// <para>Opened read-only and unpooled, so no handle outlives a read and blocks Antigravity replacing its own file.</para></summary>
 public sealed class AntigravitySummaryTitle(string dbPath, string dashedConversationId) : IHarnessTitleStore {
     static AntigravitySummaryTitle() => SqliteNativeResolver.Register();
 

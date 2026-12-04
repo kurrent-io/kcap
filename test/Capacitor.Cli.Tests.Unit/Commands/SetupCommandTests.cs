@@ -174,6 +174,51 @@ public class SetupCommandTests {
         await Assert.That(line).Contains("[[thing]]");
     }
 
+    // --- The browser's Import step under import_past_sessions ---
+
+    static FirstRunFlowResult FinishedWithImport() => new FirstRunFlowResult.Finished(new() {
+        FlowId = "x",
+        Steps  = new() { ["SignIn"] = "Completed", ["Agents"] = "Completed", ["Import"] = "Completed", ["Done"] = "Completed" },
+        Import = new FirstRunImportDecisionResponse {
+            Window = FirstRunImportWindows.Last90,
+            Titles = "Server",
+            Repos  = [new FirstRunImportRepoChoiceResponse { Owner = "kurrent-io", Name = "kcap-server", Level = "Shared" }],
+        },
+        ImportDecidedAt = DateTimeOffset.UnixEpoch,
+    });
+
+    /// <summary>A set policy gives the screen a lane with nothing to import, so it moves on, and drops whatever the
+    /// browser answered, so the terminal import step applies the policy; with none set the browser decides</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    [Arguments(null)]
+    public async Task The_browser_import_step_defers_to_a_set_policy(bool? policy) {
+        var own = new PolicyImportLaneProbe();
+
+        var lane   = SetupCommand.BrowserImportLane(policy, own);
+        var answer = SetupCommand.BrowserImportAnswer(policy, FinishedWithImport());
+
+        if (policy is null) {
+            await Assert.That(lane).IsSameReferenceAs(own);
+            await Assert.That(answer).IsNotNull();
+            return;
+        }
+
+        await Assert.That(answer).IsNull();
+        var report = await lane!.DiscoverAsync(null, DateTimeOffset.UnixEpoch, CancellationToken.None);
+        await Assert.That(report!.Repos).IsEmpty();
+        await Assert.That(report.RepoTotal).IsEqualTo(0);
+    }
+
+    sealed class PolicyImportLaneProbe : IFirstRunImportLane {
+        public Task<ReportFirstRunImportRequest?> DiscoverAsync(IReadOnlyList<HarnessId>? vendors, DateTimeOffset asOf, CancellationToken ct) =>
+            throw new InvalidOperationException("not scanned in this test");
+
+        public Task<FirstRunImportResult> ImportAsync(FirstRunImportAnswer answer, DateOnly today, CancellationToken ct, FirstRunAgentsAnswer? agents = null) =>
+            throw new InvalidOperationException("not imported in this test");
+    }
+
     // --- What Step 4 says when the browser already answered it ---
 
     static FirstRunAgentsAnswer Answer(int unrecognised, params HarnessId[] harnesses) =>
@@ -1657,7 +1702,7 @@ public class SetupCommandTests {
     public async Task A_harness_decline_that_cannot_be_saved_names_the_flag(bool install) {
         using var console    = new SpectreCapture();
         using var tmp        = new TempDir();
-        var       unwritable = new ConfigRoot(tmp.CreateFile("config-is-a-file"));
+        var       unwritable = new ConfigRoot(tmp.CreateFile("config-is-a-file"), ManagedSource.None);
 
         var answers = SetupCommand.RememberHarnesses(new LocalSetupAnswers("0123456789abcdef0123456789abcdef"), install, unwritable);
 
@@ -2072,6 +2117,24 @@ public class SetupCommandTests {
 
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(runner.Captured?.DefaultVisibility).IsEqualTo(expected);
+    }
+
+    /// <summary>A managed visibility is what the import gets, whatever <c>--default-visibility</c> asks for</summary>
+    [Test]
+    [NotInParallel]
+    public async Task HandleAsync_a_managed_visibility_outranks_the_flag_for_the_import() {
+        using var server = WireMockServer.Start();
+        StubAuthProviderNone(server);
+        Config.Manage("""{"profiles":{"default":{"default_visibility":"private"}}}""");
+
+        await using var fixture = await HandleAsyncE2EFixture.CreateAsync("acme-managed-visibility", "widgets", Config.Root);
+
+        var runner = FakeImportRunner.Succeeding();
+        var exit   = await Command(runner, fixture.RepoDir)
+            .HandleAsync(BuildArgs("--server-url", server.Url!, "--no-prompt", "--default-visibility", "public"));
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(runner.Captured?.DefaultVisibility).IsEqualTo("private");
     }
 
     /// <summary>A server URL the local registry names is the local edition even without <c>--local</c>: setup asks it

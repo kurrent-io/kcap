@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.LocalEdition;
@@ -34,7 +35,7 @@ public class LocalUpgradeCommandTests {
     async Task<(int Exit, string Out)> RunAsync(string version, params string[] args) => await RunAsync(version, null, args);
 
     async Task<(int Exit, string Out)> RunAsync(string version, Func<LocalBundleStager>? stager, params string[] args) {
-        var stack = new LocalStack(Root, Home, Service, new HttpClient(), TimeProvider.System, new FakeOutgoingRecorders([]), new ConfigRoot(Tmp.PathTo("cfg"))) {
+        var stack = new LocalStack(Root, Home, Service, new HttpClient(), TimeProvider.System, new FakeOutgoingRecorders([]), new ConfigRoot(Tmp.PathTo("cfg"), ManagedSource.None)) {
             FindHolder = _ => null,
         };
 

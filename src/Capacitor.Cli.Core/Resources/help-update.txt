@@ -82,3 +82,8 @@ update_check (kcap config set update_check false):
   still knows your version); and drops the in-agent nudge it would
   otherwise inject into a Claude Code session's context when the server
   reports a newer version. It defaults to true (on) for a fresh profile.
+
+A script install reads its manifests from hosts.install_base and its archives from
+hosts.install_releases (KCAP_INSTALL_BASE_URL and KCAP_INSTALL_RELEASES_URL outrank
+the user's own values, and a managed value outranks both); an npm install checks
+hosts.npm_registry. See `kcap help config`.

@@ -1,9 +1,7 @@
-using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core.Harness.Antigravity;
-using Capacitor.Cli.Harness.OpenCode;
 using Microsoft.Data.Sqlite;
 
-namespace Capacitor.Cli.Harness.Antigravity;
+namespace Capacitor.Cli.Sqlite.Harness.Antigravity;
 
 /// <summary>
 /// Read-only reader over an Antigravity conversation's SQLite db
@@ -13,16 +11,12 @@ namespace Capacitor.Cli.Harness.Antigravity;
 /// table's protobuf <c>data</c> blob, not the JSONL transcript, so the watcher polls this
 /// alongside tailing <c>transcript_full.jsonl</c> and streams the decoded rows.
 ///
-/// Lives in the CLI project (not Core) so the Microsoft.Data.Sqlite native bundle never
-/// reaches the AOT-published daemon — same rationale as <see cref="OpenCodeDb"/>. Opened
-/// read-only, WAL-tolerant. Every step is best-effort: a missing db / table / undecodable
-/// row is skipped, never thrown (cost is always fail-open).
+/// Opened read-only, so a live writer's WAL is read rather than refused. Every step is best-effort: a missing db /
+/// table / undecodable row is skipped, never thrown (cost is always fail-open).
 /// </summary>
-internal sealed class AntigravityGenMetadataDb : IDisposable {
+public sealed class AntigravityGenMetadataDb : IDisposable {
     readonly SqliteConnection _conn;
 
-    // Install the on-demand native-SQLite resolver before SqliteConnection's static ctor
-    // runs its first e_sqlite3 P/Invoke (mirrors OpenCodeDb).
     static AntigravityGenMetadataDb() => SqliteNativeResolver.Register();
 
     AntigravityGenMetadataDb(string dbPath) {

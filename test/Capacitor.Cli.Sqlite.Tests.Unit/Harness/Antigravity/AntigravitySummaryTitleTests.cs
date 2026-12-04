@@ -1,34 +1,15 @@
 using Capacitor.Cli.Core.Http;
-using Capacitor.Cli.Harness.Antigravity;
+using Capacitor.Cli.Sqlite.Harness.Antigravity;
 using Microsoft.Data.Sqlite;
 
-namespace Capacitor.Cli.Tests.Unit.Harness.Antigravity;
+namespace Capacitor.Cli.Sqlite.Tests.Unit.Harness.Antigravity;
 
 public class AntigravitySummaryTitleTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
-    internal const string ConversationId = "46744763-380c-4d48-b6c9-d89e6feefeb1";
+    const string ConversationId = AntigravitySummaryDb.ConversationId;
 
-    string BuildDb(string? title) => BuildSummaryDb(Tmp.PathTo("conversation_summaries.db"), title);
-
-    internal static string BuildSummaryDb(string path, string? title) {
-        using (var conn = new SqliteConnection(new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString())) {
-            conn.Open();
-
-            using (var create = conn.CreateCommand()) {
-                create.CommandText = "CREATE TABLE conversation_summaries (conversation_id TEXT PRIMARY KEY, title TEXT NOT NULL DEFAULT '')";
-                create.ExecuteNonQuery();
-            }
-
-            using var insert = conn.CreateCommand();
-            insert.CommandText = "INSERT INTO conversation_summaries(conversation_id, title) VALUES ($id, $title)";
-            insert.Parameters.AddWithValue("$id", ConversationId);
-            insert.Parameters.AddWithValue("$title", (object?)title ?? "");
-            insert.ExecuteNonQuery();
-        }
-
-        return path;
-    }
+    string BuildDb(string? title) => AntigravitySummaryDb.Build(Tmp.PathTo("conversation_summaries.db"), title);
 
     [Test]
     public async Task Title_reads_as_auto() {
@@ -64,7 +45,7 @@ public class AntigravitySummaryTitleTests {
     [Test]
     public async Task ForTranscript_reads_the_roots_summary_db_not_the_conversation_db() {
         string root = Tmp.CreateDir("antigravity-cli");
-        BuildSummaryDb(Path.Combine(root, "conversation_summaries.db"), "From the summary db");
+        AntigravitySummaryDb.Build(Path.Combine(root, "conversation_summaries.db"), "From the summary db");
 
         string conversations  = Tmp.CreateDir("antigravity-cli", "conversations");
         var    conversationDb = Path.Combine(conversations, $"{ConversationId}.db");

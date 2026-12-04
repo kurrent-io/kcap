@@ -2,7 +2,7 @@ kcap sessions — Sessions on a repository, or on all of them
 
 Usage: kcap sessions [--active | --ended | --all] [--repo <owner/name|hash|all>] [--mine]
                      [--touching <path>] [--since <when>] [--until <when>]
-                     [--cursor <value>] [--limit <n>] [--json]
+                     [--cursor <value>] [--offset <n>] [--limit <n>] [--json]
 
 Lists the sessions you are allowed to see. Without a period: running ones
 first, ordered by last activity. With --since or --until: the sessions
@@ -26,6 +26,7 @@ Options:
   --cursor <value>        The next page of a period listing. Takes the value the previous
                           page printed and carries that page's filters, so it combines
                           only with --repo, --limit and --json
+  --offset <n>            Skip the first <n> rows of a listing without a period
   --limit <n>             Rows to show, 1-100 (default 20)
   --json                  Print the server response as JSON
 
@@ -34,9 +35,8 @@ Options:
   2026-09-27              a date: the start of that day in this machine's time zone
   36h, 14d, 2w            that long before now
 
-Without a period one page is the whole listing, at most 100 rows. To see
-past it, list by period: a period that holds more than one page ends with a
-More: line, the command for the next page.
+A listing that holds more than one page ends with a More: line, the
+command for the next page: --offset without a period, --cursor with one.
 
 A session is in the period when its span from start to end touches it; it
 is not checked event by event. Yesterday, when today is the 28th:

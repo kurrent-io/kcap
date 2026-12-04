@@ -14,6 +14,7 @@ public sealed class AllowCommand(ConfigRoot root, ProfileContext profiles, UserH
         "allow", "allowed", "Allowing",
         p => p.AllowedPaths ?? [],
         (p, v) => p with { AllowedPaths = v },
+        "allowed_paths",
         EmptyNote: "every path is capturable");
 
     public Task<int> HandleAsync(string[] args) => new PathListEditor(root, profiles, home, List).HandleAsync(args);

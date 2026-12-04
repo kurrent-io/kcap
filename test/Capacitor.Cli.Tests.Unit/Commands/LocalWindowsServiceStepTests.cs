@@ -2,6 +2,7 @@ using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.LocalEdition;
 using Capacitor.Cli.Tests.Unit.LocalEdition.Fakes;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
@@ -17,7 +18,7 @@ public class LocalWindowsServiceStepTests {
         new(serves, () => carried, () => {
             _elevations++;
             return exit;
-        }, () => {
+        }, _ => {
             _migrations++;
             return Task.FromResult<LocalServerMove?>(new("moved"));
         });
@@ -34,11 +35,24 @@ public class LocalWindowsServiceStepTests {
         await Assert.That(_said).IsEquivalentTo(["moved"]);
     }
 
+    /// <summary>The restart is said as it begins, ahead of the line saying how it went.</summary>
+    [Test]
+    public async Task A_restart_the_move_announces_is_said_before_its_outcome() {
+        var step = new LocalWindowsServiceStep(() => true, () => true, () => 0, announce => {
+            announce(LocalServerMigration.MovingToService);
+            return Task.FromResult<LocalServerMove?>(new("moved"));
+        });
+
+        await RunAsync(step);
+
+        await Assert.That(_said).IsEquivalentTo([LocalServerMigration.MovingToService, "moved"], CollectionOrdering.Matching);
+    }
+
     /// <summary>The install that follows would only wait for the same server again.</summary>
     [Test]
     public async Task A_moved_server_that_does_not_come_back_fails_the_step() {
         var step = new LocalWindowsServiceStep(() => true, () => true, () => 0,
-            () => Task.FromResult<LocalServerMove?>(new("Moved it. It did not come back.", Failed: true)));
+            _ => Task.FromResult<LocalServerMove?>(new("Moved it. It did not come back.", Failed: true)));
 
         var failure = await Assert.ThrowsAsync<LocalInstallFailure>(() => RunAsync(step));
 
@@ -55,7 +69,7 @@ public class LocalWindowsServiceStepTests {
             _elevations++;
             installed = true;
             return 0;
-        }, () => {
+        }, _ => {
             _migrations++;
             return Task.FromResult<LocalServerMove?>(null);
         }));

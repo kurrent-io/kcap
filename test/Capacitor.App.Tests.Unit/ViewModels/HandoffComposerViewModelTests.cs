@@ -1935,6 +1935,32 @@ public class HandoffComposerViewModelTests {
         await WaitUntilAsync(() => vm.ResumeOffered, what: "the retried resume probe");
     });
 
+    /// <summary>A server out of reach says nothing about Resume: the composer keeps it, disabled and saying why, rather
+    /// than turning into a new session's form, and Resume works again once the server is back.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_server_lapse_keeps_resume_shown_and_disabled_until_the_server_is_back() => Run(async rig => {
+        OfferResume(rig);
+        var vm = await rig.ReadyAsync();
+        var placeholder = vm.Placeholder;
+        await Assert.That(await vm.ResumeCommand.CanExecute.FirstAsync()).IsTrue();
+
+        rig.Lane.OnNext(new ServerLaneStatus(ServerLaneState.Retrying));
+        await vm.PendingEvaluationForTesting;
+
+        await Assert.That((vm.ResumeVisible, vm.IsStripOpen, vm.StartVisible)).IsEqualTo((true, false, false));
+        await Assert.That(vm.Placeholder).IsEqualTo(placeholder);
+        await Assert.That(vm.StripNotice).IsEqualTo(HandoffComposerViewModel.ServerUnreachable);
+        await Assert.That(await vm.ResumeCommand.CanExecute.FirstAsync()).IsFalse();
+
+        rig.Lane.OnNext(new ServerLaneStatus(ServerLaneState.Connected));
+        await vm.PendingEvaluationForTesting;
+
+        await Assert.That((vm.ResumeVisible, vm.IsStripOpen)).IsEqualTo((true, false));
+        await Assert.That(vm.StripNotice).IsNull();
+        await Assert.That(await vm.ResumeCommand.CanExecute.FirstAsync()).IsTrue();
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Resume_with_files_staged_asks_for_a_hand_off_instead() => Run(async rig => {

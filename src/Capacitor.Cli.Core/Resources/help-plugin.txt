@@ -119,6 +119,7 @@ Options:
                       loads MCP tools on demand instead of sending every definition
                       with each request. The setting is user-wide and covers every
                       MCP server; a value you set yourself is never changed.
+                      `remove --copilot` turns it back off only when kcap set it.
   --skip-gemini-skills
                       With --gemini: skip installing the kcap skills into
                       ~/.agents/skills.

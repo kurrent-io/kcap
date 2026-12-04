@@ -26,7 +26,7 @@ public class WizardAuthServiceTests {
 
     static (ConsentFlipClaims Claims, string Dir) ReadOnlyClaims(TempDir tmp) {
         var dir = tmp.CreateDir("wizardauth-ro");
-        return (new ConsentFlipClaims(new ConfigRoot(dir)), dir);
+        return (new ConsentFlipClaims(new ConfigRoot(dir, ManagedSource.None)), dir);
     }
 
     [UnsupportedOSPlatform("windows")]

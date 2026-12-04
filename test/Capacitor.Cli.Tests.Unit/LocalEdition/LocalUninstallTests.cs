@@ -28,7 +28,7 @@ public class LocalUninstallTests {
 
     LocalRoot Root => field ??= LocalRoot.Resolve(null, Home);
 
-    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"));
+    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"), ManagedSource.None);
 
     FakeLocalServerService Service => field ??= new(_log, Home);
 
@@ -540,7 +540,7 @@ public class LocalUninstallTests {
     public async Task A_purge_begun_under_another_config_root_is_left_for_that_root() {
         await InstallAsync();
         await CrashAfterRetiredAsync();
-        var elsewhere = new LocalStack(Root, Home, Service, new HttpClient(Server), _time, Recorders, new ConfigRoot(Tmp.CreateDir("other-cfg")));
+        var elsewhere = new LocalStack(Root, Home, Service, new HttpClient(Server), _time, Recorders, new ConfigRoot(Tmp.CreateDir("other-cfg"), ManagedSource.None));
 
         var refused = await Assert.ThrowsAsync<LocalLifecycleException>(
             () => elsewhere.RunAsync(_events, (_, s, _) => Task.FromResult(s), CancellationToken.None));

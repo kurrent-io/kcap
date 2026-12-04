@@ -15,13 +15,28 @@ public class LocalLogFilesTests {
         await Assert.That(LocalLogFiles.Current(Root)).IsEmpty();
 
     [Test]
-    public async Task The_newest_rolling_log_comes_first_and_an_empty_output_log_is_skipped() {
+    public async Task A_rolling_log_of_an_earlier_day_is_left_out_and_an_empty_output_log_is_skipped() {
         var older = Tmp.CreateFile("logs/server-20261017.log", "old\n");
         var newer = Tmp.CreateFile("logs/server-20261018.log", "new\n");
         File.SetLastWriteTimeUtc(older, DateTime.UtcNow.AddDays(-1));
         Tmp.CreateFile("logs/server.out.log", "");
 
         await Assert.That(LocalLogFiles.Current(Root)).IsEquivalentTo([newer]);
+    }
+
+    /// <summary>The second server's <c>_001</c> file was written first, so the newest file alone would hide it.</summary>
+    [Test]
+    public async Task Every_rolling_log_of_the_newest_day_is_returned_oldest_first_before_the_output_log() {
+        var earlier = Tmp.CreateFile("logs/server-20261017.log", "yesterday\n");
+        var second  = Tmp.CreateFile("logs/server-20261018_001.log", "already running\n");
+        var first   = Tmp.CreateFile("logs/server-20261018.log", "listening\n");
+        var output  = Tmp.CreateFile("logs/server.out.log", "Unhandled exception\n");
+        File.SetLastWriteTimeUtc(earlier, DateTime.UtcNow.AddDays(-1));
+        File.SetLastWriteTimeUtc(second, DateTime.UtcNow.AddMinutes(-5));
+        File.SetLastWriteTimeUtc(first, DateTime.UtcNow);
+
+        await Assert.That(LocalLogFiles.Current(Root))
+            .IsEquivalentTo([second, first, output], TUnit.Assertions.Enums.CollectionOrdering.Matching);
     }
 
     [Test]

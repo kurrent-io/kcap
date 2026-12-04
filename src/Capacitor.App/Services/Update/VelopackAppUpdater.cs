@@ -10,9 +10,9 @@ public sealed class VelopackAppUpdater : IAppUpdater {
     readonly Func<bool?> _betaChoice;
     UpdateInfo? _lastCheck;
 
-    public VelopackAppUpdater(Func<string, string?> getEnv, Func<bool?> betaChoice) {
+    public VelopackAppUpdater(string feed, Func<bool?> betaChoice) {
         _betaChoice = betaChoice;
-        var source = new PrereleaseFilteringSource(new SimpleWebSource(UpdateFeed.Resolve(getEnv)), () => AllowsPrerelease);
+        var source = new PrereleaseFilteringSource(new SimpleWebSource(feed), () => AllowsPrerelease);
         _manager = new UpdateManager(source);
     }
 

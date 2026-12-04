@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Runtime.Versioning;
 using TUnit.Core.Enums;
 using Capacitor.App.Services;
@@ -43,7 +44,7 @@ public class PrivilegedSwapTests {
             CancellationToken ct) => throw new NotSupportedException();
     }
 
-    AdoptionRecordStore Store() => new(new ConfigRoot(Tmp.CreateDir("config")));
+    AdoptionRecordStore Store() => new(new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None));
 
     [Test]
     public async Task A_verified_swap_records_the_helper_and_go_before_deleting() {

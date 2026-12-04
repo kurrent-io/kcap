@@ -36,8 +36,9 @@ internal sealed record AgyPidRecordCallbacks(Action<int> Record, Action Clear);
 /// <summary>
 /// <see cref="IHostedAgentRuntime"/> for Antigravity's CLI (<c>agy</c>). Each turn is its own
 /// <c>agy -p</c> process with nothing running between turns, so liveness is a phase machine:
-/// <para>(a) Executing becomes Idle only when the child exits after a terminal <c>result</c> event. EOF
-/// without one goes Terminal; reading it as Idle would park <see cref="ReadOutputAsync"/> forever.</para>
+/// <para>(a) Executing becomes Idle in two ways only: the child exits after a terminal <c>result</c> event, or
+/// the user interrupts the turn (Escape) and its child is killed. Any other EOF without a <c>result</c> goes
+/// Terminal; reading it as Idle would park <see cref="ReadOutputAsync"/> forever.</para>
 /// <para>(b) <see cref="HasExited"/> is false while Idle, or <c>StopAgentCoreAsync</c> would trivially
 /// succeed between turns.</para>
 /// <para>(c) <see cref="ReadOutputAsync"/> parks on one constructor-owned signal; a per-turn one would
@@ -47,7 +48,8 @@ internal sealed record AgyPidRecordCallbacks(Action<int> Record, Action Clear);
 /// it.</para>
 /// <para>(e) A factory must await <see cref="WaitForConversationIdAsync"/> before returning, or the
 /// transcript binds to <c>""</c> permanently. The barrier faults on every route to Terminal and when a
-/// turn settles without a <c>conversation_id</c>.</para>
+/// turn settles without a <c>conversation_id</c>. A resume is the exception: its id is known, and it is
+/// <see cref="Reopened"/>, so no turn runs before <see cref="ReleaseFirstTurn"/>.</para>
 /// <para>No reconnect, no terminal output, and no <c>session_ended</c>.</para>
 /// </summary>
 internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscriptSource {
@@ -111,6 +113,10 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// write side.</summary>
     volatile IAgyTurnProcess? _current;
 
+    /// <summary>Cancels the in-flight turn as a user interrupt; null between turns. Guarded by <see cref="_stateLock"/>
+    /// and published with <see cref="_current"/>.</summary>
+    CancellationTokenSource? _interrupt;
+
     /// <summary>Injected turn spawner — the seam that keeps this runtime testable without ever
     /// spawning a real process. Takes the prompt text and the currently-known conversation id
     /// (<see langword="null"/> for turn 1), and returns the fresh <see cref="IAgyTurnProcess"/> for
@@ -172,14 +178,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     readonly TimeProvider _time;
 
-    readonly TranscriptJournal? _journal;
-
-    /// <summary>Guards <see cref="Write"/>'s TryWrite + journal Record as one unit — the same shape
-    /// <c>PiRpcHostedAgentRuntime.Write</c> uses: the turn worker and a caller thread whose
-    /// <see cref="EnqueueTurn"/> hit a full queue (via <see cref="EmitDaemonNotice"/>) can call
-    /// <see cref="Write"/> concurrently, so without this a Record could interleave out of the
-    /// channel's own FIFO write order.</summary>
-    readonly Lock _writeLock = new();
+    readonly TranscriptWriter _writer;
 
     /// <summary>
     /// Whether the LAST turn's child was OBSERVED exited while it was still observable — read inside
@@ -256,6 +255,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     readonly Task _turnWorkerTask = Task.CompletedTask;
 
+    readonly TaskCompletionSource? _firstTurnRelease;
+
     const int DefaultTranscriptCapacity  = 2000;
     const int DefaultPendingTurnsCapacity = 64;
 
@@ -285,7 +286,6 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _pendingTurnsCapacity = pendingTurnsCapacity ?? DefaultPendingTurnsCapacity;
         _onDisposed           = onDisposed;
         _time                 = timeProvider;
-        _journal              = journal;
 
         // DropOldest: the turn worker is the only writer that matters for ordering, but
         // SingleWriter=false — EnterTerminal's TryComplete() can run concurrently with an in-flight
@@ -294,6 +294,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(transcriptCapacity ?? DefaultTranscriptCapacity)
                 { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+        _writer = new TranscriptWriter(_transcript.Writer, journal, _logger, "Antigravity");
 
         // NOT SingleReader: EnterTerminal's drain (rule below) and the worker's own dequeue loop can
         // both call TryRead around a Terminate race, so this channel must tolerate two readers even
@@ -309,8 +310,27 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             new BoundedChannelOptions(_pendingTurnsCapacity)
                 { SingleReader = false, SingleWriter = false, FullMode = BoundedChannelFullMode.Wait });
 
+        if (resumeConversationId is not null) {
+            _firstTurnRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // The server already holds the session's start; this note is the event whose acceptance proves it
+            // records the session again.
+            _sessionStartedEmitted = true;
+            EmitEnvelope(new AcpEventEnvelope(
+                Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart.",
+                TimestampIso: _time.GetUtcNow().ToString("o")));
+        }
+
         _turnWorkerTask = RunTurnWorkerAsync();
     }
+
+    public bool Reopened => _firstTurnRelease is not null;
+
+    public void ReleaseFirstTurn() => _firstTurnRelease?.TrySetResult();
+
+    /// <summary>agy proves a reopen only with turn 1's <c>init</c> naming the same conversation; the barrier faults
+    /// when that turn goes terminal instead, and turn 1's launch deadline bounds it.</summary>
+    public Task Reopening => _firstTurnRelease is null ? Task.CompletedTask : _conversationIdResolved.Task;
 
     public string Vendor              => "antigravity";
     public int    Pid                 => _current?.Pid ?? 0;
@@ -488,6 +508,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         var firstTurn = true;
 
         try {
+            if (_firstTurnRelease is { } release) await release.Task.WaitAsync(ownerCt).ConfigureAwait(false);
+
             while (await _pendingTurns.Reader.WaitToReadAsync(ownerCt).ConfigureAwait(false)) {
                 while (_pendingTurns.Reader.TryRead(out var turn)) {
                     if (Phase == RuntimePhase.Terminal) {
@@ -510,7 +532,7 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                     // through session/update, so there is no natural agent-sourced envelope for the
                     // prompt itself, and only the single worker (holding the gate) can order it ahead
                     // of this turn's own output without racing the child's first line.
-                    Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), turn.Text) with { DispatchId = turn.DispatchId }, agentActivity: false);
+                    _writer.Write(AcpEventTranslator.BuildUserMessage(seq: 0, NowIso(), turn.Text) with { DispatchId = turn.DispatchId }, activity: null);
 
                     // The turn is in flight from here — set BEFORE the spawn, because a turn whose
                     // process is still being created is legitimately not idle. The finally is what
@@ -560,8 +582,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
     /// Processes exactly one turn: spawns its process (bounded by <see cref="_launchDeadline"/> for
     /// turn 1 only), reads its NDJSON lines until EOF (bounded by <see cref="_turnDeadline"/>),
     /// translates them into transcript envelopes, and decides the turn's outcome per rule (a) — Idle
-    /// only on "child exited after a terminal <c>result</c>", Terminal on every other ending. Never
-    /// throws: every failure path reports through <paramref name="turn"/>'s ack and/or
+    /// on "child exited after a terminal <c>result</c>" or on a user interrupt, Terminal on every
+    /// other ending. Never throws: every failure path reports through <paramref name="turn"/>'s ack and/or
     /// <see cref="EnterTerminal"/> instead, so <see cref="RunTurnWorkerAsync"/>'s loop never sees an
     /// unexpected exception from a turn that merely failed (as opposed to the worker itself faulting).
     /// The spawned process is disposed on EVERY exit path (the outer <c>finally</c>) — every round of a
@@ -621,10 +643,15 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             // shared with this publish, the capture could read null — this turn's process not yet
             // published — while this method's later cancellation-observation also finds ownerCt already
             // cancelled and does nothing, and the child would never be reaped by either side.)
+            using var interrupt = new CancellationTokenSource();
+
             bool alreadyTerminal;
             lock (_stateLock) {
                 alreadyTerminal = Phase == RuntimePhase.Terminal;
-                if (!alreadyTerminal) _current = process;
+                if (!alreadyTerminal) {
+                    _current   = process;
+                    _interrupt = interrupt;
+                }
             }
 
             if (alreadyTerminal) {
@@ -651,8 +678,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 ? new CancellationTokenSource(turnDeadline, _time)
                 : null;
             using var turnCts = turnCap is null
-                ? CancellationTokenSource.CreateLinkedTokenSource(ownerCt)
-                : CancellationTokenSource.CreateLinkedTokenSource(ownerCt, turnCap.Token);
+                ? CancellationTokenSource.CreateLinkedTokenSource(ownerCt, interrupt.Token)
+                : CancellationTokenSource.CreateLinkedTokenSource(ownerCt, turnCap.Token, interrupt.Token);
 
             try {
                 await foreach (var line in process.ReadLinesAsync(turnCts.Token).ConfigureAwait(false)) {
@@ -680,9 +707,12 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                     if (conversationChanged) break; // stop reading — this turn's outcome is already decided.
                 }
             } catch (OperationCanceledException) {
-                // Distinguished below via ownerCt/turnCts — both are legitimate reasons this can throw.
+                // Distinguished below: an owner cancel, an interrupt or the turn deadline.
             } finally {
-                _current = null;
+                lock (_stateLock) {
+                    _current   = null;
+                    _interrupt = null;
+                }
             }
 
             if (ownerCt.IsCancellationRequested) return; // stop/dispose — Terminal already entered by TerminateAsync.
@@ -700,7 +730,22 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
                 return;
             }
 
-            if (turnCts.IsCancellationRequested) {
+            // An interrupt that lost the race with the turn's own result leaves an ordinary finished turn.
+            if (interrupt.IsCancellationRequested && !sawTerminalResult) {
+                try {
+                    await process.TerminateAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
+                } catch (Exception ex) {
+                    _logger.LogDebug(ex, "Antigravity: failed to terminate an interrupted turn.");
+                }
+
+                foreach (var env in accumulator.SettleOpenCalls()) EmitEnvelope(env);
+
+                FaultConversationIdBarrierIfUnresolved(
+                    "Antigravity: the first turn was interrupted before the runtime resolved a conversation id.");
+                return;
+            }
+
+            if (turnCap is { IsCancellationRequested: true }) {
                 // The per-turn deadline fired, not an owner cancel — reap this turn's child and go Terminal.
                 try {
                     await process.TerminateAsync(TimeSpan.FromSeconds(5)).ConfigureAwait(false);
@@ -765,6 +810,9 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             // child that ignores the kill still reports unconfirmed. DisposeAsync's cleanup gate is
             // the consumer.
             _turnExitConfirmed = process.HasExited;
+
+            // A survivor still holds the home and needs its PID record, so no later turn may replace either.
+            if (!_turnExitConfirmed) EnterTerminal(exitCode: 1);
 
             // Cleared on CONFIRMED exit only, off that same single read: an unconfirmed survivor keeps
             // its record, because the record is the only thing that can still reap it. Never allowed
@@ -860,46 +908,12 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
     /// <summary>An envelope the AGENT produced. Advances the activity clock — that is what makes this
     /// runtime's output the liveness signal a supervisor reads.</summary>
-    void EmitEnvelope(AcpEventEnvelope env) => Write(env, agentActivity: true);
+    void EmitEnvelope(AcpEventEnvelope env) => _writer.Write(env, ActivityClock);
 
-    /// <summary>
-    /// An envelope the DAEMON authored ABOUT the agent — today, the full-queue rejection note. Reaches
-    /// the transcript identically, but does NOT advance the activity clock.
-    ///
-    /// <para>The clock's contract is "the content was genuinely produced" by the agent, and a refusal
-    /// is the opposite: the queue is full only because a turn is wedged, so counting the notice as
-    /// activity would let every user retry against a stuck agent reset <c>IdleForMs</c> and bump
-    /// <c>ActivitySeq</c> — the attempts to unstick it are what keep it from ever being reported idle.
-    /// A reviewer is bounded by its TTL arm regardless; a hosted agent is not bounded at all.</para>
-    /// </summary>
-    /// <summary>Returns whether the notice actually reached the transcript, so a caller whose notice
-    /// is a user's ONLY feedback can say so when it did not. Ordinary agent output does not need
-    /// this — it is one of many envelopes, and losing one at teardown is unremarkable.</summary>
-    bool EmitDaemonNotice(AcpEventEnvelope env) => Write(env, agentActivity: false);
-
-    bool Write(AcpEventEnvelope env, bool agentActivity) {
-        // Advance BEFORE the channel write, never after: a reader blocked on Envelopes.ReadAsync can
-        // wake the instant TryWrite makes the item visible, on another thread, with no ordering
-        // relationship to what this one does next — so the reverse order is a race a fast reader wins,
-        // observing an envelope whose activity the clock has not yet recorded. Same reasoning
-        // AcpHostedAgentRuntime.EmitEnvelope documents. Advanced even on the dropped-because-completed
-        // path below: the content was genuinely produced.
-        if (agentActivity) ActivityClock?.Advance();
-
-        // _writeLock covers TryWrite + Record as one unit: the turn worker and a caller thread whose
-        // EnqueueTurn hit a full queue (EmitDaemonNotice) can call this concurrently, so without it a
-        // Record could interleave out of the channel's own FIFO write order.
-        lock (_writeLock) {
-            if (_transcript.Writer.TryWrite(env)) { _journal?.Record(env); return true; }
-        }
-
-        // Debug, not Warning, and deliberately: an envelope arriving after the channel closed is the
-        // ORDINARY shape of teardown — the turn worker is still draining agy's last lines while
-        // TerminateAsync completes the writer — so warning here would fire on every clean stop. A
-        // caller for whom the drop is actually meaningful escalates it itself, off this return value.
-        _logger.LogDebug("Antigravity: dropped a transcript envelope — the transcript channel is already completed.");
-        return false;
-    }
+    /// <summary>An envelope the daemon wrote about the agent, such as the full-queue refusal. It does not advance
+    /// the activity clock: retries against a wedged agent must not keep it from being reported idle. Returns whether
+    /// the notice reached the transcript, for a caller whose notice is the user's only feedback.</summary>
+    bool EmitDaemonNotice(AcpEventEnvelope env) => _writer.Write(env, activity: null);
 
     /// <summary>
     /// Enters <see cref="RuntimePhase.Terminal"/>, idempotently: the phase check-and-flip happens under
@@ -989,12 +1003,27 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
             TaskScheduler.Default);
     }
 
-    public Task SendSpecialKeyAsync(string key) {
-        // agy has no special-key channel (there is no live protocol connection between turns to send
-        // one over) — best-effort no-op, mirroring AcpHostedAgentRuntime's own no-op for the same
-        // reason.
-        _logger.LogDebug("Antigravity runtime ignoring SendSpecialKeyAsync({Key}) — no special-key surface.", key);
-        return Task.CompletedTask;
+    /// <summary>Escape interrupts the turn in flight by killing its process; the agent stays alive and the next input
+    /// resumes the same conversation. Every other key is ignored.</summary>
+    public async Task SendSpecialKeyAsync(string key) {
+        if (!string.Equals(key, "escape", StringComparison.OrdinalIgnoreCase)) {
+            _logger.LogDebug("Antigravity runtime ignoring SendSpecialKeyAsync({Key}).", key);
+            return;
+        }
+
+        CancellationTokenSource? interrupt;
+        lock (_stateLock) interrupt = _interrupt;
+
+        if (interrupt is null) {
+            _logger.LogDebug("Antigravity: no turn in flight to interrupt (agentId={AgentId}).", _agentId);
+            return;
+        }
+
+        try {
+            await interrupt.CancelAsync().ConfigureAwait(false);
+        } catch (ObjectDisposedException) {
+            // The turn ended between the read and the cancel.
+        }
     }
 
     public Task SendRawInputAsync(byte[] data) =>
@@ -1005,13 +1034,8 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
         // No terminal capability — agy's stdout is NDJSON protocol traffic, not a terminal. No-op.
     }
 
-    /// <summary>
-    /// agy has no in-band cancel RPC (unlike ACP's <c>session/cancel</c>) — there is no live connection
-    /// to send one over between turns, and interrupting an IN-FLIGHT turn's process is exactly what
-    /// <see cref="TerminateAsync"/> already does. Best-effort no-op, matching
-    /// <see cref="IHostedAgentRuntime.RequestGracefulStopAsync"/>'s documented contract ("the
-    /// orchestrator falls through to terminate").
-    /// </summary>
+    /// <summary>agy has no in-band cancel and nothing runs between turns, so the orchestrator falls through to
+    /// terminate.</summary>
     public Task RequestGracefulStopAsync() {
         _logger.LogDebug("Antigravity runtime: no graceful-stop channel between turns; falling through to terminate.");
         return Task.CompletedTask;
@@ -1098,21 +1122,21 @@ internal sealed class AntigravityHostedAgentRuntime : IHostedAgentRuntime, IAcpT
 
         if (_onDisposed is null) return;
 
-        // LAST, and gated on MEASURED quiescence rather than an assumption of it. The callback removes
-        // the per-launch HOME, which holds the reviewer's own conversation JSONL — the caller's diff,
+        // LAST, and gated on MEASURED quiescence rather than an assumption of it. The callback releases
+        // the HOME, which holds the agent's own conversation — for a reviewer, the caller's diff,
         // source excerpts and findings. ProcessTree.Kill is not atomic against a
         // grandchild forked between tree enumeration and signal, and agy's children include its MCP
         // stdio servers, so a survivor past these budgets is a real shape rather than a hypothetical.
         //
-        // Unconfirmed means SKIP the deletion, not force it: deleting under a live reviewer would
+        // Unconfirmed means SKIP the release, not force it: deleting under a live child would
         // leave it writing into an unlinked path and recreating the directory, which is worse than
-        // leaving it. The epoch-keyed startup sweep collects it on the next boot. Never silent — a
+        // leaving it. The startup sweep collects it on the next boot. Never silent — a
         // retained transcript-bearing home is exactly what an operator has to be able to find.
         if (!workerJoined || !inFlightConfirmed || !_turnExitConfirmed) {
             _logger.LogWarning(
                 "Antigravity: could not confirm this reviewer's turn children exited (agentId={AgentId}, "
               + "workerJoined={WorkerJoined}, inFlightChildExited={InFlightConfirmed}, "
-              + "lastTurnExitConfirmed={TurnExitConfirmed}); leaving its reviewer home for the startup "
+              + "lastTurnExitConfirmed={TurnExitConfirmed}); leaving its home for the startup "
               + "sweep rather than deleting it under a live process.",
                 _agentId, workerJoined, inFlightConfirmed, _turnExitConfirmed);
 

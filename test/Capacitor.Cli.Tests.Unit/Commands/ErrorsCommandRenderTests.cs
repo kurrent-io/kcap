@@ -58,6 +58,21 @@ public class ErrorsCommandRenderTests {
     }
 
     [Test]
+    public async Task A_guid_session_id_with_no_slug_is_labelled_dashed() {
+        var error = new ErrorEntry("5eed0002000040008000000000000002", null, null, 7, "Bash", "boom", DateTimeOffset.UnixEpoch);
+
+        await Assert.That(ErrorsCommand.Render(error)).StartsWith("  [5eed0002-0000-4000-8000-000000000002] #7 Bash");
+    }
+
+    /// <summary>The slug alone cannot be pasted into <c>claude --resume</c>, so the id stays beside it.</summary>
+    [Test]
+    public async Task A_slug_labels_the_entry_beside_the_dashed_id() {
+        var error = new ErrorEntry("5eed0002000040008000000000000002", "quiet-otter", null, 7, "Bash", "boom", DateTimeOffset.UnixEpoch);
+
+        await Assert.That(ErrorsCommand.Render(error)).StartsWith("  [quiet-otter 5eed0002-0000-4000-8000-000000000002] #7 Bash");
+    }
+
+    [Test]
     public async Task No_input_adds_no_input_line() {
         await Assert.That(ErrorsCommand.Render(Error("Bash", "boom", null))).DoesNotContain("input:");
     }

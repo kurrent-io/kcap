@@ -413,7 +413,7 @@ public class MuseHostedAgentRuntimeFactoryTests {
     [Test]
     public async Task A_relative_config_root_is_recorded_fully_qualified() {
         var config = Config();
-        config.ConfigRoot = new ConfigRoot("relative-kcap-config");
+        config.ConfigRoot = new ConfigRoot("relative-kcap-config", ManagedSource.None);
         var expected = Path.GetFullPath("relative-kcap-config");
         var rig = NewRig(config: config);
 

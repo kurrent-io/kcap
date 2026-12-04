@@ -1,5 +1,7 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
+using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
+using Capacitor.Cli.Daemon.Tests.Unit.Harness.Antigravity.Engine;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -160,6 +162,70 @@ public class AntigravityReviewerReapingTests {
         await Assert.That(orch.PidRecordsForTest()
             .Any(r => r.AgentId == "agy-pid-1" && r.Pid == Environment.ProcessId)).IsTrue();
 
+    }
+
+    /// <summary>
+    /// The engine is one process for the agent's life, so the launch's own record of the runtime's pid is what lets the
+    /// next daemon's orphan reaper kill it after this daemon dies mid-turn.
+    /// </summary>
+    [Test]
+    public async Task Engine_pid_recorded_for_reaping() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(),
+            new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [new EngineRuntimeSpyFactory()]);
+
+        await orch.HandleLaunchAgentForTest(new LaunchAgentCommand(
+            AgentId: "engine-pid-1", Prompt: "do the thing", Model: "auto", Effort: null,
+            RepoPath: repoPath, Tools: null, AttachmentIds: null, Vendor: "antigravity"));
+
+        // A live, capturable pid: the record is written only for a process it can identify.
+        await Assert.That(orch.PidRecordsForTest()
+            .Any(r => r.AgentId == "engine-pid-1" && r.Pid == Environment.ProcessId)).IsTrue();
+    }
+
+    /// <summary>The ledger records the engine's own transport, which is what keeps a restart from asking agy to resume
+    /// it, while registration keeps the "pty" the server's transport check expects.</summary>
+    [Test]
+    public async Task Engine_agent_ledger_records_the_engine_transport() {
+        using var repoPath = GitRepo.CreateWithCommit();
+
+        var factory = new EngineRuntimeSpyFactory();
+
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(),
+            new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+
+        await orch.HandleLaunchAgentForTest(new LaunchAgentCommand(
+            AgentId: "engine-ledger-1", Prompt: "do the thing", Model: "auto", Effort: null,
+            RepoPath: repoPath, Tools: null, AttachmentIds: null, Vendor: "antigravity"));
+
+        await Assert.That(orch.ResumeLedger!.TryRead("engine-ledger-1")?.Transport).IsEqualTo(AntigravityEngineRuntime.Transport);
+        await Assert.That(factory.LastRuntime!.RuntimeTransport).IsEqualTo("pty");
+    }
+
+    /// <summary>The real engine runtime over a fake engine whose pid is this live test process.</summary>
+    sealed class EngineRuntimeSpyFactory : IHostedAgentRuntimeFactory {
+        public string CliPath            => "unused-by-this-double";
+        public string Vendor             => "antigravity";
+        public bool   SupportsUnattended => true;
+
+        public IHostedAgentRuntime? LastRuntime { get; private set; }
+
+        public bool IsAvailable() => true;
+
+        public Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
+            var runtime = new AntigravityEngineRuntime(
+                new FakeEngineProcess(pid: Environment.ProcessId), new FakeEngineClient(), "cascade-1", "MODEL_ID", "gemini-pro",
+                ctx.Worktree.Path, new EnginePermissionPolicy(true, new HashSet<string>()),
+                NullLogger.Instance, TimeProvider.System, onDisposed: null, journal: null);
+            LastRuntime = runtime;
+
+            return Task.FromResult(new HostedRuntimeStart(runtime, McpConfigPath: null, Transcript: runtime));
+        }
     }
 
     /// <summary>Returns the REAL exec-per-turn runtime (the type the orchestrator's wiring branch

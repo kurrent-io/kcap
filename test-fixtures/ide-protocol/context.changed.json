@@ -5,31 +5,48 @@
     "subscription_id": "ctx-1",
     "plan": {
       "state": "ready",
+      "plan_id": "plan-retry",
       "tasks": [
         {
           "id": "t1",
+          "ordinal": 0,
           "title": "Write the failing retry test",
           "status": "completed"
         },
         {
           "id": "t2",
+          "ordinal": 1,
           "title": "Add the retry policy",
           "note": "Backoff starts at one second",
           "status": "completed"
         },
         {
           "id": "t3",
+          "ordinal": 2,
           "title": "Drop the old retry flag",
           "status": "skipped"
         },
         {
           "id": "t4",
+          "ordinal": 3,
           "title": "Document the retry limits",
           "status": "in_progress"
+        },
+        {
+          "ordinal": 4,
+          "title": "Measure the retry rate",
+          "status": "parked"
+        }
+      ],
+      "documents": [
+        {
+          "document_key": "doc-retry-design",
+          "kind": "design",
+          "path": "docs/retry-uploads-design.md"
         }
       ],
       "done": 3,
-      "total": 4
+      "total": 5
     }
   }
 }

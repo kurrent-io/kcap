@@ -100,7 +100,7 @@ public static class CommandServices {
             sp.GetRequiredService<ConfigRoot>().Directory, sp.GetRequiredService<WatcherPaths>().Directory,
             transcript => AccountPaths.ClaudeLayoutFor(
                 transcript, sp.GetRequiredService<AccountStore>(), sp.GetRequiredService<UserHome>(), sp.GetRequiredService<HarnessRegistry>().Of<Core.Harness.Claude.ClaudeHarness>().Paths).Home,
-            follows => ProcessIncarnation.Of(follows ?? ProcessHelpers.GetCodingAgentPid("claude", allowFallback: false) ?? 0));
+            (vendor, follows) => ProcessIncarnation.Of(follows ?? ProcessHelpers.GetCodingAgentPid(vendor, allowFallback: false) ?? 0));
     }
 
     /// <summary>

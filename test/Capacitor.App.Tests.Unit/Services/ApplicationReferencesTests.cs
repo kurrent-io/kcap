@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Xml.Linq;
 using Capacitor.App.Platform.Mac;
 using Capacitor.App.Services;
@@ -70,11 +71,11 @@ public class ApplicationReferencesTests {
         var ctl = new Launchctl();
         var runner = new BundleRunner(ctl);
         var activated = false;
-        var retirement = new ApplicationRetirement(new ConfigRoot(Tmp.CreateDir("config")), TimeProvider.System, _ => []);
+        var retirement = new ApplicationRetirement(new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None), TimeProvider.System, _ => []);
         var mover = new ApplicationsMover(runner, ApplicationsMover.PromoteExclusive, Path.GetDirectoryName(paths.Target)!,
             ApplicationsMover.SwapAtomic,
             userApplicationsDir: Path.GetDirectoryName(paths.Old), retirement: retirement,
-            migrateReferences: () => new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config")),
+            migrateReferences: () => new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config"), ManagedSource.None),
                 (_, _) => Task.FromResult(true), (_, _) => Task.FromResult(true), "gui/123", [Path.GetDirectoryName(paths.Link)!]),
             activate: (root, _) => {
                 activated = root == paths.Target && ctl.Loaded && Directory.Exists(paths.Old)
@@ -100,7 +101,7 @@ public class ApplicationReferencesTests {
         var paths = Setup();
         var runner = new Launchctl { Loaded = loaded };
         var kept = 0;
-        await using var refs = new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config")),
+        await using var refs = new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config"), ManagedSource.None),
             (_, _) => { kept++; return Task.FromResult(true); }, (_, _) => Task.FromResult(true),
             "gui/123", [Path.GetDirectoryName(paths.Link)!]);
         await refs.PrepareAsync([paths.Old], paths.Target, CancellationToken.None);
@@ -117,7 +118,7 @@ public class ApplicationReferencesTests {
     public async Task A_bundle_move_repoints_an_adopted_link_outside_the_fixed_folders() {
         if (OperatingSystem.IsWindows()) return;
         var paths = Setup();
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var adopted = Path.Combine(Tmp.CreateDir("npm-prefix/bin"), "kcap");
         File.CreateSymbolicLink(adopted, paths.Old + "/Contents/MacOS/kcap");
         new AdoptedLinkInventory(config).Add(adopted);
@@ -135,7 +136,7 @@ public class ApplicationReferencesTests {
         var paths = Setup();
         var original = File.ReadAllText(paths.Unit);
         var runner = new Launchctl();
-        await using var refs = new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config")),
+        await using var refs = new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config"), ManagedSource.None),
             (_, _) => Task.FromResult(false), (_, _) => Task.FromResult(true), "gui/123", [Path.GetDirectoryName(paths.Link)!]);
         await Assert.That(async () => await refs.PrepareAsync([paths.Old], paths.Target, CancellationToken.None)).Throws<IOException>();
         await refs.RollbackAsync(() => { });
@@ -151,7 +152,7 @@ public class ApplicationReferencesTests {
         var paths = Setup();
         var original = File.ReadAllText(paths.Unit);
         var runner = new Launchctl { FailNextStart = true };
-        await using var refs = new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config")),
+        await using var refs = new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config"), ManagedSource.None),
             (_, _) => Task.FromResult(true), (_, _) => Task.FromResult(new FileInfo(paths.Link).LinkTarget == paths.Old + "/Contents/MacOS/kcap"), "gui/123", [Path.GetDirectoryName(paths.Link)!]);
         await refs.PrepareAsync([paths.Old], paths.Target, CancellationToken.None);
         await Assert.That(async () => await refs.ApplyAsync(CancellationToken.None)).Throws<IOException>();
@@ -170,7 +171,7 @@ public class ApplicationReferencesTests {
         var paths = Setup();
         var runner = new Launchctl();
         var kept = 0;
-        await using var refs = new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config")),
+        await using var refs = new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config"), ManagedSource.None),
             (_, _) => { kept++; return Task.FromResult(true); }, (_, _) => Task.FromResult(true), "gui/123", [Path.GetDirectoryName(paths.Link)!]);
         await refs.PrepareAsync([paths.Old], paths.Target, CancellationToken.None);
         await refs.ApplyAsync(CancellationToken.None);
@@ -198,7 +199,7 @@ public class ApplicationReferencesTests {
         File.CreateSymbolicLink(paths.Link, Tmp.CreateFile("npm/kcap"));
         var original = new FileInfo(paths.Link).LinkTarget;
         var runner = new Launchctl { Loaded = false };
-        await using var refs = new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config")),
+        await using var refs = new ApplicationReferences(runner, paths.Home, paths.Store, TimeProvider.System, new ConfigRoot(Tmp.PathTo("config"), ManagedSource.None),
             domainOverride: "gui/123", shimFolders: [Path.GetDirectoryName(paths.Link)!]);
         await refs.PrepareAsync([paths.Old], paths.Target, CancellationToken.None);
         await refs.ApplyAsync(CancellationToken.None);

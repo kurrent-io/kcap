@@ -28,7 +28,7 @@ public class CodexApprovalTimeoutChainTests {
             return await registry.AwaitDecisionAsync(requestId, ct);
         }
 
-        var bridge = new CodexApprovalBridge(RequestInteraction, "agent-1", NullLogger.Instance, TimeSpan.FromMilliseconds(300), TimeProvider.System);
+        var bridge = new CodexApprovalBridge((request, ct, _) => RequestInteraction(request, ct), "agent-1", NullLogger.Instance, TimeSpan.FromMilliseconds(300), TimeProvider.System);
 
         var result = await bridge.HandleAsync(Approval(), CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(5));
 

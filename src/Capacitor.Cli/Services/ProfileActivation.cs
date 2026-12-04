@@ -18,7 +18,7 @@ sealed class ProfileActivation(
     /// <summary>Whether the unit about to be written would serve the expected server under this name,
     /// resolved the way its daemon will resolve it.</summary>
     public string? Viability() {
-        if (!ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(config), out var current)) return "activation_config_unreadable";
+        if (!ConfigMutator.TryLoadEffective(config, out var current)) return "activation_config_unreadable";
 
         var resolved = new ProfileResolver(current, cliServerUrl: null, unitEnvironment.GetValueOrDefault(ProfileOverrides.UrlVar),
             profile, repoConfig: null, repoRemoteUrls: [], repoPath: null).Resolve();
@@ -46,8 +46,9 @@ sealed class ProfileActivation(
     /// the next start converges on whichever profile this leaves active.</summary>
     public async Task<string?> ActivateAsync() {
         try {
+            var managed = config.Managed.Load();
             await ConfigMutator.MutateStrictAsync(config, c =>
-                c.Profiles.TryGetValue(profile, out var target) && ServerIdentity.SameServer(target.ServerUrl, expectedServer) && NamesService(target)
+                managed.Apply(c).Profiles.TryGetValue(profile, out var target) && ServerIdentity.SameServer(target.ServerUrl, expectedServer) && NamesService(target)
                     ? c with { ActiveProfile = profile }
                     : throw new StaleTargetException());
         } catch (StaleTargetException) {

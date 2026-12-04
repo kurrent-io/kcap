@@ -9,15 +9,18 @@ namespace Capacitor.Client;
 public sealed record WorkContextCard(
         WorkContextPhase Phase, bool IsStale, string? PrimaryId, string? RequestedId,
         string? Key, string Title, string? Overview, string? StateKind,
-        string? PartOfTitle, IReadOnlyList<string> BlockedBy, string Cycle,
+        WorkContextRef? PartOf, IReadOnlyList<WorkContextRef> BlockedBy, IReadOnlyList<WorkContextRef> Blocks, string Cycle,
         IReadOnlyList<WorkContextPart> Parts, IReadOnlyList<WorkContextIssue> Issues, string? SeedIssueIdentity,
         IReadOnlyList<WorkContextPerson> Contributors, int SessionCount, ViewerIdentityDto? Viewer) {
     /// The rows Contributors was named from: a contributor the viewer owned needs its own name back
     /// once the viewer changes.
     internal IReadOnlyList<WorkItemContributorDto> ContributorRows { get; init; } = [];
 
+    /// The key the server keyed the item on, which may be a pull request rather than any of its issues.
+    public WorkItemKeyDto? SeedKey { get; init; }
+
     public static WorkContextCard Empty(WorkContextPhase phase) =>
-        new(phase, false, null, null, null, "", null, null, null, [], "none", [], [], null, [], 0, null);
+        new(phase, false, null, null, null, "", null, null, null, [], [], "none", [], [], null, [], 0, null);
 
     public string DisplayTitle => Title.Length > 0 && !string.Equals(Title, Key, StringComparison.OrdinalIgnoreCase) ? Title
         : SeedIssue is { } seed && !HasFallbackTitle(seed) ? seed.Title : "";

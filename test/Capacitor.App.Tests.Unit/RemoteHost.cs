@@ -7,15 +7,21 @@ using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.App.Tests.Unit;
 
-/// The remote host's dependencies, held together so a test disposes them once. The lane is
-/// never connected, so even a row that carries a session id dials nothing and the routing
-/// assertions stay deterministic.
+/// The remote host's dependencies, held together so a test disposes them once. The lane stays
+/// unconnected unless a test connects it, so a row that carries a session id dials nothing and the
+/// routing assertions stay deterministic.
 sealed class RemoteHost : IDisposable {
     readonly FakeServerLane _lane = new();
     readonly SessionAccessService _access;
     readonly FakePermissionService _permissions = new();
 
     public RemoteHost() => _access = new SessionAccessService(_lane, new FakeTimeProvider());
+
+    public FakeServerLane Lane => _lane;
+    /// Drives the chat polls of every workspace New builds.
+    public FakeTimeProvider Time { get; } = new();
+    /// What New's workspaces read as the session's detail; a null detail fails the read.
+    public SessionDetailFetch Detail { get; set; } = new(null);
 
     public FakeAgentDirectory Directory { get; } = new();
     public FakeServerSessionsService Sessions { get; } = new();
@@ -34,7 +40,7 @@ sealed class RemoteHost : IDisposable {
         });
         Directory.Rows.AddOrUpdate(row);
         return new RemoteSessionViewModel(row, Directory, _access, _permissions, WorkspaceFixtures.NewActions(), _lane,
-            FakeSessionEvents.Paged(_ => Task.FromResult(new SessionDetailFetch(null))), new RecordingOpener(), new FakeTimeProvider(), WorkSource,
+            FakeSessionEvents.Paged(_ => Task.FromResult(Detail)), new RecordingOpener(), Time, WorkSource,
             () => new FakeTerminalSurface(), pullRequests: pullRequests, drafts: drafts);
     }
 

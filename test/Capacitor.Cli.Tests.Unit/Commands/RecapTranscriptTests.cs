@@ -233,4 +233,29 @@ public class RecapTranscriptTests {
         await Assert.That(string.Join(",", RecapTranscript.ParseTurns("""[ {"turn_index":"x"}, {"turn_index":3} ]""")!.Select(t => t.Index)))
             .IsEqualTo("3");
     }
+
+    [Test]
+    public async Task Open_activity_is_the_rows_after_the_last_closed_turn() {
+        var open = RecapTranscript.OpenActivity(
+            [
+                Row("plan", "the plan", T0.AddMinutes(30)),
+                Row("user_prompt", "covered", T0.AddMinutes(5)),
+                Row("user_prompt", "still live", T0.AddMinutes(20)),
+                Row("assistant_text", "on it", T0.AddMinutes(21)),
+            ],
+            [(0, T0.AddMinutes(2)), (1, T0.AddMinutes(10))]);
+
+        await Assert.That(open.Select(e => e.Content)).IsEquivalentTo(["still live", "on it"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
+    [Test]
+    public async Task Open_activity_is_every_non_plan_row_when_no_turn_is_closed() {
+        var open = RecapTranscript.OpenActivity([Row("plan", "p", T0), Row("user_prompt", "first", T0)], []);
+
+        await Assert.That(open.Select(e => e.Content)).IsEquivalentTo(["first"]);
+    }
+
+    [Test]
+    public async Task Open_activity_is_empty_when_the_last_turn_has_no_end_time() =>
+        await Assert.That(RecapTranscript.OpenActivity([Row("user_prompt", "later", T0.AddMinutes(20))], [(0, (DateTimeOffset?)null)])).IsEmpty();
 }

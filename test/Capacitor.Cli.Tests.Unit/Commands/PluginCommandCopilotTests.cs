@@ -293,6 +293,47 @@ public class PluginCommandCopilotTests {
             .Contains($"'{TestBinaryPath}' hook --copilot --event sessionStart");
     }
 
+    [Test]
+    public async Task remove_copilot_turns_back_off_the_tool_search_install_turned_on() {
+        using var home = new TempHome();
+        var stdout   = new StringWriter();
+        var env      = TestEnv(home.Path) with { Stdout = stdout };
+        var settings = env.Harnesses.Of<CopilotHarness>().Paths.SettingsJson;
+
+        PluginCommand.InstallCopilotHooks(env.Harnesses.Of<CopilotHarness>().Paths.KcapHooksJson);
+        CopilotHooksInstaller.DeleteMarker(env.Harnesses.Of<CopilotHarness>().Paths.KcapHooksJson);
+        home.CreateFile([".copilot", "settings.json"], """{"banner":"never"}""");
+
+        var command = new PluginCommand(env, workdir: new WorkingDirectory(AppContext.BaseDirectory));
+        await Assert.That(await command.HandleAsync(["plugin", "install", "--copilot", "--if-installed"])).IsEqualTo(0);
+        await Assert.That(await command.HandleAsync(["plugin", "remove", "--copilot"])).IsEqualTo(0);
+
+        var root = JsonNode.Parse(await File.ReadAllTextAsync(settings))!.AsObject();
+        await Assert.That(root.ContainsKey("toolSearch")).IsFalse();
+        await Assert.That(root["banner"]!.GetValue<string>()).IsEqualTo("never");
+        await Assert.That(stdout.ToString()).Contains(PluginCommand.CopilotToolSearchRevertedLine(settings));
+    }
+
+    [Test]
+    public async Task remove_copilot_keeps_and_names_a_tool_search_kcap_did_not_set() {
+        using var home = new TempHome();
+        var stdout   = new StringWriter();
+        var env      = TestEnv(home.Path) with { Stdout = stdout };
+        var settings = env.Harnesses.Of<CopilotHarness>().Paths.SettingsJson;
+
+        PluginCommand.InstallCopilotHooks(env.Harnesses.Of<CopilotHarness>().Paths.KcapHooksJson);
+        CopilotHooksInstaller.DeleteMarker(env.Harnesses.Of<CopilotHarness>().Paths.KcapHooksJson);
+        home.CreateFile([".copilot", "settings.json"], """{"toolSearch":true}""");
+
+        var command = new PluginCommand(env, workdir: new WorkingDirectory(AppContext.BaseDirectory));
+        await Assert.That(await command.HandleAsync(["plugin", "install", "--copilot", "--if-installed"])).IsEqualTo(0);
+        await Assert.That(await command.HandleAsync(["plugin", "remove", "--copilot"])).IsEqualTo(0);
+
+        var root = JsonNode.Parse(await File.ReadAllTextAsync(settings))!.AsObject();
+        await Assert.That(root["toolSearch"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(stdout.ToString()).Contains(PluginCommand.CopilotToolSearchLeftOnLine(settings));
+    }
+
     /// <summary>The hooks name the binary, so a kcap that is not on PATH yet can still install them.</summary>
     [Test]
     public async Task A_first_install_does_not_need_kcap_on_PATH() {
