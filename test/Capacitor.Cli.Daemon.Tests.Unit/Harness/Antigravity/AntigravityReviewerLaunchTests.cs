@@ -123,6 +123,20 @@ public class AntigravityReviewerLaunchTests {
         ]));
     }
 
+    /// <summary>agy fails a launch whose model id names one effort and <c>--effort</c> another, and saved
+    /// picks and daemon config still carry suffixed ids.</summary>
+    [Test]
+    [Arguments("gemini-4-neon-medium", "high", "gemini-4-neon")]
+    [Arguments("gemini-4-neon-medium", null, "gemini-4-neon-medium")]
+    [Arguments("gemini-4-neon", "xhigh", "gemini-4-neon")]
+    [Arguments("gemini-pro-orchestrator-neon", "low", "gemini-pro-orchestrator-neon")]
+    public async Task A_chosen_effort_replaces_the_one_the_model_id_names(string model, string? effort, string passed) {
+        var argv = AntigravityHostedAgentRuntimeFactory.BuildTurnPsi(
+            EnabledConfig(), Ctx(model: model, effort: effort), conversationId: null, home: HomePath, windowsHost: false).ArgumentList;
+
+        await Assert.That(argv[argv.IndexOf("--model") + 1]).IsEqualTo(passed);
+    }
+
     [Test]
     public async Task The_reviewer_never_gets_skip_permissions_or_sandbox() {
         var psi = BuildPsi(EnabledConfig());

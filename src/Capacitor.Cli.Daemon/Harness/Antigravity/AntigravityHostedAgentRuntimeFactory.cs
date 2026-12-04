@@ -486,10 +486,13 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
     /// <c>ResolvedModel</c>, so the model we report can never differ from the model we passed.
     /// Mirrors the <c>"default"</c> sentinel convention the rest of the daemon already uses for
     /// "no override requested".</summary>
-    internal static string? ResolveModel(DaemonConfig config, RuntimeStartContext ctx) =>
-        !string.IsNullOrEmpty(ctx.Model) && !string.Equals(ctx.Model, "default", StringComparison.OrdinalIgnoreCase)
+    internal static string? ResolveModel(DaemonConfig config, RuntimeStartContext ctx) {
+        var model = !string.IsNullOrEmpty(ctx.Model) && !string.Equals(ctx.Model, "default", StringComparison.OrdinalIgnoreCase)
             ? ctx.Model
             : config.AntigravityModel;
+
+        return model is not null && !string.IsNullOrEmpty(ctx.Effort) ? AntigravityModelIds.WithoutEffort(model) : model;
+    }
 
     /// <summary>This daemon's own reviewer state directory — the same <c>{StateDir}/{name}</c> shape
     /// the ACP reviewers use, so a reviewer home and a consent decision live under one owner-only root

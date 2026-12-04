@@ -1047,6 +1047,32 @@ public class LauncherPaneViewSmokeTests {
         });
     }
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_effort_menu_offers_only_the_levels_the_model_takes() {
+        await AvaloniaSession.RunOnUiAsync(async () => {
+            var (vm, service, _, tmp) = Build();
+            using var _tmp = tmp;
+            var view = new LauncherPaneView { DataContext = vm };
+            var window = new Window { Content = view, Width = 900, Height = 700 };
+            window.Show();
+            service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(vendorModels: new(StringComparer.Ordinal) {
+                ["claude"] = [new("some", "Some", ["low", "high"])] }));
+            Settle(window);
+            vm.SelectedModel = "some";
+
+            var (effort, _) = await OpenMenuAsync(window, view, "EffortChip");
+            var rows = ((Control)effort.Content!).GetVisualDescendants().OfType<Button>()
+                .Select(b => b.GetVisualDescendants().OfType<TextBlock>().First().Text).ToList();
+            await Assert.That(string.Join(",", rows)).IsEqualTo("Default,Low,High");
+            effort.Hide();
+
+            window.Close();
+            Dispatcher.UIThread.RunJobs();
+            vm.Dispose();
+        });
+    }
+
     /// Pins that a remote machine's repository menu never opens this machine's folder picker: its
     /// add row opens a focused path field, a relative path is refused in place, and Enter on a full
     /// path selects it and closes the field.

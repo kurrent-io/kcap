@@ -1713,6 +1713,20 @@ public class HandoffComposerViewModelTests {
         await Assert.That(vm.Choices.SelectedModel).IsEqualTo("");
     });
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task An_effort_the_picked_model_does_not_take_is_dropped() => Run(async rig => {
+        rig.Daemon.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(
+            vendorModels: new() { ["claude"] = [new("opus", "Opus", ["low", "high"])] }));
+        var vm = await rig.ReadyAsync();
+        await vm.Choices.ChooseHarnessAsync("claude");
+        vm.Choices.SelectedEffort = "max";
+
+        vm.Choices.SelectedModel = "opus";
+
+        await Assert.That(vm.Choices.SelectedEffort).IsNull();
+    });
+
     // ---- resume ----
 
     const string Machine = "machine-1";
