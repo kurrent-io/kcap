@@ -95,5 +95,5 @@ public static class NpmrcAuthToken {
         return unescaped.ToString().Trim();
     }
 
-    static string? Named(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
+    static string? Named(string? value) => string.IsNullOrWhiteSpace(value) ? null : value.Trim();
 }

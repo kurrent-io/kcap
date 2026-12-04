@@ -54,6 +54,7 @@ public class NpmrcAuthTokenTests {
     [Arguments("~/cfg/npmrc", "cfg/npmrc")]
     [Arguments("<home>/cfg/npmrc", "cfg/npmrc")]
     [Arguments("${HOME}/cfg/npmrc", "cfg/npmrc")]
+    [Arguments(" ${HOME}/cfg/npmrc ", "cfg/npmrc")]
     public async Task The_user_config_npm_reads_supplies_the_token(string? userconfig, string file) {
         using var home = new TempDir();
         Directory.CreateDirectory(Path.Combine(home.Path, "cfg"));
