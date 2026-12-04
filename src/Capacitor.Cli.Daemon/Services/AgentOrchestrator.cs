@@ -3678,14 +3678,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable, IHostAgentWorktrees
                     ? CodexPosturePolicy.Resolve(work, isReviewFlow, cmd.CodexPosture, PostureOf(cmd))
                     : null;
 
-            // The permission bridge can never prompt under `never`, and danger-full-access reaches
-            // outside the worktree entirely. The dashboard warns the user before launch; this is the
-            // operator-side record of what actually ran.
-            if (appliedPosture is { } applied
-             && (string.Equals(applied.Approval, "never", StringComparison.Ordinal)
-              || string.Equals(applied.Sandbox, "danger-full-access", StringComparison.Ordinal))) {
+            // The dashboard warns the user before launch; this is the operator-side record of what actually ran.
+            if (appliedPosture is { } applied && CodexPosturePolicy.DefeatsTheBridge(applied, PostureOf(cmd)))
                 LogBridgeDefeatingPosture(agentId, applied.Sandbox, applied.Approval);
-            }
 
             // An ACP runtime confirms its running model during the StartAsync handshake:
             // Transcript.ResolvedModel is the applied selection, or — when no model was requested —

@@ -60,6 +60,19 @@ public class CodexReadOnlyPostureTests {
         await Assert.That(CodexPosturePolicy.Resolve(work, false, caller, AgentPostures.ReadOnly)).IsEqualTo(("read-only", "never"));
     }
 
+    /// <summary>A read-only guest's approvals are off by design and it is confined, so the warning that an agent's posture
+    /// takes away the bridge's prompts or reaches outside its worktree is not raised for it; it still is for a write
+    /// agent that chose either.</summary>
+    [Test]
+    [Arguments(AgentPostures.ReadOnly, "read-only", "never", false)]
+    [Arguments(AgentPostures.Write, "read-only", "never", true)]
+    [Arguments(AgentPostures.Write, "workspace-write", "never", true)]
+    [Arguments(AgentPostures.Write, "danger-full-access", "on-request", true)]
+    [Arguments(AgentPostures.Write, "workspace-write", "on-request", false)]
+    public async Task Only_a_write_agent_is_warned_for_a_posture_that_defeats_the_bridge(
+            string posture, string sandbox, string approval, bool warned) =>
+        await Assert.That(CodexPosturePolicy.DefeatsTheBridge((sandbox, approval), posture)).IsEqualTo(warned);
+
     [Test]
     public async Task A_read_only_launch_refuses_a_codex_launch_posture() {
         var cmd = new LaunchAgentCommand("a", "p", "default", null, "/repo", null, null, "codex",
