@@ -46,6 +46,10 @@ public sealed class SettingsProfileStore(ConfigRoot config, string profileName, 
             };
         }, ct);
 
+    /// <summary>Whether device management sets this profile's capacity, so saving one changes nothing.</summary>
+    public bool CapacityManaged() =>
+        ConfigMutator.TryLoadEffective(config, out var current) && current.Managed.ManagesProfileKey(profileName, "daemon.max_agents");
+
     public Task SaveCapacityAsync(int capacity, CancellationToken ct) =>
         SaveAsync(settings => settings with { MaxAgents = capacity }, ct);
 

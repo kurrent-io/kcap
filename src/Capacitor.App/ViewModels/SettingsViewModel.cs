@@ -33,6 +33,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     readonly BackgroundIntelligenceSettingsViewModel? _intelligence;
     AttachStatus _status = new(AttachState.Connecting, null, null);
     DaemonStatusDto? _snapshot;
+    const string ManagedByOrganization = "Your organization manages this setting.";
     int _savedCapacity;
     string _name;
     decimal? _capacity;
@@ -404,6 +405,11 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     async Task SaveAsync() {
         if (!CanSave) return;
         var capacity = (int)Capacity!.Value;
+        if (_settings.CapacityManaged()) {
+            Capacity = _savedCapacity = _settings.Load().MaxAgents ?? DaemonSettings.DefaultMaxAgents;
+            Message  = ManagedByOrganization;
+            return;
+        }
         IsBusy = true;
         Message = null;
         try {
@@ -418,7 +424,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
                     var ack = await _ops.PutDaemonSettingsAsync(new DaemonSettingsPutDto(capacity), _lifetime.Token);
                     Message = ack switch {
                         { Ok: true } when ack.MaxAgents == capacity => "Saved and applied to the running daemon.",
-                        { Reason: DaemonSettingsReasons.Managed } => "Your organization manages this setting.",
+                        { Reason: DaemonSettingsReasons.Managed } => ManagedByOrganization,
                         { Reason: DaemonSettingsReasons.InvalidMaxAgents } => "Saved, but the running daemon rejected this capacity. Choose another value and save again.",
                         _ => "Saved. The running daemon did not apply the capacity. Restart the daemon to apply it.",
                     };
