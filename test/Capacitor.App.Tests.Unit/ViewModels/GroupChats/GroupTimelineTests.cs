@@ -351,6 +351,15 @@ public class GroupTimelineTests {
         await Assert.That(Texts(built)).IsEquivalentTo(new[] { "Codex continued the work · Claude left" }, CollectionOrdering.Matching);
     }
 
+    /// The line names the agent that was main when the host left; a later switch does not rename it.
+    [Test]
+    public async Task The_hosts_leave_names_the_main_as_of_the_leave() {
+        var built = Build(entries: [MainChanged(1, T0.AddSeconds(2), "codex"), Note(2, T0.AddSeconds(3), GroupChatEntryKinds.ParticipantLeft, "host")],
+            main: "other");
+
+        await Assert.That(Texts(built)).Contains("Codex continued the work · Claude left");
+    }
+
     [Test]
     public async Task Offsets_rise_in_delivery_order() {
         var built = Build(

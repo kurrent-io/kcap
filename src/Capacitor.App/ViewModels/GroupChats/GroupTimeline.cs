@@ -48,8 +48,12 @@ public static class GroupTimeline {
         var asks = input.Entries.Where(e => e is { Kind: GroupChatEntryKinds.Message, RecipientParticipantId: not null, MessageId: not null }).ToList();
         DateTimeOffset? AskedAt(Guid turnId) => asks.FirstOrDefault(e => e.TurnId == turnId)?.At
             ?? (detail.Turns.FirstOrDefault(t => t.TurnId == turnId) is { } turn ? asks.FirstOrDefault(e => e.MessageId == turn.MessageId)?.At : null);
+        // The main as of each entry: a later switch must not rename who continued an earlier host's work.
+        string? mainSoFar = null;
         foreach (var entry in input.Entries) {
-            if (IsRecordedIntroduction(entry, introduced) || EntryLine(entry, detail, name, agentLabel, enforcesReadOnly) is not { } line) continue;
+            if (entry.Kind == GroupChatEntryKinds.MainChanged) mainSoFar = entry.ParticipantId;
+            if (IsRecordedIntroduction(entry, introduced)
+                || EntryLine(entry, detail, name, agentLabel, enforcesReadOnly, mainSoFar ?? detail.MainParticipantId) is not { } line) continue;
             var rank = entry.Kind == GroupChatEntryKinds.Message ? PromptRank : NoteRank;
             // An answer sits right under its question, whatever the main did meanwhile.
             var at = entry.AnswersTurnId is { } answered && AskedAt(answered) is { } asked ? asked : entry.At;
@@ -224,7 +228,7 @@ public static class GroupTimeline {
     }
 
     static ProjectedLine? EntryLine(GroupChatEntryDto entry, GroupChatDetailDto detail, Func<GroupChatParticipantDto, string> name,
-            Func<string, string> agentLabel, Func<string, bool>? enforcesReadOnly) {
+            Func<string, string> agentLabel, Func<string, bool>? enforcesReadOnly, string? mainAtEntry) {
         switch (entry.Kind) {
             case GroupChatEntryKinds.Message when entry is { AnswersTurnId: { } turnId, Text: { } answer }:
                 var guest = Find(detail, entry.ParticipantId)
@@ -255,7 +259,7 @@ public static class GroupTimeline {
                 return Note(GroupChatCopy.Left(name(left)), entry.At);
             // The host leaves only once another agent is main: that agent continued its work.
             case GroupChatEntryKinds.ParticipantLeft when Find(detail, entry.ParticipantId) is { IsHost: true } host
-                && Find(detail, detail.MainParticipantId) is { IsHost: false } main:
+                && Find(detail, mainAtEntry) is { IsHost: false } main:
                 return Note(GroupChatCopy.ContinuedTheWork(name(main), name(host)), entry.At);
             case GroupChatEntryKinds.TurnFailed when entry.Text is { Length: > 0 } reason:
                 var turn = detail.Turns.FirstOrDefault(t => t.TurnId == entry.TurnId);
