@@ -7,7 +7,8 @@ public interface IGroupChatClient {
     Task<GroupChatCall<GroupChatWriteResponseDto>> CreateAsync(CreateGroupChatRequestDto request, CancellationToken ct);
     Task<GroupChatCall<GroupChatWriteResponseDto>> InviteAsync(string groupId, InviteGroupChatParticipantRequestDto request, CancellationToken ct);
     Task<GroupChatCall<GroupChatWriteResponseDto>> MakeMainAsync(string groupId, string participantId, CancellationToken ct);
-    /// Takes a guest out of the group; the host can't leave.
+    /// Takes a participant out of the group and ends its session. The host may leave only once another agent is main and
+    /// running; the server refuses an earlier leave with main_not_ready.
     Task<GroupChatCall<GroupChatWriteResponseDto>> LeaveAsync(string groupId, string participantId, CancellationToken ct);
     Task<GroupChatCall<GroupChatWriteResponseDto>> PostAsync(string groupId, PostGroupChatMessageRequestDto request, CancellationToken ct);
     Task<GroupChatCall<GroupChatWriteResponseDto>> CancelTurnAsync(string groupId, Guid turnId, CancellationToken ct);
