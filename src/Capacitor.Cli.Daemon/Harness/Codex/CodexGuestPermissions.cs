@@ -19,18 +19,33 @@ internal static class CodexGuestPermissions {
 
     public static string NewProfile() => ProfilePrefix + Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
 
-    /// <summary>Web search off, and a shell that keeps the environment minus anything named like a secret: Codex's own
-    /// default excludes (<c>*KEY*</c>, <c>*SECRET*</c>, <c>*TOKEN*</c>) are off unless asked for.</summary>
-    public static IReadOnlyList<string> Restrictions => [
-        "-c", "web_search=\"disabled\"",
-        "-c", "shell_environment_policy.inherit=\"all\"",
-        "-c", "shell_environment_policy.ignore_default_excludes=false",
-        "-c", "shell_environment_policy.exclude=[\"*PASSWORD*\",\"*PASSWD*\",\"*CREDENTIAL*\"]",
-    ];
+    /// <summary>What a guest's shell gets beyond Codex's core variables (PATH, SHELL, TMPDIR, TEMP, TMP, HOME, LANG,
+    /// LC_ALL, LC_CTYPE, LOGNAME, USER): terminal, time zone and locale settings, copied as literal values.</summary>
+    internal static readonly string[] ShellExtras = ["TERM", "COLORTERM", "TZ", "LANGUAGE", "LC_MESSAGES", "LC_COLLATE", "LC_NUMERIC", "LC_TIME"];
+
+    /// <summary>Web search off, and a shell environment built up from Codex's core variables rather than filtered down:
+    /// a name pattern misses secrets such as <c>DATABASE_URL</c> or <c>GITHUB_PAT</c>. No config layer can widen it, since
+    /// filters and excludes only remove, <c>inherit</c> is set here, and no shell profile is sourced.</summary>
+    public static IReadOnlyList<string> Restrictions(Func<string, string?> environment) {
+        var extras = ShellExtras
+            .Select(name => (Name: name, Value: environment(name)))
+            .Where(v => !string.IsNullOrEmpty(v.Value))
+            .Select(v => $"{v.Name}={CodexToml.Quote(v.Value!)}")
+            .ToList();
+
+        return [
+            "-c", "web_search=\"disabled\"",
+            "-c", "shell_environment_policy.inherit=\"core\"",
+            "-c", "shell_environment_policy.ignore_default_excludes=false",
+            "-c", "shell_environment_policy.experimental_use_profile=false",
+            .. extras.Count == 0 ? (string[])[] : ["-c", $"shell_environment_policy.set={{{string.Join(',', extras)}}}"],
+        ];
+    }
 
     /// <summary>The <c>-c</c> overrides selecting <paramref name="profile"/>. <paramref name="executable"/> is the codex
     /// binary as launched: Codex re-executes its native binary inside the sandbox, so that stays readable.</summary>
-    public static IReadOnlyList<string> Args(string profile, string home, string worktree, string? executable, string? attachments) {
+    public static IReadOnlyList<string> Args(
+            string profile, string home, string worktree, string? executable, string? attachments, Func<string, string?> environment) {
         var read = new List<string>();
         if (executable is not null) read.AddRange(ExecutableDirectories(executable));
         if (GitCommonDirectory(worktree) is { } git) read.Add(git);
@@ -44,13 +59,14 @@ internal static class CodexGuestPermissions {
             "-c", $"permissions.{profile}.filesystem={{{string.Join(',', entries)}}}",
             "-c", $"permissions.{profile}.network.enabled=false",
             "-c", $"permissions.{profile}.workspace_roots={{}}",
-            .. Restrictions,
+            .. Restrictions(environment),
         ];
     }
 
     /// <summary>The directory of each link on the way from <paramref name="path"/> to the real file, and the real file's.
     /// An npm install ends at its JavaScript wrapper, which starts the native binary from its own package or a sibling
-    /// platform package, so the wrapper's package scope is granted.</summary>
+    /// platform package, so the wrapper's package scope is granted, or a pnpm store's whole directory. A volta shim is no
+    /// link to the wrapper, so a volta install's native binary stays unreadable and the guest does not start.</summary>
     internal static IReadOnlyList<string> ExecutableDirectories(string path) {
         var dirs    = new List<string>();
         var current = Path.GetFullPath(path);
@@ -69,12 +85,17 @@ internal static class CodexGuestPermissions {
         return dirs;
     }
 
+    /// <summary>The installed package holding <paramref name="file"/>; null for a file in no <c>node_modules</c>.</summary>
     static string? PackageScope(string file) {
-        for (var dir = Path.GetDirectoryName(file); dir is not null; dir = Path.GetDirectoryName(dir)) {
+        for (var dir = Path.GetDirectoryName(file); dir is not null && Path.GetFileName(dir) != "node_modules"; dir = Path.GetDirectoryName(dir)) {
             if (!File.Exists(Path.Join(dir, "package.json"))) continue;
 
             var parent = Path.GetDirectoryName(dir);
-            return parent is not null && Path.GetFileName(parent).StartsWith('@') ? parent : dir;
+            var owner  = parent is not null && Path.GetFileName(parent).StartsWith('@') ? parent : dir;
+            if (Path.GetDirectoryName(owner) is not { } modules || Path.GetFileName(modules) != "node_modules") return null;
+
+            // pnpm: .pnpm/<package>@<version>/node_modules/<owner>, with the platform package in a sibling of <package>.
+            return Path.GetDirectoryName(Path.GetDirectoryName(modules)) is { } store && Path.GetFileName(store) == ".pnpm" ? store : owner;
         }
 
         return null;

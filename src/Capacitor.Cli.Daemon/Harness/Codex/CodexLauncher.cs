@@ -321,7 +321,8 @@ internal sealed partial class CodexLauncher(
         if (ctx.IsReviewFlow) AppendMcpIsolationArgs(args, ctx, appServer: true);
         else if (IsReadOnly(ctx)) {
             DisableAmbientMcpServers(args, ctx, []);
-            args.AddRange(GuestPermissions(ctx, GuestProfileFor(ctx)));
+            // The factory chose the profile, which the thread requests name too; deciding again could disagree.
+            args.AddRange(GuestPermissions(ctx, ctx.CodexGuestProfile));
         }
 
         AddContextServer(args, ctx, appServer: true);
@@ -343,11 +344,11 @@ internal sealed partial class CodexLauncher(
 
     IReadOnlyList<string> GuestPermissions(LauncherContext ctx, string? profile) =>
         profile is null
-            ? CodexGuestPermissions.Restrictions
+            ? CodexGuestPermissions.Restrictions(Environment.GetEnvironmentVariable)
             : CodexGuestPermissions.Args(
                 profile, config.Home.Path, ctx.Worktree.Path,
                 config.Binaries.Resolve(CliPath) ?? (Path.IsPathRooted(CliPath) ? CliPath : null),
-                ctx.AttachmentsDirectory);
+                ctx.AttachmentsDirectory, Environment.GetEnvironmentVariable);
 
     /// <summary>Codex runs MCP tools outside its sandbox, so a read-only agent may reach only its reserved server: every
     /// other server the launch would load is disabled, plus <paramref name="unlisted"/>, which the listing cannot

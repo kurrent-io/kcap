@@ -39,8 +39,11 @@ public class CodexReadOnlyPostureTests {
         Work = WorkLocation.Shared, ContextServer = Server, Posture = posture,
     };
 
+    /// <summary>As the factory does for the app-server: the profile is chosen once and handed to the args builder.</summary>
     static string[] Build(CodexLauncher launcher, LauncherContext ctx, bool appServer) =>
-        appServer ? [.. launcher.BuildAppServerLaunchArgs(ctx)] : launcher.BuildArgs(ctx).Args;
+        appServer
+            ? [.. launcher.BuildAppServerLaunchArgs(ctx with { CodexGuestProfile = ctx.CodexGuestProfile ?? launcher.GuestProfileFor(ctx) })]
+            : launcher.BuildArgs(ctx).Args;
 
     static string? DisableTable(string[] args) => args.FirstOrDefault(a => a.StartsWith("mcp_servers={", StringComparison.Ordinal));
 
@@ -150,8 +153,8 @@ public class CodexReadOnlyPostureTests {
         Profile(args) is { } profile ? args.FirstOrDefault(a => a.StartsWith($"permissions.{profile}.filesystem=", StringComparison.Ordinal)) : null;
 
     static readonly string[] EnvRestrictions = [
-        "web_search=\"disabled\"", "shell_environment_policy.inherit=\"all\"", "shell_environment_policy.ignore_default_excludes=false",
-        "shell_environment_policy.exclude=[\"*PASSWORD*\",\"*PASSWD*\",\"*CREDENTIAL*\"]",
+        "web_search=\"disabled\"", "shell_environment_policy.inherit=\"core\"", "shell_environment_policy.ignore_default_excludes=false",
+        "shell_environment_policy.experimental_use_profile=false",
     ];
 
     /// <summary>A trusted worktree's `.codex/config.toml` merges into any profile it can name, so a guest's profile is new
@@ -172,17 +175,71 @@ public class CodexReadOnlyPostureTests {
         await Assert.That(first).Contains($"permissions.{profile}.workspace_roots={{}}");
     }
 
-    /// <summary>Codex turns its own `*KEY*`/`*SECRET*`/`*TOKEN*` excludes off by default, so a guest's shell would see the
-    /// daemon's credentials; a guest gets them back, plus passwords and credentials, on every Codex.</summary>
-    [Test]
+    /// <summary>A name pattern misses secrets such as `DATABASE_URL`, `GITHUB_PAT` or a `*_DSN`, so a guest's shell starts
+    /// from Codex's core variables (PATH, HOME, USER, LANG, …) and gets only the named extras the daemon has, as literal
+    /// values. No config layer can widen it: filters only remove, `inherit` is set here, and no shell profile is sourced.
+    /// On every Codex, with web search off.</summary>
+    [Test, NotInParallel]
     [Arguments(false, CodexGuestPermissions.ProfileSince)]
     [Arguments(true, CodexGuestPermissions.ProfileSince)]
     [Arguments(false, "0.172.0")]
     [Arguments(true, "0.172.0")]
     public async Task A_guests_shell_sees_no_secrets_and_no_web(bool appServer, string version) {
+        using var database = EnvScope.Exclusive("DATABASE_URL", "postgres://app:pw@db/x");
+        using var pat      = EnvScope.Exclusive("GITHUB_PAT", "pat-value");
+        using var dsn      = EnvScope.Exclusive("SENTRY_DSN", "https://key@sentry/1");
+        using var term     = EnvScope.Exclusive("TERM", "xterm-256color");
+
         var args = Build(Launcher(_ => [], version), Ctx(AgentPostures.ReadOnly), appServer);
 
         foreach (var arg in EnvRestrictions) await Assert.That(args).Contains(arg);
+        await Assert.That(args.Single(a => a.StartsWith("shell_environment_policy.set=", StringComparison.Ordinal)))
+            .Contains("TERM=\"xterm-256color\"");
+        await Assert.That(args.Any(a => a.Contains("DATABASE_URL") || a.Contains("GITHUB_PAT") || a.Contains("SENTRY_DSN"))).IsFalse();
+    }
+
+    /// <summary>The app-server's args name the profile the factory chose, so they and the thread requests always agree;
+    /// the builder never decides again.</summary>
+    [Test]
+    public async Task The_app_server_args_name_the_profile_they_are_given() {
+        var launcher = Launcher(_ => [], version: "0.172.0");
+        var ctx      = Ctx(AgentPostures.ReadOnly);
+
+        var given    = launcher.BuildAppServerLaunchArgs(ctx with { CodexGuestProfile = "kcap-guest-given" }).ToArray();
+        var withheld = launcher.BuildAppServerLaunchArgs(ctx).ToArray();
+
+        await Assert.That(Profile(given)).IsEqualTo("kcap-guest-given");
+        await Assert.That(Profile(withheld)).IsNull();
+    }
+
+    /// <summary>A wrapper that is in no installed package grants nothing beyond its own directory: the package walk stops at
+    /// `node_modules` and never reaches, say, a `package.json` in the home.</summary>
+    [Test]
+    public async Task A_javascript_codex_outside_node_modules_grants_no_ancestor() {
+        File.WriteAllText(Home.PathTo("package.json"), "{}");
+        var tools = Home.CreateDir("tools", "bin");
+        File.WriteAllText(Path.Join(tools, "codex.js"), "");
+
+        var dirs = CodexGuestPermissions.ExecutableDirectories(Path.Join(tools, "codex.js"));
+
+        await Assert.That(dirs).IsEquivalentTo(new[] { (string)tools });
+    }
+
+    /// <summary>pnpm keeps each package, the platform package included, in its own `.pnpm` store directory, so the store
+    /// stays readable.</summary>
+    [Test]
+    public async Task A_pnpm_installed_codex_keeps_its_store_readable() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need privileges on Windows");
+        var store   = Home.CreateDir("pnpm", "global", "5", "node_modules", ".pnpm");
+        var wrapper = Home.CreateDir("pnpm", "global", "5", "node_modules", ".pnpm", "@openai+codex@0.173.0", "node_modules", "@openai", "codex", "bin");
+        File.WriteAllText(Path.Join(Path.GetDirectoryName(wrapper)!, "package.json"), "{}");
+        File.WriteAllText(Path.Join(wrapper, "codex.js"), "");
+        var bin = Home.CreateDir("pnpm", "bin");
+        File.CreateSymbolicLink(Path.Join(bin, "codex"), Path.Join(wrapper, "codex.js"));
+
+        var dirs = CodexGuestPermissions.ExecutableDirectories(Path.Join(bin, "codex"));
+
+        await Assert.That(dirs).Contains((string)store);
     }
 
     /// <summary>A Codex older than the verified profile, or one whose version cannot be read, keeps the legacy read-only
