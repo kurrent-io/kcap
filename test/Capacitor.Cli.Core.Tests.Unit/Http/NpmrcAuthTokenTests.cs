@@ -64,4 +64,17 @@ public class NpmrcAuthTokenTests {
 
         await Assert.That(token).IsEqualTo("from-file");
     }
+
+    /// <summary>A userconfig that names no file, as <c>${VAR?}</c> of an unset variable does, gives no token.</summary>
+    [Test]
+    [Arguments("${UNSET?}")]
+    [Arguments("${UNSET}")]
+    public async Task A_userconfig_naming_no_file_gives_no_token(string userconfig) {
+        using var home = new TempDir();
+        File.WriteAllText(Path.Combine(home.Path, ".npmrc"), "//npm.example.com/:_authToken=from-home\n");
+
+        var token = NpmrcAuthToken.Read(new Uri("https://npm.example.com/"), new UserHome(home.Path), n => n == "npm_config_userconfig" ? userconfig : null);
+
+        await Assert.That(token).IsNull();
+    }
 }

@@ -13,7 +13,7 @@ public static class NpmrcAuthToken {
     public static string? Read(Uri request, UserHome home, Func<string, string?> env) {
         var setting = Named(env("npm_config_userconfig")) ?? Named(env("NPM_CONFIG_USERCONFIG"));
         var path    = setting is null ? Path.Combine(home.Path, ".npmrc") : Expand(setting, env);
-        if (path is null) return null;
+        if (string.IsNullOrWhiteSpace(path)) return null;
         if (path.Length >= 2 && path[0] == '~' && path[1] is '/' or '\\') path = Path.Combine(home.Path, path[2..]);
 
         try {
