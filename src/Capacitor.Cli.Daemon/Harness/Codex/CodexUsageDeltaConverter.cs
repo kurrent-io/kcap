@@ -11,14 +11,14 @@ namespace Capacitor.Cli.Daemon.Harness.Codex;
 /// </summary>
 internal sealed class CodexUsageDeltaConverter {
     CodexTokenUsage? _previous;
-    bool _baselineOnNext; // resume fallback: consume the next snapshot as baseline, emit nothing
+    bool _baselineOnNext;
 
     /// <summary>The per-event delta for a new cumulative snapshot, or <see langword="null"/> when the
     /// snapshot was consumed as a resume baseline and nothing should be emitted.</summary>
     public CodexTokenUsage? Convert(CodexTokenUsage total) {
         if (_baselineOnNext) {
-            // A resumed round with no exact baseline: this snapshot is the baseline, emit nothing. Exact
-            // when it precedes the round's first request; otherwise a bounded, fallback-only undercount.
+            // Exact when it is the app-server's restatement while resuming; a snapshot after the round's first request
+            // would be a bounded undercount.
             _baselineOnNext = false;
             _previous       = total;
             return null;
@@ -36,15 +36,8 @@ internal sealed class CodexUsageDeltaConverter {
         return Delta(prev, total);
     }
 
-    /// <summary>Sets an exact post-resume baseline (from <c>thread/read</c>) so conversion stays exact —
-    /// no loss, no double-count across a resume.</summary>
-    public void SetExactBaseline(CodexTokenUsage baseline) {
-        _previous       = baseline;
-        _baselineOnNext = false;
-    }
-
-    /// <summary>Fallback when no exact baseline is available: the next snapshot becomes the baseline and
-    /// emits nothing.</summary>
+    /// <summary>On resume: the next snapshot, the resumed thread's cumulative total, becomes the baseline and emits
+    /// nothing.</summary>
     public void BaselineOnNextNotification() => _baselineOnNext = true;
 
     // A cumulative counter that dropped in any component means the thread reset/rebaselined; the caller

@@ -6,7 +6,8 @@ public static class ContextServerToolSchemas {
         "Read the group conversation you share with other agents; its history is not copied to you. When a message says you " +
         "missed turns, read from the position it gives before acting, and only what you need. Pass the returned cursor as " +
         "`from` to continue a truncated read. A cut message is read whole with an `item:` cursor, a page at a time: follow " +
-        "`next_from` while it appears and join the pages.";
+        "`next_from` while it appears and join the pages. Each line of a message after its first is indented two spaces; " +
+        "remove that indent for the text as written.";
 
     public const string ReadLogInput =
         """

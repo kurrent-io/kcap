@@ -20,6 +20,7 @@ public class GroupChatCopyTests {
     [Arguments("participant_left", "Codex has left this conversation.")]
     [Arguments("agent_not_live", "This session's agent isn't running, so another agent can't join it. Start it again, then try again.")]
     [Arguments("invalid_request", "kcap couldn't accept that request. Try again, and update kcap if it keeps happening.")]
+    [Arguments("invalid_text", "This message has control characters, such as terminal colour codes. Remove them, then send it again.")]
     [Arguments("message_id_conflict", "Couldn't continue with Codex. Try again.")]
     [Arguments("slice_unavailable", "Couldn't continue with Codex. Try again.")]
     [Arguments("message_too_large_for_transport", "Couldn't continue with Codex. Try again.")]

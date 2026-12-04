@@ -92,6 +92,7 @@ public sealed class McpContextServerPostReplyTests : IDisposable {
     [Arguments("turn_not_open",     true,  "That question is closed; nothing was recorded.")]
     [Arguments("not_sent_to_agent", true,  "That turn was not sent to you; nothing was recorded.")]
     [Arguments("too_long",          true,  "Your answer is longer than 65,536 bytes; shorten it and call post_reply again.")]
+    [Arguments("empty",             true,  "post_reply refused: the reply is empty; write your answer in text and call post_reply again.")]
     public async Task Each_outcome_reads_as_its_sentence(string outcome, bool error, string sentence) {
         Answer(200, $$"""{"outcome":"{{outcome}}","detail":null}""");
 

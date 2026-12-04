@@ -47,15 +47,6 @@ public class CodexUsageDeltaConverterTests {
     }
 
     [Test]
-    public async Task Exact_resume_baseline_makes_the_next_delta_exact() {
-        var c = new CodexUsageDeltaConverter();
-        c.Convert(U(10, 2, 1, 5, 1, 15));
-        c.SetExactBaseline(U(40, 8, 4, 20, 4, 60)); // thread/read reported this cumulative total on resume
-        var d = c.Convert(U(55, 11, 7, 27, 6, 82));
-        await Assert.That(d).IsEqualTo(U(15, 3, 3, 7, 2, 22));
-    }
-
-    [Test]
     public async Task Fallback_baseline_consumes_the_next_snapshot_and_emits_nothing() {
         var c = new CodexUsageDeltaConverter();
         c.Convert(U(10, 2, 1, 5, 1, 15));

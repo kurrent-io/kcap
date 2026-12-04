@@ -7,4 +7,6 @@ public static class GroupChatReplyOutcomes {
     public const string TurnNotOpen    = "turn_not_open";
     public const string NotSentToAgent = "not_sent_to_agent";
     public const string TooLong        = "too_long";
+    /// <summary>The reply has no visible text.</summary>
+    public const string Empty          = "empty";
 }
