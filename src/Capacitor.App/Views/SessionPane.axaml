@@ -1,0 +1,40 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             x:Class="Capacitor.App.Views.SessionPane">
+    <UserControl.Styles>
+        <!-- Every pane gets the rim once there are several, so activating one recolours it without moving anything. -->
+        <Style Selector="views|SessionPane[IsSplit=True] Border.workspaceIslandShadow">
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        </Style>
+        <Style Selector="views|SessionPane[IsSplit=True].active Border.workspaceIslandShadow">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern Panel#DropArea">
+            <Setter Property="Margin" Value="5,34,5,10" />
+        </Style>
+        <Style Selector="Border#DropZone">
+            <Setter Property="Background" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="Opacity" Value="0.16" />
+            <Setter Property="CornerRadius" Value="15" />
+        </Style>
+    </UserControl.Styles>
+
+    <Panel>
+        <ContentControl x:Name="WorkspaceHost">
+            <ContentControl.DataTemplates>
+                <views:RetainedViewTemplate x:DataType="vm:WorkspaceViewModel">
+                    <views:WorkspaceView />
+                </views:RetainedViewTemplate>
+                <views:RetainedViewTemplate x:DataType="vm:RemoteSessionViewModel">
+                    <views:RemoteSessionView />
+                </views:RetainedViewTemplate>
+            </ContentControl.DataTemplates>
+        </ContentControl>
+        <Panel x:Name="DropArea" IsHitTestVisible="False">
+            <Border x:Name="DropZone" IsVisible="False" />
+        </Panel>
+    </Panel>
+</UserControl>

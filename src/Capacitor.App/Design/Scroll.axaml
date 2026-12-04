@@ -147,4 +147,20 @@
         <Setter Property="Opacity" Value="1" />
         <Setter Property="RenderTransform" Value="scaleX(1.5)" />
     </Style>
+    <!-- Stacked panes: the same line, lying down. -->
+    <Style Selector="GridSplitter.sidebarSplitter[ResizeDirection=Rows]">
+        <Setter Property="Width" Value="NaN" />
+        <Setter Property="Height" Value="12" />
+        <Setter Property="Cursor" Value="SizeNorthSouth" />
+    </Style>
+    <Style Selector="GridSplitter.sidebarSplitter[ResizeDirection=Rows] /template/ Border#SplitterLine">
+        <Setter Property="Width" Value="NaN" />
+        <Setter Property="Height" Value="2" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="GridSplitter.sidebarSplitter[ResizeDirection=Rows]:pointerover /template/ Border#SplitterLine,
+                     GridSplitter.sidebarSplitter[ResizeDirection=Rows]:pressed /template/ Border#SplitterLine">
+        <Setter Property="RenderTransform" Value="scaleY(1.5)" />
+    </Style>
 </Styles>
