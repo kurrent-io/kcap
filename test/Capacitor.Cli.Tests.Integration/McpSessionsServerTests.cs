@@ -587,6 +587,28 @@ public class McpSessionsServerTests : IDisposable {
         }
     }
 
+    /// <summary>The server ignores from_end beside around_event, so that excerpt has no echo and must pass through.</summary>
+    [Test]
+    public async Task Get_session_transcript_around_an_event_ignores_from_end() {
+        const string stubbedBody = """{"events":[{"index":42,"speaker":"user","text":"hi"}]}""";
+        _server.Given(Request.Create().WithPath("/api/sessions/abc/transcript").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody(stubbedBody));
+
+        using var proc = SpawnMcpServer();
+        try {
+            var args     = new JsonObject { ["session_id"] = "abc", ["around_event"] = 42, ["from_end"] = true };
+            var response = await SendRequest(proc, ToolsCallRequest(5, "get_session_transcript", args));
+
+            await Assert.That(response["result"]?["isError"]?.GetValue<bool>() ?? false).IsFalse();
+            await Assert.That(response["result"]!["content"]![0]!["text"]!.GetValue<string>()).IsEqualTo(stubbedBody);
+
+            var hits = _server.FindLogEntries(Request.Create().WithPath("/api/sessions/abc/transcript").UsingGet());
+            await Assert.That(hits[0].RequestMessage.RawQuery ?? "").DoesNotContain("from_end");
+        } finally {
+            await ShutdownAsync(proc);
+        }
+    }
+
     static string TurnRows(int from, int count) =>
         "[" + string.Join(",", Enumerable.Range(from, count).Select(i => $$"""{"turn_index":{{i}},"user_prompt":"p{{i}}","assistant_text":"r{{i}}"}""")) + "]";
 

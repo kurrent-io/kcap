@@ -196,7 +196,7 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
                 return McpResponses.ToolResult(id, TimeFilterUnsupportedMessage, isError: true);
             }
 
-            if (toolName == "get_session_transcript" && TryReadBool(arguments, "from_end", out var fromEnd) && fromEnd && !EchoesFromEnd(body)) {
+            if (toolName == "get_session_transcript" && IsTailWindow(arguments) && !EchoesFromEnd(body)) {
                 return McpResponses.ToolResult(id, FromEndUnsupportedMessage, isError: true);
             }
 
@@ -463,6 +463,10 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
 
     internal static bool IsNegativeTurnIndex(JsonObject? args) =>
         McpToolArguments.TryReadIntLenient(args, "turn_index", out var index) && index < 0;
+
+    /// <summary>The server ignores <c>from_end</c> beside <c>around_event</c>, so that window carries no echo.</summary>
+    internal static bool IsTailWindow(JsonObject? args) =>
+        TryReadBool(args, "from_end", out var fromEnd) && fromEnd && !McpToolArguments.TryReadIntLenient(args, "around_event", out _);
 
     /// <summary>A transcript window taken from the end says so; an older server answers the first page instead.
     /// A body that is no JSON at all is left for the caller to pass through as it is.</summary>
@@ -842,7 +846,7 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
             qs.Add($"include_thinking={(t ? "true" : "false")}");
         }
 
-        if (TryReadBool(args, "from_end", out var e) && e) {
+        if (IsTailWindow(args)) {
             qs.Add("from_end=true");
         }
 

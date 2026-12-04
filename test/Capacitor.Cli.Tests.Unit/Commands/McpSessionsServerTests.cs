@@ -482,12 +482,14 @@ public class McpSessionsServerTests {
     }
 
     [Test]
-    public async Task BuildTranscriptUrl_sends_from_end_only_when_true() {
-        var tail  = McpSessionsServer.BuildTranscriptUrl("http://srv", new JsonObject { ["session_id"] = "abc", ["from_end"] = true, ["limit"] = 5 });
-        var start = McpSessionsServer.BuildTranscriptUrl("http://srv", new JsonObject { ["session_id"] = "abc", ["from_end"] = false });
+    public async Task BuildTranscriptUrl_sends_from_end_only_for_a_tail_window() {
+        var tail   = McpSessionsServer.BuildTranscriptUrl("http://srv", new JsonObject { ["session_id"] = "abc", ["from_end"] = true, ["limit"] = 5 });
+        var start  = McpSessionsServer.BuildTranscriptUrl("http://srv", new JsonObject { ["session_id"] = "abc", ["from_end"] = false });
+        var around = McpSessionsServer.BuildTranscriptUrl("http://srv", new JsonObject { ["session_id"] = "abc", ["from_end"] = true, ["around_event"] = 42 });
 
         await Assert.That(tail).IsEqualTo("http://srv/api/sessions/abc/transcript?limit=5&from_end=true");
         await Assert.That(start).IsEqualTo("http://srv/api/sessions/abc/transcript");
+        await Assert.That(around).IsEqualTo("http://srv/api/sessions/abc/transcript?around_event=42");
     }
 
     [Test]
