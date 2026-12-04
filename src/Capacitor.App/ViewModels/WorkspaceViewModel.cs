@@ -498,6 +498,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                     handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(sessionIds
                         .Select(sid => HandoffOutcomeReader.CardFor(handoffOutcomes, sid))),
                     openLink: Artefacts.OpenLink, findMemory: finds, models: models, wakeUps: wakeUps, chatMarks: chatMarks,
+                    liveReply: hasTerminal ? null : LiveReplyFeed.Watch(agentId, daemon.Status, presence, ops),
                     viewerAccess: presence.Select(p => AgentViewerAccess.Unrestricted with { AtTerminal = p.Dto?.Kind == AgentActionService.AttachedKind })
                         .DistinctUntilChanged()) {
                     ShowTerminal = hasTerminal ? () => ActiveTab = WorkspaceTab.Terminal : null,

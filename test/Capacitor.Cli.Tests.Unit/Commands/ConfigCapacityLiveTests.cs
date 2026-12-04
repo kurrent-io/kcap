@@ -22,6 +22,7 @@ public class ConfigCapacityLiveTests {
         public Task<HandoffOutcomeDto?> ReadHandoffOutcomeAsync(string sessionId, CancellationToken ct)          => throw new NotSupportedException();
         public Task<ResumeProbeReplyDto?> ProbeResumeAsync(ResumeProbeRequestDto request, CancellationToken ct)    => throw new NotSupportedException();
         public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct)    => throw new NotSupportedException();
+        public IAsyncEnumerable<LiveReply> WatchReplyAsync(string agentId, CancellationToken ct)                  => throw new NotSupportedException();
     }
 
     /// <summary>Pins that the new capacity is handed to the running daemon, and that each answer —

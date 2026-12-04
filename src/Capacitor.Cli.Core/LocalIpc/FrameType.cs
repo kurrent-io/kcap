@@ -65,6 +65,7 @@ public enum FrameType : byte {
     RecordTerminalSource = 40, // Text = RecordTerminalSourceDto JSON; goes only to a daemon advertising RecordingIpc.TerminalCapability; answered on RecordSourceAck
     SteeringSet = 41, // Text = SteeringIpc.On | SteeringIpc.Off; goes only to a daemon advertising SteeringIpc.SwitchCapability; answered on SteeringSetAck
     AgentCommands = 42, // Text = agent id; goes only to a daemon advertising AgentCommandsIpc.Capability; answered on AgentCommandsReply
+    LiveReplyWatch = 43, // long-lived: Text = agent id; goes only to a daemon advertising LiveReply.Capability; answered with LiveReply frames
     // daemon → client
     Attached  = 64,
     Stdout    = 65,
@@ -101,4 +102,5 @@ public enum FrameType : byte {
     DisableSessionAck = 94, // Text = RecordingIpc.Stopped | RecordingIpc.SendInFlight | RecordingIpc.NotHeld
     SteeringSetAck = 95, // Text = SteeringSetAckDto JSON
     AgentCommandsReply = 96, // Text = JSON array of HostedAgentCommand; empty when the agent is unknown or reported none
+    LiveReply = 97, // the agent's reply so far: [item id:LP][text], pushed on LiveReplyWatch
 }

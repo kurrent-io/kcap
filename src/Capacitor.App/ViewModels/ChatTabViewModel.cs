@@ -105,6 +105,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     ToolGroupItem? _openGroup;
     /// The bang command waiting for the output record that follows it.
     ShellCommandItem? _openShell;
+    /// The message the agent is writing and the row showing it, below every transcript row until the
+    /// transcript holds that message finished.
+    LiveReply? _liveReply;
+    AssistantTextItem? _liveRow;
+    readonly HashSet<string> _finishedReplies = new(StringComparer.Ordinal);
+    LiveReply? _arrivedLiveReply;
+    int _liveReplyPosted;
 
     /// The feed and its generation travel together so a switched-out read cannot be tagged as current.
     sealed class FeedLease : IDisposable {
@@ -1018,13 +1025,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, Action<string>? openLink = null,
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
-            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null)
+            ChatMarks? chatMarks = null, IObservable<LiveReply?>? liveReply = null, PromptImageFiles? promptImages = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
-               findMemory: findMemory, models: models, wakeUps: wakeUps, chatMarks: chatMarks, promptImages: promptImages) { }
+               findMemory: findMemory, models: models, wakeUps: wakeUps, chatMarks: chatMarks, liveReply: liveReply,
+               promptImages: promptImages) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -1038,7 +1046,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             Action<string>? openLink = null, IObservable<AgentViewerAccess>? viewerAccess = null,
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
-            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null) {
+            ChatMarks? chatMarks = null, IObservable<LiveReply?>? liveReply = null, PromptImageFiles? promptImages = null) {
         Topics = new(_items, chatMarks);
         _promptImages = promptImages ?? PromptImageFiles.Local;
         Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
@@ -1131,6 +1139,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             RaisePhaseNote();
             RefreshActivityNote();
         };
+        liveReply?.Subscribe(OnLiveReply, ex => LogOnce($"live reply: {ex.Message}")).DisposeWith(_disposables);
         ShowTerminalCommand = ReactiveCommand.Create(() => ShowTerminal?.Invoke());
         _disposables.Add(ShowTerminalCommand);
 
@@ -1735,6 +1744,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _orphanResults.Clear();
         _openGroup = null;
         _openShell = null;
+        _liveRow = null;
+        _finishedReplies.Clear();
         _marked.Clear();
         _runs.Clear();
         _planActivity?.StartFeed(key);
@@ -2239,6 +2250,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 _orphanResults.Clear();
                 _openGroup = null;
                 _openShell = null;
+                _liveRow = null;
+                _finishedReplies.Clear();
                 _marked.Clear();
                 _runs.Clear();
                 _planActivity?.Clear();
@@ -2305,11 +2318,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     case AcpEventKind.AssistantText when string.IsNullOrWhiteSpace(e.Text):
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
+                        if (e.ItemId is { } blank) cursor.FinishedReplies.Add(blank);
                         message++;
                         break;
                     case AcpEventKind.AssistantText:
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
+                        if (e.ItemId is { } finished) cursor.FinishedReplies.Add(finished);
                         cursor.Fresh.Add(new AssistantTextItem(e.Text!, TimeOf(e)) { Key = new(offset, message++) });
                         break;
                     case AcpEventKind.AssistantThinking when !string.IsNullOrWhiteSpace(e.Text):
@@ -2378,6 +2393,36 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             }
         }
         return cursor;
+    }
+
+    /// Pieces can arrive far faster than a row can be laid out, and each is the whole text so far, so only the newest
+    /// one waiting is shown.
+    void OnLiveReply(LiveReply? reply) {
+        Volatile.Write(ref _arrivedLiveReply, reply);
+        if (Interlocked.Exchange(ref _liveReplyPosted, 1) != 0) return;
+        RxSchedulers.MainThreadScheduler.Schedule(() => {
+            Volatile.Write(ref _liveReplyPosted, 0);
+            if (_lifetimeToken.IsCancellationRequested) return;
+            _liveReply = Volatile.Read(ref _arrivedLiveReply);
+            ShowLiveReply();
+        });
+    }
+
+    /// The newest piece goes below every transcript row; once the transcript holds its message finished, that row
+    /// stands in for it, and a piece arriving after never shows.
+    void ShowLiveReply() {
+        var reply = _liveReply is { } live && !_finishedReplies.Contains(live.ItemId) && !string.IsNullOrWhiteSpace(live.Text) ? live : null;
+        var at = -1;
+        if (_liveRow is { } row)
+            for (var i = _items.Count - 1; i >= 0; i--)
+                if (ReferenceEquals(_items[i], row)) { at = i; break; }
+        if (at >= 0 && reply?.Text == _liveRow!.Text) return;
+        if (at >= 0) _items.RemoveAt(at);
+        _liveRow = reply is null ? null : new AssistantTextItem(reply.Text) { IsLive = true };
+        if (_liveRow is null) return;
+        var tail = _items.Count;
+        while (tail > 0 && _items[tail - 1].IsTail) tail--;
+        _items.Insert(tail, _liveRow);
     }
 
     void Settle(ToolCallItem call, AcpEventEnvelope e) {
@@ -2485,7 +2530,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 _items.InsertRange(at, cursor.Fresh);
                 _senders?.Track(SenderLabels(cursor.Fresh, candidates));
             }
+            _finishedReplies.UnionWith(cursor.FinishedReplies);
         }
+        ShowLiveReply();
         Phase = ChatTabPhase.Reading;
         ApplyFeedRuns(read);
         if (cursor is null) {
@@ -2667,6 +2714,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         public HashSet<string> Settled { get; }
         public List<AskedQuestion> Questions { get; }
         public Dictionary<string, AcpEventEnvelope> Orphans { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> FinishedReplies { get; } = new(StringComparer.Ordinal);
 
         LineCursor(ToolGroupItem? openGroup, ShellCommandItem? openShell,
             Dictionary<string, ToolCallItem> pending, HashSet<string> settled, List<AskedQuestion> questions) {

@@ -166,6 +166,8 @@ sealed class ScriptedLocalControlOps : ILocalControlOps {
     public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct) =>
         Task.FromResult(ListCommands?.Invoke(agentId) ?? []);
 
+    public IAsyncEnumerable<LiveReply> WatchReplyAsync(string agentId, CancellationToken ct) => AsyncEnumerable.Empty<LiveReply>();
+
     public Task<DaemonSettingsAckDto> PutDaemonSettingsAsync(DaemonSettingsPutDto put, CancellationToken ct) {
         Record(_putSettingsPayloads, put, ref PutSettingsCalls);
         SettingsPutStarted?.Invoke();

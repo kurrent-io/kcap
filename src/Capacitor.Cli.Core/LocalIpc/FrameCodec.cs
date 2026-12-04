@@ -75,9 +75,10 @@ public static class FrameCodec {
             or FrameType.FinishSource or FrameType.FinishSourceAck
             or FrameType.DisableSession or FrameType.DisableSessionAck
             or FrameType.SteeringSet or FrameType.SteeringSetAck
-            or FrameType.AgentCommands or FrameType.AgentCommandsReply => Encoding.UTF8.GetBytes(f.Text),
+            or FrameType.AgentCommands or FrameType.AgentCommandsReply
+            or FrameType.LiveReplyWatch => Encoding.UTF8.GetBytes(f.Text),
         FrameType.Attached or FrameType.Spawn
-            or FrameType.StopV2 or FrameType.AttachedReadOnly => f.Bytes, // pre-encoded by the helpers below
+            or FrameType.StopV2 or FrameType.AttachedReadOnly or FrameType.LiveReply => f.Bytes, // pre-encoded by the helpers below
         _ => throw new InvalidDataException($"unencodable frame {f.Type}"),
     };
 
@@ -114,9 +115,10 @@ public static class FrameCodec {
             or FrameType.FinishSource or FrameType.FinishSourceAck
             or FrameType.DisableSession or FrameType.DisableSessionAck
             or FrameType.SteeringSet or FrameType.SteeringSetAck
-            or FrameType.AgentCommands or FrameType.AgentCommandsReply => new(t) { Text = Encoding.UTF8.GetString(p) },
+            or FrameType.AgentCommands or FrameType.AgentCommandsReply
+            or FrameType.LiveReplyWatch => new(t) { Text = Encoding.UTF8.GetString(p) },
         FrameType.Attached or FrameType.Spawn
-            or FrameType.StopV2 or FrameType.AttachedReadOnly => new(t) { Bytes = p },
+            or FrameType.StopV2 or FrameType.AttachedReadOnly or FrameType.LiveReply => new(t) { Bytes = p },
         _ => throw new InvalidDataException($"undecodable frame {t}"),
     };
 
@@ -219,6 +221,19 @@ public static class FrameCodec {
     public static (string agentId, byte[] snapshot) Attached(LocalFrame f) {
         var o = 0; var id = ReadLp(f.Bytes, ref o);
         return (id, f.Bytes[o..]);
+    }
+
+    // --- LiveReply structured payload: [item id:LP][text...] ---
+    public static LocalFrame LiveReplyFrame(LiveReply reply) {
+        using var ms = new MemoryStream();
+        WriteLp(ms, reply.ItemId);
+        ms.Write(Encoding.UTF8.GetBytes(reply.Text));
+        return new(FrameType.LiveReply) { Bytes = ms.ToArray() };
+    }
+    public static LiveReply ReadLiveReply(LocalFrame f) {
+        var o = 0;
+        var itemId = ReadLp(f.Bytes, ref o);
+        return new(itemId, Encoding.UTF8.GetString(f.Bytes, o, f.Bytes.Length - o));
     }
 
     // --- StopV2 structured payload ---
