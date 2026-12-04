@@ -52,5 +52,7 @@ Managed settings:
   For example: {"active_profile": "default", "profiles": {"default": {"server_url": "https://kcap.example.com"}}}
   A managed value wins over config.json, a repo's .kcap.json, environment
   variables and command-line flags, and `kcap config set` refuses to change it.
+  Two exceptions: --no-update-check still silences one command's update notice,
+  and --name or KCAP_DAEMON_NAME still pick which daemon a command addresses.
   A managed "telemetry": true or false on a profile also decides usage data.
   `kcap config show` lists the managed keys.

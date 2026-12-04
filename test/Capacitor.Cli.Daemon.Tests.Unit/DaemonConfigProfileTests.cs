@@ -9,11 +9,12 @@ namespace Capacitor.Cli.Daemon.Tests.Unit;
 /// </summary>
 public class DaemonConfigProfileTests {
     // Helper: simulate the DaemonRunner profile-wiring block in isolation.
-    static DaemonConfig ApplyProfileSettings(DaemonConfig config, DaemonSettings? profileDaemon, bool maxAgentsFromArgs = false) {
+    static DaemonConfig ApplyProfileSettings(
+            DaemonConfig config, DaemonSettings? profileDaemon, bool maxAgentsFromArgs = false, ManagedProfileKeys? managed = null) {
         if (string.IsNullOrEmpty(config.Name) && !string.IsNullOrEmpty(profileDaemon?.Name))
             config.Name = profileDaemon.Name;
 
-        DaemonRunner.ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs);
+        DaemonRunner.ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs, managed ?? ManagedProfileKeys.None);
 
         if (!string.IsNullOrEmpty(profileDaemon?.ClaudePath))
             config.ClaudePath = profileDaemon.ClaudePath;
@@ -45,6 +46,14 @@ public class DaemonConfigProfileTests {
         var config = ApplyProfileSettings(new DaemonConfig { MaxConcurrentAgents = 7 }, new DaemonSettings { MaxAgents = 3 }, maxAgentsFromArgs: true);
 
         await Assert.That(config.MaxConcurrentAgents).IsEqualTo(7);
+    }
+
+    [Test]
+    public async Task MaxAgents_managed_wins_over_args() {
+        var config = ApplyProfileSettings(new DaemonConfig { MaxConcurrentAgents = 7 }, new DaemonSettings { MaxAgents = 3 },
+            maxAgentsFromArgs: true, managed: ManagedProfileKeys.Of(["daemon.max_agents"]));
+
+        await Assert.That(config.MaxConcurrentAgents).IsEqualTo(3);
     }
 
     [Test]
