@@ -155,6 +155,8 @@ public class CodexReadOnlyPostureTests {
     static readonly string[] EnvRestrictions = [
         "web_search=\"disabled\"", "shell_environment_policy.inherit=\"core\"", "shell_environment_policy.ignore_default_excludes=false",
         "shell_environment_policy.experimental_use_profile=false",
+        // A shell snapshot replays the owner's login-shell functions and aliases into the guest's commands.
+        "features.shell_snapshot=false", "features.shell_snapshot_v2=false",
     ];
 
     /// <summary>A trusted worktree's `.codex/config.toml` merges into any profile it can name, so a guest's profile is new
