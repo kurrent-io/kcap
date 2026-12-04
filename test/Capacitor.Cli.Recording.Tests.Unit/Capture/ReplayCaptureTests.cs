@@ -48,6 +48,21 @@ public class ReplayCaptureTests {
         await Assert.That(ReplayCapture.AsHeld(_ => Outcome(loss), TimeProvider.System)(Secret, CancellationToken.None)).IsEqualTo(expected);
     }
 
+    /// <summary>A long redaction beats while the replay waits for it, so its host does not take the recorder for a wedged
+    /// one. The redaction finishes only once a beat came.</summary>
+    [Test]
+    public async Task A_redaction_that_runs_long_beats_while_the_replay_waits_for_it() {
+        using var beaten = new ManualResetEventSlim();
+        using var replay = new CancellationTokenSource();
+        var decide = ReplayCapture.With(_ => {
+            beaten.Wait(TimeSpan.FromSeconds(30));
+            return Outcome(null);
+        }, beaten.Set, TimeSpan.FromMilliseconds(10));
+
+        await Assert.That(decide("{}", replay.Token)).IsEqualTo(CapturedLine.Kept(Redacted));
+        await Assert.That(beaten.IsSet).IsTrue();
+    }
+
     /// <summary>The replay's own time ends the wait for a long redaction, which is left to finish by itself.</summary>
     [Test]
     public async Task A_redaction_still_running_when_the_replay_runs_out_of_time_leaves_the_line_undecided() {
