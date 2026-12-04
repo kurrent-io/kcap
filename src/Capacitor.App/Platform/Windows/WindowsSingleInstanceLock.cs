@@ -86,15 +86,17 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
         return null;
     }
 
-    // Each connection is read on its own, so a stalled launch does not hold up the next one.
+    // Each connection is read on its own, so a stalled launch holds up the next one only until its read times out, and
+    // links are raised in the order their launches connected, so the latest click is the one left open.
     async Task ReceiveLinksAsync() {
+        var delivered = Task.CompletedTask;
         while (!_closing.IsCancellationRequested) {
             NamedPipeServerStream? pipe = null;
             try {
                 pipe = new NamedPipeServerStream(_linkPipe, PipeDirection.In, NamedPipeServerStream.MaxAllowedServerInstances,
                     PipeTransmissionMode.Byte, PipeOptions.Asynchronous | PipeOptions.CurrentUserOnly);
                 await pipe.WaitForConnectionAsync(_closing.Token);
-                _ = ReadThenRaiseAsync(pipe);
+                delivered = RaiseInTurnAsync(delivered, ReadAndCloseAsync(pipe));
                 pipe = null;
             } catch (OperationCanceledException) when (_closing.IsCancellationRequested) {
                 return;
@@ -106,12 +108,20 @@ public sealed partial class WindowsSingleInstanceLock : SingleInstanceLock {
         }
     }
 
-    async Task ReadThenRaiseAsync(NamedPipeServerStream pipe) {
+    static async Task<string?> ReadAndCloseAsync(NamedPipeServerStream pipe) {
         await using (pipe) {
             try {
-                if (await ReadLinkAsync(pipe) is { } link) _links.Raise(link);
-            } catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
+                return await ReadLinkAsync(pipe);
+            } catch (Exception ex) when (ex is IOException or OperationCanceledException) {
+                return null;
+            }
         }
+    }
+
+    async Task RaiseInTurnAsync(Task earlier, Task<string?> read) {
+        var link = await read;
+        await earlier;
+        if (link is not null) _links.Raise(link);
     }
 
     static async Task<string?> ReadLinkAsync(Stream pipe) {
