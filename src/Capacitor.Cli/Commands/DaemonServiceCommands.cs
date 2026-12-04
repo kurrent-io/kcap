@@ -1698,7 +1698,7 @@ sealed class DaemonServiceCommands(
     static string? BakedProfileServerUrl(IReadOnlyDictionary<string, string> env, string? profile, ConfigRoot root) {
         if (string.IsNullOrEmpty(profile)) return null;
         try {
-            var config = ConfigMutator.LoadPure(UnitIdentity.ConfigPathFromUnitEnv(env, root));
+            var config = root.Managed.Load().Apply(ConfigMutator.LoadPure(UnitIdentity.ConfigPathFromUnitEnv(env, root)));
             return config.Profiles.TryGetValue(profile, out var p) ? p.ServerUrl : null;
         } catch {
             return null;

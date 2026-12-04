@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Runtime.InteropServices;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
@@ -43,7 +44,7 @@ public class LocalSetupTerminalTests {
         }
 
         using var bundle    = new FakeBundle(Tmp.PathTo("bundle.tar.gz"), Active);
-        var       installer = new LocalInstaller(root, new ConfigRoot(Tmp.PathTo("cfg")), home, new FakeLocalServerService([], home), bundle.Client(),
+        var       installer = new LocalInstaller(root, new ConfigRoot(Tmp.PathTo("cfg"), ManagedSource.None), home, new FakeLocalServerService([], home), bundle.Client(),
             new HttpClient(), bundle.Key, new LocalPlatform(true, false, false, Architecture.Arm64), TimeProvider.System, _ => []);
         var plan = reuse
             ? new LocalPlan(PlanHint.Reuse, Requested, new LocalInstallation("abc", 9473, "http://localhost:9473", Active))
@@ -67,7 +68,7 @@ public class LocalSetupTerminalTests {
         var home = new UserHome(Tmp.CreateDir("home"));
         var root = LocalRoot.Resolve(Tmp.PathTo("root"), home);
         using var bundle    = new FakeBundle(Tmp.PathTo("bundle.tar.gz"), Active);
-        var       installer = new LocalInstaller(root, new ConfigRoot(Tmp.PathTo("cfg")), home, new FakeLocalServerService([], home), bundle.Client(),
+        var       installer = new LocalInstaller(root, new ConfigRoot(Tmp.PathTo("cfg"), ManagedSource.None), home, new FakeLocalServerService([], home), bundle.Client(),
             new HttpClient(), bundle.Key, new LocalPlatform(true, false, false, Architecture.Arm64), TimeProvider.System, _ => []);
 
         var failure = await Assert.ThrowsAsync<LocalInstallFailure>(() =>

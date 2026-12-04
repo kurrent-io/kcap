@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Http;
@@ -203,7 +204,7 @@ public class TenantProvisioningClientTests {
     [Test]
     public async Task ProvisionAsync_carries_the_minted_join_key_on_the_wire() {
         using var tmp = new TempDir();
-        var probe = TelemetryProbe.Live("setup", new ConfigRoot(tmp.Path));
+        var probe = TelemetryProbe.Live("setup", new ConfigRoot(tmp.Path, ManagedSource.None));
         var key   = probe.Telemetry.Join.Current;
 
         using var server = WireMockServer.Start();

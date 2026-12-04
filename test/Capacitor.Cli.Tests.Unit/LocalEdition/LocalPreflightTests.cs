@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using TUnit.Core.Enums;
 using System.Runtime.Versioning;
 using System.Runtime.InteropServices;
@@ -17,7 +18,7 @@ public class LocalPreflightTests {
 
     LocalRoot Root => field ??= new(Tmp.PathTo("local"));
 
-    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"));
+    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"), ManagedSource.At(Tmp.PathTo("system", ManagedSource.FileName)));
 
     sealed class FakeService(UnitOwner? owner = null) : ILocalServerService {
         public string Describe => "fake";
@@ -245,6 +246,16 @@ public class LocalPreflightTests {
         await Assert.That(failure.Code).IsEqualTo(LocalInstallFailureCode.OtherServer);
         await Assert.That(failure.Message).Contains("work");
         await Assert.That(failure.Message).Contains("https://cloud.example.com");
+    }
+
+    [Test]
+    public async Task A_managed_profile_for_another_server_is_refused() {
+        Tmp.CreateFile($"system/{ManagedSource.FileName}", """{"profiles":{"default":{"server_url":"https://corp.example.com"}}}""");
+
+        var failure = await Refusal(() => Preflight().Check(Version));
+
+        await Assert.That(failure.Code).IsEqualTo(LocalInstallFailureCode.OtherServer);
+        await Assert.That(failure.Message).Contains("https://corp.example.com");
     }
 
     [Test]

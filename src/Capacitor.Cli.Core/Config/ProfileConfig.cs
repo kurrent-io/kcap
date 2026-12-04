@@ -53,6 +53,11 @@ public record ProfileConfig {
     /// no entry for.</summary>
     [JsonIgnore]
     public Profile? Active => Profiles.GetValueOrDefault(ActiveName);
+
+    /// <summary>The managed settings already laid over this config — <see cref="ManagedSettings.None"/>
+    /// for one read straight from the user's file.</summary>
+    [JsonIgnore]
+    public ManagedSettings Managed { get; init; } = ManagedSettings.None;
 }
 
 public record CwdRemap {
@@ -151,6 +156,21 @@ public record Profile {
 
     [JsonPropertyName("update_check")]
     public bool UpdateCheck { get; init; } = true;
+
+    /// <summary>Whether usage data is shared — read only from managed settings. The user's own choice
+    /// is machine-wide in <c>telemetry.json</c>, so switching profiles can never re-enable it.</summary>
+    [JsonPropertyName("telemetry")]
+    public bool? Telemetry { get; init; }
+
+    /// <summary>Whether setup installs the global git hook that records commits. Null means yes;
+    /// false means setup leaves it out and removes one it finds.</summary>
+    [JsonPropertyName("git_hook")]
+    public bool? GitHook { get; init; }
+
+    /// <summary>Whether setup imports this machine's past sessions. Null means setup asks; true imports
+    /// them without asking; false never imports them.</summary>
+    [JsonPropertyName("import_past_sessions")]
+    public bool? ImportPastSessions { get; init; }
 
     [JsonPropertyName("update_channel")]
     public string UpdateChannel { get; init; } = "latest";

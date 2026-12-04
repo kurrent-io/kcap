@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 namespace Capacitor.Cli.Core.Tests.Unit;
 
 /// <summary>
@@ -9,7 +10,7 @@ public class ConfigRootTests {
 
     [Test]
     public async Task Path_joins_segments_under_the_directory() {
-        var root = new ConfigRoot(Path.Combine("opt", "kcap"));
+        var root = new ConfigRoot(Path.Combine("opt", "kcap"), ManagedSource.None);
 
         await Assert.That(root.Path("config.json")).IsEqualTo(Path.Combine("opt", "kcap", "config.json"));
         await Assert.That(root.Path("cache", "auth-providers.json"))
@@ -23,7 +24,7 @@ public class ConfigRootTests {
     [Test]
     public async Task Path_keeps_the_root_when_a_segment_looks_rooted() {
         using var tmp = new TempDir();
-        var root = new ConfigRoot(tmp.Path);
+        var root = new ConfigRoot(tmp.Path, ManagedSource.None);
 
         var joined = root.Path($"{Path.DirectorySeparatorChar}etc", "passwd");
 

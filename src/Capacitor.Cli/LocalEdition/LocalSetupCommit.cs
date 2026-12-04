@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.LocalEdition;
@@ -92,7 +93,7 @@ static class LocalSetupCommit {
             ConfigMutation: c => CommitBoundary.PointProfileAtServer(c, details.Profile, url),
             PublishTokens: null, Precondition: new CommitPrecondition.OnlyServer(url, endpoints.Canonicalize), Durable: true);
 
-        var result = await CommitBoundary.CommitAsync(new ConfigRoot(details.ConfigDir), request, null, NoAuthProgress.Instance, CancellationToken.None);
+        var result = await CommitBoundary.CommitAsync(new ConfigRoot(details.ConfigDir, ManagedSource.System), request, null, NoAuthProgress.Instance, CancellationToken.None);
 
         if (result is AuthResult.Failed(var message, _))
             throw Failed($"The profile \"{details.Profile}\" in {details.ConfigDir} could not be pointed at {url}: {message}. {next}");

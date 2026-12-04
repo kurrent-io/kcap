@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 namespace Capacitor.Cli.Core.Tests.Unit;
 
 /// <summary>What a repository with no remote is called: the same everywhere inside it, different
@@ -100,6 +101,6 @@ public class LocalRepositoryTests {
         using var repo = GitRepo.Create();
         var blocked = Tmp.CreateFile("not-a-directory");
 
-        await Assert.That(LocalRepository.Of(new ConfigRoot(blocked), repo.Path)).IsNull();
+        await Assert.That(LocalRepository.Of(new ConfigRoot(blocked, ManagedSource.None), repo.Path)).IsNull();
     }
 }

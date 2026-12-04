@@ -527,3 +527,8 @@ Legacy:
           skip    → alias for --skip-claude-hooks
         New scripts should use --skip-claude-hooks / --skip-codex-hooks. For
         project-scope installs, prefer `kcap plugin install --project`.
+
+On a machine whose settings are managed by your organization (see `kcap help config`),
+setup lists the managed keys, uses the managed server address whatever --server-url
+says, imports or skips past sessions as import_past_sessions decides, and leaves the
+git hook out, removing one it finds, when git_hook is false.

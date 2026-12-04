@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Runtime.CompilerServices;
 using Capacitor.Cli.Core;
 
@@ -16,8 +17,11 @@ public sealed class TempConfigRoot : IDisposable {
     /// <param name="hint">Names the directory instead of the caller's file.</param>
     public TempConfigRoot(string? hint = null, [CallerFilePath] string callerFilePath = "") {
         _dir = new TempDir(TempDir.Stem(hint ?? callerFilePath));
-        Root = new ConfigRoot(_dir.Path);
+        Root = new ConfigRoot(_dir.Path, ManagedSource.At(_dir.PathTo("system", ManagedSource.FileName)));
     }
+
+    /// <summary>Installs <paramref name="json"/> as this root's managed settings, as device management would.</summary>
+    public void Manage(string json) => _dir.CreateFile(Path.Join("system", ManagedSource.FileName), json);
 
     /// <inheritdoc cref="TempDir.PathTo"/>
     public string PathTo(params ReadOnlySpan<string> segments) => _dir.PathTo(segments);
