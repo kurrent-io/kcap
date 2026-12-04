@@ -213,6 +213,20 @@ public class AgentOrchestratorResumeLedgerTests {
         }
     }
 
+    /// An ACP agent has its session at launch, so no later discovery fills the id in.
+    [Test]
+    public async Task An_acp_launch_writes_its_kcap_id_with_the_entry() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [new ObservingAcpFactory()]);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("ledger-acp", repoPath) with {
+            KcapSessionId = "0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d" });
+
+        await Assert.That(orch.ResumeLedger!.TryRead("ledger-acp")!.KcapSessionId).IsEqualTo("0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d");
+    }
+
     [Test]
     public async Task A_found_session_writes_its_kcap_id_to_the_entry() {
         await using var orch = Build();

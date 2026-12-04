@@ -529,6 +529,7 @@ internal partial class AgentOrchestrator {
         return NewRunningEntry(agent.Id, agent.Vendor, agent.ResumeTransport, agent.SessionId, agent.VendorSession, launch, prior) with {
             HasTerminal = agent.Runtime.EmitsTerminalOutput, TranscriptFormat = TranscriptFormatOf(agent),
             TranscriptPath = agent.TranscriptPath,
+            KcapSessionId = agent.KcapSessionId,
             AwaitingInput = agent.ActivityClock.NothingInFlight,
             StartedAt = StartedAtOf(agent),
             Participant = IsInteractive(agent) ? null : ParticipantOf(agent, cmd, prior?.Participant),
