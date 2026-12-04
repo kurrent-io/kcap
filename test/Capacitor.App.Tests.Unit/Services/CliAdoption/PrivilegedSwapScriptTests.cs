@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Diagnostics;
 using System.Runtime.Versioning;
 using System.Text;
@@ -881,7 +882,7 @@ public class PrivilegedSwapScriptTests {
         var old    = Path.Combine(root, "current", "bin", "kcap");
         File.CreateSymbolicLink(path, old);
 
-        var retirement = new AsideRetirement(new ConfigRoot(Tmp.CreateDir("config")), "cli-adoption-retire");
+        var retirement = new AsideRetirement(new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None), "cli-adoption-retire");
         var link       = new LinkChange(path, old, bundle);
         var spec = new PrivilegedSpec(
             [link], [.. Layout.Select(e => new PrivilegedEntry(retirement.Plan(Path.Combine(root, e.Name)), e.Kind, null, [],

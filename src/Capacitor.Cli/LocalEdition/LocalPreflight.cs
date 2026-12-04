@@ -155,7 +155,7 @@ sealed class LocalPreflight(
         }
     }
 
-    ProfileConfig? TryLoadConfig() => ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(config), out var cfg) ? cfg : null;
+    ProfileConfig? TryLoadConfig() => ConfigMutator.TryLoadEffective(config, out var cfg) ? cfg : null;
 
     void CheckProfiles(ProfileConfig cfg) {
         var endpoints = LocalEndpoints.Read(root);

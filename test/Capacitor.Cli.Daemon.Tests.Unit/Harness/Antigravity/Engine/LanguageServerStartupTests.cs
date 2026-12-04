@@ -57,11 +57,16 @@ public class LanguageServerStartupTests {
             throw new NotSupportedException();
     }
 
+    // A call the deadline cancels finishes on the thread pool, which the Task.Yield() steps can outrun on a busy
+    // runner, so once the clock is past every deadline the task gets real time to settle.
     static async Task Drive(FakeTimeProvider time, Task task) {
         for (var i = 0; i < 2000 && !task.IsCompleted; i++) {
             time.Advance(TimeSpan.FromMilliseconds(250));
             await Task.Yield();
         }
+
+        // The caller asserts the outcome; only settling matters here.
+        try { await task.WaitAsync(TimeSpan.FromSeconds(10)); } catch (Exception) { }
     }
 
     static async Task<AppEngineLaunchException> Failure(Task task, FakeTimeProvider time) {
