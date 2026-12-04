@@ -16,9 +16,6 @@ public class DaemonConfig {
     public string[] AllowedRepoPaths    { get; set; } = [];
     public int      MaxConcurrentAgents { get; set; } = DaemonSettings.DefaultMaxAgents;
 
-    /// <summary>Device management sets <c>max_agents</c>, so a live capacity change is refused.</summary>
-    public bool     MaxAgentsManaged    { get; set; }
-
     /// <summary>The path this daemon's binary was started from, read at process start. The restart poll watches it and
     /// a self-respawn runs it: on Windows <c>kcap update</c> moves the running image elsewhere, so the process's own
     /// path cannot be trusted to name the install afterwards.</summary>
@@ -80,9 +77,17 @@ public class DaemonConfig {
     /// <summary>Where this daemon's kcap configuration lives — a different anchor from
     /// <see cref="Store"/>, which ignores <c>KCAP_CONFIG_DIR</c> by design.</summary>
     public ConfigRoot ConfigRoot {
-        get => field ?? throw new InvalidOperationException($"DaemonConfig.ConfigRoot was never set; pass a {nameof(Core.ConfigRoot)} in from the entry point.");
-        set;
+        get => _configRoot ?? throw new InvalidOperationException($"DaemonConfig.ConfigRoot was never set; pass a {nameof(Core.ConfigRoot)} in from the entry point.");
+        set => _configRoot = value;
     }
+
+    ConfigRoot? _configRoot;
+
+    /// <summary>Whether device management sets this daemon's <c>max_agents</c>, read from the managed file each time
+    /// so a key added while the daemon runs still holds.</summary>
+    public bool ManagesMaxAgents() =>
+        _profiles is { } profiles && _configRoot is { } root
+     && root.Managed.Load().ManagesProfileKey(profiles.Name, "daemon.max_agents");
 
     /// <summary>The local installation's root, so every transport to the server is checked against its registry.</summary>
     public LocalRoot? LocalRoot { get; set; }
