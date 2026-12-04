@@ -57,6 +57,8 @@ public sealed class LateBoundLocalControlOps(Func<ILocalControlOps> bind) : ILoc
     public Task<CommandsQueryReplyDto> QueryCommandsAsync(CommandsQueryDto query, CancellationToken ct) => bind().QueryCommandsAsync(query, ct);
 
     public Task<FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) => bind().QueryFilesAsync(query, ct);
+    public IAsyncEnumerable<LiveReply> WatchReplyAsync(string agentId, CancellationToken ct) =>
+        bind().WatchReplyAsync(agentId, ct);
 }
 
 /// <summary>

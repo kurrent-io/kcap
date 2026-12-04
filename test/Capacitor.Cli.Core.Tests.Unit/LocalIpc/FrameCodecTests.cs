@@ -230,6 +230,24 @@ public class FrameCodecTests {
         var (_, _, got) = FrameCodec.AttachedReadOnly(r);
         await Assert.That(got).IsEmpty();
     }
+
+    [Test]
+    public async Task LiveReply_round_trips_its_item_and_text() {
+        var reply = new LiveReply("msg_1", "Línea uno\nline two");
+
+        var read = await RoundTrip(FrameCodec.LiveReplyFrame(reply));
+
+        await Assert.That(read.Type).IsEqualTo(FrameType.LiveReply);
+        await Assert.That(FrameCodec.ReadLiveReply(read)).IsEqualTo(reply);
+    }
+
+    [Test]
+    public async Task LiveReplyWatch_carries_the_agent_id() {
+        var read = await RoundTrip(LocalFrame.LiveReplyWatch("ab12"));
+
+        await Assert.That(read.Type).IsEqualTo(FrameType.LiveReplyWatch);
+        await Assert.That(read.Text).IsEqualTo("ab12");
+    }
 }
 
 /// Stream that returns at most `chunk` bytes per ReadAsync to simulate partial socket reads.

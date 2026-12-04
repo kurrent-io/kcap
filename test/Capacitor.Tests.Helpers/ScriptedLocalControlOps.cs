@@ -195,6 +195,7 @@ public sealed class ScriptedLocalControlOps : ILocalControlOps {
 
     public Task<FileSearchResult> QueryFilesAsync(FilesQueryDto query, CancellationToken ct) =>
         Task.FromResult(QueryFiles?.Invoke(query) ?? new FileSearchResult([], null));
+    public IAsyncEnumerable<LiveReply> WatchReplyAsync(string agentId, CancellationToken ct) => AsyncEnumerable.Empty<LiveReply>();
 
     public Task<DaemonSettingsAckDto> PutDaemonSettingsAsync(DaemonSettingsPutDto put, CancellationToken ct) {
         Record(_putSettingsPayloads, put, ref _putSettingsCalls);
