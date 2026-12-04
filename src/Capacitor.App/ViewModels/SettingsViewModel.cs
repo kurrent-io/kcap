@@ -159,8 +159,14 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         await _autoResumeSaves.WaitAsync(CancellationToken.None);
         try {
             var value = Volatile.Read(ref _autoResume);
-            await _settings.SaveAutoResumeAsync(value, CancellationToken.None);
-            message = value == Volatile.Read(ref _autoResume) ? "Saved. The daemon reads this when it starts." : null;
+            if (_settings.Manages("daemon.auto_resume")) {
+                var managed = _settings.Load().AutoResume ?? true;
+                if (managed != value) this.RaiseAndSetIfChanged(ref _autoResume, managed, nameof(AutoResume));
+                message = ManagedByOrganization;
+            } else {
+                await _settings.SaveAutoResumeAsync(value, CancellationToken.None);
+                message = value == Volatile.Read(ref _autoResume) ? "Saved. The daemon reads this when it starts." : null;
+            }
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not save auto-resume: {ex.Message}");
             message = SettingsProfileStore.SaveFailureText(ex, "Could not save the setting. Try again.");
@@ -405,7 +411,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     async Task SaveAsync() {
         if (!CanSave) return;
         var capacity = (int)Capacity!.Value;
-        if (_settings.CapacityManaged()) {
+        if (_settings.Manages("daemon.max_agents")) {
             Capacity = _savedCapacity = _settings.Load().MaxAgents ?? DaemonSettings.DefaultMaxAgents;
             Message  = ManagedByOrganization;
             return;

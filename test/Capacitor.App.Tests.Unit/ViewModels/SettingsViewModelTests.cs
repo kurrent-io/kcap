@@ -173,6 +173,19 @@ public class SettingsViewModelTests {
     });
 
     [Test]
+    public Task A_managed_auto_resume_is_not_saved_and_the_toggle_returns() => AvaloniaSession.RunOnUiAsync(async () => {
+        var store = Seed();
+        Config.Manage("""{"profiles":{"work":{"daemon":{"auto_resume":true}}}}""");
+        using var vm = Make(store, Connected());
+
+        vm.AutoResume = false;
+        await WaitUntilAsync(() => vm.AutoResumeMessage is not null);
+
+        await Assert.That(vm.AutoResumeMessage).IsEqualTo("Your organization manages this setting.");
+        await Assert.That(vm.AutoResume).IsTrue();
+    });
+
+    [Test]
     public Task Rename_waits_for_startup_even_when_unreachable() => AvaloniaSession.RunOnUiAsync(async () => {
         var startup = new TaskCompletionSource();
         var service = Connected();
