@@ -220,7 +220,8 @@ internal partial class AgentOrchestrator {
             TranscriptFormat: entry.TranscriptFormat,
             TranscriptPath: entry.TranscriptPath,
             Interruption: entry.State == ResumeState.Interrupted ? entry.LastError : null,
-            AccountDirectory: entry.Launch.AccountDirectory, AccountId: entry.Launch.AccountId, AccountLabel: CurrentAccountLabel(entry.Launch.AccountId, entry.Launch.AccountLabel));
+            AccountDirectory: entry.Launch.AccountDirectory, AccountId: entry.Launch.AccountId, AccountLabel: CurrentAccountLabel(entry.Launch.AccountId, entry.Launch.AccountLabel),
+            KcapSessionId: entry.KcapSessionId);
     }
 
     /// <summary>

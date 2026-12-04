@@ -214,6 +214,18 @@ public class AgentOrchestratorResumeLedgerTests {
     }
 
     [Test]
+    public async Task A_found_session_writes_its_kcap_id_to_the_entry() {
+        await using var orch = Build();
+        var agent = orch.SeedAgentForTest("ledger-kcap", kcapSessionId: "0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d");
+
+        orch.WriteLedger(agent, cmd: null, origin: "server", consent: null);
+        agent.SessionId = "sess";
+        orch.UpdateLedgerSession(agent);
+
+        await Assert.That(orch.ResumeLedger!.TryRead("ledger-kcap")!.KcapSessionId).IsEqualTo("0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d");
+    }
+
+    [Test]
     public async Task A_flow_participant_writes_no_entry() {
         await using var orch = Build();
         var agent = orch.SeedAgentForTest("ledger-flow", LaunchKind.ReviewFlow, flowRunId: "run-1", flowRole: "reviewer");

@@ -669,7 +669,7 @@ internal partial class AgentOrchestrator {
 
             TryWriteLedger(agent.Id, () => entry with {
                 SessionId = agent.SessionId, VendorSession = agent.VendorSession, TranscriptPath = agent.TranscriptPath,
-                UpdatedAt = _time.GetUtcNow()
+                KcapSessionId = agent.KcapSessionId, UpdatedAt = _time.GetUtcNow()
             });
         }
     }
@@ -1868,14 +1868,14 @@ internal partial class AgentOrchestrator {
         var consent = _consentGate.GrantContinue(agentId, input, entry.Launch.ConsentSource ?? "");
 
         var successor = entry with {
-            AgentId = agentId, SessionId = null, VendorSession = null, TranscriptPath = null, Attempts = 0, LastError = null, CreatedAt = _time.GetUtcNow(),
+            AgentId = agentId, SessionId = null, VendorSession = null, TranscriptPath = null, KcapSessionId = null, Attempts = 0, LastError = null, CreatedAt = _time.GetUtcNow(),
             LaunchEpoch = _daemonEpoch,
             InheritedAgentIds = [.. (entry.InheritedAgentIds ?? []), entry.AgentId],
             // The server admits a repeated hand-off begin only for the session it continued the source as.
             Launch = entry.Launch with { HandoffSource = null }
         };
         var launch  = new ResumeLaunch(successor, ResumedWorktree(entry)) { AttemptOf = entry.AgentId, DefersLedger = true, Token = ct };
-        var cmd     = BuildResumeCommand(entry, InterruptedAt(entry), _server.CurrentConnectionId) with { AgentId = agentId, Prompt = prompt, ResumeSessionId = null };
+        var cmd     = BuildResumeCommand(entry, InterruptedAt(entry), _server.CurrentConnectionId) with { AgentId = agentId, Prompt = prompt, ResumeSessionId = null, KcapSessionId = null };
         var outcome = await LaunchAdmittedAsync(cmd, consent, hold, launch, cancel: CancellationToken.None); // the resume's own token ends its start
 
         return launch.Agent is not null && outcome.Kind == CommandOutcomeKind.LaunchExecuted ? launch : null;
@@ -1969,6 +1969,7 @@ internal partial class AgentOrchestrator {
             RequesterDisplay:    launch.RequesterDisplay,
             AcpPermissionPreset: launch.PermissionPreset,
             ResumeSessionId:     entry.VendorSession,
+            KcapSessionId:       entry.KcapSessionId,
             InactivityBoundSeconds: launch.InactivityBoundSeconds,
             PermissionMode:      launch.PermissionMode,
             Title:               launch.Title,

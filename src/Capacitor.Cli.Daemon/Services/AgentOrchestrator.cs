@@ -2541,7 +2541,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             string vendor = "codex",
             string? borrowedSnapshotSource = null,
             bool bridgedSinceStart = false,
-            IHostedAgentRuntime? runtime = null) {
+            IHostedAgentRuntime? runtime = null, string? kcapSessionId = null) {
         var agent = new AgentInstance(
             id, prompt, model, null, "/repo", vendor,
             runtime ?? new PtyHostedAgentRuntime(vendor, pty ?? NoopPtyProcess.Instance, _time),
@@ -2556,7 +2556,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             ActivityClock = activityClock ?? CreateActivityClock(),
             Work = work,
             BorrowedSnapshotSource = borrowedSnapshotSource,
-            BridgedSinceStart = bridgedSinceStart
+            BridgedSinceStart = bridgedSinceStart, KcapSessionId = kcapSessionId
         };
         agent.Status = status;
         if (lastOutputAt is { } lo) agent.LastOutputAt = lo;
