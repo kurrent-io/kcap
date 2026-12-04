@@ -41,7 +41,8 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
     }
     public bool ShowsLegacyLinks => PullRequests is null;
 
-    /// The PARTICIPANTS section; null where the workspace follows no group.
+    /// The group's agents, whose sessions the pane opens; null where the workspace follows no group. The crew bar above
+    /// the composer shows them.
     public GroupParticipantsViewModel? Participants {
         get;
         internal set {
@@ -51,6 +52,9 @@ public sealed partial class WorkContextViewModel : ReactiveObject {
             this.RaisePropertyChanged();
         }
     }
+
+    /// The "Bring in another agent" card of a solo hosted session; null where the session cannot take another agent.
+    public BringInAgentViewModel? BringIn { get; internal set => this.RaiseAndSetIfChanged(ref field, value); }
 
     /// (sessionId, title): a participant's own session, which the workspace shows read-only in place of the chat.
     public event Action<string, string>? LinkedSessionOpened;

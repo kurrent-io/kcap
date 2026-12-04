@@ -471,17 +471,20 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             canCopySession: () => CanCopyTranscript(key));
         GroupChatSession? group = null;
         GroupChatSeam? seam = null;
+        GroupParticipantsViewModel? participants = null;
         if (groupChat is not null) {
             group = new GroupChatSession(_rows, groupChat.Client, groupChat.Lane, groupChat.Availability, time, Log, groupChat.Held)
                 .DisposeWith(_disposables);
             seam = new GroupChatSeam(group, groupChat.Directory);
-            var participants = new GroupParticipantsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor).DisposeWith(_disposables);
-            WorkContext.Participants = participants;
-            ownFeeds = seam.Feeds(ownFeeds, id => groupChat.OpenSession(id, participants.VendorOf(id) ?? _row.Vendor, time, Log),
+            var members = participants = new GroupParticipantsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor).DisposeWith(_disposables);
+            WorkContext.Participants = members;
+            ownFeeds = seam.Feeds(ownFeeds, id => groupChat.OpenSession(id, members.VendorOf(id) ?? _row.Vendor, time, Log),
                 HostedHarnessCatalog.LabelFor, time, Log)!;
             // A listed group reads as one in a session-only chat too, which still sends nothing.
             if (row.Origin != AgentOrigin.Server) input = new GroupChatInput(input, group, groupChat.Client, HostedHarnessCatalog.LabelFor);
         }
+        var turns = group is null || groupChat is null ? null
+            : new GroupTurnsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, text => Chat?.Draft(text), seam).DisposeWith(_disposables);
         Chat = new ChatTabViewModel(
             row.Id, AgentOrigin.Remote, seam?.Session(_session) ?? _session, Observable.Return<string[]?>(null), input,
             uploader ?? new NoAttachmentUploader(), ownFeeds,
@@ -503,8 +506,10 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             InputSending = inputSending,
             Reclaimer = HeapReclaimer.Shared,
             ContinueWith = group is null || groupChat is null || IsSessionOnly ? null : ContinueWithFor(group, groupChat).DisposeWith(_disposables),
-            GroupTurns = group is null || groupChat is null ? null
-                : new GroupTurnsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, text => Chat?.Draft(text), seam).DisposeWith(_disposables),
+            GroupTurns = turns,
+            CrewBar = turns is null || group is null || groupChat is null || participants is null ? null
+                : new GroupCrewBarViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, participants, turns, null,
+                    handle => Chat?.Address(handle), time, GroupCrewBarViewModel.EverySecond()).DisposeWith(_disposables),
         };
         WorkContext.Topics = Chat.Topics;
         WorkContext.Bookmarks = Chat.Bookmarks;

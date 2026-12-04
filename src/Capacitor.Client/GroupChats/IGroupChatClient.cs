@@ -15,6 +15,8 @@ public interface IGroupChatClient {
     Task<GroupChatCall<GroupChatWriteResponseDto>> AcceptOutputAsync(string groupId, Guid turnId, CancellationToken ct);
     /// Runs an unclear or failed turn again.
     Task<GroupChatCall<GroupChatWriteResponseDto>> RetryAsync(string groupId, Guid turnId, CancellationToken ct);
+    /// Ends the conversation: the guests stop and the host carries on as a normal session.
+    Task<GroupChatCall<GroupChatWriteResponseDto>> CloseAsync(string groupId, CancellationToken ct);
     Task<GroupChatCall<GroupChatDetailDto>> GetAsync(string groupId, CancellationToken ct);
     Task<GroupChatCall<GroupChatEntryPageDto>> EntriesAsync(string groupId, string? after, int limit, CancellationToken ct);
 }

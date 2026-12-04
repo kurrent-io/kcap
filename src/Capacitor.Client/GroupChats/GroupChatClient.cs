@@ -41,6 +41,9 @@ public sealed class GroupChatClient(
     public Task<GroupChatCall<GroupChatWriteResponseDto>> RetryAsync(string groupId, Guid turnId, CancellationToken ct) =>
         SendAsync(HttpMethod.Post, ApiRoutes.GroupChatTurnRetry(groupId, turnId), null, Json.GroupChatWriteResponseDto, ct);
 
+    public Task<GroupChatCall<GroupChatWriteResponseDto>> CloseAsync(string groupId, CancellationToken ct) =>
+        SendAsync(HttpMethod.Post, ApiRoutes.GroupChatClose(groupId), null, Json.GroupChatWriteResponseDto, ct);
+
     public Task<GroupChatCall<GroupChatDetailDto>> GetAsync(string groupId, CancellationToken ct) =>
         SendAsync(HttpMethod.Get, ApiRoutes.GroupChat(groupId), null, Json.GroupChatDetailDto, ct);
 

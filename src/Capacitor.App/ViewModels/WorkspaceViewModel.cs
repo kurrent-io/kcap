@@ -417,6 +417,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                 .DisposeWith(_disposables);
             participants = new GroupParticipantsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, invite).DisposeWith(_disposables);
             WorkContext.Participants = participants;
+            WorkContext.BringIn = new BringInAgentViewModel(participants, invite, continueWith).DisposeWith(_disposables);
             _linkedFeeds = (sessionId, vendor) => groupChat.OpenSession(sessionId, vendor, time, LogGroupChat);
         }
         // An open subagent belongs to the transcript it was opened from.
@@ -558,6 +559,9 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                     : new GroupChatInput(input, group, groupChat.Client, HostedHarnessCatalog.LabelFor,
                         PinnedDaemon(daemon, groupChat).Select(d => (IReadOnlyDictionary<string, string[]>?)d?.HostedVendorCapabilities), invite);
                 if (groupInput is not null) input = groupInput;
+                var turns = group is null || groupChat is null ? null
+                    : new GroupTurnsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, text => Chat?.Draft(text), seam)
+                        .DisposeWith(_disposables);
                 Chat = new ChatTabViewModel(
                     agentId, daemon, input, uploader, projection, opener, time, permissions, runs, note, seam?.SessionIds(sessionIds) ?? sessionIds,
                     localDaemonOnAppServer, planActivity, OpenCard, drafts, transcripts,
@@ -579,9 +583,10 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                                 : null), groupInput?.Participants, groupInput is null ? null : groupInput.Pick)
                         .DisposeWith(_disposables),
                     ContinueWith = continueWith,
-                    GroupTurns = group is null || groupChat is null ? null
-                        : new GroupTurnsViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, text => Chat?.Draft(text), seam)
-                            .DisposeWith(_disposables),
+                    GroupTurns = turns,
+                    CrewBar = turns is null || group is null || groupChat is null || participants is null ? null
+                        : new GroupCrewBarViewModel(group, groupChat.Client, HostedHarnessCatalog.LabelFor, participants, turns, invite,
+                            handle => Chat?.Address(handle), time, GroupCrewBarViewModel.EverySecond()).DisposeWith(_disposables),
                 };
                 Chat.Tasks.RunOpened += OpenSubagent;
                 _disposables.Add(Disposable.Create(() => Chat.Tasks.RunOpened -= OpenSubagent));

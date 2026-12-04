@@ -13,5 +13,4 @@ public sealed class WorkContextLayout : ReactiveObject {
 
     public bool SessionExpanded { get; set => this.RaiseAndSetIfChanged(ref field, value); }
 
-    public bool ParticipantsExpanded { get; set => this.RaiseAndSetIfChanged(ref field, value); } = true;
 }

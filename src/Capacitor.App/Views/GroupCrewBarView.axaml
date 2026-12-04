@@ -1,0 +1,183 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:gc="clr-namespace:Capacitor.App.ViewModels.GroupChats"
+             xmlns:views="clr-namespace:Capacitor.App.Views"
+             x:Class="Capacitor.App.Views.GroupCrewBarView"
+             x:DataType="gc:GroupCrewBarViewModel">
+    <UserControl.Resources>
+        <DataTemplate x:Key="CrewMenuEntry" DataType="gc:CrewMenuItem">
+            <Panel>
+                <TextBlock Classes="eyebrow" Text="{Binding Label}" IsVisible="{Binding IsCaption}" Margin="10,6,10,2" />
+                <Button Classes="kcapGhost" Classes.kcapDanger="{Binding IsDanger}" IsVisible="{Binding IsAction}"
+                        Content="{Binding Label}" Command="{Binding Command}" Click="OnMenuItemClick"
+                        HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,7"
+                        FontSize="{StaticResource KcapFontSizeBody}" />
+            </Panel>
+        </DataTemplate>
+    </UserControl.Resources>
+    <UserControl.Styles>
+        <!-- A chip: the main's is green with a ring on its glyph; a guest's carries a lock. -->
+        <Style Selector="Border.crewChip">
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
+            <Setter Property="Height" Value="28" />
+        </Style>
+        <Style Selector="Border.crewChip.main">
+            <Setter Property="Background" Value="{StaticResource KcapSuccessDimBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSuccessBrush}" />
+        </Style>
+        <Style Selector="Border.crewChip.attention">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapWarningBrush}" />
+        </Style>
+        <Style Selector="Border.crewChip.failure">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapDangerBrush}" />
+        </Style>
+        <Style Selector="Button.crewChipBody">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="8,0" />
+            <Setter Property="VerticalAlignment" Value="Stretch" />
+            <Setter Property="VerticalContentAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Button.crewChipBody /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.crewChipBody:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapBorderBrush}" />
+        </Style>
+        <Style Selector="Border.crewRing">
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="BorderThickness" Value="0" />
+            <Setter Property="Padding" Value="2" />
+        </Style>
+        <Style Selector="Border.crewRing.main">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSuccessBrush}" />
+            <Setter Property="BorderThickness" Value="1.5" />
+        </Style>
+        <Style Selector="TextBlock.kcapStatusWord.attention">
+            <Setter Property="Foreground" Value="{StaticResource KcapWarningBrush}" />
+        </Style>
+        <Style Selector="TextBlock.kcapStatusWord.failure">
+            <Setter Property="Foreground" Value="{StaticResource KcapDangerBrush}" />
+        </Style>
+        <Style Selector="TextBlock.kcapStatusWord.active">
+            <Setter Property="Foreground" Value="{StaticResource KcapActivityBrush}" />
+        </Style>
+        <Style Selector="TextBlock.crewMain">
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
+            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="Foreground" Value="{StaticResource KcapSuccessBrush}" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+    </UserControl.Styles>
+
+    <StackPanel Spacing="6">
+        <!-- A choice the owner confirms before it is made. -->
+        <Border x:Name="CrewConfirm" Classes="composerTrayCard" Padding="13,10" IsVisible="{Binding HasPending}">
+            <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="8">
+                <StackPanel Spacing="2" VerticalAlignment="Center">
+                    <TextBlock Text="{Binding Pending.Title, FallbackValue=''}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                               Foreground="{StaticResource KcapTextBrush}" TextWrapping="Wrap" />
+                    <TextBlock Text="{Binding Pending.Body, FallbackValue=''}" FontSize="{StaticResource KcapFontSizeSmall}"
+                               Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
+                </StackPanel>
+                <Button x:Name="CrewConfirmCancel" Grid.Column="1" Classes="kcapGhost" Content="Cancel" Command="{Binding CancelConfirmCommand}"
+                        Height="26" Padding="10,0" VerticalAlignment="Center" VerticalContentAlignment="Center" />
+                <Button x:Name="CrewConfirmButton" Grid.Column="2" Classes="kcapPrimary" Classes.kcapDangerFill="{Binding Pending.IsDanger, FallbackValue=False}"
+                        Content="{Binding Pending.ConfirmLabel, FallbackValue=''}" Command="{Binding Pending.Confirm, FallbackValue={x:Null}}"
+                        Height="26" Padding="12,0" VerticalAlignment="Center" VerticalContentAlignment="Center" FontWeight="SemiBold" />
+            </Grid>
+        </Border>
+
+        <TextBlock x:Name="CrewNotice" Text="{Binding Notice}" IsVisible="{Binding HasNotice}" FontSize="{StaticResource KcapFontSizeSmall}"
+                   Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+
+        <Grid ColumnDefinitions="*,Auto,Auto" ColumnSpacing="6">
+            <ItemsControl x:Name="CrewChips" ItemsSource="{Binding Items}" ClipToBounds="True">
+                <ItemsControl.ItemsPanel>
+                    <ItemsPanelTemplate>
+                        <views:CrewBarPanel Spacing="6" />
+                    </ItemsPanelTemplate>
+                </ItemsControl.ItemsPanel>
+                <ItemsControl.DataTemplates>
+                    <DataTemplate DataType="gc:CrewChip">
+                        <Border Classes="crewChip" Classes.main="{Binding IsMain}" Classes.attention="{Binding NeedsOwner}"
+                                Classes.failure="{Binding HasFailed}" ToolTip.Tip="{Binding Detail}">
+                            <StackPanel Orientation="Horizontal">
+                                <Button Classes="crewChipBody" AutomationProperties.Name="{Binding AccessibleName}" MaxWidth="260">
+                                    <StackPanel Orientation="Horizontal" Spacing="6">
+                                        <Border Classes="crewRing" Classes.main="{Binding IsMain}" VerticalAlignment="Center">
+                                            <ContentControl AutomationProperties.AccessibilityView="Raw"
+                                                            Content="{Binding Vendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=14}" />
+                                        </Border>
+                                        <TextBlock Text="{Binding Label}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                                                   Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
+                                        <TextBlock Classes="crewMain" Text="MAIN" IsVisible="{Binding IsMain}" />
+                                        <views:AppIcon Kind="Lock" Size="11" IsVisible="{Binding IsGuest}" VerticalAlignment="Center"
+                                                       Foreground="{StaticResource KcapMutedBrush}" ToolTip.Tip="Read-only guest" />
+                                        <Ellipse Width="7" Height="7" Fill="{StaticResource KcapActivityBrush}" IsVisible="{Binding IsActive}"
+                                                 VerticalAlignment="Center" />
+                                        <TextBlock Classes="kcapStatusWord" Classes.active="{Binding IsActive}" Classes.attention="{Binding NeedsOwner}"
+                                                   Classes.failure="{Binding HasFailed}" Text="{Binding StatusText}" TextTrimming="CharacterEllipsis" />
+                                    </StackPanel>
+                                    <Button.Flyout>
+                                        <Flyout Placement="TopEdgeAlignedLeft" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel" Opened="OnMenuOpened">
+                                            <StackPanel Spacing="2" Margin="6" MinWidth="220" MaxWidth="360">
+                                                <TextBlock Text="{Binding Detail}" IsVisible="{Binding Detail, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
+                                                           FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
+                                                           TextWrapping="Wrap" Margin="10,4,10,6" />
+                                                <ItemsControl ItemsSource="{Binding Menu}" ItemTemplate="{StaticResource CrewMenuEntry}" />
+                                            </StackPanel>
+                                        </Flyout>
+                                    </Button.Flyout>
+                                </Button>
+                                <Button Classes="kcapGhost" IsVisible="{Binding ShowsStop}" Command="{Binding StopCommand}"
+                                        AutomationProperties.Name="{Binding StopName}" ToolTip.Tip="{Binding StopName}"
+                                        Width="24" Height="24" Padding="0" Margin="0,0,2,0" VerticalAlignment="Center"
+                                        HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                                    <views:AppIcon Kind="Square" Size="10" />
+                                </Button>
+                            </StackPanel>
+                        </Border>
+                    </DataTemplate>
+                    <DataTemplate DataType="gc:CrewIdleSummary">
+                        <Button Classes="kcapChip" Height="28" Padding="10,0" VerticalContentAlignment="Center"
+                                AutomationProperties.Name="{Binding AccessibleName}">
+                            <TextBlock Text="{Binding Label}" FontSize="{StaticResource KcapFontSizeBody}" VerticalAlignment="Center" />
+                            <Button.Flyout>
+                                <Flyout Placement="TopEdgeAlignedLeft" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel" Opened="OnMenuOpened">
+                                    <ItemsControl Margin="6" MinWidth="220" ItemsSource="{Binding Menu}" ItemTemplate="{StaticResource CrewMenuEntry}" />
+                                </Flyout>
+                            </Button.Flyout>
+                        </Button>
+                    </DataTemplate>
+                </ItemsControl.DataTemplates>
+            </ItemsControl>
+
+            <Button x:Name="CrewInviteButton" Grid.Column="1" Classes="kcapChip" IsVisible="{Binding CanInvite}"
+                    AutomationProperties.Name="Invite another agent" ToolTip.Tip="Invite another agent to answer questions"
+                    Width="28" Height="28" Padding="0" HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                <views:AppIcon Kind="Plus" Size="14" />
+                <Button.Flyout>
+                    <Flyout Placement="TopEdgeAlignedRight" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel">
+                        <views:InviteGuestView DataContext="{Binding Invite}" />
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+
+            <Button x:Name="CrewMoreButton" Grid.Column="2" Classes="kcapChip" AutomationProperties.Name="Conversation actions"
+                    ToolTip.Tip="{Binding SharingNote}" Width="28" Height="28" Padding="0"
+                    HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
+                <views:AppIcon Kind="Ellipsis" Size="14" />
+                <Button.Flyout>
+                    <Flyout Placement="TopEdgeAlignedRight" VerticalOffset="-6" FlyoutPresenterClasses="kcapPanel" Opened="OnMenuOpened">
+                        <ItemsControl Margin="6" MinWidth="220" ItemsSource="{Binding MoreMenu}" ItemTemplate="{StaticResource CrewMenuEntry}" />
+                    </Flyout>
+                </Button.Flyout>
+            </Button>
+        </Grid>
+    </StackPanel>
+
+</UserControl>

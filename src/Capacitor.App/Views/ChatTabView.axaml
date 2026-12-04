@@ -1132,33 +1132,9 @@
                     </ItemsControl>
                 </ScrollViewer>
 
-                <!-- The group's turns, above the queue: both are messages on their way to an agent. -->
-                <Panel Grid.Row="2" Margin="0,0,0,8" IsVisible="{Binding GroupTurns.HasRows, FallbackValue=False}" IsHitTestVisible="False">
-                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
-                </Panel>
-                <Border x:Name="GroupTurnsStrip" Classes="composerTrayCard" Grid.Row="2" Margin="0,0,0,8" Padding="13,10"
-                        IsVisible="{Binding GroupTurns.HasRows, FallbackValue=False}">
-                    <ItemsControl x:Name="GroupTurnsList" ItemsSource="{Binding GroupTurns.Rows}">
-                        <ItemsControl.ItemTemplate>
-                            <DataTemplate x:DataType="gc:GroupTurnRow">
-                                <Grid Margin="0,2" ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="8">
-                                    <Ellipse Width="8" Height="8" VerticalAlignment="Center" Fill="{StaticResource KcapActivityBrush}"
-                                             IsVisible="{Binding IsRunning}" />
-                                    <TextBlock Grid.Column="1" Text="{Binding Text}" FontSize="{StaticResource KcapFontSizeBody}" TextWrapping="Wrap"
-                                               VerticalAlignment="Center" Foreground="{StaticResource KcapMutedBrush}" />
-                                    <Button Grid.Column="2" Classes="kcapGhost" Content="{Binding ActionLabel}" Command="{Binding ActCommand}"
-                                            AutomationProperties.Name="{Binding ActionName}"
-                                            IsVisible="{Binding HasAction}" Height="24" Padding="10,0" VerticalContentAlignment="Center"
-                                            FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
-                                    <Button Grid.Column="3" Classes="kcapGhost" Content="{Binding FallbackLabel}" Command="{Binding FallbackCommand}"
-                                            AutomationProperties.Name="{Binding FallbackName}"
-                                            IsVisible="{Binding HasFallback}" Height="24" Padding="10,0" VerticalContentAlignment="Center"
-                                            FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold" />
-                                </Grid>
-                            </DataTemplate>
-                        </ItemsControl.ItemTemplate>
-                    </ItemsControl>
-                </Border>
+                <!-- The group's agents and their turns, above the queue: both are messages on their way to an agent. -->
+                <views:GroupCrewBarView x:Name="CrewBar" Grid.Row="2" Margin="0,0,0,8" DataContext="{Binding CrewBar}"
+                                        IsVisible="{Binding IsShown, FallbackValue=False}" />
 
                 <Panel Grid.Row="3" Margin="0,0,0,8" IsVisible="{Binding HasQueuedMessages}" IsHitTestVisible="False">
                     <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />

@@ -725,7 +725,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     /// empty chat the band under it leaves rather than reserving the space, unless it still holds
     /// messages the user can act on.
     public bool ShowsComposerBand =>
-        HasQueuedMessages || HasDeliveryNotices || Held is { HasItems: true } || GroupTurns is { HasRows: true }
+        HasQueuedMessages || HasDeliveryNotices || Held is { HasItems: true } || GroupTurns is { HasRows: true } || CrewBar is { IsShown: true }
         || !(ShowsNotResumedNotice && _input.Availability != SendAvailability.Ready);
 
     UsageLimitNoticeDto? _usageLimit;
@@ -801,6 +801,27 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer, IAskAboutThis 
     }
 
     readonly GroupTurnsViewModel? _groupTurns;
+
+    /// The crew bar above the composer while this session is a group; it shows the group's turns, so the turn lines do not.
+    public GroupCrewBarViewModel? CrewBar {
+        get => _crewBar;
+        init {
+            _crewBar = value;
+            if (value is null) return;
+            value.WhenAnyValue(b => b.IsShown)
+                .Subscribe(_ => this.RaisePropertyChanged(nameof(ShowsComposerBand)))
+                .DisposeWith(_disposables);
+        }
+    }
+
+    readonly GroupCrewBarViewModel? _crewBar;
+
+    /// Addresses the next message: "@handle " leads the composer, once.
+    public void Address(string handle) {
+        var mention = $"@{handle} ";
+        if (!_composerText.StartsWith(mention, StringComparison.Ordinal)) ComposerText = mention + _composerText;
+        Drafted?.Invoke();
+    }
 
     /// The group composer, while this chat's sends can go to a group.
     public GroupChatInput? GroupInput => _input as GroupChatInput;
