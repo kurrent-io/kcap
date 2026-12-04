@@ -27,7 +27,7 @@ internal static class AntigravityModelIds {
             var (id, label) = rows[i];
             var option = variants[i] is { } variant
                 ? new VendorModelOption(variant.Base, variant.Name,
-                    [.. Levels.Select(l => l.Level).Where(level => variants.Any(v => v?.Base == variant.Base && v?.Level == level))])
+                    [.. Levels.Select(l => l.Level).Where(level => variants.Any(v => v is { } other && other.Base == variant.Base && other.Level == level))])
                 // A row labelled by its id alone says nothing about effort.
                 : new VendorModelOption(id, label, anyVariant && label != id ? [] : null);
 

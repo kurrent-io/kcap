@@ -117,8 +117,15 @@ public static class HostedHarnessCatalog {
     public static readonly IReadOnlyList<string> EffortLadder = ["low", "medium", "high", "xhigh", "max"];
 
     /// The levels to offer for a model: the ones <paramref name="listed"/> names for it, else the whole ladder.
-    public static IReadOnlyList<string> EffortsFor(IReadOnlyList<ModelChoice> listed, string model) =>
-        listed.FirstOrDefault(m => string.Equals(m.Slug, model, StringComparison.OrdinalIgnoreCase))?.Efforts ?? EffortLadder;
+    /// An effort-suffixed id the list does not hold takes its base entry's levels.
+    public static IReadOnlyList<string> EffortsFor(IReadOnlyList<ModelChoice> listed, string model) {
+        var entry = Find(model);
+        if (entry is null && EffortLadder.FirstOrDefault(level => model.EndsWith($"-{level}", StringComparison.Ordinal)) is { } suffix)
+            entry = Find(model[..^(suffix.Length + 1)]);
+        return entry?.Efforts ?? EffortLadder;
+
+        ModelChoice? Find(string id) => listed.FirstOrDefault(m => string.Equals(m.Slug, id, StringComparison.Ordinal));
+    }
 
     /// Shared chip/flyout word for "omit from the wire — let the harness decide". Not "Auto":
     /// that label is Claude's permission mode, a different control.
