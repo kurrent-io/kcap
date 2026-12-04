@@ -16,23 +16,27 @@
         </DataTemplate>
     </UserControl.Resources>
     <UserControl.Styles>
-        <!-- A chip: the main's is green with a ring on its glyph; a guest's carries a lock. -->
+        <!-- A chip: the main's is tinted green with a ring on its glyph; a guest's carries a lock. The chip, not its
+             button, paints the hover, and clips its children, so nothing overdraws the rounded border. -->
         <Style Selector="Border.crewChip">
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
+            <Setter Property="ClipToBounds" Value="True" />
             <Setter Property="Height" Value="28" />
         </Style>
         <Style Selector="Border.crewChip.main">
             <Setter Property="Background" Value="{StaticResource KcapSuccessDimBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapSuccessBrush}" />
         </Style>
         <Style Selector="Border.crewChip.attention">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapWarningBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapWarningDimBrush}" />
         </Style>
         <Style Selector="Border.crewChip.failure">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapDangerBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapDangerDimBrush}" />
+        </Style>
+        <Style Selector="Border.crewChip:pointerover">
+            <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
         </Style>
         <Style Selector="Button.crewChipBody">
             <Setter Property="Background" Value="Transparent" />
@@ -41,11 +45,10 @@
             <Setter Property="VerticalAlignment" Value="Stretch" />
             <Setter Property="VerticalContentAlignment" Value="Center" />
         </Style>
-        <Style Selector="Button.crewChipBody /template/ ContentPresenter#PART_ContentPresenter">
+        <Style Selector="Button.crewChipBody /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.crewChipBody:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.crewChipBody:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
-        </Style>
-        <Style Selector="Button.crewChipBody:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapBorderBrush}" />
         </Style>
         <Style Selector="Border.crewRing">
             <Setter Property="CornerRadius" Value="999" />
@@ -54,7 +57,7 @@
         </Style>
         <Style Selector="Border.crewRing.main">
             <Setter Property="BorderBrush" Value="{StaticResource KcapSuccessBrush}" />
-            <Setter Property="BorderThickness" Value="1.5" />
+            <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector="TextBlock.kcapStatusWord.attention">
             <Setter Property="Foreground" Value="{StaticResource KcapWarningBrush}" />
@@ -67,7 +70,7 @@
         </Style>
         <Style Selector="TextBlock.crewMain">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
-            <Setter Property="FontWeight" Value="Bold" />
+            <Setter Property="FontWeight" Value="SemiBold" />
             <Setter Property="Foreground" Value="{StaticResource KcapSuccessBrush}" />
             <Setter Property="VerticalAlignment" Value="Center" />
         </Style>
