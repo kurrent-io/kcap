@@ -587,6 +587,84 @@ public class McpSessionsServerTests : IDisposable {
         }
     }
 
+    static string TurnRows(int from, int count) =>
+        "[" + string.Join(",", Enumerable.Range(from, count).Select(i => $$"""{"turn_index":{{i}},"user_prompt":"p{{i}}","assistant_text":"r{{i}}"}""")) + "]";
+
+    static JsonObject ToolJson(JsonNode response) => JsonNode.Parse(response["result"]!["content"]![0]!["text"]!.GetValue<string>())!.AsObject();
+
+    [Test]
+    public async Task List_turns_wraps_the_page_a_paging_server_returns() {
+        _server.Given(Request.Create().WithPath("/api/sessions/abc/turns").WithParam("last", "2").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader(ListTurnsTool.TotalCountHeader, "50").WithBody(TurnRows(48, 2)));
+
+        using var proc = SpawnMcpServer();
+        try {
+            var page = ToolJson(await SendRequest(proc, ToolsCallRequest(4, "list_turns", new JsonObject { ["session_id"] = "abc", ["last"] = 2 })));
+
+            await Assert.That(page["total_turns"]!.GetValue<int>()).IsEqualTo(50);
+            await Assert.That(page["offset"]!.GetValue<int>()).IsEqualTo(48);
+            await Assert.That(page["turns"]![1]!["assistant_text"]!.GetValue<string>()).IsEqualTo("r49");
+        } finally {
+            await ShutdownAsync(proc);
+        }
+    }
+
+    /// <summary>A server that predates paging ignores the parameters and sends every turn.</summary>
+    [Test]
+    public async Task List_turns_cuts_the_page_from_a_server_that_sends_every_turn() {
+        _server.Given(Request.Create().WithPath("/api/sessions/abc/turns").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody(TurnRows(0, 50)));
+
+        using var proc = SpawnMcpServer();
+        try {
+            var page = ToolJson(await SendRequest(proc, ToolsCallRequest(4, "list_turns", new JsonObject { ["session_id"] = "abc", ["last"] = 1 })));
+
+            await Assert.That(page["total_turns"]!.GetValue<int>()).IsEqualTo(50);
+            await Assert.That(page["turns"]!.AsArray().Count).IsEqualTo(1);
+            await Assert.That(page["turns"]![0]!["turn_index"]!.GetValue<int>()).IsEqualTo(49);
+        } finally {
+            await ShutdownAsync(proc);
+        }
+    }
+
+    [Test]
+    public async Task Get_session_summary_carries_the_turn_count() {
+        _server.Given(Request.Create().WithPath("/api/sessions/abc/recap").WithParam("chain", "false").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("""[{"type":"whats_done","content":"did X"}]"""));
+        _server.Given(Request.Create().WithPath("/api/sessions/abc/turns").WithParam("last", "1").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader(ListTurnsTool.TotalCountHeader, "57").WithBody(TurnRows(56, 1)));
+
+        using var proc = SpawnMcpServer();
+        try {
+            var summary = ToolJson(await SendRequest(proc, ToolsCallRequest(4, "get_session_summary", new JsonObject { ["session_id"] = "abc" })));
+
+            await Assert.That(summary["turn_count"]!.GetValue<int>()).IsEqualTo(57);
+        } finally {
+            await ShutdownAsync(proc);
+        }
+    }
+
+    /// <summary>An older server answers from_end with the first page, which must not pass for the last.</summary>
+    [Test]
+    public async Task Get_session_transcript_from_end_on_a_server_that_ignores_it_is_a_tool_error() {
+        _server.Given(Request.Create().WithPath("/api/sessions/abc/transcript").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"total_events":900,"events":[{"event_index":1}],"truncated":true}"""));
+
+        using var proc = SpawnMcpServer();
+        try {
+            var args     = new JsonObject { ["session_id"] = "abc", ["from_end"] = true, ["limit"] = 5 };
+            var response = await SendRequest(proc, ToolsCallRequest(4, "get_session_transcript", args));
+
+            await Assert.That(response["result"]?["isError"]?.GetValue<bool>()).IsTrue();
+            await Assert.That(response["result"]!["content"]![0]!["text"]!.GetValue<string>()).IsEqualTo(McpSessionsServer.FromEndUnsupportedMessage);
+
+            var hits = _server.FindLogEntries(Request.Create().WithPath("/api/sessions/abc/transcript").UsingGet());
+            await Assert.That(hits[0].RequestMessage.RawQuery ?? "").Contains("from_end=true");
+        } finally {
+            await ShutdownAsync(proc);
+        }
+    }
+
     /// <summary>
     /// Writes a non-expired token to the per-test config dir's token store so the
     /// send-path handler attaches a Bearer header. Exercises the long-lived-server

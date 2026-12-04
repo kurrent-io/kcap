@@ -14,10 +14,10 @@ Search and recall past kcap sessions from inside the agent.
 |------|-------------|
 | `search_sessions` | Keyword (one to three terms or identifiers) + author search over past sessions (and subagent transcripts), defaulted to the cwd's repo |
 | `list_repo_sessions` | List the sessions you can see on a repository or on all of them: running ones first, or those worked on in a period |
-| `get_session_summary` | Concise `summary_text` + `plan` + `declared_plans` + `work_items` for a session |
-| `list_turns` | Per-turn prose outline for a session |
-| `get_turn` | One turn's full transcript, by session id and turn index |
-| `get_session_transcript` | Speaker-tagged transcript window, with `around_event` drill-in for search hits |
+| `get_session_summary` | Concise `summary_text` + `plan` + `turn_count` + `declared_plans` + `work_items` for a session |
+| `list_turns` | Per-turn prose outline for a session, a page at a time (`last: N` for the latest turns) |
+| `get_turn` | One turn's full transcript, by session id and turn index (`-1` for the last) |
+| `get_session_transcript` | Speaker-tagged transcript window, with `around_event` drill-in for search hits and `from_end` for the latest messages |
 | `list_repo_plans` | List a repository's declared plans you can see, most recently touched first |
 | `get_declared_plans` | A plan's documents and full task list, by `plan_id` or `session_id` |
 | `get_session_evals` | Eval state and scores for up to 25 sessions by id; works on every plan |
