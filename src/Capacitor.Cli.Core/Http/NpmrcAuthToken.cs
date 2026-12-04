@@ -3,7 +3,8 @@ using System.Text;
 namespace Capacitor.Cli.Core.Http;
 
 /// <summary>The bearer token npm itself sends a request: the user config's <c>//host/path/:_authToken</c> entry
-/// with the longest path covering the request's URL, its <c>${VAR}</c> references expanded, sent only over https.</summary>
+/// with the longest path covering the request's URL, its last assignment winning and its <c>${VAR}</c> references
+/// expanded, sent only over https.</summary>
 public static class NpmrcAuthToken {
     const string Suffix = ":_authToken";
 
@@ -22,9 +23,8 @@ public static class NpmrcAuthToken {
     public static string? Find(Uri request, string npmrc, Func<string, string?> env) {
         if (request.Scheme != Uri.UriSchemeHttps) return null;
 
-        var    target  = AsDirectory($"//{request.Authority}{request.AbsolutePath}");
-        string? token  = null;
-        var    matched = -1;
+        var target = AsDirectory($"//{request.Authority}{request.AbsolutePath}");
+        var scopes = new Dictionary<string, string>();
 
         foreach (var raw in npmrc.Split('\n')) {
             var line   = raw.Trim();
@@ -35,17 +35,16 @@ public static class NpmrcAuthToken {
             if (!key.StartsWith("//", StringComparison.Ordinal) || !key.EndsWith(Suffix, StringComparison.Ordinal)) continue;
 
             var scope = HostLowered(AsDirectory(key[..^Suffix.Length]));
-            if (scope.Length <= matched || !target.StartsWith(scope, StringComparison.Ordinal)) continue;
-
-            // An empty token gives way to a shorter path's, as in npm.
-            var value = Expand(Unquote(line[(equals + 1)..].Trim()), env);
-            if (value is "") continue;
-
-            token   = value;
-            matched = scope.Length;
+            if (target.StartsWith(scope, StringComparison.Ordinal)) scopes[scope] = line[(equals + 1)..];
         }
 
-        return token;
+        foreach (var (_, raw) in scopes.OrderByDescending(s => s.Key.Length)) {
+            var value = Expand(ValueOf(raw), env);
+            // An empty token gives way to a shorter path's, as in npm.
+            if (value is not "") return value;
+        }
+
+        return null;
     }
 
     // An unset ${VAR} stops npm with an error, so it yields no token here; ${VAR?} reads as empty.
@@ -74,8 +73,20 @@ public static class NpmrcAuthToken {
         return scope[..slash].ToLowerInvariant() + scope[slash..];
     }
 
-    static string Unquote(string value) =>
-        value.Length >= 2 && value[0] is '"' or '\'' && value[^1] == value[0] ? value[1..^1] : value;
+    // As npm's ini parser: a quoted value is taken whole; otherwise an unescaped ; or # starts a comment.
+    static string ValueOf(string raw) {
+        var value = raw.Trim();
+        if (value.Length >= 2 && value[0] is '"' or '\'' && value[^1] == value[0]) return value[1..^1];
+
+        var unescaped = new StringBuilder();
+        for (var i = 0; i < value.Length; i++) {
+            if (value[i] is ';' or '#') break;
+            if (value[i] == '\\' && i + 1 < value.Length && value[i + 1] is '\\' or ';' or '#') i++;
+            unescaped.Append(value[i]);
+        }
+
+        return unescaped.ToString().Trim();
+    }
 
     static string? Named(string? value) => string.IsNullOrWhiteSpace(value) ? null : value;
 }

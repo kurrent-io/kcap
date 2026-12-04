@@ -3,7 +3,8 @@ using Capacitor.Cli.Core.Http;
 namespace Capacitor.Cli.Core.Tests.Unit.Http;
 
 /// <summary>The token is the one npm would send the request: the most specific matching entry holding a token,
-/// with its environment references expanded; hosts match in any case, paths exactly, and no token goes over http.</summary>
+/// read as npm reads the file: the last assignment to a key wins, and an unquoted ; or # starts a comment;
+/// its environment references expanded; hosts match in any case, paths exactly, and no token goes over http.</summary>
 public class NpmrcAuthTokenTests {
     static string? Env(string name) => name == "NPM_TOKEN" ? "from-env" : null;
 
@@ -31,6 +32,12 @@ public class NpmrcAuthTokenTests {
     [Arguments("http://localhost:4873/", "//localhost:4873/:_authToken=loopback", null)]
     [Arguments("https://npm.example.com/", "; //npm.example.com/:_authToken=commented", null)]
     [Arguments("https://npm.example.com/", "_authToken=unscoped", null)]
+    [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=old\n//npm.example.com/:_authToken=new", "new")]
+    [Arguments("https://npm.example.com/repo/", "//npm.example.com/:_authToken=host\n//npm.example.com/repo/:_authToken=old\n//npm.example.com/repo/:_authToken=", "host")]
+    [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=secret ; rotated", "secret")]
+    [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=secret#note", "secret")]
+    [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=a\\;b\\#c", "a;b#c")]
+    [Arguments("https://npm.example.com/", "//npm.example.com/:_authToken=\"a;b#c\"", "a;b#c")]
     public async Task The_most_specific_entry_for_the_registry_supplies_the_token(string registry, string npmrc, string? expected) =>
         await Assert.That(NpmrcAuthToken.Find(new Uri(registry), npmrc, Env)).IsEqualTo(expected);
 }
