@@ -133,13 +133,16 @@ public sealed class GroupTurnsViewModel : ReactiveObject, IDisposable {
             foreach (var participant in detail.Participants)
                 if (!participant.IsHost && participant.State == GroupChatStates.Failed)
                     rows.Add(new($"join:{participant.ParticipantId}", GroupChatCopy.JoinFailed(name(participant)), null, false,
-                        () => Task.CompletedTask));
+                        () => Task.CompletedTask) { ParticipantId = participant.ParticipantId });
             // A guest's question runs beside the main's work, so it neither queues a turn nor waits behind one.
             var anotherRunning = detail.Turns.Any(t => t.State == GroupChatStates.Running && t.Kind is not (GroupChatTurnKinds.Introduce or GroupChatTurnKinds.Ask));
             var ordered = detail.Turns.OrderBy(t => t.RequestedAt).ToList();
             for (var i = 0; i < ordered.Count; i++) {
                 var ahead = RunningAhead(detail, ordered, i, name);
-                if (RowOf(state, ordered[i], anotherRunning, ahead, name) is { } row && !_dismissed.Contains(row.Key) && !_handedOff.Contains(row.Key)) rows.Add(row);
+                if (RowOf(state, ordered[i], anotherRunning, ahead, name) is { } row && !_dismissed.Contains(row.Key) && !_handedOff.Contains(row.Key)) {
+                    row.ParticipantId = ordered[i].ParticipantId;
+                    rows.Add(row);
+                }
             }
         }
         Rows = rows;

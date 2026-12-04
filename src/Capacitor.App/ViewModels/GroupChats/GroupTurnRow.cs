@@ -21,6 +21,8 @@ public sealed class GroupTurnRow : ReactiveObject {
     }
 
     public string Key { get; }
+    /// The agent the line is about.
+    public string? ParticipantId { get; internal set; }
     public string Text { get; }
     public string? ActionLabel { get; }
     public string? ActionName { get; }

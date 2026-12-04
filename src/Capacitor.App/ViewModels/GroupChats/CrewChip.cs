@@ -24,7 +24,15 @@ public sealed class CrewChip(string participantId) : ReactiveObject {
     public string StopName => $"Stop {Label}";
     /// The full sentence behind the status, a refusal among them.
     public string? Detail { get; internal set => this.RaiseAndSetIfChanged(ref field, value); }
-    public IReadOnlyList<CrewMenuItem> Menu { get; internal set => this.RaiseAndSetIfChanged(ref field, value); } = [];
+    public IReadOnlyList<CrewMenuItem> Menu { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = [];
+
+    /// When its running turn started counting, and whether that turn is a question; null while nothing runs.
+    internal (DateTimeOffset Since, bool IsAsk)? Clock { get; set; }
+
+    /// Replaces the menu only when it reads differently, so an open one keeps its entries.
+    internal void SetMenu(IReadOnlyList<CrewMenuItem> menu) {
+        if (!CrewMenuItem.SameMenu(menu, Menu)) Menu = menu;
+    }
 
     public string AccessibleName => $"{Label}, {(IsMain ? "main agent" : "read-only guest")}, {StatusText}";
 

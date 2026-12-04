@@ -85,7 +85,7 @@
                 </StackPanel>
                 <Button x:Name="CrewConfirmCancel" Grid.Column="1" Classes="kcapGhost" Content="Cancel" Command="{Binding CancelConfirmCommand}"
                         Height="26" Padding="10,0" VerticalAlignment="Center" VerticalContentAlignment="Center" />
-                <Button x:Name="CrewConfirmButton" Grid.Column="2" Classes="kcapPrimary" Classes.kcapDangerFill="{Binding Pending.IsDanger, FallbackValue=False}"
+                <Button x:Name="CrewConfirmButton" Grid.Column="2" Classes.kcapPrimary="{Binding !Pending.IsDanger, FallbackValue=True}" Classes.kcapDangerFill="{Binding Pending.IsDanger, FallbackValue=False}"
                         Content="{Binding Pending.ConfirmLabel, FallbackValue=''}" Command="{Binding Pending.Confirm, FallbackValue={x:Null}}"
                         Height="26" Padding="12,0" VerticalAlignment="Center" VerticalContentAlignment="Center" FontWeight="SemiBold" />
             </Grid>
@@ -115,7 +115,7 @@
                                         <TextBlock Text="{Binding Label}" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
                                                    Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" />
                                         <TextBlock Classes="crewMain" Text="MAIN" IsVisible="{Binding IsMain}" />
-                                        <views:AppIcon Kind="Lock" Size="11" IsVisible="{Binding IsGuest}" VerticalAlignment="Center"
+                                        <views:AppIcon Kind="Lock" Size="12" IsVisible="{Binding IsGuest}" VerticalAlignment="Center"
                                                        Foreground="{StaticResource KcapMutedBrush}" ToolTip.Tip="Read-only guest" />
                                         <Ellipse Width="7" Height="7" Fill="{StaticResource KcapActivityBrush}" IsVisible="{Binding IsActive}"
                                                  VerticalAlignment="Center" />
@@ -137,7 +137,7 @@
                                         AutomationProperties.Name="{Binding StopName}" ToolTip.Tip="{Binding StopName}"
                                         Width="24" Height="24" Padding="0" Margin="0,0,2,0" VerticalAlignment="Center"
                                         HorizontalContentAlignment="Center" VerticalContentAlignment="Center">
-                                    <views:AppIcon Kind="Square" Size="10" />
+                                    <views:AppIcon Kind="Square" Size="12" />
                                 </Button>
                             </StackPanel>
                         </Border>

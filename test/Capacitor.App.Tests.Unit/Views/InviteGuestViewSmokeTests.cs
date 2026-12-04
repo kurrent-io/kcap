@@ -67,15 +67,15 @@ public class InviteGuestViewSmokeTests {
             Settle();
         }
 
-        public async ValueTask DisposeAsync() {
+        public ValueTask DisposeAsync() {
             Window.Close();
             Settle();
             Bar.Dispose();
             Turns.Dispose();
             Participants.Dispose();
             Invite.Dispose();
-            await Task.CompletedTask;
             Rig.Dispose();
+            return ValueTask.CompletedTask;
         }
     }
 

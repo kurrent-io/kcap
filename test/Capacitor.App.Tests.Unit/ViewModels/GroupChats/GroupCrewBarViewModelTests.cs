@@ -195,6 +195,109 @@ public class GroupCrewBarViewModelTests {
         await crew.Rig.Client.Received(1).CloseAsync("g1", Arg.Any<CancellationToken>());
     });
 
+    /// A re-read that changes one agent, and the clock, leave the other chips, their menus and the bar's items in place, so
+    /// an open menu or a focused chip survives them.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_re_read_and_the_clock_keep_chips_and_menus_in_place() => Run(async () => {
+        var (work, ask) = (Turn(GroupChatStates.Running, "host"), Turn(GroupChatStates.Waiting, "codex", GroupChatTurnKinds.Ask));
+        using var crew = new Crew(Group("host", [work, ask], Guest("codex", "codex"), Guest("c2", "claude", display: "Claude 2")));
+        await crew.ReadyAsync();
+        await Until(() => crew.Chip("codex").StatusText == "queued #1" && crew.Bar.Items.OfType<CrewIdleSummary>().Any());
+        var (hostMenu, c2Menu, idle) = (crew.Chip("host").Menu, crew.Chip("c2").Menu, crew.Bar.Items.OfType<CrewIdleSummary>().Single());
+        var itemEdits = 0;
+        crew.Bar.Items.CollectionChanged += (_, _) => itemEdits++;
+
+        crew.Rig.Time.Advance(TimeSpan.FromSeconds(3));
+        crew.Ticks.OnNext(System.Reactive.Unit.Default);
+        await Assert.That(crew.Chip("host").StatusText).IsEqualTo("working 0:03");
+        crew.Rig.Detail = Group("host", [work, ask with { State = GroupChatStates.Running }],
+            Guest("codex", "codex"), Guest("c2", "claude", display: "Claude 2"));
+        crew.Rig.Nudge();
+        await Until(() => crew.Chip("codex").IsActive);
+
+        await Assert.That(itemEdits).IsEqualTo(0);
+        await Assert.That(crew.Bar.Items.OfType<CrewIdleSummary>().Single()).IsSameReferenceAs(idle);
+        await Assert.That(crew.Chip("c2").Menu).IsSameReferenceAs(c2Menu);
+        await Assert.That(crew.Chip("host").Menu).IsSameReferenceAs(hostMenu);
+    });
+
+    /// Every open turn of an agent is reachable from its chip: a queued message's Cancel beside the running one, each
+    /// failed turn's Retry, and Stop while any turn runs, even behind a failure.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_chips_menu_holds_every_open_turn_of_its_agent() => Run(async () => {
+        using var crew = new Crew(Group("host", [
+                Turn(GroupChatStates.Running, "host"), Turn(GroupChatStates.Waiting, "host") with { RequestedAt = T0.AddSeconds(1) },
+                Turn(GroupChatStates.Failed, "codex", GroupChatTurnKinds.Ask, GroupChatTurnFailureCodes.TurnFailed),
+                Turn(GroupChatStates.Failed, "codex", GroupChatTurnKinds.Ask, GroupChatTurnFailureCodes.TurnFailed) with { RequestedAt = T0.AddSeconds(1) },
+                Turn(GroupChatStates.Running, "codex", GroupChatTurnKinds.Ask) with { RequestedAt = T0.AddSeconds(2) },
+            ], Guest("codex", "codex")));
+        await crew.ReadyAsync();
+        await Until(() => crew.Chip("codex").HasFailed);
+
+        var host = crew.Chip("host").Menu.Where(m => m.IsAction).Select(m => m.Label).ToList();
+        await Assert.That(host).Contains(GroupTurnsViewModel.CancelAction);
+        await Assert.That(host).Contains(GroupTurnsViewModel.StopAction);
+        var codex = crew.Chip("codex").Menu.Where(m => m.IsAction).Select(m => m.Label).ToList();
+        await Assert.That(codex.Count(l => l == GroupTurnsViewModel.RetryAction)).IsEqualTo(2);
+        await Assert.That(crew.Chip("codex").Menu.Count(m => m.IsCaption)).IsEqualTo(3);
+        await Assert.That(crew.Chip("codex").ShowsStop).IsTrue();
+    });
+
+    /// A guest that left has no chip, but its open lines stay reachable under ⋯.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_left_guests_open_lines_sit_under_more() => Run(async () => {
+        using var crew = new Crew(Group("host", [Turn(GroupChatStates.Failed, "gone", GroupChatTurnKinds.Ask, GroupChatTurnFailureCodes.TurnFailed)],
+            Guest("gone", "gemini", GroupChatStates.Left)));
+        await crew.ReadyAsync();
+        await Until(() => crew.Bar.MoreMenu.Any(m => m.Label == GroupTurnsViewModel.RetryAction));
+
+        await Assert.That(crew.Bar.Chips.Select(c => c.ParticipantId)).IsEquivalentTo(["host"]);
+        await Assert.That(crew.Bar.MoreMenu[0]).IsEqualTo(CrewMenuItem.Caption("Gemini", "gone"));
+    });
+
+    /// After a close the bar stays while a turn line is left to act on, with the line under ⋯ and no chips.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_closed_conversations_open_lines_stay_reachable() => Run(async () => {
+        using var crew = new Crew(DetailWith("codex", GroupChatStates.Closed,
+            Turn(GroupChatStates.Refused, "codex")));
+        await crew.Rig.ReadyAsync();
+        await Until(() => crew.Bar.IsShown);
+
+        await Assert.That(crew.Bar.Chips).IsEmpty();
+        await Assert.That(crew.Bar.CanInvite).IsFalse();
+        await Assert.That(crew.Bar.MoreMenu.Select(m => m.Label)).Contains(GroupTurnsViewModel.ResendAction);
+        await Assert.That(crew.Bar.MoreMenu.Select(m => m.Label)).DoesNotContain(GroupCrewBarViewModel.CloseLabel);
+    });
+
+    /// Once the host has left, the conversation stays with the main's session, so the close confirm names the main.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Closing_after_the_host_left_names_the_main() => Run(async () => {
+        using var crew = new Crew(DetailWith("codex") with {
+            Participants = [.. DetailWith("codex").Participants.Select(p => p.IsHost ? p with { State = GroupChatStates.Left } : p)],
+        });
+        await crew.ReadyAsync();
+
+        crew.Bar.CloseCommand.Execute().Subscribe();
+
+        await Assert.That(crew.Bar.Pending!.Body).IsEqualTo("The guests stop and leave. Codex keeps running as a normal session.");
+    });
+
+    /// A turn already running when the bar first reads the group counts from when it was asked for.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_turn_running_before_the_first_read_counts_from_its_request() => Run(async () => {
+        using var crew = new Crew(Group("host", [Turn(GroupChatStates.Running, "host") with { RequestedAt = T0.AddSeconds(-90) }], Guest("codex", "codex")));
+        await crew.ReadyAsync();
+        await Until(() => crew.Chip("host").IsActive);
+
+        await Assert.That(crew.Chip("host").StatusText).IsEqualTo("working 1:30");
+    });
+
     /// A closed group is a normal session again: no bar.
     [Test]
     [NotInParallel("AvaloniaSession")]
