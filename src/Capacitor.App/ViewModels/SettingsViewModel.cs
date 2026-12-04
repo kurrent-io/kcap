@@ -411,14 +411,14 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     async Task SaveAsync() {
         if (!CanSave) return;
         var capacity = (int)Capacity!.Value;
-        if (_settings.Manages("daemon.max_agents")) {
-            Capacity = _savedCapacity = _settings.Load().MaxAgents ?? DaemonSettings.DefaultMaxAgents;
-            Message  = ManagedByOrganization;
-            return;
-        }
         IsBusy = true;
         Message = null;
         try {
+            if (_settings.Manages("daemon.max_agents")) {
+                Capacity = _savedCapacity = _settings.Load().MaxAgents ?? DaemonSettings.DefaultMaxAgents;
+                Message  = ManagedByOrganization;
+                return;
+            }
             await _settings.SaveCapacityAsync(capacity, _lifetime.Token);
             _savedCapacity = capacity;
             if (_status.State != AttachState.Connected) {
