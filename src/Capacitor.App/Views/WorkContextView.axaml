@@ -239,39 +239,9 @@
             </Panel>
         </DataTemplate>
         <!-- One template for the rows and the folded counts alike, so the two cannot drift apart. -->
-        <DataTemplate x:Key="PlanMark" x:DataType="client:PlanTaskState">
-            <Panel Width="12" Height="12">
-                <views:AppIcon Kind="Circle" Size="12"
-                               IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:PlanTaskState.Pending}}"
-                               Foreground="{StaticResource KcapFaintBrush}" />
-                <views:AppIcon Kind="Circle" Size="12"
-                               IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:PlanTaskState.InProgress}}"
-                               Foreground="{StaticResource KcapActivityBrush}" />
-                <Panel IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:PlanTaskState.Completed}}">
-                    <views:AppIcon Kind="CircleCheck" Size="12" Foreground="{StaticResource KcapSuccessBrush}" />
-                </Panel>
-                <Panel IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:PlanTaskState.Blocked}}">
-                    <views:AppIcon Kind="CirclePause" Size="12" Foreground="{StaticResource KcapWarningBrush}" />
-                </Panel>
-                <Panel IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:PlanTaskState.Skipped}}">
-                    <views:AppIcon Kind="CircleMinus" Size="12" Foreground="{StaticResource KcapBorderBrush}" />
-                </Panel>
-            </Panel>
-        </DataTemplate>
         <DataTemplate x:Key="PlanTaskItem" x:DataType="vm:PlanTaskRow">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
-                <!-- The pulse is the row's own: it stops when the session ends, and the
-                     ring stays so the task still reads as started. -->
-                <Panel Width="12" Height="16" VerticalAlignment="Top" Background="Transparent"
-                       ToolTip.Tip="{Binding StateLabel}" AutomationProperties.Name="{Binding StateLabel}"
-                       AutomationProperties.AccessibilityView="Content">
-                    <ContentControl Content="{Binding State}" ContentTemplate="{StaticResource PlanMark}" VerticalAlignment="Center" />
-                    <Ellipse Width="5" Height="5" Fill="{StaticResource KcapActivityBrush}"
-                             HorizontalAlignment="Center" VerticalAlignment="Center" UseLayoutRounding="False" IsVisible="{Binding IsStarted}" />
-                    <Border Classes="toolRunning" Width="5" Height="5" CornerRadius="2.5" Background="{StaticResource KcapActivityBrush}"
-                            HorizontalAlignment="Center" VerticalAlignment="Center" UseLayoutRounding="False"
-                            IsVisible="{Binding IsActive}" views:PulseClock.IsActive="{Binding IsActive}" />
-                </Panel>
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource PlanRowMark}" VerticalAlignment="Top" />
                 <StackPanel Grid.Column="1" Spacing="2">
                     <TextBlock Text="{Binding Title}" Classes="planTask" Classes.settled="{Binding IsSettled}"
                                TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" views:TrimmedTextTooltip.ShowOnlyWhenTrimmed="True" ToolTip.Tip="{Binding Title}" />
