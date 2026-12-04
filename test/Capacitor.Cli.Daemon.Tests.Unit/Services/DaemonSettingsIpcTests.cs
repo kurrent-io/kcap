@@ -84,6 +84,19 @@ public class DaemonSettingsIpcTests {
     }
 
     [Test]
+    public async Task A_put_is_refused_when_device_management_sets_max_agents() {
+        await RunAsync(new CaptureServerConnection(), async (h, ct) => {
+            h.Config.MaxAgentsManaged = true;
+            var before = h.Config.MaxConcurrentAgents;
+
+            var ack = await PutAsync(h, """{"max_agents":2}""", ct);
+
+            await Assert.That(ack).IsEqualTo(new DaemonSettingsAckDto(false, DaemonSettingsReasons.Managed, before));
+            await Assert.That(h.Config.MaxConcurrentAgents).IsEqualTo(before);
+        });
+    }
+
+    [Test]
     public async Task A_valid_put_applies_live_shows_in_the_snapshot_and_republishes() {
         var server = new CaptureServerConnection();
         await RunAsync(server, async (h, ct) => {

@@ -16,6 +16,9 @@ public class DaemonConfig {
     public string[] AllowedRepoPaths    { get; set; } = [];
     public int      MaxConcurrentAgents { get; set; } = DaemonSettings.DefaultMaxAgents;
 
+    /// <summary>Device management sets <c>max_agents</c>, so a live capacity change is refused.</summary>
+    public bool     MaxAgentsManaged    { get; set; }
+
     /// <summary>The path this daemon's binary was started from, read at process start. The restart poll watches it and
     /// a self-respawn runs it: on Windows <c>kcap update</c> moves the running image elsewhere, so the process's own
     /// path cannot be trusted to name the install afterwards.</summary>

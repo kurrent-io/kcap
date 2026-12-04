@@ -203,6 +203,7 @@ public static partial class DaemonRunner {
         if (maxAgentsFromArgs && managedKeys.Contains(MaxAgentsKey))
             await Console.Error.WriteLineAsync(IgnoredForManaged("--max-agents", MaxAgentsKey));
         ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs, managedDaemon, managedKeys);
+        config.MaxAgentsManaged = managedKeys.Contains(MaxAgentsKey);
         config.AutoResume = profileDaemon?.AutoResume ?? true;
 
         if (!string.IsNullOrEmpty(profileDaemon?.ClaudePath))

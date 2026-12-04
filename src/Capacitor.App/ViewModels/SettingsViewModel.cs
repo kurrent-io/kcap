@@ -418,6 +418,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
                     var ack = await _ops.PutDaemonSettingsAsync(new DaemonSettingsPutDto(capacity), _lifetime.Token);
                     Message = ack switch {
                         { Ok: true } when ack.MaxAgents == capacity => "Saved and applied to the running daemon.",
+                        { Reason: DaemonSettingsReasons.Managed } => "Your organization manages this setting.",
                         { Reason: DaemonSettingsReasons.InvalidMaxAgents } => "Saved, but the running daemon rejected this capacity. Choose another value and save again.",
                         _ => "Saved. The running daemon did not apply the capacity. Restart the daemon to apply it.",
                     };
