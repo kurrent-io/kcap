@@ -302,6 +302,23 @@ public class WizardSignInOperationPreconditionTests {
     const string ProfileName = "acme";
     const string ServerUrl   = "https://acme.kcap.ai";
 
+    /// A discovery that stops before WorkOS can report, here at an unreachable auth service, still ends its sign-in.
+    [Test]
+    public async Task A_discovery_that_never_reaches_sign_in_still_finishes_it() {
+        var probe = TelemetryProbe.Start(TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl), Config.Root);
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, probe.Telemetry);
+        using var handler = AuthHttp.Script();
+        var operation = WizardSignInOperation.For(
+            AuthFixtures.NewFacade(Config.Root, new RecordingAuthProgress(), handler), ProfileName, funnel: probe.Funnel);
+
+        await operation(new ConnectIntent.Discover(ForceDevice: false), CancellationToken.None);
+
+        await Assert.That(probe.Names.Where(n => n.StartsWith("setup_signin_", StringComparison.Ordinal))).IsEquivalentTo(
+            ["setup_signin_started", "setup_signin_finished"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        var finished = probe.Only("setup_signin_finished").Properties;
+        await Assert.That($"{finished["result"]}/{finished["provider"]}/{finished["error_kind"]}").IsEqualTo("error/workos/failed");
+    }
+
     [Test]
     public async Task A_paste_sign_in_is_refused_when_the_profile_does_not_name_the_expected_server() {
         WizardCompositionFixtures.WriteConfig(Config.Root,
@@ -321,31 +338,27 @@ public class WizardSignInOperationPreconditionTests {
         await Assert.That(File.Exists(Config.PathTo("tokens", $"{ProfileName}.json"))).IsFalse();
     }
 
-    /// The paste path counts sign-ins as the CLI does, so desktop and CLI funnels compare.
+    /// A pasted server's sign-in is reported once the server names its provider, as a paste, and ends once; a server
+    /// that needs no sign-in reports none, as the CLI does.
     [Test]
-    [Arguments("committed", "cli_setup_signin_completed")]
-    [Arguments("committed-none", "")]
-    [Arguments("denied", "cli_setup_signin_failed")]
-    [Arguments("unreachable", "")]
-    [Arguments("other", "")]
-    [Arguments("unsaved", "")]
-    [Arguments("cancelled", "")]
-    public async Task A_paste_outcome_reaches_the_funnel_as_the_cli_counts_it(string outcome, string expected) {
+    [Arguments("""{"provider":"GitHubApp","github_client_id":"cid"}""", null, "paste/github", "success/github//true")]
+    [Arguments("""{"provider":"GitHubApp","github_client_id":"cid"}""", """{"error":"access_denied"}""", "paste/github", "error/github/denied/")]
+    [Arguments("""{"provider":"None"}""", null, "", "")]
+    public async Task A_paste_sign_in_reaches_the_funnel_as_the_cli_counts_it(
+            string authConfig, string? poll, string started, string finished) {
         var probe = TelemetryProbe.Start(TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl), Config.Root);
         TelemetryTestGuards.AssertEnabled("app", Config.Root, probe.Telemetry);
-        AuthResult result = outcome switch {
-            "committed"      => new AuthResult.Committed(ProfileName, ServerUrl, AuthProvider.GitHubApp, "ana", []),
-            "committed-none" => new AuthResult.Committed(ProfileName, ServerUrl, AuthProvider.None, null, []),
-            "unsaved"        => new AuthResult.Committed(ProfileName, ServerUrl, AuthProvider.GitHubApp, "ana", [], CredentialSaved: false),
-            "denied"         => new AuthResult.Failed("denied", AuthFailureReason.SigninDenied),
-            "unreachable"    => new AuthResult.Failed("unreachable", AuthFailureReason.Unreachable),
-            "other"          => new AuthResult.Failed("other"),
-            _                => new AuthResult.Cancelled(),
-        };
+        using var handler = AuthHttp.Script(authConfig: authConfig, devicePoll: poll is null ? null : () => AuthHttp.Json(poll));
+        var operation = WizardSignInOperation.For(
+            AuthFixtures.NewFacade(Config.Root, new RecordingAuthProgress(), handler, telemetry: probe.Telemetry), ProfileName,
+            funnel: probe.Funnel);
 
-        WizardSignInOperation.Recorded(result, probe.Funnel);
+        await operation(new ConnectIntent.Paste(ServerUrl), CancellationToken.None);
 
-        await Assert.That(string.Join(",", probe.Names.Where(n => n.StartsWith("cli_setup_signin", StringComparison.Ordinal)))).IsEqualTo(expected);
+        await Assert.That(string.Join(",", probe.Captured("setup_signin_started")
+            .Select(e => $"{e.Properties["mode"]}/{e.Properties["provider"]}"))).IsEqualTo(started);
+        await Assert.That(string.Join(",", probe.Captured("setup_signin_finished")
+            .Select(e => $"{e.Properties["result"]}/{e.Properties["provider"]}/{e.Properties["error_kind"]}/{e.Properties["has_workspace"]}"))).IsEqualTo(finished);
     }
 }
 

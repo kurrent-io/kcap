@@ -6,6 +6,7 @@ using System.Text.RegularExpressions;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
 using Duende.IdentityModel.OidcClient.Browser;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
@@ -108,7 +109,7 @@ public partial class JoinChainLiveTests {
 
         // 3. The merge actually happened, on the real return trip.
         probe.Sink.Discard();
-        probe.Telemetry.Capture("cli_e2e_probe", new JsonObject());
+        probe.Telemetry.Capture(new FirstRunEvent());
         var props = probe.Events[^1].Properties;
 
         await Assert.That(props["join_id"]!.GetValue<string>()).IsEqualTo(key);

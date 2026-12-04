@@ -34,12 +34,13 @@ public class WorkspaceViewModelTests {
             FakeTimeProvider time, string agentId = "a1", IPermissionService? permissions = null,
             SessionAccessService? access = null, IPlanArtifactSource? planArtifacts = null, IUrlOpener? opener = null, IPlanSource? plans = null,
             SessionRunActivity? commands = null, IPageContentSource? pageContent = null, bool? webView = null,
-            bool inAppPages = true) =>
+            bool inAppPages = true, DesktopUsage? usage = null) =>
         new(agentId, daemon, actions, factory.Factory, () => new FakeTerminalSurface(), time, opener ?? new RecordingOpener(),
             permissions ?? new FakePermissionService(), new FakeWorkContextSource(), new ScriptedLocalControlOps(),
             new NoAttachmentUploader(), access: access, plans: plans, planArtifacts: planArtifacts, commands: commands,
             pageContent: pageContent, pageLinks: webView is null ? null : new PageLinkRouter(() => "https://a.kcap.ai"),
-            webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages);
+            webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages,
+            usage: usage);
 
     const string Session = "0123456789abcdef0123456789abcdef";
 
@@ -688,6 +689,42 @@ public class WorkspaceViewModelTests {
             await Assert.That(vm.IsTerminalActive).IsTrue();
             await vm.ShowChatCommand.Execute();
             await Assert.That(vm.IsChatActive).IsTrue();
+            await vm.TeardownAsync();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Switching_tabs_reports_the_tab_and_choosing_the_active_one_sends_nothing() {
+        await RunOnUiAsync(async () => {
+            using var probe = new UsageProbe();
+            var vm = Build(new FakeDaemonClientService(), NewActions(new ScriptedLocalControlOps(), new RecordingNotifier(), new RecordingOpener()),
+                new FakeTerminalAttachClientFactory(), new FakeTimeProvider(), usage: probe.Usage);
+
+            await vm.ShowChatCommand.Execute();
+            await vm.ShowTerminalCommand.Execute();
+            await vm.ShowTerminalCommand.Execute();
+            await vm.ShowChatCommand.Execute();
+
+            await Assert.That(probe.Values("tab_viewed", "tab")).IsEquivalentTo(["terminal", "chat"], CollectionOrdering.Matching);
+            await Assert.That(probe.Values("tab_viewed", "origin")).IsEquivalentTo(["this_machine", "this_machine"]);
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// The app moves the tab itself when it restores a hidden window or follows a session to another lane.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_programmatic_tab_change_sends_nothing() {
+        await RunOnUiAsync(async () => {
+            using var probe = new UsageProbe();
+            var vm = Build(new FakeDaemonClientService(), NewActions(new ScriptedLocalControlOps(), new RecordingNotifier(), new RecordingOpener()),
+                new FakeTerminalAttachClientFactory(), new FakeTimeProvider(), usage: probe.Usage);
+
+            vm.ShowTerminal();
+
+            await Assert.That(vm.IsTerminalActive).IsTrue();
+            await Assert.That(probe.Sent("tab_viewed")).IsEmpty();
             await vm.TeardownAsync();
         });
     }

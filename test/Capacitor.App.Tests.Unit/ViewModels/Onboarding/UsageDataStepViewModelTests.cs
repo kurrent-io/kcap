@@ -2,6 +2,7 @@ using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.App.Tests.Unit.ViewModels.Onboarding;
 
@@ -50,6 +51,7 @@ public class UsageDataStepViewModelTests {
         await Assert.That(notice.Visible).IsFalse();
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
         await Assert.That(TelemetryState.PersistedEnabled(Config.Root) == false).IsTrue();
+        await Assert.That(await UsageDataSettingsTests.Switches(probe, 1)).IsEquivalentTo(new List<string> { "off wizard" });
     }
 
     [Test]
@@ -129,19 +131,19 @@ public class UsageDataStepViewModelTests {
     [Test]
     public async Task Nothing_is_sent_before_the_local_edition_has_an_answer() {
         var probe = LocalDesktop();
-        probe.Funnel.StepShown("privacy");
+        probe.Funnel.StepViewed(SetupStep.Privacy, StepEntry.Nav, StepDirection.Forward);
 
         new UsageDataNotice(probe.Telemetry, Config.Root).Acknowledge();
 
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(0);
-        await Assert.That(probe.Names).DoesNotContain("cli_first_run");
+        await Assert.That(probe.Names).DoesNotContain("first_run");
         await Assert.That(CommandSends()).IsFalse();
     }
 
     [Test]
     public async Task Sharing_in_the_local_edition_is_saved_and_sends_what_waited() {
         var probe = LocalDesktop();
-        probe.Funnel.StepShown("privacy");
+        probe.Funnel.StepViewed(SetupStep.Privacy, StepEntry.Nav, StepDirection.Forward);
         var step  = new UsageDataStepViewModel(new UsageDataNotice(probe.Telemetry, Config.Root)) { Share = true };
 
         await Assert.That(await step.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsTrue();
@@ -149,14 +151,14 @@ public class UsageDataStepViewModelTests {
         await Assert.That(TelemetryState.PersistedEnabled(Config.Root)).IsTrue();
         await Assert.That(probe.Telemetry.AwaitingChoice).IsFalse();
         await Assert.That(await FlushesAfterFlushing(probe)).IsGreaterThan(0);
-        await Assert.That(probe.Names).Contains("cli_setup_step_shown");
+        await Assert.That(probe.Names).Contains("setup_step_viewed");
         await Assert.That(CommandSends()).IsTrue();
     }
 
     [Test]
     public async Task Declining_in_the_local_edition_is_saved_and_drops_what_waited() {
         var probe = LocalDesktop();
-        probe.Funnel.StepShown("privacy");
+        probe.Funnel.StepViewed(SetupStep.Privacy, StepEntry.Nav, StepDirection.Forward);
         var step  = new UsageDataStepViewModel(new UsageDataNotice(probe.Telemetry, Config.Root)) { DontShare = true };
 
         await Assert.That(await step.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None)).IsTrue();

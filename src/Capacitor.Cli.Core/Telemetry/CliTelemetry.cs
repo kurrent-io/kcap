@@ -2,7 +2,9 @@ using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Telemetry;
 
@@ -18,11 +20,16 @@ namespace Capacitor.Cli.Core.Telemetry;
 /// behind.</para>
 /// </summary>
 public sealed class CliTelemetry {
-    const string Token    = "phc_DeHBgHGersY4LmDlADnPrsCPOAmMO7QFOH8f4DVEVmD";
+    const string Token    = "phc_BgBXsLAtVPJysrJ4ALb2GJy2TR2fXVAT25uFuyNakHRd";
 
     static readonly TimeSpan FlushBudget = TimeSpan.FromSeconds(1.5);
 
-    readonly ITelemetrySink _sink;
+    volatile ITelemetrySink _sink;
+    // Desktop only: an opt-out latches a sink shut, so a resume ships through a fresh one.
+    readonly Func<int, ITelemetrySink>? _newSink;
+    readonly object         _sinkGate = new();
+    // Paused by a saved opt-out, so a saved opt-in from any process resumes it; not by one this app could not save.
+    volatile bool           _resumeOnSavedOptIn;
     readonly TimeProvider   _time;
     readonly string         _command;
     // Null while the run waits on a usage-data choice: minting it would save telemetry state nobody consented to.
@@ -30,7 +37,8 @@ public sealed class CliTelemetry {
     // Whether the id came off disk: an in-memory fallback id has no file to be replaced.
     bool                    _deviceIdSaved;
     readonly object         _deviceIdGate = new();
-    readonly string?        _orgGroup;
+    string?                 _orgGroup;
+    TelemetryEdition        _edition;
     readonly bool           _debug;
     readonly bool           _desktop;
 
@@ -45,6 +53,13 @@ public sealed class CliTelemetry {
 
     /// <summary>No choice was saved when the run began and none has been made in it, so the local edition still asks.</summary>
     volatile bool           _choiceOpen;
+
+    /// <summary>The saved opt-out count the live sink was built under: a change is an opt-out seen, even with an opt-in
+    /// saved after it.</summary>
+    volatile int            _optOuts;
+
+    /// <summary>Runs between reading the saved choice and acting on it; lets a test land a switch in that window.</summary>
+    internal Action?        AfterChoiceRead;
 
     /// <summary>
     /// Guards <see cref="_shared"/>, which is written after construction as well as during it: the
@@ -62,14 +77,19 @@ public sealed class CliTelemetry {
     CliTelemetry(
             ITelemetrySink sink, string command, bool enabled, string? deviceId, string? orgGroup,
             bool debug, string signupUrl, JsonObject shared, TimeProvider time, ConfigRoot? desktopConfig = null,
-            UnsavedConsent unsaved = UnsavedConsent.Share, ConfigRoot? root = null, TelemetryHost host = default) {
+            UnsavedConsent unsaved = UnsavedConsent.Share, ConfigRoot? root = null, TelemetryHost host = default,
+            string endpoint = HostsSettings.DefaultTelemetry, TelemetryEdition edition = TelemetryEdition.None,
+            Func<int, ITelemetrySink>? newSink = null) {
         Host      = host;
+        Endpoint  = endpoint;
+        _edition  = edition;
         _desktop  = desktopConfig is not null;
         _config   = desktopConfig;
         _root     = root;
         _unsaved  = unsaved;
         _choiceOpen = unsaved == UnsavedConsent.Pending;
         _sink     = sink;
+        _newSink  = desktopConfig is null ? null : newSink;
         _time     = time;
         _command  = command;
         _deviceIdSaved = desktopConfig is not null && deviceId is not null && TelemetryDeviceId.ReadPersisted(desktopConfig) == deviceId;
@@ -79,10 +99,26 @@ public sealed class CliTelemetry {
         _shared   = shared;
         Enabled   = enabled;
         Join      = new SetupJoin(this, signupUrl);
-        Funnel    = new SetupFunnel(this);
+        Funnel    = new SetupFunnel(this, time);
     }
 
     public bool Enabled { get; private set; }
+
+    /// <summary>Off for now, but resumes when the saved choice and the environment allow; the desktop app only.</summary>
+    public bool Paused => !Enabled && CanResume;
+
+    /// <summary>The PostHog host this run sends to.</summary>
+    public string Endpoint { get; }
+
+    /// <summary>The org events captured now carry, if any.</summary>
+    public string? Org {
+        get { lock (_sharedGate) return _orgGroup; }
+    }
+
+    /// <summary>The edition events captured now carry.</summary>
+    public TelemetryEdition Edition {
+        get { lock (_sharedGate) return _edition; }
+    }
 
     /// <summary>The build and environment this run resolved its choice against.</summary>
     public TelemetryHost Host { get; }
@@ -113,26 +149,37 @@ public sealed class CliTelemetry {
     /// returning a facade that is either live or <see cref="Disabled"/>.
     ///
     /// <para>Reaches no console and captures nothing: the one-time privacy notice and
-    /// <c>cli_first_run</c> belong to <see cref="Announce"/>, which the caller invokes once the
+    /// <c>first_run</c> belong to <see cref="Announce"/>, which the caller invokes once the
     /// shared bag is complete. Keeping them apart is what lets a container resolve this without
     /// printing a disclosure or consuming a once-per-device marker.</para>
     /// </summary>
     public static CliTelemetry Start(TelemetryStartup startup, ConfigRoot config, TimeProvider time) {
         var host = TelemetryHost.Current();
 
-        return Start(startup, config, time, () => LiveSink(startup, config, time, host), host);
+        return Start(startup, config, time, optOuts => LiveSink(startup, config, time, host, optOuts), host);
     }
 
     /// <summary>The sink a live facade ships through: the run's endpoint, and that endpoint's own spool.</summary>
+    /// <param name="optOuts">The saved opt-out count the facade read when it chose to build this sink.</param>
     internal static TelemetryClient LiveSink(
-            TelemetryStartup startup, ConfigRoot config, TimeProvider time, TelemetryHost host = default) =>
-        new(FailFastConnect.Handler(), TelemetrySpool.For(config, startup.Endpoint), Token, startup.Endpoint, time,
-            consent: startup.Source == TelemetryStartup.DesktopSource ? () => SavedConsent(config, host) : null);
+            TelemetryStartup startup, ConfigRoot config, TimeProvider time, TelemetryHost host, int optOuts) =>
+        new(FailFastConnect.Handler(), TelemetrySpool.For(config, startup.Endpoint), Token, startup.Endpoint, time, optOuts,
+            consent: startup.Source == TelemetryStartup.DesktopSource ? SinkConsent(config, host, optOuts) : null);
 
-    /// The saved choice, or null when the file cannot be read: it may hold an opt-out, so nothing is sent on it,
-    /// but a read that fails for a moment is not an opt-out either.
-    static bool? SavedConsent(ConfigRoot config, TelemetryHost host) =>
-        TelemetryState.TryRead(config) is { } state ? TelemetrySettings.Resolve(config, state.Enabled, host).Enabled : null;
+    /// <summary>The consent a desktop sink asks before it sends or spools. A saved opt-out withdraws it. One saved after
+    /// the sink was built, even with an opt-in after it, leaves the sink nothing to send or spool, but the spool to the
+    /// sinks built since: the opt-in cleared it, so what is there now is theirs.</summary>
+    internal static Func<bool?> SinkConsent(ConfigRoot config, TelemetryHost host, int optOuts) =>
+        () => SavedConsent(config, host) switch {
+            null                => null,
+            { Enabled: false }  => false,
+            { } state           => state.OptOuts == optOuts ? true : null,
+        };
+
+    /// The saved choice and opt-out count, or null when the file cannot be read: it may hold an opt-out, so nothing is
+    /// sent on it, but a read that fails for a moment is not an opt-out either.
+    static (bool Enabled, int OptOuts)? SavedConsent(ConfigRoot config, TelemetryHost host) =>
+        TelemetryState.TryRead(config) is { OptOuts: { } optOuts } state ? (TelemetrySettings.Resolve(config, state.Enabled, host).Enabled, optOuts) : null;
 
     /// <param name="sink">
     /// Invoked only when the facade comes up live, so a run that is opted out builds no HTTP
@@ -142,45 +189,63 @@ public sealed class CliTelemetry {
     /// <param name="host">Defaults to a released build outside CI, which is what a test standing in for a user's run means.</param>
     internal static CliTelemetry Start(
             TelemetryStartup startup, ConfigRoot config, TimeProvider time, Func<ITelemetrySink> sink,
+            TelemetryHost host = default) =>
+        Start(startup, config, time, _ => sink(), host);
+
+    /// <param name="sink">Given the saved opt-out count the facade read, so the sink and the facade hold the same one.</param>
+    internal static CliTelemetry Start(
+            TelemetryStartup startup, ConfigRoot config, TimeProvider time, Func<int, ITelemetrySink> sink,
             TelemetryHost host = default) {
         try {
             // An app-spawned child: no notice, no device id, no events.
             if (startup.Suppressed) return Disabled(time, startup.Unsaved, host);
 
-            var decision = TelemetrySettings.Resolve(config, TelemetryState.PersistedEnabled(config), host, startup.Unsaved);
+            // Read once: the opt-out count the sink is built under must be the one this decision saw.
+            var saved    = TelemetryState.TryRead(config);
+            var decision = TelemetrySettings.Resolve(config, saved is { } state ? state.Enabled : false, host, startup.Unsaved);
             var waiting  = decision.Reason == TelemetrySettings.NotChosenReason;
-            var enabled  = (decision.Enabled || waiting) && CommandEvents.IsReportable(startup.Command);
+            var desktop  = startup.Source == TelemetryStartup.DesktopSource;
+            // The app outlives the opt-out it starts under, so an opt-in saved later resumes it; it holds no sink until then.
+            // A file it cannot read may hold an opt-out, and its count is unknown, so that pauses it too.
+            var paused   = desktop && (decision.Enabled ? saved is null : decision.Reason == TelemetrySettings.ConfigReason);
+            var enabled  = (decision.Enabled || waiting || paused) && CommandEvents.IsReportable(startup.Command);
             if (!enabled) return Disabled(time, startup.Unsaved, host);
 
-            var version = Version();
+            var version = TelemetryEnvironment.AppVersion(Version());
+            // Unreadable: a count no saved file holds, so this run's spool lines match none spooled under a known one.
+            var optOuts = saved?.OptOuts ?? -1;
 
             var telemetry = new CliTelemetry(
-                sink(),
+                paused ? new NullTelemetrySink() : sink(optOuts),
                 startup.Command,
-                enabled: true,
-                waiting ? null : MintDeviceId(config),
+                enabled: !paused,
+                waiting || paused ? null : MintDeviceId(config),
                 PostHogPayload.OrgGroup(startup.ServerUrl),
                 startup.Debug,
                 startup.SignupUrl,
                 new JsonObject {
                     ["source"]        = startup.Source,
-                    ["cli_version"]   = version,
+                    ["app_version"]   = version,
                     ["build_channel"] = TelemetryEnvironment.BuildChannel(version),
                     ["os"]            = OS(),
+                    ["os_major"]      = Environment.OSVersion.Version.Major,
                     ["arch"]          = RuntimeInformation.ProcessArchitecture.ToString().ToLowerInvariant(),
+                    ["edition"]       = startup.Edition.Wire(),
                     ["is_ci"]         = TelemetryEnvironment.IsCi(),
                     ["is_headless"]   = HeadlessEnvironment.IsHeadless(),
-                    ["has_server"]    = startup.ServerUrl is not null,
                 },
                 time,
-                desktopConfig: startup.Source == TelemetryStartup.DesktopSource ? config : null,
+                desktopConfig: desktop ? config : null,
                 // Live without waiting: a saved choice, an environment variable or the cloud default decided.
                 unsaved: waiting ? UnsavedConsent.Pending : UnsavedConsent.Share,
                 root: config,
-                host: host);
+                host: host,
+                endpoint: startup.Endpoint,
+                edition: startup.Edition,
+                newSink: sink);
 
             // Minted here rather than in Announce so the key is in the shared bag before ANY event
-            // can be captured — cli_first_run included, which is once per device and unrepairable by
+            // can be captured — first_run included, which is once per device and unrepairable by
             // a later run. Gated to the two interactive auth commands so it never attaches to a
             // recap or an import, which have no auth run to correlate, and minted ahead of any lane
             // the command later chooses so every setup/login lane carries it.
@@ -189,6 +254,8 @@ public sealed class CliTelemetry {
             if (startup.Command is "setup" or "login")
                 telemetry.Join.Mint();
 
+            telemetry._resumeOnSavedOptIn = paused;
+            telemetry._optOuts            = optOuts;
             return telemetry;
         } catch {
             return Disabled(time, host: host);
@@ -196,21 +263,63 @@ public sealed class CliTelemetry {
     }
 
     /// <summary>Queue an event for the exit flush.</summary>
-    public void Capture(string name, JsonObject properties) {
+    public void Capture(ITelemetryEvent e) {
         try {
-            if (!StillEnabled()) return;
-
-            lock (_sharedGate) {
-                foreach (var (key, value) in _shared)
-                    properties[key] ??= value?.DeepClone();
-            }
-
-            var e = new TelemetryEvent(name, properties, _time.GetUtcNow());
-
-            if (_debug) Console.Error.WriteLine($"[telemetry] {name} {DebugRender(properties)}");
-
-            _sink.Enqueue(e);
+            Capture(e.Name, e.Properties());
         } catch { /* ignored */ }
+    }
+
+    /// <summary>Queue an event stamped at <paramref name="at"/> rather than now, for one that reports a period already over.</summary>
+    public void Capture(ITelemetryEvent e, DateTimeOffset at) {
+        try {
+            Capture(e.Name, e.Properties(), at);
+        } catch { /* ignored */ }
+    }
+
+    /// <summary>Queue an event that reports a period already over, under the org and edition it was recorded under
+    /// rather than this run's.</summary>
+    public void Capture(ITelemetryEvent e, DateTimeOffset at, string? org, TelemetryEdition edition) {
+        try {
+            var properties = e.Properties();
+            properties["edition"] = edition.Wire();
+            Capture(e.Name, properties, at, org, ownOrg: false);
+        } catch { /* ignored */ }
+    }
+
+    /// <summary>Queue an event and flush it now; see <see cref="CaptureNow(string, JsonObject)"/>.</summary>
+    public void CaptureNow(ITelemetryEvent e) {
+        try {
+            CaptureNow(e.Name, e.Properties());
+        } catch { /* ignored */ }
+    }
+
+    void Capture(string name, JsonObject properties, DateTimeOffset? at = null, string? org = null, bool ownOrg = true) {
+        try {
+            if (!StillEnabled(out var optOuts)) return;
+
+            var e = Stamp(name, properties, at, org, ownOrg);
+            lock (_sinkGate) {
+                // An opt-out seen by another thread since the check makes this capture one from before it.
+                if (Enabled && _optOuts == optOuts) _sink.Enqueue(e);
+            }
+        } catch { /* ignored */ }
+    }
+
+    TelemetryEvent Stamp(string name, JsonObject properties, DateTimeOffset? at = null, string? org = null, bool ownOrg = true) {
+        lock (_sharedGate) {
+            foreach (var (key, value) in _shared)
+                properties[key] ??= value?.DeepClone();
+            if (ownOrg) org = _orgGroup;
+        }
+
+        // Stamped here rather than at flush, so a spooled event keeps the org it was captured under.
+        if (org is not null) properties["org"] = org;
+
+        var e = new TelemetryEvent(name, properties, at ?? _time.GetUtcNow());
+
+        if (_debug) Console.Error.WriteLine($"[telemetry] {name} {DebugRender(properties)}");
+
+        return e;
     }
 
     /// <summary>
@@ -219,9 +328,26 @@ public sealed class CliTelemetry {
     /// </summary>
     public void AddSharedProperty(string name, JsonNode? value) {
         try {
-            if (!Enabled) return;
+            if (!Enabled && !CanResume) return;
 
             lock (_sharedGate) _shared[name] = value;
+        } catch { /* ignored */ }
+    }
+
+    /// <summary>
+    /// The server this run talks to changed after start: events captured from here on carry its org, edition and
+    /// login state, while those already captured keep theirs. The endpoint and spool are not re-targeted.
+    /// </summary>
+    public void Retarget(string? serverUrl, TelemetryEdition edition, bool loggedIn) {
+        try {
+            if (!Enabled && !CanResume) return;
+
+            lock (_sharedGate) {
+                _orgGroup            = PostHogPayload.OrgGroup(serverUrl);
+                _edition             = edition;
+                _shared["edition"]   = edition.Wire();
+                _shared["logged_in"] = loggedIn;
+            }
         } catch { /* ignored */ }
     }
 
@@ -233,7 +359,7 @@ public sealed class CliTelemetry {
     /// </summary>
     public void AddSharedProperties(JsonObject properties) {
         try {
-            if (!Enabled) return;
+            if (!Enabled && !CanResume) return;
 
             lock (_sharedGate) {
                 foreach (var (name, value) in properties)
@@ -251,7 +377,7 @@ public sealed class CliTelemetry {
     /// fire-and-forget. The desktop app is the exception: its callers sit on the UI thread, where
     /// the wait could deadlock, and the process outlives the step, so the flush runs off-thread.
     /// </summary>
-    public void CaptureNow(string name, JsonObject properties) {
+    void CaptureNow(string name, JsonObject properties) {
         Capture(name, properties);
 
         if (_desktop) _ = Task.Run(FlushAndClose);
@@ -262,30 +388,10 @@ public sealed class CliTelemetry {
         try {
             if (!Enabled || !CommandEvents.IsReportable(command)) return;
 
-            var props = new JsonObject {
-                ["command"]     = CommandEvents.ReportableCommand(command),
-                ["exit_code"]   = exitCode,
-                ["duration_ms"] = durationMs,
-            };
-
-            if (CommandEvents.Subcommand(command, args) is { } sub) props["subcommand"] = sub;
-
-            var flags = CommandEvents.Flags(args);
-            if (flags.Length > 0) {
-                var arr = new JsonArray();
-                foreach (var f in flags) {
-                    // Not a collection expression, and not arr.Add(f) either: JsonArray.Add<T>(T)
-                    // binds whenever the argument's static type is narrower than JsonNode?, which
-                    // "f: string" is — so a bare Add(f) still pulls in the AOT-unsafe generic
-                    // overload. Only an argument statically typed JsonNode? selects the plain
-                    // Add(JsonNode?) instance method.
-                    JsonNode? node = JsonValue.Create(f);
-                    arr.Add(node);
-                }
-                props["flags"] = arr;
-            }
-
-            Capture("cli_command", props);
+            Capture(new CliCommandRanEvent(
+                CommandEvents.ReportableCommand(command), CommandEvents.Subcommand(command, args),
+                CliCommandRanEvent.ResultOf(exitCode), exitCode,
+                DurationBuckets.From(TimeSpan.FromMilliseconds(durationMs))));
         } catch { /* ignored */ }
     }
 
@@ -293,7 +399,7 @@ public sealed class CliTelemetry {
         try {
             if (!StillEnabled() || StillWaiting() || DeviceId() is not { } deviceId) return;
 
-            await _sink.FlushAsync(deviceId, _orgGroup, FlushBudget);
+            await _sink.FlushAsync(deviceId, FlushBudget);
         } catch { /* ignored */ }
     }
 
@@ -348,69 +454,226 @@ public sealed class CliTelemetry {
         } catch { /* ignored */ }
     }
 
+    /// <summary>
+    /// The user switches usage data on: saves the opt-in and, in the desktop app paused by an opt-out, resumes under
+    /// the same device id with the report of the switch queued first and sent at once. Captures wait while it runs, so
+    /// none can resume the app first or go ahead of the report.
+    /// </summary>
+    /// <returns>Whether the opt-in was saved.</returns>
+    public bool OptIn(ConfigRoot config, UsageDataVia via) {
+        var saved    = false;
+        var reported = false;
+        try {
+            lock (_sinkGate) {
+                saved = TelemetryState.Switch(true, config, out var was);
+                // A live app may not have noticed an opt-out saved elsewhere yet; ending it is a switch all the same.
+                var switched = saved && (Resume() || (was == false && Enabled && Restart(out _)));
+                if (switched && _unsaved != UnsavedConsent.Pending && !EnvironmentDecides()) {
+                    _sink.Enqueue(Stamp(UsageDataSwitchedEvent.Spec.Name, new UsageDataSwitchedEvent(UsageDataState.On, via).Properties()));
+                    reported = true;
+                }
+            }
+            if (saved) OptedIn(config);
+            if (reported) _ = Task.Run(FlushAndClose);
+        } catch { /* ignored */ }
+
+        return saved;
+    }
+
+    /// <summary>The CLI saved an opt-in that ended a saved opt-out: reported with the exit flush.</summary>
+    public void SwitchedOn(UsageDataVia via) {
+        try {
+            if (!Enabled || _unsaved == UnsavedConsent.Pending || EnvironmentDecides()) return;
+
+            Capture(new UsageDataSwitchedEvent(UsageDataState.On, via));
+        } catch { /* ignored */ }
+    }
+
+    /// <summary>
+    /// The user switches usage data off: stops this process as <see cref="DiscardAndDisable"/> does, saves the opt-out,
+    /// then reports the switch on its own, so nothing captured before it goes with it. The desktop app sends the report
+    /// off the calling thread; the CLI waits for it, up to the flush budget.
+    /// </summary>
+    /// <returns>Whether the opt-out was saved; an unsaved one reports nothing.</returns>
+    public bool SwitchOff(ConfigRoot config, UsageDataVia via) {
+        TelemetryEvent? report = null;
+        string?         id     = null;
+        try {
+            if (StillEnabled() && _unsaved != UnsavedConsent.Pending && !EnvironmentDecides()
+             && TelemetryState.TryRead(config) is { Enabled: not false } && DeviceId() is { } deviceId) {
+                report = Stamp(UsageDataSwitchedEvent.Spec.Name, new UsageDataSwitchedEvent(UsageDataState.Off, via).Properties());
+                id     = deviceId;
+            }
+        } catch { /* ignored */ }
+
+        var sink = _sink;
+        DiscardAndDisable();
+        var saved = TelemetryState.SetEnabled(false, config);
+        _resumeOnSavedOptIn = saved;
+        if (saved) EndWait();
+
+        try {
+            if (saved && report is not null && id is not null) {
+                var sent = Task.Run(() => sink.SendAlone(report, id, FlushBudget));
+                if (!_desktop) sent.GetAwaiter().GetResult();
+            }
+        } catch { /* ignored */ }
+
+        return saved;
+    }
+
+    /// A managed setting, an environment variable or the build outranks a saved choice, so saving one switches nothing.
+    bool EnvironmentDecides() =>
+        (_config is { } config ? TelemetrySettings.Resolve(config, false, Host) : TelemetrySettings.Resolve(false, Host)).Reason
+            != TelemetrySettings.ConfigReason;
+
+    bool CanResume => _newSink is not null;
+
+    bool Resume() {
+        if (Enabled || _config is null || _newSink is null) return false;
+
+        lock (_sinkGate) {
+            // The build and environment still decide: only a saved opt-in they allow resumes.
+            if (Enabled || SavedConsent(_config, Host) is not { Enabled: true } saved) return false;
+
+            // Built first, so a factory that throws leaves the facade as it was.
+            var next            = _newSink(saved.OptOuts);
+            _optOuts            = saved.OptOuts;
+            _sink               = next;
+            _resumeOnSavedOptIn = false;
+            Enabled             = true;
+            return true;
+        }
+    }
+
     /// <summary>A choice saved since the wait began, by this process or another, ends it.</summary>
     bool StillWaiting() {
         if (_unsaved != UnsavedConsent.Pending) return false;
 
-        switch (_root is null ? null : TelemetryState.TryRead(_root)?.Enabled) {
-            case true:
+        var seen   = _sink;
+        var choice = _root is null ? null : TelemetryState.TryRead(_root);
+        AfterChoiceRead?.Invoke();
+        switch (choice) {
+            case { Enabled: true } state when state.OptOuts == _optOuts:
                 _choiceOpen = false;
                 _unsaved    = UnsavedConsent.Share;
                 return false;
-            case false:
-                _choiceOpen = false;
-                DiscardAndDisable();
+            // Opted out and back in: what was held goes, and what others spooled since the opt-in stays.
+            case { Enabled: true }:
+                StopOnSavedOptOut(seen, keepSpool: true);
+                return true;
+            case { Enabled: false }:
+                StopOnSavedOptOut(seen);
                 return true;
             default:
                 return true;
         }
     }
 
-    bool StillEnabled() {
-        if (!Enabled) return false;
-        if (_config is null) return true;
+    bool StillEnabled() => StillEnabled(out _);
 
-        switch (SavedConsent(_config, Host)) {
+    /// <param name="optOuts">The saved opt-out count the facade was found live under.</param>
+    bool StillEnabled(out int optOuts) {
+        optOuts = _optOuts;
+        if (!Enabled && _resumeOnSavedOptIn) Resume();
+        if (!Enabled) return false;
+        if (_config is null) {
+            optOuts = _optOuts;
+            return true;
+        }
+
+        var seen   = _sink;
+        var choice = SavedConsent(_config, Host);
+        AfterChoiceRead?.Invoke();
+        switch (choice) {
             case null:
                 return false;
-            case false:
-                DiscardAndDisable();
+            case { Enabled: false }:
+                StopOnSavedOptOut(seen);
                 return false;
+            case { } consent when consent.OptOuts != _optOuts:
+                if (!Restart(out optOuts)) return false;
+                break;
+            case { } consent:
+                optOuts = consent.OptOuts;
+                break;
         }
         if (!_deviceIdSaved) return true;
-        // The id this process sends under is gone or replaced only if an opt-out came between; sending on would
-        // link the two sides of it. An id that cannot be read just now sends nothing, as an unreadable choice does.
+        // A device id deleted while the app runs makes a new device; sending on under the old one would link the two.
+        // One that cannot be read just now sends nothing, as an unreadable choice does.
         if (!TelemetryDeviceId.TryReadPersisted(_config, out var saved)) return false;
         if (saved == _deviceId) return true;
-        // The opt-out in between already cleared the spool; what is there now was queued under the new id.
+        // The spool is shared, and what other processes put there now is theirs, under the new id.
         try {
-            _sink.Abandon();
-            Enabled = false;
+            lock (_sinkGate) {
+                if (!ReferenceEquals(_sink, seen)) return false;
+                _sink.Abandon();
+                _resumeOnSavedOptIn = false;
+                Enabled             = false;
+            }
         } catch { /* ignored */ }
         return false;
     }
 
+    /// <summary>Opted out and back in since the sink was built: drops what this process holds, keeps the spool, which
+    /// the opt-in cleared and other processes have filled since, and sends on through a fresh sink under the same device id.</summary>
+    bool Restart(out int optOuts) {
+        lock (_sinkGate) {
+            optOuts = _optOuts;
+            if (!Enabled || _config is null || _newSink is null) return false;
+            if (SavedConsent(_config, Host) is not { Enabled: true } saved) return false;
+            // Another thread may have restarted it already.
+            if (saved.OptOuts == _optOuts) return true;
+
+            // Built first, so a factory that throws leaves the facade as it was.
+            var next = _newSink(saved.OptOuts);
+            _choiceOpen = false;
+            EndWait();
+            _sink.Abandon();
+            _optOuts = optOuts = saved.OptOuts;
+            _sink    = next;
+            return true;
+        }
+    }
+
+    /// <param name="seen">The sink current when the opt-out was read: one swapped since was built under a newer choice,
+    /// such as an opt-in saved in between, and is left running.</param>
+    void StopOnSavedOptOut(ITelemetrySink seen, bool keepSpool = false) {
+        lock (_sinkGate) {
+            if (!ReferenceEquals(_sink, seen)) return;
+            EndWait();
+            Stop(resumeOnSavedOptIn: true, keepSpool);
+        }
+    }
+
+    /// A saved opt-out ends a wait on the choice, so an opt-in after it is a switch back on.
+    void EndWait() {
+        if (_unsaved == UnsavedConsent.Pending) _unsaved = UnsavedConsent.Share;
+    }
+
     /// <summary>
-    /// Tears telemetry down in THIS process the instant the persisted flag flips to false.
-    /// Program.cs starts the facade before any command handler runs, so by the time
-    /// `kcap config set telemetry off` executes, telemetry has already resolved enabled (no file
-    /// on a fresh machine), minted a device id, and possibly queued <c>cli_first_run</c> — the
-    /// persisted flag alone would not stop THIS process's own ProcessExit flush from shipping it.
-    /// Called from <c>ConfigCommand.TryApplyTelemetry</c> right after
-    /// <see cref="TelemetryState.SetEnabled"/> persists the "off" (which already clears the
-    /// on-disk id — this drops the queue it was minted for).
+    /// Stops this process sending and drops what it queued. The saved opt-out alone would not stop it: the facade
+    /// resolved live before the command that saves it ran, and may already hold <c>first_run</c>.
     /// </summary>
-    public void DiscardAndDisable() {
+    public void DiscardAndDisable() => Stop(resumeOnSavedOptIn: false);
+
+    /// <param name="resumeOnSavedOptIn">Whether the stop is a saved opt-out, which a saved opt-in from any process ends.</param>
+    /// <param name="keepSpool">Whether the spool holds only what other processes put there since an opt-in.</param>
+    void Stop(bool resumeOnSavedOptIn, bool keepSpool = false) {
         try {
             _choiceOpen = false;
-            _sink.Discard();
-            Enabled = false;
+            lock (_sinkGate) {
+                if (keepSpool) _sink.Abandon();
+                else _sink.Discard();
+                _resumeOnSavedOptIn = resumeOnSavedOptIn;
+                Enabled             = false;
+            }
         } catch { /* ignored */ }
     }
 
     /// <summary>
-    /// Shows the one-time privacy notice and queues <c>cli_first_run</c>. Called once the shared bag
-    /// is complete, because <c>cli_first_run</c> is captured here and is once per device — a
+    /// Shows the one-time privacy notice and queues <c>first_run</c>. Called once the shared bag
+    /// is complete, because <c>first_run</c> is captured here and is once per device — a
     /// property missing from it is missing for good.
     ///
     /// <para>"mcp-server" is the pseudo-command long-lived MCP servers start under, on top of the
@@ -429,7 +692,7 @@ public sealed class CliTelemetry {
             if (TelemetryState.TryRead(config) is not { NoticeShown: false }) return;
 
             Console.Error.WriteLine(
-                "kcap collects pseudonymous usage data — command and flag names only, never argument values,");
+                "kcap collects pseudonymous usage data — command names, never flag names, argument values,");
             Console.Error.WriteLine(
                 "file paths, or transcript content. It can be associated with your workspace and its creator.");
             Console.Error.WriteLine(TelemetryConfigured.From(config).Managed is not null
@@ -438,7 +701,7 @@ public sealed class CliTelemetry {
             Console.Error.WriteLine("https://capacitor.kurrent.io/privacy");
 
             // Once per device only if the marker that says so was saved; otherwise the next run shows it again.
-            if (TelemetryState.MarkNoticeShown(config)) Capture("cli_first_run", new JsonObject());
+            if (TelemetryState.MarkNoticeShown(config)) Capture(new FirstRunEvent());
         } catch { /* ignored */ }
     }
 
@@ -452,21 +715,21 @@ public sealed class CliTelemetry {
     }
 
     /// <summary>The desktop app showed the disclosure: marks it shown for every kcap process on this device
-    /// and queues <c>cli_first_run</c>, as <see cref="Announce"/> does for the console.</summary>
+    /// and queues <c>first_run</c>, as <see cref="Announce"/> does for the console.</summary>
     public void AcknowledgeNotice(ConfigRoot config) {
         try {
             if (!NoticeDue(config)) return;
 
             // Sent now: the marker is already saved, so an app killed before its next flush would
             // otherwise lose the once-per-device event for good. An unsaved marker shows the notice again.
-            if (TelemetryState.MarkNoticeShown(config)) CaptureNow("cli_first_run", new JsonObject());
+            if (TelemetryState.MarkNoticeShown(config)) CaptureNow(new FirstRunEvent());
         } catch { /* ignored */ }
     }
 
     /// <summary>
-    /// Debug render with the join key redacted. <see cref="Capture"/> prints the whole merged
+    /// Debug render with the join key redacted. <see cref="Capture(string, JsonObject, DateTimeOffset?, string?, bool)"/> prints the whole merged
     /// properties object, so without this a <c>KCAP_TELEMETRY_DEBUG=1</c> run would emit the
-    /// bridge key to stderr on every <c>cli_*</c> event — and an access log holding that key is a
+    /// bridge key to stderr on every event — and an access log holding that key is a
     /// copy of the join.
     /// <para>A placeholder rather than omission: the useful debug signal is WHETHER the property
     /// is attached, which the placeholder shows. The value itself is only ever needed in PostHog,
@@ -483,7 +746,7 @@ public sealed class CliTelemetry {
 
     static string Version() =>
         typeof(CliTelemetry).Assembly.GetCustomAttribute<AssemblyInformationalVersionAttribute>()
-            ?.InformationalVersion ?? "unknown";
+            ?.InformationalVersion ?? "";
 
     static string OS() =>
         RuntimeInformation.IsOSPlatform(OSPlatform.Windows) ? "windows"

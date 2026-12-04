@@ -2,6 +2,7 @@ using Capacitor.Cli.Core.Config;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
@@ -87,7 +88,7 @@ public class SetupJoinTests {
         var probe = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path, ManagedSource.None), debug: true);
         var key   = probe.Join.Mint();
 
-        probe.Telemetry.Capture("cli_test_event", new JsonObject());
+        probe.Telemetry.Capture(new FirstRunEvent());
 
         var text = console.GetCapturedError();
         await Assert.That(key).IsNotNull();
@@ -103,10 +104,10 @@ public class SetupJoinTests {
 
         var probe = TelemetryProbe.Live("recap", new ConfigRoot(Tmp.Path, ManagedSource.None), debug: true);
 
-        probe.Telemetry.Capture("cli_test_event", new JsonObject { ["k"] = "v" });
+        probe.Telemetry.Capture(new SetupEditionChosenEvent(SetupEditionChoice.ExistingWorkspace));
 
         await Assert.That(console.GetCapturedError()).DoesNotContain("[set]");
-        await Assert.That(console.GetCapturedError()).Contains("\"k\":\"v\"");
+        await Assert.That(console.GetCapturedError()).Contains("\"edition_choice\":\"existing_workspace\"");
     }
 
     // The key lives in memory for one auth attempt only, so nothing on the machine can replay it
@@ -156,7 +157,7 @@ public class SetupJoinTests {
 
     // Capture an event and read back the merged shared bag.
     static JsonObject SharedOf(TelemetryProbe probe) {
-        probe.Telemetry.Capture("cli_probe", new JsonObject());
+        probe.Telemetry.Capture(new FirstRunEvent());
 
         return probe.Events[^1].Properties;
     }
@@ -307,13 +308,13 @@ public class SetupJoinTests {
         probe.Join.Mint();
 
         probe.Join.Accept("?j=00000000000000000000000000000000&w1=attacker-chosen-value");
-        probe.Telemetry.Capture("cli_probe", new JsonObject());
+        probe.Telemetry.Capture(new FirstRunEvent());
 
         var printed = console.GetCapturedError();
 
         // Without this the assertion below passes on an empty buffer, which is what a debug run
         // that never printed looks like.
-        await Assert.That(printed).Contains("cli_probe");
+        await Assert.That(printed).Contains("first_run");
         await Assert.That(printed).DoesNotContain("attacker-chosen-value");
     }
 
@@ -339,14 +340,9 @@ public class SetupJoinTests {
         await Assert.That(SharedOf(probe)["web_device_id_capacitor"]).IsNull();
     }
 
-    // The return hop is merged on a background thread while the foreground is still running the
-    // sign-in funnel — and those two moments coincide by design, because the funnel's
-    // signin_completed fires immediately after the browser call returns, which is exactly when the
-    // hop lands. Both touch the same shared property bag.
-    //
-    // Losing that race is silent: the merge invalidates the capture's enumeration, the exception is
-    // swallowed on the way out (telemetry must never throw), and the event simply never appears.
-    // The event most likely to vanish is the one the feature exists to measure.
+    // The return hop merges into the shared property bag on a background thread just as the funnel's
+    // setup_signin_finished is captured after the browser call returns. A lost race is silent: the
+    // capture's enumeration faults, the exception is swallowed, and that event never appears.
     [Test]
     public async Task Capturing_while_the_return_hop_merges_never_drops_an_event() {
         var probe = StartCapturing();
@@ -362,7 +358,7 @@ public class SetupJoinTests {
             for (var i = 0; i < captures; i++) probe.Telemetry.AddSharedProperty($"probe_{i}", i);
         });
 
-        for (var i = 0; i < captures; i++) probe.Telemetry.Capture("cli_probe", new JsonObject());
+        for (var i = 0; i < captures; i++) probe.Telemetry.Capture(new FirstRunEvent());
 
         await merging;
 
@@ -379,7 +375,7 @@ public class SetupJoinTests {
 
         probe.Join.Accept($"?j={key}&v=legacy&w1=cap-1&w2=www-1");
 
-        probe.Telemetry.Capture("cli_probe", new JsonObject());
+        probe.Telemetry.Capture(new FirstRunEvent());
         var props = probe.Events[^1].Properties;
 
         await Assert.That(props["site_variant"]!.GetValue<string>()).IsEqualTo("legacy");

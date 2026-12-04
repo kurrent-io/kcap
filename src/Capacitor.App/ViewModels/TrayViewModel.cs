@@ -6,6 +6,7 @@ using System.Reactive.Linq;
 using Capacitor.App.Services;
 using Capacitor.App.Services.Update;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using DynamicData;
 using ReactiveUI.Reactive;
 
@@ -53,6 +54,8 @@ public sealed class TrayViewModel : ReactiveObject, IDisposable {
     // commands so tests can assert delegation without a live window/desktop lifetime. No-op
     // defaults serve a caller without the real callbacks.
     public ReactiveCommand<Unit, Unit> OpenMainWindowCommand { get; }
+    // The menu's "Open kcap": the window opens as from the icon, and the menu reports the choice.
+    public ReactiveCommand<Unit, Unit> OpenKcapCommand { get; }
     public ReactiveCommand<Unit, Unit> OpenSettingsCommand { get; }
     public ReactiveCommand<Unit, Unit> OpenLaunchApprovalsCommand { get; }
     public ReactiveCommand<Unit, Unit> QuitCommand { get; }
@@ -102,12 +105,26 @@ public sealed class TrayViewModel : ReactiveObject, IDisposable {
             IObservable<RemoteTraySummary>? remote = null,
             IObservable<UpdateMenuItem>? updateMenu = null, Func<Task>? updateAction = null,
             IObservable<bool>? restartPending = null, Action? openSettings = null, IObservable<bool>? finishSwitchOffered = null,
-            Func<Task>? finishSwitch = null, Action? openLaunchApprovals = null, IObservable<string?>? toolTipHint = null) {
+            Func<Task>? finishSwitch = null, Action? openLaunchApprovals = null, IObservable<string?>? toolTipHint = null,
+            DesktopUsage? usage = null) {
         _pause = pause;
+        var used = usage ?? DesktopUsage.Off;
+        Action Reported(TrayActionKind action, Action? run) => () => {
+            used.TrayAction(action);
+            run?.Invoke();
+        };
+        Func<Task> ReportedAsync(TrayActionKind action, Func<Task>? run) => () => {
+            used.TrayAction(action);
+            return run?.Invoke() ?? Task.CompletedTask;
+        };
 
-        TogglePauseCommand = ReactiveCommand.Create<bool>(pause.RequestToggle);
+        TogglePauseCommand = ReactiveCommand.Create<bool>(paused => {
+            used.TrayAction(paused ? TrayActionKind.PauseLaunches : TrayActionKind.ResumeLaunches);
+            pause.RequestToggle(paused);
+        });
         StopAgentCommand = ReactiveCommand.Create<string>(key => {
             if (ParseKey(key) is not { } clicked) return;
+            used.TrayAction(TrayActionKind.StopAgent);
             var entry = EntryFor(key);
             actions.RequestStop(clicked.Id, entry?.Label ?? clicked.Id, entry?.Kind ?? "", clicked.Origin);
         });
@@ -115,19 +132,24 @@ public sealed class TrayViewModel : ReactiveObject, IDisposable {
         // server, never the local daemon's snapshot — see AgentActionService.OpenInWebRemote.
         OpenInWebCommand = ReactiveCommand.Create<string>(key => {
             if (ParseKey(key) is not { } clicked) return;
+            used.TrayAction(TrayActionKind.OpenInWeb);
             if (clicked.Origin == AgentOrigin.Remote) actions.OpenInWebRemote(clicked.Id);
             else actions.OpenInWeb(clicked.Id);
         });
         OpenMainWindowCommand = ReactiveCommand.Create(openMainWindow ?? (() => { }));
-        OpenSettingsCommand = ReactiveCommand.Create(openSettings ?? (() => { }), Observable.Return(openSettings is not null))
+        OpenKcapCommand = ReactiveCommand.Create(Reported(TrayActionKind.OpenKcap, openMainWindow));
+        OpenSettingsCommand = ReactiveCommand.Create(Reported(TrayActionKind.Settings, openSettings), Observable.Return(openSettings is not null))
             .DisposeWith(_disposables);
-        OpenLaunchApprovalsCommand = ReactiveCommand.Create(openLaunchApprovals ?? (() => { }), Observable.Return(openLaunchApprovals is not null))
+        OpenLaunchApprovalsCommand = ReactiveCommand.Create(Reported(TrayActionKind.LaunchApprovals, openLaunchApprovals),
+                Observable.Return(openLaunchApprovals is not null))
             .DisposeWith(_disposables);
-        QuitCommand = ReactiveCommand.Create(quit ?? (() => { }));
-        ReviewPendingCommand = ReactiveCommand.Create(openReviewPrompts ?? (() => { }));
-        InstallShimCommand = ReactiveCommand.CreateFromTask(installShim ?? (() => Task.CompletedTask));
-        UpdateActionCommand = ReactiveCommand.CreateFromTask(updateAction ?? (() => Task.CompletedTask));
-        FinishSwitchCommand = ReactiveCommand.CreateFromTask(finishSwitch ?? (() => Task.CompletedTask));
+        QuitCommand = ReactiveCommand.Create(Reported(TrayActionKind.Quit, quit));
+        ReviewPendingCommand = ReactiveCommand.Create(Reported(TrayActionKind.ReviewPending, openReviewPrompts));
+        InstallShimCommand = ReactiveCommand.CreateFromTask(ReportedAsync(TrayActionKind.InstallCli, installShim));
+        UpdateActionCommand = ReactiveCommand.CreateFromTask(() => ReportedAsync(
+            MenuModel.UpdateItemLabel == UpdateCoordinator.CheckLabel ? TrayActionKind.CheckUpdates : TrayActionKind.RestartToUpdate,
+            updateAction)());
+        FinishSwitchCommand = ReactiveCommand.CreateFromTask(ReportedAsync(TrayActionKind.FinishSwitching, finishSwitch));
 
         var snapshots = service.Snapshots
             .Select(s => (DaemonStatusDto?)s)

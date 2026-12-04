@@ -1,6 +1,7 @@
 using System.Text;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using NSubstitute;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Auth;
@@ -214,6 +215,35 @@ public class WorkOSDiscoveryTests {
             await Assert.That(flow).IsTypeOf<WorkOSDiscoveryFlow.Failed>();
             await Assert.That(((WorkOSDiscoveryFlow.Failed)flow).Reason).IsEqualTo(AuthFailureReason.ProvisioningInProgress);
         }
+    }
+
+    /// <summary>Under a cancelled run, listing workspaces that fails or completes settles no sign-in: a cancelled
+    /// listing reads as an unreachable proxy, and the caller settles the sign-in as cancelled.</summary>
+    [Test]
+    [Arguments(DiscoveryError.ProxyUnreachable)]
+    [Arguments(DiscoveryError.None)]
+    public async Task DiscoverAsync_under_a_cancelled_run_leaves_the_sign_in_to_the_caller(DiscoveryError error) {
+        var probe = TelemetryProbe.Live("setup", Config.Root);
+        probe.Funnel.SigninStarted(SigninMode.Browser, SigninProvider.WorkOS);
+        DiscoveredTenant[] tenants = error == DiscoveryError.None
+            ? [new() { Provider = "WorkOS", OrganizationId = "org_a", Slug = "a", DisplayName = "A", Origin = "https://a.kcap.ai" }]
+            : [];
+        var proxy = Substitute.For<IAuthProxyClient>();
+        proxy.DiscoverWorkOSTenantsAsync(Arg.Any<string>(), Arg.Any<string>(), Arg.Any<CancellationToken>())
+             .Returns(Task.FromResult(new Cli.Core.Auth.DiscoveryResult(tenants, error)));
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await WorkOSDiscovery.DiscoverAsync(
+            "https://auth.kcap.ai", new ProxyConfigResponse { WorkOSClientId = "client_d" },
+            proxy, Substitute.For<ITenantPicker>(), probe.Funnel,
+            ()     => Task.FromResult<WorkOSAuthResponse?>(new WorkOSAuthResponse { AccessToken = "acc", RefreshToken = "rt" }),
+            (_, _) => Task.FromResult<WorkOSAuthResponse?>(null), TimeProvider.System,
+            ct: cts.Token, progress: new RecordingAuthProgress(),
+            probe: (_, _, _) => Task.FromResult(WorkspaceAnswer.Live));
+
+        await Assert.That(probe.Funnel.SigninPending).IsTrue();
+        await Assert.That(probe.Names).DoesNotContain("setup_signin_finished");
     }
 
     [Test]

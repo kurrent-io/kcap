@@ -177,7 +177,7 @@ public class UninstallModeTests {
         // As an installed release: a dev build's facade is off whether or not the mode suppresses it.
         var startup = App.DesktopTelemetry(mode, "https://signup.example");
         await CliTelemetry.Start(startup, Config.Root, TimeProvider.System,
-            () => CliTelemetry.LiveSink(startup, Config.Root, TimeProvider.System), TelemetryHost.Release).FlushAndClose();
+            () => CliTelemetry.LiveSink(startup, Config.Root, TimeProvider.System, default, optOuts: 0), TelemetryHost.Release).FlushAndClose();
         var runner = new Runner();
         var cli = App.NewWizardCli(Config.Root, ProfileOverrides.None, NoLocalInstallation.Root, runner, "/test/kcap", new FakeLoginShellProbe());
         var removal = new Removal();

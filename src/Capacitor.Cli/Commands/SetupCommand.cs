@@ -25,6 +25,7 @@ using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Core.Setup.Intelligence;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using Capacitor.Cli.Core.Toml;
 using Capacitor.Cli.Harness.Antigravity;
 using Capacitor.Cli.Harness.Claude;
@@ -592,10 +593,36 @@ sealed class SetupCommand(
     /// <summary>The whole run's JSON report, set only while a <c>--json --no-prompt</c> run is in progress.</summary>
     SetupJsonReport? _json;
 
-    public Task<int> HandleAsync(string[] args) =>
-        args.Contains("--json") && args.Contains("--no-prompt") && !args.Contains("--discover")
-            ? RunReportedAsync(args)
-            : RunAsync(args);
+    /// <summary>What <c>setup_finished</c> reports, filled in as the run learns it.</summary>
+    TelemetryEdition _edition = TelemetryEdition.None;
+    int _agentsConfigured;
+
+    /// <summary>How the run ended when its exit code does not say: declining to re-run exits 0.</summary>
+    EventResult? _ended;
+
+    /// <summary>Every way out reports <c>setup_finished</c> once, for a run that reported its start. An interrupt
+    /// exits without running this <c>finally</c>; the process-exit handler reports that one.</summary>
+    public async Task<int> HandleAsync(string[] args) {
+        var result = EventResult.Error;
+        try {
+            var exit = args.Contains("--json") && args.Contains("--no-prompt") && !args.Contains("--discover")
+                ? await RunReportedAsync(args)
+                : await RunAsync(args);
+
+            result = exit switch {
+                SetupExit.Done        => EventResult.Success,
+                SetupExit.Interrupted => EventResult.Cancelled,
+                _                     => EventResult.Error,
+            };
+
+            return exit;
+        } catch (OperationCanceledException) {
+            result = EventResult.Cancelled;
+            throw;
+        } finally {
+            telemetry.Funnel.Finished(_ended ?? result, _edition, null, _agentsConfigured);
+        }
+    }
 
     /// <summary>The run with stdout given to its JSON lines: the narration it would have printed there goes to stderr,
     /// and a run that ends without a <c>done</c> or <c>failed</c> line gets a <c>failed</c> one.</summary>
@@ -838,6 +865,7 @@ sealed class SetupCommand(
 
             if (!rerun) {
                 AnsiConsole.MarkupLine("[dim]Setup cancelled.[/]");
+                _ended = EventResult.Cancelled;
 
                 return 0;
             }
@@ -930,6 +958,7 @@ sealed class SetupCommand(
         }
 
         _json?.Completed(serverUrl: serverUrl, provider: provider);
+        _edition = TelemetryEditions.For(serverUrl, LocalEndpoints.Read(localRoot));
 
         await Console.Out.WriteLineAsync();
 
@@ -1281,6 +1310,14 @@ sealed class SetupCommand(
 
         var installResult = await CodingAgentsStep.RunAsync(
             stepOptions, detected, stepPaths, stepInstallers, PromptYesNo, WriteLine);
+
+        // Counted as soon as the step returns, so a run that exits early still reports it; a count, never names.
+        _agentsConfigured = new[] {
+            installResult.ClaudeInstalled, installResult.CodexHooksInstalled, installResult.CursorHooksInstalled,
+            installResult.CopilotHooksInstalled, installResult.GeminiHooksInstalled, installResult.KiroHooksInstalled,
+            installResult.PiExtensionInstalled, installResult.OpenCodeExtensionInstalled, installResult.AntigravityHooksInstalled,
+            installResult.VibeHooksInstalled, installResult.GrokHooksInstalled, installResult.MuseHooksInstalled,
+        }.Count(installed => installed);
 
         new AccountSetupStep(accounts, pluginEnv, time).Run(
             stepOptions, AnsiConsole.Profile.Capabilities.Interactive, PromptYesNo, WriteLine);
@@ -1655,19 +1692,6 @@ sealed class SetupCommand(
             importResult.PasteBlock,
             LocalEndpoints.Read(localRoot).Classify(serverUrl) is LocalEndpointClass.Local ? serverUrl : null,
             HostsSettings.EffectiveDocs(saved.Effective?.Hosts));
-
-        // Same fields as Result.AnyHooksInstalled, counted instead of OR'd: CodingAgentsStep
-        // doesn't surface a count directly, so this sums the per-vendor hook-install outcomes
-        // already tracked locally in installResult — vendor names themselves are never sent
-        // (see SetupFunnel.Succeeded).
-        var agentsConfigured = new[] {
-            installResult.ClaudeInstalled, installResult.CodexHooksInstalled, installResult.CursorHooksInstalled,
-            installResult.CopilotHooksInstalled, installResult.GeminiHooksInstalled, installResult.KiroHooksInstalled,
-            installResult.PiExtensionInstalled, installResult.OpenCodeExtensionInstalled, installResult.AntigravityHooksInstalled,
-            installResult.VibeHooksInstalled, installResult.GrokHooksInstalled, installResult.MuseHooksInstalled,
-        }.Count(installed => installed);
-
-        telemetry.Funnel.Succeeded(agentsConfigured);
 
         _json?.Done(serverUrl);
 
@@ -2600,7 +2624,7 @@ sealed class SetupCommand(
             .UseConverter(SetupEdition.Label), SetupEdition.Label);
 
         telemetry.SettleEdition(choice == SetupEdition.Choice.Local);
-        telemetry.Funnel.EditionChosen(SetupEdition.Wire(choice));
+        telemetry.Funnel.EditionChosen(SetupEdition.Telemetry(choice));
 
         return choice;
     }
@@ -2701,9 +2725,10 @@ sealed class SetupCommand(
         }
 
         var result = await facades.Create(provisioner: null)
-            .LoginAsync(serverUrl, forceDevice, activeProfile, CancellationToken.None, adoptServer: true);
+            .LoginAsync(serverUrl, forceDevice, activeProfile, CancellationToken.None, adoptServer: true, signin: SigninReport.Detected);
 
         if (result is not AuthResult.Committed { CredentialSaved: true }) {
+            if (result is AuthResult.Cancelled) _ended = EventResult.Cancelled;
             await Console.Error.WriteLineAsync("  Login failed.");
             _json?.Failed(SetupFailureCodes.SignInFailed, $"Signing in to {serverUrl} did not complete.");
 
@@ -3299,18 +3324,11 @@ sealed class SetupCommand(
 
     internal async Task<(string ServerUrl, string Provider, bool LoginComplete)?> RunDiscoveryAsync(
             string[] args, bool forceDevice, RequestedWorkspace? requested = null) {
-        var chosen   = OAuthLoginFlow.ChooseDiscoveryProvider(args);
-        var headless = HeadlessEnvironment.IsHeadless();
+        var chosen = OAuthLoginFlow.ChooseDiscoveryProvider(args);
 
         AnsiConsole.MarkupLine($"  Proxy: [dim]{Markup.Escape(endpoints.ProxyUrl)}[/]");
 
-        // WorkOS no longer follows headlessness: its ladder opens the browser either way, and only an
-        // explicit --device takes the device grant. GitHub's exchange URL is not known until the proxy
-        // answers inside DiscoverAsync, so its label stays the environment guess it has always been.
-        var signinMode = chosen == AuthProvider.WorkOS
-            ? OAuthLoginFlow.ChooseWorkOSFlow(forceDevice) == WorkOSFlow.Device ? "device" : "browser"
-            : forceDevice || headless ? "device" : "browser";
-        telemetry.Funnel.SigninOpened(signinMode, chosen);
+        DiscoverySignin.Started(telemetry.Funnel, chosen, forceDevice);
 
         // Armed for every WorkOS session, headless included: that path has a device grant now, so
         // a zero-workspace headless user now completes a sign-in and would otherwise hold a live
@@ -3329,26 +3347,7 @@ sealed class SetupCommand(
         var result = await facades.Create(provisioner, DefaultPicker(browser, () => canPrompt, time), requested)
             .DiscoverAsync(chosen, forceDevice, CancellationToken.None);
 
-        // WorkOS's own signin_completed/tenant_none fire from inside Core — only GitHub is derived here.
-        if (chosen == AuthProvider.GitHubApp) {
-            switch (result) {
-                case AuthResult.Failed { Reason: AuthFailureReason.SigninDenied }:
-                    telemetry.Funnel.SigninFailed("github_token_denied");
-
-                    break;
-                // Other and NoTenantsFound only occur once AcquireGitHubTokenAsync already succeeded.
-                case AuthResult.Committed:
-                case AuthResult.Failed { Reason: AuthFailureReason.Other }:
-                    telemetry.Funnel.SigninCompleted(AuthProvider.GitHubApp);
-
-                    break;
-                case AuthResult.Failed { Reason: AuthFailureReason.NoTenantsFound }:
-                    telemetry.Funnel.SigninCompleted(AuthProvider.GitHubApp);
-                    telemetry.Funnel.TenantNone(AuthProvider.GitHubApp);
-
-                    break;
-            }
-        }
+        DiscoverySignin.Finished(telemetry.Funnel, chosen, result);
 
         switch (result) {
             case AuthResult.Committed { CredentialSaved: false }:
@@ -3383,6 +3382,7 @@ sealed class SetupCommand(
             }
             default:
                 // Failed/Cancelled — already rendered through the façade's progress sink, bar the tail setup owns.
+                if (result is AuthResult.Cancelled) _ended = EventResult.Cancelled;
                 StepProgress.ReportFailure(result);
 
                 return null;

@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Auth;
 
@@ -59,28 +60,30 @@ public static class WorkOSDiscovery {
         }
 
         var auth = await orglessLogin();
+        // Sign-in settles here and at enumeration, never on this method's outcome: a declined offer, a failed
+        // provisioning or a retarget is not a sign-in failure.
         if (auth is null || string.IsNullOrEmpty(auth.RefreshToken)) {
-            // Anchored here, not on this method's return: by the time discovery returns, it has
-            // also run tenant enumeration and (on the zero-tenant fork) provisioning, so keying
-            // signin_completed/failed on the overall outcome would place signin_completed after
-            // tenant_none/workspace_provisioned and make signin_failed fire for declined offers,
-            // provisioning failures, and the deliberately-non-zero retarget path — none of which
-            // are a sign-in failure.
-            funnel.SigninFailed("workos_signin_failed");
+            funnel.SigninFinished(EventResult.Error, SigninProvider.WorkOS, SigninErrorKind.Failed, hasWorkspace: null);
 
             return Failed(progress, "WorkOS sign-in failed.", ct);
         }
 
-        funnel.SigninCompleted(AuthProvider.WorkOS);
-
         var result = await proxy.DiscoverWorkOSTenantsAsync(proxyUrl, auth.AccessToken, ct);
+        // A cancelled listing reads as an unreachable proxy; the caller settles a cancelled run's sign-in.
         if (result.Error != DiscoveryError.None) {
+            if (!ct.IsCancellationRequested)
+                funnel.SigninFinished(EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: null);
+
             return Failed(progress, TenantDiscovery.Describe(result.Error, AuthProvider.WorkOS), ct);
         }
 
         var (tenants, pending) = probe is null
             ? (result.Tenants, [])
             : await DropGoneAsync(result.Tenants, probe, auth.AccessToken, progress, ct);
+
+        if (!ct.IsCancellationRequested)
+            funnel.SigninFinished(
+                EventResult.Success, SigninProvider.WorkOS, null, hasWorkspace: tenants.Length > 0 || pending.Length > 0);
 
         if (tenants.Length == 0 && pending.Length > 0) {
             return new WorkOSDiscoveryFlow.Failed(
@@ -89,7 +92,7 @@ public static class WorkOSDiscovery {
 
         if (tenants.Length == 0) {
             return await OfferCreateAsync(
-                proxyConfig, auth, orgSwitch, orglessRefresh, provisioner, funnel, time, ct, progress);
+                proxyConfig, auth, orgSwitch, orglessRefresh, provisioner, time, ct, progress);
         }
 
         var picked = tenants.Length == 1 && !confirmPick && pending.Length == 0
@@ -145,15 +148,9 @@ public static class WorkOSDiscovery {
             Func<string, string, Task<WorkOSAuthResponse?>>             orgSwitch,
             Func<string, CancellationToken, Task<WorkOSAuthResponse?>>? orglessRefresh,
             ITenantProvisioner?                                         provisioner,
-            SetupFunnel                                                 funnel,
             TimeProvider                                                time,
             CancellationToken                                           ct,
             IAuthProgress                                               progress) {
-        // Fires before the provisioner-null check below: a headless run (null provisioner,
-        // "ask your admin" dead-end) still reached the fork and must count as such — this is
-        // the denominator for "reached signup".
-        funnel.TenantNone(AuthProvider.WorkOS);
-
         if (provisioner is null) {
             progress.Error("No kcap tenants are linked to your account. Ask your admin to invite you.");
 

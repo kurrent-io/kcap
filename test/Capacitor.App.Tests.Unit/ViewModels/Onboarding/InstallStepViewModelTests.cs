@@ -234,7 +234,8 @@ public class InstallStepViewModelTests {
         await Assert.That(refusal).Contains("\"work\"");
         await Assert.That(tryAgain).IsFalse();
         await Assert.That(cli.SetupLocalCallCount).IsEqualTo(0);
-        await Assert.That(probe.Only("cli_setup_local_install_failed").Properties["code"]!.GetValue<string>()).IsEqualTo("profile_mismatch");
+        // The app's own refusal code is not one of the installer's, so it is sent as other.
+        await Assert.That(probe.Only("setup_local_install_finished").Properties["error_kind"]!.GetValue<string>()).IsEqualTo("other");
     }
 
     /// The app always passes both answers, so the installer's request for them names flags the user never typed.
@@ -278,11 +279,8 @@ public class InstallStepViewModelTests {
         await Assert.That(locked).IsFalse();
         await Assert.That(canBack).IsTrue();
         await Assert.That(runs).IsEqualTo(2);
-        await Assert.That(probe.Names).IsEquivalentTo([
-            "cli_setup_local_install_started", "cli_setup_local_install_failed",
-            "cli_setup_local_install_retried",
-            "cli_setup_local_install_started", "cli_setup_local_install_failed",
-        ], CollectionOrdering.Matching);
+        await Assert.That(probe.Captured("setup_local_install_finished").Select(e => e.Properties["attempt"]!.GetValue<string>()))
+            .IsEquivalentTo(["1", "2"], CollectionOrdering.Matching);
     }
 
     [Test]

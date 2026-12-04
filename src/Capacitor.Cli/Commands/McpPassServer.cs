@@ -35,10 +35,10 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
     /// follow-up.</summary>
     readonly ConcurrentDictionary<string, StartPassBody> _awaiting = new(StringComparer.Ordinal);
 
-    public async Task<int> RunAsync(ConfigRoot config, TelemetryStartup startup) {
-        var telemetry = CliTelemetry.Start(startup with { Command = "mcp-server" }, config, time);
+    public async Task<int> RunAsync(ConfigRoot config, TelemetryStartup startup, bool loggedIn) {
+        var telemetry = StartTelemetry(startup, config, time, loggedIn);
 
-        await using var mcp = new McpTelemetry(telemetry);
+        await using var mcp = new McpTelemetry(telemetry, config, ServerName, BuildToolsList().Select(t => t.Name).ToHashSet(), time);
 
         await using var stdin  = Console.OpenStandardInput();
         await using var stdout = Console.OpenStandardOutput();
@@ -46,12 +46,21 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
         await using var writer = new StreamWriter(stdout, new UTF8Encoding(false));
         writer.AutoFlush = true;
 
-        await ServeAsync(reader, writer, (tool, ok, ms) => mcp.ToolCalled(ServerName, tool, ok, ms));
+        await ServeAsync(reader, writer, mcp.ToolCalled);
 
         return 0;
     }
 
-    internal async Task ServeAsync(TextReader reader, TextWriter writer, Action<string, bool, long>? toolCalled = null) {
+    internal static CliTelemetry StartTelemetry(
+            TelemetryStartup startup, ConfigRoot config, TimeProvider time, bool loggedIn, Func<ITelemetrySink>? sink = null) {
+        var mcp       = startup with { Command = "mcp-server" };
+        var telemetry = sink is null ? CliTelemetry.Start(mcp, config, time) : CliTelemetry.Start(mcp, config, time, sink);
+        telemetry.AddSharedProperty("logged_in", loggedIn);
+
+        return telemetry;
+    }
+
+    internal async Task ServeAsync(TextReader reader, TextWriter writer, Action<string, bool, TimeSpan>? toolCalled = null) {
         var offered = await OfferedAsync();
         McpTool[] tools = offered ? BuildToolsList() : [];
 
@@ -69,7 +78,7 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
 
                 return McpResponses.ToolResult(id, "Error: internal error handling the request.", isError: true);
             } finally {
-                toolCalled?.Invoke(McpTelemetry.SafeToolName(request), ok, CommandTiming.ElapsedMs(start, time));
+                toolCalled?.Invoke(McpTelemetry.SafeToolName(request), ok, time.GetElapsedTime(start));
             }
         }
 

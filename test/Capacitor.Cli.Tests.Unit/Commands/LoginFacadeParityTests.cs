@@ -31,7 +31,7 @@ public class LoginFacadeParityTests {
         var progress = new RecordingAuthProgress();
         var facade   = NewFacade(Config.Root, progress, handler, PickerReturningFirst());
 
-        var exit = await LoginCommand.HandleAsync(["login", "--discover", "--github", "--device"], null, ProfileConfig.DefaultName, facade, progress);
+        var exit = await LoginCommand.HandleAsync(["login", "--discover", "--github", "--device"], null, ProfileConfig.DefaultName, facade, progress, NoTelemetry.Funnel);
 
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(TokenFileExists("acme")).IsTrue();
@@ -46,7 +46,7 @@ public class LoginFacadeParityTests {
     }
 
     [Test]
-    public async Task Discover_github_zero_funnel_events_of_its_own() {
+    public async Task Discover_github_reports_sign_in_started_then_finished() {
         var probe = TelemetryProbe.Live("login", Config.Root);
 
         using var handler = AuthHttp.Script(
@@ -57,16 +57,34 @@ public class LoginFacadeParityTests {
         var facade   = NewFacade(
             Config.Root, progress, handler, PickerReturningFirst(), telemetry: probe.Telemetry);
 
-        var exit = await LoginCommand.HandleAsync(["login", "--discover", "--github", "--device"], null, ProfileConfig.DefaultName, facade, progress);
+        var exit = await LoginCommand.HandleAsync(["login", "--discover", "--github", "--device"], null, ProfileConfig.DefaultName, facade, progress, probe.Funnel);
 
         await Assert.That(exit).IsEqualTo(0);
-        // The GitHub discover path has no SetupFunnel calls anywhere in its Core dependency chain
-        // (unlike WorkOS discovery, which fires its embedded signin_completed/tenant_none events
-        // regardless of caller) — login must not have grown any of its own.
-        await Assert.That(probe.Events).IsEmpty();
+        await Assert.That(probe.Names).IsEquivalentTo(
+            ["setup_signin_started", "setup_signin_finished"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(probe.Only("setup_signin_started").Properties["mode"]!.GetValue<string>()).IsEqualTo("device");
+        var finished = probe.Only("setup_signin_finished").Properties;
+        await Assert.That(finished["result"]!.GetValue<string>()).IsEqualTo("success");
+        await Assert.That(finished["provider"]!.GetValue<string>()).IsEqualTo("github");
+        await Assert.That(finished["has_workspace"]!.GetValue<bool>()).IsTrue();
     }
 
     // ── login: known server ──────────────────────────────────────────────────
+
+    /// <summary>`kcap login` to a known server reports the server's own sign-in.</summary>
+    [Test]
+    public async Task Login_known_server_reports_its_sign_in() {
+        var probe = TelemetryProbe.Live("login", Config.Root);
+        using var handler = AuthHttp.Script(authConfig: """{"provider":"GitHubApp","github_client_id":"cid"}""");
+        var progress = new RecordingAuthProgress();
+        var facade   = NewFacade(Config.Root, progress, handler, telemetry: probe.Telemetry);
+
+        await LoginCommand.HandleAsync(["login", "--device"], "https://acme.kcap.ai", "acme", facade, progress, probe.Funnel);
+
+        await Assert.That(probe.Names).IsEquivalentTo(
+            ["setup_signin_started", "setup_signin_finished"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(probe.Only("setup_signin_finished").Properties["result"]!.GetValue<string>()).IsEqualTo("success");
+    }
 
     [Test]
     public async Task Login_known_server_none_provider_exits_zero_and_writes_the_stamp() {
@@ -79,7 +97,7 @@ public class LoginFacadeParityTests {
             ActiveProfile = "solo",
         });
 
-        var exit = await LoginCommand.HandleAsync(["login"], "https://none.example", "solo", facade, progress);
+        var exit = await LoginCommand.HandleAsync(["login"], "https://none.example", "solo", facade, progress, NoTelemetry.Funnel);
 
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(progress.Notices).Contains("Server has no authentication configured — login not required.");
@@ -92,7 +110,7 @@ public class LoginFacadeParityTests {
         var       progress = new RecordingAuthProgress();
         var       facade   = NewFacade(Config.Root, progress, handler);
 
-        var exit = await LoginCommand.HandleAsync(["login"], "https://acme.kcap.ai", ProfileConfig.DefaultName, facade, progress);
+        var exit = await LoginCommand.HandleAsync(["login"], "https://acme.kcap.ai", ProfileConfig.DefaultName, facade, progress, NoTelemetry.Funnel);
 
         await Assert.That(exit).IsEqualTo(1);
         // Rendered once, by the facade itself — the adapter does not re-print AuthResult.Failed.Message.
@@ -115,7 +133,7 @@ public class LoginFacadeParityTests {
             var       progress = new RecordingAuthProgress();
             var       facade   = NewFacade(Config.Root, progress, handler);
 
-            var exit = await LoginCommand.HandleAsync(["login", "--device"], "https://acme.kcap.ai", "acme", facade, progress);
+            var exit = await LoginCommand.HandleAsync(["login", "--device"], "https://acme.kcap.ai", "acme", facade, progress, NoTelemetry.Funnel);
 
             await Assert.That(exit).IsEqualTo(1);
             await Assert.That(progress.Notices.Any(n => n.StartsWith("Logged in as", StringComparison.Ordinal))).IsFalse();

@@ -4,6 +4,7 @@ using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Setup;
+using TUnit.Assertions.Enums;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
 
@@ -327,4 +328,23 @@ public class CaptureSettingsViewModelTests {
         await Assert.That(store.LoadProfile().DefaultVisibility).IsEqualTo("private");
         await Assert.That(store.LoadProfile().AllowedRepos).IsEquivalentTo(new[] { "team/repo" });
     });
+
+    /// A list holds repository names or paths, so a save names the list alone; a save with nothing new sends nothing.
+    [Test]
+    public Task A_capture_path_change_sends_the_id_alone() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        using var vm = new CaptureSettingsViewModel(Seed(), usage: probe.Usage) { AllowedPaths = "~/work" };
+
+        await vm.SaveAsync();
+        await vm.SaveAsync();
+        vm.Visibility = "public";
+        vm.ExcludedRepos = "team/private";
+        await vm.SaveAsync();
+
+        await Assert.That(probe.Values("settings_changed", "setting"))
+            .IsEquivalentTo(["capture_paths", "default_visibility", "capture_repos"], CollectionOrdering.Matching);
+        await Assert.That(probe.Values("settings_changed", "value"))
+            .IsEquivalentTo([UsageProbe.Absent, "public", UsageProbe.Absent], CollectionOrdering.Matching);
+    });
 }
+

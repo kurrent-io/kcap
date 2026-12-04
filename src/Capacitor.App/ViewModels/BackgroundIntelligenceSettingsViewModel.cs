@@ -7,6 +7,7 @@ using System.Reactive.Linq;
 using Capacitor.App.Services;
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.Cli.Core.Setup.Intelligence;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
@@ -65,10 +66,13 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
     string                _apiKey = "";
     string                _limitText = "";
     string?               _readError, _modeError, _modeNotice, _modeChanged, _outcomesError, _limitChanged, _limitError;
+    readonly DesktopUsage _usage;
 
     /// <param name="headless">The agents this computer can run headless, by the source onboarding uses.</param>
     public BackgroundIntelligenceSettingsViewModel(
-            IKcapCli cli, Func<CancellationToken, Task<string[]>> headless, LocalUpgradeController upgrade, LocalSearchController search) {
+            IKcapCli cli, Func<CancellationToken, Task<string[]>> headless, LocalUpgradeController upgrade, LocalSearchController search,
+            DesktopUsage? usage = null) {
+        _usage    = usage ?? DesktopUsage.Off;
         _cli      = cli;
         _headless = headless;
         _upgrade  = upgrade;
@@ -310,6 +314,11 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
 
             switch (await _cli.LocalIntelligenceAsync(answer, model, key, null, ct).ConfigureAwait(true)) {
                 case IntelligenceSetupOutcome.Applied { Response: var applied }:
+                    if (answer.Mode != shown.Mode) _usage.SettingChanged(SettingId.BackgroundMode, answer.Mode switch {
+                        IntelligenceModes.LocalAgent => SettingValue.LocalAgent,
+                        IntelligenceModes.Provider   => SettingValue.Provider,
+                        _                            => SettingValue.None,
+                    });
                     if (await _cli.LocalIntelligenceStatusAsync(ct).ConfigureAwait(true) is IntelligenceSettingsOutcome.Read { Settings: var after }) {
                         Apply(after, resetMode: true);
                         _fresh     = true;
@@ -360,6 +369,8 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
             switch (await _cli.LocalIntelligencePreferencesAsync(request.ImportOutcomes, request.BacklogSessionTouchesPerDay, _lifetime.Token)
                         .ConfigureAwait(true)) {
                 case IntelligenceSettingsOutcome.Read { Settings: var settings }:
+                    if (request.ImportOutcomes is { } outcomes) _usage.SettingChanged(SettingId.ImportOutcomes, outcomes);
+                    if (request.BacklogSessionTouchesPerDay is not null) _usage.SettingChanged(SettingId.BackgroundLimit);
                     Apply(settings, resetLimit: request.BacklogSessionTouchesPerDay is not null);
                     NeedsUpdate = false;
                     break;
