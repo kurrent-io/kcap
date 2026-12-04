@@ -6913,7 +6913,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         var result = await TitleGeneration.GenerateAsync(
             agent.Prompt!, null, _time, msg => _logger.LogDebug("Title generation ({AgentId}): {Message}", agent.Id, msg),
-            _config.Profiles.Resolution.Profile, _harnesses, _configRoot,
+            _config.Profiles.Effective, _harnesses, _configRoot,
             vendor: agent.Vendor, ct: ct);
 
         return result?.Result;

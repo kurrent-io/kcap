@@ -196,11 +196,13 @@ public static partial class DaemonRunner {
         // Daemon settings from the active profile, with env overrides
         var profileDaemon = profiles.Resolution.Profile?.Daemon;
 
-        var managedKeys   = profiles.Resolution.Profile?.ManagedKeys ?? ManagedProfileKeys.None;
+        // Managed values come off the effective profile: the resolution's is null under --server-url or KCAP_URL.
+        var managedDaemon = profiles.Effective?.Daemon;
+        var managedKeys   = profiles.Effective?.ManagedKeys ?? ManagedProfileKeys.None;
 
         if (maxAgentsFromArgs && managedKeys.Contains(MaxAgentsKey))
             await Console.Error.WriteLineAsync(IgnoredForManaged("--max-agents", MaxAgentsKey));
-        ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs, managedKeys);
+        ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs, managedDaemon, managedKeys);
         config.AutoResume = profileDaemon?.AutoResume ?? true;
 
         if (!string.IsNullOrEmpty(profileDaemon?.ClaudePath))
@@ -220,7 +222,7 @@ public static partial class DaemonRunner {
 
         // Before the Codex resolution below, which probes whatever CodexPath ends up naming.
         BindVendorOverrides(config, harnesses.Select(h => h.Id), Environment.GetEnvironmentVariable);
-        foreach (var warning in ApplyManagedPaths(config, profileDaemon, managedKeys, Environment.GetEnvironmentVariable))
+        foreach (var warning in ApplyManagedPaths(config, managedDaemon, managedKeys, Environment.GetEnvironmentVariable))
             await Console.Error.WriteLineAsync(warning);
 
         if (Environment.GetEnvironmentVariable("KCAP_CODEX_APPSERVER_APPROVAL_TIMEOUT_SECONDS") is { Length: > 0 } envApprovalTimeout
@@ -1248,9 +1250,12 @@ public static partial class DaemonRunner {
     /// The profile's max_agents applies whenever --max-agents was not passed; the flag wins when it was,
     /// unless device management sets max_agents.
     internal static void ApplyProfileCapacity(
-            DaemonConfig config, DaemonSettings? profileDaemon, bool maxAgentsFromArgs, ManagedProfileKeys managedKeys) {
-        if (maxAgentsFromArgs && !managedKeys.Contains(MaxAgentsKey) || profileDaemon?.MaxAgents is not { } max) return;
-        config.MaxConcurrentAgents = max;
+            DaemonConfig config, DaemonSettings? profileDaemon, bool maxAgentsFromArgs,
+            DaemonSettings? managedDaemon, ManagedProfileKeys managedKeys) {
+        var max = managedKeys.Contains(MaxAgentsKey) ? managedDaemon?.MaxAgents
+                : maxAgentsFromArgs                  ? null
+                                                     : profileDaemon?.MaxAgents;
+        if (max is { } n) config.MaxConcurrentAgents = n;
     }
 
     /// Puts a managed claude_path or codex_path back over the vendor's path variable, and says which

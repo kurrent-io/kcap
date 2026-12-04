@@ -14,7 +14,7 @@ public class DaemonConfigProfileTests {
         if (string.IsNullOrEmpty(config.Name) && !string.IsNullOrEmpty(profileDaemon?.Name))
             config.Name = profileDaemon.Name;
 
-        DaemonRunner.ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs, managed ?? ManagedProfileKeys.None);
+        DaemonRunner.ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs, profileDaemon, managed ?? ManagedProfileKeys.None);
 
         if (!string.IsNullOrEmpty(profileDaemon?.ClaudePath))
             config.ClaudePath = profileDaemon.ClaudePath;
@@ -52,6 +52,17 @@ public class DaemonConfigProfileTests {
     public async Task MaxAgents_managed_wins_over_args() {
         var config = ApplyProfileSettings(new DaemonConfig { MaxConcurrentAgents = 7 }, new DaemonSettings { MaxAgents = 3 },
             maxAgentsFromArgs: true, managed: ManagedProfileKeys.Of(["daemon.max_agents"]));
+
+        await Assert.That(config.MaxConcurrentAgents).IsEqualTo(3);
+    }
+
+    /// <summary>Under --server-url or KCAP_URL the resolution carries no profile, so the managed value must
+    /// come from the effective one.</summary>
+    [Test]
+    public async Task MaxAgents_managed_applies_when_the_resolution_has_no_profile() {
+        var config = new DaemonConfig { MaxConcurrentAgents = 7 };
+        DaemonRunner.ApplyProfileCapacity(config, profileDaemon: null, maxAgentsFromArgs: true,
+            managedDaemon: new DaemonSettings { MaxAgents = 3 }, ManagedProfileKeys.Of(["daemon.max_agents"]));
 
         await Assert.That(config.MaxConcurrentAgents).IsEqualTo(3);
     }
