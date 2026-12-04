@@ -1308,7 +1308,9 @@ public class ClaudeHookCommandTests {
             ["tool_input"]      = input ?? new JsonObject(),
         }.ToJsonString();
 
-    static JsonObject CompletedUpdate => new() { ["taskId"] = "1", ["status"] = "completed" };
+    static string LedgerPayload(string sid, string command) => TaskListPayload(sid, "Bash", new JsonObject { ["command"] = command });
+    static string LedgerStart(string sid) => LedgerPayload(sid, "printf '# SDD ledger\\n' > progress.md");
+    static string LedgerDone(string sid) => LedgerPayload(sid, "echo \"Task 1: complete\" >> progress.md");
 
     static async Task<string> TaskListOnce(Fixture fx, string payload) {
         var stdout = new StringWriter();
@@ -1322,16 +1324,16 @@ public class ClaudeHookCommandTests {
         fx.RegisterClaudeMcpServer("kcap-plans");
         var sid = Guid.NewGuid().ToString();
 
-        var created       = await TaskListOnce(fx, TaskListPayload(sid, "TaskCreate"));
-        var createdAgain  = await TaskListOnce(fx, TaskListPayload(sid, "TaskCreate"));
-        var completed     = await TaskListOnce(fx, TaskListPayload(sid, "TaskUpdate", CompletedUpdate));
-        var completedNext = await TaskListOnce(fx, TaskListPayload(sid, "TaskUpdate", CompletedUpdate));
+        var created       = await TaskListOnce(fx, LedgerStart(sid));
+        var createdAgain  = await TaskListOnce(fx, LedgerStart(sid));
+        var completed     = await TaskListOnce(fx, LedgerDone(sid));
+        var completedNext = await TaskListOnce(fx, LedgerDone(sid));
 
         var output = JsonNode.Parse(created)!["hookSpecificOutput"]!;
         await Assert.That(output["hookEventName"]!.GetValue<string>()).IsEqualTo("PostToolUse");
         await Assert.That(output["additionalContext"]!.GetValue<string>()).Contains("`set_plan_tasks`");
         await Assert.That(createdAgain).IsEqualTo("");
-        await Assert.That(JsonNode.Parse(completed)!["hookSpecificOutput"]!["additionalContext"]!.GetValue<string>()).Contains("complete");
+        await Assert.That(JsonNode.Parse(completed)!["hookSpecificOutput"]!["additionalContext"]!.GetValue<string>()).Contains("finished task");
         await Assert.That(completedNext).IsEqualTo("");
         await Assert.That(fx.Sent).IsEmpty();
     }
@@ -1344,8 +1346,8 @@ public class ClaudeHookCommandTests {
 
         await TaskListOnce(fx, TaskListPayload(sid, "mcp__plugin_kcap_kcap-plans__set_plan_tasks"));
 
-        await Assert.That(await TaskListOnce(fx, TaskListPayload(sid, "TaskCreate"))).IsEqualTo("");
-        await Assert.That(await TaskListOnce(fx, TaskListPayload(sid, "TaskUpdate", CompletedUpdate))).IsEqualTo("");
+        await Assert.That(await TaskListOnce(fx, LedgerStart(sid))).IsEqualTo("");
+        await Assert.That(await TaskListOnce(fx, LedgerDone(sid))).IsEqualTo("");
     }
 
     [Test]
@@ -1405,7 +1407,7 @@ public class ClaudeHookCommandTests {
     public async Task task_list_stays_silent_when_kcap_plans_is_not_registered() {
         using var fx = new Fixture(Config.Root);
 
-        await Assert.That(await TaskListOnce(fx, TaskListPayload(Guid.NewGuid().ToString(), "TaskCreate"))).IsEqualTo("");
+        await Assert.That(await TaskListOnce(fx, LedgerStart(Guid.NewGuid().ToString()))).IsEqualTo("");
     }
 
     [Test]
@@ -1413,7 +1415,7 @@ public class ClaudeHookCommandTests {
         using var fx = new Fixture(Config.Root, profile: new Profile { DisablePlansNudge = true });
         fx.RegisterClaudeMcpServer("kcap-plans");
 
-        await Assert.That(await TaskListOnce(fx, TaskListPayload(Guid.NewGuid().ToString(), "TaskCreate"))).IsEqualTo("");
+        await Assert.That(await TaskListOnce(fx, LedgerStart(Guid.NewGuid().ToString()))).IsEqualTo("");
     }
 
     const string NextWorkAck =

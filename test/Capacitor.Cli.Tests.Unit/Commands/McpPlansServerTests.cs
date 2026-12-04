@@ -103,7 +103,10 @@ public class McpPlansServerTests {
         await Assert.That(s).Contains("declare_plan_document");
         await Assert.That(s).Contains("set_plan_tasks");
         await Assert.That(s).Contains("update_plan_task");
-        await Assert.That(s).Contains("not your notes");
+        await Assert.That(s).Contains("ledger your own workflow asks for");
+        await Assert.That(s).Contains("A kcap plan is for mid- to long-horizon work");
+        await Assert.That(s).Contains("Don't record the short list of what you're doing in the next few minutes.");
+        await Assert.That(s).DoesNotContain("task list, not your notes");
     }
 
     [Test]

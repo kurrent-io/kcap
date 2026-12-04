@@ -24,7 +24,6 @@ public static class ToolSummary {
         ["Task"] = ToolCategory.Agent, ["Agent"] = ToolCategory.Agent, ["TaskOutput"] = ToolCategory.Agent, ["TaskStop"] = ToolCategory.Agent,
         ["spawn_agent"] = ToolCategory.Agent, ["wait_agent"] = ToolCategory.Agent, ["send_input"] = ToolCategory.Agent, ["send_message"] = ToolCategory.Agent,
         ["resume_agent"] = ToolCategory.Agent, ["interrupt_agent"] = ToolCategory.Agent, ["close_agent"] = ToolCategory.Agent, ["list_agents"] = ToolCategory.Agent,
-        ["TodoWrite"] = ToolCategory.Plan, ["update_plan"] = ToolCategory.Plan,
         ["AskUserQuestion"] = ToolCategory.Question, ["request_user_input"] = ToolCategory.Question,
     };
 
