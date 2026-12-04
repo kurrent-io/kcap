@@ -34,8 +34,10 @@ public static class NpmrcAuthToken {
             var key = line[..equals].Trim();
             if (!key.StartsWith("//", StringComparison.Ordinal) || !key.EndsWith(Suffix, StringComparison.Ordinal)) continue;
 
-            var scope = HostLowered(AsDirectory(key[..^Suffix.Length]));
-            if (target.StartsWith(scope, StringComparison.Ordinal)) scopes[scope] = line[(equals + 1)..];
+            // npm keeps //host/repo/ and //host/repo apart and tries the slashed one first, the longer key.
+            var scope = HostLowered(key[..^Suffix.Length]);
+            if (target.StartsWith(scope, StringComparison.Ordinal) && (scope.EndsWith('/') || target[scope.Length] == '/'))
+                scopes[scope] = line[(equals + 1)..];
         }
 
         foreach (var (_, raw) in scopes.OrderByDescending(s => s.Key.Length)) {
@@ -70,7 +72,7 @@ public static class NpmrcAuthToken {
     // Hosts compare in any case; paths do not.
     static string HostLowered(string scope) {
         var slash = scope.IndexOf('/', 2);
-        return scope[..slash].ToLowerInvariant() + scope[slash..];
+        return slash < 0 ? scope.ToLowerInvariant() : scope[..slash].ToLowerInvariant() + scope[slash..];
     }
 
     // As npm's ini parser: a quoted value is taken whole; otherwise an unescaped ; or # starts a comment.
