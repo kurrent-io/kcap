@@ -82,8 +82,10 @@ public sealed class SessionRunActivity(
         }
     }
 
+    /// Only monitors older than the successor: a newer one outranks it.
     static void RetireMonitors(List<Registration> registrations, Registration successor) {
-        foreach (var previous in registrations.Where(r => r.Detached && !ReferenceEquals(r, successor)).ToArray()) {
+        var at = registrations.IndexOf(successor);
+        foreach (var previous in registrations.Take(at).Where(r => r.Detached).ToArray()) {
             previous.Dispose();
             registrations.Remove(previous);
         }

@@ -145,6 +145,28 @@ public class SessionRunActivityTests {
         await Assert.That(latest.GetValueOrDefault("remote:a1")).IsEqualTo(new RunningWork(0, 1));
     }
 
+    /// Two views of one session overlap: the older one changing must not stop the newer one's monitor.
+    [Test]
+    public async Task An_older_view_changing_leaves_a_newer_views_monitor_running() {
+        Action<RunningWork>? report = null;
+        var stopped = false;
+        using var activity = new SessionRunActivity((_, changed, _, _) => {
+            report = changed;
+            return Disposable.Create(() => stopped = true);
+        });
+        IReadOnlyDictionary<string, RunningWork> latest = new Dictionary<string, RunningWork>();
+        using var subscription = activity.Running.Subscribe(running => latest = running);
+        var older = RunningCommand(seeded: true);
+        using var olderView = activity.Track("remote:a1", older);
+        activity.Track("remote:a1", RunningCommand(seeded: true)).Dispose();
+        report!(new(0, 3));
+
+        older.Clear();
+
+        await Assert.That(stopped).IsFalse();
+        await Assert.That(latest.GetValueOrDefault("remote:a1")).IsEqualTo(new RunningWork(0, 3));
+    }
+
     sealed class DisposalRecordingFeed : IChatTranscriptFeed {
         public bool Disposed { get; private set; }
         public FeedRead ReadAppended() => new(FeedStatus.Ok, []);
