@@ -2182,8 +2182,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     async Task ReadAndApplyAsync(FeedLease lease, int settleEpoch) {
         var baselineVersion = Volatile.Read(ref _baselineVersion);
         var inputGeneration = _inputGeneration;
+        // An empty read can be the older pages reaching the session's start, which seeds the runs.
         var canSkipEmpty = Phase == ChatTabPhase.Reading && _failureNote is null
-            && Tracked.All(queued => queued.IsForeign || queued.HasBaseline);
+            && Tracked.All(queued => queued.IsForeign || queued.HasBaseline)
+            && (_runs.Seeded || lease.Feed is not RemoteTranscriptFeed);
         try {
             var read = lease.Feed is RemoteTranscriptFeed
                 ? lease.Feed.ReadAppended()
@@ -2523,6 +2525,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
         Phase = ChatTabPhase.Reading;
         ApplyFeedRuns(read);
+        // A remote feed answers empty until its seed lands, so only a read after the seed counts. Here, not
+        // where an older page is inserted: the same read's live lines can still end a run that page started.
+        if (HasSeed || _lease?.Feed is not RemoteTranscriptFeed) MarkRunsSeeded();
         if (cursor is null) {
             if (read.Status == FeedStatus.Reset) {
                 SyncPendingCardItems();
@@ -2544,6 +2549,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// a live session's are read regardless, for the runs they start, and any session's while the feed prefetches.
     void RequestOlderUnasked() {
         if (ShowsNoTranscriptRows() || !_ended || _lease?.Feed is RemoteTranscriptFeed { PrefetchesOlder: true }) RequestOlder();
+    }
+
+    /// A remote seed holds only the latest window, and a run started before it is learned only from
+    /// an older page, so the runs count as read once the session's start is folded. A refused older
+    /// page never reaches it, leaving the full-history monitor counted. A pending replacement history
+    /// can restore runs the rows on screen have lost.
+    void MarkRunsSeeded() {
+        if (_lease?.Feed is RemoteTranscriptFeed { ReachedStart: false } or RemoteTranscriptFeed { HasUndrainedOlder: true }
+            or RemoteTranscriptFeed { HasPendingReset: true }) return;
+        _runs.MarkSeeded();
     }
 
     bool ShowsNoTranscriptRows() => _items.All(static item => item.IsTail);

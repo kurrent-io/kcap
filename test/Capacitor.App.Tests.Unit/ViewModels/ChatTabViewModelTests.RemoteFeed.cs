@@ -179,14 +179,14 @@ public partial class ChatTabViewModelTests {
     /// With no prefetch an ended session pages back only when asked, which is what most of these tests drive.
     static ChatTabViewModel RemoteChat(FakeSessionEvents server, Action<RemoteTranscriptFeed> opened, FakeTimeProvider time,
             BehaviorSubject<SessionAccessState> access, PlanActivity? planActivity = null, FakePermissionService? permissions = null, bool live = false,
-            string vendor = "gemini", int prefetch = 0) =>
+            string vendor = "gemini", int prefetch = 0, SessionRuns? runs = null) =>
         new("a1", AgentOrigin.Remote, Observable.Return(live ? Session("s1") : Ended("s1")), Observable.Return<string[]?>(null),
             new AcceptingChatInput(), new NoAttachmentUploader(), key => {
                 var feed = new RemoteTranscriptFeed(key, vendor, access, server.Reader, new FakeServerLane(), time, _ => { }, prefetch: prefetch);
                 opened(feed);
                 return feed;
             },
-            new RecordingOpener(), time, permissions ?? new FakePermissionService(), new SessionRuns(time), planActivity: planActivity,
+            new RecordingOpener(), time, permissions ?? new FakePermissionService(), runs ?? new SessionRuns(time), planActivity: planActivity,
             sessionId: Observable.Return<string?>("s1"));
 
     static SessionEventDto TextEvent(int i) =>
@@ -354,6 +354,79 @@ public partial class ChatTabViewModelTests {
         try {
             await WaitUntilAsync(() => chat.Items.OfType<AssistantTextItem>().Any(item => item.Text == "m0"), what: "the session's start");
             await Assert.That(chat.Items.OfType<AssistantTextItem>().Count()).IsEqualTo(699);
+        } finally { await chat.TeardownAsync(); }
+    });
+
+    /// The rail counts a reopened view's runs only once they are read; a seed holds only the latest
+    /// window, so a run started before it is known only after the older pages.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_live_session_counts_its_runs_as_read_only_once_no_older_page_remains() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(i => i == 10
+            ? RemoteFixtures.Event(i, CanonicalEventTypes.AssistantToolCallsGenerated,
+                """{"tool_calls":[{"call_id":"sa1","tool_name":"Agent","arguments":{"description":"Map the rail","subagent_type":"Explore"}}]}""")
+            : TextEvent(i))]);
+        var runs = new SessionRuns(time);
+        RemoteTranscriptFeed? feed = null;
+        var seededWithOlderLeft = false;
+        runs.Changed += () => seededWithOlderLeft |= runs.Seeded && feed is { HasOlder: true } or { HasUndrainedOlder: true };
+        var chat = RemoteChat(server, f => feed = f, time, access, live: true, vendor: "claude", runs: runs);
+        try {
+            await WaitUntilAsync(() => runs.Seeded, what: "the runs read");
+            await Assert.That(seededWithOlderLeft).IsFalse();
+            await Assert.That(feed!.HasOlder).IsFalse();
+            await Assert.That(runs.Work).IsEqualTo(new RunningWork(0, 1));
+        } finally { await chat.TeardownAsync(); }
+    });
+
+    /// The page that reaches the session's start can project no lines; reaching the start still reads the runs.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_last_older_page_with_no_lines_still_counts_the_runs_as_read() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 900).Select(i => i switch {
+            < 300 => RemoteFixtures.Event(i, "test.ignored", "{}"),
+            400 => RemoteFixtures.Event(i, CanonicalEventTypes.AssistantToolCallsGenerated,
+                """{"tool_calls":[{"call_id":"sa1","tool_name":"Agent","arguments":{"description":"Map the rail","subagent_type":"Explore"}}]}"""),
+            _ => TextEvent(i),
+        })]);
+        var runs = new SessionRuns(time);
+        RemoteTranscriptFeed? feed = null;
+        var chat = RemoteChat(server, f => feed = f, time, access, live: true, vendor: "claude", runs: runs);
+        try {
+            await WaitUntilAsync(() => feed is { HasOlder: false, HasUndrainedOlder: false } && chat.Items.Count > 590, what: "the session's start");
+            await WaitUntilAsync(() => runs.Seeded, what: "the runs read");
+            await Assert.That(runs.Work).IsEqualTo(new RunningWork(0, 1));
+        } finally { await chat.TeardownAsync(); }
+    });
+
+    /// A refused older page stops paging short of the start, so the runs it never read are not counted as read.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_refused_older_page_leaves_the_runs_unread() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var lane = new FakeServerLane();
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(TextEvent)]);
+        server.Gate = () => {
+            if (server.Requests.Count > 1) server.NotFound = true;
+            return Task.CompletedTask;
+        };
+        var runs = new SessionRuns(time);
+        RemoteTranscriptFeed? feed = null;
+        var chat = new ChatTabViewModel("a1", AgentOrigin.Remote, Observable.Return(Session("s1")), Observable.Return<string[]?>(null),
+            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }),
+            new RecordingOpener(), time, new FakePermissionService(), runs, sessionId: Observable.Return<string?>("s1"));
+        try {
+            await WaitUntilAsync(() => chat.Items.Count > 0 && feed is { HasOlder: false }, what: "the refused older page");
+            await WaitUntilAsync(() => lane.Tails.Count > 0, what: "the live tail");
+            lane.PushStreamEvent(RemoteFixtures.Envelope("s1", 700, CanonicalEventTypes.AssistantTextGenerated, "{\"content\":\"live\"}"));
+            await WaitUntilAsync(() => chat.Items.OfType<AssistantTextItem>().Any(item => item.Text == "live"), what: "the live line");
+
+            await Assert.That(runs.Seeded).IsFalse();
         } finally { await chat.TeardownAsync(); }
     });
 
