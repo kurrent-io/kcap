@@ -269,7 +269,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         return string.Join(", ", parts);
     }
 
-    AgentOrigin Origin() => IsServer ? AgentOrigin.Server : IsRemote ? AgentOrigin.Remote : AgentOrigin.Local;
+    public AgentOrigin Origin() => IsServer ? AgentOrigin.Server : IsRemote ? AgentOrigin.Remote : AgentOrigin.Local;
 
     internal void Update(AgentRow row) {
         UpdateFields(row);

@@ -295,6 +295,18 @@
         <Setter Property="Opacity" Value="1" />
         <Setter Property="RenderTransform" Value="scaleX(1.15)" />
     </Style>
+    <Style Selector=":is(TopLevel).modern GridSplitter.sidebarSplitter[ResizeDirection=Rows] /template/ Border#SplitterLine">
+        <Setter Property="Width" Value="48" />
+        <Setter Property="Height" Value="4" />
+        <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern GridSplitter.sidebarSplitter[ResizeDirection=Rows]:pointerover /template/ Border#SplitterLine,
+                     :is(TopLevel).modern GridSplitter.sidebarSplitter[ResizeDirection=Rows]:focus-visible /template/ Border#SplitterLine">
+        <Setter Property="RenderTransform" Value="scaleY(1)" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern GridSplitter.sidebarSplitter[ResizeDirection=Rows]:pressed /template/ Border#SplitterLine">
+        <Setter Property="RenderTransform" Value="scaleY(1.15)" />
+    </Style>
 
     <!-- Grayscale selection + SemiBold active hierarchy across Rail, Settings, Pickers, and Appearance tiles. -->
     <Style Selector=":is(TopLevel).modern Button#RailNewSessionButton:pointerover TextBlock#RailNewSessionShortcut">

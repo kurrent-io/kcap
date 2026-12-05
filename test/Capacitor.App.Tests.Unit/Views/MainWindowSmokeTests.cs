@@ -557,7 +557,7 @@ public class MainWindowSmokeTests {
     public async Task Each_workspace_template_matches_only_its_own_model() {
         var types = await AvaloniaSession.DispatchAsync(() => {
             var window = new MainWindow();
-            var host = window.FindControl<ContentControl>("WorkspaceHost")!;
+            var host = ((SessionPane)window.PaneArea.Child!).WorkspaceHost;
             return host.DataTemplates.OfType<RetainedViewTemplate>().Select(t => t.DataType!).ToList();
         });
 
@@ -2372,7 +2372,7 @@ public class MainWindowSmokeTests {
         service = host.Service;
         host.Vm.OpenSession("0123456789abcdef0123456789abcdef");
         host.Settle();
-        var workspaceHost = host.Named<ContentControl>("WorkspaceHost");
+        var workspaceHost = host.Named<Decorator>("PaneArea");
         var view = workspaceHost.GetVisualDescendants().OfType<WorkspaceView>().Single();
 
         host.Vm.OpenSearchCommand.Execute().Subscribe();
