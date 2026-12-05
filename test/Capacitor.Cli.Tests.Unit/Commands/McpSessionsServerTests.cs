@@ -379,7 +379,7 @@ public class McpSessionsServerTests {
 
     [Test]
     public async Task BuildTranscriptUrl_session_id_only_emits_minimal_url() {
-        var url = InvokeBuildTranscriptUrl(
+        var url = McpSessionsServer.BuildTranscriptUrl(
             "http://srv",
             new JsonObject { ["session_id"] = "abc-123" }
         );
@@ -389,7 +389,7 @@ public class McpSessionsServerTests {
 
     [Test]
     public async Task BuildTranscriptUrl_includes_around_event_and_agent_id_when_set() {
-        var url = InvokeBuildTranscriptUrl(
+        var url = McpSessionsServer.BuildTranscriptUrl(
             "http://srv",
             new JsonObject {
                 ["session_id"]   = "abc-123",
@@ -404,7 +404,7 @@ public class McpSessionsServerTests {
 
     [Test]
     public async Task BuildTranscriptUrl_emits_chain_as_lowercase_bool() {
-        var url = InvokeBuildTranscriptUrl(
+        var url = McpSessionsServer.BuildTranscriptUrl(
             "http://srv",
             new JsonObject {
                 ["session_id"] = "abc-123",
@@ -418,14 +418,14 @@ public class McpSessionsServerTests {
 
     [Test]
     public async Task BuildTranscriptUrl_throws_when_session_id_missing() {
-        var ex = Assert.Throws<ArgumentException>(() => InvokeBuildTranscriptUrl("http://srv", new JsonObject()));
+        var ex = Assert.Throws<ArgumentException>(() => McpSessionsServer.BuildTranscriptUrl("http://srv", new JsonObject()));
 
         await Assert.That(ex.Message).Contains("session_id");
     }
 
     [Test]
     public async Task BuildTranscriptUrl_emits_include_thinking_false_when_explicitly_set() {
-        var url = InvokeBuildTranscriptUrl(
+        var url = McpSessionsServer.BuildTranscriptUrl(
             "http://srv",
             new JsonObject {
                 ["session_id"]       = "abc-123",
@@ -482,30 +482,31 @@ public class McpSessionsServerTests {
     }
 
     [Test]
-    public async Task BuildTurnsUrl_builds_session_turns_url() {
-        var url = McpSessionsServer.BuildTurnsUrl(
-            "http://srv",
-            new JsonObject { ["session_id"] = "abc-123" }
-        );
+    public async Task BuildTranscriptUrl_sends_from_end_only_for_a_tail_window() {
+        var tail   = McpSessionsServer.BuildTranscriptUrl("http://srv", new JsonObject { ["session_id"] = "abc", ["from_end"] = true, ["limit"] = 5 });
+        var start  = McpSessionsServer.BuildTranscriptUrl("http://srv", new JsonObject { ["session_id"] = "abc", ["from_end"] = false });
+        var around = McpSessionsServer.BuildTranscriptUrl("http://srv", new JsonObject { ["session_id"] = "abc", ["from_end"] = true, ["around_event"] = 42 });
 
-        await Assert.That(url).IsEqualTo("http://srv/api/sessions/abc-123/turns");
+        await Assert.That(tail).IsEqualTo("http://srv/api/sessions/abc/transcript?limit=5&from_end=true");
+        await Assert.That(start).IsEqualTo("http://srv/api/sessions/abc/transcript");
+        await Assert.That(around).IsEqualTo("http://srv/api/sessions/abc/transcript?around_event=42");
     }
 
     [Test]
-    public async Task BuildTurnsUrl_escapes_session_id() {
-        var url = McpSessionsServer.BuildTurnsUrl(
-            "http://srv",
-            new JsonObject { ["session_id"] = "a/b c" }
-        );
-
-        await Assert.That(url).IsEqualTo("http://srv/api/sessions/a%2Fb%20c/turns");
-    }
+    [Arguments("""{"events":[],"from_end":true}""", true)]
+    [Arguments("""{"events":[],"from_end":false}""", false)]
+    [Arguments("""{"events":[]}""", false)]
+    [Arguments("not json", true)]
+    public async Task EchoesFromEnd_is_true_only_for_a_window_the_server_took_from_the_end(string body, bool expected) =>
+        await Assert.That(McpSessionsServer.EchoesFromEnd(body)).IsEqualTo(expected);
 
     [Test]
-    public async Task BuildTurnsUrl_throws_when_session_id_missing() {
-        var ex = Assert.Throws<ArgumentException>(() => McpSessionsServer.BuildTurnsUrl("http://srv", new JsonObject()));
+    public async Task ProjectRecapToSummary_carries_turn_count_when_known() {
+        using var known   = JsonDocument.Parse(McpSessionsServer.ProjectRecapToSummary("[]", turnCount: 42));
+        using var unknown = JsonDocument.Parse(McpSessionsServer.ProjectRecapToSummary("[]"));
 
-        await Assert.That(ex.Message).Contains("session_id");
+        await Assert.That(known.RootElement.GetProperty("turn_count").GetInt32()).IsEqualTo(42);
+        await Assert.That(unknown.RootElement.TryGetProperty("turn_count", out _)).IsFalse();
     }
 
     static string Body(params string[] sessionIds) {
@@ -674,19 +675,6 @@ public class McpSessionsServerTests {
 
     // BuildTranscriptUrl is private; reach it via the public test entry point HandleToolCallForTests
     // would round-trip through HTTP, so instead we use reflection for narrow per-builder coverage.
-    static string InvokeBuildTranscriptUrl(string baseUrl, JsonObject args) {
-        var method = typeof(McpSessionsServer).GetMethod(
-            "BuildTranscriptUrl",
-            System.Reflection.BindingFlags.Static | System.Reflection.BindingFlags.NonPublic
-        ) ?? throw new InvalidOperationException("BuildTranscriptUrl not found");
-
-        try {
-            return (string)method.Invoke(null, [baseUrl, args])!;
-        } catch (System.Reflection.TargetInvocationException tie) when (tie.InnerException is not null) {
-            throw tie.InnerException;
-        }
-    }
-
     [Test]
     public async Task BuildRepoPlansUrl_no_args_uses_cwd_hash_and_defaults_state_to_open() {
         var url = McpSessionsServer.BuildRepoPlansUrl("http://srv", args: null, cwdRepoHash: CwdHash);
