@@ -2465,6 +2465,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _planActivity?.Apply(earlier);
         NoteWakeUpCalls(earlier);
         _runs.Prepend(older.Restored);
+        MarkRunsSeeded();
         _history.ObserveEarlier([.. older.Restored.SelectMany(static projected => projected.SubmittedInputs).Select(AttachmentTrailer.Strip)]);
         // A shell command at the page's end owns the output row that opens the rows already shown.
         if (older.OpenShell is { HasOutput: false } shell && _items.Count > 0 && _items[0] is ShellCommandItem { HasCommand: false } output) {
@@ -2524,7 +2525,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         Phase = ChatTabPhase.Reading;
         ApplyFeedRuns(read);
         // A remote feed answers empty until its seed lands, so only the consumed seed counts.
-        if (read.Status == FeedStatus.Reset || _lease?.Feed is not RemoteTranscriptFeed) _runs.MarkSeeded();
+        if (read.Status == FeedStatus.Reset || _lease?.Feed is not RemoteTranscriptFeed) MarkRunsSeeded();
         if (cursor is null) {
             if (read.Status == FeedStatus.Reset) {
                 SyncPendingCardItems();
@@ -2546,6 +2547,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// a live session's are read regardless, for the runs they start, and any session's while the feed prefetches.
     void RequestOlderUnasked() {
         if (ShowsNoTranscriptRows() || !_ended || _lease?.Feed is RemoteTranscriptFeed { PrefetchesOlder: true }) RequestOlder();
+    }
+
+    /// A remote seed holds only the latest window, and a run started before it is learned only from
+    /// an older page, so the runs count as read once no older page remains.
+    void MarkRunsSeeded() {
+        if (_lease?.Feed is RemoteTranscriptFeed { HasOlder: true } or RemoteTranscriptFeed { HasUndrainedOlder: true }) return;
+        _runs.MarkSeeded();
     }
 
     bool ShowsNoTranscriptRows() => _items.All(static item => item.IsTail);
