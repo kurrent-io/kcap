@@ -2523,6 +2523,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
         Phase = ChatTabPhase.Reading;
         ApplyFeedRuns(read);
+        // A remote feed answers empty until its seed lands, so only the consumed seed counts.
+        if (read.Status == FeedStatus.Reset || _lease?.Feed is not RemoteTranscriptFeed) _runs.MarkSeeded();
         if (cursor is null) {
             if (read.Status == FeedStatus.Reset) {
                 SyncPendingCardItems();
