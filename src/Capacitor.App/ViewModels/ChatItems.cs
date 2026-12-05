@@ -53,6 +53,9 @@ public sealed class UserTurnItem(string text, IReadOnlyList<UserAttachment>? att
 public sealed class AssistantTextItem(string text, ChatTimestamp? time = null) : ChatItemViewModel {
     public string Text { get; } = text;
     public ChatTimestamp? Time { get; } = time;
+    /// A message the agent is still writing, until the transcript holds it finished.
+    public bool IsLive { get; init; }
+    internal override bool IsTail => IsLive;
 }
 
 /// The model's reasoning, rendered as collapsible muted Markdown in the assistant column.
