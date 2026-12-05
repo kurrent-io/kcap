@@ -135,6 +135,24 @@ public class HistoryStepViewModelTests {
         await Assert.That(h.Cli.AccountsCalls).IsEmpty();
     }
 
+    /// Cursor and Grok history is one Cursor/Grok Build choice counting both, and choosing it imports from both.
+    [Test]
+    public async Task Cursor_and_Grok_history_is_one_choice_that_imports_both() {
+        var h = new Harness(new ImportDiscoveryReport([
+            Split("acme", "web", Share("cursor", 7, 4, 1, 30), Share("grok", 5, 3, 1, 29)),
+            Split("acme", "api", Share("grok", 2, 1, 0, 20)),
+        ], 0, [new(D30, 2), new(D90, 8), new(null, 14)]));
+        await h.EnterAsync();
+
+        var offered = h.Vm.Sources.Select(s => (s.Label, s.Sessions)).ToList();
+        await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
+        await h.Vm.Run!.Completion;
+
+        await Assert.That(offered).IsEquivalentTo([("Cursor/Grok Build", 14)], CollectionOrdering.Matching);
+        await Assert.That(h.Cli.ImportRequests.Single().VendorFlags).IsEquivalentTo(["--grok", "--cursor"]);
+        await Assert.That(h.Cli.ImportRequests.Single().Repos!).IsEquivalentTo(["acme/web", "acme/api"]);
+    }
+
     /// An unchecked harness leaves the import and every count; a repository only it wrote to leaves the
     /// list, and the ones that stay keep the choices made on them.
     [Test]

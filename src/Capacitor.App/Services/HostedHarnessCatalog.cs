@@ -51,18 +51,21 @@ public static class HostedHarnessCatalog {
             ? null
             : new HashSet<string>(supportedVendors, StringComparer.OrdinalIgnoreCase);
 
-        var options = HarnessRegistry.Identities
-            .Where(h => !RecordingOnly.Contains(h.VendorId) || advertised?.Contains(h.VendorId) == true)
-            .Select(h => new HarnessOption(
-                h.VendorId,
-                h.Label,
-                TransportFamilies.TryGetValue(h.VendorId, out var family) ? family : "rpc",
-                advertised?.Contains(h.VendorId) ?? true))
-            .ToList();
+        var options = new List<HarnessOption>();
+        foreach (var entry in HarnessRegistry.Entries) {
+            var listed = entry.Members.Select(id => id.VendorId)
+                .Where(v => !RecordingOnly.Contains(v) || advertised?.Contains(v) == true)
+                .ToList();
+            if (listed.Count == 0) continue;
+
+            // The entry launches the first member this daemon can host, so model lists and settings follow it.
+            var vendor = listed.FirstOrDefault(v => advertised?.Contains(v) ?? true) ?? listed[0];
+            options.Add(new HarnessOption(vendor, entry.Label, FamilyFor(vendor), advertised?.Contains(vendor) ?? true));
+        }
 
         if (advertised is null) return options;
 
-        var known = new HashSet<string>(options.Select(o => o.Vendor), StringComparer.OrdinalIgnoreCase);
+        var known = new HashSet<string>(HarnessRegistry.Identities.Select(i => i.VendorId), StringComparer.OrdinalIgnoreCase);
         foreach (var extra in supportedVendors!.Where(v => !known.Contains(v)).Distinct(StringComparer.OrdinalIgnoreCase))
             options.Add(new HarnessOption(extra, extra, "rpc", true));
 
@@ -223,6 +226,17 @@ public static class HostedHarnessCatalog {
     /// session's), and the raw token only for one this build has never heard of.
     public static string LabelFor(IReadOnlyList<HarnessOption> options, string vendor) =>
         options.FirstOrDefault(o => string.Equals(o.Vendor, vendor, StringComparison.OrdinalIgnoreCase))?.Label ?? LabelFor(vendor);
+
+    /// The option that launches a vendor token: its own, else the one listing another member of its
+    /// entry, so a remembered "cursor" lands on the entry while it launches "grok" and the other way round.
+    public static HarnessOption? OptionFor(IReadOnlyList<HarnessOption> options, string? vendor) {
+        if (vendor is null) return null;
+        if (options.FirstOrDefault(o => string.Equals(o.Vendor, vendor, StringComparison.OrdinalIgnoreCase)) is { } own)
+            return own;
+        if (HarnessId.From(vendor.ToLowerInvariant()) is not { } id) return null;
+        var entry = HarnessRegistry.EntryOf(id);
+        return options.FirstOrDefault(o => HarnessId.From(o.Vendor.ToLowerInvariant()) is { } member && entry.Contains(member));
+    }
 
     /// Display name for a vendor token with no option list in hand. An unknown token stays as given.
     public static string LabelFor(string vendor) =>

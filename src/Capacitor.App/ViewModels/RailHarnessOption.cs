@@ -8,14 +8,16 @@ namespace Capacitor.App.ViewModels;
 public sealed class RailHarnessOption : ReactiveObject, IDisposable {
     readonly Action<string, bool> _setShown;
 
-    public RailHarnessOption(string vendor, string label, Action<string, bool> setShown, Action<string> showOnly) {
-        Vendor = vendor;
+    /// <paramref name="vendors"/> are the tokens the option's sessions carry, the first naming the option.
+    public RailHarnessOption(IReadOnlyList<string> vendors, string label, Action<string, bool> setShown, Action<string> showOnly) {
+        Vendors = vendors;
         Label = label;
         _setShown = setShown;
-        OnlyCommand = ReactiveCommand.Create(() => showOnly(vendor));
+        OnlyCommand = ReactiveCommand.Create(() => showOnly(Vendor));
     }
 
-    public string Vendor { get; }
+    public string Vendor => Vendors[0];
+    public IReadOnlyList<string> Vendors { get; }
     public string Label { get; }
     public string OnlyAccessibleName => $"Show only {Label}";
 

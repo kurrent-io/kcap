@@ -674,14 +674,16 @@ public sealed class StatusCommand(
         $".kcap.json names profile '{profile}', which is not set up here; recording to the local installation instead";
 
     /// <summary>
-    /// Renders the Hooks status line: every harness, wired or not, in registry order. What "wired"
+    /// Renders the Hooks status line: every product, wired or not, in registry order, ticked when any of
+    /// its harnesses is wired. What "wired"
     /// means is each vendor's own — Gemini merges its hooks into the shared
     /// <c>~/.gemini/settings.json</c>, while Pi and OpenCode track a live-ingest extension file
     /// rather than hooks — but all share the line for at-a-glance parity. Pure: the probing happens
     /// in the caller.
     /// </summary>
     internal static string BuildHooksStatusLine(IEnumerable<(HarnessId Id, bool Wired)> wiring) =>
-        string.Join(HooksSeparator, wiring.Select(w => $"{ShortLabel(w.Id)} {(w.Wired ? "✓" : "✗")}"));
+        string.Join(HooksSeparator, wiring.GroupBy(w => HarnessRegistry.EntryOf(w.Id).Label)
+            .Select(g => $"{ShortLabel(g.First().Id)} {(g.Any(w => w.Wired) ? "✓" : "✗")}"));
 
     const string HooksSeparator = "  ";
 

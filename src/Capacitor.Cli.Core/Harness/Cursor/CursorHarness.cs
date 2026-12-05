@@ -12,7 +12,8 @@ public sealed class CursorHarness : IHarness<CursorHarness> {
     public static CursorHarness Over(CursorPaths paths) => new(paths);
 
     public static HarnessId Id    => HarnessId.Cursor;
-    public static string    Label => "Cursor";
+    public static string    Label => "Cursor/Grok Build";
+    public static string    Name  => "Cursor";
 
     /// <summary>Shipped with the editor, and never probed for: the editor is the install signal.</summary>
     public static string CliBinary => "cursor-agent";

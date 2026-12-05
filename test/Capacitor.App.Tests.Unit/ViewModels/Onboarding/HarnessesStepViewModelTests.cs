@@ -156,7 +156,7 @@ public class HarnessesStepViewModelTests {
                 h.Vm.Rows.Select(r => (r.Record, r.Tools)).ToList(), h.Vm.NotFoundLine);
         });
 
-        await Assert.That(labels).IsEquivalentTo(["Claude Code", "Cursor", "Pi"], CollectionOrdering.Matching);
+        await Assert.That(labels).IsEquivalentTo(["Claude Code", "Cursor/Grok Build", "Pi"], CollectionOrdering.Matching);
         await Assert.That(signals).IsEquivalentTo(["on your PATH", "settings folder only", "on your PATH"], CollectionOrdering.Matching);
         await Assert.That(answers).IsEquivalentTo([(true, true), (false, false), (true, true)], CollectionOrdering.Matching);
         await Assert.That(notFound).StartsWith("Not found: Codex, Copilot");
@@ -185,9 +185,9 @@ public class HarnessesStepViewModelTests {
         });
 
         await Assert.That(answers["Claude Code"]).IsEqualTo((true, true));
-        foreach (var label in new[] { "Copilot", "Cursor", "Gemini", "Pi" })
+        foreach (var label in new[] { "Copilot", "Cursor/Grok Build", "Gemini", "Pi" })
             await Assert.That(answers[label]).IsEqualTo((false, false));
-        await Assert.That(note).IsEqualTo(HarnessesStepViewModel.SettingsOnlyNoteFor(["Cursor", "Copilot", "Gemini", "Pi"]));
+        await Assert.That(note).IsEqualTo(HarnessesStepViewModel.SettingsOnlyNoteFor(["Cursor/Grok Build", "Copilot", "Gemini", "Pi"]));
         await Assert.That(calls).IsEquivalentTo([(string?)null], CollectionOrdering.Matching);
     }
 
@@ -226,7 +226,7 @@ public class HarnessesStepViewModelTests {
             var h = new Harness(Config.Root, declined: new HashSet<HarnessId> { HarnessId.Cursor });
             await h.Vm.OnEnterAsync(CancellationToken.None);
 
-            return (h.Row("Cursor").Record, h.Row("Cursor").Tools, h.Row("Cursor").SignalLine);
+            return (h.Row("Cursor/Grok Build").Record, h.Row("Cursor/Grok Build").Tools, h.Row("Cursor/Grok Build").SignalLine);
         });
 
         await Assert.That(record).IsFalse();
@@ -271,7 +271,7 @@ public class HarnessesStepViewModelTests {
         var (flags, options, left, again, label, satisfied) = await AvaloniaSession.DispatchAsync(async () => {
             var h = new Harness(Config.Root);
             await h.Vm.OnEnterAsync(CancellationToken.None);
-            h.Row("Cursor").Tools = true; // tools only
+            h.Row("Cursor/Grok Build").Tools = true; // tools only
             h.Row("Pi").Tools     = false; // capture only
             h.Vm.Visibility = "private";
 
@@ -289,6 +289,74 @@ public class HarnessesStepViewModelTests {
         await Assert.That(again).IsTrue();
         await Assert.That(label).IsEqualTo("Continue");
         await Assert.That(satisfied).IsTrue();
+    }
+
+    /// Cursor and Grok found together are one Cursor/Grok Build row, which turns on each of them and stamps both offers.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task One_row_for_cursor_and_grok_installs_both() {
+        var (labels, flags, recording, stamped) = await AvaloniaSession.DispatchAsync(async () => {
+            var h = new Harness(Config.Root, new Dictionary<HarnessId, DetectedAgent> {
+                [HarnessId.Cursor] = new(true, true),
+                [HarnessId.Grok]   = new(true, true),
+            });
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            h.Vm.Visibility = "private";
+            await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
+
+            return (h.Vm.Rows.Select(r => r.Label).ToList(), h.Cli.PluginInstallCalls.ToList(), h.Vm.Recording, h.Stamped.ToList());
+        });
+
+        await Assert.That(labels).IsEquivalentTo(["Cursor/Grok Build"]);
+        await Assert.That(flags).IsEquivalentTo(new string?[] { "--grok", "--cursor" }, CollectionOrdering.Matching);
+        await Assert.That(recording).IsEquivalentTo([HarnessId.Grok, HarnessId.Cursor]);
+        await Assert.That(stamped).IsEquivalentTo([HarnessId.Grok, HarnessId.Cursor]);
+    }
+
+    /// Grok takes no tools of its own and kcap refuses a tools-only install for it, so tools without recording
+    /// install Cursor alone.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Tools_without_recording_leave_grok_out_of_the_merged_row() {
+        var (flags, options, succeeded) = await AvaloniaSession.DispatchAsync(async () => {
+            var h = new Harness(Config.Root, new Dictionary<HarnessId, DetectedAgent> {
+                [HarnessId.Cursor] = new(true, true),
+                [HarnessId.Grok]   = new(true, true),
+            });
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            h.Vm.Visibility = "private";
+            h.Row("Cursor/Grok Build").Record = false;
+            h.Row("Cursor/Grok Build").Tools  = true;
+            await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
+
+            return (h.Cli.PluginInstallCalls.ToList(), h.Cli.PluginInstallOptions.ToList(), h.Row("Cursor/Grok Build").Succeeded);
+        });
+
+        await Assert.That(flags).IsEquivalentTo(new string?[] { "--cursor" });
+        await Assert.That(options.Single()).Contains("--tools-only");
+        await Assert.That(succeeded).IsTrue();
+    }
+
+    /// The member that installed before another failed stays set up, and counts as recording.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_partly_failed_merged_row_still_records_the_member_it_installed() {
+        var (recording, message) = await AvaloniaSession.DispatchAsync(async () => {
+            var h = new Harness(Config.Root, new Dictionary<HarnessId, DetectedAgent> {
+                [HarnessId.Cursor] = new(true, true),
+                [HarnessId.Grok]   = new(true, true),
+            });
+            h.Cli.PluginInstallBehavior = (flag, _) => Task.FromResult(
+                flag == "--cursor" ? new ProcessResult(1, "", "cursor failed", false) : new ProcessResult(0, "", "", false));
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            h.Vm.Visibility = "private";
+            await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
+
+            return (h.Vm.Recording, h.Row("Cursor/Grok Build").Message);
+        });
+
+        await Assert.That(recording).IsEquivalentTo([HarnessId.Grok]);
+        await Assert.That(message).IsEqualTo("Set up Grok Build, but not Cursor. Try again.");
     }
 
     /// Turning harnesses on is confirmed on the page that did it: the wizard stays with the rows'
@@ -326,15 +394,15 @@ public class HarnessesStepViewModelTests {
             h.Cli.PluginInstallBehavior = (flag, _) => Task.FromResult(
                 flag == "--cursor" ? new ProcessResult(1, "", "boom", false) : new ProcessResult(0, "", "", false));
             await h.Vm.OnEnterAsync(CancellationToken.None);
-            h.Row("Cursor").Record = true;
-            h.Row("Cursor").Tools  = true;
+            h.Row("Cursor/Grok Build").Record = true;
+            h.Row("Cursor/Grok Build").Tools  = true;
             h.Vm.Visibility = "private";
             var leave1 = await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
             await Assert.That(h.Vm.ChoicesEditable).IsFalse();
             await Assert.That(h.Vm.Recording).IsEquivalentTo([HarnessId.Claude, HarnessId.Pi]);
             var leave2 = await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
 
-            return (leave1, leave2, h.Row("Cursor"), h.Row("Pi"), h.Vm.NextLabel, h.Cli.PluginInstallCallCount);
+            return (leave1, leave2, h.Row("Cursor/Grok Build"), h.Row("Pi"), h.Vm.NextLabel, h.Cli.PluginInstallCallCount);
         });
 
         await Assert.That(first).IsFalse();
@@ -355,13 +423,13 @@ public class HarnessesStepViewModelTests {
             h.Cli.PluginInstallBehavior = (flag, _) => Task.FromResult(
                 flag == "--cursor" && fail ? new ProcessResult(1, "", "boom", false) : new ProcessResult(0, "", "", false));
             await h.Vm.OnEnterAsync(CancellationToken.None);
-            h.Row("Cursor").Record = true;
-            h.Row("Cursor").Tools  = true;
+            h.Row("Cursor/Grok Build").Record = true;
+            h.Row("Cursor/Grok Build").Tools  = true;
             h.Vm.Visibility = "private";
             await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
 
             fail = false;
-            await h.Row("Cursor").RetryCommand.Execute().ToTask();
+            await h.Row("Cursor/Grok Build").RetryCommand.Execute().ToTask();
             Dispatcher.UIThread.RunJobs();
 
             return (h.Cli.PluginInstallCalls.ToList(), h.Vm.Satisfied);
@@ -797,8 +865,8 @@ public class HarnessesStepViewModelTests {
             var vm = new OnboardingViewModel([h.Vm, new DoneStepViewModel(() => DoneFacts.Empty)]);
             await vm.PendingEnterForTesting;
             // The check mark is laid out only when checked, and Cursor starts off.
-            h.Row("Cursor").Record = true;
-            h.Row("Cursor").Tools  = true;
+            h.Row("Cursor/Grok Build").Record = true;
+            h.Row("Cursor/Grok Build").Tools  = true;
             if (succeeded) h.Row("Claude Code").Status = AgentInstallStatus.Succeeded;
             var window = new MainWindow { Onboarding = vm, Width = 1024, Height = 1100 };
             window.Show();

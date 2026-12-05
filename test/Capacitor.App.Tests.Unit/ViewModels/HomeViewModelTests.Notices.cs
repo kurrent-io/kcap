@@ -237,6 +237,20 @@ public partial class HomeViewModelTests {
         });
     }
 
+    /// The Cursor/Grok Build entry launches Grok once Grok is advertised, but a draft composed while it launched
+    /// Cursor still launches Cursor: it passes while Cursor is advertised and is refused once only Grok is.
+    [Test]
+    [Arguments(new[] { "cursor", "grok" }, "cursor", true)]
+    [Arguments(new[] { "grok" }, "cursor", false)]
+    [Arguments(new[] { "cursor" }, "grok", false)]
+    [Arguments(new[] { "grok" }, "grok", true)]
+    public async Task A_draft_launches_only_when_its_own_vendor_is_advertised(string[] advertised, string vendor, bool launches) {
+        var error = HomeViewModel.HarnessErrorFor(advertised, vendor, null);
+
+        await Assert.That(error is null).IsEqualTo(launches);
+        if (!launches) await Assert.That(error).IsEqualTo(HomeViewModel.HarnessUnavailableMessage("Cursor/Grok Build", null));
+    }
+
     /// An agent the selected machine does not advertise names that machine and the requirement it lacks, and
     /// a refused launch says the same.
     [Test]
@@ -254,13 +268,13 @@ public partial class HomeViewModelTests {
 
             var local = vm.UnavailableHarnessTip(vm.Harnesses.Single(o => o.Vendor == "cursor"));
             await Assert.That(vm.UnavailableHarnessTip(vm.Harnesses.Single(o => o.Vendor == "claude"))).IsNull();
-            await Assert.That(local).IsEqualTo(HomeViewModel.HarnessUnavailableReason("Cursor", null));
+            await Assert.That(local).IsEqualTo(HomeViewModel.HarnessUnavailableReason("Cursor/Grok Build", null));
             await Assert.That(local!).Contains("this machine");
             await Assert.That(local).Contains("command");
 
             await vm.SelectMachineAsync("box", isLocal: false);
             var onBox = vm.UnavailableHarnessTip(vm.Harnesses.Single(o => o.Vendor == "cursor"));
-            await Assert.That(onBox).IsEqualTo(HomeViewModel.HarnessUnavailableReason("Cursor", "box"));
+            await Assert.That(onBox).IsEqualTo(HomeViewModel.HarnessUnavailableReason("Cursor/Grok Build", "box"));
             await Assert.That(onBox!).Contains("box");
             await Assert.That(onBox).DoesNotContain("this machine");
         });

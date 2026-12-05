@@ -334,7 +334,7 @@ internal static class WizardComposition {
         var offers = new HarnessOfferStore(options.Root, options.Time);
         var harnesses = new HarnessesStepViewModel(
             cli, detect,
-            declined: () => AgentVendors.All.Where(v => offers.Load().Entry(v.Id)?.Declined == true).Select(v => v.Id).ToHashSet(),
+            declined: () => HarnessRegistry.Identities.Where(h => offers.Load().Entry(h.Id)?.Declined == true).Select(h => h.Id).ToHashSet(),
             stampOffered: ids => offers.StampOffered(ids, options.Time.GetUtcNow()),
             options.Root, pathFix,
             ct => options.Probe.SetVariablesAsync(HarnessesStepViewModel.ProviderKeys, ct),
@@ -345,7 +345,7 @@ internal static class WizardComposition {
             signedInAtStart: signedInAtStart);
         var intelligence = new IntelligenceStepViewModel(
             cli, options.Bridges.Post, OnLocalPath,
-            () => [.. harnesses.Rows.Where(r => r.Selected).Select(r => r.Id)],
+            () => [.. harnesses.Rows.Where(r => r.Selected).SelectMany(r => r.Members)],
             ct => options.HeadlessHarnesses is { } read
                 ? read(options.ResolveIdentity()?.DaemonName ?? options.DefaultDaemonName ?? "daemon", ct)
                 : Task.FromResult<string[]>([]));
@@ -384,12 +384,13 @@ internal static class WizardComposition {
             .Merge(options.Surface.WhenAnyValue(x => x.StatusText, x => x.AttentionText, (_, _) => Unit.Default));
         // Read on every entry, so a Back-then-forward re-render sees each step's current state.
         var done = new DoneStepViewModel(() => {
-            var recording = harnesses.Rows.Where(r => r is { Record: true, Succeeded: true }).ToList();
+            // A partly failed row still records the members it installed.
+            var recording = harnesses.Rows.Where(r => r.Record && r.Installed.Count > 0).ToList();
             var local = OnLocalPath();
 
             return new DoneFacts(
-                [.. recording.Select(r => r.Label)],
-                recording.Any(r => r.Id == HarnessId.Codex),
+                [.. recording.Select(r => r.Succeeded ? r.Label : string.Join(" and ", r.Installed.Select(HarnessRegistry.NameOf)))],
+                recording.Any(r => r.Installed.Contains(HarnessId.Codex)),
                 harnesses.PathHazard,
                 history.Run,
                 daemon.Satisfied,

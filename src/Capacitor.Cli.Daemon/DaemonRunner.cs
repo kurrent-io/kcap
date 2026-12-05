@@ -83,9 +83,12 @@ public static partial class DaemonRunner {
          && CliDirectoryOnPath.Appended(Environment.GetEnvironmentVariable("PATH"), cliDirectory) is { } withCli)
             Environment.SetEnvironmentVariable("PATH", withCli);
 
-        // launchd may carry a restricted PATH captured during setup. A live probe shares the
-        // refreshed environment with child processes; other platforms keep their startup snapshot.
-        var agentEnvironment = OperatingSystem.IsMacOS() ? new AgentPathEnvironment(new ProcessRunner(time), time) : null;
+        // A service unit carries the PATH captured when it was installed. Refreshing it live shares
+        // the user's current one with child processes; Linux keeps its startup snapshot.
+        IAgentPathEnvironment? agentEnvironment =
+            OperatingSystem.IsMacOS()   ? new AgentPathEnvironment(new ProcessRunner(time), time)
+          : OperatingSystem.IsWindows() ? new WindowsAgentPathEnvironment(new WindowsPathProbe(), Environment.GetEnvironmentVariable("PATH"))
+          : null;
         var binaries = agentEnvironment is null ? BinaryProbe.FromEnvironment()
             : BinaryProbe.Tracking(() => Environment.GetEnvironmentVariable("PATH"));
 

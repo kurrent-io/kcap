@@ -3,19 +3,24 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels.Onboarding;
 
-/// One harness whose history the History page found, and whether its sessions are part of the import.
+/// One product whose history the History page found, and whether its sessions are part of the import.
 /// Independent of whether the harness records from now on.
 public sealed class HistorySourceOption : ReactiveObject {
 
-    internal HistorySourceOption(HarnessId id, int sessions) {
-        Id       = id;
-        Label    = HarnessRegistry.LabelOf(id);
+    /// <paramref name="members"/> are the entry's harnesses that have history here; choosing the option
+    /// imports from each of them.
+    internal HistorySourceOption(HarnessEntry entry, IReadOnlyList<HarnessId> members, int sessions) {
+        Members  = members;
+        Label    = entry.Label;
         Sessions = sessions;
     }
 
-    public HarnessId Id       { get; }
+    public HarnessId Id => Members[0];
+    internal IReadOnlyList<HarnessId> Members { get; }
     public string    Label    { get; }
     public int       Sessions { get; }
+
+    public bool Contains(HarnessId id) => Members.Contains(id);
 
     public string SignalLine => HistoryStepViewModel.SessionCount(Sessions);
 

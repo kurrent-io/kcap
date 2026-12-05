@@ -215,7 +215,7 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
 
     public int SelectedCount => Rows.Count(r => r.Selected);
 
-    public IReadOnlyList<HarnessId> Recording => [.. Rows.Where(r => r is { Record: true, Succeeded: true }).Select(r => r.Id)];
+    public IReadOnlyList<HarnessId> Recording => [.. Rows.Where(r => r.Record).SelectMany(r => r.Installed)];
 
     public string? NextLabel =>
         _installed ? "Continue"
@@ -274,14 +274,15 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
             var declined = _declined();
             var idle = this.WhenAnyValue(x => x.Busy, busy => !busy);
             Rows = [.. AgentVendors.All
-            .Where(v => detected.ContainsKey(v.Id))
-            .Select(v => new HarnessRowViewModel(v, detected[v.Id], declined.Contains(v.Id), RetryOneAsync, idle))];
+            .Select(v => (Vendor: v, Found: v.Members.Where(detected.ContainsKey).Select(id => (id, detected[id])).ToList()))
+            .Where(v => v.Found.Count > 0)
+            .Select(v => new HarnessRowViewModel(v.Vendor, v.Found, v.Found.Any(f => declined.Contains(f.id)), RetryOneAsync, idle))];
 
             foreach (var row in Rows) {
                 row.WhenAnyValue(x => x.Selected, x => x.Record).Subscribe(_ => RestateSelection());
             }
 
-            var missing = AgentVendors.All.Where(v => !detected.ContainsKey(v.Id)).Select(v => v.Label).ToList();
+            var missing = AgentVendors.All.Where(v => !v.Members.Any(detected.ContainsKey)).Select(v => v.Label).ToList();
             NotFoundLine = missing.Count == 0 ? null : "Not found: " + string.Join(", ", missing);
             SettingsOnlyNote = SettingsOnlyNoteFor([.. Rows.Where(r => r is { SettingsOnly: true, Declined: false }).Select(r => r.Label)]);
             _detected = true;
@@ -343,7 +344,7 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
             }
         }
 
-        _stampOffered(Rows.Select(r => r.Id));
+        _stampOffered(Rows.SelectMany(r => r.Members));
         if (direction == WizardNavigation.Skip) return true;
         if (_installed || !CliAvailable) return true;
 
@@ -418,15 +419,25 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
         row.Status = AgentInstallStatus.Installing;
         row.Message = null;
 
+        var done = new List<HarnessId>();
+        row.Installed = done;
         try {
-            var result = await _cli.PluginInstallAsync(row.Flag, _shutdownToken, row.InstallOptions).ConfigureAwait(true);
-            if (result is { ExitCode: 0, TimedOut: false }) {
-                row.Status = AgentInstallStatus.Succeeded;
-            } else {
-                row.Status = AgentInstallStatus.Failed;
+            HarnessId? failed = null;
+            foreach (var member in row.ToInstall) {
+                var result = await _cli.PluginInstallAsync(member.PluginInstallFlag, _shutdownToken, row.InstallOptionsFor(member)).ConfigureAwait(true);
+                if (result is { ExitCode: 0, TimedOut: false }) {
+                    done.Add(member);
+                    continue;
+                }
                 Console.Error.WriteLine($"kcap: harness installation failed ({result.ExitCode}): {result.Stderr}");
-                row.Message = "Could not finish setting up this tool. Try again.";
+                failed = member;
+                break;
             }
+            row.Status = failed is null ? AgentInstallStatus.Succeeded : AgentInstallStatus.Failed;
+            if (failed is { } missed)
+                row.Message = done.Count == 0
+                    ? "Could not finish setting up this tool. Try again."
+                    : $"Set up {string.Join(" and ", done.Select(HarnessRegistry.NameOf))}, but not {HarnessRegistry.NameOf(missed)}. Try again.";
         } catch (Exception ex) {
             row.Status = AgentInstallStatus.Failed;
             Console.Error.WriteLine($"kcap: harness setup failed: {ex.Message}");
