@@ -2552,9 +2552,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     }
 
     /// A remote seed holds only the latest window, and a run started before it is learned only from
-    /// an older page, so the runs count as read once no older page remains.
+    /// an older page, so the runs count as read once the session's start is folded. A refused older
+    /// page never reaches it, leaving the full-history monitor counted.
     void MarkRunsSeeded() {
-        if (_lease?.Feed is RemoteTranscriptFeed { HasOlder: true } or RemoteTranscriptFeed { HasUndrainedOlder: true }) return;
+        if (_lease?.Feed is RemoteTranscriptFeed { ReachedStart: false } or RemoteTranscriptFeed { HasUndrainedOlder: true }) return;
         _runs.MarkSeeded();
     }
 

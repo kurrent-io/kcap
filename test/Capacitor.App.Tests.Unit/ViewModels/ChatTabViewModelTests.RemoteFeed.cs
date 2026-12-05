@@ -403,6 +403,33 @@ public partial class ChatTabViewModelTests {
         } finally { await chat.TeardownAsync(); }
     });
 
+    /// A refused older page stops paging short of the start, so the runs it never read are not counted as read.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_refused_older_page_leaves_the_runs_unread() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var lane = new FakeServerLane();
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(TextEvent)]);
+        server.Gate = () => {
+            if (server.Requests.Count > 1) server.NotFound = true;
+            return Task.CompletedTask;
+        };
+        var runs = new SessionRuns(time);
+        RemoteTranscriptFeed? feed = null;
+        var chat = new ChatTabViewModel("a1", AgentOrigin.Remote, Observable.Return(Session("s1")), Observable.Return<string[]?>(null),
+            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }),
+            new RecordingOpener(), time, new FakePermissionService(), runs, sessionId: Observable.Return<string?>("s1"));
+        try {
+            await WaitUntilAsync(() => chat.Items.Count > 0 && feed is { HasOlder: false }, what: "the refused older page");
+            await WaitUntilAsync(() => lane.Tails.Count > 0, what: "the live tail");
+            lane.PushStreamEvent(RemoteFixtures.Envelope("s1", 700, CanonicalEventTypes.AssistantTextGenerated, "{\"content\":\"live\"}"));
+            await WaitUntilAsync(() => chat.Items.OfType<AssistantTextItem>().Any(item => item.Text == "live"), what: "the live line");
+
+            await Assert.That(runs.Seeded).IsFalse();
+        } finally { await chat.TeardownAsync(); }
+    });
+
     /// A `!` command at the end of an older page takes the output row that opened the rows already shown.
     [Test]
     [NotInParallel("AvaloniaSession")]

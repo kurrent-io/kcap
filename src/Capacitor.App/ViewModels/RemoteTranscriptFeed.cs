@@ -99,6 +99,9 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     /// Whether events before the oldest loaded one remain on the server.
     internal bool HasOlder { get { lock (_lock) return _earliest > 0 && !_olderRefused; } }
 
+    /// Whether the oldest event loaded is the session's first; a refused older page leaves it false.
+    internal bool ReachedStart { get { lock (_lock) return _earliest is not > 0; } }
+
     /// Older lines fetched that the pane has not taken yet.
     internal bool HasUndrainedOlder { get { lock (_lock) return _older.Count > 0; } }
 
