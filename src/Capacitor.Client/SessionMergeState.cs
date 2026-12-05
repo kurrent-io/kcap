@@ -72,10 +72,16 @@ internal sealed record SessionMergeState {
         return hosted == HostedUntil && finished == FinishedUntil ? this : this with { HostedUntil = hosted, FinishedUntil = finished };
     }
 
+    /// A daemon's own kcap id wins: the listing can still name the derived one until the launch's id reaches it.
     public AgentRow ProjectDaemon(AgentRow row, RepoSessionDto? listing, bool? ownerIsViewer) {
         if (listing is null) return row;
         var kind = row.Origin == AgentOrigin.Local ? SessionMergeKind.HostedLocally : SessionMergeKind.HostedRemotely;
-        return ApplyListing(WithListedCheckout(row, listing), listing, ownerIsViewer, kind);
+        var projected = ApplyListing(WithListedCheckout(row, listing), listing, ownerIsViewer, kind);
+        return projected with {
+            KcapSessionId = row.KcapSessionId ?? AgentRow.ListedKcapSessionId(listing),
+            ContinuesKcapSessionId = listing.ContinuesKcapSessionId,
+            ListedSessionId = listing.SessionId,
+        };
     }
 
     // Neither lane names an attached agent's worktree; the listing names its session's. The registry can name the

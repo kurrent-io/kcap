@@ -1848,7 +1848,10 @@ public readonly record struct LaunchAgentCommand(
         Guid?             LaunchDispatchId = null,
         // Resume an ended session natively in its own directory. Sent only to a daemon advertising
         // DaemonConnect.SupportsResumeInPlace; a daemon that cannot carry it refuses the launch.
-        Resume.ResumeInPlaceLaunch? ResumeInPlace = null
+        Resume.ResumeInPlaceLaunch? ResumeInPlace = null,
+        // The kcap session id: minted for a launch that starts a session, the session's own for a resume. Null from an
+        // older server, where the daemon mints one for a fresh session itself.
+        string?           KcapSessionId = null
     );
 
 /// <summary>Caller-selected Codex launch posture. Valid ONLY for interactive, daemon-owned-worktree
@@ -2505,7 +2508,9 @@ public readonly record struct AgentRegistered(
         // agent that process carried on from after a session change. Null for any other agent.
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? SessionId       = null,
         [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ProcessKey      = null,
-        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacesAgentId = null
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? ReplacesAgentId = null,
+        // The kcap session id of the session the agent launched in, when the daemon knows it.
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KcapSessionId   = null
     );
 
 public readonly record struct AgentStatusChanged(
@@ -2749,7 +2754,9 @@ public record AgentRunStarted(
 /// the claiming process, so its own ledger cannot say which process the server holds, and a wrong id hides the stop.</summary>
 public record AgentRunStopped(string? Reason, int? ExitCode, string? DaemonInstanceId = null);
 
-public record AgentRunHeartbeat(string? SessionId);
+public record AgentRunHeartbeat(
+        string? SessionId,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)] string? KcapSessionId = null);
 
 /// <summary>
 /// Returned by the server's <c>EndAgentSession</c> SignalR hub method. Mirrors the

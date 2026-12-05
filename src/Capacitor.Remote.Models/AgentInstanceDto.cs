@@ -48,6 +48,8 @@ public sealed record AgentInstanceDto {
     [JsonPropertyName("attached")]          public bool Attached { get; init; }
     /// The daemon's launch kind: Default, Review or ReviewFlow. Absent from an older server, which the composer treats as Default.
     [JsonPropertyName("launch_kind")]       public string? LaunchKind { get; init; }
+    /// The kcap id of the session the agent runs. Absent from an older server, and while it is not known.
+    [JsonPropertyName("kcap_session_id")]   public string? KcapSessionId { get; init; }
 }
 
 public sealed record AccessGrant {

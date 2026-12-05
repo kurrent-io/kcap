@@ -51,7 +51,10 @@ public sealed record ResumeLedgerEntry(
     // Whether the agent had nothing in flight (waiting for input, no live or unsettled subagent) when the entry was
     // last written; a running daemon keeps it current, so it is set while Running too. Null in an entry from an
     // older daemon, which reads as interrupted mid-turn.
-    bool? AwaitingInput = null
+    bool? AwaitingInput = null,
+    // The session's kcap id, so a resume and a restarted daemon's row keep it. Null until the session is found, for a
+    // session that takes its derived id, and in an entry from an older daemon.
+    string? KcapSessionId = null
 ) {
     public const int CurrentSchemaVersion = 1;
 }

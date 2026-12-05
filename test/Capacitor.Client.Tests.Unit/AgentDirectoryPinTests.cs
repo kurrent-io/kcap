@@ -81,6 +81,41 @@ public class AgentDirectoryPinTests {
         await Assert.That(dir.RowForSession("S")).IsEqualTo(("b1", AgentOrigin.Remote));
     }
 
+    /// A launch's id reaches the listing only once a run event carries it, so until then the listing names the derived
+    /// id: the daemon's own wins. A daemon that names none, as after a local resume, takes the listing's.
+    [Test]
+    public async Task A_daemon_rows_kcap_id_wins_over_the_listing_and_the_listing_fills_a_gap() {
+        var (local, _, sessions, dir) = Build();
+        using var _d = dir;
+        using var _s = sessions;
+        LocalConnected(local);
+        local.Agents.AddOrUpdate([
+            LocalAgent("a1", sessionId: "S1") with { KcapSessionId = "minted" },
+            LocalAgent("a2", sessionId: "S2"),
+        ]);
+        RepoSessionDto[] listed = [
+            Listed("S1", "active") with { KcapSessionId = "derived" },
+            Listed("S2", "active") with { KcapSessionId = "bound", ContinuesKcapSessionId = "earlier" },
+        ];
+        sessions.LiveCache.AddOrUpdate(listed);
+        sessions.MineLiveCache.AddOrUpdate(listed);
+
+        await Assert.That(dir.Rows.Lookup("local:a1").Value.KcapSessionId).IsEqualTo("minted");
+        await Assert.That(dir.Rows.Lookup("local:a2").Value.KcapSessionId).IsEqualTo("bound");
+        await Assert.That(dir.Rows.Lookup("local:a2").Value.ContinuesKcapSessionId).IsEqualTo("earlier");
+    }
+
+    /// An older server lists no kcap id; the row derives the one the server would have.
+    [Test]
+    public async Task A_listing_without_a_kcap_id_derives_it() {
+        var (_, _, sessions, dir) = Build();
+        using var _d = dir;
+        using var _s = sessions;
+        sessions.EndedCache.AddOrUpdate(Listed("sess-1"));
+
+        await Assert.That(dir.Rows.Lookup("server:sess-1").Value.KcapSessionId).IsEqualTo("86000527-687b-5a3e-9323-dae0236b30ea");
+    }
+
     /// Both twins survive the merge while the pairing is unproven; the tie goes to the local row.
     [Test]
     public async Task Row_for_session_prefers_the_local_row_of_an_unproven_twin() {

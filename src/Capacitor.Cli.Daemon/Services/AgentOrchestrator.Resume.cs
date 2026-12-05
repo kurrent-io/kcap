@@ -529,6 +529,7 @@ internal partial class AgentOrchestrator {
         return NewRunningEntry(agent.Id, agent.Vendor, agent.ResumeTransport, agent.SessionId, agent.VendorSession, launch, prior) with {
             HasTerminal = agent.Runtime.EmitsTerminalOutput, TranscriptFormat = TranscriptFormatOf(agent),
             TranscriptPath = agent.TranscriptPath,
+            KcapSessionId = agent.KcapSessionId,
             AwaitingInput = agent.ActivityClock.NothingInFlight,
             StartedAt = StartedAtOf(agent),
             Participant = IsInteractive(agent) ? null : ParticipantOf(agent, cmd, prior?.Participant),
@@ -566,7 +567,7 @@ internal partial class AgentOrchestrator {
     /// the resolved worktree; no <see cref="AgentInstance"/> exists yet.
     ResumeLedgerEntry BuildPreStartLedgerEntry(
             LaunchAgentCommand cmd, string? prompt, string? model, string? effort, WorktreeInfo worktree,
-            WorkLocation work, LaunchConsentOutcome consent, string? pinnedSessionId, ResolvedAccount? account) {
+            WorkLocation work, LaunchConsentOutcome consent, string? pinnedSessionId, string? kcapSessionId, ResolvedAccount? account) {
         var launch = new ResumeLaunchDescriptor(
             Prompt:           prompt,
             Model:            model,
@@ -602,7 +603,8 @@ internal partial class AgentOrchestrator {
             AccountLabel:           account?.Label,
             HandoffSource:          cmd.Handoff?.Source);
 
-        return NewRunningEntry(cmd.AgentId, cmd.Vendor, PreStartTransport, null, pinnedSessionId ?? cmd.ResumeSessionId, launch, prior: null);
+        return NewRunningEntry(cmd.AgentId, cmd.Vendor, PreStartTransport, null, pinnedSessionId ?? cmd.ResumeSessionId, launch, prior: null)
+            with { KcapSessionId = kcapSessionId };
     }
 
     ResumeLedgerEntry NewRunningEntry(
@@ -651,13 +653,13 @@ internal partial class AgentOrchestrator {
 
     void WritePreStartLedger(
             LaunchAgentCommand cmd, string? prompt, string? model, string? effort, WorktreeInfo worktree,
-            WorkLocation work, LaunchConsentOutcome consent, string? pinnedSessionId, ResolvedAccount? account) {
+            WorkLocation work, LaunchConsentOutcome consent, string? pinnedSessionId, string? kcapSessionId, ResolvedAccount? account) {
         if (ResumeLedger is null || cmd.Kind != LaunchKind.Default) return;
 
         lock (_ledgerLock) {
             // A live agent under this id owns the entry; a colliding launch must not overwrite it.
             if (_agents.ContainsKey(cmd.AgentId)) return;
-            TryWriteLedger(cmd.AgentId, () => BuildPreStartLedgerEntry(cmd, prompt, model, effort, worktree, work, consent, pinnedSessionId, account));
+            TryWriteLedger(cmd.AgentId, () => BuildPreStartLedgerEntry(cmd, prompt, model, effort, worktree, work, consent, pinnedSessionId, kcapSessionId, account));
         }
     }
 
@@ -669,7 +671,7 @@ internal partial class AgentOrchestrator {
 
             TryWriteLedger(agent.Id, () => entry with {
                 SessionId = agent.SessionId, VendorSession = agent.VendorSession, TranscriptPath = agent.TranscriptPath,
-                UpdatedAt = _time.GetUtcNow()
+                KcapSessionId = agent.KcapSessionId, UpdatedAt = _time.GetUtcNow()
             });
         }
     }
@@ -1867,15 +1869,17 @@ internal partial class AgentOrchestrator {
             entry.Launch.RepoPath, entry.Vendor, entry.Launch.RequesterDisplay);
         var consent = _consentGate.GrantContinue(agentId, input, entry.Launch.ConsentSource ?? "");
 
+        // A continuation starts a session of its own, so it takes an id of its own rather than its predecessor's.
+        var kcapSessionId = KcapSessionIds.Mint();
         var successor = entry with {
-            AgentId = agentId, SessionId = null, VendorSession = null, TranscriptPath = null, Attempts = 0, LastError = null, CreatedAt = _time.GetUtcNow(),
+            AgentId = agentId, SessionId = null, VendorSession = null, TranscriptPath = null, KcapSessionId = kcapSessionId, Attempts = 0, LastError = null, CreatedAt = _time.GetUtcNow(),
             LaunchEpoch = _daemonEpoch,
             InheritedAgentIds = [.. (entry.InheritedAgentIds ?? []), entry.AgentId],
             // The server admits a repeated hand-off begin only for the session it continued the source as.
             Launch = entry.Launch with { HandoffSource = null }
         };
         var launch  = new ResumeLaunch(successor, ResumedWorktree(entry)) { AttemptOf = entry.AgentId, DefersLedger = true, Token = ct };
-        var cmd     = BuildResumeCommand(entry, InterruptedAt(entry), _server.CurrentConnectionId) with { AgentId = agentId, Prompt = prompt, ResumeSessionId = null };
+        var cmd     = BuildResumeCommand(entry, InterruptedAt(entry), _server.CurrentConnectionId) with { AgentId = agentId, Prompt = prompt, ResumeSessionId = null, KcapSessionId = kcapSessionId };
         var outcome = await LaunchAdmittedAsync(cmd, consent, hold, launch, cancel: CancellationToken.None); // the resume's own token ends its start
 
         return launch.Agent is not null && outcome.Kind == CommandOutcomeKind.LaunchExecuted ? launch : null;
@@ -1969,6 +1973,7 @@ internal partial class AgentOrchestrator {
             RequesterDisplay:    launch.RequesterDisplay,
             AcpPermissionPreset: launch.PermissionPreset,
             ResumeSessionId:     entry.VendorSession,
+            KcapSessionId:       entry.KcapSessionId,
             InactivityBoundSeconds: launch.InactivityBoundSeconds,
             PermissionMode:      launch.PermissionMode,
             Title:               launch.Title,
