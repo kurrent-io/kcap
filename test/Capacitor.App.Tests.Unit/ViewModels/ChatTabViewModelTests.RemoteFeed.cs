@@ -381,6 +381,28 @@ public partial class ChatTabViewModelTests {
         } finally { await chat.TeardownAsync(); }
     });
 
+    /// The page that reaches the session's start can project no lines; reaching the start still reads the runs.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_last_older_page_with_no_lines_still_counts_the_runs_as_read() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 900).Select(i => i switch {
+            < 300 => RemoteFixtures.Event(i, "test.ignored", "{}"),
+            400 => RemoteFixtures.Event(i, CanonicalEventTypes.AssistantToolCallsGenerated,
+                """{"tool_calls":[{"call_id":"sa1","tool_name":"Agent","arguments":{"description":"Map the rail","subagent_type":"Explore"}}]}"""),
+            _ => TextEvent(i),
+        })]);
+        var runs = new SessionRuns(time);
+        RemoteTranscriptFeed? feed = null;
+        var chat = RemoteChat(server, f => feed = f, time, access, live: true, vendor: "claude", runs: runs);
+        try {
+            await WaitUntilAsync(() => feed is { HasOlder: false, HasUndrainedOlder: false } && chat.Items.Count > 590, what: "the session's start");
+            await WaitUntilAsync(() => runs.Seeded, what: "the runs read");
+            await Assert.That(runs.Work).IsEqualTo(new RunningWork(0, 1));
+        } finally { await chat.TeardownAsync(); }
+    });
+
     /// A `!` command at the end of an older page takes the output row that opened the rows already shown.
     [Test]
     [NotInParallel("AvaloniaSession")]

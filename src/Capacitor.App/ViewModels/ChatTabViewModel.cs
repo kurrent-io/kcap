@@ -2182,8 +2182,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     async Task ReadAndApplyAsync(FeedLease lease, int settleEpoch) {
         var baselineVersion = Volatile.Read(ref _baselineVersion);
         var inputGeneration = _inputGeneration;
+        // An empty read can be the older pages reaching the session's start, which seeds the runs.
         var canSkipEmpty = Phase == ChatTabPhase.Reading && _failureNote is null
-            && Tracked.All(queued => queued.IsForeign || queued.HasBaseline);
+            && Tracked.All(queued => queued.IsForeign || queued.HasBaseline)
+            && (_runs.Seeded || lease.Feed is not RemoteTranscriptFeed);
         try {
             var read = lease.Feed is RemoteTranscriptFeed
                 ? lease.Feed.ReadAppended()
@@ -2524,8 +2526,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
         Phase = ChatTabPhase.Reading;
         ApplyFeedRuns(read);
-        // A remote feed answers empty until its seed lands, so only the consumed seed counts.
-        if (read.Status == FeedStatus.Reset || _lease?.Feed is not RemoteTranscriptFeed) MarkRunsSeeded();
+        // A remote feed answers empty until its seed lands, so only a read after the seed counts.
+        if (HasSeed || _lease?.Feed is not RemoteTranscriptFeed) MarkRunsSeeded();
         if (cursor is null) {
             if (read.Status == FeedStatus.Reset) {
                 SyncPendingCardItems();
