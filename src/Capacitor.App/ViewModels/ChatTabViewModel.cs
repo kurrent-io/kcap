@@ -2467,7 +2467,6 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _planActivity?.Apply(earlier);
         NoteWakeUpCalls(earlier);
         _runs.Prepend(older.Restored);
-        MarkRunsSeeded();
         _history.ObserveEarlier([.. older.Restored.SelectMany(static projected => projected.SubmittedInputs).Select(AttachmentTrailer.Strip)]);
         // A shell command at the page's end owns the output row that opens the rows already shown.
         if (older.OpenShell is { HasOutput: false } shell && _items.Count > 0 && _items[0] is ShellCommandItem { HasCommand: false } output) {
@@ -2526,7 +2525,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
         Phase = ChatTabPhase.Reading;
         ApplyFeedRuns(read);
-        // A remote feed answers empty until its seed lands, so only a read after the seed counts.
+        // A remote feed answers empty until its seed lands, so only a read after the seed counts. Here, not
+        // where an older page is inserted: the same read's live lines can still end a run that page started.
         if (HasSeed || _lease?.Feed is not RemoteTranscriptFeed) MarkRunsSeeded();
         if (cursor is null) {
             if (read.Status == FeedStatus.Reset) {
