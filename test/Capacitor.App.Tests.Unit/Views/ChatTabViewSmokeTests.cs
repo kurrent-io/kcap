@@ -4849,6 +4849,13 @@ public class ChatTabViewSmokeTests {
             var states = scroll.GetVisualDescendants().OfType<Panel>().Select(p => AutomationProperties.GetName(p) ?? "").Where(n => n.Length > 0).ToList();
             await Assert.That(states).IsEquivalentTo(new[] { "In progress", "Pending" }, CollectionOrdering.Matching);
 
+            toggle.Focus();
+            host.Settle();
+            host.Press(PhysicalKey.Tab);
+            host.Settle();
+            await Assert.That(scroll.IsFocused).IsTrue();
+            await Assert.That(AutomationProperties.GetName(scroll)).IsEqualTo("Agent tasks");
+
             await host.AppendLinesAndTickAsync(path,
                 """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tw","name":"mcp__ccd_turn__wrap_up","input":{"recap":"done"}}]}}""",
                 """{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tw","content":"Shown."}]}}""");

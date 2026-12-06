@@ -1002,6 +1002,7 @@
                             </Grid>
                         </Button>
                         <ScrollViewer x:Name="AgentTasksScroll" MaxHeight="144" Margin="2,2,2,4" IsVisible="{Binding IsExpanded}"
+                                      Focusable="True" IsTabStop="True" AutomationProperties.Name="Agent tasks"
                                       HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                             <ItemsControl x:Name="AgentTasksList" ItemsSource="{Binding Rows}">
                                 <ItemsControl.ItemsPanel>
