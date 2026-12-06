@@ -21,9 +21,10 @@ public class DaemonRecorderTests {
     const string Reply   = """{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}""";
     const string HeldLine = """{"type":"assistant","message":{"content":[{"type":"text","text":"key ghp_0123456789abcdefghijklmnopqrstuvwxyz"}]}}""";
 
-    static readonly Func<Task<RecordingScope>> InScope = () => Task.FromResult(new RecordingScope(false, _ => true));
+    static readonly Func<Task<RecordingScope>> InScope = () => Task.FromResult(RecordingScope.Open);
 
-    static Func<Task<RecordingScope>> LeftToHooks(bool mayImport = true) => () => Task.FromResult(new RecordingScope(true, _ => mayImport));
+    static Func<Task<RecordingScope>> LeftToHooks(bool mayImport = true) =>
+        () => Task.FromResult(new RecordingScope(_ => Task.FromResult(CaptureVerdict.LeftToHook), _ => mayImport));
 
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 

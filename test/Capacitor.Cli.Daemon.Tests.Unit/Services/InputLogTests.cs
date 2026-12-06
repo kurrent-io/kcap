@@ -55,6 +55,58 @@ public class InputLogTests {
         await Assert.That(log.IsSuspended).IsFalse();
     }
 
+    /// <summary>A launch the daemon didn't claim is recorded from wherever its hook hands it over, and a recorder that
+    /// starts at or before the process's first line has every row of its messages ahead of it</summary>
+    [Test]
+    public async Task An_unclaimed_process_is_stamped_by_a_recorder_that_reads_it_from_its_first_line() {
+        var log = Open();
+        log.ResetForNewProcess(firstLine: 10, claimed: false);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests"));
+
+        await Assert.That(log.Compares(8)).IsFalse();
+        await Assert.That(log.Compares(10)).IsTrue();
+        await Assert.That(log.Match(10, "line 10", "run the tests")).IsEqualTo(new LineStamp(10, First, Agent, IsLocal: false));
+    }
+
+    /// <summary>The lines it starts past went through another recorder, so the next row may answer a message whose row
+    /// that one sent, and a match against the oldest open message could be the wrong one</summary>
+    [Test]
+    public async Task An_unclaimed_process_a_recorder_takes_up_past_its_first_line_suspends() {
+        var log = Open();
+        log.ResetForNewProcess(firstLine: 10, claimed: false);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests"));
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(Second, Agent), "run the tests"));
+
+        await Assert.That(log.Compares(12)).IsFalse();
+        await Assert.That(log.Match(12, "line 12", "run the tests")).IsNull();
+        await Assert.That(log.IsSuspended).IsTrue();
+    }
+
+    [Test]
+    public async Task An_unclaimed_process_waits_for_its_first_recorder_across_a_restart() {
+        var log = Open();
+        log.ResetForNewProcess(firstLine: 10, claimed: false);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(First, Agent), "run the tests"));
+
+        var restarted = Open();
+
+        await Assert.That(restarted.Compares(11)).IsFalse();
+        await Assert.That(restarted.IsSuspended).IsTrue();
+    }
+
+    /// <summary>Its file is from a launch the daemon claimed, which no other recorder reads first</summary>
+    [Test]
+    public async Task A_log_written_without_the_follow_mark_reads_as_claimed() {
+        Tmp.CreateFile(["input-logs", "session.json"], """
+            {"first_line":10,"acknowledged_through":-1,"next_position":0,"suspended":null,"suspended_at":null,"entries":[],"matches":[]}
+            """);
+
+        var log = Open();
+
+        await Assert.That(log.Compares(12)).IsTrue();
+        await Assert.That(log.IsSuspended).IsFalse();
+    }
+
     /// <summary>A session's next process is another agent with its own input stream. A row placed before it came, and
     /// delivered again after, still names the agent its dispatch went to, on disk as much as in memory</summary>
     [Test]
