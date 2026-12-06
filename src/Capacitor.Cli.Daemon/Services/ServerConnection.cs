@@ -1497,8 +1497,8 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         }
     }
 
-    public virtual Task LaunchFailedAsync(string agentId, string reason)
-        => _hub.InvokeAsync("LaunchFailed", new LaunchFailed(agentId, reason), cancellationToken: _ct);
+    public virtual Task LaunchFailedAsync(string agentId, string reason, string? details = null)
+        => _hub.InvokeAsync("LaunchFailed", new LaunchFailed(agentId, reason, details), cancellationToken: _ct);
 
     /// <summary>
     /// Tells the server to end the AgentSession for a daemon-hosted agent. Used when
@@ -1660,10 +1660,29 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// <summary><paramref name="onServerRequestId"/> fires once the server has minted its id for this
     /// interaction, before the decision wait — the seam a second local surface uses to pair its own
     /// card with the server's so a client seeing both lanes coalesces them.</summary>
-    public virtual async Task<AcpInteractionDecision> RequestAcpInteractionAsync(
+    public virtual Task<AcpInteractionDecision> RequestAcpInteractionAsync(
             AcpInteractionRequest request,
             Action<string>?       onServerRequestId,
             CancellationToken     ct
+        ) => RequestAcpInteractionCoreAsync(request, onServerRequestId, ct, deadline: default);
+
+    /// <summary>Under a <paramref name="deadline"/> of the caller's own: a wait it ends is settled on the server as
+    /// timed out rather than cancelled.</summary>
+    public virtual async Task<AcpInteractionDecision> RequestAcpInteractionAsync(
+            AcpInteractionRequest request,
+            CancellationToken     ct,
+            CancellationToken     deadline
+        ) {
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(ct, deadline);
+
+        return await RequestAcpInteractionCoreAsync(request, onServerRequestId: null, linked.Token, deadline);
+    }
+
+    async Task<AcpInteractionDecision> RequestAcpInteractionCoreAsync(
+            AcpInteractionRequest request,
+            Action<string>?       onServerRequestId,
+            CancellationToken     ct,
+            CancellationToken     deadline
         ) {
         var requestId = await ConnectionRetry.InvokeWithConnectionRetryAsync(
             () => _hub.InvokeAsync<string>("AcpRequestInteraction", request, ct),
@@ -1677,21 +1696,21 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
         );
 
         onServerRequestId?.Invoke(requestId);
-        return await AwaitInteractionDecisionAsync(request, requestId, ct);
+        return await AwaitInteractionDecisionAsync(request, requestId, ct, deadline);
     }
 
     /// <summary>Awaits the user's decision for <paramref name="requestId"/>. The server keeps an
     /// interaction open far longer than any caller here waits, so when this side stops waiting on a live
-    /// connection the entry is resolved as cancelled, best-effort, before the cancellation propagates —
-    /// otherwise the pending card outlives the request. A wait cancelled by daemon shutdown is left to
+    /// connection the entry is settled, best-effort, before the cancellation propagates — otherwise the
+    /// pending card outlives the request — naming whether <paramref name="deadline"/> ended the wait. A wait cancelled by daemon shutdown is left to
     /// the server's session-end cleanup: the hub is already stopping and the send could not land.</summary>
     internal async Task<AcpInteractionDecision> AwaitInteractionDecisionAsync(
-            AcpInteractionRequest request, string requestId, CancellationToken ct) {
+            AcpInteractionRequest request, string requestId, CancellationToken ct, CancellationToken deadline = default) {
         try {
             return await _pendingAcpInteractions.AwaitDecisionAsync(requestId, ct);
         } catch (OperationCanceledException) {
             if (!_ct.IsCancellationRequested)
-                _ = ResolveAbandonedInteractionAsync(request, requestId);
+                _ = ResolveAbandonedInteractionAsync(request, requestId, deadline.IsCancellationRequested ? AbandonedAtDeadline : AbandonedCancelled);
             throw;
         }
     }
@@ -1700,10 +1719,34 @@ internal partial class ServerConnection : IAsyncDisposable, IDaemonHeartbeatPort
     /// token for an interaction nobody answered (InterruptOutcomes.Cancel), distinct from a user deny.</summary>
     internal const string AbandonedInteractionOutcome = "cancel";
 
-    async Task ResolveAbandonedInteractionAsync(AcpInteractionRequest request, string requestId) {
+    /// <summary>Why this side stopped waiting on an interaction, as the server reads it.</summary>
+    public const string AbandonedCancelled  = "cancel";
+    public const string AbandonedAtDeadline = "timeout";
+
+    /// <summary>Settles a request nobody answered, naming why in <paramref name="settledBy"/>, so the server does not
+    /// read it as an answer from the owner this daemon signs in as. A server without <c>RespondToPermission2</c> gets
+    /// the positional relay instead. Never throws.</summary>
+    public virtual async Task<RespondOutcome> SettleAsync(string sessionId, string serverRequestId, PermissionDecision decision, string settledBy) {
+        try {
+            await InvokeRespondToPermission2RawAsync(new RespondToPermissionRequest(
+                sessionId, serverRequestId, decision.Behavior, decision.ApplyPermissions, decision.UpdatedInput, null, null, settledBy));
+            return new RespondOutcome(RespondOutcomeKind.Applied, null);
+        } catch (Exception ex) when (IsUnknownHubMethod(ex, RespondToPermission2Method)) {
+            return await RespondToPermissionAsync(sessionId, serverRequestId, decision);
+        } catch (Exception ex) {
+            return ClassifyRespondFailure(ex);
+        }
+    }
+
+    const string RespondToPermission2Method = "RespondToPermission2";
+
+    internal virtual Task InvokeRespondToPermission2RawAsync(RespondToPermissionRequest request) =>
+        _hub.InvokeAsync(RespondToPermission2Method, request, _ct);
+
+    async Task ResolveAbandonedInteractionAsync(AcpInteractionRequest request, string requestId, string settledBy) {
         try {
             var sessionId = SessionIds.Canonical(request.AcpSessionId) ?? request.AcpSessionId;
-            var outcome   = await RespondToPermissionAsync(sessionId, requestId, new PermissionDecision(AbandonedInteractionOutcome, null, null));
+            var outcome   = await SettleAsync(sessionId, requestId, new PermissionDecision(AbandonedInteractionOutcome, null, null), settledBy);
             if (outcome.Kind == RespondOutcomeKind.Failed)
                 _logger.LogDebug("ACP interaction {RequestId} abandoned locally but not resolved on the server: {Reason}", requestId, outcome.Reason);
         } catch (Exception ex) {

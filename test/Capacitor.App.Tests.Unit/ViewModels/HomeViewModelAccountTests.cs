@@ -112,7 +112,7 @@ public class HomeViewModelAccountTests {
             Vm = new HomeViewModel(
                 Daemon, Store, Launch, () => Task.FromResult<string[]>([]), TimeProvider.System,
                 daemons: Remote.Daemons, viewerId: viewerId ?? (_ => Task.FromResult<string?>(Viewer)), laneStatus: Lane,
-                localMachineId: localMachineId,
+                localMachineId: () => localMachineId,
                 listing: listings.Listing, daemonAccounts: listings.DaemonAccounts, localAccounts: LocalAccounts,
                 retryListing: () => OnRetry(),
                 readings: new AccountReadings(LocalAccounts, Remote.DrawableDaemonAccounts, Clock));

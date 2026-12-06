@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Text.Json.Nodes;
 using Capacitor.App.Services;
 using Capacitor.App.Services.LocalSetup;
@@ -12,7 +13,7 @@ public class AppUpdateTransitionTests {
 
     [Test]
     public async Task A_saved_handover_is_taken_once() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var clock = new FakeTimeProvider();
         var saved = AppUpdateTransition.Begin(AppUpdateTransition.InApp, "1.4.0", "1.4.1", clock);
         saved.Save(config);
@@ -27,7 +28,7 @@ public class AppUpdateTransitionTests {
     /// <summary>The new process starts a daemon the update stopped; a record an older version wrote never says so.</summary>
     [Test]
     public async Task A_handover_says_whether_the_update_stopped_the_daemon() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var clock = new FakeTimeProvider();
         var saved = AppUpdateTransition.Begin(AppUpdateTransition.InApp, "1.4.0", "1.4.1", clock, daemonStopped: true);
         saved.Save(config);
@@ -41,7 +42,7 @@ public class AppUpdateTransitionTests {
 
     [Test]
     public async Task A_handover_no_process_picked_up_in_time_is_dropped() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var clock = new FakeTimeProvider();
         AppUpdateTransition.Begin(AppUpdateTransition.Installer, "1.4.0", "1.4.1", clock).Save(config);
         clock.Advance(AppUpdateTransition.Freshness);
@@ -52,7 +53,7 @@ public class AppUpdateTransitionTests {
 
     [Test]
     public async Task A_corrupt_record_is_dropped() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         File.WriteAllText(config.Path(AppUpdateTransition.FileName), "{ not json");
 
         await Assert.That(AppUpdateTransition.Take(config, new FakeTimeProvider())).IsNull();
@@ -71,7 +72,7 @@ public class AppUpdateTransitionTests {
 
     [Test]
     public async Task The_component_stamp_is_owed_until_written_for_this_version() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
 
         await Assert.That(AppComponentStamp.Owed(config, "1.4.1")).IsTrue();
         AppComponentStamp.Write(config, "1.4.0");
@@ -91,7 +92,7 @@ public class AppUpdateTransitionTests {
 
     [Test]
     public async Task The_lifecycle_log_writes_one_bounded_object_per_line_with_the_home_folded() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var log = new LifecycleLog(config, new FakeTimeProvider(), "/Users/example");
 
         log.Write("install_started", ("source", "/Users/example/Downloads/kcap.app"), ("error", new string('x', 900)), ("skipped", null));
@@ -110,7 +111,7 @@ public class AppUpdateTransitionTests {
 
     [Test]
     public async Task The_lifecycle_log_rotates_once_past_its_bound_and_never_writes_once_closed() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var closed = false;
         var log = new LifecycleLog(config, new FakeTimeProvider(), "/Users/example", () => closed);
         File.WriteAllText(log.Path, new string('x', (int)LifecycleLog.MaxBytes));

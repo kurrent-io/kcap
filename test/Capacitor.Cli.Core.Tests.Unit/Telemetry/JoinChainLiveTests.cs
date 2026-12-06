@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -54,7 +55,7 @@ public partial class JoinChainLiveTests {
 
         using var console = ConsoleOutput.StartErrorCapture();
 
-        var probe = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path), debug: true, signupUrl: new AuthEndpoints(null, baseUrl).SignupUrl);
+        var probe = TelemetryProbe.Live("setup", new ConfigRoot(Tmp.Path, ManagedSource.None), debug: true, signupUrl: new AuthEndpoints(null, baseUrl).SignupUrl);
         var key   = probe.Join.Mint();
         await Assert.That(key).IsNotNull();
 

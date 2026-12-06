@@ -550,24 +550,25 @@ public static partial class DaemonRunner {
             });
         }
 
-        // Not an ACP factory: agy speaks NDJSON over one child process PER TURN, so it carries its own
-        // runtime rather than AcpHostedAgentRuntimeFactory's persistent-child shape. Takes the logger
-        // FACTORY, like the ACP registrations beside it — it builds a logger for the runtime and one
-        // per turn process, not a single typed logger.
-        builder.Services.AddSingleton<IHostedAgentRuntimeFactory>(sp =>
-            new AntigravityHostedAgentRuntimeFactory(
-                sp.GetRequiredService<DaemonConfig>(),
-                sp.GetRequiredService<ILoggerFactory>(),
-                time,
-                modelList: new AntigravityModelList(
-                    sp.GetRequiredService<DaemonConfig>().Home.Path, sp.GetRequiredService<ILoggerFactory>().CreateLogger<AntigravityModelList>()),
-                requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe")
-            )
-        );
+        // Not an ACP factory: agy runs one child process per turn, and the app engine one RPC server per agent.
+        // The router is the only antigravity registration, since factories are keyed by vendor.
+        builder.Services.AddSingleton<IHostedAgentRuntimeFactory>(sp => {
+            var daemonConfig = sp.GetRequiredService<DaemonConfig>();
+            var loggers      = sp.GetRequiredService<ILoggerFactory>();
+            var apps         = DesktopAppProbe.FromEnvironment(daemonConfig.Home);
 
-        // Not an ACP factory either: pi speaks its own LF-framed JSONL-RPC over one LONG-LIVED
-        // process for the whole hosted session (see IPiRpcProcess), unlike Antigravity's
-        // exec-per-turn shape above. Serves both interactive hosting and a gated unattended reviewer.
+            return new AntigravityRuntimeRouter(
+                new AntigravityHostedAgentRuntimeFactory(
+                    daemonConfig, loggers, time,
+                    modelList: new AntigravityModelList(daemonConfig.Home.Path, loggers.CreateLogger<AntigravityModelList>()),
+                    requestCatalogRefresh: vendor => sp.GetRequiredService<AgentOrchestrator>().RefreshVendorCatalog(vendor, $"a skipped {vendor} model list probe")),
+                new Harness.Antigravity.Engine.AntigravityEngineRuntimeFactory(
+                    daemonConfig, loggers, time, findEngine: () => Core.Harness.Antigravity.AntigravityAppEngine.Find(apps)));
+        });
+
+        // Not an ACP factory either: pi speaks its own LF-framed JSONL-RPC over one long-lived process
+        // for the whole hosted session (see IPiRpcProcess). Serves both interactive hosting and a gated
+        // unattended reviewer.
         builder.Services.AddSingleton<IHostedAgentRuntimeFactory>(sp =>
             new PiRpcHostedAgentRuntimeFactory(
                 sp.GetRequiredService<DaemonConfig>(),
@@ -725,9 +726,11 @@ public static partial class DaemonRunner {
         var lifetime = host.Services.GetRequiredService<IHostApplicationLifetime>();
 
         // Bound before the probes, so a client meets a starting daemon rather than none: what it sends waits
-        // for the handlers, which go live with the host below.
-        host.Services.GetRequiredService<StartingLocalControl>()
-            .Start(host.Services.GetRequiredService<LocalControlSocket>().Bind(), lifetime.ApplicationStopping);
+        // for the handlers, which go live with the host below, and for the resume ledger.
+        var resumeLedgerLoaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var startingControl    = host.Services.GetRequiredService<StartingLocalControl>();
+        startingControl.HoldHandOverUntil(resumeLedgerLoaded.Task);
+        startingControl.Start(host.Services.GetRequiredService<LocalControlSocket>().Bind(), lifetime.ApplicationStopping);
         LogStartupPhase(logger, "socket bound");
         RegisterDeathRattle(logger, lifetime, AttachedToTerminal(), time, stopCause);
         lifetime.ApplicationStopping.Register(() => {
@@ -754,19 +757,10 @@ public static partial class DaemonRunner {
         // Set by the supervised restart strategy so we exit non-zero for a supervisor relaunch.
         var restartState = host.Services.GetRequiredService<RestartState>();
 
-        // probe each registered runtime factory's CLI binary
-        // so the DaemonConnect payload only advertises vendors this daemon can actually spawn —
-        // now via IHostedAgentRuntimeFactory.IsAvailable() rather than IHostedAgentLauncher, so
-        // Cursor (which has no IHostedAgentLauncher) is advertised once cursor-agent is installed.
-        // The launch dialog filters its vendor selector by this list. Ordered alphabetically so the
-        // wire format is stable across restarts.
+        // DaemonConnect advertises only the vendors this daemon can spawn; the launch dialog filters by this list.
         var runtimeFactories = host.Services.GetServices<IHostedAgentRuntimeFactory>().ToArray();
 
-        config.SupportedVendors = runtimeFactories
-            .Where(f => f.IsAvailable())
-            .Select(f => f.Vendor)
-            .OrderBy(v => v, StringComparer.Ordinal)
-            .ToArray();
+        config.SupportedVendors = AdvertisedVendors(runtimeFactories);
 
         // ACP permission-preset support: the installed hostable vendors that route permissions
         // through the ACP bridge (Acp.AcpPermissionPresets.RoutedVendors), computed INDEPENDENTLY of
@@ -845,17 +839,11 @@ public static partial class DaemonRunner {
 
         LogDaemonStarting(logger, config.Name, config.ServerUrl);
 
-        // if the previous daemon under this name vanished without
-        // releasing its lock, it was SIGKILLed (macOS jetsam/OOM, `kill -9`),
-        // lost power, or crashed hard — none of which the dying process can
-        // log. Emit a breadcrumb now so the otherwise-silent death is on the
-        // record. This is safe even for a `--await-lock` restart-after-update
-        // handoff: DaemonLock.Dispose now deletes the outgoing daemon's PID
-        // file *before* releasing the flock, so a clean handoff leaves nothing
-        // for us to find — a leftover PID file here is a real hard death (e.g.
-        // the outgoing daemon was OOM-killed mid-handoff) and worth recording.
+        // A hard death leaves the lock for the OS to release and cannot log itself, so record it here. A clean
+        // `--await-lock` handoff deletes its PID file before releasing the lock, so it never lands here.
         if (daemonLock.PriorExitWasUnclean) {
-            LogPriorUncleanExit(logger, config.Name, daemonLock.PriorHolderPid?.ToString() ?? "unknown");
+            var (cause, advice) = UncleanExitWording(CurrentPlatform(), IsSupervised(config.Name));
+            LogPriorUncleanExit(logger, config.Name, daemonLock.PriorHolderPid?.ToString() ?? "unknown", cause, advice);
         }
 
         var connection = host.Services.GetRequiredService<ServerConnection>();
@@ -915,11 +903,12 @@ public static partial class DaemonRunner {
                 startupWatch.Entering("loading the resume ledger");
                 // An unreadable ledger leaves empty keep-sets; a sweep against them would delete what it protects.
                 var ledgerReadable = orchestrator.LoadResumeLedger();
+                resumeLedgerLoaded.TrySetResult();
 
                 startupWatch.Entering("sweeping transcripts, attachments and worktrees");
                 await host.Services.GetRequiredService<TranscriptJournalSweep>().RunOnceAsync(lifetime.ApplicationStopping);
 
-                if (ledgerReadable) orchestrator.AttachmentStore.SweepOrphans(orchestrator.IsLiveAttachmentStem, logger);
+                if (ledgerReadable) SweepOrphanedAgentStores(orchestrator, coverageStateDir, logger);
 
                 // Before connecting: a launch the server sends during the sweep would create a worktree
                 // the sweep does not know is live.
@@ -1290,6 +1279,28 @@ public static partial class DaemonRunner {
         SupervisionDetector.DetectCurrent(DaemonStore.Sanitize(resolvedName), hasLogFile: false)
             == SupervisionMode.Supervised;
 
+    /// <summary>What can kill a daemon without a shutdown on <paramref name="platform"/>, and what to do about it: a
+    /// supervised daemon was already restarted by its supervisor, so service-install advice would send the user to
+    /// install what they already run.</summary>
+    internal static (string Cause, string Advice) UncleanExitWording(OSPlatform platform, bool supervised) {
+        var cause = platform == OSPlatform.Windows
+            ? "a forced end (Task Manager, `taskkill /F`, `Stop-Process -Force`), running out of memory, a power loss, or a hard native crash"
+            : platform == OSPlatform.OSX
+                ? "an uncatchable kill (jetsam/OOM, `kill -9`), a power loss, or a hard native crash"
+                : "an uncatchable kill (the OOM killer, `kill -9`), a power loss, or a hard native crash";
+
+        var advice = supervised
+            ? "Its supervisor started this daemon again."
+            : "If this recurs, run the daemon as a supervised service (`kcap daemon service install`) so it restarts on its own.";
+
+        return (cause, advice);
+    }
+
+    static OSPlatform CurrentPlatform() =>
+        OperatingSystem.IsWindows() ? OSPlatform.Windows
+        : OperatingSystem.IsMacOS() ? OSPlatform.OSX
+        : OSPlatform.Linux;
+
     /// <summary>
     /// Exit code for the local name-lock refusal (another kcap-daemon already holds
     /// <paramref name="supervised"/>'s name). Supervised → 0: under launchd <c>KeepAlive
@@ -1546,6 +1557,14 @@ public static partial class DaemonRunner {
             .ToArray();
     }
 
+    /// <summary>The vendors this daemon can host, sorted so the wire format is stable across restarts.</summary>
+    internal static string[] AdvertisedVendors(IEnumerable<IHostedAgentRuntimeFactory> factories) =>
+        factories
+            .Where(f => f.IsAvailable())
+            .Select(f => f.Vendor)
+            .OrderBy(v => v, StringComparer.Ordinal)
+            .ToArray();
+
     internal static string[] AdvertisedPrReviewVendors(IEnumerable<IHostedAgentRuntimeFactory> factories) =>
         factories
             .Where(f => f.SupportsPrReview && f.IsAvailable())
@@ -1556,6 +1575,13 @@ public static partial class DaemonRunner {
     /// <summary>The advertised subset of a <see cref="ClassifyUnattendedVendors"/> result.</summary>
     internal static string[] AdvertisedUnattendedVendors(IEnumerable<UnattendedVendorStatus> statuses) =>
         statuses.Where(s => s.Advertised).Select(s => s.Vendor).ToArray();
+
+    /// <summary>The boot sweep of per-agent stores no live or ledgered agent owns. Runs only against a readable ledger: an
+    /// unreadable one leaves the keep-sets empty, and the sweep would delete what they protect.</summary>
+    internal static void SweepOrphanedAgentStores(AgentOrchestrator orchestrator, string stateDir, ILogger logger) {
+        orchestrator.AttachmentStore.SweepOrphans(orchestrator.IsLiveAgentStem, logger);
+        AntigravityAgentHome.SweepOrphans(stateDir, orchestrator.IsResumableAgentStem, logger);
+    }
 
     /// <summary>
     /// Vendor tokens this daemon can run fully unattended — a strict subset of
@@ -1630,12 +1656,12 @@ public static partial class DaemonRunner {
         // A vendor whose binary is unresolved is not probed at all — its version stays null, exactly as
         // an inline probe of an empty path would leave it.
         var codexFromResolution = codex.Probed;
-        var probePaths = unattended
+        var probed = unattended
             .Where(v => !(codexFromResolution && IsCodex(v)))
-            .Where(v => byVendor.TryGetValue(v, out var f) && !string.IsNullOrEmpty(f.CliPath))
-            .ToDictionary(v => v, v => byVendor[v].CliPath, StringComparer.Ordinal);
+            .Where(byVendor.ContainsKey)
+            .ToArray();
         var probedVersions = ProbeVendorsConcurrently(
-            probePaths.Keys, vendor => ProbeCliVersion(probePaths[vendor]), timedOut: null);
+            probed, vendor => byVendor[vendor].AdvertisedCliVersion(ProbeCliVersion), timedOut: null);
 
         var capabilities = new List<UnattendedVendorCapability>();
         foreach (var vendor in unattended) {
@@ -1985,8 +2011,8 @@ public static partial class DaemonRunner {
     [LoggerMessage(Level = LogLevel.Warning, Message = "KCAP_ACP_DEBUG_FRAMES is enabled — ACP Debug logs may now contain full prompts, tool arguments, and file contents from every hosted Cursor session. Disable in any shared or persistently-logged environment.")]
     static partial void LogAcpDebugFramesEnabled(ILogger logger);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "Previous '{Name}' daemon (PID {Pid}) exited WITHOUT a graceful shutdown — its lock was left for the kernel to release. That is the signature of an uncatchable kill (macOS jetsam/OOM, `kill -9`), a power loss, or a hard native crash; an in-process signal handler cannot record it. If this recurs, run the daemon as a supervised service (`kcap daemon service install`) so it auto-restarts.")]
-    static partial void LogPriorUncleanExit(ILogger logger, string name, string pid);
+    [LoggerMessage(Level = LogLevel.Warning, Message = "Previous '{Name}' daemon (PID {Pid}) exited WITHOUT a graceful shutdown — its lock was left for the operating system to release. That is the signature of {Cause}; the dying process cannot record it. {Advice}")]
+    static partial void LogPriorUncleanExit(ILogger logger, string name, string pid, string cause, string advice);
 
     [LoggerMessage(Level = LogLevel.Information, Message = "Lifetime: ApplicationStopping fired")]
     static partial void LogLifetimeStopping(ILogger logger);

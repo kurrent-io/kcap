@@ -9,6 +9,8 @@ public sealed class ComposerDrafts {
     // A draft a recall replaced while the stored draft is another text the user typed; the next
     // composer for the session takes it back.
     readonly Dictionary<string, string> _stashes = new(StringComparer.Ordinal);
+    // The files of sends another lane never confirmed, until a composer on this lane takes them back.
+    readonly Dictionary<string, IReadOnlyList<StagedAttachment>> _returned = new(StringComparer.Ordinal);
     readonly List<(string Key, Action<string> OnChanged)> _watchers = [];
     long _revision;
 
@@ -43,9 +45,34 @@ public sealed class ComposerDrafts {
         else _drafts.Remove(target);
         if (_stashes.Remove(source, out var stash)) _stashes[target] = stash;
         else _stashes.Remove(target);
+        if (_returned.Remove(source, out var files))
+            _returned[target] = _returned.TryGetValue(target, out var held) ? [.. held, .. files] : files;
         Notify(source);
         Notify(target);
     }
+
+    /// Puts sends the session's other lane never confirmed into its draft here, after any text already there. A
+    /// resend stays the user's call: the send may still have landed. <paramref name="inDraft"/> is the send whose
+    /// text the draft still is, unedited; matching text alone never stands in for it, or a send whose words the draft
+    /// happens to contain would vanish.
+    public void Return(AgentOrigin origin, string agentId, IReadOnlyList<QueuedChatMessage> sends, QueuedChatMessage? inDraft = null) {
+        if (sends.Count == 0) return;
+        var key = Key(origin, agentId);
+        var draft = TextAt(key);
+        var shown = inDraft is not null && string.Equals(draft, inDraft.Text, StringComparison.Ordinal) ? inDraft : null;
+        var text = sends.Aggregate(draft, (current, send) =>
+            ReferenceEquals(send, shown) || string.IsNullOrWhiteSpace(send.Text) ? current
+            : string.IsNullOrWhiteSpace(current) ? send.Text
+            : current.TrimEnd() + "\n\n" + send.Text);
+        if (text.Length > 0) _drafts[key] = (text, ++_revision);
+        IReadOnlyList<StagedAttachment> earlier = _returned.TryGetValue(key, out var held) ? held : [];
+        _returned[key] = [.. earlier, .. sends.SelectMany(s => s.Files)];
+        Notify(key);
+    }
+
+    /// The files of sends returned to this lane, once; null when none came back.
+    public IReadOnlyList<StagedAttachment>? TakeReturned(AgentOrigin origin, string agentId) =>
+        _returned.Remove(Key(origin, agentId), out var files) ? files : null;
 
     public void ClearDelivered(long revision) {
         if (revision == 0) return;

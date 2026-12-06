@@ -96,11 +96,14 @@ public static class AppConfig {
         var idx          = Array.IndexOf(args, "--server-url");
         var cliServerUrl = (idx >= 0 && idx + 1 < args.Length) ? args[idx + 1] : null;
 
-        // Short-circuit: if an explicit URL is provided, skip all profile/repo resolution. Empty is
-        // not one — the resolver skips an empty value, so short-circuiting on it would withhold the
-        // repo inputs from the very resolution that then has to fall back to them.
-        if (!string.IsNullOrEmpty(cliServerUrl) || env.Url is not null) {
-            var config = await LoadProfileConfig(root);
+        var loaded = await LoadProfileConfig(root);
+
+        // Short-circuit: an explicit URL skips repository resolution. Empty is not one — the resolver
+        // skips an empty value, so short-circuiting on it would withhold the repo inputs from the very
+        // resolution that then has to fall back to them. Managed settings never short-circuit: a managed
+        // server for the profile the repository selects outranks the explicit URL.
+        if ((!string.IsNullOrEmpty(cliServerUrl) || env.Url is not null) && loaded.Managed.IsEmpty) {
+            var config = loaded;
 
             var resolver = new ProfileResolver(
                 config,
@@ -118,7 +121,7 @@ public static class AppConfig {
         }
 
         {
-            var config = await LoadProfileConfig(root);
+            var config = loaded;
 
             // A named profile outranks every repository input, and remotes only matter to a profile that
             // lists some: each git probe costs a process start, paid by every hook.
@@ -276,11 +279,17 @@ public static class AppConfig {
     public static bool HasConfiguredProfile(ProfileConfig config) =>
         config.Profiles.Values.Any(p => !string.IsNullOrWhiteSpace(p.ServerUrl));
 
+    /// <summary>The user's config with the managed settings laid over it, read synchronously and without
+    /// persisting a migration or warning about an unreadable file.</summary>
+    public static ProfileConfig LoadEffective(ConfigRoot config) =>
+        config.Managed.Load().Apply(ConfigMutator.LoadPure(GetConfigPath(config)));
+
     public static async Task<ProfileConfig> LoadProfileConfig(ConfigRoot config, CancellationToken ct = default) =>
         (await TryLoadProfileConfig(config, ct)).Config;
 
     /// <summary>
-    /// <see cref="LoadProfileConfig"/>, with the reason a config did not load.
+    /// <see cref="LoadProfileConfig"/>, with the reason a config did not load. Managed settings are laid
+    /// over whatever the user's file held, including a file that is missing or unreadable.
     /// <para>Every failure answers <see cref="ProfileConfig.Fresh"/> — a default profile with
     /// nothing set, which reads exactly like a config that deliberately sets nothing. That is the
     /// right shape for a caller reading a setting, and the wrong one for a caller whose decision
@@ -289,6 +298,13 @@ public static class AppConfig {
     /// </summary>
     public static async Task<(ProfileConfigLoad Outcome, ProfileConfig Config)> TryLoadProfileConfig(
             ConfigRoot config, CancellationToken ct = default) {
+        var (outcome, user) = await TryLoadUserProfileConfig(config, ct);
+
+        return (outcome, config.Managed.Load().Apply(user));
+    }
+
+    static async Task<(ProfileConfigLoad Outcome, ProfileConfig Config)> TryLoadUserProfileConfig(
+            ConfigRoot config, CancellationToken ct) {
         var configPath = GetConfigPath(config);
 
         if (!File.Exists(configPath))

@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Net;
 using System.Net.Sockets;
 using System.Text;
@@ -38,7 +39,7 @@ public class LocalStatusReaderTests {
     }
 
     Task<LocalStatusReport> Read(string cliVersion = "1.2.3") =>
-        new LocalStatusReader(new LocalStack(Root, Home, Service, new HttpClient(Server), TimeProvider.System, new FakeOutgoingRecorders([]), new ConfigRoot(Tmp.PathTo("cfg"))), cliVersion, _ => _holders.FirstOrDefault())
+        new LocalStatusReader(new LocalStack(Root, Home, Service, new HttpClient(Server), TimeProvider.System, new FakeOutgoingRecorders([]), new ConfigRoot(Tmp.PathTo("cfg"), ManagedSource.None)), cliVersion, _ => _holders.FirstOrDefault())
             .ReadAsync(CancellationToken.None);
 
     void Publish(bool withBinary = true) {

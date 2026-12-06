@@ -326,7 +326,7 @@ public class TrayViewModelTests {
             var remoteAgents = new FakeRemoteAgents();
             var lane = new FakeServerLane();
             using var directory = new AgentDirectory(
-                local, remoteAgents, lane, new RepoIdentityResolver(_ => null), p => p, "m1", "http://localhost:9999",
+                local, remoteAgents, lane, new RepoIdentityResolver(_ => null), p => p, () => "m1", "http://localhost:9999",
                 TimeProvider.System);
 
             RemoteTraySummary? seen = null;
@@ -677,7 +677,7 @@ public class TrayViewModelTests {
             var remoteAgents = new FakeRemoteAgents();
             var lane = new FakeServerLane();
             using var directory = new AgentDirectory(
-                service, remoteAgents, lane, new RepoIdentityResolver(_ => null), p => p, "m1", "http://localhost:9999", TimeProvider.System);
+                service, remoteAgents, lane, new RepoIdentityResolver(_ => null), p => p, () => "m1", "http://localhost:9999", TimeProvider.System);
             var attached = new AgentStatusDto("mod-1", "attached", "claude", null, "Running", null, null, null, DateTime.UtcNow, null, null,
                 HasTerminal: false, SessionId: "s1");
             service.SnapshotsSubject.OnNext(Snap("connected", 1, [attached]));
@@ -708,7 +708,7 @@ public class TrayViewModelTests {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var remoteAgents = new FakeRemoteAgents();
             using var directory = new AgentDirectory(
-                new FakeDaemonClientService(), remoteAgents, new FakeServerLane(), new RepoIdentityResolver(_ => null), p => p, "m1",
+                new FakeDaemonClientService(), remoteAgents, new FakeServerLane(), new RepoIdentityResolver(_ => null), p => p, () => "m1",
                 "http://localhost:9999", TimeProvider.System);
             RemoteTraySummary? seen = null;
             using var sub = TrayViewModel.SummaryFrom(directory, Observable.Return<IReadOnlySet<string>>(new HashSet<string> { "s1", "s2" }))

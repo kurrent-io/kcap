@@ -13,7 +13,9 @@ using Capacitor.Cli.Harness.Cursor;
 using Microsoft.Extensions.Time.Testing;
 
 using Capacitor.Cli.Core.Http;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Workspace;
+using Capacitor.Cli.Recording;
 using Capacitor.Cli.Recording.PrDetection;
 
 namespace Capacitor.Cli.Tests.Unit.Commands.Harness;
@@ -253,6 +255,64 @@ public class CursorHookCommandTests {
         await Assert.That(transcriptIdx).IsGreaterThanOrEqualTo(0);
         await Assert.That(sessionEndIdx).IsGreaterThanOrEqualTo(0);
         await Assert.That(transcriptIdx).IsLessThan(sessionEndIdx);
+    }
+
+    /// <summary>A daemon recording the session drains it before the hook reads where the server is, so the backfill sends
+    /// only what the daemon could not, and both come ahead of the end.</summary>
+    [Test]
+    public async Task sessionEnd_asks_the_daemon_recording_the_session_to_finish_before_its_own_drain() {
+        var daemon = new FinishingDaemon();
+        using var fx = new Fixture(Config.Root) { Daemon = daemon, WatermarkRead = () => daemon.Events.Add("watermark") };
+        daemon.Sent = fx.RouteOrder;
+        new RecorderClaims(WatcherPaths.FromEnvironment(Config.Root).Directory, TimeProvider.System).TryTake(Sid, "daemon-a", isHosted: false);
+        await fx.WriteTranscript("""{"role":"user","message":{"content":[{"type":"text","text":"final prompt"}]}}""");
+
+        await fx.HandleAsync($$"""{"hook_event_name":"sessionEnd","session_id":"{{Sid}}","transcript_path":"{{fx.TranscriptPathEscaped}}"}""");
+
+        await Assert.That(daemon.Events.FirstOrDefault()).IsEqualTo("finish");
+        await Assert.That(daemon.Events).Contains("watermark");
+        await Assert.That(daemon.Asked).IsEquivalentTo([(Sid, (string?)"daemon-a", (ProcessIncarnation?)null)]);
+        await Assert.That(daemon.RoutesBeforeFinish).IsEmpty();
+        await Assert.That(fx.RouteOrder).Contains("session-end/cursor");
+    }
+
+    /// <summary>With no daemon holding the session, the hook asks none and drains it as before.</summary>
+    [Test]
+    public async Task sessionEnd_with_no_daemon_claim_asks_no_daemon() {
+        var daemon = new FinishingDaemon();
+        using var fx = new Fixture(Config.Root) { Daemon = daemon };
+        await fx.WriteTranscript("""{"role":"user","message":{"content":[{"type":"text","text":"final prompt"}]}}""");
+
+        await fx.HandleAsync($$"""{"hook_event_name":"sessionEnd","session_id":"{{Sid}}","transcript_path":"{{fx.TranscriptPathEscaped}}"}""");
+
+        await Assert.That(daemon.Asked).IsEmpty();
+        await Assert.That(fx.RouteOrder).Contains("session-end/cursor");
+    }
+
+    sealed class FinishingDaemon : IDaemonRecordingClient {
+        public List<string> Events { get; } = [];
+
+        public List<(string Key, string? Holder, ProcessIncarnation? From)> Asked { get; } = [];
+
+        public List<string> Sent { get; set; } = [];
+
+        public List<string> RoutesBeforeFinish { get; } = [];
+
+        public Task<RecordingHandOver> TryRecordAsync(RecordingSource source, bool skipTitle, int? follows, CancellationToken ct) =>
+            Task.FromResult(RecordingHandOver.Unanswered);
+
+        public Task<RecordingFinish> FinishSourceAsync(string key, string? holder, ProcessIncarnation? from, CancellationToken ct) {
+            Events.Add("finish");
+            Asked.Add((key, holder, from));
+            RoutesBeforeFinish.AddRange(Sent);
+
+            return Task.FromResult(RecordingFinish.Finished);
+        }
+
+        public IReadOnlyList<string> Daemons() => [];
+
+        public Task<RecordingDisableAnswer> DisableSessionAsync(string daemonName, string sessionId, CancellationToken ct) =>
+            Task.FromResult(new RecordingDisableAnswer(RecordingDisable.NoSocket));
     }
 
     /// <summary>Nothing reads the transcript after the session-end drain unless a watcher is still connected, and a
@@ -1307,8 +1367,14 @@ public class CursorHookCommandTests {
         /// <summary>The checkout the hook acts on when a payload carries no workspace root.</summary>
         public string Workdir { get; init; } = AppContext.BaseDirectory;
 
+        /// <summary>The daemon the hook reaches; none unless a test sets one.</summary>
+        public IDaemonRecordingClient? Daemon { get; init; }
+
         public Task<int> HandleAsync(string stdin) =>
-            new CursorHookCommand(Config, Profiles, new HookClock(Clock), _home, TestHarnesses.Under(_home), Hosted, new FixedCapacitorHttpClient(), TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient()), router: new GitProviderRouter(), workdir: new WorkingDirectory(Workdir)).HandleCore(
+            new CursorHookCommand(
+                Config, Profiles, new HookClock(Clock), _home, TestHarnesses.Under(_home), Hosted, new FixedCapacitorHttpClient(),
+                Daemon is { } daemon ? TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient(), daemon) : TestWatchers.For(Config, Profiles, new FixedCapacitorHttpClient()),
+                router: new GitProviderRouter(), workdir: new WorkingDirectory(Workdir)).HandleCore(
                 Client,
                 stdin: new StringReader(stdin),
                 spool: Spool);

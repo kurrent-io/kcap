@@ -39,6 +39,8 @@ public class PlanBoardTests {
         var board = PlanBoard.From(Ready(new SessionPlanDto { Tasks = [Task(3, id: null), Task(4, id: "")] }));
 
         await Assert.That(board!.Tasks.Select(t => t.TaskId).ToArray()).IsEquivalentTo(new[] { "#3", "#4" });
+        await Assert.That(board.Tasks.Select(t => t.ServerId).ToArray()).IsEquivalentTo(new string?[] { null, null });
+        await Assert.That(board.Tasks.Select(t => t.Ordinal).ToArray()).IsEquivalentTo(new[] { 3, 4 });
     }
 
     [Test]
@@ -66,6 +68,17 @@ public class PlanBoardTests {
         var board = PlanBoard.From(Ready(new SessionPlanDto { Tasks = [Task(1, "parked")] }));
 
         await Assert.That(board!.Tasks[0].State).IsEqualTo(PlanTaskState.Pending);
+        await Assert.That(board.Tasks[0].Status).IsEqualTo("parked");
+    }
+
+    [Test]
+    public async Task The_board_names_its_plan_and_documents() {
+        var document = new PlanDocumentDto { DocumentKey = "doc-1", Kind = "spec", Path = "docs/spec.md" };
+        var board = PlanBoard.From(Ready(new SessionPlanDto { PlanId = "plan-1", Documents = [document], Tasks = [Task(1, id: "t1")] }));
+
+        await Assert.That(board!.PlanId).IsEqualTo("plan-1");
+        await Assert.That(board.Documents).IsEquivalentTo(new[] { document });
+        await Assert.That(board.Tasks[0].ServerId).IsEqualTo("t1");
     }
 
     [Test]

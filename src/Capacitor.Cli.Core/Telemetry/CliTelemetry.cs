@@ -132,7 +132,7 @@ public sealed class CliTelemetry {
     /// The saved choice, or null when the file cannot be read: it may hold an opt-out, so nothing is sent on it,
     /// but a read that fails for a moment is not an opt-out either.
     static bool? SavedConsent(ConfigRoot config, TelemetryHost host) =>
-        TelemetryState.TryRead(config) is { } state ? TelemetrySettings.Resolve(state.Enabled, host).Enabled : null;
+        TelemetryState.TryRead(config) is { } state ? TelemetrySettings.Resolve(config, state.Enabled, host).Enabled : null;
 
     /// <param name="sink">
     /// Invoked only when the facade comes up live, so a run that is opted out builds no HTTP
@@ -147,7 +147,7 @@ public sealed class CliTelemetry {
             // An app-spawned child: no notice, no device id, no events.
             if (startup.Suppressed) return Disabled(time, startup.Unsaved, host);
 
-            var decision = TelemetrySettings.Resolve(TelemetryState.PersistedEnabled(config), host, startup.Unsaved);
+            var decision = TelemetrySettings.Resolve(config, TelemetryState.PersistedEnabled(config), host, startup.Unsaved);
             var waiting  = decision.Reason == TelemetrySettings.NotChosenReason;
             var enabled  = (decision.Enabled || waiting) && CommandEvents.IsReportable(startup.Command);
             if (!enabled) return Disabled(time, startup.Unsaved, host);
@@ -432,8 +432,9 @@ public sealed class CliTelemetry {
                 "kcap collects pseudonymous usage data — command and flag names only, never argument values,");
             Console.Error.WriteLine(
                 "file paths, or transcript content. It can be associated with your workspace and its creator.");
-            Console.Error.WriteLine(
-                "Opt out: kcap config set telemetry off (or DO_NOT_TRACK=1).");
+            Console.Error.WriteLine(TelemetryConfigured.From(config).Managed is not null
+                ? "Your organization manages this setting; ask your administrator to change it."
+                : "Opt out: kcap config set telemetry off (or DO_NOT_TRACK=1).");
             Console.Error.WriteLine("https://capacitor.kurrent.io/privacy");
 
             // Once per device only if the marker that says so was saved; otherwise the next run shows it again.

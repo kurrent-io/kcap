@@ -31,7 +31,7 @@ public class LocalInstallerTests {
 
     LocalRoot Root => field ??= LocalRoot.Resolve(null, Home);
 
-    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"));
+    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"), ManagedSource.None);
 
     string ConfigPath => AppConfig.GetConfigPath(Config);
 
@@ -165,6 +165,7 @@ public class LocalInstallerTests {
         await Assert.That(JournalAbsent()).IsTrue();
         await Assert.That(File.Exists(Path.Combine(Bin, "current", "kcap-server"))).IsTrue();
         await Assert.That(Directory.EnumerateDirectories(Bin, ".staging-*")).IsEmpty();
+        await Assert.That(Directory.Exists(LocalBundleStager.CacheDirectory(Root))).IsFalse();
 
         await Assert.That(_events.Reports.Where(e => e is not LocalInstallEvent.DownloadProgress).Select(e => e.GetType().Name)).IsEquivalentTo([
             nameof(LocalInstallEvent.PreflightPassed),
@@ -231,6 +232,29 @@ public class LocalInstallerTests {
         await Assert.That(failure.Code).IsEqualTo(LocalInstallFailureCode.Cancelled);
         await AssertOrder("uninstall", "delete:bin", "journal:cleared");
         await Assert.That(JournalAbsent()).IsTrue();
+    }
+
+    /// <summary>Pins the stretch after the unpack, where setup spends most of its time: the rollback deletes <c>bin/</c>,
+    /// so only the copy in <c>cache/</c> saves the retry a download.</summary>
+    [Test]
+    public async Task A_cancel_while_the_server_starts_keeps_the_archive_for_a_retry_that_does_not_download_it() {
+        using var cts = new CancellationTokenSource();
+        Server.Ready     = HttpStatusCode.ServiceUnavailable;
+        Server.OnRequest = path => { if (path == "/healthz/ready") cts.Cancel(); };
+
+        var failure = await Failure(ct: cts.Token);
+
+        await Assert.That(failure.Code).IsEqualTo(LocalInstallFailureCode.Cancelled);
+        await Assert.That(Directory.Exists(Bin)).IsFalse();
+        await Assert.That(File.Exists(Path.Combine(LocalBundleStager.CacheDirectory(Root), $"kcap-local-{Version}-osx-arm64.tar.gz"))).IsTrue();
+
+        Server.Ready     = HttpStatusCode.OK;
+        Server.OnRequest = null;
+
+        await Install();
+
+        await Assert.That(Bundle.Requests.Count(r => r.EndsWith(".tar.gz", StringComparison.Ordinal))).IsEqualTo(1);
+        await Assert.That(Directory.Exists(LocalBundleStager.CacheDirectory(Root))).IsFalse();
     }
 
     [Test]

@@ -3,28 +3,22 @@ using System.Runtime.InteropServices;
 using System.Security.Cryptography;
 using Capacitor.Cli.Core;
 
-namespace Capacitor.Cli.Commands;
+namespace Capacitor.Cli.Sqlite;
 
 /// <summary>
-/// Loads the native SQLite engine (<c>e_sqlite3</c>) for <c>kcap import --opencode</c>
-/// on demand.
+/// Loads the native SQLite engine (<c>e_sqlite3</c>) on demand, for <c>kcap</c> everywhere and for
+/// <c>kcap-daemon</c> off macOS.
 ///
-/// <para>The AOT-published <c>kcap</c> binary does NOT statically link SQLitePCLRaw's
-/// native engine, and — unlike <c>libpty_shim</c> — we deliberately do not ship it inside
-/// the npm platform packages: SQLite is only needed to read OpenCode's <c>opencode.db</c>
-/// during import, so bundling ~1.6&#160;MB into every install would be wasteful. Instead,
-/// the first time SQLite is used we download the correct per-RID native library from the
-/// matching GitHub release, verify it against a pinned SHA-256, cache it under
-/// <c>~/.cache/kcap</c>, and load it.</para>
-///
-/// <para>Default OS resolution is attempted first, so dev/standalone builds that already
-/// have the library next to the binary load it directly and never touch the network.</para>
+/// <para>Neither AOT binary statically links it, and the npm platform packages do not ship it: the first use
+/// downloads the per-RID library from the matching GitHub release, verifies it against a pinned SHA-256, caches it
+/// under <c>~/.cache/kcap</c>, and loads it. Default OS resolution is tried first, so a build with the library beside
+/// it never touches the network.</para>
 ///
 /// <para>Airgapped/offline installs can point <c>KCAP_SQLITE_NATIVE_BASE_URL</c> at an
 /// internal HTTP mirror or a local directory containing the per-RID asset, or simply
 /// pre-seed the cache path printed in the error message.</para>
 /// </summary>
-internal static class SqliteNativeResolver {
+public static class SqliteNativeResolver {
     const string LibraryName = "e_sqlite3";
 
     /// <summary>
@@ -54,15 +48,13 @@ internal static class SqliteNativeResolver {
     static int _registered;
 
     /// <summary>
-    /// Idempotently install the DllImport resolver. Must run before the first SQLite
-    /// P/Invoke (i.e. before <c>SqliteConnection</c>'s static ctor); <c>OpenCodeDb</c>'s
-    /// static ctor calls this.
+    /// Idempotently install the DllImport resolver. Must run before the first e_sqlite3 P/Invoke, which in
+    /// <c>kcap</c> is <c>SqliteConnection</c>'s static ctor running the bundle's initializer: every reader's static
+    /// ctor calls this.
     /// </summary>
     public static void Register() {
         if (Interlocked.Exchange(ref _registered, 1) == 1) return;
-        // provider.e_sqlite3 declares [DllImport("e_sqlite3")]; the resolver must be
-        // registered on THAT assembly. SQLite3Provider_e_sqlite3 is public there and is
-        // already rooted by the bundle initializer, so it survives trimming.
+        // provider.e_sqlite3 declares [DllImport("e_sqlite3")]; the resolver must be registered on that assembly.
         var providerAsm = typeof(SQLitePCL.SQLite3Provider_e_sqlite3).Assembly;
         NativeLibrary.SetDllImportResolver(providerAsm, Resolve);
     }
@@ -98,7 +90,7 @@ internal static class SqliteNativeResolver {
     internal static string EnsureNativeLibrary(string rid, string? baseUrlOverride, string cacheRoot, string selfVersion) {
         if (!Assets.TryGetValue(rid, out var asset))
             throw new DllNotFoundException(
-                $"kcap import --opencode needs the SQLite native library, but no prebuilt e_sqlite3 " +
+                $"kcap needs the SQLite native library, but no prebuilt e_sqlite3 " +
                 $"is available for this platform (rid: {rid}).");
 
         var cacheDir = Path.Combine(cacheRoot, EngineVersion, rid);
@@ -168,7 +160,7 @@ internal static class SqliteNativeResolver {
     }
 
     static DllNotFoundException NotAvailable(NativeAsset asset, string rid, string source, Exception inner) =>
-        new($"kcap import --opencode needs the SQLite native library and tried to fetch it from " +
+        new($"kcap needs the SQLite native library and tried to fetch it from " +
             $"{source}, but that failed: {inner.Message}. If you are offline or behind a proxy, " +
             $"download {asset.AssetName} to {Path.Combine(DefaultCacheRoot(), EngineVersion, rid, asset.FileName)} " +
             $"(create the directories), or set KCAP_SQLITE_NATIVE_BASE_URL to an internal mirror " +

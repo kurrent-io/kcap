@@ -167,6 +167,28 @@ public class LocalPermissionBridgeInteractiveTests {
         await Assert.That(h.LogLines()[0]).Contains("\"source\":\"server\"");
     }
 
+    /// A request the daemon settled itself reaches the server naming why, so nobody is credited with answering it;
+    /// one answered in the local app reaches it as that person's answer. One nobody answered is cancelled.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]
+    [Arguments("app",             null,              "deny")]
+    [Arguments("timeout",         "timeout",         "deny")]
+    [Arguments("agent_gone",      "agent_gone",      "cancel")]
+    [Arguments("daemon_shutdown", "daemon_shutdown", "cancel")]
+    [Arguments("interrupted",     "interrupted",     "cancel")]
+    public async Task A_settlement_reaches_the_server_naming_who_settled_it(string source, string? settledBy, string behavior) {
+        await using var h = new Harness();
+        var (response, pending) = await HoldAsync(h);
+
+        h.Broker.TrySettle(pending.RequestId, Deny, "deny", source);
+        await response;
+
+        await WaitUntil(() => h.Server.Responds.Count == 1, "the settlement is relayed");
+        await Assert.That(h.Server.Responds[0].RequestId).IsEqualTo("srv-1");
+        await Assert.That(h.Server.Responds[0].Decision.Behavior).IsEqualTo(behavior);
+        await Assert.That(h.Server.Responds[0].SettledBy).IsEqualTo(settledBy);
+        await Assert.That(h.Server.TerminalAnswers).IsEmpty();
+    }
+
     [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]
     public async Task Respond_reporting_not_pending_is_logged_not_treated_as_a_conflict() {
         await using var h = new Harness();

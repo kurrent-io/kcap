@@ -553,6 +553,10 @@ public sealed class CursorHookCommand(
                 var hinted          = !transcriptSpool.MarkNeedsImport(sessionId!, "session end: final drain did not finish", Environment.ProcessId);
                 if (hinted) PrintImportHint(sessionId!, "the transcript tail may not have been sent");
 
+                // A daemon recording the session sends its tail first, so the backfill sends only what it could not.
+                // The wait leaves the end post its own timeout.
+                await watchers.FinishWithDaemonAsync(sessionId!, transcriptPath!, "cursor", budget.Remaining - HookPostTimeout);
+
                 // Unless a connected watcher is still running, the hook is the last reader of this
                 // transcript, so a valid newline-less final record must be consumed rather than held forever.
                 var drained = await CursorTranscriptBackfill.RunAsync(

@@ -69,4 +69,11 @@ public class UsageDataEditionTests {
         InstalledLocally();
         await Assert.That(UsageDataEdition.ForDesktop(Config.Root, Root, localEditionSupported: false)).IsEqualTo(UnsavedConsent.Pending);
     }
+
+    [Test]
+    public async Task A_cloud_profile_from_managed_settings_counts() {
+        Config.Manage("""{"profiles":{"acme":{"server_url":"https://acme.kcap.ai"}}}""");
+
+        await Assert.That(UsageDataEdition.ForDesktop(Config.Root, Root, localEditionSupported: true)).IsEqualTo(UnsavedConsent.Share);
+    }
 }

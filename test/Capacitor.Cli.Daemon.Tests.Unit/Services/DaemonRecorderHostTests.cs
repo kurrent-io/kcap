@@ -1,4 +1,5 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Recording;
 
@@ -15,7 +16,7 @@ public class DaemonRecorderHostTests {
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
     DaemonRecorderHost Host(string? kcapCli) => new(
-        Config.Root, kcapCli, HookFile, TimeProvider.System, () => { }, (_, _, _) => { }, _ => { },
+        Config.Root, new CursorPaths(new UserHome(Config.Directory)), kcapCli, HookFile, TimeProvider.System, () => { }, (_, _, _) => { }, _ => { },
         (_, arguments, _, _) => Task.FromResult<string?>(arguments.StartsWith("hook list", StringComparison.Ordinal) ? GitHookProbe.Name : GitHookProbe.CommandFor(Cli, HookFile)));
 
     /// <summary>No hook has claimed this session in the claims file, and nothing here needs one to: the daemon started

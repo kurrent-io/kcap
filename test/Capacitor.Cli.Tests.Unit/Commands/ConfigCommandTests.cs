@@ -303,7 +303,7 @@ public class ConfigCommandTests {
         // path must land on the SAME identity, or the set reports success while the effective
         // profile never sees the value.
         using var tmp  = new TempDir();
-        var root = new ConfigRoot(tmp.Path);
+        var root = new ConfigRoot(tmp.Path, ManagedSource.None);
         Directory.CreateDirectory(tmp.Path);
         await File.WriteAllTextAsync(AppConfig.GetConfigPath(root), """{"active_profile":"","profiles":{}}""");
 
@@ -469,7 +469,7 @@ public class ConfigCommandTests {
         using var noTel = EnvScope.Exclusive("KCAP_TELEMETRY", null);
         using var noDnt = EnvScope.Exclusive("DO_NOT_TRACK", null);
         using var tmp   = new TempDir();
-        var root      = new ConfigRoot(tmp.Path);
+        var root      = new ConfigRoot(tmp.Path, ManagedSource.None);
         var telemetry = CliTelemetry.Disabled(TimeProvider.System, host: new TelemetryHost(DevBuild: true, Ci: false));
 
         using var output = ConsoleOutput.StartCapture("\n");

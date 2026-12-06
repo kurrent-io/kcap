@@ -1,5 +1,6 @@
 using System.Runtime.InteropServices;
 using Capacitor.App.Services.Update;
+using Capacitor.Cli.Core.Config;
 
 namespace Capacitor.App.Tests.Unit.Services.Update;
 
@@ -35,5 +36,29 @@ public class UpdateFeedTests {
     [Test]
     public async Task Blank_override_is_ignored() {
         await Assert.That(UpdateFeed.Resolve(_ => "   ")).IsEqualTo(UpdateFeed.BaseUrl);
+    }
+
+    static ProfileConfig Config(string? userFeed, string managedJson = "{}") {
+        var user = new ProfileConfig {
+            Profiles = new() { ["default"] = new() { Hosts = new() { DesktopAppFeed = userFeed } } },
+        };
+
+        return ManagedSettings.TryParse(managedJson, "test", out var managed) ? managed.Apply(user) : user;
+    }
+
+    static string? Env(string key) => key == UpdateFeed.OverrideVariable ? "https://env.example/feed/" : null;
+
+    [Test]
+    public async Task The_variable_outranks_the_users_feed_and_the_users_feed_the_default() {
+        await Assert.That(UpdateFeed.Resolve(Env, Config("https://mine.example/feed/"))).IsEqualTo("https://env.example/feed/");
+        await Assert.That(UpdateFeed.Resolve(_ => null, Config("https://mine.example/feed/"))).IsEqualTo("https://mine.example/feed/");
+        await Assert.That(UpdateFeed.Resolve(_ => null, Config(null))).IsEqualTo(UpdateFeed.BaseUrl);
+    }
+
+    [Test]
+    public async Task A_managed_feed_outranks_the_variable() {
+        var config = Config("https://mine.example/feed/", """{"profiles":{"default":{"hosts":{"desktop_app_feed":"https://corp.example/feed/"}}}}""");
+
+        await Assert.That(UpdateFeed.Resolve(Env, config)).IsEqualTo("https://corp.example/feed/");
     }
 }

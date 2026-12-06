@@ -1,9 +1,9 @@
 using System.Runtime.InteropServices;
 
-namespace Capacitor.Cli;
+namespace Capacitor.Cli.Core;
 
 /// <summary>The canonical <c>os-arch[-musl]</c> RID this process runs as, the form release assets are named by.</summary>
-static class RuntimeRid {
+public static class RuntimeRid {
     public static string Current() {
         var arch = RuntimeInformation.ProcessArchitecture switch {
             Architecture.Arm64 => "arm64",
@@ -15,7 +15,7 @@ static class RuntimeRid {
         return IsMusl() ? $"linux-musl-{arch}" : $"linux-{arch}";
     }
 
-    internal static bool IsMusl() {
+    public static bool IsMusl() {
         try {
             return Directory.Exists("/etc/apk")
                 || File.Exists("/lib/ld-musl-x86_64.so.1")

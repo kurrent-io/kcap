@@ -24,7 +24,7 @@ public class AgentDirectoryTests {
         var lane = new FakeServerLane();
         var dir = new AgentDirectory(
             local, remote, lane, new RepoIdentityResolver(_ => null), p => p,
-            machineId, Server, TimeProvider.System);
+            () => machineId, Server, TimeProvider.System);
         return (local, remote, lane, dir);
     }
 
@@ -163,7 +163,7 @@ public class AgentDirectoryTests {
         var starting = new BehaviorSubject<bool>(false);
         var dir = new AgentDirectory(
             local, remote, new FakeServerLane(), new RepoIdentityResolver(_ => null), p => p,
-            "m1", Server, TimeProvider.System,
+            () => "m1", Server, TimeProvider.System,
             localStarting: starting, resumingAgents: () => resuming.ToHashSet(StringComparer.Ordinal));
         return (local, remote, starting, dir);
     }
@@ -344,6 +344,30 @@ public class AgentDirectoryTests {
         await Assert.That(dir.Rows.Lookup("remote:a1").HasValue).IsTrue(); // two rows, never hidden
     }
 
+    /// The daemon writes machine.json as it first registers, so the app can start before the id exists: the listing
+    /// that registration brings still proves the twin.
+    [Test]
+    public async Task MachineIdWrittenAfterStartProvesTheTwinOnTheNextListing() {
+        string? machineId = null;
+        var local = new FakeDaemonClientService();
+        var remote = new FakeRemoteAgents();
+        using var dir = new AgentDirectory(
+            local, remote, new FakeServerLane(), new RepoIdentityResolver(_ => null), p => p,
+            () => machineId, Server, TimeProvider.System);
+        local.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap());
+        local.StatusSubject.OnNext(new(AttachState.Connected, null, ["status/1"]));
+        local.Agents.AddOrUpdate(LocalAgent("a1", sessionId: "s1"));
+        remote.Cache.AddOrUpdate(Remote("a1", daemon: "daemon-a", sessionId: "s1"));
+        await Assert.That(dir.Rows.Lookup("remote:a1").HasValue).IsTrue();
+
+        machineId = "m1";
+        remote.DaemonsSubject.OnNext([new DaemonInfo { Name = "daemon-a", MachineId = "m1", OwnerUserId = "u1", Connected = true }]);
+
+        await Assert.That(dir.Rows.Lookup("local:a1").HasValue).IsTrue();
+        await Assert.That(dir.Rows.Lookup("remote:a1").HasValue).IsFalse();
+        await Assert.That(dir.IsProvenLocalTwin("a1")).IsTrue();
+    }
+
     [Test]
     public async Task EndedRemoteAgentsAreNotRows() {
         var (_, remote, _, dir) = Build();
@@ -500,7 +524,7 @@ public class AgentDirectoryTests {
         var time = new FakeTimeProvider();
         var dir = new AgentDirectory(
             local, remote, new FakeServerLane(), new RepoIdentityResolver(_ => null), p => p,
-            "m1", Server, time, sessions);
+            () => "m1", Server, time, sessions);
         return (local, remote, sessions, time, dir);
     }
 

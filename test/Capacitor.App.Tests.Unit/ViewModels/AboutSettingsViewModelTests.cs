@@ -1,10 +1,13 @@
 using Capacitor.App.Services;
+using Capacitor.App.Services.Update;
 using Capacitor.App.ViewModels;
+using Capacitor.Cli.Core.Config;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
 
 [NotInParallel("AvaloniaSession")]
 public class AboutSettingsViewModelTests {
+    [TempConfigRoot] public required TempConfigRoot Config { get; init; }
     /// The report a bug carries names every installed piece, the daemon without build metadata and
     /// only while attached: the service keeps its last snapshot after a disconnect.
     [Test]
@@ -70,5 +73,33 @@ public class AboutSettingsViewModelTests {
         vm.BetaUpdates = false;
 
         await Assert.That(saved).IsEquivalentTo([false]);
+    });
+
+    /// A save that fails puts the switch back to what is saved, so it never shows a choice that did not stick.
+    [Test]
+    public Task A_failed_update_check_save_shows_the_saved_value_again() => AvaloniaSession.RunOnUiAsync(async () => {
+        Directory.CreateDirectory(AppConfig.GetConfigPath(Config.Root));
+        using var vm = new AboutSettingsViewModel(new FakeDaemonClientService(), _ => Task.FromResult<string?>(null),
+            updateSettings: new AppUpdateSettings(Config.Root, _ => null));
+
+        vm.AutomaticUpdateChecks = false;
+        await vm.UpdateCheckSaves;
+
+        await Assert.That(vm.AutomaticUpdateChecks).IsTrue();
+    });
+
+    /// Quick changes are saved in the order made, so the last one is what stays on disk.
+    [Test]
+    public Task Quick_update_check_changes_save_the_last_one() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var vm = new AboutSettingsViewModel(new FakeDaemonClientService(), _ => Task.FromResult<string?>(null),
+            updateSettings: new AppUpdateSettings(Config.Root, _ => null));
+
+        vm.AutomaticUpdateChecks = false;
+        vm.AutomaticUpdateChecks = true;
+        vm.AutomaticUpdateChecks = false;
+        await vm.UpdateCheckSaves;
+
+        await Assert.That(vm.AutomaticUpdateChecks).IsFalse();
+        await Assert.That(new AppUpdateSettings(Config.Root, _ => null).Read().CheckEnabled).IsFalse();
     });
 }

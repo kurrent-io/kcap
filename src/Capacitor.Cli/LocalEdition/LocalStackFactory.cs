@@ -12,7 +12,7 @@ sealed class LocalStackFactory(LocalRoot root, UserHome home, TimeProvider time,
 
     public LocalStack Create() {
         if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
-            throw new LocalInstallFailure(LocalInstallFailureCode.UnsupportedPlatform, "The local edition runs on Apple silicon Macs and x64 Windows for now.");
+            throw new LocalInstallFailure(LocalInstallFailureCode.UnsupportedPlatform, LocalPlatform.Unsupported);
 
         return new(root, home, LocalServerServices.ForCurrentOs(home, time), http.CreateClient(CapacitorClients.LocalInstallation), time, recorders, config);
     }

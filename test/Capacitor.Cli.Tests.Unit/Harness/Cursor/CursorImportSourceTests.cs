@@ -513,7 +513,7 @@ public class CursorImportSourceTests {
         if (composerName is not null) {
             var stateDb = titlePaths.GlobalStateDb!;
             Directory.CreateDirectory(Path.GetDirectoryName(stateDb)!);
-            CursorComposerTitleTests.BuildStateDb(stateDb, "11111111-1111-1111-1111-111111111111", composerName);
+            CursorStateDb.Build(stateDb, "11111111-1111-1111-1111-111111111111", composerName);
         }
 
         var src = new CursorImportSource(Config.Root, fx.ProjectsDir, fx.WorkspaceStorageDir, router: new GitProviderRouter(), time: TimeProvider.System, titlePaths: titlePaths);

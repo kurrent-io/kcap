@@ -132,4 +132,20 @@ public class ResolveForRepoTests {
 
         await Assert.That(AppConfig.RepoConfigAtOrAbove(deep.Path)).IsTrue();
     }
+
+    /// <summary>A managed server on the profile the repo pins outranks an explicit URL, so the
+    /// short-circuit that skips repo discovery must not run with managed settings present.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_managed_server_on_the_repos_profile_outranks_an_explicit_url(bool flag) {
+        await WriteRepoPinnedToAnotherProfile();
+        Config.Manage("""{"profiles":{"pinned":{"server_url":"https://corp.example"}}}""");
+
+        var resolved = flag
+            ? await ResolveIn(["--server-url", "https://flag.example"], ProfileOverrides.None)
+            : await ResolveIn([], new ProfileOverrides("https://env.example", null));
+
+        await Assert.That(resolved).IsEqualTo("https://corp.example");
+    }
 }

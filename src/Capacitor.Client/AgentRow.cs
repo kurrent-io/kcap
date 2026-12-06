@@ -61,6 +61,8 @@ public sealed record AgentRow(
         bool CreatedAtIsSessionStart = false,
         // The daemon's launch kind. Null from an older server, which still attaches files.
         string? LaunchKind = null,
+        // The daemon hosting or steering a remote row, or the one a listed session was recorded by; null on a local or pending row.
+        string? DaemonName = null,
         // An attached agent whose mod stops its running turn when its owner interrupts it.
         bool ModInterrupts = false) {
 
@@ -123,7 +125,7 @@ public sealed record AgentRow(
             OwnerUserId: dto.OwnerUserId,
             AccountDirectory: dto.AccountDirectory, AccountId: dto.AccountId, AccountLabel: dto.AccountLabel,
             TerminalInput: dto.TerminalInput, ViewerRights: dto.ViewerRights,
-            CreatedAtIsSessionStart: dto.SessionStartedAt is not null, LaunchKind: dto.LaunchKind,
+            CreatedAtIsSessionStart: dto.SessionStartedAt is not null, LaunchKind: dto.LaunchKind, DaemonName: dto.DaemonName,
             ModInterrupts: attached && dto.ModInterrupts);
     }
 
@@ -148,7 +150,7 @@ public sealed record AgentRow(
             OwnerAvatarUrl: dto.Owner?.AvatarUrl,
             LastActivityAt: dto.LastActivityAt.UtcDateTime, EndedAt: dto.EndedAt?.UtcDateTime,
             IsStale: dto.Stale && !parked, IsTerminalSession: active && !parked && !hostedPresentation, AccessLevel: dto.AccessLevel,
-            ListedPullRequests: dto.PullRequests, Branch: dto.Branch, Recording: dto.Recording);
+            ListedPullRequests: dto.PullRequests, Branch: dto.Branch, Recording: dto.Recording, DaemonName: dto.Recording?.DaemonName);
     }
 
     /// The checkout a listing names for its session. The listing names only the cwd. A hosted agent's is its worktree,
@@ -196,7 +198,7 @@ public sealed record AgentRow(
         Title: title, Model: string.IsNullOrEmpty(model) ? null : model, RequesterDisplay: null,
         WorktreePath: null, WorkLocation: null, BorrowedFrom: null,
         MachineBadge: machine, RepoGroupKey: repo.Key, RepoGroupLabel: repo.Label,
-        CheckoutKey: $"@{daemonKey}", CheckoutLabel: $"on {machine}", IsPlaceholder: true);
+        CheckoutKey: $"@{daemonKey}", CheckoutLabel: $"on {machine}", IsPlaceholder: true, DaemonName: machine);
 
     public static string? TitleFromPrompt(string? prompt) {
         if (string.IsNullOrWhiteSpace(prompt)) return null;

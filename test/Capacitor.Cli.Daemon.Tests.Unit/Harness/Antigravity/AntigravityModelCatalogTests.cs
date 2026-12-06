@@ -26,8 +26,8 @@ public class AntigravityModelCatalogTests {
         var models = await Factory(agy, List).ProbeModelsAsync(CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(20));
 
         await Assert.That(models!.SequenceEqual([
-            new VendorModelOption("gemini-4-neon-high", "Gemini 4 Neon (High)"),
-            new VendorModelOption("claude-opus-5-5-high", "Claude Opus 5.5 (High)"),
+            new VendorModelOption("gemini-4-neon", "Gemini 4 Neon", ["high"]),
+            new VendorModelOption("claude-opus-5-5", "Claude Opus 5.5", ["high"]),
         ])).IsTrue();
     }
 

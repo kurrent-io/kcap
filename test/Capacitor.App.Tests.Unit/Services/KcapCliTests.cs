@@ -1062,7 +1062,7 @@ public class KcapCliTests {
     [Test]
     public async Task Local_intelligence_status_reads_the_settings_the_command_writes() {
         var settings = new Cli.Core.Setup.Intelligence.IntelligenceSettings(
-            "provider", null, "openai", "gpt-5-mini", false, true, 500, false, ["titles"]);
+            "provider", null, "openai", "gpt-6-luna", false, true, 500, false, ["titles"]);
         var line = System.Text.Json.JsonSerializer.Serialize(Cli.Core.Setup.Intelligence.IntelligenceCliLine.From(settings),
             Cli.Core.Setup.Intelligence.IntelligenceCliJsonContext.Default.IntelligenceCliLine);
         var runner = new FakeProcessRunner { Behavior = _ => Task.FromResult(new ProcessResult(0, line + "\n", "", false)) };

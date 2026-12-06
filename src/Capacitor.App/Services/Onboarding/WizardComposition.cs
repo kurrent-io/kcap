@@ -85,7 +85,7 @@ internal sealed record WizardGraphOptions(
     TimeProvider                                                                 Time,
     CancellationToken                                                            ShutdownToken,
     LocalRoot                                                                    LocalRoot,
-    // The local edition ships for Apple silicon Macs and x64 Windows.
+    // Whether a local edition bundle is built for this machine.
     bool                                                                         LocalEditionSupported,
     bool                                                                         AlreadyAuthenticated = false,
     // The name the profile already carries, or null when none was ever saved.
@@ -301,7 +301,7 @@ internal static class WizardComposition {
         var installStep = new InstallStepViewModel(
             install,
             appProfile: () => options.ResolveIdentity()?.Profile ?? options.ProfileOverride,
-            configActiveProfile: () => ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(options.Root), out var config)
+            configActiveProfile: () => ConfigMutator.TryLoadEffective(options.Root, out var config)
                 ? config.ActiveName
                 : null,
             // A committed machine has nothing left to install.
@@ -472,7 +472,7 @@ internal static class WizardComposition {
     internal static string? LocalUnavailableReason(bool localEditionSupported, ConfigRoot config, LocalRoot root) {
         if (!localEditionSupported) return EditionStepViewModel.UnsupportedPlatform;
 
-        return ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(config), out var profiles)
+        return ConfigMutator.TryLoadEffective(config, out var profiles)
             && LocalSetupState.HasForeignServerProfile(profiles, LocalEndpoints.Read(root))
             ? EditionStepViewModel.CloudProfilePresent
             : null;

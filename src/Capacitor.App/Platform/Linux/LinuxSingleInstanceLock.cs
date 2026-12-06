@@ -12,11 +12,22 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
     // Chromium waits 20s. The answer comes off the UI thread, so only a stopped process misses it.
     static readonly TimeSpan AnswerTimeout = TimeSpan.FromSeconds(10);
     static readonly TimeSpan ReleaseAfterEnd = TimeSpan.FromSeconds(5);
+    // A launch writes its link as soon as it has the answer, so only a stopped one takes this long.
+    static readonly TimeSpan LinkTimeout = TimeSpan.FromSeconds(2);
+    const byte Answer = 1;
+    // Sent once a link is read, so a launch can tell a copy that took it from one too old to read it.
+    const byte LinkTaken = 2;
 
     readonly FileStream _lockFile;
     readonly Socket _listener;
+    readonly HeldLinks _links = new();
 
     public override event Action? ShowRequested;
+
+    public override event Action<string>? LinkRequested {
+        add => _links.Listen(value);
+        remove => _links.Ignore(value);
+    }
 
     LinuxSingleInstanceLock(FileStream lockFile, Socket listener) {
         _lockFile = lockFile;
@@ -25,7 +36,7 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
     }
 
     // A broken runtime directory must not stop the app starting, only lose the guard.
-    public static SingleInstanceLock? AcquireForThisUser(TimeSpan waitForRelease) {
+    public static SingleInstanceLock? AcquireForThisUser(TimeSpan waitForRelease, string? link = null) {
         var directory = Environment.GetEnvironmentVariable("XDG_RUNTIME_DIR") is { Length: > 0 } runtime
             ? runtime
             : ConfigRoot.UnderHome(UserHome.FromEnvironment().Path).Directory;
@@ -34,21 +45,25 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
             return Unenforced;
         }
         try {
-            return Acquire(directory, waitForRelease, TimeProvider.System, EndUnresponsive);
+            return Acquire(directory, waitForRelease, TimeProvider.System, EndUnresponsive, link, OpenOnTheWeb);
         } catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or SocketException) {
             Console.Error.WriteLine($"kcap: single-instance check skipped: {ex.Message}");
             return Unenforced;
         }
     }
 
-    /// A holder that does not answer is handed to <paramref name="endUnresponsive"/> and its lock taken.
-    public static LinuxSingleInstanceLock? Acquire(string directory, TimeSpan waitForRelease, TimeProvider time, Action<int> endUnresponsive) {
+    /// A holder that does not answer is handed to <paramref name="endUnresponsive"/> and its lock taken. A holder that
+    /// answers is sent <paramref name="link"/>, or asked to show its window when there is none; a link it does not
+    /// confirm goes to <paramref name="untaken"/>.
+    public static LinuxSingleInstanceLock? Acquire(
+            string directory, TimeSpan waitForRelease, TimeProvider time, Action<int> endUnresponsive,
+            string? link = null, Action<string>? untaken = null) {
         Directory.CreateDirectory(directory);
         var lockPath = Path.Join(directory, LockName);
         var socketPath = Path.Join(directory, SocketName);
 
         if (WaitForLock(lockPath, waitForRelease, time) is { } held) return Own(held, socketPath);
-        if (SilentHolder(socketPath) is not { } pid) return null;
+        if (SilentHolder(socketPath, link, untaken) is not { } pid) return null;
         endUnresponsive(pid);
         return WaitForLock(lockPath, ReleaseAfterEnd, time) is { } released ? Own(released, socketPath) : null;
     }
@@ -60,14 +75,37 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
         while (true) {
             try {
                 using var client = await _listener.AcceptAsync();
-                await client.SendAsync(new byte[] { 1 });
-                ShowRequested?.Invoke();
+                await client.SendAsync(new[] { Answer });
+                if (await ReadLinkAsync(client) is { } link) {
+                    // Held before confirming, so a copy that exits in between has not let the launch drop its fallback.
+                    _links.Raise(link);
+                    await client.SendAsync(new[] { LinkTaken });
+                } else {
+                    ShowRequested?.Invoke();
+                }
             } catch (ObjectDisposedException) {
                 return;
             } catch (SocketException) when (_listener.SafeHandle.IsClosed) {
                 return;
             } catch (SocketException) { }
         }
+    }
+
+    // Whatever the launch wrote before closing its end: nothing from one that only asks for the window.
+    static async Task<string?> ReadLinkAsync(Socket client) {
+        using var timeout = new CancellationTokenSource(LinkTimeout, TimeProvider.System);
+        var buffer = new byte[MaxLinkBytes + 1];
+        var length = 0;
+        try {
+            while (length < buffer.Length) {
+                var read = await client.ReceiveAsync(buffer.AsMemory(length), SocketFlags.None, timeout.Token);
+                if (read == 0) break;
+                length += read;
+            }
+        } catch (Exception ex) when (ex is OperationCanceledException or SocketException) {
+            return null;
+        }
+        return length is 0 or > MaxLinkBytes ? null : Encoding.UTF8.GetString(buffer, 0, length);
     }
 
     public override void Dispose() {
@@ -123,7 +161,7 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
 
     // Null once the holder answers, or when it has not bound its socket yet. The kernel completes a
     // connect into the listen backlog for a stopped holder too, so only the answer proves it runs.
-    static int? SilentHolder(string socketPath) {
+    static int? SilentHolder(string socketPath, string? link, Action<string>? untaken) {
         using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
         // Before connecting: on macOS setsockopt fails with EINVAL once the holder has answered and closed.
         socket.ReceiveTimeout = (int)AnswerTimeout.TotalMilliseconds;
@@ -133,9 +171,25 @@ public sealed class LinuxSingleInstanceLock : SingleInstanceLock {
             return null;
         }
         try {
-            if (socket.Receive(new byte[1]) == 1) return null;
+            if (socket.Receive(new byte[1]) == 1) {
+                if (link is not null && !SendLink(socket, link)) untaken?.Invoke(link);
+                return null;
+            }
         } catch (SocketException) { }
         return PeerPid(socket);
+    }
+
+    // A copy too old to read links closes after its answer, so only the confirmation says the link was taken.
+    static bool SendLink(Socket socket, string link) {
+        if (LinkBytes(link) is not { } bytes) return false;
+        try {
+            socket.Send(bytes);
+            socket.Shutdown(SocketShutdown.Send);
+            var reply = new byte[1];
+            return socket.Receive(reply) == 1 && reply[0] == LinkTaken;
+        } catch (SocketException) {
+            return false;
+        }
     }
 
     // SO_PEERCRED on the connecting side carries the listener's credentials: { pid, uid, gid }.

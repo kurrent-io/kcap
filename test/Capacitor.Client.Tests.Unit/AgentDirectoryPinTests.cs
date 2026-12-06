@@ -14,7 +14,7 @@ public class AgentDirectoryPinTests {
         var sessions = new FakeServerSessionsService();
         var dir = new AgentDirectory(
             local, remote, new FakeServerLane(), new RepoIdentityResolver(_ => null), p => p,
-            "m1", Server, new FakeTimeProvider(), sessions);
+            () => "m1", Server, new FakeTimeProvider(), sessions);
         return (local, remote, sessions, dir);
     }
 

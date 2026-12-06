@@ -1015,7 +1015,9 @@ internal sealed partial class LocalPermissionBridge(
                                          or PermissionSettlements.SourceInterrupted
             ? new PermissionDecision(ServerConnection.AbandonedInteractionOutcome, null, null)
             : settlement.Decision;
-        var outcome = await server.RespondToPermissionAsync(pending.SessionId, serverRequestId, decision);
+        var outcome = settlement.Source == PermissionSettlements.SourceApp
+            ? await server.RespondToPermissionAsync(pending.SessionId, serverRequestId, decision)
+            : await server.SettleAsync(pending.SessionId, serverRequestId, decision, settlement.Source);
         switch (outcome.Kind) {
             case ServerConnection.RespondOutcomeKind.NotPending:
                 LogServerNoLongerHeld(logger, pending.RequestId, settlement.Decision.Behavior);

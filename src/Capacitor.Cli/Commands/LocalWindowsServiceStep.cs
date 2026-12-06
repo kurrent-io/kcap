@@ -15,8 +15,10 @@ namespace Capacitor.Cli.Commands;
 /// <param name="servesLocalServer">The service is registered and advertises every server verb.</param>
 /// <param name="carried">This kcap ships <c>kcap-service.exe</c>, or the machine already has it.</param>
 /// <param name="elevate"><c>kcap-service.exe install</c> behind the prompt; its exit code.</param>
-/// <param name="migrate">Moves a task's server to the service; what to tell the user, if anything.</param>
-sealed class LocalWindowsServiceStep(Func<bool> servesLocalServer, Func<bool> carried, Func<int> elevate, Func<Task<LocalServerMove?>> migrate) {
+/// <param name="migrate">Moves a task's server to the service, announcing a restart through its argument; what to tell
+/// the user, if anything.</param>
+sealed class LocalWindowsServiceStep(
+        Func<bool> servesLocalServer, Func<bool> carried, Func<int> elevate, Func<Action<string>, Task<LocalServerMove?>> migrate) {
     /// <summary>Win32 ERROR_CANCELLED, which a declined UAC prompt reports.</summary>
     const int DeclinedExit = 1223;
 
@@ -31,7 +33,7 @@ sealed class LocalWindowsServiceStep(Func<bool> servesLocalServer, Func<bool> ca
             () => WindowsServiceBinaries.Registered() && ServicePipeVerbs.ServesLocalServer(pipe, ServiceWait),
             () => WindowsServiceBinaries.Bundled() is not null || File.Exists(WindowsServiceBinaries.Installed),
             () => WindowsServiceElevation.Run("install"),
-            () => LocalServerMigration.ToServiceAsync(root, home, time));
+            announce => LocalServerMigration.ToServiceAsync(root, home, time, announce));
     }
 
     public async Task RunAsync(IProgress<LocalInstallEvent> progress, Action<string> say) {
@@ -58,7 +60,7 @@ sealed class LocalWindowsServiceStep(Func<bool> servesLocalServer, Func<bool> ca
             }
         }
 
-        switch (await migrate()) {
+        switch (await migrate(say)) {
             case { Failed: true } moved:
                 throw new LocalInstallFailure(LocalInstallFailureCode.StartFailed, moved.Message);
             case { } moved:

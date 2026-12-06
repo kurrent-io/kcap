@@ -14,6 +14,11 @@ internal interface IHostedAgentRuntime : IAsyncDisposable {
     /// decision against. Only the Codex app-server runtime reports something other than "pty".</summary>
     string RuntimeTransport => "pty";
 
+    /// <summary>The transport the resume ledger records and the factory is asked about on a restart. It differs from
+    /// <see cref="RuntimeTransport"/> only for a runtime the server's transport tokens cannot name, which must still
+    /// register as "pty".</summary>
+    string ResumeTransport => RuntimeTransport;
+
     /// <summary>What the vendor's resume takes when it is not the session id; recorded as the vendor
     /// session in the resume ledger. Null when the session id is enough.</summary>
     string? VendorResumeToken => null;
@@ -127,6 +132,10 @@ internal interface IHostedAgentRuntime : IAsyncDisposable {
     /// </summary>
     bool RequiresSourceClaimBeforeFirstTurn => false;
 
+    /// <summary>Whether this runtime, resumed after a restart, found work in flight that the restart cut off, which
+    /// its vendor starts no turn on. Read alongside <see cref="IHostedAgentRuntimeFactory.ReportsLostWork"/>.</summary>
+    bool LostWorkAtResume => false;
+
     /// <summary>
     /// Dispatch the held initial prompt as the first turn and unseal any queued input, completing when
     /// the first turn's transport response has landed. Called once by the orchestrator after the source
@@ -137,7 +146,8 @@ internal interface IHostedAgentRuntime : IAsyncDisposable {
 
     /// <summary>
     /// Hosted-UI special key (server <c>SendSpecialKey</c>). PTY runtimes translate via
-    /// <see cref="SpecialKeyMap"/> and write the bytes; the ACP runtime maps or ignores.
+    /// <see cref="SpecialKeyMap"/> and write the bytes; a structured runtime maps Escape to interrupting
+    /// its turn in flight where it can, and ignores the rest.
     /// </summary>
     Task SendSpecialKeyAsync(string key);
 

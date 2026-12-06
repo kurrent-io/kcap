@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.App.Services;
 using Capacitor.App.Services.CliAdoption;
 using Capacitor.Cli.Core;
@@ -57,7 +58,7 @@ public class AdoptionDeletionTests {
     [Test, ExcludeOn(OS.Windows)]
     public async Task A_script_install_nothing_holds_is_retired_whole() {
         var (layout, install) = await ScriptWithBinariesAsync();
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var store  = new AdoptionRecordStore(config);
         store.Update(r => r with {
             CutoverUtc = DateTime.UtcNow.AddMinutes(-5), Installs = [new RecordedInstall(install, InstallState.Pending, null, null, null, null)],
@@ -109,7 +110,7 @@ public class AdoptionDeletionTests {
     public async Task A_privileged_versions_entry_carries_every_version_it_held() {
         var (install, layout) = Script();
         Tmp.CreateDir("kcap", "versions", "1.1.0");
-        var retirement = new AsideRetirement(new ConfigRoot(Tmp.CreateDir("config")), "cli-adoption-retire");
+        var retirement = new AsideRetirement(new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None), "cli-adoption-retire");
 
         var versions = AdoptionPrivilegedStep.Entry(install, retirement.Plan(layout.Versions));
         var current  = AdoptionPrivilegedStep.Entry(install, retirement.Plan(layout.Current));
