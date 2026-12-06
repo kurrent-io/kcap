@@ -5,11 +5,16 @@ using Capacitor.Cli.Recording;
 namespace Capacitor.Tests.Helpers;
 
 /// <summary>A transport a test drives by hand. Until <see cref="IsConnected"/> is set, every call fails the way a
-/// hub connection that never started does.</summary>
+/// hub connection that never started does. A source that connected sends only on the connection it registered on; one
+/// that never connected sends freely, as a test driving a recorder call by call needs.</summary>
 public sealed class FakeRecorderTransport : ISilenceableRecorderTransport {
     readonly Lock _gate = new();
     readonly List<TranscriptBatch> _batches = [];
     readonly List<string> _detached = [];
+
+    // The connection each source key last registered on.
+    readonly Dictionary<string, int> _registeredOn = new(StringComparer.Ordinal);
+    int _connection;
 
     public bool IsConnected { get; set; }
 
@@ -91,6 +96,7 @@ public sealed class FakeRecorderTransport : ISilenceableRecorderTransport {
         Interlocked.Increment(ref _connectAttempts);
         ct.ThrowIfCancellationRequested();
         RefuseSilenced(source.SessionId);
+        var connection = Volatile.Read(ref _connection);
         if (ConnectHangs) await new TaskCompletionSource().Task;
 
         if (ConnectHold is { } hold) {
@@ -105,8 +111,18 @@ public sealed class FakeRecorderTransport : ISilenceableRecorderTransport {
         Require();
         Interlocked.Increment(ref _connects);
 
+        lock (_gate) _registeredOn[KeyOf(source.SessionId, source.AgentId)] = connection;
+
         return ResumeFrom;
     }
+
+    public bool IsRegistered(RecordingSource source) {
+        lock (_gate) return IsConnected && _registeredOn.TryGetValue(KeyOf(source.SessionId, source.AgentId), out var registered) && registered == _connection;
+    }
+
+    /// <summary>Replaces the connection without raising <see cref="Reconnected"/>, as SignalR does in the moment before it
+    /// raises it: every source that connected has to register again before it sends.</summary>
+    public void Reconnect() => Interlocked.Increment(ref _connection);
 
     /// <summary>Awaited inside <see cref="SendBatchAsync"/> with its token, before the batch counts as sent.</summary>
     public Func<CancellationToken, Task>? OnSend { get; set; }
@@ -114,6 +130,7 @@ public sealed class FakeRecorderTransport : ISilenceableRecorderTransport {
     public async Task<int> SendBatchAsync(TranscriptBatch batch, CancellationToken ct) {
         Require();
         RefuseSilenced(batch.SessionId);
+        RequireRegistration(batch.SessionId, batch.AgentId);
         if (OnSend is { } send) await send(ct);
         RefuseSilenced(batch.SessionId);
         lock (_gate) _batches.Add(batch);
@@ -160,6 +177,7 @@ public sealed class FakeRecorderTransport : ISilenceableRecorderTransport {
     public async Task<CanonicalSendResult> SendCanonicalBatchAsync(CanonicalTranscriptBatch batch, CancellationToken ct) {
         Require();
         RefuseSilenced(batch.SessionId);
+        RequireRegistration(batch.SessionId, batch.AgentId);
         if (OnSend is { } send) await send(ct);
 
         if (Interlocked.Decrement(ref _canonicalFailures) >= 0) throw new InvalidOperationException("The connection dropped under the batch.");
@@ -221,7 +239,11 @@ public sealed class FakeRecorderTransport : ISilenceableRecorderTransport {
         foreach (var handler in StopRequested?.GetInvocationList() ?? []) await ((Func<string, string, Task>)handler)(key, reason);
     }
 
-    public async Task RaiseReconnectedAsync() {
+    /// <summary>Raises <see cref="Reconnected"/>, which SignalR does only for a new connection.</summary>
+    /// <param name="replaceConnection">False for the connection <see cref="Reconnect"/> already put in place.</param>
+    public async Task RaiseReconnectedAsync(bool replaceConnection = true) {
+        if (replaceConnection) Reconnect();
+
         foreach (var handler in Reconnected?.GetInvocationList() ?? []) await ((Func<Task>)handler)();
     }
 
@@ -238,4 +260,14 @@ public sealed class FakeRecorderTransport : ISilenceableRecorderTransport {
     void Require() {
         if (!IsConnected) throw new InvalidOperationException("The transport is not connected.");
     }
+
+    void RequireRegistration(string sessionId, string? agentId) {
+        lock (_gate) {
+            if (!_registeredOn.TryGetValue(KeyOf(sessionId, agentId), out var registered) || registered == _connection) return;
+        }
+
+        throw new IOException("The source has not registered on this connection yet, so the batch was not sent.");
+    }
+
+    static string KeyOf(string sessionId, string? agentId) => agentId is null ? sessionId : $"{sessionId}-{agentId}";
 }

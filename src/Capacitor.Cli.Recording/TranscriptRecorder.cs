@@ -242,6 +242,10 @@ public sealed class TranscriptRecorder(
 
                 FollowMovedTranscript();
 
+                // A new connection carries calls before its Reconnected reaches this recorder, and a re-registration that
+                // failed waits for the next reconnect, so the loop registers before it drains rather than wait on either.
+                if (!transport.IsRegistered(source)) await RegisterAgainAsync();
+
                 var drained = await DrainNewLinesGatedAsync(isFinalDrain: false, stop);
 
                 await context.Housekeeping.AfterDrainAsync(State, TranscriptPath, drained, stop);
@@ -602,7 +606,7 @@ public sealed class TranscriptRecorder(
 
         _subscribed              =  true;
         transport.StopRequested += OnStopRequestedAsync;
-        transport.Reconnected   += OnReconnectedAsync;
+        transport.Reconnected   += RegisterAgainAsync;
     }
 
     void Unsubscribe() {
@@ -610,7 +614,7 @@ public sealed class TranscriptRecorder(
 
         _subscribed              =  false;
         transport.StopRequested -= OnStopRequestedAsync;
-        transport.Reconnected   -= OnReconnectedAsync;
+        transport.Reconnected   -= RegisterAgainAsync;
     }
 
     // A transport raises to a snapshot of its handlers, so one can run after this recorder is disposed. Neither
@@ -628,7 +632,7 @@ public sealed class TranscriptRecorder(
         return Task.CompletedTask;
     }
 
-    async Task OnReconnectedAsync() {
+    async Task RegisterAgainAsync() {
         try {
             if (HasLostClaim()) return;
 
@@ -1798,14 +1802,18 @@ public sealed class TranscriptRecorder(
 
     /// <summary>Registers through <paramref name="register"/> and, when the server's frontier is behind the cursor,
     /// rewinds to it with <see cref="ApplyReconnectRewindAsync"/>, all under <paramref name="gate"/>, the gate
-    /// <see cref="GatedDrainNewLinesAsync"/> holds. False, with neither frontier moved, when the rewind quarantined
-    /// the session.</summary>
+    /// <see cref="GatedDrainNewLinesAsync"/> holds. Does nothing for a source already registered on the connection. False,
+    /// with neither frontier moved, when the rewind quarantined the session. The waits beat: the run loop makes them too,
+    /// and the server can take long to answer a registration.</summary>
     internal async Task<bool> GatedReregisterAsync(
             SemaphoreSlim gate, WatchState state, Func<CancellationToken, Task<int>> register, CursorRewriteGuard? cursorGuard, CancellationToken ct) {
-        await gate.WaitAsync(ct);
+        while (!await gate.WaitAsync(HeartbeatSlice, ct)) context.Beat();
 
         try {
-            var serverPosition = await register(ct);
+            // The run loop and a reconnect's handler can both come for one connection.
+            if (transport.IsRegistered(source)) return true;
+
+            var serverPosition = await BeatingAsync(register(ct));
             if (serverPosition >= state.LinesProcessed) return true;
 
             TryLog($"Server behind ({serverPosition} vs {state.LinesProcessed}), rewinding to resend gap");
@@ -1819,6 +1827,16 @@ public sealed class TranscriptRecorder(
             return true;
         } finally {
             gate.Release();
+        }
+    }
+
+    // Ends when work does, which honours its own token.
+    async Task<T> BeatingAsync<T>(Task<T> work) {
+        while (true) {
+            await ((Task)work).WaitAsync(HeartbeatSlice, time).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (work.IsCompleted) return await work;
+
+            context.Beat();
         }
     }
 

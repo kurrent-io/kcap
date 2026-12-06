@@ -39,6 +39,9 @@ internal sealed class ServerRecorderTransport : ISilenceableRecorderTransport, I
     // Each key this connection holds, as the server spells it, with the spelling its recorder knows it by.
     readonly Dictionary<string, string> _held = new(StringComparer.Ordinal);
 
+    // The connection id each held key last registered on.
+    readonly Dictionary<string, string> _registeredOn = new(StringComparer.Ordinal);
+
     // Hub calls on one connection aren't ordered, so a key's detach has to answer before that key connects again, or
     // it can land behind the connect and take the new registration with it.
     readonly Dictionary<string, Task> _detaching = new(StringComparer.Ordinal);
@@ -131,8 +134,19 @@ internal sealed class ServerRecorderTransport : ISilenceableRecorderTransport, I
                 _held[key] = source.Key;
             }
 
+            // Read before the call: should the connection change under it, the key reads as unregistered, never as
+            // registered on a connection the call did not go out on.
+            var connection = _hub.ConnectionId;
+
             // No token: given one, InvokeAsync completes the moment it fires, with the server's WatcherConnect still running.
-            return await _hub.InvokeAsync<int>("WatcherConnect", source.SessionId, source.AgentId, CancellationToken.None);
+            var resumeFrom = await _hub.InvokeAsync<int>("WatcherConnect", source.SessionId, source.AgentId, CancellationToken.None);
+
+            lock (_gate) {
+                // A detach while the call was out leaves the key unregistered.
+                if (connection is not null && _held.ContainsKey(key)) _registeredOn[key] = connection;
+            }
+
+            return resumeFrom;
         } finally {
             lock (_gate) {
                 _connecting--;
@@ -141,7 +155,24 @@ internal sealed class ServerRecorderTransport : ISilenceableRecorderTransport, I
         }
     }
 
+    public bool IsRegistered(RecordingSource source) => Registered(CanonicalKey(source));
+
+    bool Registered(string key) {
+        var connection = _hub.ConnectionId;
+
+        lock (_gate) return connection is not null && _registeredOn.GetValueOrDefault(key) == connection;
+    }
+
+    void RequireRegistration(string sessionId, string? agentId) {
+        // A silenced session is refused as silenced, whatever its registration.
+        lock (_gate) RefuseIfSilenced(sessionId);
+
+        if (!Registered(CanonicalKey(sessionId, agentId))) throw new IOException("The source has not registered on this connection yet, so the batch was not sent.");
+    }
+
     public async Task<int> SendBatchAsync(TranscriptBatch batch, CancellationToken ct) {
+        RequireRegistration(batch.SessionId, batch.AgentId);
+
         using var budget = new CancellationTokenSource(SendBudget, _time);
         using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
 
@@ -180,6 +211,8 @@ internal sealed class ServerRecorderTransport : ISilenceableRecorderTransport, I
     }
 
     public async Task<CanonicalSendResult> SendCanonicalBatchAsync(CanonicalTranscriptBatch batch, CancellationToken ct) {
+        RequireRegistration(batch.SessionId, batch.AgentId);
+
         using var budget = new CancellationTokenSource(SendBudget, _time);
         using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, budget.Token);
 
@@ -282,6 +315,7 @@ internal sealed class ServerRecorderTransport : ISilenceableRecorderTransport, I
 
         lock (_gate) {
             _held.Remove(key);
+            _registeredOn.Remove(key);
 
             var detach = SendDetachAsync(source, _detaching.GetValueOrDefault(key));
             _detaching[key] = detach;
@@ -488,10 +522,12 @@ internal sealed class ServerRecorderTransport : ISilenceableRecorderTransport, I
         }
     }
 
-    static string CanonicalKey(RecordingSource source) {
-        var session = SessionIds.Canonical(source.SessionId);
+    static string CanonicalKey(RecordingSource source) => CanonicalKey(source.SessionId, source.AgentId);
 
-        return source.AgentId is null ? session! : $"{session}-{SessionIds.Canonical(source.AgentId)}";
+    static string CanonicalKey(string sessionId, string? agentId) {
+        var session = SessionIds.Canonical(sessionId);
+
+        return agentId is null ? session! : $"{session}-{SessionIds.Canonical(agentId)}";
     }
 
     public async ValueTask DisposeAsync() {
