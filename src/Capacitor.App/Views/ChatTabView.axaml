@@ -1014,7 +1014,8 @@
                                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="6,3">
                                             <ContentControl Content="{Binding}" ContentTemplate="{StaticResource PlanRowMark}" VerticalAlignment="Top" />
                                             <TextBlock Grid.Column="1" Text="{Binding Title}" Classes="agentTask" Classes.settled="{Binding IsSettled}"
-                                                       TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                                                       TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                       views:TrimmedTextTooltip.ShowOnlyWhenTrimmed="True" ToolTip.Tip="{Binding Title}" />
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
