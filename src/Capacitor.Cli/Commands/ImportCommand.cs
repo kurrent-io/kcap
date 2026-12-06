@@ -26,7 +26,8 @@ namespace Capacitor.Cli.Commands;
 
 class ImportCommand(
         ConfigRoot config, ProfileContext profiles, UserHome home, HarnessRegistry harnesses,
-        ICapacitorHttpClient http, GitProviderRouter router, TimeProvider time, ImportConsole console, AccountStore? accounts = null) {
+        ICapacitorHttpClient http, GitProviderRouter router, TimeProvider time, ImportConsole console, AccountStore? accounts = null,
+        TimeProvider? redactionClock = null) {
     static readonly TimeSpan ProgressPollGap = TimeSpan.FromMilliseconds(250);
 
     // Read from parallel workers; keyed by the normalized home so two spellings of one directory share an index.
@@ -3556,7 +3557,7 @@ class ImportCommand(
         var loaded    = 0;
         var resumed   = 0;
         var errored   = 0;
-        var ledger    = TranscriptImportLedger.ForRecording(config);
+        var ledger    = TranscriptImportLedger.Load(config);
         var canonical = new IngestCapability(httpClient, baseUrl, time);
 
         var queue = Channel.CreateUnbounded<List<SessionClassification>>(
@@ -3697,9 +3698,12 @@ class ImportCommand(
                     canonical: canonical,
                     stopAtLoss: stopAtLoss,
                     startLine: session.ResumeFromLine,
-                    strict: true
+                    strict: true,
+                    ledger: ledger,
+                    redactionClock: redactionClock
                 );
                 var (_, _, linesSent, completeLines) = resumed;
+                if (resumed.Hold is { } resumedHold) return await HoldAsync(resumedHold, completeLines, linesSent);
                 if (resumed.TailDeferred || completeLines <= session.ResumeFromLine) {
                     events.OnSessionErrored(slot, session.SessionId, "The transcript tail changed or is incomplete. Retry the import once it is stable.");
                     return (SessionImportOutcome.Errored, linesSent);
@@ -3876,7 +3880,11 @@ class ImportCommand(
                 perSessionProgress,
                 session.Vendor,
                 canonical,
-                stopAtLoss
+                stopAtLoss,
+                ledger: ledger,
+                redactionClock: redactionClock,
+                // The server answered no line, as it also does for a read that failed; the mark's watermark says what it held.
+                serverHeldThrough: ledger.RecordedWatermark(baseUrl, session.SessionId) ?? TranscriptImportLedger.NoLines
             );
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             throw;
@@ -3885,6 +3893,8 @@ class ImportCommand(
 
             return (SessionImportOutcome.Errored, 0);
         }
+
+        if (importResult.Hold is { } hold) return await HoldAsync(hold, importResult.CompleteLines, importResult.LinesSent);
 
         var (harnessTitled, titleCancelled) = await TryPostCodexHarnessTitleAsync(httpClient, baseUrl, session, perSessionProgress, ct);
 
@@ -3931,6 +3941,17 @@ class ImportCommand(
         events.OnBackgroundWorkReady((session.SessionId, generateWhatsDone, session.Vendor));
 
         return (SessionImportOutcome.Loaded, importResult.LinesSent);
+
+        // Left open, and marked delivered up to the line it stopped at, so the next import starts there.
+        async Task<(SessionImportOutcome, int)> HoldAsync(ImportHold hold, int completeLines, int linesSent) {
+            if (!transcriptDropped) await ledger.RecordAsync(httpClient, baseUrl, session.SessionId, completeLines, ct);
+            events.OnSessionErrored(slot, session.SessionId, hold switch {
+                ImportHold.AgentWatermark => "The server did not say how much of a subagent it holds, so the import stopped before the session's last lines. The next import starts there.",
+                _                         => "A line could not be redacted in time, so the import stopped before it. The next import starts there.",
+            });
+
+            return (SessionImportOutcome.Errored, linesSent);
+        }
     }
 
     // A cancellation during the title post is held until session-end has been sent, which then runs uncancelled and is

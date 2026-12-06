@@ -58,13 +58,13 @@ public static class TranscriptCapture {
     /// <summary>Encodes a line of a recording read once, end to end, under the recording budget.</summary>
     public static RedactionOutcome EncodeRecorded(string rawLine) => EncodeRecorded(rawLine, TimeProvider.System);
 
-    internal static RedactionOutcome EncodeRecorded(string rawLine, TimeProvider time) => Mark(RedactRecorded(rawLine, time));
+    public static RedactionOutcome EncodeRecorded(string rawLine, TimeProvider time) => Mark(RedactRecorded(rawLine, time));
 
     // A pass over a whole recording has no watcher loop to keep responsive: it gets the
     // out-of-process regex deadline and the record budget a held line's retries end at.
     internal static readonly TimeSpan RecordingBudget = TimeSpan.FromSeconds(60);
 
-    static RedactionOutcome RedactRecorded(string rawLine, TimeProvider time) =>
+    internal static RedactionOutcome RedactRecorded(string rawLine, TimeProvider time) =>
         SecretRedactor.RedactLineWithOutcome(rawLine, new RedactionBudget(time, RecordingBudget), SecretRedactor.OutOfProcessPatterns);
 
     internal static RedactionOutcome Mark(RedactionOutcome outcome) {

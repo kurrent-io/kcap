@@ -20,8 +20,9 @@ public class SpooledTranscriptRoutesTests {
         using var server = new Supporting();
         using var client = new HttpClient(server);
 
-        var ample   = await new SpooledTranscriptRoutes(client, "http://s", TimeSpan.FromSeconds(30), TimeProvider.System).ForAsync(batch, CancellationToken.None);
-        var overrun = await new SpooledTranscriptRoutes(client, "http://s", TimeSpan.Zero, TimeProvider.System).ForAsync(batch, CancellationToken.None);
+        LineCaptureDecider asWritten = (line, _) => CapturedLine.Kept(line);
+        var ample   = await new SpooledTranscriptRoutes(client, "http://s", TimeSpan.FromSeconds(30), TimeProvider.System, asWritten).ForAsync(batch, CancellationToken.None);
+        var overrun = await new SpooledTranscriptRoutes(client, "http://s", TimeSpan.Zero, TimeProvider.System, asWritten).ForAsync(batch, CancellationToken.None);
 
         await Assert.That(ample).IsNotNull();
         await Assert.That(overrun).IsNull();

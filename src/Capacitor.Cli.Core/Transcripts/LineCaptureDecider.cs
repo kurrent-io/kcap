@@ -1,6 +1,6 @@
 namespace Capacitor.Cli.Core.Transcripts;
 
-/// <summary>Decides a line <see cref="CaptureRule"/> leaves undecided, by running the redaction of the producer that
-/// sends the lines after it: kept or lost, or still undecided when that redaction runs out of time or
+/// <summary>Captures a line for a replay as the producer that sends the lines after it did, by running that producer's
+/// redaction: kept with the text it sent, or lost, or still undecided when that redaction runs out of time or
 /// <paramref name="ct"/> ends the replay first.</summary>
-public delegate LineCapture LineCaptureDecider(string rawLine, CancellationToken ct);
+public delegate CapturedLine LineCaptureDecider(string rawLine, CancellationToken ct);
