@@ -497,4 +497,59 @@ public class CursorReconnectRewindTests {
         await Assert.That(state.CursorByteOffset).IsEqualTo(7L);
         try { File.Delete(Markers.QuarantinePath(sid)); } catch { /* ignored */ }
     }
+
+    /// <summary>A registration can land and its rewind then fail to read the transcript, leaving a registered source with
+    /// its cursor above lines the server never took. Nothing is sent until a later attempt registers and rewinds again.</summary>
+    [Test]
+    public async Task A_rewind_that_failed_after_its_registration_is_made_again_before_anything_is_sent() {
+        var sid = NewSessionId();
+        using var tmp = new TempDir();
+        var transcriptPath = tmp.PathTo("t.jsonl");
+        await File.WriteAllTextAsync(transcriptPath, "a\nbbbb\ncc\ndddd\n" + """{"role":"user","message":{"content":[{"type":"text","text":"e"}]}}""" + "\n"); // the first 4 sent
+
+        var gate     = new SemaphoreSlim(1, 1);
+        var guard    = new CursorRewriteGuard(Config.Root, sid, TimeProvider.System);
+        var state    = new WatchState { LinesProcessed = 4, CursorByteOffset = 15, ThresholdReached = true };
+        var source   = new RecordingSource(sid, null, transcriptPath, "cursor", null);
+        var recorder = Recorders.For(sid, transcriptPath, null, vendor: "cursor");
+        Recorders.Transport.IsConnected = true;
+        Recorders.Transport.ResumeFrom  = 2;
+
+        Task<int> Register(CancellationToken ct) => Recorders.Transport.ConnectAsync(source, ct);
+
+        var readable = Unreadable(transcriptPath);
+
+        try {
+            await Assert.That(async () => await recorder.GatedReregisterAsync(gate, state, Register, guard, CancellationToken.None)).Throws<Exception>();
+        } finally {
+            readable();
+        }
+
+        await Assert.That(Recorders.Transport.IsRegistered(source)).IsTrue();
+
+        await recorder.GatedDrainNewLinesAsync(gate, state, CancellationToken.None, cursorGuard: guard, onCursorRewriteDetected: () => { });
+
+        await Assert.That(Recorders.Transport.Batches).IsEmpty();
+
+        await Assert.That(await recorder.GatedReregisterAsync(gate, state, Register, guard, CancellationToken.None)).IsTrue();
+        await Assert.That(Recorders.Transport.Connects).IsEqualTo(2);
+        await Assert.That(state.LinesProcessed).IsEqualTo(2);
+        await Assert.That(state.CursorByteOffset).IsEqualTo(7L);
+    }
+
+    // Unreadable until the returned action runs: no permission bits on Unix, a handle that shares nothing on Windows, as a
+    // writer holding the transcript can.
+    static Action Unreadable(string path) {
+        if (OperatingSystem.IsWindows()) {
+            var held = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.None);
+
+            return held.Dispose;
+        }
+
+        File.SetUnixFileMode(path, UnixFileMode.None);
+
+        return () => {
+            if (!OperatingSystem.IsWindows()) File.SetUnixFileMode(path, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        };
+    }
 }
