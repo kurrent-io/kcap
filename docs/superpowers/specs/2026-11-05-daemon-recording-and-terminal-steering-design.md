@@ -80,6 +80,7 @@ These would make the work a failure even if it functioned.
 - A stamp travels only as metadata on the canonical user message event, never on a raw batch, and it needs no new format number. An older server that ignores it treats the row as unstamped
 - The server writes a stamp's metadata itself, from a stamp it has checked, and trusts nothing else the client could forge. It has no vendor branch for stamps
 - A message waiting in the daemon is rejected visibly if the daemon restarts or loses the server, and the sender sends it again.
+- In a hosted session recorded by a daemon that stamps, a row nothing claims has an unknown sender rather than the owner's. The server counts those rows, and the counts are analysed before the FIFO matcher is deleted.
 
 ## What the spike proved
 
@@ -210,6 +211,8 @@ A launch-stamped row projected before its dispatch is credited to the owner mean
 **Local messages.** The desktop composer sends whole messages through the `SendText` and `SendTextWithAttachments` frames and `DeliverInputAsync`, with no dispatch id. The exception is `TerminalChatInput`, which sends plain text as raw bytes through an attached terminal, so its first message would suspend stamping for the whole session. It moves to `SendText` as well. A local message makes an entry with its text and the local owner as sender, and no dispatch id.
 
 **Local marker.** A row matched to a local entry can't simply go unstamped. A row with no stamp is eligible for the FIFO matcher, which could give it to a pending remote dispatch with the same text. So a stamp is either a dispatch, named by its id and its agent, or a local mark. A row stamped local belongs to the owner, and the FIFO matcher skips it and consumes no pending dispatch for it. A row with no stamp stays eligible, which older CLIs and the raw route rely on
+
+**Unknown sender.** The server credits a person-authored row in a hosted session that no stamp, dispatch, burst or wake-up claims to the owner. So a dispatch the text matcher missed carries the owner's authority, and a row the daemon proved local looks the same as one credited by default. Once the FIFO matcher is deleted, every row after a suspension would read as the owner's. In a session recorded by a daemon that stamps, such a row is recorded with an unknown sender instead. Other hosted sessions keep the owner default until the daemon records and stamps them all, because there most unclaimed rows are the owner's own composer messages. Each attribution also records what made it: a stamp, the text matcher, a burst, or nothing. Counted per vendor and per session, these show how much the text matcher still credits that stamps don't, and how often nothing does. That's what deleting the FIFO matcher is judged on. A steered terminal session keeps the owner default: only its owner can send into it, its remote messages carry links, and an unclaimed row there is the owner's typing.
 
 **Match rule.** A person-authored row is one whose line projects, through `Capacitor.Models.Transcripts`, to a user message event that `UserMessageClassifier` classes as a person's, and its text is that event's text, a slash command taken as typed. The library is where a vendor's format is read, so the stamper keeps no reader of its own, and another vendor needs only its projection. The stamper projects the raw line before redaction, because the entry holds a hash of what was pasted while the batch carries the redacted line's events. While stamping is active, each person-authored row is compared with the oldest open entry, Pending or Written, because the row can be read before the write's completion is recorded. If the hash matches, the row takes that entry's stamp, so identical texts are told apart by position. If it doesn't, or there's no entry, the row goes unstamped and stamping is suspended. An entry is made only for text the same classifier would call a person's, so a message whose row is never compared doesn't wait at the head of the log
 
@@ -366,6 +369,7 @@ A server-side message queue drained at turn end, with daemons collecting unackno
 - The server-side storage for links.
 - How long a lapsed attachment takes to detect.
 - The marker's form, and the wording on remote surfaces.
+- How the server knows a session's daemon stamps, and how an unknown sender and what made each attribution are stored. A kind of their own changes `hosted_agent_input_attribution`, beyond the two columns agreed above.
 
 ## Calls made while writing this, not yet agreed
 
@@ -395,6 +399,7 @@ A server-side message queue drained at turn end, with daemons collecting unackno
 - Cursor and Antigravity stay on the fallback watcher, because they read SQLite and its native bundle must never reach the AOT daemon.
 - `kcap disable` on a session the daemon holds stops recording at once with no final drain, because the command tells the person recording has stopped and their data is gone.
 - A stamp can be a local mark, which keeps its row away from the FIFO matcher
+- Each attribution records what made it, so the counts of unknown senders can be set against rows credited by stamp, text matcher and burst
 - A malformed or misplaced stamp is dropped with a warning and its batch is taken, and a well-formed one naming a dispatch the server won't honour leaves its row on the FIFO path
 - A spooled tail drains unstamped, because the spool keeps raw lines
 - A row is compared with the oldest open entry, Pending or Written, rather than only a Written one
