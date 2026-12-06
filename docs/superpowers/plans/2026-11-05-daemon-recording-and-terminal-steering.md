@@ -18,7 +18,7 @@
 - Wire changes land on the server first, as optional trailing fields. An older CLI or daemon must keep today's path.
 - `FrameType` values are append-only, and each new frame has a live handler before its capability joins `LocalControlCapabilities.Current`.
 - Transcript event ids don't change. `TranscriptIds` is a persistence contract.
-- No new Postgres tables. Claims, the input log and the steering switch are daemon files, stamps are event metadata, attribution stays in `hosted_agent_input_attribution`, and dispatch states are events on `HostedAgentInput-{agentId}`. The only schema change is three nullable columns on `hosted_agent_pending_dispatches`: two in Task 17, and `delivery_reason` in Task 21c, so a rejected attached message keeps its reason across a projector restart.
+- No new Postgres tables. Claims, the input log and the steering switch are daemon files, stamps are event metadata, attribution stays in `hosted_agent_input_attribution`, and dispatch states are events on `HostedAgentInput-{agentId}`. The schema changes are nullable columns: three on `hosted_agent_pending_dispatches`, two in Task 17 and `delivery_reason` in Task 21c, so a rejected attached message keeps its reason across a projector restart; and on `hosted_agent_input_attribution`, what the spec's unknown sender and each attribution's cause need.
 - Read agent-owned files with `FileShare.ReadWrite`.
 - A redaction timeout holds its source, and never drops or marks the line.
 - A 401 spools, and only a rejected payload drops. Status classification goes through `HookSpool.IsRetryable`.
