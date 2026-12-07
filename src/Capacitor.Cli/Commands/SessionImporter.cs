@@ -408,6 +408,8 @@ static class SessionImporter {
         var subLines  = 0;
         var complete  = new StrongBox<int>();
         var whole     = startLine is not null;
+        // Taken before the lines are read: a record finished while its refused batch was posted must not count as given up.
+        var completeBefore = giveUpOnRefusal is null ? 0 : SubagentWatermarks.CompleteLinesBefore(sub.FilePath);
         int? abandonAt = null;
 
         try {
@@ -425,7 +427,7 @@ static class SessionImporter {
             return (CodexDelivery.Skipped, 0);
         } catch (TranscriptLinesRefusedException refused) when (GiveUpOnRefusedSubagent(sessionId, subAgentId, refused, giveUpOnRefusal, progress)) {
             whole     = false;
-            abandonAt = SubagentWatermarks.GivenUpThrough(sub.FilePath, refused.RefusedThrough);
+            abandonAt = Math.Min(refused.RefusedThrough, completeBefore);
             subLines  = 0;
         }
 
@@ -878,6 +880,8 @@ static class SessionImporter {
         // A tracked child stops at its first lost batch: a later one would move its watermark past the hole, and the
         // child-only pass resumes from that watermark. Its stop waits for the pass that delivers the rest.
         var stopAtChildLoss = !strict && !stopAtLoss && children is not null;
+        // Taken before the lines are read: a record finished while its refused batch was posted must not count as given up.
+        var completeBefore = giveUpOnRefusal is null ? 0 : SubagentWatermarks.CompleteLinesBefore(agentPath);
 
         try {
             if (startLine is { } from)
@@ -891,7 +895,7 @@ static class SessionImporter {
             return agentLines;
         } catch (TranscriptLinesRefusedException refused) when (GiveUpOnRefusedSubagent(sessionId, agentId, refused, giveUpOnRefusal, progress)) {
             dropped   = true;
-            abandonAt = SubagentWatermarks.GivenUpThrough(agentPath, refused.RefusedThrough);
+            abandonAt = Math.Min(refused.RefusedThrough, completeBefore);
         }
 
         progress?.Report(new SubagentFinished(agentId, agentLines));

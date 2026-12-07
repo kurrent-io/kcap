@@ -50,11 +50,12 @@ internal sealed class SubagentWatermarks(HttpClient http, string baseUrl, TimePr
     public Task AbandonAsync(string sessionId, string agentId, int refusedThrough, CancellationToken ct) =>
         refusedThrough > 0 ? ledger.RecordAsync(http, baseUrl, sessionId, refusedThrough, ct, agentId: agentId, finished: true) : Task.CompletedTask;
 
-    /// <summary>The lines a give-up covers: the refused batch, short of a last record still being written, which a later
-    /// pass sends once it is complete. None when the file cannot be read, so nothing is marked.</summary>
-    internal static int GivenUpThrough(string path, int refusedThrough) {
+    /// <summary>The complete lines a transcript holds before a delivery reads it, which bound what a give-up may cover: a
+    /// last record still being written is left for a later pass to send once it is complete. None when the file cannot be
+    /// read, so a give-up marks nothing.</summary>
+    internal static int CompleteLinesBefore(string path) {
         try {
-            return Math.Min(refusedThrough, CountCompleteLines(path));
+            return CountCompleteLines(path);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
             return 0;
         }

@@ -425,6 +425,59 @@ public class SubagentChildPassTests : IDisposable {
         await Assert.That(AgentLines(Lost)).IsEquivalentTo(Enumerable.Range(100, 150));
     }
 
+    /// <summary>A give-up covers only the lines that were complete before the refused batch was read. A record its writer
+    /// finished while that batch was posted is sent by the next pass.</summary>
+    [Test]
+    public async Task A_record_finished_while_its_refused_batch_was_posted_is_sent_by_the_next_pass() {
+        StubHooks();
+        var sessionPath = await WriteSessionAsync(Lost);
+        var child = Path.Combine(Path.ChangeExtension(sessionPath, null), "subagents", $"agent-{Lost}.jsonl");
+        await File.WriteAllTextAsync(child, string.Join("\n", Enumerable.Range(0, 3).Select(i =>
+            $$$"""{"type":"user","timestamp":"2026-03-15T10:00:00Z","message":{"content":"a{{{i}}}"}}""")));
+        File.SetLastWriteTimeUtc(child, LongAgo);
+        _server.Given(Request.Create().WithPath("/hooks/transcript").UsingPost().WithBody(new JsonPartialMatcher($$"""{"agent_id":"{{Lost}}"}""")))
+            .AtPriority(1).RespondWith(Response.Create().WithStatusCode(500).WithBody("""{"processed":0,"failed":1}"""));
+        StubWatermarks("s1", new Dictionary<string, int?> { [Lost] = null });
+
+        // The writer finishes the record while the batch holding it is on its way to the server.
+        using var finishing = new HttpClient(new FinishOnTranscriptPost(child));
+        using var client    = new HttpClient();
+        Task<int> Pass(HttpClient http, TranscriptImportLedger ledger) => SessionImporter.ImportChildrenAsync(
+            http, _server.Url!, sessionPath, "s1", new SessionMetadata(), encodedCwd: null, TimeProvider.System, HarnessId.Claude,
+            canonical: null, new SubagentWatermarks(http, _server.Url!, TimeProvider.System, ledger), giveUpOnRefusal: _ => true,
+            codexDescendants: null, progress: null, CancellationToken.None);
+
+        // A resume, which posts the stop whatever the file did; the child-only pass would leave a child that just wrote alone.
+        var first = TranscriptImportLedger.Load(Config.Root);
+        await SessionImporter.ImportSessionAsync(
+            finishing, _server.Url!, sessionPath, "s1", new SessionMetadata(), encodedCwd: null, TimeProvider.System,
+            startLine: 1, strict: true, ledger: first, giveUpOnRefusal: _ => true);
+        first.Save();
+        await Assert.That(Agents("/hooks/subagent-stop")).IsEquivalentTo([Lost]);
+
+        _server.ResetMappings();
+        _server.ResetLogEntries();
+        StubHooks();
+        StubWatermarks("s1", new Dictionary<string, int?> { [Lost] = null });
+        File.SetLastWriteTimeUtc(child, LongAgo);
+        await Pass(client, TranscriptImportLedger.Load(Config.Root));
+
+        await Assert.That(AgentLines(Lost)).IsEquivalentTo([2]);
+    }
+
+    sealed class FinishOnTranscriptPost(string path) : DelegatingHandler(new HttpClientHandler()) {
+        bool _finished;
+
+        protected override Task<HttpResponseMessage> SendAsync(HttpRequestMessage request, CancellationToken ct) {
+            if (!_finished && request.RequestUri?.AbsolutePath == "/hooks/transcript") {
+                File.AppendAllText(path, "\n");
+                _finished = true;
+            }
+
+            return base.SendAsync(request, ct);
+        }
+    }
+
     /// <summary>A subagent written moments ago may still be running, and an imported stop would end it early.</summary>
     [Test]
     public async Task The_child_pass_leaves_a_subagent_still_being_written_to_the_live_recorder() {
