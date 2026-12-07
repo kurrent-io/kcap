@@ -458,6 +458,18 @@ public class RemoteSessionViewSmokeTests {
         await Assert.That(fixture.Launch.Requests.Single().Resume).IsEqualTo(new ResumeLaunchPayload("s1", HandoffComposerFixture.Checkout));
     }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
 
+    /// <summary>The tooltips open only on hover, so assistive technology reads what each choice does from the buttons.</summary>
+    [Test]
+    public Task Resume_and_Hand_off_each_announce_what_they_do() => WithHandoffAsync(async (host, _, view) => {
+        await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.ResumeOffered, "resume offered");
+
+        var resume = ControlAutomationPeer.CreatePeerForElement(Named<Button>(view, "ResumeButton")).GetHelpText();
+        var handoff = ControlAutomationPeer.CreatePeerForElement(Named<Button>(view, "HandoffButton")).GetHelpText();
+
+        await Assert.That(resume).Contains("Carry on in this session");
+        await Assert.That(handoff).Contains("Start a new session").And.Contains("agent, model and permissions");
+    }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
+
     const string ManagedWorktree = HandoffComposerFixture.Checkout + "/.capacitor/worktrees/warm-drum";
 
     [Test]
