@@ -29,6 +29,8 @@ public sealed record ResumeLedgerEntry(
     // runtime's own answers, null in an entry written before the runtime started or by an older daemon.
     bool? HasTerminal = null,
     string? TranscriptFormat = null,
+    // Null until the transcript is found, which for a discovered one is after the runtime starts.
+    string? TranscriptPath = null,
     // A flow participant's resume shape; null for an interactive agent.
     ParticipantResume? Participant = null,
     // The daemon epochs this agent was launched under and now runs under: an end from a process of an

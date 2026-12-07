@@ -78,8 +78,8 @@ sealed class FakeInboxApi : IInboxApi {
         return prefs;
     }
 
-    public async Task<bool> PutPrefAsync(string type, bool enabled, bool slackEnabled, CancellationToken ct) {
-        Calls.Add($"pref {type} {enabled} {slackEnabled}");
+    public async Task<bool> PutPrefAsync(string type, bool enabled, bool? appEnabled, bool slackEnabled, CancellationToken ct) {
+        Calls.Add($"pref {type} {enabled} {appEnabled?.ToString() ?? "-"} {slackEnabled}");
         if (PutGate is { } gate) await gate.Task;
         return true;
     }

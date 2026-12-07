@@ -30,7 +30,7 @@ public class ConfigMutatorDurabilityTests {
 
         var x    = Path.Combine(Config.Directory, "x");
         var y    = Path.Combine(x, "y");
-        var root = new ConfigRoot(Path.Combine(y, "z"));
+        var root = new ConfigRoot(Path.Combine(y, "z"), ManagedSource.None);
         var path = AppConfig.GetConfigPath(root);
         var hits = new List<string>();
 

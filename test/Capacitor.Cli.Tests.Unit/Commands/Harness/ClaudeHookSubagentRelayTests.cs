@@ -116,6 +116,19 @@ public class ClaudeHookSubagentRelayTests {
         await Assert.That(Relayed(bridge, "/tok/claude/input-wait")!["waiting"]!.GetValue<bool>()).IsTrue();
     }
 
+    /// A mod's own tool call is no sign of the subagent's: only the subagent's own hooks report it alive.
+    [Test]
+    [Arguments("PreToolUse")]
+    [Arguments("PostToolUse")]
+    public async Task A_mods_own_tool_call_reports_no_subagent(string eventName) {
+        using var bridge = Bridge();
+
+        var exit = await RunAsync(HostedOn(bridge), eventName, toolUseId: "toolu_plugin_c02b96932e0f4defa76e141759bdb56c");
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(bridge.LogEntries.Count).IsEqualTo(0);
+    }
+
     /// Without the hosted agent id nothing identifies the session to a daemon.
     [Test]
     public async Task An_unhosted_subagent_hook_relays_nothing() {

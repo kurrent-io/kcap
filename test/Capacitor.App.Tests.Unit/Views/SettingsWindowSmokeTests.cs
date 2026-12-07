@@ -17,11 +17,13 @@ using Capacitor.App.Services.Onboarding;
 using Capacitor.App.ViewModels;
 using Capacitor.App.Views;
 using Capacitor.Cli.Core.Accounts;
+using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Setup;
+using Capacitor.Cli.Core.Telemetry;
 using NSubstitute;
 using TUnit.Assertions.Enums;
 
@@ -920,9 +922,40 @@ public class SettingsWindowSmokeTests {
         }
     });
 
+    /// <summary>The usage-data switch reaches a screen reader as a checkbox with its state, not as a plain button, and
+    /// toggling it through its automation peer changes the setting.</summary>
+    [Test]
+    public Task The_usage_data_switch_is_a_checkbox_to_assistive_technology() => AvaloniaSession.RunOnUiAsync(async () => {
+        ConfigMutator.Mutate(Config.Root, c => c with { Profiles = new() {
+            ["work"] = new Profile { ServerUrl = "https://work.example" }
+        } });
+        var probe = TelemetryProbe.Start(TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl), Config.Root);
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, probe.Telemetry);
+        var privacy = new PrivacySettingsViewModel(probe.Telemetry, Config.Root, new UsageDataNotice(probe.Telemetry, Config.Root));
+        using var notifications = new NotificationSettingsService(Config.PathTo("notifications.json"));
+        using var vm = MakeViewModel(notifications, privacy: privacy);
+        var window = new SettingsWindow { DataContext = vm };
+        try {
+            window.Show();
+            Click(window, window.FindControl<TabItem>("UsageDataTab")!);
+            var peer = ControlAutomationPeer.CreatePeerForElement(window.FindControl<ToggleSwitch>("UsageDataSwitch")!);
+
+            await Assert.That(peer.GetAutomationControlType()).IsEqualTo(AutomationControlType.CheckBox);
+            await Assert.That(peer.GetName()).IsEqualTo("Send usage data");
+            var toggle = peer.GetProvider<IToggleProvider>()!;
+            await Assert.That(toggle.ToggleState).IsEqualTo(ToggleState.On);
+
+            toggle.Toggle();
+            Settle(window);
+
+            await Assert.That(privacy.SendUsageData).IsFalse();
+            await Assert.That(toggle.ToggleState).IsEqualTo(ToggleState.Off);
+        } finally { window.Close(); }
+    });
+
     SettingsViewModel MakeViewModel(NotificationSettingsService notifications, IDesktopNotificationAccess? access = null,
             HarnessesSettingsViewModel? harnesses = null, CaptureSettingsViewModel? capture = null, AboutSettingsViewModel? about = null,
-            AppearanceSettingsViewModel? appearance = null) {
+            AppearanceSettingsViewModel? appearance = null, PrivacySettingsViewModel? privacy = null) {
         var service = new FakeDaemonClientService();
         service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, ["settings/1"]));
         service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap());
@@ -930,7 +963,7 @@ public class SettingsWindowSmokeTests {
             service, new ScriptedLocalControlOps(), (_, _) => Task.FromResult(false),
             (_, _) => Task.FromResult<MutationOutcome>(new MutationOutcome.Succeeded()),
             (_, _) => Task.FromResult(false), _ => Task.FromResult(false), true, Task.CompletedTask,
-            (_, _) => Task.FromResult(true), notificationSettings: notifications, notificationAccess: access, harnesses: harnesses, capture: capture) { About = about, Appearance = appearance };
+            (_, _) => Task.FromResult(true), notificationSettings: notifications, notificationAccess: access, harnesses: harnesses, capture: capture) { About = about, Appearance = appearance, Privacy = privacy };
     }
 
     static async Task WaitUntilAsync(Func<bool> ready) {

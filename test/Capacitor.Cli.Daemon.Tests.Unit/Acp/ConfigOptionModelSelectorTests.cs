@@ -170,8 +170,5 @@ public class ConfigOptionModelSelectorTests {
         await innerCts.CancelAsync();
 
         await Assert.That(async () => await selectTask.WaitAsync(HangGuard)).Throws<OperationCanceledException>();
-
-        // Release the fake's held response so the harness can tear down cleanly.
-        h.Fake.HoldSetConfigOptionResponse.TrySetResult();
     }
 }

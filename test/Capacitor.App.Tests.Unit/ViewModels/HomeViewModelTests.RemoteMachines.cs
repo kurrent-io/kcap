@@ -29,7 +29,7 @@ public partial class HomeViewModelTests {
             ]);
             using var vm = new HomeViewModel(
                 daemon, new AppStateStore(path), new RecordingLaunchClient(), Known(), TimeProvider.System,
-                daemons: remote.Daemons, viewerId: _ => Task.FromResult<string?>("u1"), localMachineId: "m1");
+                daemons: remote.Daemons, viewerId: _ => Task.FromResult<string?>("u1"), localMachineId: () => "m1");
 
             var options = await vm.ListMachinesAsync();
 
@@ -290,7 +290,7 @@ public partial class HomeViewModelTests {
             ]);
             using var vm = new HomeViewModel(
                 daemon, new AppStateStore(path), new RecordingLaunchClient(), Known(), TimeProvider.System,
-                daemons: remote.Daemons, viewerId: _ => Task.FromResult<string?>("u1"), localMachineId: "m1");
+                daemons: remote.Daemons, viewerId: _ => Task.FromResult<string?>("u1"), localMachineId: () => "m1");
             await vm.SelectMachineAsync(daemon.DaemonName, isLocal: false);
 
             remote.DaemonsSubject.OnNext([

@@ -434,7 +434,7 @@ internal sealed partial class LocalPermissionBridge(
                 if (admitted) _inFlight++;
             }
             if (!admitted) {
-                try { context.Response.StatusCode = 503; context.Response.Close(); } catch { /* peer gone */ }
+                try { Close(context, 503); } catch { /* peer gone */ }
                 continue;
             }
             // CancellationToken.None on the Task.Run scheduling token, deliberately: a delegate
@@ -479,8 +479,7 @@ internal sealed partial class LocalPermissionBridge(
                         return;
                     }
                 }
-                context.Response.StatusCode = 404;
-                context.Response.Close();
+                Close(context, 404);
                 return;
             }
 
@@ -504,8 +503,7 @@ internal sealed partial class LocalPermissionBridge(
                     if (apiPath is not null) {
                         if (!_reviewerTokens.TryGetValue(submitToken, out var submitGrant) ||
                             submitGrant.SubmitForwarder is not { } forward) {
-                            context.Response.StatusCode = 404;
-                            context.Response.Close();
+                            Close(context, 404);
 
                             return;
                         }
@@ -515,8 +513,7 @@ internal sealed partial class LocalPermissionBridge(
 
                         var submitBody = await ReadCappedBodyAsync(context.Request.InputStream, MaxSubmitBodyBytes, ct);
                         if (submitBody is null) {
-                            context.Response.StatusCode = 413;
-                            context.Response.Close();
+                            Close(context, 413);
 
                             return;
                         }
@@ -571,8 +568,7 @@ internal sealed partial class LocalPermissionBridge(
             if (path is null
              || !path.EndsWith(PathSuffix, StringComparison.Ordinal)
              || context.Request.HttpMethod != "POST") {
-                context.Response.StatusCode = 404;
-                context.Response.Close();
+                Close(context, 404);
 
                 return;
             }
@@ -584,8 +580,7 @@ internal sealed partial class LocalPermissionBridge(
             var firstSlash = trimmed.IndexOf('/');
 
             if (firstSlash <= 0) {
-                context.Response.StatusCode = 404;
-                context.Response.Close();
+                Close(context, 404);
 
                 return;
             }
@@ -595,8 +590,7 @@ internal sealed partial class LocalPermissionBridge(
             var isReviewer = _reviewerTokens.TryGetValue(token, out var reviewerGrant);
 
             if (!isShared && !isReviewer) {
-                context.Response.StatusCode = 404;
-                context.Response.Close();
+                Close(context, 404);
 
                 return;
             }
@@ -606,8 +600,7 @@ internal sealed partial class LocalPermissionBridge(
             var vendor     = afterToken.Length > PathSuffix.Length ? afterToken[..^PathSuffix.Length] : "";
 
             if (vendor is not ("claude" or "codex")) {
-                context.Response.StatusCode = 404;
-                context.Response.Close();
+                Close(context, 404);
 
                 return;
             }
@@ -854,8 +847,7 @@ internal sealed partial class LocalPermissionBridge(
             if (permissionRequest) _refusals.MarkAllIncomplete();
 
             try {
-                context.Response.StatusCode = 500;
-                context.Response.Close();
+                Close(context, 500);
             } catch {
                 /* response already closed */
             }
@@ -864,8 +856,7 @@ internal sealed partial class LocalPermissionBridge(
         // Which session was refused is unknown here, so every session loses its complete mark.
         void RejectPermissionRequest(int status) {
             if (permissionRequest) _refusals.MarkAllIncomplete();
-            context.Response.StatusCode = status;
-            context.Response.Close();
+            Close(context, status);
         }
     }
 
@@ -958,7 +949,9 @@ internal sealed partial class LocalPermissionBridge(
 
     async Task RelaySettlementAsync(PermissionPendingDto pending, string serverRequestId, PermissionSettlement settlement) {
         if (settlement.Source == PermissionSettlements.SourceServer) return;
-        var outcome = await server.RespondToPermissionAsync(pending.SessionId, serverRequestId, settlement.Decision);
+        var outcome = settlement.Source == PermissionSettlements.SourceApp
+            ? await server.RespondToPermissionAsync(pending.SessionId, serverRequestId, settlement.Decision)
+            : await server.SettleAsync(pending.SessionId, serverRequestId, settlement.Decision, settlement.Source);
         switch (outcome.Kind) {
             case ServerConnection.RespondOutcomeKind.NotPending:
                 LogServerNoLongerHeld(logger, pending.RequestId, settlement.Decision.Behavior);
@@ -1336,7 +1329,11 @@ internal sealed partial class LocalPermissionBridge(
     static string? Str(JsonObject? node, string field) =>
         node?[field] is JsonValue v && v.TryGetValue<string>(out var s) ? s : null;
 
+    // Drops the connection: the request body may be unread, and on the managed (Linux/macOS)
+    // HttpListener an unread body on a kept-alive connection is parsed as the next request, which
+    // the listener itself answers 400.
     static void Close(HttpListenerContext context, int status) {
+        context.Response.KeepAlive  = false;
         context.Response.StatusCode = status;
         context.Response.Close();
     }

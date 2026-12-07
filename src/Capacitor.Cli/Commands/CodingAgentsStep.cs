@@ -1799,6 +1799,10 @@ internal static class CodingAgentsStep {
                     writeLine($"  [dim]· {Markup.Escape(PluginCommand.CopilotToolSearchOffLine(paths.CopilotSettingsPath))}[/]");
 
                 return false;
+            case SettingsEdit.Failed when CopilotToolSearch.IsTurnedOff(paths.CopilotSettingsPath):
+                writeLine($"  [yellow]⚠[/] {Markup.Escape(PluginCommand.CopilotToolSearchMarkerLine(paths.CopilotSettingsPath))}");
+
+                return false;
             default:
                 writeLine($"  [yellow]⚠[/] Could not turn on Copilot tool search in {Markup.Escape(paths.CopilotSettingsPath)}; run `copilot config toolSearch true` to turn it on.");
 

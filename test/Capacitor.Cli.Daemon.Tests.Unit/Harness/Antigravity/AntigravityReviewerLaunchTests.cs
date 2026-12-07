@@ -77,7 +77,7 @@ public class AntigravityReviewerLaunchTests {
             string[]? mcpAllowlist = null, IReadOnlyList<AcpMcpServerSpec>? mcpServers = null,
             bool isReview = false, bool? brokeredResultDelivery = null,
             string? effort = null,
-            string? flowResultCapabilityUrl = CapabilityUrl) => new(
+            string? flowResultCapabilityUrl = CapabilityUrl, string? resume = null) => new(
         AgentId: "agent-1", Vendor: "antigravity", SourceRepoPath: "/repo",
         Worktree: new WorktreeInfo(Path: "/abs/wt", Branch: "b", SourceRepo: "/repo"),
         Prompt: "review this",
@@ -91,7 +91,8 @@ public class AntigravityReviewerLaunchTests {
         McpServers: mcpServers,
         RequiresBrokeredResultDelivery: brokeredResultDelivery ?? isReviewFlow,
         FlowResultCapabilityUrl: flowResultCapabilityUrl,
-        ActivityClock: clock);
+        ActivityClock: clock,
+        ResumeSessionId: resume);
 
     /// <summary>Shape-accurate stand-in for the reviewer grant's own URL (loopback + 32 hex chars),
     /// so nothing here passes on a value the bridge would never mint.</summary>
@@ -120,6 +121,20 @@ public class AntigravityReviewerLaunchTests {
             "--print-timeout", "600s",
             "--model", "gemini-3.5-flash"
         ]));
+    }
+
+    /// <summary>agy fails a launch whose model id names one effort and <c>--effort</c> another, and saved
+    /// picks and daemon config still carry suffixed ids.</summary>
+    [Test]
+    [Arguments("gemini-4-neon-medium", "high", "gemini-4-neon")]
+    [Arguments("gemini-4-neon-medium", null, "gemini-4-neon-medium")]
+    [Arguments("gemini-4-neon", "xhigh", "gemini-4-neon")]
+    [Arguments("gemini-pro-orchestrator-neon", "low", "gemini-pro-orchestrator-neon")]
+    public async Task A_chosen_effort_replaces_the_one_the_model_id_names(string model, string? effort, string passed) {
+        var argv = AntigravityHostedAgentRuntimeFactory.BuildTurnPsi(
+            EnabledConfig(), Ctx(model: model, effort: effort), conversationId: null, home: HomePath, windowsHost: false).ArgumentList;
+
+        await Assert.That(argv[argv.IndexOf("--model") + 1]).IsEqualTo(passed);
     }
 
     [Test]
@@ -608,10 +623,10 @@ public class AntigravityReviewerLaunchTests {
     }
 
     /// <summary>On a mac host each turn finds the user's keychains in its private home, which is where agy
-    /// keeps its sign-in, and disposing the launch removes the home without touching what the link pointed at.</summary>
+    /// keeps its sign-in, and releasing the agent removes the home without touching what the link pointed at.</summary>
     [Test]
     [RunOn(OS.Linux | OS.MacOs)]
-    public async Task On_a_mac_host_a_turn_signs_in_from_the_user_keychains_and_disposal_leaves_them() {
+    public async Task On_a_mac_host_a_turn_signs_in_from_the_user_keychains_and_release_leaves_them() {
         using var user     = new TempDir("kc");
         var       keychain = user.CreateFile(["Library", "Keychains", "login.keychain-db"], "kc");
         var       config   = EnabledConfig();
@@ -619,15 +634,16 @@ public class AntigravityReviewerLaunchTests {
 
         var seen = new List<string>();
         var spy  = new SpyTurnSource();
-        var start = await Factory(config, (spawn, ct) => {
+        var factory = Factory(config, (spawn, ct) => {
                     var linked = Path.Combine(spawn.Psi.Environment["HOME"]!, "Library", "Keychains", "login.keychain-db");
                     if (File.Exists(linked)) seen.Add(File.ReadAllText(linked));
                     return spy.SpawnAsync(spawn, ct);
-                }, macHost: true)
-            .StartAsync(Ctx(isReviewFlow: false), CancellationToken.None).WaitAsync(HangGuard);
+                }, macHost: true);
+        var start = await factory.StartAsync(Ctx(isReviewFlow: false), CancellationToken.None).WaitAsync(HangGuard);
         var home = spy.Spawns[0].Environment["HOME"]!;
 
         await start.Runtime.DisposeAsync();
+        factory.ReleaseResumeState("agent-1");
 
         await Assert.That(seen).IsEquivalentTo(["kc"]);
         await Assert.That(Directory.Exists(home)).IsFalse();
@@ -1421,6 +1437,66 @@ public class AntigravityReviewerLaunchTests {
 
         await Assert.That(home).IsNotNull();
         await Assert.That(Directory.Exists(home!)).IsFalse();
+    }
+
+    // ── restart resume ────────────────────────────────────────────────────────────────────────────
+
+    /// <summary>agy keeps a conversation under <c>HOME</c>, so a resume reopens it only by running in the home the
+    /// agent's last launch used: that home outlives its runtime, and the resume's first turn names the conversation.</summary>
+    [Test]
+    public async Task A_resume_runs_in_the_home_the_agent_left_and_reopens_its_conversation() {
+        var config  = EnabledConfig();
+        var spy     = new SpyTurnSource();
+        var factory = Factory(config, spy.SpawnAsync);
+
+        var first = await factory.StartAsync(Ctx(isReviewFlow: false), CancellationToken.None).WaitAsync(HangGuard);
+        var home  = spy.Spawns[0].Environment["HOME"]!;
+        File.WriteAllText(Path.Combine(home, "conversation.db"), "turn 1");
+        await first.Runtime.DisposeAsync();
+
+        var reopened = await factory.StartAsync(Ctx(isReviewFlow: false, resume: FixedConversationId), CancellationToken.None)
+            .WaitAsync(HangGuard);
+        await using var resumed = reopened.Runtime;
+        await Assert.That(reopened.Transcript!.Reopened).IsTrue();
+        reopened.Transcript.ReleaseFirstTurn();
+        await SpawnedAtLeast(spy, 2);
+
+        var turn = spy.Spawns[1];
+        await Assert.That(turn.Environment["HOME"]).IsEqualTo(home);
+        await Assert.That(File.ReadAllText(Path.Combine(home, "conversation.db"))).IsEqualTo("turn 1");
+
+        var i = turn.ArgumentList.IndexOf("--conversation");
+        await Assert.That(i).IsGreaterThanOrEqualTo(0);
+        await Assert.That(turn.ArgumentList[i + 1]).IsEqualTo(FixedConversationId);
+    }
+
+    /// <summary>A resume with no conversation to reopen fails before spawning anything, so the orchestrator continues
+    /// the agent under a new id instead of starting a fresh conversation in its name.</summary>
+    [Test]
+    public async Task A_resume_whose_home_is_gone_fails_before_spawning() {
+        var spy = new SpyTurnSource();
+
+        var failure = await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            Factory(EnabledConfig(), spy.SpawnAsync).StartAsync(Ctx(isReviewFlow: false, resume: FixedConversationId), CancellationToken.None)
+                .WaitAsync(HangGuard));
+
+        await Assert.That(failure!.Message).StartsWith("antigravity_resume_home_missing:");
+        await Assert.That(spy.Spawns).IsEmpty();
+    }
+
+    /// <summary>A first launch that fails leaves nothing to resume, so its home goes. A resume cannot fail here: its
+    /// turn waits for the orchestrator's release.</summary>
+    [Test]
+    public async Task A_failed_first_launch_removes_the_agents_home() {
+        var config = EnabledConfig();
+        var home   = AntigravityAgentHome.PathFor(AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(config), "agent-1");
+
+        var factory = Factory(config, (_, _) => Task.FromResult<IAgyTurnProcess>(new DyingTurnProcess(null)));
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() =>
+            factory.StartAsync(Ctx(isReviewFlow: false), CancellationToken.None).WaitAsync(HangGuard));
+
+        await Assert.That(Directory.Exists(home)).IsFalse();
     }
 
     /// <summary>A turn child that prints an auth error and exits — no <c>init</c>, so the conversation

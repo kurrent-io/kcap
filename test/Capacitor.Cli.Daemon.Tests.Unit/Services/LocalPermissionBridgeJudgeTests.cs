@@ -1,5 +1,5 @@
+using Capacitor.Cli.Core.Config;
 using TUnit.Assertions.Enums;
-using System.Net.Http.Json;
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Http;
@@ -62,7 +62,7 @@ public class LocalPermissionBridgeJudgeTests {
                 () => Task.FromResult(new AuthAttempt(new HttpClient(), AuthStatus.NoAuthRequired)), Judge.Url, TimeProvider.System);
             Bridge = new LocalPermissionBridge(Server, NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance,
                 TimeProvider.System, Broker, new PermissionDecisionLog(Tmp.Path, NullLogger.Instance), gateway,
-                new ConfigRoot(Tmp.CreateDir("config").Path)) {
+                new ConfigRoot(Tmp.CreateDir("config").Path, ManagedSource.None)) {
                 AttributeHandler = a => a.AgentId switch {
                     "agent-1"          => new AttributedAgent("agent-1", Governed, approvalsReviewer, BridgedSinceStart: bridgedSinceStart),
                     "agent-ungoverned" => new AttributedAgent("agent-ungoverned", Ungoverned, BridgedSinceStart: bridgedSinceStart),

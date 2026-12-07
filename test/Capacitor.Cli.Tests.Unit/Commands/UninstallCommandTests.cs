@@ -1610,7 +1610,7 @@ public class UninstallCommandTests {
         public StringWriter Out { get; } = new();
         public StringWriter Err { get; } = new();
 
-        public ConfigRoot Root     => new(ConfigDir);
+        public ConfigRoot Root     => new(ConfigDir, ManagedSource.None);
         public UserHome   UserHome => new(Home);
 
         public static Task<Fixture> CreateAsync() {

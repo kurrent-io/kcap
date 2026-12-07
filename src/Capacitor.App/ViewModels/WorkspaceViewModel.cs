@@ -261,7 +261,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             ComposerPickers? pickers = null,
             Func<bool>? inAppPages = null, IObservable<SessionModelCatalog>? models = null,
-            ChatMarks? chatMarks = null) {
+            PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null) {
         AgentId = agentId;
         _drafts = drafts;
         _opener = opener;
@@ -497,7 +497,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                     senders, readings?.Local, readings?.Clock, signInCompleted,
                     handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(sessionIds
                         .Select(sid => HandoffOutcomeReader.CardFor(handoffOutcomes, sid))),
-                    openLink: Artefacts.OpenLink, findMemory: finds, models: models, chatMarks: chatMarks,
+                    openLink: Artefacts.OpenLink, findMemory: finds, models: models, wakeUps: wakeUps, chatMarks: chatMarks,
                     viewerAccess: presence.Select(p => AgentViewerAccess.Unrestricted with { AtTerminal = p.Dto?.Kind == AgentActionService.AttachedKind })
                         .DistinctUntilChanged()) {
                     ShowTerminal = hasTerminal ? () => ActiveTab = WorkspaceTab.Terminal : null,
@@ -588,7 +588,16 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
 
     readonly ComposerDrafts? _drafts;
 
-    public void HandDraftTo(AgentOrigin origin) => _drafts?.Move(AgentOrigin.Local, origin, AgentId);
+    public void HandDraftTo(AgentOrigin origin) {
+        if (_drafts is null) return;
+        // Taken before the move: the move tells this composer its draft is gone, and an emptied box no longer names
+        // the send it showed, so the send's text would land in the moved draft twice.
+        IReadOnlyList<QueuedChatMessage> sends = [];
+        QueuedChatMessage? inComposer = null;
+        if (Chat is { } chat) (sends, inComposer) = chat.TakeUnconfirmedSends();
+        _drafts.Move(AgentOrigin.Local, origin, AgentId);
+        _drafts.Return(origin, AgentId, sends, inComposer);
+    }
 
     /// A subagent's transcript sits beside its parent's on this machine, written as it runs.
     void OpenSubagent(RunRow row) {

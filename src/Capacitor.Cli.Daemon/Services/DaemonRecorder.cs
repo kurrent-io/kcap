@@ -4,6 +4,7 @@ using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.LocalIpc;
@@ -134,10 +135,9 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     public static DaemonRecorder Compose(
             DaemonConfig config, CapacitorServer server, ServerConnection connection, ICapacitorHttpClient http,
             HarnessRegistry harnesses, ILoggerFactory loggers, TimeProvider time) {
-        var logger      = loggers.CreateLogger<DaemonRecorder>();
-        var router      = new GitProviderRouter(time);
-        var accounts    = config.Accounts ?? Core.Accounts.AccountStore.Beside(config.Store);
-        var hookCommand = config.KcapCliPath is { } cli ? GitHookProbe.CommandFor(cli) : null;
+        var logger   = loggers.CreateLogger<DaemonRecorder>();
+        var router   = new GitProviderRouter(time);
+        var accounts = config.Accounts ?? Core.Accounts.AccountStore.Beside(config.Store);
 
         DaemonRecorder? recorder = null;
 
@@ -157,7 +157,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
             },
             (source, log, stop, beat) => new RecorderHousekeeping(
                 source.Recording, source.SkipTitle || !TitlesAllowed(config, logger, source.Recording), parentPid: null,
-                new DaemonRecorderHost(config.ConfigRoot, hookCommand, time, stop, (session, vendor, path) => HandOffTitle(config, logger, session, vendor, path), log),
+                new DaemonRecorderHost(config.ConfigRoot, harnesses.Of<CursorHarness>().Paths, config.KcapCliPath, GitHookProbe.FileIn(config.Home), time, stop, (session, vendor, path) => HandOffTitle(config, logger, session, vendor, path), log),
                 config.ConfigRoot, config.Profiles, harnesses, http, router, time, accounts, config.Home, log, beat) {
                 Carry = post => recorder!.CarryAsync(source.SessionId, post),
             },

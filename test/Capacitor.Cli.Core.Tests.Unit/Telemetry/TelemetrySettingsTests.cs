@@ -96,4 +96,54 @@ public class TelemetrySettingsTests {
         await Assert.That(Unsaved(unsaved, null, ("KCAP_TELEMETRY", "1")).Enabled).IsTrue();
         await Assert.That(Unsaved(unsaved, true, ("DO_NOT_TRACK", "1")).Enabled).IsFalse();
     }
+
+    /// <summary>A dev build or a CI run sends nothing, over a saved opt-in and whatever the edition makes of no
+    /// choice; only KCAP_TELEMETRY turns it on.</summary>
+    [Test]
+    [Arguments(true,  false, null, null, null, false, "dev build")]
+    [Arguments(true,  false, true, null, null, false, "dev build")]
+    [Arguments(true,  false, null, "1",  null, true,  "KCAP_TELEMETRY")]
+    [Arguments(true,  false, null, "0",  null, false, "KCAP_TELEMETRY")]
+    [Arguments(true,  false, null, null, "1",  false, "dev build")]
+    [Arguments(false, true,  null, null, null, false, "ci")]
+    [Arguments(false, true,  true, null, null, false, "ci")]
+    [Arguments(false, true,  null, "1",  null, true,  "KCAP_TELEMETRY")]
+    [Arguments(false, true,  null, null, "1",  false, "ci")]
+    [Arguments(true,  true,  null, null, null, false, "dev build")]
+    public async Task A_dev_build_or_ci_is_off_unless_kcap_telemetry_turns_it_on(
+            bool devBuild, bool ci, bool? persisted, string? kcapTelemetry, string? doNotTrack, bool enabled, string reason) {
+        var env = new Dictionary<string, string?> { ["KCAP_TELEMETRY"] = kcapTelemetry, ["DO_NOT_TRACK"] = doNotTrack };
+
+        foreach (var unsaved in Enum.GetValues<UnsavedConsent>()) {
+            var decision = TelemetrySettings.Resolve(env, persisted, unsaved, new TelemetryHost(devBuild, ci));
+            await Assert.That(decision).IsEqualTo(new TelemetryDecision(enabled, reason));
+        }
+    }
+
+    [Test]
+    [Arguments(false, "1", true)]
+    [Arguments(true, "0", false)]
+    public async Task A_managed_choice_outranks_the_environment_and_the_saved_choice(bool managed, string kcapTelemetry, bool persisted) {
+        var env = new Dictionary<string, string?> { ["KCAP_TELEMETRY"] = kcapTelemetry, ["DO_NOT_TRACK"] = "1" };
+
+        var decision = TelemetrySettings.Resolve(env, persisted, configured: new TelemetryConfigured(managed));
+
+        await Assert.That(decision).IsEqualTo(new TelemetryDecision(managed, TelemetrySettings.ManagedReason));
+    }
+
+    [Test]
+    public async Task A_managed_telemetry_key_is_read_from_the_root() {
+        using var config = new TempConfigRoot();
+        config.Manage("""{"profiles":{"default":{"telemetry":false}}}""");
+
+        await Assert.That(TelemetryConfigured.From(config.Root)).IsEqualTo(new TelemetryConfigured(false));
+    }
+
+    [Test]
+    public async Task A_telemetry_key_in_the_users_own_config_is_not_read() {
+        using var config = new TempConfigRoot();
+        config.CreateFile("config.json", """{"version":3,"profiles":{"default":{"telemetry":false}}}""");
+
+        await Assert.That(TelemetryConfigured.From(config.Root)).IsEqualTo(default(TelemetryConfigured));
+    }
 }

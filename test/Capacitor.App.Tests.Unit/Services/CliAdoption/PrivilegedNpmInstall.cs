@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.App.Services;
 using Capacitor.App.Services.CliAdoption;
 using Capacitor.Cli.Core;
@@ -47,7 +48,7 @@ internal sealed record PrivilegedNpmInstall(string Scope, string Sibling, IReadO
     /// <summary>Each package must still hold its own name and the recorded version. The homes folder is the test's
     /// own, empty unless a test puts a launch agent in it.</summary>
     public PrivilegedSpec Spec(TempDir tmp, TimeSpan? goWait = null, string helper = "helper") {
-        var retirement = new AsideRetirement(new ConfigRoot(tmp.CreateDir("config")), "cli-adoption-retire");
+        var retirement = new AsideRetirement(new ConfigRoot(tmp.CreateDir("config"), ManagedSource.None), "cli-adoption-retire");
         return new PrivilegedSpec(
             Links,
             [.. Packages.Select(p => new PrivilegedEntry(

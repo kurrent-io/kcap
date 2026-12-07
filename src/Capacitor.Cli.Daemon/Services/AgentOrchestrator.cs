@@ -306,6 +306,9 @@ internal record AgentInstance(
     /// registration and every reconnect re-registration (the same instance survives a reconnect).</summary>
     public string RuntimeTransport => Runtime.RuntimeTransport;
 
+    /// <summary><see cref="IHostedAgentRuntime.ResumeTransport"/>: what the resume ledger records.</summary>
+    public string ResumeTransport => Runtime.ResumeTransport;
+
     /// <summary>Single-flight teardown latch — a plain field (not a property) so
     /// <see cref="System.Threading.Interlocked.CompareExchange(ref int,int,int)"/> can gate it. Exactly
     /// one teardown runs even if the launch-catch and the read-loop's finally race.</summary>
@@ -1174,8 +1177,13 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// <see cref="AttachmentStore.SweepOrphans"/>'s live-agent check, same hash as the journal stem. An
     /// agent the loaded resume ledger names, or one whose files a ledgered continuation still uses, is
     /// live too: the sweep runs before any of them publishes.
-    internal bool IsLiveAttachmentStem(string stem) =>
+    internal bool IsLiveAgentStem(string stem) =>
         _agents.Keys.Concat(_ledgerAgentIds).Any(id => AgentFileNames.For(id) == stem);
+
+    /// The boot sweep's check for vendor resume state, which only the agent itself reopens: a continuation's
+    /// predecessor is not kept for it.
+    internal bool IsResumableAgentStem(string stem) =>
+        _agents.Keys.Concat(_ledgerOwnIds).Any(id => AgentFileNames.For(id) == stem);
 
     /// Mutation FIRST, Pulse() second — always (a pulse published before its mutation lets a
     /// subscriber read the new version, snapshot the OLD state, and wait forever). These
@@ -3619,8 +3627,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // StartAcpForwardingAsync itself still enforces the load-bearing ordering (bind strictly
             // after RegisterAgentAsync above, strictly before any AcpSessionEvents) by awaiting the
             // bind before constructing the forwarder.
-            // A private agent records nothing, so there is no acceptance to wait for.
-            if (isPrivate && start.Transcript is { Reopened: true } privateTranscript) privateTranscript.ReleaseFirstTurn();
+            // A private or refused agent records nothing, so there is no acceptance to wait for.
+            if ((isPrivate || agent.RegistrationRefused) && start.Transcript is { Reopened: true } unrecorded) unrecorded.ReleaseFirstTurn();
 
             // A refused agent keeps running with nothing sent, so a held first turn goes out without the claim.
             if (agent.RegistrationRefused && start.Runtime.RequiresSourceClaimBeforeFirstTurn) _ = BeginRefusedFirstTurnAsync(agent, start.Runtime);
@@ -3646,6 +3654,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                         : StartAcpForwardingAsync(agent, transcript, cmd.Vendor, acpCts),
                     refused: () => {
                         SettleUnboundTranscript(agent, transcript);
+
+                        // Nothing will accept a refused agent's events, and it keeps running.
+                        if (transcript.Reopened && !deferFirstTurn) transcript.ReleaseFirstTurn();
 
                         return deferFirstTurn ? BeginRefusedFirstTurnAsync(agent, start.Runtime) : Task.CompletedTask;
                     });
@@ -3788,7 +3799,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // a shutdown, not by failing.
             if (resume is null || ex is not OperationCanceledException)
                 await LaunchFailedUnlessPrivateAsync(isPrivate, agentId,
-                    cancel.IsCancellationRequested ? LaunchCancelledReason : AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex));
+                    cancel.IsCancellationRequested ? LaunchCancelledReason : AcpHostedAgentRuntimeFactory.DescribeLaunchFailure(ex),
+                    LaunchFailureDetails.From(ex));
 
             // A pre-insert failure: the worktree, if any, was torn down and no agent was registered;
             // terminal for the sequenced lane.
@@ -4314,7 +4326,9 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                     // worktree, so a startup failure is diagnosable post-mortem (see FailedLaunchLog).
                     PersistFailedLaunchLog(agent, reason);
 
-                    if (!agent.IsServerSilent) _ = _server.LaunchFailedAsync(agent.Id, reason);
+                    // A launch path that claimed the failure before killing the runtime reports it under its own reason.
+                    if (!agent.IsServerSilent && Volatile.Read(ref agent.LaunchFailureVerdictReported) == 0)
+                        _ = _server.LaunchFailedAsync(agent.Id, reason);
                 }
 
                 SetAgentStatus(agent, status);
@@ -6423,6 +6437,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                             try { await acpCts.CancelAsync(); } catch { /* best-effort */ }
                         }
 
+                        // Nothing will accept a refused agent's events, and it keeps running.
+                        if (agent.Runtime is IAcpTranscriptSource { Reopened: true } held && !agent.Runtime.RequiresSourceClaimBeforeFirstTurn)
+                            held.ReleaseFirstTurn();
+
                         // Readiness returns once this pass ends, and a live sink would then mirror under the refused id.
                         if (agent.CloudSink is { } cloud) {
                             try {
@@ -6943,6 +6961,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         if (!keepsResumeState && _launchers.TryGetValue(agent.Vendor, out var launcher)) {
             try { launcher.Cleanup(agent); } catch (Exception ex) { LogCleanupStepFailed(ex, "launcher.Cleanup", agentId); }
         }
+
+        if (!keepsResumeState) ReleaseResumeState(agent.Vendor, agentId);
 
         // Owned worktrees are daemon-created and safe to remove. A borrowed cwd is the
         // user's own checkout (local in-place launch) — NEVER delete it or its branch:

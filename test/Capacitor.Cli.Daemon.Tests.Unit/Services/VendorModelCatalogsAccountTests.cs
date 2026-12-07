@@ -78,6 +78,21 @@ public class VendorModelCatalogsAccountTests {
         await Assert.That(codex.ProbedDirectories).IsEquivalentTo([work, spare]);
     }
 
+    /// A vendor that probes in the background publishes its list through a refresh, which can land while
+    /// a slower vendor still holds startup; startup must not replace it with the older answer it read.
+    [Test]
+    public async Task Startup_keeps_a_list_published_while_it_waited() {
+        var vibe    = new StubCatalogFactory("mistral-vibe", null);
+        var cursor  = new StubCatalogFactory("cursor", [Default]);
+        var config  = new DaemonConfig { SupportedVendors = ["mistral-vibe", "cursor"] };
+        config.VendorModels = new(StringComparer.Ordinal) { ["mistral-vibe"] = [Old] };
+
+        await DaemonRunner.ProbeVendorCatalogsAsync(config, [vibe, cursor], null, CancellationToken.None);
+
+        await Assert.That(config.VendorModels!.Keys).IsEquivalentTo(["mistral-vibe", "cursor"]);
+        await Assert.That(config.VendorModels["mistral-vibe"]).IsEquivalentTo([Old], CollectionOrdering.Matching);
+    }
+
     /// The work account's probe is still running when the account is removed; the answer that arrives
     /// afterwards names an account the snapshot no longer has, so neither it nor the old entry survives.
     [Test]

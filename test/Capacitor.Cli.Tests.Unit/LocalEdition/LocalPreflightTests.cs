@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using TUnit.Core.Enums;
 using System.Runtime.Versioning;
 using System.Runtime.InteropServices;
@@ -17,7 +18,7 @@ public class LocalPreflightTests {
 
     LocalRoot Root => field ??= new(Tmp.PathTo("local"));
 
-    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"));
+    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"), ManagedSource.At(Tmp.PathTo("system", ManagedSource.FileName)));
 
     sealed class FakeService(UnitOwner? owner = null) : ILocalServerService {
         public string Describe => "fake";
@@ -68,7 +69,8 @@ public class LocalPreflightTests {
     [Arguments(true, false, false, Architecture.X64, LocalInstallFailureCode.UnsupportedPlatform)]
     [Arguments(false, true, true, Architecture.X64, LocalInstallFailureCode.MuslUnsupported)]
     [Arguments(false, true, true, Architecture.Arm64, LocalInstallFailureCode.MuslUnsupported)]
-    [Arguments(false, true, false, Architecture.X64, LocalInstallFailureCode.UnsupportedPlatform)]
+    [Arguments(false, true, false, Architecture.X64, null)]
+    [Arguments(false, true, false, Architecture.Arm64, LocalInstallFailureCode.UnsupportedPlatform)]
     [Arguments(false, false, false, Architecture.X64, LocalInstallFailureCode.UnsupportedPlatform)]
     public async Task The_platform_matrix(bool mac, bool linux, bool musl, Architecture arch, LocalInstallFailureCode? expected) {
         var preflight = Preflight(platform: new(mac, linux, musl, arch));
@@ -247,6 +249,16 @@ public class LocalPreflightTests {
     }
 
     [Test]
+    public async Task A_managed_profile_for_another_server_is_refused() {
+        Tmp.CreateFile($"system/{ManagedSource.FileName}", """{"profiles":{"default":{"server_url":"https://corp.example.com"}}}""");
+
+        var failure = await Refusal(() => Preflight().Check(Version));
+
+        await Assert.That(failure.Code).IsEqualTo(LocalInstallFailureCode.OtherServer);
+        await Assert.That(failure.Message).Contains("https://corp.example.com");
+    }
+
+    [Test]
     public async Task A_registry_with_an_active_installation_is_reuse() {
         ActiveRegistry(Root);
         WriteConfig("""{"version":2,"active_profile":"default","profiles":{"default":{"server_url":"http://127.0.0.1:51234"}}}""");
@@ -346,8 +358,23 @@ public class LocalPreflightTests {
     [Arguments(true, false, false, Architecture.Arm64, true)]
     [Arguments(true, false, false, Architecture.X64, false)]
     [Arguments(false, true, false, Architecture.Arm64, false)]
-    public async Task Only_an_Apple_silicon_Mac_or_an_x64_PC_supports_the_local_edition(bool mac, bool linux, bool musl, Architecture arch, bool expected) =>
+    [Arguments(false, true, false, Architecture.X64, true)]
+    [Arguments(false, true, true, Architecture.X64, false)]
+    public async Task Only_an_Apple_silicon_Mac_an_x64_PC_or_x64_glibc_Linux_supports_the_local_edition(bool mac, bool linux, bool musl, Architecture arch, bool expected) =>
         await Assert.That(new LocalPlatform(mac, linux, musl, arch).SupportsLocalEdition).IsEqualTo(expected);
+
+    [Test]
+    public async Task An_x64_Linux_machine_installs_the_linux_bundle_and_an_Arm_one_is_told_it_needs_x64() {
+        var x64 = new LocalPlatform(false, true, false, Architecture.X64);
+        var arm = new LocalPlatform(false, true, false, Architecture.Arm64);
+
+        await Assert.That(x64.Rid).IsEqualTo("linux-x64");
+        await Assert.That(Preflight(platform: x64).Check(Version).Hint).IsEqualTo(PlanHint.Install);
+
+        var refused = await Refusal(() => Preflight(platform: arm).Check(Version));
+        await Assert.That(refused.Code).IsEqualTo(LocalInstallFailureCode.UnsupportedPlatform);
+        await Assert.That(refused.Message).IsEqualTo("There is no Arm build of the local edition for Linux yet; it needs an x64 machine.");
+    }
 
     [Test]
     public async Task An_x64_Windows_PC_installs_the_win_bundle_and_an_Arm_one_is_told_it_needs_x64() {
@@ -385,6 +412,21 @@ public class LocalPreflightTests {
         await Assert.That(failure.Message).Contains("needs a kcap newer than 1.4.0");
         await Assert.That(Preflight(copies: copy).Check(Version).Hint).IsEqualTo(PlanHint.Install);
         await Assert.That(Preflight(platform: windows, copies: copy with { Version = "1.4.1-beta.2.12" }).Check(Version).Hint).IsEqualTo(PlanHint.Install);
+    }
+
+    /// <summary>The newest npm release on the stable channel has no local edition for Linux, so it is refused on Linux
+    /// while a Mac accepts it.</summary>
+    [Test]
+    public async Task On_linux_a_kcap_up_to_the_last_release_without_its_local_edition_is_refused() {
+        var linux = new LocalPlatform(false, true, false, Architecture.X64);
+        var copy  = new ClientCopy(ClientCopyKind.OnPath, "/home/me/.npm-global/bin/kcap", "1.4.1");
+
+        var failure = await Refusal(() => Preflight(platform: linux, copies: copy).Check(Version));
+
+        await Assert.That(failure.Code).IsEqualTo(LocalInstallFailureCode.ClientBelowFloor);
+        await Assert.That(failure.Message).Contains("needs a kcap newer than 1.4.2-beta.7");
+        await Assert.That(Preflight(copies: copy).Check(Version).Hint).IsEqualTo(PlanHint.Install);
+        await Assert.That(Preflight(platform: linux, copies: copy with { Version = "1.4.2-beta.8" }).Check(Version).Hint).IsEqualTo(PlanHint.Install);
     }
 
     [Test]

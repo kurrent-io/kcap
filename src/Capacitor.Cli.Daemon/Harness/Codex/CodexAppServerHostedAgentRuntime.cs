@@ -164,7 +164,7 @@ internal sealed partial class CodexAppServerHostedAgentRuntime : IHostedAgentRun
             ILogger logger, TimeProvider timeProvider, TimeSpan? forwardStallTimeout = null,
             bool emitEnvelopeTranscript = false, bool deferFirstTurn = false,
             string? agentId = null,
-            Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
+            Func<AcpInteractionRequest, CancellationToken, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
             TimeSpan? approvalTimeout = null, TranscriptJournal? journal = null, CodexHostedPolicySeam? policy = null,
             ResolvedAccount? account = null, Action<ResolvedAccount?, ReadingObservation>? postReading = null) {
         _policy      = policy;

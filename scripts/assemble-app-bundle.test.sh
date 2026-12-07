@@ -16,6 +16,8 @@ cmp "$tmp/publish/kcap-desktop" "$bundle/Contents/MacOS/kcap-desktop"
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleExecutable' "$bundle/Contents/Info.plist")" == kcap-desktop ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$bundle/Contents/Info.plist")" == kcap ]]
 [[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$bundle/Contents/Info.plist")" == io.kurrent.kcap ]]
+# kcap web pages hand items to the app through kcap:// links.
+[[ "$(/usr/libexec/PlistBuddy -c 'Print CFBundleURLTypes:0:CFBundleURLSchemes:0' "$bundle/Contents/Info.plist")" == kcap ]]
 test -f "$bundle/Contents/Resources/kcap-icon.icns"
 bash "$here/assert-app-plugin.sh" "$bundle" 1.3.0-beta.7 >/dev/null
 if bash "$here/assemble-app-bundle.sh" "$tmp/publish" "$bundle" 1.3.0-beta.8 >/dev/null 2>&1; then

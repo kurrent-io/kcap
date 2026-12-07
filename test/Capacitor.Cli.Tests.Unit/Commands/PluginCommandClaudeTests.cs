@@ -114,8 +114,24 @@ public class PluginCommandClaudeTests {
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(JsonNode.Parse(File.ReadAllText(settings))!["extraKnownMarketplaces"]!["kcap"]!["source"]!["path"]!.GetValue<string>())
             .IsEqualTo(plugin.Path);
-        await Assert.That(File.ReadAllText(home.PathTo(".gitconfig"))).DoesNotContain("/Users/someone/Applications/kcap.app");
-        await Assert.That(File.ReadAllText(home.PathTo(".gitconfig"))).Contains("/Applications/kcap.app/Contents/MacOS/kcap");
+        await Assert.That(File.ReadAllText(home.PathTo(".config", "kcap", "git-hook.gitconfig"))).DoesNotContain("/Users/someone/Applications/kcap.app");
+        await Assert.That(File.ReadAllText(home.PathTo(".config", "kcap", "git-hook.gitconfig"))).Contains("/Applications/kcap.app/Contents/MacOS/kcap");
+    }
+
+    [Test]
+    public async Task If_installed_refresh_puts_back_a_git_hook_file_the_hook_deleted() {
+        using var home = new TempDir();
+        using var plugin = new TempDir();
+        SetupCommand.InstallPlugin(home.PathTo(".claude", "settings.json"), "/old/marketplace");
+        new GitHookInstaller(new UserHome(home.Path), () => "/Applications/kcap.app/Contents/MacOS/kcap").Install();
+        var hookFile = home.PathTo(".config", "kcap", "git-hook.gitconfig");
+        File.Delete(hookFile);
+        var env = TestEnv(home.Path, plugin.Path) with { ResolveMcpBinaryPath = () => "/Applications/kcap.app/Contents/MacOS/kcap" };
+
+        var exit = await new PluginCommand(env, new WorkingDirectory(home.Path)).HandleAsync(["plugin", "install", "--if-installed"]);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(File.ReadAllText(hookFile)).Contains("/Applications/kcap.app/Contents/MacOS/kcap");
     }
 
     [Test]

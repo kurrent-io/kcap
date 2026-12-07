@@ -96,7 +96,7 @@ public sealed partial class WorkContextViewModel {
     public string? StateLabel => _card.StateKind?.Replace('_', ' ').Trim().ToUpperInvariant() is { Length: > 0 } text ? text : null;
     public bool IsShipped => _card.StateKind == "shipped";
     public bool IsClosed => _card.StateKind == "closed";
-    public string? PartOfTitle => _card.PartOfTitle;
+    public string? PartOfTitle => _card.PartOf?.Title;
     public string? CycleNote => _card.Cycle switch {
         "cyclic"        => "Dependencies form a cycle",
         "indeterminate" => "Dependencies could not be fully resolved",
@@ -321,7 +321,7 @@ public sealed partial class WorkContextViewModel {
             Replace(_contributors, [.. card.Contributors.Select(c => new WorkContextPersonViewModel(c.Name, c.AvatarUrl, c.LastActivityAt, now, c.UserId))],
                 c => (c.UserId, c.Name, c.AvatarUrl, c.LastActivityText));
         }
-        if (!ReferenceEquals(was.BlockedBy, card.BlockedBy)) Replace(_blockedBy, [.. card.BlockedBy], b => b);
+        if (!ReferenceEquals(was.BlockedBy, card.BlockedBy)) Replace(_blockedBy, [.. card.BlockedBy.Select(b => b.Title)], b => b);
 
         if (!string.Equals(was.PrimaryId, card.PrimaryId, StringComparison.Ordinal)) {
             _canOpenWorkItem.OnNext(WorkContextIds.ValidWorkItemId(card.PrimaryId) is not null && _openWorkItem is not null);
@@ -346,7 +346,7 @@ public sealed partial class WorkContextViewModel {
             this.RaisePropertyChanged(nameof(IsShipped));
             this.RaisePropertyChanged(nameof(IsClosed));
         }
-        if (was.PartOfTitle != card.PartOfTitle) this.RaisePropertyChanged(nameof(PartOfTitle));
+        if (was.PartOf?.Title != card.PartOf?.Title) this.RaisePropertyChanged(nameof(PartOfTitle));
         if (was.Cycle != card.Cycle) this.RaisePropertyChanged(nameof(CycleNote));
         if (was.SessionCount != card.SessionCount) this.RaisePropertyChanged(nameof(WhoCountText));
         Issue = _issues.FirstOrDefault();
@@ -404,6 +404,8 @@ public sealed partial class WorkContextViewModel {
         AgentSharing = SessionFactText.AgentSharing(summary?.AgentVisibility);
         _storedBranch = FirstNonBlank(summary?.RepoBranch, summary?.Repositories.FirstOrDefault(r => r.IsPrimary)?.Branch);
         _storedRepository = FirstNonBlank(summary?.Repositories.FirstOrDefault(r => r.IsPrimary)?.RepoName, summary?.RepoName);
+        _storedModel = summary?.Model;
+        if (_dto is { } dto) RefreshHarness(dto);
         if (_isRemote) {
             ResolveBranch();
             if (_dto is not null) ResolveRepository(_dto.RepoPath);

@@ -64,7 +64,7 @@ static class LocalPurge {
             "kcap local uninstall --purge", TimeProvider.System, ct);
         FaultPoints.Hit("purge:after-data");
 
-        var config = new ConfigRoot(details.ConfigDir);
+        var config = new ConfigRoot(details.ConfigDir, ManagedSource.System);
 
         // Profiles first: a hook that still resolves the installation spools what it is refused, and once no profile
         // names it, nothing new resolves it.

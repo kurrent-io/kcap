@@ -20,8 +20,14 @@ static class LocalServerMigration {
     /// <summary>A service installed a moment ago may not have opened its pipe yet.</summary>
     static readonly TimeSpan ServiceWait = TimeSpan.FromSeconds(10);
 
+    public const string MovingToService =
+        "The local server is moving to the Windows service kcap-service and restarts; it is unavailable for about a minute.";
+
+    public const string MovingToTask =
+        "The local server is moving from the Windows service kcap-service back to a Scheduled Task and restarts; it is unavailable for about a minute.";
+
     [SupportedOSPlatform("windows")]
-    public static async Task<LocalServerMove?> ToServiceAsync(LocalRoot root, UserHome home, TimeProvider time) {
+    public static async Task<LocalServerMove?> ToServiceAsync(LocalRoot root, UserHome home, TimeProvider time, Action<string> announce) {
         var pipe        = new WindowsServicePipeClient(time);
         var enrollments = new RegistryLocalServerEnrollmentStore();
         var task        = new LocalServerTaskService(home, time);
@@ -29,18 +35,18 @@ static class LocalServerMigration {
         using var http = ReadinessClient();
 
         return await ToServiceAsync(root, home, time, task, new LocalServerWindowsService(home, time, pipe, enrollments, task), enrollments,
-            () => ServicePipeVerbs.ServesLocalServer(pipe, ServiceWait), WaitReady(http, time), CancellationToken.None);
+            () => ServicePipeVerbs.ServesLocalServer(pipe, ServiceWait), WaitReady(http, time), announce, CancellationToken.None);
     }
 
     [SupportedOSPlatform("windows")]
-    public static async Task<LocalServerMove?> ToTaskAsync(UserHome home, TimeProvider time) {
+    public static async Task<LocalServerMove?> ToTaskAsync(UserHome home, TimeProvider time, Action<string> announce) {
         var enrollments = new RegistryLocalServerEnrollmentStore();
         var task        = new LocalServerTaskService(home, time);
 
         using var http = ReadinessClient();
 
         return await ToTaskAsync(home, time, task, new LocalServerWindowsService(home, time, new WindowsServicePipeClient(time), enrollments, task),
-            enrollments, WaitReady(http, time), CancellationToken.None);
+            enrollments, WaitReady(http, time), announce, CancellationToken.None);
     }
 
     /// <summary>The local installation's lane: no credential, no proxy, no redirect.</summary>
@@ -53,10 +59,11 @@ static class LocalServerMigration {
     /// <summary>Best effort: throws only on cancellation, and leaves a server it could not move under its task.</summary>
     /// <param name="waitReady">Returns once the server answers ready; throws <see cref="LocalLifecycleException"/> when it
     /// does not in time.</param>
+    /// <param name="announce">Told, before a running server is stopped, that it restarts, so the user waits for it.</param>
     /// <returns>What to tell the user, or null when there was nothing to move.</returns>
     public static async Task<LocalServerMove?> ToServiceAsync(LocalRoot root, UserHome home, TimeProvider time, ILocalServerService task,
         LocalServerWindowsService service, ILocalServerEnrollmentStore enrollments, Func<bool> serviceRunsServers,
-        Func<LocalServerUnit, CancellationToken, Task> waitReady, CancellationToken ct) {
+        Func<LocalServerUnit, CancellationToken, Task> waitReady, Action<string> announce, CancellationToken ct) {
         if (enrollments.Read() is not null || Installed(root) is not { } installation) return null;
 
         var unit = LocalServerUnit.ForInstallation(root, installation.Port);
@@ -78,7 +85,10 @@ static class LocalServerMigration {
                     return new($"The Scheduled Task {task.Name(unit)} is not provably this installation's, so the local server stays under it.");
 
                 running = task.Activity(unit) is UnitActivity.Running or UnitActivity.Restarting;
-                if (running) down = time.GetUtcNow();
+                if (running) {
+                    Tell(announce, MovingToService);
+                    down = time.GetUtcNow();
+                }
 
                 service.Install(unit, start: running);
             }
@@ -118,7 +128,7 @@ static class LocalServerMigration {
     /// or nothing would supervise it. A move whose restarted server does not come back is <see cref="LocalServerMove.Failed"/>.</summary>
     /// <returns>What to tell the user, or null when nothing was enrolled.</returns>
     public static async Task<LocalServerMove?> ToTaskAsync(UserHome home, TimeProvider time, ILocalServerService task, LocalServerWindowsService service,
-        ILocalServerEnrollmentStore enrollments, Func<LocalServerUnit, CancellationToken, Task> waitReady, CancellationToken ct) {
+        ILocalServerEnrollmentStore enrollments, Func<LocalServerUnit, CancellationToken, Task> waitReady, Action<string> announce, CancellationToken ct) {
         if (enrollments.Read() is not { } enrollment) return null;
 
         var root = new LocalRoot(enrollment.Root, home);
@@ -137,6 +147,7 @@ static class LocalServerMigration {
         DateTimeOffset down;
 
         using (await LocalUnitLock.AcquireAsync(home, LockWait, time, ct)) {
+            if (!enrollment.Stopped) Tell(announce, MovingToTask);
             down = time.GetUtcNow();
 
             try {
@@ -172,6 +183,13 @@ static class LocalServerMigration {
         }
 
         return new($"{said} It was down for {Seconds(time.GetUtcNow() - down)} and is ready again on {unit.BaseUrl}.");
+    }
+
+    /// <summary>A console that cannot take the notice must not fail a move: the move's own outcome is what the caller reports.</summary>
+    static void Tell(Action<string> announce, string line) {
+        try {
+            announce(line);
+        } catch (IOException) { }
     }
 
     static string Seconds(TimeSpan span) {

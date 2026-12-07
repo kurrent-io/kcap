@@ -19,6 +19,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     readonly Func<string, CancellationToken, Task<bool>> _targetRunning;
     readonly Func<MutationRequest, CancellationToken, Task<MutationOutcome>> _runMutation;
     readonly Func<CancellationToken, Task<MutationOutcome?>>? _moveToWindowsService;
+    readonly Func<bool>? _localServerInstalled;
     readonly Func<LifecyclePrompt, CancellationToken, Task<bool>> _confirm;
     readonly Func<CancellationToken, Task<bool>> _relaunch;
     readonly bool _canRenameOnPlatform;
@@ -58,7 +59,8 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             IDesktopNotificationAccess? notificationAccess = null, ProfilesSettingsViewModel? profiles = null,
             Func<CancellationToken, Task<MutationOutcome?>>? moveToWindowsService = null,
             Func<CancellationToken, Task<ServiceSnapshot?>>? serviceStatus = null,
-            HarnessesSettingsViewModel? harnesses = null, CaptureSettingsViewModel? capture = null) {
+            HarnessesSettingsViewModel? harnesses = null, CaptureSettingsViewModel? capture = null,
+            Func<bool>? localServerInstalled = null) {
         Capture = capture ?? new CaptureSettingsViewModel(settings, appLifetime);
         Harnesses = harnesses;
         _settings = settings;
@@ -67,6 +69,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         _targetRunning = targetRunning;
         _runMutation = runMutation;
         _moveToWindowsService = moveToWindowsService;
+        _localServerInstalled = localServerInstalled;
         _confirm = confirm;
         _relaunch = relaunch;
         _canRenameOnPlatform = canRenameOnPlatform;
@@ -346,6 +349,17 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         private set => this.RaiseAndSetIfChanged(ref field, value);
     }
 
+    public const string LocalServerRestartTitle = "Restarting the local server…";
+
+    public const string LocalServerRestartDetail =
+        "The local server is moving to the Windows service and restarts, so it is unavailable for about a minute. Approve the administrator prompt if Windows asks, then please wait.";
+
+    /// True while the move runs with a local server installed, which the move restarts.
+    public bool LocalServerRestarting {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
     async Task LoadWindowsServiceOfferAsync(Func<CancellationToken, Task<ServiceSnapshot?>> serviceStatus) {
         ServiceSnapshot? snap;
         try {
@@ -367,7 +381,9 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             var resumes = _status.Capabilities?.Contains(DaemonLifecycleController.ResumeCapability) == true;
             var disclosure = DaemonLifecycleController.WindowsServiceDisclosure(_snapshot?.Daemon.ActiveAgents ?? 0, resumes);
             if (!await _confirm(new LifecyclePrompt(LifecyclePrompt.KindWindowsService, null, null, false, disclosure), _lifetime.Token)) return;
+            var restartsLocalServer = _localServerInstalled is { } installed && await Task.Run(installed, _lifetime.Token);
             WindowsServiceMessage = "Waiting for administrator approval…";
+            LocalServerRestarting = restartsLocalServer;
             var outcome = await _moveToWindowsService!(_lifetime.Token);
             WindowsServiceMessage = outcome switch {
                 MutationOutcome.Succeeded or MutationOutcome.SucceededAfterTimeout => "The daemon now runs under the kcap Windows service.",
@@ -382,7 +398,10 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not install the Windows service: {ex.Message}");
             WindowsServiceMessage = "Could not install the Windows service. Try again.";
-        } finally { IsBusy = false; }
+        } finally {
+            LocalServerRestarting = false;
+            IsBusy = false;
+        }
     }
 
     async Task SaveAsync() {

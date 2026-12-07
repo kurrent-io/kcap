@@ -46,7 +46,7 @@ sealed class DetachedImportPlanRunner(
             return 1;
         }
 
-        var context = SetupCommand.ImportContext(profiles, plan.ServerUrl, LocalEndpoints.Read(localRoot));
+        var context = SetupCommand.ImportContext(profiles, profiles.Snapshot, profiles.Name, plan.ServerUrl, LocalEndpoints.Read(localRoot));
         var scoped  = passRunner is null ? http.For(plan.ServerUrl, context) : null;
         var exit    = 0;
 

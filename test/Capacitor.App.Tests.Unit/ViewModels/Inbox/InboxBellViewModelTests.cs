@@ -29,10 +29,11 @@ public class InboxBellViewModelTests {
         public int AccountChanges;
         public readonly List<string> Opened = [];
         public int SettingsOpened;
+        public readonly FakeTimeProvider Time = new(Now);
         public InboxBellViewModel Bell = null!;
 
         public Rig Start() {
-            Bell = new(Api, Status, Changed, Opened.Add, () => SettingsOpened++, new FakeTimeProvider(Now), SignIn);
+            Bell = new(Api, Status, Changed, Opened.Add, () => SettingsOpened++, Time, SignIn);
             Bell.AccountChanged += () => AccountChanges++;
             return this;
         }
@@ -56,6 +57,29 @@ public class InboxBellViewModelTests {
 
         rig.Status.OnNext(new(ServerLaneState.SignedOut));
         await Assert.That(rig.Bell.IsVisible).IsFalse();
+    });
+
+    /// A re-read keeps the card of an item that has not changed, so its view is not rebuilt, and only refreshes its age;
+    /// an item whose read state changed gets a new card even though its version did not.
+    [Test]
+    public async Task A_re_read_keeps_the_cards_of_unchanged_items_in_place() => await AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new Rig().Start();
+        rig.Api.Page = PageOf(2, Item("n1"), Item("n2"));
+        rig.Connect();
+        rig.Bell.IsOpen = true;
+        var n1 = rig.Bell.Items[0];
+        var n2 = rig.Bell.Items[1];
+        await Assert.That(n1.When).IsEqualTo("5m ago");
+
+        rig.Time.Advance(TimeSpan.FromMinutes(10));
+        rig.Api.Page = PageOf(1, Item("n3"), Item("n1"), Item("n2", unread: false));
+        rig.Changed.OnNext(RxUnit.Default);
+
+        await Assert.That(rig.Bell.Items.Select(i => i.LogicalId)).IsEquivalentTo(["n3", "n1", "n2"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+        await Assert.That(rig.Bell.Items[1]).IsSameReferenceAs(n1);
+        await Assert.That(n1.When).IsEqualTo("15m ago");
+        await Assert.That(rig.Bell.Items[2]).IsNotSameReferenceAs(n2);
+        await Assert.That(rig.Bell.Items[2].IsUnread).IsFalse();
     });
 
     [Test]
@@ -196,6 +220,7 @@ public class InboxBellViewModelTests {
         rig.Bell.Items[1].ReplyText = "half typed";
         rig.Bell.Items[1].ToggleMoreCommand.Execute().Subscribe();
         var replaced = rig.Bell.Items[1];
+        rig.Api.Page = PageOf(1, prompt with { Version = 2 }, pass with { Version = 2 });
         rig.Changed.OnNext(RxUnit.Default);
 
         await Assert.That(rig.Bell.Items[1]).IsNotSameReferenceAs(replaced);
@@ -351,18 +376,22 @@ public class InboxBellViewModelTests {
     });
 
     [Test]
-    public async Task A_card_that_replaces_one_mid_answer_stays_busy_until_the_answer_settles() => await AvaloniaSession.RunOnUiAsync(async () => {
+    public async Task A_card_that_replaces_one_mid_answer_stays_busy_until_the_answer_settles_and_then_shows_its_sentence() => await AvaloniaSession.RunOnUiAsync(async () => {
         using var rig = new Rig().Start();
-        rig.Api.Page = PageOf(1, Item("n1", type: "agent_prompt") with { Buttons = [new() { Answer = "allow", Label = "Allow", Style = "primary" }] });
+        var prompt = Item("n1", type: "agent_prompt") with { Buttons = [new() { Answer = "allow", Label = "Allow", Style = "primary" }] };
+        rig.Api.Page = PageOf(1, prompt);
         rig.Api.Answer = new(InboxReadKind.Ready, new() { Accepted = true, Message = "Approved" });
         var gate = new TaskCompletionSource();
         rig.Api.AnswerGate = gate;
         rig.Connect();
         rig.Bell.IsOpen = true;
 
-        rig.Bell.Items.Single().Buttons.Single().Command.Execute(null);
+        var sender = rig.Bell.Items.Single();
+        sender.Buttons.Single().Command.Execute(null);
+        rig.Api.Page = PageOf(1, prompt with { Version = 2 });
         rig.Changed.OnNext(RxUnit.Default);
         var replacement = rig.Bell.Items.Single();
+        await Assert.That(replacement).IsNotSameReferenceAs(sender);
         await Assert.That(replacement.IsAnswering).IsTrue();
         await Assert.That(replacement.Buttons.Single().Command.CanExecute(null)).IsFalse();
 
@@ -370,6 +399,7 @@ public class InboxBellViewModelTests {
         await Task.Yield();
 
         await Assert.That(rig.Bell.Items.Single().IsAnswering).IsFalse();
+        await Assert.That(rig.Bell.Items.Single().Note).IsEqualTo("Approved");
         await Assert.That(rig.Api.Calls.Count(c => c.StartsWith("answer", StringComparison.Ordinal))).IsEqualTo(1);
     });
 

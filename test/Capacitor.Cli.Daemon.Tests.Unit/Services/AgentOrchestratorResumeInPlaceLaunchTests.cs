@@ -31,9 +31,9 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         public bool   ResumesIdle        { get; init; }
         public bool   Reopens            { get; init; }
         public int?   ExitWith           { get; init; }
-        public bool   ExitsLater         { get; init; }
         public TimeSpan StartDelay       { get; init; }
         public bool     Unkillable       { get; init; }
+        public Task?    TerminateHold    { get; init; }
 
         public RuntimeStartContext? Context    { get; private set; }
         public FakeAcpRuntime?      AcpRuntime { get; private set; }
@@ -56,12 +56,11 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
             }
 
             PtyRuntime = new FakeHostedAgentRuntime(Vendor, emitsTerminalOutput: true) {
-                ExitCode = ExitWith ?? 0, IgnoresTerminate = Unkillable,
+                ExitCode = ExitWith ?? 0, IgnoresTerminate = Unkillable, TerminateHold = TerminateHold,
                 // A pid no real process can have, so cleanup's own liveness check never reaches one.
                 Pid = Unkillable ? int.MaxValue : 0, StartIdentity = Unkillable ? "test-identity" : null,
             };
             if (ExitWith is not null) PtyRuntime.ExitGate.SetResult();
-            if (ExitsLater) _ = Task.Delay(100, CancellationToken.None).ContinueWith(_ => PtyRuntime.ExitGate.TrySetResult(), TaskScheduler.Default);
 
             return new HostedRuntimeStart(PtyRuntime, McpConfigPath: null, Transcript: null);
         }
@@ -197,11 +196,13 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await Assert.That(File.Exists(Path.Combine(f.Checkout, "work.txt"))).IsTrue();
     }
 
-    /// <summary>The runtime exits a moment after it starts; the window is far longer than any stall a loaded runner puts
-    /// between the two, so the exit always lands inside it.</summary>
+    /// <summary>The runtime exits after the launch has returned, while the readiness window polls it. The window only has
+    /// to outlast a stall before its first poll, which is what calls the hook.</summary>
     [Test]
     public async Task A_runtime_that_exits_inside_the_readiness_window_is_reported_and_leaves_nothing() {
-        await using var f = new Fixture(Tmp, new LoadableFactory("claude") { ExitsLater = true }, readiness: TimeSpan.FromMinutes(2));
+        var factory = new LoadableFactory("claude");
+        await using var f = new Fixture(Tmp, factory, readiness: TimeSpan.FromMinutes(2));
+        f.Orch.ReadinessPollHookForTest = _ => factory.PtyRuntime!.ExitGate.TrySetResult();
 
         await f.Orch.HandleLaunchAgentForTest(f.Launch());
 
@@ -240,6 +241,24 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await WaitHarness.PollUntilAsync(() => f.Orch.GetAgentForTest(AgentId)?.Status is null or "Completed" or "Failed");
         await Assert.That(f.Orch.ResumeLedger!.TryRead(AgentId)).IsNull();
         await Assert.That(File.Exists(Path.Combine(f.Checkout, "work.txt"))).IsTrue();
+    }
+
+    /// <summary>The retired runtime's exit is handled before the kill returns, so the exit path judges a process that
+    /// died moments after it started. The resume has already claimed the failure, so its reason is the only one sent.</summary>
+    [Test]
+    public async Task A_retired_agent_whose_exit_is_handled_first_is_reported_once() {
+        var unregistered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var factory      = new LoadableFactory("claude") { StartDelay = TimeSpan.FromMilliseconds(400), TerminateHold = unregistered.Task };
+        var server = new CaptureServerConnection {
+            RenewHandoff        = (_, _) => Task.FromResult(factory.Starts == 0),
+            OnAgentUnregistered = () => unregistered.TrySetResult(),
+        };
+        await using var f = new Fixture(Tmp, factory, server, readiness: TimeSpan.FromSeconds(5));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+
+        await Assert.That(unregistered.Task.IsCompleted).IsTrue();
+        await Assert.That(f.Failures()).IsEquivalentTo([$"{ResumeInPlaceRefusals.Failed}: source_lease_lost"]);
     }
 
     /// <summary>A lease lost while the readiness window runs, after the agent started, still fails the resume.</summary>

@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Accounts;
@@ -69,7 +70,7 @@ public class SessionStartRecordingStampTests {
     [Test]
     public async Task A_machine_id_that_cannot_be_written_leaves_the_rest_of_the_identity() {
         var work      = Home.CreateDir(".claude-work");
-        var notADir   = new ConfigRoot(Tmp.CreateFile("config-is-a-file", ""));
+        var notADir   = new ConfigRoot(Tmp.CreateFile("config-is-a-file", ""), ManagedSource.None);
 
         var recording = SessionStartInventory.RecordingOf(
             Body(Home.CreateFile(".claude-work/projects/-repo/abc.jsonl", "")), notADir, TestHarnesses.Under(Home), HarnessId.Claude,

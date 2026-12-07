@@ -140,7 +140,9 @@ public partial class ChatTabViewModelTests {
         } finally { await second.TeardownAsync(); }
     });
 
-    /// Going to a bookmark whose message is on a page still to load pages back until it is shown.
+    /// Going to a bookmark whose message is on a page still to load pages back until it is shown. Each
+    /// layout waits for the page it asked for to be fetched, so the last page is always fetched before
+    /// the chat lays out again and shows it: the seek must not end while that page is on its way.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Going_to_a_bookmark_on_an_unloaded_page_pages_back_to_it() => RunOnUiAsync(async () => {
@@ -165,6 +167,7 @@ public partial class ChatTabViewModelTests {
         try {
             await WaitUntilAsync(() => second.Items.Count > 0, what: "the seed");
             var bookmark = second.Bookmarks.All.Single();
+            second.Topics.Laid += () => feed!.PendingOlderForTesting?.Wait(TimeSpan.FromSeconds(5));
             second.Bookmarks.RevealCommand.Execute(bookmark).Subscribe();
             await WaitUntilAsync(() => second.Items.OfType<AssistantTextItem>().Any(static row => row.Text == "m5"), what: "the bookmark's page");
             await Assert.That(second.Topics.TakeReveal()?.Row).IsSameReferenceAs(second.Items.OfType<AssistantTextItem>().Single(static row => row.Text == "m5"));
@@ -176,14 +179,14 @@ public partial class ChatTabViewModelTests {
     /// With no prefetch an ended session pages back only when asked, which is what most of these tests drive.
     static ChatTabViewModel RemoteChat(FakeSessionEvents server, Action<RemoteTranscriptFeed> opened, FakeTimeProvider time,
             BehaviorSubject<SessionAccessState> access, PlanActivity? planActivity = null, FakePermissionService? permissions = null, bool live = false,
-            string vendor = "gemini", int prefetch = 0) =>
+            string vendor = "gemini", int prefetch = 0, SessionRuns? runs = null) =>
         new("a1", AgentOrigin.Remote, Observable.Return(live ? Session("s1") : Ended("s1")), Observable.Return<string[]?>(null),
             new AcceptingChatInput(), new NoAttachmentUploader(), key => {
                 var feed = new RemoteTranscriptFeed(key, vendor, access, server.Reader, new FakeServerLane(), time, _ => { }, prefetch: prefetch);
                 opened(feed);
                 return feed;
             },
-            new RecordingOpener(), time, permissions ?? new FakePermissionService(), new SessionRuns(time), planActivity: planActivity,
+            new RecordingOpener(), time, permissions ?? new FakePermissionService(), runs ?? new SessionRuns(time), planActivity: planActivity,
             sessionId: Observable.Return<string?>("s1"));
 
     static SessionEventDto TextEvent(int i) =>
@@ -354,6 +357,79 @@ public partial class ChatTabViewModelTests {
         } finally { await chat.TeardownAsync(); }
     });
 
+    /// The rail counts a reopened view's runs only once they are read; a seed holds only the latest
+    /// window, so a run started before it is known only after the older pages.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_live_session_counts_its_runs_as_read_only_once_no_older_page_remains() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(i => i == 10
+            ? RemoteFixtures.Event(i, CanonicalEventTypes.AssistantToolCallsGenerated,
+                """{"tool_calls":[{"call_id":"sa1","tool_name":"Agent","arguments":{"description":"Map the rail","subagent_type":"Explore"}}]}""")
+            : TextEvent(i))]);
+        var runs = new SessionRuns(time);
+        RemoteTranscriptFeed? feed = null;
+        var seededWithOlderLeft = false;
+        runs.Changed += () => seededWithOlderLeft |= runs.Seeded && feed is { HasOlder: true } or { HasUndrainedOlder: true };
+        var chat = RemoteChat(server, f => feed = f, time, access, live: true, vendor: "claude", runs: runs);
+        try {
+            await WaitUntilAsync(() => runs.Seeded, what: "the runs read");
+            await Assert.That(seededWithOlderLeft).IsFalse();
+            await Assert.That(feed!.HasOlder).IsFalse();
+            await Assert.That(runs.Work).IsEqualTo(new RunningWork(0, 1));
+        } finally { await chat.TeardownAsync(); }
+    });
+
+    /// The page that reaches the session's start can project no lines; reaching the start still reads the runs.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_last_older_page_with_no_lines_still_counts_the_runs_as_read() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 900).Select(i => i switch {
+            < 300 => RemoteFixtures.Event(i, "test.ignored", "{}"),
+            400 => RemoteFixtures.Event(i, CanonicalEventTypes.AssistantToolCallsGenerated,
+                """{"tool_calls":[{"call_id":"sa1","tool_name":"Agent","arguments":{"description":"Map the rail","subagent_type":"Explore"}}]}"""),
+            _ => TextEvent(i),
+        })]);
+        var runs = new SessionRuns(time);
+        RemoteTranscriptFeed? feed = null;
+        var chat = RemoteChat(server, f => feed = f, time, access, live: true, vendor: "claude", runs: runs);
+        try {
+            await WaitUntilAsync(() => feed is { HasOlder: false, HasUndrainedOlder: false } && chat.Items.Count > 590, what: "the session's start");
+            await WaitUntilAsync(() => runs.Seeded, what: "the runs read");
+            await Assert.That(runs.Work).IsEqualTo(new RunningWork(0, 1));
+        } finally { await chat.TeardownAsync(); }
+    });
+
+    /// A refused older page stops paging short of the start, so the runs it never read are not counted as read.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_refused_older_page_leaves_the_runs_unread() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var lane = new FakeServerLane();
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(TextEvent)]);
+        server.Gate = () => {
+            if (server.Requests.Count > 1) server.NotFound = true;
+            return Task.CompletedTask;
+        };
+        var runs = new SessionRuns(time);
+        RemoteTranscriptFeed? feed = null;
+        var chat = new ChatTabViewModel("a1", AgentOrigin.Remote, Observable.Return(Session("s1")), Observable.Return<string[]?>(null),
+            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }),
+            new RecordingOpener(), time, new FakePermissionService(), runs, sessionId: Observable.Return<string?>("s1"));
+        try {
+            await WaitUntilAsync(() => chat.Items.Count > 0 && feed is { HasOlder: false }, what: "the refused older page");
+            await WaitUntilAsync(() => lane.Tails.Count > 0, what: "the live tail");
+            lane.PushStreamEvent(RemoteFixtures.Envelope("s1", 700, CanonicalEventTypes.AssistantTextGenerated, "{\"content\":\"live\"}"));
+            await WaitUntilAsync(() => chat.Items.OfType<AssistantTextItem>().Any(item => item.Text == "live"), what: "the live line");
+
+            await Assert.That(runs.Seeded).IsFalse();
+        } finally { await chat.TeardownAsync(); }
+    });
+
     /// A `!` command at the end of an older page takes the output row that opened the rows already shown.
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -475,50 +551,4 @@ public partial class ChatTabViewModelTests {
             await Assert.That(chat.Items.OfType<AssistantTextItem>().All(item => item.Text == "live")).IsTrue();
         } finally { await chat.TeardownAsync(); }
     });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task A_send_without_a_baseline_during_an_idle_read_still_gets_rebased() => RunOnUiAsync(async () => {
-        using var session = new BehaviorSubject<ChatSessionInfo>(Session("s1"));
-        var feed = new GatedIdleFeed();
-        var time = new FakeTimeProvider();
-        var chat = new ChatTabViewModel("a1", AgentOrigin.Local, session, Observable.Return<string[]?>(null),
-            new AcceptingChatInput(), new NoAttachmentUploader(), _ => feed, new RecordingOpener(), time,
-            new FakePermissionService(), new SessionRuns(time));
-        try {
-            await chat.PendingReadForTesting!;
-            feed.BlockNext = true;
-            time.Advance(ChatTabViewModel.PollInterval);
-            await Task.Run(() => feed.Entered.Wait(TimeSpan.FromSeconds(5)));
-            await Assert.That(feed.Entered.IsSet).IsTrue();
-            feed.Offset = null;
-            chat.ComposerText = "next";
-            await chat.SendCommand.Execute();
-            await Assert.That(chat.QueuedMessages.Single().HasBaseline).IsFalse();
-            feed.Release.Set();
-            await chat.PendingReadForTesting!;
-            await Assert.That(chat.QueuedMessages.Single().HasBaseline).IsTrue();
-        } finally {
-            feed.Release.Set();
-            await chat.PendingReadForTesting!;
-            await chat.TeardownAsync();
-        }
-    });
-
-    sealed class GatedIdleFeed : IChatTranscriptFeed {
-        public ManualResetEventSlim Entered { get; } = new();
-        public ManualResetEventSlim Release { get; } = new();
-        public bool BlockNext;
-        public long? Offset = 0;
-        public long? CurrentOffset => Offset;
-        public FeedRead ReadAppended() {
-            if (BlockNext) {
-                BlockNext = false;
-                Entered.Set();
-                Release.Wait(TimeSpan.FromSeconds(10));
-            }
-            return new(FeedStatus.Ok, [], SnapshotOffset: 10);
-        }
-        public void Dispose() { Entered.Dispose(); Release.Dispose(); }
-    }
 }

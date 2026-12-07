@@ -10,8 +10,6 @@ using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Recording;
 using Capacitor.Cli.Recording.Harness.Muse;
 using Capacitor.Cli.Recording.Harness.Titles;
-using Capacitor.Cli.Tests.Unit.Harness.Antigravity;
-using Capacitor.Cli.Tests.Unit.Harness.Cursor;
 using TUnit.Core.Enums;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
@@ -165,7 +163,7 @@ public class WatchRecorderHostTests {
     [Test, ExcludeOn(OS.Windows)]
     public async Task Cursor_reads_the_chat_meta_json_first() {
         Home.CreateFile([".cursor", "chats", "0164d96655f5a60b647a4bd178a34425", Id, "meta.json"], """{"title":"From meta"}""");
-        CursorComposerTitleTests.BuildStateDb(Write(Harnesses.Of<CursorHarness>().Paths.GlobalStateDb!, ""), Id, "From composer");
+        CursorStateDb.Build(Write(Harnesses.Of<CursorHarness>().Paths.GlobalStateDb!, ""), Id, "From composer");
 
         var store = HarnessTitleStores.For("cursor", null, Id, CursorTranscript(), Harnesses, Host);
 
@@ -174,7 +172,7 @@ public class WatchRecorderHostTests {
 
     [Test, ExcludeOn(OS.Windows)]
     public async Task Cursor_falls_back_to_the_ide_composer_record() {
-        CursorComposerTitleTests.BuildStateDb(Write(Harnesses.Of<CursorHarness>().Paths.GlobalStateDb!, ""), Id, "From composer");
+        CursorStateDb.Build(Write(Harnesses.Of<CursorHarness>().Paths.GlobalStateDb!, ""), Id, "From composer");
 
         var store = HarnessTitleStores.For("cursor", null, Id, CursorTranscript(), Harnesses, Host);
 
@@ -183,9 +181,9 @@ public class WatchRecorderHostTests {
 
     [Test]
     public async Task Antigravity_reads_the_roots_summary_db() {
-        const string conversationId = AntigravitySummaryTitleTests.ConversationId;
+        const string conversationId = AntigravitySummaryDb.ConversationId;
         var paths = Harnesses.Of<AntigravityHarness>().Paths;
-        AntigravitySummaryTitleTests.BuildSummaryDb(Write(Path.Combine(paths.CliConfigRoot, "conversation_summaries.db"), ""), "Antigravity name");
+        AntigravitySummaryDb.Build(Write(Path.Combine(paths.CliConfigRoot, "conversation_summaries.db"), ""), "Antigravity name");
         var transcript = Write(paths.TranscriptFullPathUnder(paths.CliConfigRoot, conversationId), "");
 
         var store = HarnessTitleStores.For("antigravity", null, conversationId.Replace("-", ""), transcript, Harnesses, Host);

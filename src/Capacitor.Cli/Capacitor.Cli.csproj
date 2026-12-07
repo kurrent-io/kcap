@@ -1,7 +1,7 @@
 ﻿<Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
         <OutputType>Exe</OutputType>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <AssemblyName>kcap</AssemblyName>
 
         <PublishAot>true</PublishAot>
@@ -29,6 +29,7 @@
     <ItemGroup>
         <ProjectReference Include="..\Capacitor.Cli.Core\Capacitor.Cli.Core.csproj" />
         <ProjectReference Include="..\Capacitor.Cli.Recording\Capacitor.Cli.Recording.csproj" />
+        <ProjectReference Include="..\Capacitor.Cli.Sqlite\Capacitor.Cli.Sqlite.csproj" />
         <ProjectReference Include="..\Capacitor.Client\Capacitor.Client.csproj" />
     </ItemGroup>
     <ItemGroup>

@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
     <PropertyGroup>
-        <TargetFramework>net10.0</TargetFramework>
+        <TargetFramework>net11.0</TargetFramework>
         <IsPackable>false</IsPackable>
     </PropertyGroup>
     <ItemGroup>
@@ -20,5 +20,9 @@
         <!-- AuthFixtures substitutes the façade's tenant picker. -->
         <PackageReference Include="NSubstitute" />
         <PackageReference Include="WireMock.Net" />
+        <!-- CursorStateDb and AntigravitySummaryDb write vendor stores. No provider and no native: each suite brings
+             the engine its production code runs. -->
+        <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+        <PackageReference Include="SQLitePCLRaw.core" />
     </ItemGroup>
 </Project>

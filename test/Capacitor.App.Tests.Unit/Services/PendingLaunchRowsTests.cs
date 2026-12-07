@@ -18,7 +18,7 @@ public class PendingLaunchRowsTests {
         var remote = new FakeRemoteAgents();
         var dir = new AgentDirectory(
             local, remote, new FakeServerLane(), new RepoIdentityResolver(_ => null), p => p,
-            "m1", "http://localhost:9999", time);
+            () => "m1", "http://localhost:9999", time);
         return (local, remote, dir);
     }
 

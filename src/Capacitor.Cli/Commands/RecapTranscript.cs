@@ -57,14 +57,14 @@ static class RecapTranscript {
 
         var last = turns[^1];
 
-        if (last.LastEventAt is not { } closedAt) {
+        if (last.LastEventAt is null) {
             if (activity.Count > 0) {
                 sb.AppendLine($"# After turn {last.Index}");
                 sb.AppendLine();
                 sb.AppendLine($"(Turn {last.Index} has no recorded end time, so activity after it cannot be told apart from the turns above and is not shown.)");
                 sb.AppendLine();
             }
-        } else if (activity.Where(e => e.Timestamp > closedAt).ToList() is { Count: > 0 } open) {
+        } else if (OpenActivity(entries, turns) is { Count: > 0 } open) {
             sb.AppendLine($"# After turn {last.Index}");
             sb.AppendLine();
             sb.AppendLine(RowsOnlyNote("This activity is not closed into a turn yet", "tool calls and their results appear once the turn closes"));
@@ -73,6 +73,16 @@ static class RecapTranscript {
         }
 
         return sb.ToString();
+    }
+
+    /// <summary>The non-plan rows no closed turn covers: those after the last turn ended, or all of them when no turn
+    /// is closed. None when the last turn has no end time, since its rows cannot be told apart from the later ones.</summary>
+    internal static List<RecapEntry> OpenActivity(IEnumerable<RecapEntry> entries, IReadOnlyList<(int Index, DateTimeOffset? LastEventAt)> turns) {
+        var activity = entries.Where(e => e.Type != "plan");
+
+        if (turns.Count == 0) return [.. activity];
+
+        return turns[^1].LastEventAt is { } closedAt ? [.. activity.Where(e => e.Timestamp > closedAt)] : [];
     }
 
     static string RowsOnlyNote(string why, string tools) =>

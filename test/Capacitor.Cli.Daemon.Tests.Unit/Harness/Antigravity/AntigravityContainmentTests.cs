@@ -106,7 +106,7 @@ public class AntigravityContainmentTests {
             // Production home and production argv/env — an assertion over a re-derived spawn shape
             // would certify the test's idea of the launch, not the launch.
             home = AntigravityHostedAgentRuntimeFactory.CreateLaunchHome(
-                config, "containment-agent", [], reviewFlow: true,
+                config, "containment-agent", [], reviewFlow: true, resume: false,
                 macHost: OperatingSystem.IsMacOS(), windowsHost: OperatingSystem.IsWindows(), NullLogger.Instance);
 
             var psi = AntigravityHostedAgentRuntimeFactory.BuildTurnPsi(

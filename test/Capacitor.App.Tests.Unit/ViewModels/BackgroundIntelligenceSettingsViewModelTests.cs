@@ -16,7 +16,7 @@ public class BackgroundIntelligenceSettingsViewModelTests {
             bool outcomes = true, bool outcomesPinned = false, int limit = 300, bool limitPinned = false) =>
         new(mode, mode == IntelligenceModes.LocalAgent ? harness : null, vendor, model, outcomes, outcomesPinned, limit, limitPinned, ["titles"]);
 
-    static IntelligenceSettings Provider(string vendor = "openai", string model = "gpt-5-mini") =>
+    static IntelligenceSettings Provider(string vendor = "openai", string model = "gpt-6-luna") =>
         Settings(IntelligenceModes.Provider, vendor: vendor, model: model);
 
     static Task<IntelligenceSettingsOutcome> Answer(IntelligenceSettings settings) =>
@@ -81,7 +81,7 @@ public class BackgroundIntelligenceSettingsViewModelTests {
 
         await Assert.That(rig.Vm.ProviderSelected).IsTrue();
         await Assert.That(rig.Vm.SelectedVendor).IsEqualTo(IntelligenceVendor.OpenAI);
-        await Assert.That(rig.Vm.Model).IsEqualTo("gpt-5-mini");
+        await Assert.That(rig.Vm.Model).IsEqualTo("gpt-6-luna");
         await Assert.That(rig.Vm.ApiKey).IsEqualTo("");
     }, Provider());
 
@@ -243,8 +243,8 @@ public class BackgroundIntelligenceSettingsViewModelTests {
     [Test]
     [Arguments(IntelligenceModes.LocalAgent, "claude", null, null, IntelligenceModes.LocalAgent, "codex", null, null)]
     [Arguments(IntelligenceModes.LocalAgent, "claude", null, null, IntelligenceModes.None, null, null, null)]
-    [Arguments(IntelligenceModes.Provider, null, "openai", "gpt-5-mini", IntelligenceModes.Provider, null, "anthropic", "claude-sonnet-4-6")]
-    [Arguments(IntelligenceModes.Provider, null, "openai", "gpt-5-mini", IntelligenceModes.Provider, null, "openai", "gpt-5")]
+    [Arguments(IntelligenceModes.Provider, null, "openai", "gpt-6-luna", IntelligenceModes.Provider, null, "anthropic", "claude-sonnet-4-6")]
+    [Arguments(IntelligenceModes.Provider, null, "openai", "gpt-6-luna", IntelligenceModes.Provider, null, "openai", "gpt-5")]
     public Task A_change_elsewhere_between_showing_and_saving_sends_nothing_and_shows_it(
             string mode, string? harness, string? vendor, string? model,
             string laterMode, string? laterHarness, string? laterVendor, string? laterModel) => Run(async rig => {

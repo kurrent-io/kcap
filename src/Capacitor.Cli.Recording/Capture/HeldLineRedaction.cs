@@ -133,7 +133,7 @@ public sealed class HeldLineRedaction(HeldLineStore store, TimeProvider time, Ti
         return null;
     }
 
-    /// <summary>A line's redaction before any hold, which a replay also decides a large line with.</summary>
+    /// <summary>A line's redaction before any hold, which a replay also tries first.</summary>
     internal static RedactionOutcome FirstTry(string raw, TimeProvider redactionClock) => SecretRedactor.RedactLineWithOutcome(raw, redactionClock);
 
     internal static TimeSpan BudgetFor(int attempt) => Doubling(attempt, TimeSpan.FromSeconds(5), TimeSpan.FromSeconds(60));

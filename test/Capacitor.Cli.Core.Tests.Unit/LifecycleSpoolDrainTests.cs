@@ -84,6 +84,9 @@ public class LifecycleSpoolDrainTests {
         $$$$"""{"type":"assistant","uuid":"{{{{ClaudeId(n)}}}}","parentUuid":"{{{{ClaudeId(n - 1)}}}}","timestamp":"2026-11-16T08:00:{{{{n:D2}}}}Z","message":{"model":"claude-x","content":[{"type":"text","text":"reply {{{{n}}}}"}],"usage":{"input_tokens":10,"output_tokens":5}}}""";
 
     /// Drains the spool through the HTTP wrapper and returns every request, in order.
+    /// The spooled lines hold no secret, so their capture sent them as written.
+    static readonly LineCaptureDecider AsWritten = (line, _) => CapturedLine.Kept(line);
+
     async Task<List<(string Path, string Body)>> DrainOverHttp(HookSpool life, TranscriptSpool tx, bool canonical) {
         var requests = new List<(string, string)>();
         using var handler = new StubHandler((req, body) => {
@@ -97,7 +100,7 @@ public class LifecycleSpoolDrainTests {
         using var client = new HttpClient(handler);
 
         await LifecycleSpoolDrain.RunAsync(Config.Root, Markers, client, "http://s", life, tx, currentSessionId: null,
-            budget: TimeSpan.FromSeconds(5), ct: CancellationToken.None, time: TimeProvider.System);
+            budget: TimeSpan.FromSeconds(5), ct: CancellationToken.None, time: TimeProvider.System, decide: AsWritten);
 
         return requests;
     }
@@ -167,7 +170,7 @@ public class LifecycleSpoolDrainTests {
         using var client = new HttpClient(handler);
 
         await LifecycleSpoolDrain.RunAsync(Config.Root, Markers, client, "http://s", life, tx, currentSessionId: null,
-            budget: TimeSpan.FromSeconds(5), ct: CancellationToken.None, time: TimeProvider.System);
+            budget: TimeSpan.FromSeconds(5), ct: CancellationToken.None, time: TimeProvider.System, decide: AsWritten);
 
         return requests;
     }

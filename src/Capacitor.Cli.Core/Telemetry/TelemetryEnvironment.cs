@@ -1,3 +1,5 @@
+using System.Reflection;
+
 namespace Capacitor.Cli.Core.Telemetry;
 
 /// <summary>
@@ -6,6 +8,8 @@ namespace Capacitor.Cli.Core.Telemetry;
 /// testable without mutating the real process environment.
 /// </summary>
 public static class TelemetryEnvironment {
+    const string ReleaseStampKey = "KcapReleaseBuild";
+
     // Presence-based providers. Jenkins, TeamCity and Azure Pipelines are the load-bearing
     // entries: none of them exports the generic `CI`, so without them a run there is
     // indistinguishable from a human at a terminal.
@@ -17,8 +21,8 @@ public static class TelemetryEnvironment {
     ];
 
     /// <summary>
-    /// CI machines are ephemeral and mint a fresh device id per run, so they are tagged rather
-    /// than dropped — funnel insights filter is_ci = false.
+    /// CI machines are ephemeral and mint a fresh device id per run, so a CI run sends nothing unless
+    /// KCAP_TELEMETRY turns it on, and one that does is tagged is_ci.
     /// </summary>
     public static bool IsCi(IReadOnlyDictionary<string, string?> env) {
         // The generic flag is the one tools deliberately set to "false" to opt OUT, so its value
@@ -37,6 +41,15 @@ public static class TelemetryEnvironment {
 
     /// <summary>Live resolution against the real environment.</summary>
     public static bool IsCi() => IsCi(ReadEnv());
+
+    /// <summary>Only the release workflow's builds carry the stamp (<c>-p:KcapReleaseBuild=true</c>); any other build,
+    /// local, test or a CI artifact, is a dev build.</summary>
+    public static bool IsDevBuild(IEnumerable<AssemblyMetadataAttribute> metadata) =>
+        !metadata.Any(m => m is { Key: ReleaseStampKey, Value: "true" });
+
+    /// <summary>Whether this kcap is a dev build.</summary>
+    public static bool IsDevBuild() =>
+        IsDevBuild(typeof(TelemetryEnvironment).Assembly.GetCustomAttributes<AssemblyMetadataAttribute>());
 
     /// <summary>
     /// "release" | "prerelease" | "unknown". Exists so insights can exclude dev-loop noise with a

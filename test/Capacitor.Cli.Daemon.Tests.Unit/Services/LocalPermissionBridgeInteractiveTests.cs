@@ -1,4 +1,3 @@
-using System.Net.Http.Json;
 using System.Text.Json;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
@@ -166,6 +165,32 @@ public class LocalPermissionBridgeInteractiveTests {
         await Assert.That(h.Broker.TrySettle(pending.RequestId, Allow, "allow", "app")).IsFalse();
         await Assert.That(h.Server.Responds.Count).IsEqualTo(0);
         await Assert.That(h.LogLines()[0]).Contains("\"source\":\"server\"");
+    }
+
+    /// A request the daemon settled itself reaches the server naming why, so nobody is credited with answering it;
+    /// one answered in the local app reaches it as that person's answer.
+    [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]
+    [Arguments("app",             null)]
+    [Arguments("timeout",         "timeout")]
+    [Arguments("agent_gone",      "agent_gone")]
+    [Arguments("tool_settled",    "tool_settled")]
+    [Arguments("daemon_shutdown", "daemon_shutdown")]
+    public async Task A_settlement_reaches_the_server_naming_who_settled_it(string source, string? settledBy) {
+        await using var h = new Harness();
+        var awaiting = new TaskCompletionSource();
+        h.Server.AwaitScript = (_, ct) => { awaiting.TrySetResult(); return new TaskCompletionSource<PermissionDecision>().Task.WaitAsync(ct); };
+        await h.StartAsync();
+        var response = h.PostAsync();
+        var pending = await h.WaitPendingAsync(response);
+        await awaiting.Task.WaitAsync(TimeSpan.FromSeconds(30));
+
+        h.Broker.TrySettle(pending.RequestId, Deny, "deny", source);
+        await response;
+
+        await WaitUntil(() => h.Server.Responds.Count == 1, "the settlement is relayed");
+        await Assert.That(h.Server.Responds[0].RequestId).IsEqualTo("srv-1");
+        await Assert.That(h.Server.Responds[0].Decision.Behavior).IsEqualTo("deny");
+        await Assert.That(h.Server.Responds[0].SettledBy).IsEqualTo(settledBy);
     }
 
     [Test, NotInParallel(nameof(LocalPermissionBridgeInteractiveTests))]

@@ -83,7 +83,7 @@ During setup, choose how you want to run kcap:
 
 ```bash
 kcap setup           # Interactive wizard (cloud workspace or local edition)
-kcap setup --local   # Run kcap locally on your machine (macOS ARM64 / Windows x64)
+kcap setup --local   # Run kcap locally on your machine (macOS ARM64 / Windows x64 / Linux x64)
 ```
 
 On Windows, pass `--windows-service` with `kcap setup --local` to run the local server under the `kcap-service` Windows service instead of a per-user Scheduled Task; see `kcap setup --help` and `kcap local --help` for service and recovery options.
@@ -105,6 +105,7 @@ Once setup finishes, **start a new session** in any configured coding agent (hoo
 | `kcap daemon` | Manage the background daemon and OS auto-start service |
 | `kcap local` | Manage a local server (`status`, `start`, `stop`, `upgrade`, `logs`) |
 | `kcap import` | Backfill historical sessions from detected agents |
+| `kcap export <session>` | Export a recorded session as an ATIF trajectory for Harbor tooling |
 | `kcap update` | Upgrade the CLI (and local server) and refresh agent integrations |
 | `kcap uninstall` | Remove kcap hooks, services, and local configuration |
 
@@ -128,6 +129,7 @@ Full guides and reference documentation live at **[kurrent.io/docs/kcap](https:/
 
 - **CLI platforms:** macOS (ARM64), Linux (x64, ARM64), Linux Alpine/musl (x64, ARM64), Windows (x64)
 - **Desktop app:** macOS 15+ (Apple Silicon), Windows 10+ (x64), Linux (x64)
+- **Local edition:** macOS (ARM64), Windows (x64), Linux (x64, glibc, with systemd and `libicu`)
 - **CLI runtime:** Self-contained NativeAOT binary (no runtime dependencies; Node.js only required for `npm` installs)
 - **Optional:** GitHub CLI (`gh`) or GitLab CLI (`glab`) for automatic PR/MR tagging and local PR context
 
@@ -135,7 +137,7 @@ Full guides and reference documentation live at **[kurrent.io/docs/kcap](https:/
 
 ## Building from Source
 
-Requires the [.NET 10 SDK](https://dotnet.microsoft.com/download) (10.0.403 or later, matching `global.json`):
+Requires the [.NET 11 SDK](https://dotnet.microsoft.com/download) (11.0.100 or later, matching `global.json`):
 
 ```bash
 dotnet build src/Capacitor.Cli/Capacitor.Cli.csproj

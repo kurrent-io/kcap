@@ -43,28 +43,32 @@
                             </StackPanel>
                         </Border>
 
-                        <Grid ColumnDefinitions="*,72,72" Margin="0,4,0,0">
+                        <Grid ColumnDefinitions="*,64,64,64" Margin="0,4,0,0">
                             <TextBlock Classes="kcapHint" Text="TYPE" />
-                            <TextBlock Grid.Column="1" Classes="kcapHint" Text="IN-APP" HorizontalAlignment="Center" />
-                            <TextBlock Grid.Column="2" Classes="kcapHint" Text="SLACK" HorizontalAlignment="Center" />
+                            <TextBlock Grid.Column="1" Classes="kcapHint" Text="WEB" HorizontalAlignment="Center" />
+                            <TextBlock Grid.Column="2" Classes="kcapHint" Text="APP" HorizontalAlignment="Center" IsVisible="{Binding AppOffered}" />
+                            <TextBlock Grid.Column="3" Classes="kcapHint" Text="SLACK" HorizontalAlignment="Center" />
                         </Grid>
                         <ItemsControl x:Name="InboxTypeRows" ItemsSource="{Binding Types}">
                             <ItemsControl.ItemTemplate>
                                 <DataTemplate x:DataType="inbox:InboxTypeRowViewModel">
                                     <Border BorderThickness="0,0,0,1" BorderBrush="{StaticResource KcapBorderBrush}" Padding="0,9">
-                                        <Grid ColumnDefinitions="*,72,72">
+                                        <Grid ColumnDefinitions="*,64,64,64">
                                             <StackPanel Spacing="2">
                                                 <TextBlock Classes="kcapLabel" Text="{Binding DisplayName}" />
                                                 <TextBlock Classes="kcapHint" Text="{Binding Description}" TextWrapping="Wrap" />
                                                 <TextBlock IsVisible="{Binding Retired}" Text="No longer produced — affects old notifications only."
                                                            Foreground="{StaticResource KcapWarningBrush}" FontSize="{StaticResource KcapFontSizeSmall}" />
                                             </StackPanel>
-                                            <ToggleSwitch Grid.Column="1" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                          IsChecked="{Binding Enabled, Mode=TwoWay}" AutomationProperties.Name="{Binding InAppName}" />
-                                            <ToggleSwitch Grid.Column="2" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                          IsVisible="{Binding SlackCapable}" IsEnabled="{Binding SlackUsable}"
-                                                          IsChecked="{Binding SlackEnabled, Mode=TwoWay}" AutomationProperties.Name="{Binding SlackName}" />
-                                            <TextBlock Grid.Column="2" Text="In-app only" IsVisible="{Binding !SlackCapable}" Classes="kcapHint"
+                                            <views:KcapToggleSwitch Grid.Column="1" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                    IsChecked="{Binding Enabled, Mode=TwoWay}" AutomationProperties.Name="{Binding WebName}" />
+                                            <views:KcapToggleSwitch Grid.Column="2" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                    IsVisible="{Binding AppOffered}"
+                                                                    IsChecked="{Binding AppEnabled, Mode=TwoWay}" AutomationProperties.Name="{Binding AppName}" />
+                                            <views:KcapToggleSwitch Grid.Column="3" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                                    IsVisible="{Binding SlackCapable}" IsEnabled="{Binding SlackUsable}"
+                                                                    IsChecked="{Binding SlackEnabled, Mode=TwoWay}" AutomationProperties.Name="{Binding SlackName}" />
+                                            <TextBlock Grid.Column="3" Text="In-app only" IsVisible="{Binding !SlackCapable}" Classes="kcapHint"
                                                        HorizontalAlignment="Center" VerticalAlignment="Center" AutomationProperties.Name="{Binding SlackName}" />
                                         </Grid>
                                     </Border>
@@ -89,8 +93,8 @@
                                         <TextBlock Classes="kcapHint" TextWrapping="Wrap"
                                                    Text="Your agent gets a short notice that something was passed to you; never the brief or who sent it." />
                                     </StackPanel>
-                                    <ToggleSwitch Grid.Column="1" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
-                                                  IsChecked="{Binding TellAgent, Mode=TwoWay}" AutomationProperties.Name="Tell my coding agent about passes" />
+                                    <views:KcapToggleSwitch Grid.Column="1" Classes="kcapSwitch" HorizontalAlignment="Center" VerticalAlignment="Center"
+                                                            IsChecked="{Binding TellAgent, Mode=TwoWay}" AutomationProperties.Name="Tell my coding agent about passes" />
                                 </Grid>
                                 <TextBlock Classes="kcapHint" IsVisible="{Binding !HasMutedSenders}" TextWrapping="Wrap"
                                            Text="You haven't muted anyone. Mute a sender from any pass they send you." />

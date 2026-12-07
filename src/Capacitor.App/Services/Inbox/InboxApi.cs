@@ -1,5 +1,4 @@
 using System.Net;
-using System.Net.Http.Json;
 using System.Text.Json.Serialization.Metadata;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
@@ -43,9 +42,9 @@ public sealed class InboxApi(ICapacitorHttpClient? http, ProfileContext? profile
     public Task<InboxRead<NotificationPrefsDto>> PrefsAsync(CancellationToken ct) =>
         SendAsync(ApiRoutes.NotificationPrefs, c => c.GetAsync(Url(ApiRoutes.NotificationPrefs), ct), Json.NotificationPrefsDto, ct);
 
-    public Task<bool> PutPrefAsync(string type, bool enabled, bool slackEnabled, CancellationToken ct) {
+    public Task<bool> PutPrefAsync(string type, bool enabled, bool? appEnabled, bool slackEnabled, CancellationToken ct) {
         var route = ApiRoutes.NotificationPref(type);
-        return StatusAsync(route, c => c.PutAsJsonAsync(Url(route), new NotificationPrefUpdateRequestDto(enabled, slackEnabled),
+        return StatusAsync(route, c => c.PutAsJsonAsync(Url(route), new NotificationPrefUpdateRequestDto(enabled, appEnabled, slackEnabled),
             Json.NotificationPrefUpdateRequestDto, ct), ct);
     }
 
