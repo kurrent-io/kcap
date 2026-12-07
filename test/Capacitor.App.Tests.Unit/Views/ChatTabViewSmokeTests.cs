@@ -688,7 +688,41 @@ public class ChatTabViewSmokeTests {
                 await Assert.That(openTerminal.Focus()).IsFalse();
                 var hint = host.View.FindControl<TextBlock>("EndedComposerHint")!;
                 await Assert.That(hint.IsEffectivelyVisible).IsTrue();
-                await Assert.That(hint.Text).IsEqualTo("This session has ended");
+                await Assert.That(AutomationProperties.GetName(hint)).IsEqualTo("This session has ended");
+            } finally { await host.CloseAsync(); }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_session_no_restart_resumed_says_why_in_the_composers_place_and_marks_it_interrupted() {
+        await RunOnUiAsync(async () => {
+            var host = new Host();
+            var path = Tmp.CreateFile("interrupted.jsonl", [UserLine]);
+            await host.AttachAsync(path);
+            var agent = Agent("a1", "claude", hasTerminal: true) with { TranscriptPath = path, Status = "Running" };
+            try {
+                host.Daemon.Agents.AddOrUpdate(agent);
+                host.Settle();
+                var card = host.View.FindControl<Border>("EndedComposerCard")!;
+                var mark = host.View.FindControl<Control>("EndedComposerInterruptedMark")!;
+                await Assert.That(card.IsEffectivelyVisible).IsFalse();
+
+                // An ended tab follows a later status, which is how it settles on an interruption here.
+                host.Daemon.Agents.AddOrUpdate(agent with { Status = "Completed" });
+                host.Settle();
+                await Assert.That(card.IsEffectivelyVisible).IsTrue();
+                await Assert.That(mark.IsEffectivelyVisible).IsFalse();
+
+                host.Daemon.Agents.AddOrUpdate(agent with { Status = "Interrupted", Interruption = "worktree_missing" });
+                host.Settle();
+
+                await Assert.That(host.View.FindControl<Border>("ComposerCard")!.IsEffectivelyVisible).IsFalse();
+                await Assert.That(card.IsEffectivelyVisible).IsTrue();
+                var hint = host.View.FindControl<TextBlock>("EndedComposerHint")!;
+                await Assert.That(AutomationProperties.GetName(hint)).StartsWith("Not resumed after a daemon restart.");
+                await Assert.That(AutomationProperties.GetName(hint)).Contains("Retry with kcap agent resume, or stop");
+                await Assert.That(mark.IsEffectivelyVisible).IsTrue();
             } finally { await host.CloseAsync(); }
         });
     }
@@ -752,6 +786,34 @@ public class ChatTabViewSmokeTests {
                 host.Daemon.Agents.AddOrUpdate(Agent("a1", "claude", hasTerminal: true) with { TranscriptPath = path });
                 host.Settle();
                 await Assert.That(strip.IsVisible).IsFalse();
+            } finally { await host.CloseAsync(); }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_account_strip_leaves_with_the_composer_once_nothing_can_be_sent() {
+        await RunOnUiAsync(async () => {
+            var host = new Host();
+            var path = Tmp.CreateFile("account-ended.jsonl", [UserLine]);
+            await host.AttachAsync(path);
+            var agent = Agent("a1", "claude", hasTerminal: true) with {
+                TranscriptPath = path, Status = "Running", AccountDirectory = "/home/me/.claude-work", AccountId = "acc1", AccountLabel = "work",
+            };
+            try {
+                var strip = host.View.FindControl<Border>("AccountStrip")!;
+                host.Daemon.Agents.AddOrUpdate(agent);
+                await (host.Chat.PendingReadForTesting ?? Task.CompletedTask);
+                host.Settle();
+                await Assert.That(strip.IsEffectivelyVisible).IsTrue();
+
+                host.Daemon.Agents.AddOrUpdate(agent with { Status = "Completed" });
+                host.Settle();
+                host.Daemon.Agents.AddOrUpdate(agent with { Status = "Interrupted" });
+                host.Settle();
+
+                await Assert.That(host.View.FindControl<Border>("EndedComposerCard")!.IsEffectivelyVisible).IsTrue();
+                await Assert.That(strip.IsEffectivelyVisible).IsFalse();
             } finally { await host.CloseAsync(); }
         });
     }
