@@ -139,6 +139,28 @@ public class ControlVariantTests {
     });
 
     [Test]
+    [Arguments(true, "kcapPrimary")]
+    [Arguments(false, "kcapPrimary")]
+    [Arguments(true, "kcapDangerFill")]
+    [Arguments(false, "kcapDangerFill")]
+    public Task The_keyboard_outline_contrasts_with_a_filled_button(bool light, string variant) => AvaloniaSession.RunOnUiAsync(async () => {
+        var palette = new DesktopPalette(Application.Current!);
+        try {
+            await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            using var rig = new Rig(variant);
+            rig.TabFocus();
+            var outline = (Border)AdornerLayer.GetAdornerLayer(rig.Button)!.Children.Single(
+                child => ReferenceEquals(AdornerLayer.GetAdornedElement(child), rig.Button));
+
+            await Assert.That(Contrast(Solid(outline.BorderBrush), rig.Read().Background)).IsGreaterThanOrEqualTo(3);
+            rig.Hover();
+            await Assert.That(Contrast(Solid(outline.BorderBrush), rig.Read().Background)).IsGreaterThanOrEqualTo(3);
+        } finally {
+            palette.TryApply(DesktopTheme.Light);
+        }
+    });
+
+    [Test]
     [MethodDataSource(nameof(ButtonVariants))]
     public Task A_disabled_button_reads_as_disabled_and_gives_no_feedback(string variant) => AvaloniaSession.RunOnUiAsync(async () => {
         using var rig = new Rig(variant);

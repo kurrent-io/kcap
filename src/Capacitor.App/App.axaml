@@ -25,6 +25,14 @@
                 </FocusAdornerTemplate>
             </Setter>
         </Style>
+        <Style Selector=":is(TopLevel):not(.modern) Button.kcapPrimary:not(.sendIdle),
+                         :is(TopLevel):not(.modern) Button.kcapDangerFill">
+            <Setter Property="FocusAdorner">
+                <FocusAdornerTemplate>
+                    <Border BorderBrush="{DynamicResource KcapOnPrimaryBrush}" BorderThickness="1" CornerRadius="4" Margin="1" />
+                </FocusAdornerTemplate>
+            </Setter>
+        </Style>
         <StyleInclude Source="avares://MarkView.Avalonia/Themes/MarkdownTheme.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/MarkdownStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/PullRequestStyles.axaml" />
