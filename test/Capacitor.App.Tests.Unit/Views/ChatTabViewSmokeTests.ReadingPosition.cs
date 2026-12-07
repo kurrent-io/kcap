@@ -5,6 +5,7 @@ using Avalonia.Controls;
 using Avalonia.Headless;
 using Avalonia.Input;
 using Avalonia.Media;
+using Avalonia.Threading;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.App.Views;
@@ -81,6 +82,76 @@ public partial class ChatTabViewSmokeTests {
             await CloseSelectionHostAsync(live, reading);
         }
     });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Page_down_at_a_restored_bottom_follows_the_next_reply() => RunOnUiAsync(async () => {
+        var reading = new DesktopReadingResources(Application.Current!);
+        var state = new AppStateStore(Tmp.PathTo("bottom.json"));
+        var path = Tmp.CreateFile("bottom.jsonl", ReadingLines("Bottom"));
+        var first = new Host(readingPositions: ReadingPositionsFor(state));
+        string scope;
+        ChatReadingPosition atLastRow;
+        try {
+            reading.Apply(new());
+            await first.LoadAsync(path);
+            var last = first.Chat.Items.Last(row => row.SelectionKey is not null);
+            scope = first.Chat.ReadingScope("reader-a", first.Chat.ReadingFeedKey!);
+            atLastRow = new ChatReadingPosition(last.SelectionKey, 0, ChatReadingAnchor.Proof(last));
+        } finally {
+            await CloseSelectionHostAsync(first, reading);
+        }
+        var saved = ReadingPositionsFor(state);
+        await saved.ReadAsync(scope);
+        saved.Remember(scope, atLastRow);
+        await saved.FlushAsync();
+
+        reading.Apply(new());
+        var reopened = new Host(readingPositions: ReadingPositionsFor(state));
+        try {
+            await reopened.LoadAsync(path);
+            await WaitUntilAsync(() => reopened.AtBottom() && reopened.View.CanPreserveReadingPosition, what: "a held position at the bottom");
+            reopened.Composer.Focus();
+            reopened.Press(PhysicalKey.PageDown);
+            reopened.Settle();
+            await reopened.AppendLinesAndTickAsync(path, Reply("The next reply"));
+            await Assert.That(reopened.AtBottom()).IsTrue();
+        } finally {
+            await CloseSelectionHostAsync(reopened, reading);
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(true, true)]
+    [Arguments(false, false)]
+    public Task Without_a_signed_in_account_only_a_local_installation_keeps_reading_positions(bool sendsNoBearer, bool reopensThere) =>
+        RunOnUiAsync(async () => {
+            var reading = new DesktopReadingResources(Application.Current!);
+            var state = new AppStateStore(Tmp.PathTo("no-account.json"));
+            ChatReadingPositions Positions() => new(state, "local-profile",
+                ChatReadingPositions.Readers(sendsNoBearer, Observable.Return<string?>(null)));
+            var path = Tmp.CreateFile("no-account.jsonl", ReadingLines("Unsigned"));
+            var first = new Host(readingPositions: Positions());
+            try {
+                reading.Apply(new());
+                await first.LoadAsync(path);
+                await OpenReadingTarget(first, "Unsigned 035");
+                await Assert.That(first.AtBottom()).IsFalse();
+            } finally {
+                await CloseSelectionHostAsync(first, reading);
+            }
+
+            reading.Apply(new());
+            var reopened = new Host(readingPositions: Positions());
+            try {
+                await reopened.LoadAsync(path);
+                reopened.Settle();
+                await Assert.That(reopened.AtBottom()).IsEqualTo(!reopensThere);
+            } finally {
+                await CloseSelectionHostAsync(reopened, reading);
+            }
+        });
 
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -289,6 +360,74 @@ public partial class ChatTabViewSmokeTests {
             AppearanceScope.ResetReading(reading);
         }
     });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Remote_reading_position_restores_once_access_returns_after_lapsing_while_it_loaded() => RunOnUiAsync(async () => {
+        var reading = new DesktopReadingResources(Application.Current!);
+        var disk = new AppStateStore(Tmp.PathTo("lapsed.json"));
+        var writer = new ChatReadingPositions(disk, "northwind", Observable.Return<string?>("reader-a"));
+        var scope = writer.Key("reader-a", AgentOrigin.Remote, "session", "session");
+        var saved = new ChatReadingPosition(new ChatMessageKey(12, 0), 11, ChatReadingAnchor.Proof(new AssistantTextItem("Event 012")));
+        await writer.ReadAsync(scope);
+        writer.Remember(scope, saved);
+        await writer.FlushAsync();
+        var held = new HeldLoadStore(disk);
+        var positions = new ChatReadingPositions(held, "northwind", Observable.Return<string?>("reader-a"));
+
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 60).Select(i =>
+            RemoteFixtures.Event(i, CanonicalEventTypes.AssistantTextGenerated, $$"""{"content":"Event {{i:D3}}"}"""))]);
+        var lane = new FakeServerLane();
+        var chat = new ChatTabViewModel("agent", AgentOrigin.Remote,
+            Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "session")), Observable.Return<string[]?>(null),
+            new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
+            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, prefetch: 0),
+            new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), readingPositions: positions);
+        var view = new ChatTabView { DataContext = chat };
+        var window = new Window { Content = view, Width = 900, Height = 600 };
+        try {
+            reading.Apply(new());
+            window.Show();
+            await WaitUntilAsync(() => chat.ReadingFeedReady, what: "rows ready while the saved position loads");
+
+            lane.TailHandler = (_, _) => new Microsoft.AspNetCore.SignalR.HubException("connection reset");
+            access.OnNext(SessionAccessState.Established);
+            await WaitUntilAsync(() => !chat.ReadingFeedReady, what: "a passing failure to close the transcript");
+            held.Release();
+            await WaitUntilAsync(() => held.Loaded, what: "the saved position to load");
+            Dispatcher.UIThread.RunJobs();
+
+            lane.TailHandler = (_, _) => null;
+            access.OnNext(SessionAccessState.Established);
+            var list = view.FindControl<ItemsControl>("ChatItems")!;
+            await WaitUntilAsync(() => {
+                window.UpdateLayout();
+                return list.ItemsPanelRoot is ChatVirtualizingPanel panel && panel.GetReadingAnchor()?.Key.Line == 12;
+            }, what: "the saved position once the transcript reopens");
+        } finally {
+            held.Release();
+            window.Close();
+            await chat.TeardownAsync();
+            AppearanceScope.ResetReading(reading);
+        }
+    });
+
+    sealed class HeldLoadStore(IAppStateStore inner) : IAppStateStore {
+        readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool Loaded { get; private set; }
+        public void Release() => _gate.TrySetResult();
+
+        public async Task<AppState> LoadAsync() {
+            await _gate.Task;
+            var state = await inner.LoadAsync();
+            Loaded = true;
+            return state;
+        }
+
+        public Task<bool> UpdateAsync(Func<AppState, AppState> mutate) => inner.UpdateAsync(mutate);
+    }
 
     static ChatReadingPositions ReadingPositionsFor(IAppStateStore state) =>
         new(state, "northwind", Observable.Return<string?>("reader-a"));

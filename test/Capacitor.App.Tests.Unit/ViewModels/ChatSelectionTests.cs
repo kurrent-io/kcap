@@ -65,8 +65,12 @@ public class ChatSelectionTests {
         rows.Add(new AssistantTextItem("after selection") { Key = new(4, 0) });
         await Assert.That(range.CopyText()).IsEqualTo($"First\n{group.Summary}\nLast");
 
-        rows[0] = new AssistantTextItem("First") { Key = first.Key };
         feed = new();
+        await Assert.That(range.CopyText()).IsNull();
+        await Assert.That(range.HasRange).IsFalse();
+
+        range.Set(start, end);
+        rows[0] = new AssistantTextItem("First") { Key = first.Key };
         await Assert.That(range.CopyText()).IsNull();
         await Assert.That(range.HasRange).IsFalse();
     }
@@ -84,6 +88,24 @@ public class ChatSelectionTests {
         await Assert.That(range.CopyText()).IsEqualTo("! ls\n");
         await Assert.That(range.Move(1, message: false)).IsTrue();
         await Assert.That(range.CopyText()).IsEqualTo("! ls\nf");
+    }
+
+    [Test]
+    public async Task Output_joining_a_command_that_ends_in_a_carriage_return_keeps_the_selection_movable() {
+        var reply = new AssistantTextItem("Run") { Key = new(1, 0) };
+        var shell = new ShellCommandItem("! x\r") { Key = new(2, 0) };
+        var feed = new object();
+        var range = new ChatSelection([reply, shell], () => feed);
+        var end = ChatSelection.Point.At(shell, shell.Command, shell.Command.Length);
+        range.Set(ChatSelection.Point.At(shell, shell.Command, 0), end);
+
+        shell.Output = "done";
+        await Assert.That(range.Move(1, message: false)).IsTrue();
+        await Assert.That(range.CopyText()).IsEqualTo("! x\r\n");
+
+        range.Set(ChatSelection.Point.At(reply, reply.Text, 0), end with { Text = "! x\r" });
+        await Assert.That(range.Move(1, message: false)).IsTrue();
+        await Assert.That(range.CopyText()).IsEqualTo("Run\n! x\r\n");
     }
 
     [Test]

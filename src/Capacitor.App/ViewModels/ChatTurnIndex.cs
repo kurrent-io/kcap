@@ -10,10 +10,13 @@ internal sealed class ChatTurnIndex {
     public IReadOnlyList<ChatTurnDestination> Starts => _starts;
     public int IndexedRows { get; private set; }
     public int Prompts => _number;
+    /// Whether the last row indexed was a folded topic, whose rows return right after it when it expands.
+    public bool EndsInFold { get; private set; }
 
     public void Reset() {
         _starts.Clear();
         IndexedRows = 0;
+        EndsInFold = false;
         _number = 0;
         _hasPrompt = false;
         _inOutput = false;
@@ -22,6 +25,7 @@ internal sealed class ChatTurnIndex {
     public void Append(IReadOnlyList<ChatItemViewModel> rows, bool hasOlder) {
         for (; IndexedRows < rows.Count; IndexedRows++) {
             var row = rows[IndexedRows];
+            EndsInFold = row is ChatTopicItem { IsExpanded: false };
             if (row is ChatTopicItem { IsExpanded: false } fold) {
                 foreach (var hidden in fold.Hidden) Add(hidden, folded: true, hasOlder);
             } else Add(row, folded: false, hasOlder);

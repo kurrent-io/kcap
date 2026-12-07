@@ -1538,7 +1538,8 @@ public partial class App : Application {
 
         var readingPositions = _chatReadingPositions =
             profiles?.Resolution is { ProfileName: { Length: > 0 } readingProfile, ServerUrl: { Length: > 0 } readingServer }
-                ? new ChatReadingPositions(_appState, RailPreferencesStore.ProfileKey(ServerIdentity.Canonicalize(readingServer) ?? readingServer, readingProfile), readingSubject)
+                ? new ChatReadingPositions(_appState, RailPreferencesStore.ProfileKey(ServerIdentity.Canonicalize(readingServer) ?? readingServer, readingProfile),
+                    ChatReadingPositions.Readers(profiles.Resolution.SendsNoBearer, readingSubject))
                 : null;
         var commands = new SessionRunActivity((key, report, ended, handoff) =>
             new SessionRunMonitor(key, report, ended, service, directory, sessionAccess, readEvents, serverLane, _time, handoff));

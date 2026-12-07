@@ -311,8 +311,12 @@ public sealed class MarkdownView : ContentControl {
 
     public async Task CopyLinkAsync() {
         if (ContextLinkUrl is not { } url || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard) return;
-        await MarkdownClipboard.InOrder(() => clipboard.SetTextAsync(url));
+        var allowed = CopyGuard();
+        await MarkdownClipboard.InOrder(() => allowed() ? clipboard.SetTextAsync(url) : Task.CompletedTask);
     }
+
+    /// Whether a copy taken from this view now may still write when its turn on the clipboard comes.
+    internal Func<bool> CopyGuard() => _selectionHost?.TranscriptCopyGuard(this) ?? (static () => true);
 
     static T? Under<T>(Visual? visual) where T : Visual {
         for (; visual is not null && visual is not MarkdownViewer; visual = visual.GetVisualParent())
@@ -323,8 +327,10 @@ public sealed class MarkdownView : ContentControl {
     [UnsafeAccessor(UnsafeAccessorKind.Method, Name = "FindHyperlinkAt")]
     static extern MarkdownHyperlink? FindHyperlinkAt(MarkdownViewer viewer, Point point);
 
-    internal IEnumerable<(TextBlock Block, string Text, int Marker)> SelectionBlocks() =>
-        Content is SelectableTextBlock plain ? [(plain, plain.Text ?? "", 0)] : MarkViewSelection.SelectionBlocks(_viewer);
+    internal IEnumerable<(TextBlock Block, string Text, int Marker, IReadOnlyDictionary<int, string> Embedded)> SelectionBlocks() =>
+        Content is SelectableTextBlock plain ? [(plain, plain.Text ?? "", 0, NoEmbedded)] : MarkViewSelection.SelectionBlocks(_viewer);
+
+    static readonly IReadOnlyDictionary<int, string> NoEmbedded = new Dictionary<int, string>();
 
     internal bool HasLocalSelection => Content is SelectableTextBlock plain
         ? !string.IsNullOrEmpty(plain.SelectedText)
@@ -338,12 +344,13 @@ public sealed class MarkdownView : ContentControl {
             await copy;
             return;
         }
+        var allowed = CopyGuard();
         if (Content is not SelectableTextBlock plain) {
-            await MarkViewSelection.CopyAsync(_viewer);
+            await MarkViewSelection.CopyAsync(_viewer, allowed);
             return;
         }
         if (plain.SelectedText is not { Length: > 0 } text || TopLevel.GetTopLevel(plain)?.Clipboard is not { } clipboard) return;
-        await MarkdownClipboard.InOrder(() => clipboard.SetTextAsync(text));
+        await MarkdownClipboard.InOrder(() => allowed() ? clipboard.SetTextAsync(text) : Task.CompletedTask);
     }
 
     internal void ClearSelection() {

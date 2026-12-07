@@ -2616,16 +2616,18 @@ public class MainWindowSmokeTests {
             AppearanceScope.Pump(host.Window);
             resources[ChatTabView.TurnNavigatorResource] = true;
             host.Settle();
-            Dispatcher.UIThread.RunJobs();
-            host.Settle();
 
             var view = host.Window.GetVisualDescendants().OfType<WorkspaceView>().Single();
             var header = view.FindControl<Border>("SessionHeader")!;
             var chat = view.FindControl<ChatTabView>("ChatHost")!;
             var composerBand = chat.FindControl<Border>("ComposerBand")!;
+            // The transcript's rows arrive from a background read, and the navigator shows once they do.
+            await WorkspaceFixtures.WaitUntilAsync(() => {
+                host.Settle();
+                return chat.GetVisualDescendants().OfType<ChatTurnNavigator>().Any(n => n.IsVisible);
+            }, what: "the turn navigator over the loaded transcript");
             var navigator = chat.GetVisualDescendants().OfType<ChatTurnNavigator>().Single();
             await Assert.That(host.Window.Classes.Contains(DesktopModernChrome.GlassClass)).IsTrue();
-            await Assert.That(navigator.IsVisible).IsTrue();
 
             var gutter = navigator.FindControl<Border>("GutterChrome")!;
             var headerBottom = header.TranslatePoint(new Point(0, header.Bounds.Height), host.Window)!.Value.Y;

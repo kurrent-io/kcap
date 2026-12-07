@@ -106,7 +106,13 @@ public partial class ChatTabView {
     }
 
     void RestoreReadingPosition(ChatReadingPosition? saved, int version) {
-        if (!_readingPending || version != _readingVersion || _readingChat is not { ReadingFeedReady: true } chat) return;
+        if (!_readingPending || version != _readingVersion || _readingChat is not { } chat) return;
+        // Rows that lapsed while the position loaded restore it when they are ready again; a refusal cancels it first.
+        if (!chat.ReadingFeedReady) {
+            _readingPending = false;
+            _readingKey = null;
+            return;
+        }
         if (!IsEffectivelyVisible) {
             // The chat tree stays attached when a sibling tab covers it.
             _readingPending = false;

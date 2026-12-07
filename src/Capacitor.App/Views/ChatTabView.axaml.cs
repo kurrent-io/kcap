@@ -980,7 +980,10 @@ public partial class ChatTabView : UserControl {
             var max = Math.Max(0, _scroll.Extent.Height - _scroll.Viewport.Height);
             _scroll.Offset = new Vector(_scroll.Offset.X, Math.Clamp(_scroll.Offset.Y + (up ? -page : page), 0, max));
         }
-        if (!wasGesture) Dispatcher.UIThread.Post(() => _readerGesture = false, DispatcherPriority.Background);
+        if (!wasGesture) Dispatcher.UIThread.Post(() => {
+            _readerGesture = false;
+            RefreshSelectionFollowTail();
+        }, DispatcherPriority.Background);
         return true;
     }
 

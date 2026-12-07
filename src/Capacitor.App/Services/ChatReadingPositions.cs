@@ -1,3 +1,4 @@
+using System.Reactive.Linq;
 using System.Security.Cryptography;
 using System.Text.Json;
 using Avalonia.Threading;
@@ -14,6 +15,13 @@ public sealed partial class ChatReadingPositions(IAppStateStore store, string se
     DispatcherTimer? _debounce;
 
     internal IObservable<string?> Subjects => subjects;
+
+    /// A local installation sends no bearer and has no account, so its positions belong to the profile; anywhere
+    /// else they belong to the signed-in account, and none are read or kept while signed out.
+    internal static IObservable<string?> Readers(bool sendsNoBearer, IObservable<string?> signedIn) =>
+        sendsNoBearer ? Observable.Return<string?>(LocalReader) : signedIn;
+
+    internal const string LocalReader = "local";
 
     internal string Key(string subject, AgentOrigin origin, string session, string feed) {
         var parts = JsonSerializer.SerializeToUtf8Bytes(new[] { serverProfile, subject, origin.ToString(), session, feed },

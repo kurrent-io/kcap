@@ -119,7 +119,7 @@ internal sealed class ChatSelection(IReadOnlyList<ChatItemViewModel> rows, Func<
         // selection can extend into it.
         if (checkText) {
             anchor = WithAppendedOutput(anchor);
-            focus = a == b ? focus with { Text = anchor.Text } : WithAppendedOutput(focus);
+            focus = a == b ? focus with { Text = anchor.Text, Offset = Boundary(anchor.Text, focus.Offset) } : WithAppendedOutput(focus);
         }
         _endpointTextDirty = false;
         _anchor = anchor = anchor with { IndexHint = a };
@@ -129,8 +129,10 @@ internal sealed class ChatSelection(IReadOnlyList<ChatItemViewModel> rows, Func<
         return true;
     }
 
+    // A command ending in a carriage return gains the output's line feed as part of the same grapheme.
     Point WithAppendedOutput(Point point) =>
-        point.Row is ShellCommandItem && Read(point.Row) is var shown && shown.Length > point.Text.Length ? point with { Text = shown } : point;
+        point.Row is ShellCommandItem && Read(point.Row) is var shown && shown.Length > point.Text.Length
+            ? point with { Text = shown, Offset = Boundary(shown, point.Offset) } : point;
 
     public bool CanStart(Point point) => currentFeed() is not null && IndexOf(point) >= 0 && Valid(point);
 

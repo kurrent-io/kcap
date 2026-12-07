@@ -118,7 +118,7 @@ internal sealed partial class ChatTurnNavigator : UserControl {
     }
 
     void OnItemsChanged(object? sender, NotifyCollectionChangedEventArgs e) {
-        if (e.Action != NotifyCollectionChangedAction.Add || e.NewStartingIndex < _index.IndexedRows) _rebuild = true;
+        if (e.Action != NotifyCollectionChangedAction.Add || e.NewStartingIndex < _index.IndexedRows || _index.EndsInFold) _rebuild = true;
         if (e.Action == NotifyCollectionChangedAction.Reset) Withdraw();
         if (!_rebuild && _refresh is null && IsVisible && !TurnOutline.IsVisible
             && _chat is { CanNavigateTranscript: true } chat && chat.HasEarlierTurns == _hasEarlier) {
@@ -390,9 +390,10 @@ internal sealed partial class ChatTurnNavigator : UserControl {
             return;
         }
         ShowOutline();
-        if (!rebuild || !refocus) return;
+        // Refreshing the filtered rows drops the selection, which Enter in the filter still needs.
+        if (selected is null && !refocus) return;
         var index = selected?.Destination is { } destination ? IndexOfRow(destination.Row) : 0;
-        Select(Math.Max(0, index));
+        Select(Math.Max(0, index), focus: refocus);
     }
 
     string Filter => OutlineFilter.Text?.Trim() ?? "";

@@ -345,15 +345,24 @@ public partial class ChatTabView {
     void RevealSelectionFocus(int index, ChatSelection.Point focus, ScrollViewer scroll) {
         var top = _effectiveTopInset;
         var bottom = Math.Max(top, scroll.Viewport.Height - _effectiveBottomInset);
-        if (ChatItems.ContainerFromIndex(index) is not { } row
-            || ChatSelectionOverlay.BoundsIn(row, scroll) is not { } bounds
+        if (ChatItems.ContainerFromIndex(index) is not { } shown
+            || ChatSelectionOverlay.BoundsIn(shown, scroll) is not { } bounds
             || bounds.Bottom <= 0 || bounds.Top >= scroll.Viewport.Height) {
+            // A row taller than the view can come in with the endpoint still outside it.
             ChatItems.ScrollIntoView(index);
-            return;
+            ChatItems.UpdateLayout();
         }
-        if (ChatSelectionOverlay.Caret(row, focus, scroll) is not { } caret) return;
+        if (ChatItems.ContainerFromIndex(index) is not { } row || ChatSelectionOverlay.Caret(row, focus, scroll) is not { } caret) return;
         var delta = caret.Top < top ? caret.Top - top : Math.Max(0, caret.Bottom - bottom);
         if (Math.Abs(delta) > 0.5) scroll.Offset = new Vector(scroll.Offset.X, scroll.Offset.Y + delta);
+    }
+
+    /// A copy waits behind any earlier clipboard write, so one taken from the transcript writes only if the
+    /// conversation it came from is still the admitted one when its turn comes.
+    internal Func<bool> TranscriptCopyGuard(Visual source) {
+        if (_range is not { } range || !ChatItems.IsVisualAncestorOf(source)) return static () => true;
+        var feed = range.CurrentFeed;
+        return () => feed is not null && IsEffectivelyVisible && ReferenceEquals(range, _range) && ReferenceEquals(feed, range.CurrentFeed);
     }
 
     internal Task? TranscriptSelectionCopy(SelectableTextBlock? plain = null) {

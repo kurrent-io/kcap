@@ -410,6 +410,52 @@ public partial class ChatTabViewSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public Task A_message_copy_waiting_for_the_clipboard_is_dropped_when_remote_access_is_refused() => RunOnUiAsync(async () => {
+        var time = new FakeTimeProvider();
+        var lane = new FakeServerLane();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var events = new FakeSessionEvents([
+            RemoteFixtures.Event(0, CanonicalEventTypes.AssistantTextGenerated, """{"content":"Before\n\n```\nsecret code\n```"}"""),
+        ]);
+        var chat = new ChatTabViewModel("a1", AgentOrigin.Remote,
+            Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "s1")), Observable.Return<string[]?>(null),
+            new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
+            key => new RemoteTranscriptFeed(key, "gemini", access, events.Reader, lane, time, _ => { }, prefetch: 0),
+            new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
+        var view = new ChatTabView { DataContext = chat };
+        var window = new Window { Content = view, Width = 800, Height = 600 };
+        var unblock = new TaskCompletionSource();
+        try {
+            window.Show();
+            await WaitUntilAsync(() => chat.Items.OfType<AssistantTextItem>().Any(), what: "the remote transcript");
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+            var message = view.GetVisualDescendants().OfType<MarkdownView>().First(m => m.DataContext is AssistantTextItem);
+            var codeCopy = message.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("markdown-code-copy"));
+            var clipboard = window.Clipboard!;
+            message.SelectAll();
+            await message.CopySelectionAsync();
+            await Assert.That(await clipboard.TryGetTextAsync()).Contains("secret code");
+
+            await clipboard.SetTextAsync("sentinel");
+            _ = MarkdownClipboard.InOrder(() => unblock.Task);
+            var pending = message.CopySelectionAsync();
+            codeCopy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            access.OnNext(SessionAccessState.Denied);
+            unblock.SetResult();
+            await pending;
+            await MarkdownClipboard.InOrder(() => Task.CompletedTask);
+            await Assert.That(await clipboard.TryGetTextAsync()).IsEqualTo("sentinel");
+            await Assert.That(codeCopy.Content).IsNotEqualTo("Copied");
+        } finally {
+            unblock.TrySetResult();
+            window.Close();
+            await chat.TeardownAsync();
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public Task Transcript_selection_stops_copying_when_the_signed_in_account_changes() => RunOnUiAsync(async () => {
         var time = new FakeTimeProvider();
         var lane = new FakeServerLane();
@@ -487,6 +533,87 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(host.Scroll.Offset.Y).IsGreaterThan(0);
         } finally {
             host.Window.Classes.Remove(DesktopModernChrome.GlassClass);
+            await CloseSelectionHostAsync(host, reading);
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Shift_arrow_into_a_tall_message_above_the_view_reveals_the_selection_end() => RunOnUiAsync(async () => {
+        var reading = new DesktopReadingResources(Application.Current!);
+        var host = new Host(marks: false);
+        try {
+            reading.Apply(new());
+            var tall = string.Join("\\n\\n", Enumerable.Range(1, 80).Select(i => $"Tall paragraph {i}"));
+            var path = Tmp.CreateFile("tall-selection.jsonl", [
+                UserLine.Replace("hello", "Opening prompt"),
+                Reply(tall),
+                UserLine.Replace("hello", "Closing prompt"),
+                .. Enumerable.Range(1, 30).Select(i => Reply($"After {i}")),
+            ]);
+            await host.LoadAsync(path);
+            var list = host.View.FindControl<ItemsControl>("ChatItems")!;
+            var closing = host.Chat.Items.OfType<UserTurnItem>().Single(t => t.Text == "Closing prompt");
+            var index = host.Chat.Items.IndexOf(closing);
+            for (var attempt = 0; attempt < 5; attempt++) {
+                list.ScrollIntoView(index);
+                host.Settle();
+                if (list.ContainerFromIndex(index) is Control row && ChatSelectionOverlay.BoundsIn(row, host.Scroll) is { } bounds) {
+                    host.Scroll.Offset += new Vector(0, bounds.Top);
+                    host.Settle();
+                }
+            }
+            var text = host.Chat.Selection.Read(closing);
+            var start = ChatSelection.Point.At(closing, text, 0, index);
+            host.Chat.Selection.Set(start, start);
+            list.Focus();
+            host.Window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.Shift);
+            host.Settle();
+
+            var focus = host.Chat.Selection.Focus!.Value;
+            await Assert.That(focus.Row).IsTypeOf<AssistantTextItem>();
+            var container = (Control)list.ContainerFromIndex(host.Chat.Selection.IndexOf(focus))!;
+            var caret = ChatSelectionOverlay.Caret(container, focus, host.Scroll);
+            await Assert.That(caret).IsNotNull();
+            await Assert.That(caret!.Value.Top).IsGreaterThanOrEqualTo(-0.5);
+            await Assert.That(caret.Value.Bottom).IsLessThanOrEqualTo(host.Scroll.Viewport.Height + 0.5);
+        } finally {
+            await CloseSelectionHostAsync(host, reading);
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_paragraph_with_a_github_link_chip_maps_points_across_the_chip() => RunOnUiAsync(async () => {
+        const string pull = "https://github.com/kurrent-io/kcap/pull/2625";
+        var reading = new DesktopReadingResources(Application.Current!);
+        var host = new Host(marks: false);
+        try {
+            reading.Apply(new());
+            var path = Tmp.CreateFile("chip-selection.jsonl", [Reply($"Opened {pull} for review.")]);
+            await host.LoadAsync(path);
+            var reply = host.Chat.Items.OfType<AssistantTextItem>().Single();
+            var list = host.View.FindControl<ItemsControl>("ChatItems")!;
+            var index = host.Chat.Items.IndexOf(reply);
+            var container = (Control)list.ContainerFromIndex(index)!;
+            var text = host.Chat.Selection.Read(reply);
+            await Assert.That(text).IsEqualTo($"Opened {pull} for review.");
+            var block = host.View.GetVisualDescendants().OfType<MarkdownView>()
+                .Single(c => c.IsEffectivelyVisible && ReferenceEquals(c.DataContext, reply)).SelectionBlocks().First().Block;
+
+            Point At(int native) {
+                var rect = block.TextLayout.HitTestTextPosition(native);
+                return block.TranslatePoint(new Point(rect.X + block.Padding.Left + 0.1, rect.Center.Y + block.Padding.Top), host.Scroll)!.Value;
+            }
+            var afterChip = "Opened ".Length + 1;
+            var hit = ChatSelectionOverlay.Hit(container, reply, text, host.Scroll, At(afterChip), index, out _);
+            await Assert.That(hit?.Offset).IsEqualTo(text.IndexOf(" for review", StringComparison.Ordinal));
+
+            var end = ChatSelection.Point.At(reply, text, text.Length, index);
+            var caret = ChatSelectionOverlay.Caret(container, end, host.Scroll);
+            await Assert.That(caret).IsNotNull();
+            await Assert.That(Math.Abs(caret!.Value.X - At(afterChip + " for review".Length).X)).IsLessThan(20);
+        } finally {
             await CloseSelectionHostAsync(host, reading);
         }
     });

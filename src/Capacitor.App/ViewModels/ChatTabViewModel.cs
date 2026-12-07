@@ -2325,9 +2325,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         if (ReadingPositions is not null && ReadingAccessRevoked) InvalidateReadingPosition();
         switch (read.Status) {
             case FeedStatus.Ok when read.CopyRevision is { } access:
-                if (_selectionAccess != access) ResetSelectionFeed(seeded: true, access);
+                if (_selectionAccess == access) break;
+                ResetSelectionFeed(seeded: true, access);
+                if (_readingFeedReady) ReadingRowsReady?.Invoke();
                 break;
-            case FeedStatus.Ok when _lease?.Feed is not (RemoteTranscriptFeed or RemoteSubagentFeed) && read.Lines.Count > 0:
+            // A local file that went missing and came back whole admits the rows it kept as well as new ones.
+            case FeedStatus.Ok when _lease?.Feed is not (RemoteTranscriptFeed or RemoteSubagentFeed) && (read.Lines.Count > 0 || _items.Count > 0):
                 _hasSelectionFeed = true;
                 break;
             case FeedStatus.Missing:

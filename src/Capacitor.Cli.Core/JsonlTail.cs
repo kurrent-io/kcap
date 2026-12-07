@@ -84,20 +84,20 @@ public sealed class JsonlTail(string path) {
         _sourceStamp = null;
     }
 
-    // Samples come from the bytes that produced the returned lines wherever they cover them, so a writer
-    // rewriting the file after the read can't describe content the reader never returned. Bytes before the
-    // read's origin were checked against the previous samples when it began.
+    // Samples come from the bytes that produced the returned lines, and before the read's origin from the
+    // previous boundary this read began by checking, so a writer rewriting the file after the read can't
+    // describe content the reader never returned.
     void CaptureContinuity(FileStream stream, long cursor, DateTime? created, bool reset,
             ReadOnlySpan<byte> read = default, long origin = 0) {
         var size = (int)Math.Min(cursor, ContinuitySampleSize);
-        var boundary = Sample(stream, cursor - size, size, read, origin);
+        var boundary = Sample(stream, cursor - size, size, read, origin, reset ? null : _boundary);
         if (!reset && _head is not null) {
             (_boundary, _sampledCursor) = (boundary, cursor);
             return;
         }
 
         // The first complete line's prefix stays the same while the writer appends.
-        var head = Sample(stream, 0, size, read, origin);
+        var head = Sample(stream, 0, size, read, origin, null);
         var newline = Array.IndexOf(head, (byte)'\n');
         var first = newline < 0 ? head.AsSpan() : head.AsSpan(0, newline + 1);
         Span<byte> stamp = stackalloc byte[ContinuitySampleSize + sizeof(long)];
@@ -116,11 +116,27 @@ public sealed class JsonlTail(string path) {
             && actual.SequenceEqual(expected);
     }
 
-    static byte[] Sample(FileStream stream, long offset, int size, ReadOnlySpan<byte> read, long origin) {
-        if (offset >= origin && offset - origin + size <= read.Length) return read.Slice((int)(offset - origin), size).ToArray();
+    byte[] Sample(FileStream stream, long offset, int size, ReadOnlySpan<byte> read, long origin, byte[]? checkedBoundary) {
         var sample = new byte[size];
-        stream.Position = offset;
-        stream.ReadExactly(sample);
+        var checkedFrom = checkedBoundary is null ? long.MaxValue : _sampledCursor - checkedBoundary.Length;
+        for (var filled = 0; filled < size;) {
+            var at = offset + filled;
+            var into = sample.AsSpan(filled);
+            int count;
+            if (at >= origin && at - origin < read.Length) {
+                count = (int)Math.Min(into.Length, read.Length - (at - origin));
+                read.Slice((int)(at - origin), count).CopyTo(into);
+            } else if (at >= checkedFrom && at < _sampledCursor) {
+                count = (int)Math.Min(into.Length, _sampledCursor - at);
+                checkedBoundary.AsSpan((int)(at - checkedFrom), count).CopyTo(into);
+            } else {
+                var next = Math.Min(at < origin ? origin : long.MaxValue, at < checkedFrom ? checkedFrom : long.MaxValue);
+                count = (int)Math.Min(into.Length, next - at);
+                stream.Position = at;
+                stream.ReadExactly(into[..count]);
+            }
+            filled += count;
+        }
         return sample;
     }
 

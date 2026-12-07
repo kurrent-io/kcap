@@ -11,11 +11,35 @@ public sealed class ChatSelectionOverlay : Avalonia.Controls.Primitives.Template
 
     public override void Render(DrawingContext context) => Paint?.Invoke(context);
 
-    internal readonly record struct Run(TextBlock Block, string Text, string ProjectionText, int Start, int Length, int Leading) {
+    /// `Text` reads each embedded control as what it copies as; `Embedded` holds each one's offset in the layout
+    /// and the length it reads as, in order.
+    internal readonly record struct Run(TextBlock Block, string Text, string ProjectionText, int Start, int Length, int Leading,
+            (int At, int Width)[] Embedded) {
         public int ToProjection(int nativeOffset) => nativeOffset == 0 ? Start - Leading
-            : Start + Unnormalize(Text.AsSpan(), nativeOffset, ProjectionText.AsSpan(Start, Length));
+            : Start + Unnormalize(Text.AsSpan(), Readable(nativeOffset), ProjectionText.AsSpan(Start, Length));
 
-        public int ToNative(int offset) => Unnormalize(ProjectionText.AsSpan(Start, Length), offset - Start, Text.AsSpan());
+        public int ToNative(int offset) => Laid(Unnormalize(ProjectionText.AsSpan(Start, Length), offset - Start, Text.AsSpan()));
+
+        int Readable(int native) {
+            var readable = native;
+            foreach (var (at, width) in Embedded) {
+                if (at >= native) break;
+                readable += width - 1;
+            }
+            return readable;
+        }
+
+        // An offset inside what a control reads as falls after the control.
+        int Laid(int readable) {
+            var shift = 0;
+            foreach (var (at, width) in Embedded) {
+                var start = at + shift;
+                if (readable <= start) break;
+                if (readable < start + width) return at + 1;
+                shift += width - 1;
+            }
+            return readable - shift;
+        }
 
         static int Unnormalize(ReadOnlySpan<char> from, int offset, ReadOnlySpan<char> to) {
             if (from.SequenceEqual(to)) return Math.Clamp(offset, 0, to.Length);
@@ -32,8 +56,9 @@ public sealed class ChatSelectionOverlay : Avalonia.Controls.Primitives.Template
     internal static IEnumerable<Run> Runs(Control row, string text) {
         var cursor = 0;
         var normalized = Normalize(text);
-        foreach (var (block, rendered, marker) in Blocks(row)) {
-            if (rendered.Length == 0 || !block.IsEffectivelyVisible) continue;
+        foreach (var (block, laid, marker, embedded) in Blocks(row)) {
+            if (laid.Length == 0 || !block.IsEffectivelyVisible) continue;
+            var (rendered, controls) = Readable(laid, marker, embedded);
             var whole = Normalize(rendered);
             var native = whole;
             var index = normalized.IndexOf(native, cursor, StringComparison.Ordinal);
@@ -46,11 +71,29 @@ public sealed class ChatSelectionOverlay : Avalonia.Controls.Primitives.Template
             var start = OriginalOffset(text, index + markerIncluded);
             cursor = index + native.Length;
             var end = OriginalOffset(text, cursor);
-            yield return new(block, rendered[marker..], text, start, end - start, markerIncluded);
+            yield return new(block, rendered[marker..], text, start, end - start, markerIncluded, controls);
         }
     }
 
-    static IEnumerable<(TextBlock Block, string Text, int Marker)> Blocks(Control row) {
+    // The transcript's text reads a link chip as its address, where the layout holds one placeholder.
+    static (string Text, (int At, int Width)[] Controls) Readable(string laid, int marker, IReadOnlyDictionary<int, string> embedded) {
+        if (embedded.Count == 0) return (laid, []);
+        var text = new System.Text.StringBuilder(laid.Length);
+        var controls = new List<(int, int)>(embedded.Count);
+        for (var i = 0; i < laid.Length; i++) {
+            if (!embedded.TryGetValue(i, out var reads)) {
+                text.Append(laid[i]);
+                continue;
+            }
+            text.Append(reads);
+            controls.Add((i - marker, reads.Length));
+        }
+        return (text.ToString(), [.. controls]);
+    }
+
+    static readonly IReadOnlyDictionary<int, string> NoEmbedded = new Dictionary<int, string>();
+
+    static IEnumerable<(TextBlock Block, string Text, int Marker, IReadOnlyDictionary<int, string> Embedded)> Blocks(Control row) {
         foreach (var child in row.GetSelfAndVisualDescendants()) {
             if (child is MarkdownView { IsEffectivelyVisible: true } markdown) {
                 foreach (var block in markdown.SelectionBlocks()) yield return block;
@@ -60,7 +103,7 @@ public sealed class ChatSelectionOverlay : Avalonia.Controls.Primitives.Template
                     || block.Classes.Contains("toolInspectionHeading") || block.Classes.Contains("toolInspectionNote")
                     || block.Classes.Contains("toolKindChip"))
                 && block.FindAncestorOfType<MarkdownView>() is null) {
-                yield return (block, text, 0);
+                yield return (block, text, 0, NoEmbedded);
             }
         }
     }

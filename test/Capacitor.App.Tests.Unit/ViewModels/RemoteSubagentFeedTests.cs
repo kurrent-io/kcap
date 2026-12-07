@@ -23,9 +23,11 @@ public class RemoteSubagentFeedTests {
         public bool Missing;
         public bool Unauthorized;
         public int? FailRequest;
+        public Action? OnRead;
 
         public Task<StreamEventsFetch> Read(string sessionId, string agentId, long from, CancellationToken ct) {
             Requests.Add(from);
+            OnRead?.Invoke();
             if (FailRequest == Requests.Count) return Task.FromResult(new StreamEventsFetch(null));
             if (Missing) return Task.FromResult(new StreamEventsFetch(null, NotFound: true));
             if (Unauthorized) return Task.FromResult(new StreamEventsFetch(null, Unauthorized: true));
@@ -206,6 +208,31 @@ public class RemoteSubagentFeedTests {
 
         currentSession = false;
         await Assert.That(feed.CanCopy(fresh.Value)).IsFalse();
+    }
+
+    [Test]
+    public async Task Rows_loaded_under_one_account_cannot_be_copied_under_another() {
+        var server = new Server();
+        server.Events.Add(Text(0, "one"));
+        var clock = new FakeTimeProvider();
+        var account = 1;
+        using var feed = new RemoteSubagentFeed("s1", "a1", "claude", server.Read, () => true, clock, _ => { }, account: () => account);
+
+        var revision = feed.ReadAppended().CopyRevision!.Value;
+        await Assert.That(feed.CanCopy(revision)).IsTrue();
+
+        account = 2;
+        await Assert.That(feed.CanCopy(revision)).IsFalse();
+        clock.Advance(RemoteSubagentFeed.PollInterval);
+        var readmitted = feed.ReadAppended().CopyRevision;
+        await Assert.That(readmitted is { } again && feed.CanCopy(again)).IsTrue();
+
+        // A page fetched while the account changes stays with the account it was read as.
+        server.Events.Add(Text(1, "two"));
+        server.OnRead = () => account = 3;
+        clock.Advance(RemoteSubagentFeed.PollInterval);
+        var during = feed.ReadAppended().CopyRevision;
+        await Assert.That(during is { } stale && feed.CanCopy(stale)).IsFalse();
     }
 
 }

@@ -1,3 +1,4 @@
+using System.Globalization;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Avalonia;
@@ -124,7 +125,9 @@ public partial class ChatTabViewSmokeTests {
         var app = Application.Current!;
         var reading = new DesktopReadingResources(app);
         var palette = new DesktopPalette(app);
+        var hadScrollbarPreference = app.Resources.TryGetValue(DesktopScrollbarPreference.ResourceKey, out var scrollbarPreference);
         try {
+            app.Resources[DesktopScrollbarPreference.ResourceKey] = true;
             await host.AttachAsync(Tmp.CreateFile("navigator.jsonl", string.Join('\n', UnevenHistory()) + "\n"));
             host.Chat.ComposerText = "Synthetic draft";
             await Assert.That(host.View.GetVisualDescendants().OfType<ChatTurnNavigator>().Any()).IsFalse();
@@ -133,6 +136,7 @@ public partial class ChatTabViewSmokeTests {
 
             palette.TryApply(DesktopTheme.Light);
             reading.Apply(new DesktopAppearancePreferences(DesktopDensity.Compact));
+            // Applying a reading layout reads the platform's scrollbar setting again.
             app.Resources[DesktopScrollbarPreference.ResourceKey] = true;
             ReducedMotion.OverrideForTesting(true);
             TurnPreview(true);
@@ -350,6 +354,8 @@ public partial class ChatTabViewSmokeTests {
             TurnPreview(false);
             ReducedMotion.OverrideForTesting(null);
             AppearanceScope.ResetReading(reading);
+            if (hadScrollbarPreference) app.Resources[DesktopScrollbarPreference.ResourceKey] = scrollbarPreference;
+            else app.Resources.Remove(DesktopScrollbarPreference.ResourceKey);
             palette.TryApply(DesktopTheme.Light);
             await host.CloseAsync();
         }
@@ -490,8 +496,10 @@ public partial class ChatTabViewSmokeTests {
                 host.Settle();
             }
             await Assert.That(jump.IsVisible).IsFalse();
+            var rowsBefore = host.Chat.Items.Count;
             await host.AppendAndTickAsync(path, 8);
             host.Settle();
+            await Assert.That(host.Chat.Items.Count).IsGreaterThan(rowsBefore);
             await Assert.That(host.Scroll.Offset.Y).IsGreaterThanOrEqualTo(host.Scroll.ScrollBarMaximum.Y - 2);
         } finally {
             TurnPreview(false);
@@ -528,10 +536,17 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(((ChatTurnOutlineEntry)list.SelectedItem!).Summary).IsEqualTo("Prompt 30");
             await Assert.That(filter.IsFocused).IsTrue();
 
+            // Output arriving while the filter is in use keeps the turn selected for Enter.
+            await host.AppendLinesAndTickAsync(path, UserLine.Replace("hello", "Prompt 300"));
+            host.Settle();
+            await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().Last().Summary).IsEqualTo("Prompt 300");
+            await Assert.That(((ChatTurnOutlineEntry?)list.SelectedItem)?.Summary).IsEqualTo("Prompt 30");
+            await Assert.That(filter.IsFocused).IsTrue();
+
             host.Press(PhysicalKey.Escape);
             await Assert.That(filter.Text).IsEqualTo("");
             await Assert.That(list.IsEffectivelyVisible).IsTrue();
-            await Assert.That(list.ItemCount).IsEqualTo(40);
+            await Assert.That(list.ItemCount).IsEqualTo(41);
 
             host.Window.KeyTextInput("Prompt 12");
             host.Settle();
@@ -549,7 +564,7 @@ public partial class ChatTabViewSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task A_navigator_jump_without_saved_positions_does_not_hold_the_next_session_off_the_tail() => RunOnUiAsync(async () => {
+    public Task A_navigator_jump_without_saved_positions_does_not_hold_a_rebound_view_off_the_tail() => RunOnUiAsync(async () => {
         var host = new Host(marks: false);
         try {
             ReducedMotion.OverrideForTesting(true);
@@ -567,8 +582,10 @@ public partial class ChatTabViewSmokeTests {
             host.View.DataContext = null;
             host.View.DataContext = host.Chat;
             host.Settle();
+            var rowsBefore = host.Chat.Items.Count;
             await host.AppendAndTickAsync(path, 8);
             host.Settle();
+            await Assert.That(host.Chat.Items.Count).IsGreaterThan(rowsBefore);
             await Assert.That(host.Scroll.Offset.Y).IsGreaterThanOrEqualTo(host.Scroll.ScrollBarMaximum.Y - 2);
         } finally {
             TurnPreview(false);
@@ -613,6 +630,34 @@ public partial class ChatTabViewSmokeTests {
             await Assert.That(second.Bookmark).IsSameReferenceAs(bookmark);
             await Assert.That(host.Chat.Find.Query).IsEqualTo("Review patch");
             await Assert.That(host.View.FindControl<ItemsControl>("ChatItems")!.ContainerFromItem(second)).IsNotNull();
+        } finally {
+            TurnPreview(false);
+            await host.CloseAsync();
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Expanding_a_folded_topic_at_the_end_lists_each_of_its_turns_once() => RunOnUiAsync(async () => {
+        var host = new Host();
+        try {
+            TurnPreview(true);
+            var lines = Enumerable.Range(1, 8).SelectMany(i => new[] { UserLine.Replace("hello", $"Step {i}"), AssistantLinkLine });
+            await host.LoadAsync(Tmp.CreateFile("last-fold.jsonl", string.Join('\n', lines) + "\n"));
+            host.Chat.Topics.ToggleChange(host.Chat.Items.OfType<UserTurnItem>().Skip(5).First());
+            var fold = host.Chat.Topics.All.Single();
+            await fold.ToggleCommand.Execute();
+            host.Settle();
+            await Assert.That(host.Chat.Items[^1]).IsSameReferenceAs(fold);
+
+            await fold.ToggleCommand.Execute();
+            host.Settle();
+            var navigator = Navigator(host.View);
+            OutlineToggle(navigator).Focus(NavigationMethod.Tab);
+            host.Press(PhysicalKey.Enter);
+            var numbers = TurnOutline(navigator).Items.OfType<ChatTurnOutlineEntry>()
+                .Select(entry => entry.Number).Where(number => number.Length > 0).ToList();
+            await Assert.That(numbers).IsEquivalentTo(Enumerable.Range(1, 8).Select(i => i.ToString(CultureInfo.CurrentCulture)), CollectionOrdering.Matching);
         } finally {
             TurnPreview(false);
             await host.CloseAsync();
@@ -670,6 +715,51 @@ public partial class ChatTabViewSmokeTests {
             window.KeyPressQwerty(PhysicalKey.Enter, RawInputModifiers.None);
             Dispatcher.UIThread.RunJobs();
             await Assert.That(list.IsEffectivelyVisible).IsTrue();
+            await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().Select(entry => entry.Summary)).Contains("Prompt 330");
+        } finally {
+            TurnPreview(false);
+            window.Close();
+            await chat.TeardownAsync();
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Dragging_the_navigator_to_the_top_loads_earlier_history() => RunOnUiAsync(async () => {
+        var time = new FakeTimeProvider();
+        var lane = new FakeServerLane();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 350).Select(i => i % 30 == 0
+            ? RemoteFixtures.Event(i, CanonicalEventTypes.UserMessageReceived, $$"""{"content":"Prompt {{i}}"}""")
+            : RemoteFixtures.Event(i, CanonicalEventTypes.AssistantTextGenerated, $$"""{"content":"Reply {{i}}"}"""))]);
+        var chat = new ChatTabViewModel("remote", AgentOrigin.Remote,
+            Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "s1")), Observable.Return<string[]?>(null),
+            new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
+            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, prefetch: 0),
+            new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
+        var view = new ChatTabView { DataContext = chat };
+        var window = new Window { Content = view, Width = 800, Height = 600 };
+        window.Show();
+        try {
+            await WaitUntilAsync(() => chat.Items.Count == 300, what: "the loaded tail");
+            var baseline = server.RequestCount;
+            TurnPreview(true);
+            await WaitUntilAsync(() => view.GetVisualDescendants().OfType<ChatTurnNavigator>().Any(n => n.IsVisible), what: "the remote turn navigator");
+            var map = Navigator(view).FindControl<ChatTurnMap>("TurnMap")!;
+            window.UpdateLayout();
+            var pill = map.Viewport()!.Value;
+            var from = map.TranslatePoint(new Point(map.Bounds.Width / 2, pill.Top + pill.Height / 2), window)!.Value;
+            var top = map.TranslatePoint(new Point(map.Bounds.Width / 2, 0), window)!.Value;
+            window.MouseMove(from);
+            window.MouseDown(from, MouseButton.Left);
+            for (var step = 1; step <= 10; step++) {
+                window.MouseMove(new Point(from.X, from.Y + (top.Y - from.Y) * step / 10), RawInputModifiers.LeftMouseButton);
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+            }
+            window.MouseUp(top, MouseButton.Left);
+            await WaitUntilAsync(() => chat.Items.Count == 350, what: "the earlier page after dragging to the top");
+            await Assert.That(server.RequestCount).IsEqualTo(baseline + 1);
         } finally {
             TurnPreview(false);
             window.Close();

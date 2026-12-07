@@ -12,8 +12,10 @@ namespace Capacitor.App.ViewModels;
 internal sealed class RemoteSubagentFeed(
         string sessionId, string agentId, string vendor, SubagentEventsReader read, Func<bool> running,
         TimeProvider time, Action<string> log, IObservable<SessionAccessState>? access = null,
-        Func<bool>? isCurrentSession = null) : IChatTranscriptFeed {
+        Func<bool>? isCurrentSession = null, Func<int>? account = null) : IChatTranscriptFeed {
     readonly Lock _copyLock = new();
+    /// The signed-in account the loaded rows were admitted under; another account cannot copy or navigate them.
+    int? _admittedAccount;
     readonly SingleAssignmentDisposable _accessSubscription = new();
     int _observingAccess;
     int _copyRevision;
@@ -26,7 +28,8 @@ internal sealed class RemoteSubagentFeed(
 
     internal bool CanCopy(int revision) {
         lock (_copyLock)
-            return _copyAllowed && revision == _copyRevision && (isCurrentSession?.Invoke() ?? true);
+            return _copyAllowed && revision == _copyRevision && (isCurrentSession?.Invoke() ?? true)
+                && _admittedAccount == account?.Invoke();
     }
 
     void ObserveAccess() {
@@ -49,11 +52,12 @@ internal sealed class RemoteSubagentFeed(
         _copyRevision++;
     }
 
-    int? AdmitCopy(int revision) {
+    int? AdmitCopy(int revision, int? readAs) {
         lock (_copyLock) {
             if (_accessSubscription.IsDisposed || _parentDenied || revision != _copyRevision) return null;
             _refused = false;
             _copyAllowed = true;
+            _admittedAccount = readAs;
             return revision;
         }
     }
@@ -101,6 +105,8 @@ internal sealed class RemoteSubagentFeed(
         var ended = !running();
         int revision;
         lock (_copyLock) revision = _copyRevision;
+        // Taken with the revision: an account change during the fetch leaves its page under the account it began with.
+        var readAs = account?.Invoke();
         int? admitted = null;
         var lines = new List<ProjectedLine>();
         try {
@@ -125,7 +131,7 @@ internal sealed class RemoteSubagentFeed(
                     _loggedFailure = fetch.Failure;
                     return Failed(lines, fetch.Failure is null ? "could not reach the server" : "could not read this subagent", admitted);
                 }
-                admitted = AdmitCopy(revision);
+                admitted = AdmitCopy(revision, readAs);
                 _loggedFailure = null;
                 var from = _next;
                 var received = 0;

@@ -56,6 +56,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     bool _hadSession;
     AgentRow _row;
     readonly BehaviorSubject<AgentRow> _rows;
+    readonly RemoteTranscriptCache? _transcripts;
     readonly HeldMessagesViewModel? _held;
     readonly BehaviorSubject<string> _titles;
     string? _viewerSubject;
@@ -354,6 +355,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             localServer.WhenAnyValue(x => x.ServerDown, x => x.IsStarting, x => x.StartOffered)
                 .ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(_ => RaiseConnectionNotice()).DisposeWith(_disposables);
         _permissions = permissions;
+        _transcripts = transcripts;
         _readSubagent = readSubagent;
         _row = row;
         _rows = new BehaviorSubject<AgentRow>(row);
@@ -777,7 +779,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         pane = new SubagentPaneViewModel(
             _runs, row, Title, AgentOrigin.Remote, AgentId, vendor, $"{sessionId}/{subagentId}",
             _ => new RemoteSubagentFeed(sessionId, subagentId, vendor, read, () => pane?.IsRunning ?? row.IsRunning, _time, Log,
-                _accessStates, () => CanCopyTranscript(sessionId)),
+                _accessStates, () => CanCopyTranscript(sessionId), _transcripts is { } cache ? () => cache.Stamp(sessionId).Generation : null),
             _opener, _time, _permissions, CloseSubagent, Chat?.ReadingPositions);
         ReplaceSubagent(pane);
         ActiveTab = RemoteTab.Chat;
