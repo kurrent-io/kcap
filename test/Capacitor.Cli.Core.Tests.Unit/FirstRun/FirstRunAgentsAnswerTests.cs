@@ -114,7 +114,7 @@ public class FirstRunAgentsAnswerTests {
     public async Task Names_the_chosen_harnesses_in_catalogue_order() {
         var answer = FirstRunFlowOutcomes.Agents(View([Choice("cursor"), Choice("claude")], Decided));
 
-        await Assert.That(answer!.Labels.ToList()).IsEquivalentTo(new[] { "Claude Code", "Cursor" });
+        await Assert.That(answer!.Labels.ToList()).IsEquivalentTo(new[] { "Claude Code", "Cursor/Grok Build" });
     }
 
     // Consent was given before the tab closed, and the browser settles its step on the decision being

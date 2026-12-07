@@ -13,34 +13,47 @@ public sealed class HarnessSettingsRow : ReactiveObject {
     bool _untrusted;
     int _importLookup;
 
+    readonly Dictionary<HarnessId, bool?> _wired;
+
     internal HarnessSettingsRow(HarnessIdentity identity, DetectedAgent detected, bool? wired, bool tools, bool setupUnverified = false,
-            bool untrusted = false) {
-        Wired = wired;
+            bool untrusted = false)
+        : this(identity.Label, [(identity.Id, detected, wired)], tools, setupUnverified, untrusted) { }
+
+    /// One row for the detected members of an entry; its switches apply to every one of them.
+    internal HarnessSettingsRow(string label, IReadOnlyList<(HarnessId Id, DetectedAgent Detected, bool? Wired)> members, bool tools,
+            bool setupUnverified = false, bool untrusted = false) {
+        _wired = members.ToDictionary(m => m.Id, m => m.Wired);
         _tools = tools;
         SetupUnverified = setupUnverified;
         _untrusted = untrusted;
-        Id = identity.Id;
-        Label = identity.Label;
-        Signal = detected.BinaryFound ? "Installed on this computer"
-            : detected.DesktopAppFound ? "Its desktop app or its app data is on this computer"
+        Members = [.. members.Select(m => m.Id)];
+        Label = label;
+        Signal = members.Any(m => m.Detected.BinaryFound) ? "Installed on this computer"
+            : members.Any(m => m.Detected.DesktopAppFound) ? "Its desktop app or its app data is on this computer"
             : "Its settings folder is on this computer";
         ConsentNote = Id == HarnessId.Codex
             ? "Also lets Codex's sandbox reach the servers of every kcap profile, so its skills can connect. Disconnecting Codex keeps this access."
             : null;
     }
 
-    public HarnessId Id { get; }
+    /// The first detected member, which decides the row's wording.
+    public HarnessId Id => Members[0];
+    internal IReadOnlyList<HarnessId> Members { get; }
     public string Label { get; }
     public string Signal { get; }
     public string? ConsentNote { get; }
 
     /// Claude Code and Codex install their tools with recording, so one choice covers both.
-    public bool ToolsBundled => HarnessInstallOptions.ToolsBundled(Id);
-    /// Grok loads the tools set up for Claude Code; kcap installs none for it.
-    public bool OffersTools => !ToolsBundled && Id != HarnessId.Grok;
+    public bool ToolsBundled => Members.All(HarnessInstallOptions.ToolsBundled);
+    public bool OffersTools => Members.Any(OffersToolsFor);
     public bool RecordOnly => !ToolsBundled && !OffersTools;
 
-    internal bool? Wired { get; private set; }
+    internal static bool OffersToolsFor(HarnessId id) => HarnessInstallOptions.OffersTools(id);
+
+    /// Recording when every member records, unknown when any member could not be read.
+    internal bool? Wired => _wired.Values.Any(w => w is null) ? null : _wired.Values.All(w => w == true);
+
+    internal bool? WiredOf(HarnessId id) => _wired.GetValueOrDefault(id);
     public bool IsConfigured => Wired == true;
     public bool ConnectionUnknown => Wired is null;
     public bool SetupUnverified { get; private set; }
@@ -48,16 +61,19 @@ public sealed class HarnessSettingsRow : ReactiveObject {
     public bool AwaitingTrust => IsConfigured && !SetupUnverified && _untrusted;
     public bool NeedsAttention => ConnectionUnknown || SetupUnverified || AwaitingTrust;
     public bool ShowRecordingStatus => IsConfigured && !SetupUnverified && !AwaitingTrust;
+    /// Some members record and others do not; the row's switch turns recording on for all of them.
+    public bool PartlyRecording => !SetupUnverified && Wired == false && _wired.Values.Any(w => w == true);
     /// Tools installed for a tool kcap does not record.
-    public bool ToolsOnly => !SetupUnverified && Wired == false && _tools && OffersTools;
-    public bool HasStatus => IsConfigured || NeedsAttention || ToolsOnly;
+    public bool ToolsOnly => !SetupUnverified && Wired == false && !PartlyRecording && _tools && OffersTools;
+    public bool HasStatus => IsConfigured || NeedsAttention || PartlyRecording || ToolsOnly;
 
     /// Whether kcap's tools are installed, as far as Settings last set them.
     public bool Tools => ToolsBundled ? IsConfigured : _tools;
     public bool? ToolsSelection => SetupUnverified ? null : Tools;
 
     public string? ConnectionLabel => SetupUnverified ? "Setup unverified" : AwaitingTrust ? $"Needs approval in {Label}" : Wired switch {
-        true => "Recording", null => "Could not check", _ => ToolsOnly ? "Tools only" : null,
+        true => "Recording", null => "Could not check",
+        _ => PartlyRecording ? $"Recording {Names(true)} only" : ToolsOnly ? "Tools only" : null,
     };
     public string? ConnectionTip => SetupUnverified
         ? "The last change could not be verified. Agent tools may be missing. Try the change again."
@@ -67,8 +83,12 @@ public sealed class HarnessSettingsRow : ReactiveObject {
         : Wired switch {
         true => "kcap records this tool's sessions. Each one goes to the profile set for its repository",
         null => "kcap could not read this tool's settings to tell whether it records",
-        _ => ToolsOnly ? "The agent has kcap's tools, but its sessions are not recorded" : null,
+        _ => PartlyRecording ? $"kcap records {Names(true)}'s sessions but not {Names(false)}'s. Turn on Session recording to record both."
+            : ToolsOnly ? "The agent has kcap's tools, but its sessions are not recorded" : null,
     };
+
+    string Names(bool recording) =>
+        string.Join(" and ", Members.Where(id => (WiredOf(id) == true) == recording).Select(HarnessRegistry.NameOf));
 
     public string RecordLabel => ToolsBundled ? "Session recording and agent tools" : "Session recording";
     public string RecordName => $"Session recording for {Label}";
@@ -81,9 +101,16 @@ public sealed class HarnessSettingsRow : ReactiveObject {
         "kcap's MCP servers and skills. They let the agent search your recorded sessions and use kcap from its chat.";
 
     internal void SetWired(bool? wired) {
-        Wired = wired;
+        foreach (var id in Members) _wired[id] = wired;
         Raise();
     }
+
+    internal void SetWired(HarnessId id, bool? wired) {
+        _wired[id] = wired;
+        Raise();
+    }
+
+    internal void Refresh() => Raise();
 
     internal void SetTools(bool tools) {
         _tools = tools;
@@ -107,6 +134,7 @@ public sealed class HarnessSettingsRow : ReactiveObject {
         this.RaisePropertyChanged(nameof(AwaitingTrust));
         this.RaisePropertyChanged(nameof(NeedsAttention));
         this.RaisePropertyChanged(nameof(ShowRecordingStatus));
+        this.RaisePropertyChanged(nameof(PartlyRecording));
         this.RaisePropertyChanged(nameof(ToolsOnly));
         this.RaisePropertyChanged(nameof(HasStatus));
         this.RaisePropertyChanged(nameof(Tools));

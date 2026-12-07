@@ -14,15 +14,18 @@ public sealed class HarnessRowViewModel : ReactiveObject {
     bool               _record;
     bool               _tools;
 
+    /// <paramref name="detected"/> holds the vendor's members found on this machine, in its order; the row
+    /// installs for each of them.
     internal HarnessRowViewModel(
-            AgentVendor vendor, DetectedAgent detected, bool declined, Func<HarnessRowViewModel, Task> retry,
-            IObservable<bool> canRetry) {
-        Id       = vendor.Id;
+            AgentVendor vendor, IReadOnlyList<(HarnessId Id, DetectedAgent Detected)> detected, bool declined,
+            Func<HarnessRowViewModel, Task> retry, IObservable<bool> canRetry) {
+        Members  = [.. detected.Select(d => d.Id)];
         Label    = vendor.Label;
-        Flag     = vendor.Flag;
         Declined = declined;
-        SettingsOnly = detected is { BinaryFound: false, DesktopAppFound: false };
-        Signal   = detected.HostApp is { } host ? $"in {host}" : detected.BinaryFound ? "on your PATH" : detected.DesktopAppFound ? "desktop app or its data" : "settings folder only";
+        static bool FilesOnly(DetectedAgent d) => d is { BinaryFound: false, DesktopAppFound: false };
+        SettingsOnly = detected.All(d => FilesOnly(d.Detected));
+        var shown = detected.FirstOrDefault(d => !FilesOnly(d.Detected)).Detected ?? detected[0].Detected;
+        Signal   = shown.HostApp is { } host ? $"in {host}" : shown.BinaryFound ? "on your PATH" : shown.DesktopAppFound ? "desktop app or its data" : "settings folder only";
 
         // A settings folder outlives an uninstall and can be written by something else, so it is no
         // consent to record: those rows wait for the user to turn them on.
@@ -32,8 +35,9 @@ public sealed class HarnessRowViewModel : ReactiveObject {
         RetryCommand = ReactiveCommand.CreateFromTask(() => retry(this), canRetry);
     }
 
-    internal HarnessId Id   { get; }
-    internal string?   Flag { get; }
+    /// The first member found, which decides the row's wording.
+    internal HarnessId Id => Members[0];
+    internal IReadOnlyList<HarnessId> Members { get; }
 
     public string Label    { get; }
     public string Signal   { get; }
@@ -44,7 +48,7 @@ public sealed class HarnessRowViewModel : ReactiveObject {
 
     public string SignalLine => Declined ? $"{Signal} · you turned this down before" : Signal;
 
-    public bool ToolsBundled => HarnessInstallOptions.ToolsBundled(Id);
+    public bool ToolsBundled => Members.All(HarnessInstallOptions.ToolsBundled);
 
     public string? ConsentNote => Id == HarnessId.Codex ? CodexConsentNote : null;
 
@@ -65,7 +69,7 @@ public sealed class HarnessRowViewModel : ReactiveObject {
         }
     }
 
-    public bool Selected => Record || Tools;
+    public bool Selected => ToInstall.Count > 0;
 
     public AgentInstallStatus Status {
         get;
@@ -88,5 +92,16 @@ public sealed class HarnessRowViewModel : ReactiveObject {
 
     public ReactiveCommand<Unit, Unit> RetryCommand { get; }
 
-    internal IReadOnlyList<string> InstallOptions => HarnessInstallOptions.For(Id, Record, Tools);
+    /// The members this row's answers install: one that takes no tools of its own follows Record alone.
+    internal IReadOnlyList<HarnessId> ToInstall =>
+        [.. Members.Where(m => Record || Tools && (HarnessInstallOptions.ToolsBundled(m) || HarnessInstallOptions.OffersTools(m)))];
+
+    /// Each member installed so far, with the options it was installed with. A failed attempt leaves earlier
+    /// installs in place, so a retry skips a member whose answers have not changed rather than forgetting it.
+    internal OrderedDictionary<HarnessId, string> InstalledWith { get; } = [];
+
+    internal IReadOnlyList<HarnessId> Installed => [.. InstalledWith.Keys];
+
+    internal IReadOnlyList<string> InstallOptionsFor(HarnessId member) =>
+        HarnessInstallOptions.For(member, Record, HarnessInstallOptions.OffersTools(member) ? Tools : Record);
 }

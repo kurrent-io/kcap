@@ -11,8 +11,9 @@ public sealed class GrokHarness : IHarness<GrokHarness> {
     public static GrokHarness Over(GrokPaths paths) => new(paths);
 
     public static HarnessId Id        => HarnessId.Grok;
-    public static string    Label     => "Grok";
+    public static string    Label     => "Cursor/Grok Build";
     public static string    CliBinary => "grok";
+    public static string    Name      => "Grok Build";
 
     public GrokPaths Paths { get; }
 

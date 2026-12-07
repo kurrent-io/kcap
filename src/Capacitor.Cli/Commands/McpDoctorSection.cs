@@ -42,7 +42,7 @@ static class McpDoctorSection {
     /// <summary>The user-scope registration files kcap writes (Claude's own config is handled
     /// separately — it carries the duplicate audit too, not just the stale-path scan).</summary>
     internal static IReadOnlyList<RegistrationFile> DefaultJsonRegistrations(HarnessRegistry harnesses) => [
-        new("Cursor",      harnesses.Of<CursorHarness>().Paths.UserMcpJson, "mcpServers"),
+        new(CursorHarness.Label, harnesses.Of<CursorHarness>().Paths.UserMcpJson, "mcpServers"),
         new("Copilot",     harnesses.Of<CopilotHarness>().Paths.McpConfigJson, "mcpServers"),
         new("Kiro",        harnesses.Of<KiroHarness>().Paths.SettingsMcpJson, "mcpServers"),
         new("Gemini",      harnesses.Of<GeminiHarness>().Paths.SettingsJson, "mcpServers"),

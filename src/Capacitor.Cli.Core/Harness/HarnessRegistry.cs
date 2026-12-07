@@ -46,6 +46,7 @@ public sealed class HarnessRegistry : IReadOnlyList<IHarness>, IHarnessDetection
     public static IReadOnlyList<HarnessIdentity> Identities { get; } = [
         IdentityOf<ClaudeHarness>(),
         IdentityOf<CodexHarness>(),
+        IdentityOf<GrokHarness>(),
         IdentityOf<CursorHarness>(),
         IdentityOf<CopilotHarness>(),
         IdentityOf<GeminiHarness>(),
@@ -54,11 +55,16 @@ public sealed class HarnessRegistry : IReadOnlyList<IHarness>, IHarnessDetection
         IdentityOf<OpenCodeHarness>(),
         IdentityOf<AntigravityHarness>(),
         IdentityOf<MistralVibeHarness>(),
-        IdentityOf<GrokHarness>(),
         IdentityOf<MuseHarness>(),
     ];
 
-    static HarnessIdentity IdentityOf<TSelf>() where TSelf : IHarness<TSelf> => new(TSelf.Id, TSelf.Label);
+    /// <summary>Every product a user picks from, in display order: the harnesses sharing a label form one.</summary>
+    public static IReadOnlyList<HarnessEntry> Entries { get; } =
+        [.. Identities.GroupBy(i => i.Label).Select(g => new HarnessEntry(g.Key, [.. g.Select(i => i.Id)]))];
+
+    public static HarnessEntry EntryOf(HarnessId id) => Entries.First(e => e.Contains(id));
+
+    static HarnessIdentity IdentityOf<TSelf>() where TSelf : IHarness<TSelf> => new(TSelf.Id, TSelf.Label, TSelf.Name);
 
     /// <summary>Every vendor as this machine's environment resolves it, searched over this process's
     /// own PATH.</summary>
@@ -122,6 +128,9 @@ public sealed class HarnessRegistry : IReadOnlyList<IHarness>, IHarnessDetection
 
     /// <summary>What this label says, for a caller holding an id rather than a harness.</summary>
     public static string LabelOf(HarnessId id) => Identities.First(i => i.Id == id).Label;
+
+    /// <summary>The harness's own name, for a message about one member of a product.</summary>
+    public static string NameOf(HarnessId id) => Identities.First(i => i.Id == id).Name;
 
     /// <summary>The harness that id names. A registry missing one is a bug, not an input error —
     /// <see cref="ById"/> is what takes an id from outside this process.</summary>

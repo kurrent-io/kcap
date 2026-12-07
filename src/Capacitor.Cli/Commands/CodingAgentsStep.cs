@@ -1447,7 +1447,7 @@ internal static class CodingAgentsStep {
         // Every reader discovers the whole folder, so one left out still sees what the others asked for.
         var leftOut = SharedSkillsReaders(detected).Except(readers).ToList();
         if (leftOut.Count > 0)
-            writeLine($"    [dim]{Markup.Escape(string.Join(", ", leftOut.Select(HarnessRegistry.LabelOf)))} "
+            writeLine($"    [dim]{Markup.Escape(string.Join(", ", leftOut.Select(HarnessRegistry.NameOf)))} "
                     + $"{(leftOut.Count == 1 ? "reads" : "read")} the same shared folder, so the kcap skills stay visible there too.[/]");
 
         return installed.Value;
