@@ -11,11 +11,11 @@ namespace Capacitor.App.ViewModels;
 /// command has already shown it on this device. One instance serves every window that shows it.
 public sealed class UsageDataNotice : ReactiveObject {
     public const string Text =
-        "kcap collects pseudonymous usage data, such as which screens and features you use and how setup goes. "
-      + "It never includes file paths, prompts or transcript content. It can be linked to your workspace and its creator.";
+        "kcap shares usage data to help us see which features get used and where setup gets stuck. It never includes "
+      + "your prompts, transcripts or file names. It's linked to your workspace and whoever created it, so it isn't anonymous.";
 
     public const string NotSaved =
-        "Usage data is off until the app quits. The choice could not be saved, so kcap commands still send it. The app sends it again the next time it opens.";
+        "Couldn't save your choice, so it only lasts until you quit the app. kcap commands keep sharing.";
 
     readonly CliTelemetry _telemetry;
     readonly ConfigRoot   _config;

@@ -329,13 +329,13 @@
                         <StackPanel Classes="settingsHeader">
                             <TextBlock Classes="kcapTitle" Text="Usage data" />
                             <TextBlock Classes="kcapSubtitle" TextWrapping="Wrap"
-                                       Text="Shared with the kcap command line on this computer." />
+                                       Text="Also applies to the kcap command line on this computer." />
                         </StackPanel>
 
                         <Border Classes="settingsCard">
                             <Grid Classes="settingsRow" ColumnDefinitions="*,Auto">
                                 <StackPanel Classes="settingsRowText">
-                                    <TextBlock Classes="kcapLabel" Text="Send usage data" />
+                                    <TextBlock Classes="kcapLabel" Text="Share usage data" />
                                     <TextBlock x:Name="UsageDataDescription" Classes="kcapHint" TextWrapping="Wrap"
                                                Text="{Binding Privacy.Description, FallbackValue={x:Null}}" />
                                     <TextBlock x:Name="UsageDataOverridden" Classes="kcapHint" TextWrapping="Wrap"
@@ -346,19 +346,23 @@
                                                IsVisible="{Binding Privacy.Hint, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}" />
                                 </StackPanel>
                                 <views:KcapToggleSwitch x:Name="UsageDataSwitch" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
-                                                        AutomationProperties.Name="Send usage data"
+                                                        AutomationProperties.Name="Share usage data"
                                                         IsEnabled="{Binding Privacy.CanChange, FallbackValue=False}"
                                                         IsChecked="{Binding Privacy.SendUsageData, FallbackValue=False}" />
                             </Grid>
                         </Border>
 
+                        <!-- Always on: shown as a locked switch so the row reads as a setting that is on, not a footnote. -->
                         <Border Classes="settingsCard">
-                            <Grid Classes="settingsRow">
+                            <Grid Classes="settingsRow" ColumnDefinitions="*,Auto">
                                 <StackPanel Classes="settingsRowText">
                                     <TextBlock Classes="kcapLabel" Text="Local server downloads" />
                                     <TextBlock x:Name="LocalBundleDisclosure" Classes="kcapHint" TextWrapping="Wrap"
-                                               Text="Setting up or upgrading a local server, or opening its Search settings, downloads the local server's signed release manifest from kurrent.io. Nothing is fetched when the app starts. The request carries no device id and is not usage data, so the switch above and DO_NOT_TRACK do not stop it." />
+                                               Text="Setting up or updating a local server, or opening its Search settings, checks kurrent.io for releases. The check doesn't identify you and isn't usage data, so it's always on." />
                                 </StackPanel>
+                                <views:KcapToggleSwitch x:Name="LocalBundleSwitch" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
+                                                        AutomationProperties.Name="Local server downloads"
+                                                        IsChecked="True" IsEnabled="False" />
                             </Grid>
                         </Border>
                     </views:SettingsPage>
