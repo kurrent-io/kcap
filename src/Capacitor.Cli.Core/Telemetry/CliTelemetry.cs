@@ -310,12 +310,10 @@ public sealed class CliTelemetry {
         } catch { /* ignored */ }
     }
 
-    /// <param name="optOuts">The opt-out count the capture was made under; null for one made while paused, which an
-    /// opt-in saved since may resume.</param>
-    void Enqueue(TelemetryEvent e, int? optOuts) {
+    void Enqueue(TelemetryEvent e, int optOuts) {
         lock (_sinkGate) {
             // An opt-out seen by another thread since the check makes this capture one from before it.
-            if (Enabled && (optOuts is null || _optOuts == optOuts)) _sink.Enqueue(e);
+            if (Enabled && _optOuts == optOuts) _sink.Enqueue(e);
         }
     }
 
@@ -401,15 +399,17 @@ public sealed class CliTelemetry {
 
         if (!Enabled && !CanResume) return;
 
-        // Stamped here, in memory only, so the event keeps the time and shared properties of this call.
-        var e = Stamp(name, properties);
-        // The opt-out count of this call, so an opt-out landing before the background step still drops the event.
-        int? optOuts = Enabled ? _optOuts : null;
+        // Read before stamping, in memory only: the count lets an opt-out landing before the background step drop the
+        // event; one captured while paused is dropped here, since an opt-in saved since cannot say when it was captured.
+        var optOuts = _optOuts;
+        var live    = Enabled;
+        var e       = live ? Stamp(name, properties) : null;
         lock (_eagerGate) {
             _pendingEager = _pendingEager.ContinueWith(
                 previous => {
                     try {
-                        if (StillEnabled()) Enqueue(e, optOuts);
+                        // Also resumes a paused app on a saved opt-in.
+                        if (StillEnabled() && e is not null) Enqueue(e, optOuts);
                     } catch { /* ignored */ }
                     return FlushNow();
                 },

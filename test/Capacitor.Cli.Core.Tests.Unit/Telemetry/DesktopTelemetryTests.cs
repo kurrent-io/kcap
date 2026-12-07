@@ -136,6 +136,26 @@ public class DesktopTelemetryTests {
         await Assert.That(sink.Names).DoesNotContain("first_run");
     }
 
+    /// <summary>An event captured while the app is paused is never sent, even when an opt-in is saved before its
+    /// background step; the opt-in resumes sending for the events captured after it.</summary>
+    [Test]
+    public async Task An_eager_capture_made_while_paused_is_dropped_and_the_next_one_resumes() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        TelemetryState.SetEnabled(false, Config.Root);
+        telemetry.CaptureNow(new SetupEditionOfferedEvent());
+        await telemetry.FlushAndClose();
+        await Assert.That(telemetry.Paused).IsTrue();
+
+        TelemetryState.SetEnabled(true, Config.Root);
+        telemetry.CaptureNow(new FirstRunEvent());
+        await telemetry.FlushAndClose();
+        telemetry.CaptureNow(new SetupWorkspaceOfferedEvent());
+        await telemetry.FlushAndClose();
+
+        await Assert.That(sink.Names).IsEquivalentTo(new List<string> { "setup_workspace_offered" });
+    }
+
     [Test]
     public async Task The_notice_is_due_once_and_acknowledging_it_records_the_first_run() {
         var (telemetry, sink) = Start(new RecordingTelemetrySink());
@@ -362,6 +382,7 @@ public class DesktopTelemetryTests {
         telemetry.Funnel.EditionOffered();
         await telemetry.FlushAndClose();
         TelemetryState.SetEnabled(true, Config.Root);
+        await telemetry.FlushAndClose();
         telemetry.Funnel.WorkspaceOffered();
         await telemetry.FlushAndClose();
         await telemetry.FlushAndClose();
