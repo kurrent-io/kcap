@@ -41,6 +41,12 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
         _allowedPaths = string.Join('\n', profile.AllowedPaths);
         _excludedPaths = string.Join('\n', profile.ExcludedPaths);
         _savedLists = EditedLists();
+        var managed = profile.ManagedKeys;
+        VisibilityManaged    = managed.Contains("default_visibility");
+        AllowedReposManaged  = managed.Contains("allowed_repos");
+        ExcludedReposManaged = managed.Contains("excluded_repos");
+        AllowedPathsManaged  = managed.Contains("allowed_paths");
+        ExcludedPathsManaged = managed.Contains("excluded_paths");
         this.WhenAnyValue(x => x.Visibility, x => x.AllowedRepos, x => x.ExcludedRepos, x => x.AllowedPaths, x => x.ExcludedPaths,
                 x => x.VisibilityEditable, (_, _, _, _, _, _) => Unit.Default)
             .Subscribe(_ => Restate());
@@ -49,6 +55,16 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     }
 
     public string ProfileName => _store.ProfileName;
+    public static string ManagedNote => PrivacySettingsViewModel.ManagedByOrganization;
+    // Read once: a save writes back what a managed field shows, which the config writer keeps out of config.json.
+    public bool VisibilityManaged { get; }
+    public bool AllowedReposManaged { get; }
+    public bool ExcludedReposManaged { get; }
+    public bool AllowedPathsManaged { get; }
+    public bool ExcludedPathsManaged { get; }
+    public bool RepositoriesManaged => AllowedReposManaged || ExcludedReposManaged;
+    public bool FoldersManaged => AllowedPathsManaged || ExcludedPathsManaged;
+    public bool VisibilityChangeable => VisibilityEditable && !VisibilityManaged;
     public bool VisibilityVisible { get; }
     public IReadOnlyList<VisibilityOption> VisibilityOptions { get; private set; } = HarnessesStepViewModel.AllVisibilityOptions;
     public string? Visibility { get => _visibility; set => this.RaiseAndSetIfChanged(ref _visibility, value); }
@@ -74,7 +90,13 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     /// Reading the server's sharing options: read-only, so closing may abandon it.
     public bool Loading { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     /// False when the server's options could not be read; the stored choice is then kept as it is.
-    public bool VisibilityEditable { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = true;
+    public bool VisibilityEditable {
+        get;
+        private set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(VisibilityChangeable));
+        }
+    } = true;
     public ReactiveCommand<Unit, Unit> SaveCommand { get; }
 
     public async Task RefreshVisibilityOptionsAsync() {
@@ -138,7 +160,7 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     }
 
     void Restate() {
-        var visibilityChanged = VisibilityVisible && VisibilityEditable && Visibility is not null && Visibility != _storedVisibility;
+        var visibilityChanged = VisibilityVisible && VisibilityChangeable && Visibility is not null && Visibility != _storedVisibility;
         HasChanges = visibilityChanged || !EditedLists().Zip(_savedLists).All(pair => pair.First.SequenceEqual(pair.Second));
         if (Saved && !_pageSelects && Typed() != _typedAtSave) Message = null;
     }
@@ -174,7 +196,7 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     internal async Task SaveAsync() {
         if (Busy || Loading) return;
         // No choice on screen saves none: a local server shares every session with its one user.
-        var keepVisibility = !VisibilityVisible || !VisibilityEditable;
+        var keepVisibility = !VisibilityVisible || !VisibilityChangeable;
         var visibility = keepVisibility ? _storedVisibility : Visibility;
         if (visibility is null || (!keepVisibility && !VisibilityOptions.Any(o => o.Value == visibility))) {
             Message = "Choose who can read new sessions.";

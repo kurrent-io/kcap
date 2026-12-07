@@ -158,10 +158,16 @@
                 <Border Classes="settingsCard">
                     <Grid Classes="settingsRow">
                         <StackPanel Spacing="8">
-                            <CheckBox x:Name="GrokBotRecordCheck" Classes="settingsHarnessCheck" IsEnabled="{Binding !Busy}"
+                            <CheckBox x:Name="GrokBotRecordCheck" Classes="settingsHarnessCheck"
                                       IsChecked="{Binding GrokBotRecording, Mode=OneWay}"
                                       AutomationProperties.Name="Record Grok Bot chats"
                                       Command="{Binding ToggleGrokBotCommand}">
+                                <CheckBox.IsEnabled>
+                                    <MultiBinding Converter="{x:Static BoolConverters.And}">
+                                        <Binding Path="!Busy" />
+                                        <Binding Path="!GrokBotManaged" />
+                                    </MultiBinding>
+                                </CheckBox.IsEnabled>
                                 <TextBlock Classes="kcapHint" Text="Record chats" Foreground="{StaticResource KcapTextBrush}" />
                             </CheckBox>
                             <TextBlock Classes="kcapHint" Text="{Binding GrokBotMessage}" TextWrapping="Wrap"
