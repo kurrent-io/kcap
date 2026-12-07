@@ -3481,7 +3481,7 @@ sealed class SetupCommand(
 
             using var owned = client;
 
-            var version = typeof(SetupCommand).Assembly.GetName().Version?.ToString();
+            var version = CliSetupReport.ReportedVersion();
             var payload = new StringContent(
                 CliSetupReport.Body(version, telemetry.Join.Current),
                 System.Text.Encoding.UTF8,

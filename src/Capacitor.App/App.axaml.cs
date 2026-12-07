@@ -3182,7 +3182,7 @@ public partial class App : Application {
 
     static readonly TimeSpan WizardVisibilityOptionsTimeout = TimeSpan.FromSeconds(10);
 
-    static string? ReportedCliVersion => typeof(CapacitorVersion).Assembly.GetName().Version?.ToString();
+    static string? ReportedCliVersion => CliSetupReport.ReportedVersion();
 
     // Delegates to the ONE shared validator: must agree with OnboardingGate on what counts as a
     // valid server_url (e.g. both reject file://), or a gate-incomplete machine could still pass
