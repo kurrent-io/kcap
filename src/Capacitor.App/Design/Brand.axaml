@@ -3,7 +3,7 @@
     <SolidColorBrush x:Key="OnboardingCanvasBrush" Color="#180F19" />
     <SolidColorBrush x:Key="OnboardingTextBrush" Color="#DED9FF" />
     <SolidColorBrush x:Key="OnboardingFieldBrush" Color="#1E1220" />
-    <SolidColorBrush x:Key="OnboardingAccentBrush" Color="#DED9FF" />
+    <SolidColorBrush x:Key="OnboardingAccentBrush" Color="#E4DFFF" />
     <SolidColorBrush x:Key="OnboardingAccentHoverBrush" Color="#EEEAFE" />
     <SolidColorBrush x:Key="OnboardingAccentOnBrush" Color="#631B3A" />
     <SolidColorBrush x:Key="OnboardingAccentWashBrush" Color="#1ADED9FF" />

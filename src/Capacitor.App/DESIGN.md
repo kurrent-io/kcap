@@ -8,9 +8,10 @@ The transcript is the reading surface. Session identity belongs in the rail, wri
 | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `Palette.axaml`                                                   | Semantic canvas, surface, ink, field edge, status, selection and scrollbar brushes. Use the field edge for boundaries that identify an input and the quieter border for decoration. |
 | `Themes.axaml`                                                    | The Light and Dark colors painted over the palette's brushes, shared by both Classic and Modern. Keep the same keys in both dictionaries.                                           |
-| `Modern.axaml`                                                    | Floating glass islands, live backdrop-blur chrome, specular rims, elevation shadows, focus glows and fluid motion active when the Modern look and feel is selected.                 |
+| `Modern.axaml`                                                    | Floating glass islands, live backdrop-blur chrome, specular rims, elevation shadows and fluid motion active when the Modern look and feel is selected.                 |
 | `Brand.axaml`                                                     | Vendor colors and onboarding artwork brushes. Use the existing icon controls for the marks.                                                                                         |
 | `Typography.axaml` and `Text.axaml`                               | The embedded Inter type scale, platform monospace stack and shared text styles. Use `TypeScale` in C# for size values.                                                              |
+| `Focus.axaml` and `RowFocus.axaml`                                 | Shared keyboard halo and selection fill for keyboard-focused rows. |
 | `Metrics.axaml`                                                   | Shared action, choice and chat-card insets, corner radii, minimum target size and disabled opacity. All lengths are device-independent.                                             |
 | `Buttons.axaml`, `Fields.axaml`, `Overlays.axaml`, `Scroll.axaml` | Control variants and their interaction states. `App.axaml` loads these over Fluent in cascade order.                                                                                |
 
@@ -18,11 +19,24 @@ Each theme is paired with the matching Fluent variant. Changing only the applica
 
 ## Adding a component
 
-Start with a native control and the existing variant for the job. Use `kcapPrimary` for the primary action, `kcapGhost` for a quiet action, `kcapField` for a standalone input and `kcapPanel` for a themed flyout. Add a new semantic token when multiple controls need to change together. Share a control's hover, pressed, disabled and keyboard-focus treatments in its style. The visible text of a status should name the state even in grayscale.
+Start with a native control and the existing variant for the job. Use `kcapPrimary` for the primary action, `kcapGhost` for a quiet action, `kcapField` for a standalone input and `kcapPanel` for a themed flyout. Add a new semantic token when multiple controls need to change together. Share a control's hover, pressed and disabled treatments in its style. Keyboard focus is defined in `Design/Focus.axaml`. The visible text of a status should name the state even in grayscale.
 
 Use Lucide through `AppIcon`. Keep its 12, 14 or 16 DIP artwork inside a target at least 24 DIP on each axis. Give icon-only controls an accessible name. Keep normal text at 4.5:1 or higher and meaningful focus and control boundaries at 3:1 or higher against their actual backgrounds.
 
 Run `tools/ui-audit/contrast.py`, `type_scale.py` and `axaml_a11y.py`. Exercise changed interactions with the corresponding Avalonia smoke tests. Compare a synthetic workspace at the 1200×560 minimum and 1400×760 default, including keyboard focus, the composer and a PR with a failing check.
+
+## Keyboard focus
+
+Tab, directional navigation and shortcuts that move focus show a 2 DIP halo with a 1 DIP gap. It follows the control's corners in Avalonia's adorner layer, leaving its layout and border intact. A pointer press clears the halo even when the control keeps focus. List and menu rows use the selection fill for keyboard focus. Give buttons that act as rows the `kcapFocusRow` class and load `RowFocus.axaml` after any local presenter styles. Inline Markdown links use the same halo around the focused link's text or image.
+
+Light and Dark each define one `KcapFocusRingBrush`. Classic, Modern and higher contrast share those values. Modern elevated cards use a shadow for the light edge and a faint hairline for the dark edge. Higher contrast keeps the opaque card treatment.
+
+The contrast audit reports WCAG ratios and signed APCA Lc for both the surrounding surface and the control fill, including Modern glass stops composited over the theme surfaces. These are the lowest measured ratios in each group for both looks and both contrast settings.
+
+| Theme | Surrounding surface | Control fill |
+| --- | --- | --- |
+| Light | 3.47:1 (Lc +56.1) | 3.00:1 (Lc +47.2) |
+| Dark | 3.46:1 (Lc −30.3) | 3.02:1 (Lc −27.9) |
 
 ## Themes
 
@@ -45,7 +59,7 @@ In Dark, use emerald `#64D998` for success, amber `#EBB64F` for attention, coral
 
 Status is colored by role. Work in progress (`KcapActivity*`) uses neutral ink rather than purple, so it does not read as a merged PR; a started task's dot and an unknown outcome's hollow ring tell it apart from its neighbours by shape. PR lifecycle follows GitHub: open green, merged violet, closed red, draft muted.
 
-On the graphite canvas, primary text measures 12.42:1 and secondary text 8.64:1. The keyboard focus outline uses the primary text token around the entire tile. Selection uses the blue outline around the miniature and a semibold caption. At 150% zoom on macOS each tile occupies 171 × 150 device-independent pixels, including its caption.
+On the graphite canvas, primary text measures 12.42:1 and secondary text 8.64:1. Keyboard focus fills the entire tile. Selection uses the outline around the miniature and a semibold caption. At 150% zoom on macOS each tile occupies 171 × 150 device-independent pixels, including its caption.
 
 Appearance also offers **Classic** and **Modern** under **Look and feel**, both sharing the exact same Light and Dark color palettes. Classic uses flat opaque fills, full-height borders and rule dividers. Modern detaches the session rail, work-context inspector, Settings sidebar and composer into floating rounded glass islands with live Skia backdrop blur (`BackdropBlur`), specular refraction rims, layered shadows and capsule controls, and replaces header and composer separator lines with progressive borderless backdrop blur that transcripts and Settings pages scroll underneath while resting clear of the bars. Higher contrast or OS reduced-transparency degrades Modern's backdrop blur, translucent glazes and glows to opaque shared-palette surfaces; **Reduce motion** (or the OS setting on macOS, Windows and the Linux XDG settings portal) turns off transitions, press scaling and pulses.
 

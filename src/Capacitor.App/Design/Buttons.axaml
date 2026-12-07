@@ -171,15 +171,9 @@
     <Style Selector="Button.kcapGhost.kcapQuiet:disabled /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
     </Style>
-    <Style Selector="FlyoutPresenter.kcapPanel Button.kcapGhost">
-        <Setter Property="FocusAdorner" Value="{x:Null}" />
-    </Style>
-    <Style Selector="FlyoutPresenter.kcapPanel Button.kcapGhost:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-    </Style>
     <Style Selector="Button.kcapDangerFill">
-        <Setter Property="Background" Value="{StaticResource KcapDangerBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapDangerBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapDangerFillBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapDangerFillBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapOnPrimaryBrush}" />
         <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
         <Setter Property="Padding" Value="{DynamicResource KcapActionPadding}" />
@@ -187,16 +181,19 @@
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector="Button.kcapDangerFill /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{StaticResource KcapDangerBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapDangerBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapDangerFillBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapDangerFillBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapOnPrimaryBrush}" />
     </Style>
-    <Style Selector="Button.kcapDangerFill:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     Button.kcapDangerFill:pressed /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{StaticResource KcapDangerBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapDangerBrush}" />
+    <Style Selector="Button.kcapDangerFill:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapDangerFillHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapDangerFillHoverBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapOnPrimaryBrush}" />
-        <Setter Property="Opacity" Value="0.85" />
+    </Style>
+    <Style Selector="Button.kcapDangerFill:pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapDangerFillPressedBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapDangerFillPressedBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapOnPrimaryBrush}" />
     </Style>
     <Style Selector="Button.kcapDangerFill:disabled /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapBorderBrush}" />

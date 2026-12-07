@@ -23,6 +23,26 @@ STATUS_TEXT = ["KcapMutedBrush", "KcapFaintBrush", "KcapDangerBrush", "KcapSucce
 EDGES = ["KcapFieldBorderBrush", "KcapChoiceBorderBrush", "KcapTopicRailBrush"]
 
 
+FOCUS_RING = "KcapFocusRingBrush"
+FOCUS_SURFACES = [
+    *SURFACES, "KcapReadingPaneBrush", "KcapSidePaneBrush", "KcapDeskBrush",
+    "KcapCardBrush", "KcapComposerBrush",
+]
+FOCUS_FILLS = [
+    "KcapFieldBrush", "KcapFieldHoverBrush", "KcapSideFieldBrush", "KcapSideChipBrush",
+    "KcapSideHoverBrush", "KcapSidePressedBrush", "KcapChipBrush", "KcapChipHoverBrush",
+    "KcapChipPressedBrush", "KcapSegmentTrackBrush", "KcapSegmentThumbBrush",
+    "KcapControlHoverBrush", "KcapControlPressedBrush", "KcapSelectionBrush",
+    "KcapPrimaryBrush", "KcapPrimaryHoverBrush", "KcapPrimaryPressedBrush",
+    "KcapDangerFillBrush", "KcapDangerFillHoverBrush", "KcapDangerFillPressedBrush", "KcapTextBrush",
+]
+ONBOARDING_FOCUS = [
+    "OnboardingCanvasBrush", "OnboardingSurfaceBrush", "OnboardingFieldBrush",
+    "OnboardingAccentBrush", "OnboardingAccentHoverBrush", "OnboardingAccentWashBrush",
+]
+XAML_KEY = "{http://schemas.microsoft.com/winfx/2006/xaml}Key"
+
+
 def rgb(hexvalue, behind=None, opacity=1.0):
     h = hexvalue.lstrip("#")
     if len(h) == 8:
@@ -39,7 +59,7 @@ def rgb(hexvalue, behind=None, opacity=1.0):
 def luminance(c):
     def lin(v):
         v /= 255
-        return v / 12.92 if v <= 0.03928 else ((v + 0.055) / 1.055) ** 2.4
+        return v / 12.92 if v <= 0.04045 else ((v + 0.055) / 1.055) ** 2.4
     r, g, b = (lin(v) for v in c)
     return 0.2126 * r + 0.7152 * g + 0.0722 * b
 
@@ -47,6 +67,62 @@ def luminance(c):
 def ratio(a, b):
     la, lb = sorted((luminance(a), luminance(b)), reverse=True)
     return (la + 0.05) / (lb + 0.05)
+
+
+def apca_lc(foreground, background):
+    # APCA-W3 0.0.98G. https://github.com/Myndex/SAPC-APCA/blob/master/documentation/APCA-W3-LaTeX.md
+    def screen_luminance(color):
+        y = sum(weight * (channel / 255) ** 2.4
+                for weight, channel in zip((0.2126729, 0.7151522, 0.0721750), color))
+        return y + (0.022 - y) ** 1.414 if y < 0.022 else y
+
+    fg = screen_luminance(foreground)
+    bg = screen_luminance(background)
+    if abs(bg - fg) < 0.0005:
+        return 0.0
+    if bg > fg:
+        sapc = 1.14 * (bg ** 0.56 - fg ** 0.57)
+        return (sapc - 0.027) * 100 if sapc >= 0.1 else 0.0
+    sapc = 1.14 * (bg ** 0.65 - fg ** 0.62)
+    return (sapc + 0.027) * 100 if sapc <= -0.1 else 0.0
+
+
+def audit_focus(palette, theme, brand, modern):
+    ring = rgb(palette[FOCUS_RING])
+    surface_colors = {key: rgb(palette[key]) for key in FOCUS_SURFACES}
+    fill_colors = {key: rgb(palette[key]) for key in FOCUS_FILLS}
+    onboarding_colors = {
+        key: rgb(brand[key], rgb(brand["OnboardingCanvasBrush"])) for key in ONBOARDING_FOCUS
+    }
+    modern_colors = {}
+    for key in ("KcapModernElevatedGlassBrush", "KcapModernWarningGlassBrush"):
+        brush = modern[key]
+        stops = [brush.attrib["Color"]] if "Color" in brush.attrib else [stop.attrib["Color"] for stop in brush]
+        for base in ("KcapDeskBrush", "KcapSurfaceBrush", "KcapSidePaneBrush"):
+            for index, stop in enumerate(stops, 1):
+                modern_colors[f"{key} stop {index} over {base}"] = rgb(stop, surface_colors[base])
+
+    # The halo and its opaque neighbors use the same fills in both contrast settings.
+    # Higher contrast makes Modern glass opaque and strengthens borders outside the gap.
+    cases = (
+        ("Classic", "standard and higher contrast", {}),
+        ("Modern", "standard contrast", modern_colors),
+        ("Modern", "higher contrast", {}),
+    )
+    failed = False
+    for look, contrast, extra_surfaces in cases:
+        print(f"Focus halo {palette[FOCUS_RING]} · {theme} · {look} · {contrast} (need 3:1)")
+        for label, colors in (
+            ("background", surface_colors | extra_surfaces),
+            ("control", fill_colors),
+            ("setup", onboarding_colors),
+        ):
+            for key, color in colors.items():
+                wcag = ratio(ring, color)
+                failed |= wcag < 3
+                flag = "ok " if wcag >= 3 else "LOW"
+                print(f"  {flag} {wcag:5.2f}:1  Lc {apca_lc(ring, color):+6.1f}  {label} {key}")
+    return int(failed)
 
 
 def audit(palette, opacities):
@@ -83,7 +159,8 @@ def audit(palette, opacities):
     for bg in SURFACES:
         for fg in EDGES:
             check(fg, bg, 3.0)
-    for fill in ["KcapPrimaryBrush", "KcapPrimaryHoverBrush", "KcapPrimaryPressedBrush"]:
+    for fill in ["KcapPrimaryBrush", "KcapPrimaryHoverBrush", "KcapPrimaryPressedBrush",
+                 "KcapDangerFillBrush", "KcapDangerFillHoverBrush", "KcapDangerFillPressedBrush"]:
         check("KcapOnPrimaryBrush", fill, 4.5)
     for fill in ["KcapControlHoverBrush", "KcapControlPressedBrush"]:
         if fill in palette:
@@ -97,11 +174,19 @@ def audit(palette, opacities):
 
 
 if __name__ == "__main__":
-    key = "{http://schemas.microsoft.com/winfx/2006/xaml}Key"
-    opacities = {entry.attrib[key]: float(entry.attrib["Opacity"])
-                 for entry in ET.parse(AXAML).getroot().iter() if key in entry.attrib and "Opacity" in entry.attrib}
+    opacities = {entry.attrib[XAML_KEY]: float(entry.attrib["Opacity"])
+                 for entry in ET.parse(AXAML).getroot().iter()
+                 if XAML_KEY in entry.attrib and "Opacity" in entry.attrib}
+    brand = {entry.attrib[XAML_KEY]: entry.attrib["Color"]
+             for entry in ET.parse(THEMES.with_name("Brand.axaml")).getroot() if "Color" in entry.attrib}
+    modern = {entry.attrib[XAML_KEY]: {brush.attrib[XAML_KEY]: brush for brush in entry}
+              for entry in ET.parse(THEMES.with_name("Modern.axaml")).getroot().iter()
+              if entry.attrib.get(XAML_KEY) in ("Light", "Dark")}
     result = 0
     for variant in ET.parse(THEMES).getroot():
-        print(f"\n{variant.attrib[key]}")
-        result |= audit({entry.attrib[key]: entry.text.strip() for entry in variant}, opacities)
+        print(f"\n{variant.attrib[XAML_KEY]}")
+        palette = {entry.attrib[XAML_KEY]: entry.text.strip() for entry in variant}
+        theme = "Light" if variant.attrib[XAML_KEY] == "KcapLightTheme" else "Dark"
+        result |= audit(palette, opacities)
+        result |= audit_focus(palette, theme, brand, modern[theme])
     sys.exit(result)

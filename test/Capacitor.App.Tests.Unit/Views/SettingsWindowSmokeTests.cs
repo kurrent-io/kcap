@@ -447,10 +447,7 @@ public class SettingsWindowSmokeTests {
                 window.KeyPressQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 window.KeyReleaseQwerty(PhysicalKey.Space, RawInputModifiers.None);
                 Settle(window);
-                await Assert.That(questions.Classes.Contains(":focus-visible")).IsTrue();
-                var focusedTrack = questions.GetVisualDescendants().OfType<Border>()
-                    .Single(x => x.Name == "SwitchTrack");
-                await Assert.That(focusedTrack.BorderThickness.Left).IsEqualTo(2d);
+                await Assert.That(questions.IsFocused).IsTrue();
                 Click(window, idle);
                 await WaitUntilAsync(() => notifications.Current == new NotificationPreferences(false, false, false));
             } finally { window.Close(); }

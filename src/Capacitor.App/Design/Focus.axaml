@@ -1,0 +1,43 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:views="clr-namespace:Capacitor.App.Views"
+        xmlns:mv="using:MarkView.Avalonia">
+    <Style Selector=":is(Control)">
+        <Setter Property="FocusAdorner" Value="{x:Null}" />
+    </Style>
+    <Style Selector=":is(Control):focus-visible:not(:disabled)">
+        <Setter Property="views:KeyboardFocusHalo.Track" Value="True" />
+    </Style>
+    <Style Selector=":is(Control):keyboard-focus:not(:is(ListBoxItem)):not(:is(ComboBoxItem)):not(:is(TreeViewItem)):not(:is(MenuItem)):not(:is(mv|MarkdownViewer)):not(.kcapFocusRow):not(.settingsNav):not(.simplifiedMenuChoice)">
+        <Setter Property="views:KeyboardFocusHalo.Show" Value="True" />
+    </Style>
+    <Style Selector=":is(ListBoxItem):keyboard-focus /template/ ContentPresenter#PART_ContentPresenter,
+                     :is(ComboBoxItem):keyboard-focus /template/ ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector=":is(TreeViewItem):keyboard-focus /template/ Border#PART_LayoutRoot,
+                     :is(TreeViewItem) /template/ Border#PART_LayoutRoot:keyboard-focus,
+                     :is(MenuItem):keyboard-focus /template/ Border#PART_LayoutRoot,
+                     RadioButton.simplifiedMenuChoice:keyboard-focus /template/ Border#ChoiceBorder,
+                     ListBox.appearancePicker ListBoxItem:keyboard-focus /template/ Border#Tile">
+        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector=":is(TreeViewItem) /template/ Border#PART_LayoutRoot:keyboard-focus">
+        <Setter Property="views:KeyboardFocusHalo.Show" Value="False" />
+    </Style>
+    <Style Selector="TabItem.settingsNav:keyboard-focus">
+        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector="FlyoutPresenter.kcapPanel Button.kcapGhost:keyboard-focus,
+                     FlyoutPresenter.kcapPanel Button.kcapDanger:keyboard-focus">
+        <Setter Property="views:KeyboardFocusHalo.Show" Value="False" />
+        <Style Selector="^ /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+    </Style>
+    <StyleInclude Source="avares://kcap-desktop/Design/RowFocus.axaml" />
+</Styles>

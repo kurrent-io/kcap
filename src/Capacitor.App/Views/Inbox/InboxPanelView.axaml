@@ -193,7 +193,7 @@
                                             </ItemsControl.ItemTemplate>
                                         </ItemsControl>
                                         <Grid IsVisible="{Binding HasReply}" ColumnDefinitions="*,Auto" ColumnSpacing="6" Margin="0,4,0,0">
-                                            <TextBox Text="{Binding ReplyText, Mode=TwoWay}" PlaceholderText="{Binding ReplyLabel}"
+                                            <TextBox Classes="kcapField" Text="{Binding ReplyText, Mode=TwoWay}" PlaceholderText="{Binding ReplyLabel}"
                                                      AutomationProperties.Name="{Binding ReplyLabel}" IsEnabled="{Binding !IsAnswering}" />
                                             <Button Grid.Column="1" Classes="kcapGhost" Content="Send" Command="{Binding SendReplyCommand}" />
                                         </Grid>

@@ -210,7 +210,6 @@
     <Style Selector="Button.onboardingEditionCard">
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-        <Setter Property="FocusAdorner" Value="{x:Null}" />
         <Setter Property="Padding" Value="20,18" />
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="BorderThickness" Value="1" />
@@ -224,15 +223,12 @@
         <Setter Property="Foreground" Value="{StaticResource OnboardingTextBrush}" />
     </Style>
     <Style Selector="Button.onboardingEditionCard:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     Button.onboardingEditionCard:pressed /template/ ContentPresenter#PART_ContentPresenter,
-                     Button.onboardingEditionCard:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+                     Button.onboardingEditionCard:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource OnboardingSurfaceBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource OnboardingAccentBrush}" />
         <Setter Property="Foreground" Value="{StaticResource OnboardingTextBrush}" />
     </Style>
-    <!-- The edition the page leads with reads as selected: a selection mark, never an outcome colour. A border alone
-         is what hover and focus already draw on any card, so the wash and the label carry it. The padding gives back
-         the wider border, so the cards stay aligned. -->
+    <!-- The edition the page leads with reads as selected: a selection mark, never an outcome colour. The padding compensates for the wider selection border. -->
     <Style Selector="Button#LocalEditionButton" x:DataType="vm:EditionStepViewModel">
         <Setter Property="onboarding:EditionPreselect.IsPreselected" Value="{Binding LocalPreselected}" />
     </Style>
@@ -242,15 +238,9 @@
     </Style>
     <Style Selector="Button.onboardingEditionCard.preselected /template/ ContentPresenter#PART_ContentPresenter,
                      Button.onboardingEditionCard.preselected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     Button.onboardingEditionCard.preselected:pressed /template/ ContentPresenter#PART_ContentPresenter,
-                     Button.onboardingEditionCard.preselected:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+                     Button.onboardingEditionCard.preselected:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource OnboardingAccentWashBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource OnboardingAccentBrush}" />
-    </Style>
-    <!-- The card shows no focus adorner, and selection already took the accent border, so keyboard focus thickens it. -->
-    <Style Selector="Button.onboardingEditionCard.preselected:focus-visible">
-        <Setter Property="BorderThickness" Value="3" />
-        <Setter Property="Padding" Value="18,16" />
     </Style>
     <Style Selector="Border.onboardingRecommended">
         <Setter Property="CornerRadius" Value="10" />
@@ -289,17 +279,13 @@
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeLarge}" />
         <Setter Property="PlaceholderForeground" Value="{StaticResource OnboardingDimBrush}" />
     </Style>
-    <Style Selector="TextBox.onboardingField /template/ Border#PART_BorderElement">
+    <Style Selector="TextBox.onboardingField /template/ Border#PART_BorderElement,
+                     TextBox.onboardingField:pointerover /template/ Border#PART_BorderElement,
+                     TextBox.onboardingField:focus /template/ Border#PART_BorderElement">
         <Setter Property="Background" Value="{StaticResource OnboardingFieldBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource OnboardingControlBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="4" />
-    </Style>
-    <Style Selector="TextBox.onboardingField:pointerover /template/ Border#PART_BorderElement,
-                     TextBox.onboardingField:focus /template/ Border#PART_BorderElement">
-        <Setter Property="Background" Value="{StaticResource OnboardingFieldBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource OnboardingAccentBrush}" />
-        <Setter Property="BorderThickness" Value="1" />
     </Style>
 
     <!-- Checkbox: a 16px square, accent fill when on. The theme draws it in a 32px row, which

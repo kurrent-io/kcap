@@ -372,7 +372,7 @@ Description: **before writing it, open [.github/PULL_REQUEST_TEMPLATE.md](.githu
   Field/Chip/Badge/RimBrush`, `KcapDeskBrush` and `KcapPaneRimBrush` (Modern's desk and island outlines).
   Controls: `KcapCard/CardRim`, `KcapChip/ChipRim/ChipHover/ChipHoverRim/ChipPressed`,
   `KcapSegmentTrack/SegmentThumb/SegmentThumbRim`, `KcapField/FieldHover`, `KcapComposer`,
-  `KcapInputRim`, `KcapControlHover/ControlPressed`, `KcapFocusRim`. Modern adds only glass materials,
+  `KcapInputRim`, `KcapControlHover/ControlPressed`, `KcapFocusRing`. Modern adds only glass materials,
   shadows, geometry and weight on top; it does not redefine a colour.
 - Controls: `kcapPanel` flyouts, `kcapGhost` rows and icon buttons, `kcapChip` compact buttons,
   `kcapField` inputs. Fluent `MenuItem` chrome, default `Button` / `ToggleButton` presenters, and

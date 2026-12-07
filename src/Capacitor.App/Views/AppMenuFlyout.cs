@@ -69,11 +69,12 @@ public static class AppMenuFlyout {
             HorizontalAlignment = HorizontalAlignment.Stretch, HorizontalContentAlignment = HorizontalAlignment.Stretch,
         };
         row.Classes.Add("kcapGhost");
+        row.Classes.Add("kcapFocusRow");
         AutomationProperties.SetName(row, item.Header);
         if (gesture is not null) AutomationProperties.SetAcceleratorKey(row, gesture);
         bindings.Add(row.Bind(InputElement.IsEnabledProperty, item.GetObservable(NativeMenuItem.IsEnabledProperty)));
         // Hover moves focus, so the pointer and the arrow keys never highlight two rows at once.
-        row.PointerEntered += (_, _) => row.Focus(NavigationMethod.Directional);
+        row.PointerEntered += (_, _) => row.Focus(NavigationMethod.Pointer);
         row.Click += (_, e) => {
             e.Handled = true;
             close();

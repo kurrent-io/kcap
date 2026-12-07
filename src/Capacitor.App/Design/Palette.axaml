@@ -21,7 +21,7 @@
     <!-- The composer and other input cards (find, search), and keyboard focus, in both looks. -->
     <SolidColorBrush x:Key="KcapComposerBrush" />
     <SolidColorBrush x:Key="KcapInputRimBrush" />
-    <SolidColorBrush x:Key="KcapFocusRimBrush" />
+    <SolidColorBrush x:Key="KcapFocusRingBrush" />
     <!-- Cards, chips, segments and fields, in both looks. -->
     <SolidColorBrush x:Key="KcapCardBrush" />
     <SolidColorBrush x:Key="KcapCardRimBrush" />
@@ -64,6 +64,9 @@
     <SolidColorBrush x:Key="KcapPrClosedBrush" />
     <SolidColorBrush x:Key="KcapPrMergedTipBrush" />
     <SolidColorBrush x:Key="KcapDangerBrush" />
+    <SolidColorBrush x:Key="KcapDangerFillBrush" />
+    <SolidColorBrush x:Key="KcapDangerFillHoverBrush" />
+    <SolidColorBrush x:Key="KcapDangerFillPressedBrush" />
     <SolidColorBrush x:Key="KcapDangerDimBrush" />
     <SolidColorBrush x:Key="KcapInfoBrush" />
     <SolidColorBrush x:Key="KcapInfoDimBrush" />

@@ -54,6 +54,7 @@
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
         </Style>
+        <StyleInclude Source="avares://kcap-desktop/Design/RowFocus.axaml" />
     </UserControl.Styles>
     <Grid RowDefinitions="Auto,*">
         <Border x:Name="SelectorBar" IsVisible="{Binding HasAny}" PointerEntered="OnSelectorBarUsed" PointerMoved="OnSelectorBarUsed" GotFocus="OnSelectorBarUsed" Background="Transparent" BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,0,1" Padding="16,8">
@@ -101,7 +102,7 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.DataTemplates>
                                             <DataTemplate x:DataType="vm:PageRow">
-                                <Button Classes="artefactRow" Click="OnMenuItemClick" Classes.selected="{Binding IsSelected}"
+                                <Button Classes="artefactRow kcapFocusRow" Click="OnMenuItemClick" Classes.selected="{Binding IsSelected}"
                                         Command="{Binding $parent[views:ArtefactsView].((vm:ArtefactsTabViewModel)DataContext).OpenPageCommand}"
                                         CommandParameter="{Binding}" ToolTip.Tip="{Binding Title}" AutomationProperties.Name="{Binding Title}">
                                     <StackPanel Spacing="2">
@@ -127,7 +128,7 @@
                                         </ItemsControl.ItemsPanel>
                                         <ItemsControl.DataTemplates>
                                             <DataTemplate x:DataType="vm:DocumentRow">
-                                <Button Classes="artefactRow" Click="OnMenuItemClick" Classes.selected="{Binding IsSelected}"
+                                <Button Classes="artefactRow kcapFocusRow" Click="OnMenuItemClick" Classes.selected="{Binding IsSelected}"
                                         Command="{Binding $parent[views:ArtefactsView].((vm:ArtefactsTabViewModel)DataContext).SelectCommand}"
                                         CommandParameter="{Binding}" ToolTip.Tip="{Binding Path}" AutomationProperties.Name="{Binding FileName}">
                                     <StackPanel Spacing="2">

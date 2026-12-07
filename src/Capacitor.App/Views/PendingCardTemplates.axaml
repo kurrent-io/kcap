@@ -59,7 +59,6 @@
                     <Setter Property="Padding" Value="12,9" />
                     <Setter Property="HorizontalAlignment" Value="Stretch" />
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="FocusAdorner" Value="{x:Null}" />
                 </Style>
                 <Style Selector="Button.option:pointerover /template/ ContentPresenter#PART_ContentPresenter">
                     <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
@@ -94,7 +93,6 @@
                     <Setter Property="Padding" Value="10,3" />
                     <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
                     <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
-                    <Setter Property="FocusAdorner" Value="{x:Null}" />
                 </Style>
                 <Style Selector="Button.step.answered">
                     <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
@@ -119,7 +117,6 @@
                     <Setter Property="Padding" Value="12,8" />
                     <Setter Property="HorizontalAlignment" Value="Stretch" />
                     <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-                    <Setter Property="FocusAdorner" Value="{x:Null}" />
                 </Style>
                 <Style Selector="Button.reviewRow:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                                  Button.reviewRow:pressed /template/ ContentPresenter#PART_ContentPresenter,
@@ -133,15 +130,6 @@
                     <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
                     <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
                 </Style>
-                <Style Selector="Button.option:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
-                                 Button.step:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
-                                 Button.reviewRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-                    <Setter Property="BorderBrush" Value="{StaticResource KcapPurpleBrush}" />
-                </Style>
-                <Style Selector="Button.option.selected:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-                    <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-                    <Setter Property="BorderBrush" Value="{StaticResource KcapPurpleBrush}" />
-                </Style>
                 <Style Selector="Button.reviewRow:disabled /template/ ContentPresenter#PART_ContentPresenter,
                                  Button.option:disabled /template/ ContentPresenter#PART_ContentPresenter,
                                  Button.step:disabled /template/ ContentPresenter#PART_ContentPresenter">
@@ -150,6 +138,7 @@
                     <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
                     <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
                 </Style>
+                <StyleInclude Source="avares://kcap-desktop/Design/RowFocus.axaml" />
             </Border.Styles>
             <StackPanel Spacing="10" IsEnabled="{Binding !IsBusy}">
                 <ItemsControl ItemsSource="{Binding Steps}" IsVisible="{Binding ShowsSteps}">
@@ -160,7 +149,7 @@
                     </ItemsControl.ItemsPanel>
                     <ItemsControl.ItemTemplate>
                         <DataTemplate x:DataType="vm:QuestionStepViewModel">
-                            <Button Classes="step" Classes.current="{Binding IsCurrent}" Classes.answered="{Binding IsAnswered}"
+                            <Button Classes="kcapFocusRow step" Classes.current="{Binding IsCurrent}" Classes.answered="{Binding IsAnswered}"
                                     Command="{Binding GoCommand}" Margin="0,0,6,4"
                                     AutomationProperties.Name="{Binding Title}">
                                 <StackPanel Orientation="Horizontal" Spacing="5">
@@ -189,7 +178,7 @@
                                     </ItemsControl.ItemsPanel>
                                     <ItemsControl.ItemTemplate>
                                         <DataTemplate x:DataType="vm:QuestionOptionViewModel">
-                                            <Button Classes="option" Classes.selected="{Binding IsSelected}" Command="{Binding PickCommand}"
+                                            <Button Classes="kcapFocusRow option" Classes.selected="{Binding IsSelected}" Command="{Binding PickCommand}"
                                                     AutomationProperties.Name="{Binding Label}">
                                                 <DockPanel>
                                                     <Panel DockPanel.Dock="Left" VerticalAlignment="Top">
@@ -235,7 +224,7 @@
                         </ItemsControl.ItemsPanel>
                         <ItemsControl.ItemTemplate>
                             <DataTemplate x:DataType="vm:QuestionGroupViewModel">
-                                <Button Classes="reviewRow" Command="{Binding EditCommand}" AutomationProperties.Name="{Binding Text}">
+                                <Button Classes="kcapFocusRow reviewRow" Command="{Binding EditCommand}" AutomationProperties.Name="{Binding Text}">
                                     <StackPanel Spacing="3">
                                         <TextBlock Text="{Binding Text}" FontSize="{StaticResource KcapFontSizeSmall}" TextWrapping="Wrap" Foreground="{StaticResource KcapMutedBrush}" />
                                         <TextBlock Text="{Binding AnswerSummary}" FontSize="{StaticResource KcapFontSizeLarge}" FontWeight="Medium" TextWrapping="Wrap"
