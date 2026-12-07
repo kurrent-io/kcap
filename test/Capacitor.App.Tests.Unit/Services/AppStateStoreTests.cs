@@ -183,4 +183,43 @@ public class AppStateStoreTests {
         await Assert.That(saved.ChatReadingPositions!.Count).IsEqualTo(ChatReadingPositions.Capacity);
         await Assert.That(saved.ChatReadingPositions!.ContainsKey(key)).IsFalse();
     });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_withdrawal_written_while_positions_load_outlasts_the_older_snapshot() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var tmp = new TempDir();
+        var state = new AppStateStore(tmp.PathTo("app-state.json"));
+        var subjects = Observable.Return<string?>("reader");
+        var writer = new ChatReadingPositions(state, "profile", subjects);
+        var key = writer.Key("reader", AgentOrigin.Remote, "session", "session");
+        await writer.ReadAsync(key);
+        writer.Remember(key, new ChatReadingPosition(new ChatMessageKey(7, 0), 2, new string('B', 32)));
+        await writer.FlushAsync();
+
+        var slow = new SnapshotThenWait(state);
+        var positions = new ChatReadingPositions(slow, "profile", subjects);
+        var reading = positions.ReadAsync(key);
+        await slow.Taken.Task;
+        positions.Remember(key, null);
+        await positions.FlushAsync();
+        slow.Release.SetResult();
+
+        await Assert.That(await reading).IsNull();
+        await Assert.That(await positions.ReadAsync(key)).IsNull();
+    });
+
+    /// Reads the state when asked, then holds the answer, as a load whose continuation runs late does.
+    sealed class SnapshotThenWait(IAppStateStore inner) : IAppStateStore {
+        public readonly TaskCompletionSource Taken = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public readonly TaskCompletionSource Release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public async Task<AppState> LoadAsync() {
+            var snapshot = await inner.LoadAsync();
+            Taken.TrySetResult();
+            await Release.Task;
+            return snapshot;
+        }
+
+        public Task<bool> UpdateAsync(Func<AppState, AppState> mutate) => inner.UpdateAsync(mutate);
+    }
 }

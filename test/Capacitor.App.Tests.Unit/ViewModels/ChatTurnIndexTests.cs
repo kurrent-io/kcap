@@ -65,4 +65,19 @@ public sealed class ChatTurnIndexTests {
             .IsEquivalentTo([rows[0], rows[0], rows[0], rows[3], rows[3]]);
         await Assert.That(index.Starts.Select(entry => entry.Number)).IsEquivalentTo([1, 2]);
     }
+
+    [Test]
+    public async Task Turns_folded_into_one_header_give_the_header_and_the_row_after_it_the_last_of_them() {
+        var first = new UserTurnItem("First");
+        var second = new UserTurnItem("Second");
+        var fold = new ChatTopicItem(_ => { }, (_, _) => { });
+        fold.Fold([first, new AssistantTextItem("First reply"), second, new AssistantTextItem("Second reply")], "Two turns");
+        var rows = new ChatItemViewModel[] { new UserTurnItem("Opening"), fold, new AssistantTextItem("After the fold") };
+        var index = new ChatTurnIndex();
+        index.Append(rows, hasOlder: false);
+
+        await Assert.That(index.Starts[index.StartAt(1)].Row).IsSameReferenceAs(second);
+        await Assert.That(index.Starts[index.StartAt(2)].Row).IsSameReferenceAs(second);
+        await Assert.That(index.StartAt(-1)).IsEqualTo(-1);
+    }
 }

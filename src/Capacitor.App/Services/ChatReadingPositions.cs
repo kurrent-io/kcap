@@ -9,6 +9,9 @@ namespace Capacitor.App.Services;
 public sealed partial class ChatReadingPositions(IAppStateStore store, string serverProfile, IObservable<string?> subjects) {
     internal const int Capacity = 128;
     readonly OrderedDictionary<string, ChatReadingPosition?> _pending = new(StringComparer.Ordinal);
+    /// Every change made before the saved positions are in, which a write can drop from `_pending` while the
+    /// load that read the older file is still finishing.
+    readonly OrderedDictionary<string, ChatReadingPosition?> _beforeLoad = new(StringComparer.Ordinal);
     OrderedDictionary<string, ChatReadingPosition>? _positions;
     Task? _opening;
     Task _writing = Task.CompletedTask;
@@ -36,14 +39,21 @@ public sealed partial class ChatReadingPositions(IAppStateStore store, string se
 
     async Task LoadAsync() {
         var saved = (await store.LoadAsync()).ChatReadingPositions;
-        _positions = Opening(saved);
-        foreach (var entry in _pending) Apply(_positions, entry.Key, entry.Value);
+        var positions = Opening(saved);
+        foreach (var entry in _beforeLoad) Apply(positions, entry.Key, entry.Value);
+        foreach (var entry in _pending) Apply(positions, entry.Key, entry.Value);
+        _beforeLoad.Clear();
+        _positions = positions;
     }
 
     internal void Remember(string key, ChatReadingPosition? position) {
         if (_positions is { } positions) {
             if (Equals(positions.GetValueOrDefault(key), position)) return;
             Apply(positions, key, position);
+        } else {
+            _beforeLoad.Remove(key);
+            _beforeLoad.Add(key, position);
+            while (_beforeLoad.Count > Capacity) _beforeLoad.RemoveAt(0);
         }
         _pending.Remove(key);
         _pending.Add(key, position);

@@ -16,6 +16,8 @@ internal sealed class RemoteSubagentFeed(
     readonly Lock _copyLock = new();
     /// The signed-in account the loaded rows were admitted under; another account cannot copy or navigate them.
     int? _admittedAccount;
+    /// Set until a read from the start under the current account replaces rows another account loaded.
+    bool _replay;
     readonly SingleAssignmentDisposable _accessSubscription = new();
     int _observingAccess;
     int _copyRevision;
@@ -68,7 +70,7 @@ internal sealed class RemoteSubagentFeed(
     const int MaxPagesPerRead = 20;
 
     readonly IChatDisplayRules? _rules = TranscriptChat.SubagentRulesFor(vendor);
-    readonly ScheduledPrompts _scheduled = new();
+    ScheduledPrompts _scheduled = new();
     readonly CancellationTokenSource _lifetime = new();
     /// The server's `from` counts the events already received, not an event number: a stream whose oldest
     /// events have aged out starts above zero.
@@ -103,10 +105,22 @@ internal sealed class RemoteSubagentFeed(
     FeedRead Fetch(CancellationToken token) {
         // Read before fetching: a subagent that ended before this fetch began is complete once it lands.
         var ended = !running();
-        int revision;
-        lock (_copyLock) revision = _copyRevision;
         // Taken with the revision: an account change during the fetch leaves its page under the account it began with.
         var readAs = account?.Invoke();
+        int revision;
+        lock (_copyLock) {
+            // Rows another account loaded are not this one's to copy, so the stream is read again from the start
+            // and replaces them.
+            if (!_replay && _admittedAccount is { } loadedAs && loadedAs != readAs && _lastEvent >= 0) {
+                _replay = true;
+                _readsSinceEnded = 0;
+                _complete = false;
+                DenyCopyLocked();
+            }
+            revision = _copyRevision;
+        }
+        if (_replay) Rewind();
+        var status = _replay ? FeedStatus.Reset : FeedStatus.Ok;
         int? admitted = null;
         var lines = new List<ProjectedLine>();
         try {
@@ -117,6 +131,7 @@ internal sealed class RemoteSubagentFeed(
                     DenyCopy();
                     // An ended subagent the server still cannot find counts toward completion, so its polls slow down.
                     if (ended) Settle(ended);
+                    if (_replay) return new(FeedStatus.Ok, []);
                     return new(lines.Count > 0 || !ended ? FeedStatus.Ok : FeedStatus.Missing, lines);
                 }
                 if (fetch.Unauthorized) {
@@ -124,12 +139,12 @@ internal sealed class RemoteSubagentFeed(
                         _refused = true;
                         DenyCopyLocked();
                     }
-                    return Failed(lines, "not authorized to read this subagent");
+                    return Failed(_replay ? [] : lines, "not authorized to read this subagent");
                 }
                 if (fetch.Page is not { } dto) {
                     if (fetch.Failure is { } why && why != _loggedFailure) log($"subagent read: {why}");
                     _loggedFailure = fetch.Failure;
-                    return Failed(lines, fetch.Failure is null ? "could not reach the server" : "could not read this subagent", admitted);
+                    return Failed(_replay ? [] : lines, fetch.Failure is null ? "could not reach the server" : "could not read this subagent", admitted);
                 }
                 admitted = AdmitCopy(revision, readAs);
                 _loggedFailure = null;
@@ -154,9 +169,18 @@ internal sealed class RemoteSubagentFeed(
             return new(FeedStatus.Ok, []);
         } catch (Exception ex) {
             log($"subagent read: {ex.Message}");
-            return Failed(lines, "could not read this subagent", admitted);
+            return Failed(_replay ? [] : lines, "could not read this subagent", admitted);
         }
-        return new(FeedStatus.Ok, lines) { CopyRevision = admitted };
+        _replay = false;
+        return new(status, lines) { CopyRevision = admitted };
+    }
+
+    // A replay that stops short starts over, so the rows it replaces are never followed by part of the stream.
+    void Rewind() {
+        _next = 0;
+        _lastEvent = -1;
+        _position = null;
+        _scheduled = new();
     }
 
     void Settle(bool ended) {

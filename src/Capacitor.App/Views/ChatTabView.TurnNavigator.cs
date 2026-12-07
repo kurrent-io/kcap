@@ -94,7 +94,11 @@ public partial class ChatTabView {
         if (range <= 0) return;
         _thumbFraction = Math.Clamp(offset / range, 0, 1);
         var target = _thumbFraction.Value * range;
-        if (Math.Abs(scroll.Offset.Y - target) <= 0.5) return;
+        if (Math.Abs(scroll.Offset.Y - target) <= 0.5) {
+            // Held against the top, the drag asks for earlier history, as Page Up there does.
+            if (target <= 0.5) (DataContext as ChatTabViewModel)?.RequestOlder();
+            return;
+        }
         // The reader's own move, so reaching the top asks for earlier history as the native thumb does.
         var wasGesture = _readerGesture;
         _readerGesture = true;

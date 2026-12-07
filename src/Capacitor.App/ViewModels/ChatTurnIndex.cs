@@ -54,12 +54,9 @@ internal sealed class ChatTurnIndex {
         }
     }
 
-    /// The start whose interval holds the row, or -1 before the first start.
-    public int StartAt(int row) {
-        var index = LowerBound(row);
-        if (index == _starts.Count || _starts[index].ProjectedIndex > row) index--;
-        return index;
-    }
+    /// The start whose interval holds the row, or -1 before the first start. Turns folded into one header share
+    /// its row, and only the last of them holds it.
+    public int StartAt(int row) => LowerBound(row + 1) - 1;
 
     public int LowerBound(int row) {
         var left = 0;

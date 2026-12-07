@@ -389,6 +389,16 @@ public partial class ChatTabViewSmokeTests {
             var clipboard = window.Clipboard!;
             await Assert.That(await clipboard.TryGetTextAsync()).IsEqualTo("First\nSecond");
 
+            // A copy waiting its turn writes what was selected when it was asked for.
+            await clipboard.SetTextAsync("before the copy");
+            var waiting = new TaskCompletionSource();
+            _ = MarkdownClipboard.InOrder(() => waiting.Task);
+            var asked = view.TranscriptSelectionCopy()!;
+            chat.Selection.Set(ChatSelection.Point.At(first, "First", 0), ChatSelection.Point.At(first, "First", 2));
+            waiting.SetResult();
+            await asked;
+            await Assert.That(await clipboard.TryGetTextAsync()).IsEqualTo("First\nSecond");
+
             await clipboard.SetTextAsync("sentinel");
             _ = MarkdownClipboard.InOrder(() => unblock.Task);
             var pending = view.TranscriptSelectionCopy()!;
@@ -451,6 +461,29 @@ public partial class ChatTabViewSmokeTests {
             unblock.TrySetResult();
             window.Close();
             await chat.TeardownAsync();
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_code_copy_in_a_readable_transcript_writes_the_code() => RunOnUiAsync(async () => {
+        var reading = new DesktopReadingResources(Application.Current!);
+        var host = new Host(marks: false);
+        try {
+            reading.Apply(new());
+            await host.LoadAsync(Tmp.CreateFile("code-copy.jsonl", [Reply("Before\\n\\n```\\nreadable code\\n```")]));
+            var message = host.View.GetVisualDescendants().OfType<MarkdownView>().First(m => m.DataContext is AssistantTextItem);
+            var codeCopy = message.GetVisualDescendants().OfType<Button>().Single(b => b.Classes.Contains("markdown-code-copy"));
+            var clipboard = host.Window.Clipboard!;
+            await clipboard.SetTextAsync("sentinel");
+
+            codeCopy.RaiseEvent(new RoutedEventArgs(Button.ClickEvent));
+            await MarkdownClipboard.InOrder(() => Task.CompletedTask);
+            Dispatcher.UIThread.RunJobs();
+            await Assert.That((await clipboard.TryGetTextAsync())?.TrimEnd()).IsEqualTo("readable code");
+            await Assert.That(codeCopy.Content).IsEqualTo("Copied");
+        } finally {
+            await CloseSelectionHostAsync(host, reading);
         }
     });
 
@@ -613,6 +646,84 @@ public partial class ChatTabViewSmokeTests {
             var caret = ChatSelectionOverlay.Caret(container, end, host.Scroll);
             await Assert.That(caret).IsNotNull();
             await Assert.That(Math.Abs(caret!.Value.X - At(afterChip + " for review".Length).X)).IsLessThan(20);
+
+            // The keyboard takes the chip as one unit, as it shows.
+            var beforeChip = ChatSelection.Point.At(reply, text, "Opened ".Length, index);
+            host.Chat.Selection.Set(beforeChip, beforeChip);
+            list.Focus();
+            host.Window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.Shift);
+            host.Settle();
+            await Assert.That(host.Chat.Selection.CopyText()).IsEqualTo(pull);
+            host.Window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.Shift);
+            host.Settle();
+            await Assert.That(host.Chat.Selection.CopyText()).IsEqualTo(pull + " ");
+            host.Window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.Shift);
+            host.Window.KeyPressQwerty(PhysicalKey.ArrowLeft, RawInputModifiers.Shift);
+            host.Settle();
+            await Assert.That(host.Chat.Selection.Focus?.Offset).IsEqualTo("Opened ".Length);
+        } finally {
+            await CloseSelectionHostAsync(host, reading);
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Shell_output_that_reads_like_its_heading_is_still_selectable() => RunOnUiAsync(async () => {
+        var reading = new DesktopReadingResources(Application.Current!);
+        var host = new Host(marks: false);
+        try {
+            reading.Apply(new());
+            await host.LoadAsync(Tmp.CreateFile("output-heading.jsonl", [
+                """{"type":"user","message":{"content":"<bash-input>echo Output</bash-input>"}}""",
+                """{"type":"user","message":{"content":"<bash-stdout>Output</bash-stdout><bash-stderr></bash-stderr>"}}""",
+            ]));
+            var shell = host.Chat.Items.OfType<ShellCommandItem>().Single();
+            var list = host.View.FindControl<ItemsControl>("ChatItems")!;
+            var index = host.Chat.Items.IndexOf(shell);
+            var container = (Control)list.ContainerFromIndex(index)!;
+            var text = host.Chat.Selection.Read(shell);
+            await Assert.That(text).IsEqualTo("! echo Output\nOutput");
+            var output = container.GetVisualDescendants().OfType<SelectableTextBlock>().Single(b => b.IsEffectivelyVisible && b.Text == "Output");
+            var rect = output.TextLayout.HitTestTextPosition(3);
+            var point = output.TranslatePoint(new Point(rect.X + output.Padding.Left + 0.1, rect.Center.Y + output.Padding.Top), host.Scroll)!.Value;
+
+            var hit = ChatSelectionOverlay.Hit(container, shell, text, host.Scroll, point, index, out _);
+            await Assert.That(hit?.Offset).IsEqualTo(text.LastIndexOf("Output", StringComparison.Ordinal) + 3);
+            var caret = ChatSelectionOverlay.Caret(container, ChatSelection.Point.At(shell, text, text.Length, index), host.Scroll);
+            var bounds = ChatSelectionOverlay.BoundsIn(output, host.Scroll)!.Value;
+            await Assert.That(caret!.Value.Center.Y).IsBetween(bounds.Top, bounds.Bottom);
+        } finally {
+            await CloseSelectionHostAsync(host, reading);
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_drag_from_a_command_reaches_output_that_arrived_after_the_press() => RunOnUiAsync(async () => {
+        var reading = new DesktopReadingResources(Application.Current!);
+        var host = new Host(marks: false);
+        try {
+            reading.Apply(new());
+            var path = Tmp.CreateFile("late-output.jsonl", ["""{"type":"user","message":{"content":"<bash-input>ls</bash-input>"}}"""]);
+            await host.LoadAsync(path);
+            var shell = host.Chat.Items.OfType<ShellCommandItem>().Single();
+            Point At(SelectableTextBlock block, int offset) {
+                var rect = block.TextLayout.HitTestTextPosition(offset);
+                return block.TranslatePoint(new Point(rect.X + block.Padding.Left + 0.1, rect.Center.Y + block.Padding.Top), host.Window)!.Value;
+            }
+            SelectableTextBlock Block(string text) => host.View.GetVisualDescendants().OfType<SelectableTextBlock>()
+                .Single(b => b.IsEffectivelyVisible && b.Text == text);
+            var press = At(Block("! ls"), "! ls".Length);
+            host.Window.MouseMove(press);
+            host.Window.MouseDown(press, MouseButton.Left);
+
+            await host.AppendLinesAndTickAsync(path, """{"type":"user","message":{"content":"<bash-stdout>file.txt</bash-stdout><bash-stderr></bash-stderr>"}}""");
+            host.Settle();
+            var into = At(Block("file.txt"), 4);
+            host.Window.MouseMove(into, RawInputModifiers.LeftMouseButton);
+            host.Window.MouseUp(into, MouseButton.Left);
+            host.Settle();
+            await Assert.That(host.Chat.Selection.CopyText()).IsEqualTo("\nfile");
         } finally {
             await CloseSelectionHostAsync(host, reading);
         }

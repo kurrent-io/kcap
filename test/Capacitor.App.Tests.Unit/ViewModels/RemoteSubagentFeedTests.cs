@@ -2,6 +2,7 @@ using System.Reactive.Subjects;
 using System.Text.Json;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
+using Capacitor.Cli.Core;
 using Capacitor.Remote.Models;
 using Microsoft.Extensions.Time.Testing;
 
@@ -211,7 +212,7 @@ public class RemoteSubagentFeedTests {
     }
 
     [Test]
-    public async Task Rows_loaded_under_one_account_cannot_be_copied_under_another() {
+    public async Task Rows_loaded_under_one_account_are_replaced_before_another_can_copy_them() {
         var server = new Server();
         server.Events.Add(Text(0, "one"));
         var clock = new FakeTimeProvider();
@@ -224,8 +225,11 @@ public class RemoteSubagentFeedTests {
         account = 2;
         await Assert.That(feed.CanCopy(revision)).IsFalse();
         clock.Advance(RemoteSubagentFeed.PollInterval);
-        var readmitted = feed.ReadAppended().CopyRevision;
-        await Assert.That(readmitted is { } again && feed.CanCopy(again)).IsTrue();
+        var replayed = feed.ReadAppended();
+        await Assert.That(replayed.Status).IsEqualTo(FeedStatus.Reset);
+        await Assert.That(Texts(replayed)).IsEqualTo("one");
+        await Assert.That(feed.CanCopy(revision)).IsFalse();
+        await Assert.That(replayed.CopyRevision is { } again && feed.CanCopy(again)).IsTrue();
 
         // A page fetched while the account changes stays with the account it was read as.
         server.Events.Add(Text(1, "two"));
@@ -235,4 +239,82 @@ public class RemoteSubagentFeedTests {
         await Assert.That(during is { } stale && feed.CanCopy(stale)).IsFalse();
     }
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_subagent_selection_made_under_one_account_does_not_copy_under_another() => AvaloniaSession.RunOnUiAsync(async () => {
+        var server = new Server();
+        server.Events.Add(Text(0, "child reply"));
+        var time = new FakeTimeProvider();
+        var runs = new SessionRuns(time);
+        runs.Apply(new([], [], [new RunSignal.Started("c1", "Explore", "Map", time.GetUtcNow()), new RunSignal.Identified("c1", "a1")]));
+        var account = 1;
+        var pane = new SubagentPaneViewModel(
+            runs, runs.Rows.Single(), "Parent", AgentOrigin.Remote, "parent", "claude", "s1/a1",
+            _ => new RemoteSubagentFeed("s1", "a1", "claude", server.Read, () => true, time, _ => { }, account: () => account),
+            new RecordingOpener(), time, new FakePermissionService(), () => { });
+        try {
+            await WorkspaceFixtures.WaitUntilAsync(() => pane.Chat.Items.OfType<AssistantTextItem>().Any(), what: "the child's reply");
+            var reply = pane.Chat.Items.OfType<AssistantTextItem>().Single();
+            var text = pane.Chat.Selection.Read(reply);
+            pane.Chat.Selection.Set(ChatSelection.Point.At(reply, text, 0), ChatSelection.Point.At(reply, text, text.Length));
+            await Assert.That(pane.Chat.Selection.CopyText()).IsEqualTo("child reply");
+
+            account = 2;
+            await Assert.That(pane.Chat.Selection.CopyText()).IsNull();
+            var before = reply;
+            time.Advance(RemoteSubagentFeed.PollInterval);
+            await WorkspaceFixtures.WaitUntilAsync(() => pane.Chat.Items.OfType<AssistantTextItem>().Any(item => !ReferenceEquals(item, before)),
+                what: "the child's rows read again under the new account");
+            var replayed = pane.Chat.Items.OfType<AssistantTextItem>().Single();
+            await Assert.That(pane.Chat.Selection.CopyText()).IsNull();
+            pane.Chat.Selection.Set(ChatSelection.Point.At(replayed, text, 0), ChatSelection.Point.At(replayed, text, text.Length));
+            await Assert.That(pane.Chat.Selection.CopyText()).IsEqualTo("child reply");
+        } finally {
+            await pane.TeardownAsync();
+        }
+    });
+
+    [Test]
+    public async Task An_ended_subagent_the_server_cannot_find_during_a_replay_slows_to_the_ended_pace() {
+        var server = new Server();
+        server.Events.Add(Text(0, "one"));
+        var clock = new FakeTimeProvider();
+        var account = 1;
+        using var feed = new RemoteSubagentFeed("s1", "a1", "claude", server.Read, () => false, clock, _ => { }, account: () => account);
+        feed.ReadAppended();
+
+        account = 2;
+        server.Missing = true;
+        for (var poll = 0; poll < 3; poll++) {
+            clock.Advance(RemoteSubagentFeed.PollInterval);
+            feed.ReadAppended();
+        }
+        var requests = server.Requests.Count;
+        clock.Advance(RemoteSubagentFeed.PollInterval);
+        feed.ReadAppended();
+        await Assert.That(server.Requests.Count).IsEqualTo(requests);
+    }
+
+    [Test]
+    public async Task A_replay_that_fails_starts_over_rather_than_appending_part_of_the_stream() {
+        var server = new Server { PageSize = 1 };
+        server.Events.Add(Text(0, "one"));
+        server.Events.Add(Text(1, "two"));
+        var clock = new FakeTimeProvider();
+        var account = 1;
+        using var feed = new RemoteSubagentFeed("s1", "a1", "claude", server.Read, () => true, clock, _ => { }, account: () => account);
+        await Assert.That(Texts(feed.ReadAppended())).IsEqualTo("one,two");
+
+        account = 2;
+        server.FailRequest = server.Requests.Count + 2;
+        clock.Advance(RemoteSubagentFeed.PollInterval);
+        var failed = feed.ReadAppended();
+        await Assert.That(failed.Status).IsEqualTo(FeedStatus.Failed);
+        await Assert.That(failed.Lines).IsEmpty();
+
+        clock.Advance(RemoteSubagentFeed.PollInterval);
+        var replayed = feed.ReadAppended();
+        await Assert.That(replayed.Status).IsEqualTo(FeedStatus.Reset);
+        await Assert.That(Texts(replayed)).IsEqualTo("one,two");
+    }
 }

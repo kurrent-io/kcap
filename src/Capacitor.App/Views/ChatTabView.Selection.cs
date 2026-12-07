@@ -141,8 +141,9 @@ public partial class ChatTabView {
     }
 
     void RestoreLatestActionAfterLayout() {
+        var range = _range;
         Dispatcher.UIThread.Post(() => {
-            if (ChatItems.IsFocused) FocusReadingAction(ChatItems.ItemCount - 1);
+            if (ChatItems.IsFocused && ReferenceEquals(range, _range)) FocusReadingAction(ChatItems.ItemCount - 1);
         }, DispatcherPriority.Loaded);
     }
 
@@ -221,7 +222,8 @@ public partial class ChatTabView {
     }
 
     void ExtendTranscriptDrag(Point point) {
-        if (_range is not { } range || _scroll is null) return;
+        // Validating takes up output appended to a selected command since the press, and drops a stale endpoint.
+        if (_range is not { } range || _scroll is null || !range.TryRange(out _, out _)) return;
         var viewport = new Rect(_scroll.Viewport);
         point = new Point(point.X, Math.Clamp(point.Y, 0, Math.Max(0, viewport.Bottom - 1)));
         ChatSelection.Point? nearest = null;
@@ -333,6 +335,11 @@ public partial class ChatTabView {
             range.Set(at, at);
         }
         if (!range.Move(direction, message) || range.Focus is not { } focus) return;
+        if (!message && ChatItems.ContainerFromIndex(range.IndexOf(focus)) is { } moved
+            && ChatSelectionOverlay.OutsideEmbedded(moved, focus.Text, focus.Offset, direction) is var whole && whole != focus.Offset) {
+            range.Extend(focus with { Offset = whole });
+            focus = range.Focus ?? focus;
+        }
         e.Handled = true;
         ChatItems.Focus(NavigationMethod.Directional);
         FollowTail = false;
@@ -369,22 +376,15 @@ public partial class ChatTabView {
         if (_range is not { } range || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard
             || plain is not null && !ChatItems.IsVisualAncestorOf(plain)) return null;
 
-        Func<string?> read;
-        if (range.HasRange) {
-            var revision = range.Revision;
-            read = () => range.Revision == revision ? range.CopyText() : null;
-        } else if (plain?.SelectedText is { Length: > 0 } selected) {
-            var feed = range.CurrentFeed;
-            var row = plain.DataContext;
-            var source = plain.Text;
-            read = () => feed is not null && ReferenceEquals(feed, range.CurrentFeed)
-                && plain.IsEffectivelyVisible && ChatItems.IsVisualAncestorOf(plain)
-                && ReferenceEquals(row, plain.DataContext) && source == plain.Text ? selected : null;
-        } else {
-            return null;
-        }
+        // The text is what was selected when Copy was asked for; the write still needs the same admitted feed.
+        string? text;
+        if (range.HasRange) text = range.CopyText();
+        else if (plain?.SelectedText is { Length: > 0 } selected) text = selected;
+        else return null;
+        var feed = range.CurrentFeed;
         return MarkdownClipboard.InOrder(async () => {
-            if (!IsEffectivelyVisible || !ReferenceEquals(range, _range) || read() is not { } text) return;
+            if (text is null || feed is null || !IsEffectivelyVisible || !ReferenceEquals(range, _range)
+                || !ReferenceEquals(feed, range.CurrentFeed)) return;
             try {
                 await clipboard.SetTextAsync(text);
                 LiveAnnouncer.Polite(ChatItems, "Copied");

@@ -101,7 +101,8 @@ public sealed class ChatSelectionOverlay : Avalonia.Controls.Primitives.Template
                 && !block.Classes.Contains("messageAuthor")
                 && (block is SelectableTextBlock || block.Classes.Contains("toolLine")
                     || block.Classes.Contains("toolInspectionHeading") || block.Classes.Contains("toolInspectionNote")
-                    || block.Classes.Contains("toolKindChip"))
+                    // A tool group's kind or summary is part of its text; other rows' headings are not.
+                    || block.Classes.Contains("toolKindChip") && block.DataContext is not (ShellCommandItem or AssistantThinkingItem or SystemNoteItem))
                 && block.FindAncestorOfType<MarkdownView>() is null) {
                 yield return (block, text, 0, NoEmbedded);
             }
@@ -116,6 +117,20 @@ public sealed class ChatSelectionOverlay : Avalonia.Controls.Primitives.Template
         for (var i = 0; i < offset && at < text.Length; i++, at++)
             if (text[at] == '\r' && at + 1 < text.Length && text[at + 1] == '\n') at++;
         return at;
+    }
+
+    /// An offset inside the text a control reads as, such as a link chip's address, moved to the side the
+    /// keyboard was heading for: the chip is one unit on screen, so it is selected whole or not at all.
+    internal static int OutsideEmbedded(Control row, string text, int offset, int direction) {
+        foreach (var run in Runs(row, text)) {
+            if (offset <= run.Start || offset >= run.Start + run.Length) continue;
+            foreach (var (at, _) in run.Embedded) {
+                var start = at == 0 ? run.Start : run.ToProjection(at);
+                var end = run.ToProjection(at + 1);
+                if (offset > start && offset < end) return direction < 0 ? start : end;
+            }
+        }
+        return offset;
     }
 
     internal static Rect? BoundsIn(Visual visual, Visual target) =>

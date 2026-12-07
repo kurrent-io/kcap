@@ -121,11 +121,12 @@ public partial class ChatTabViewSmokeTests {
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Navigator_replaces_the_scrollbar_and_can_be_disabled_while_open() => RunOnUiAsync(async () => {
-        var host = new Host(marks: false);
         var app = Application.Current!;
+        // Taken before the host's window activates, which applies the platform's own setting.
+        var hadScrollbarPreference = app.Resources.TryGetValue(DesktopScrollbarPreference.ResourceKey, out var scrollbarPreference);
+        var host = new Host(marks: false);
         var reading = new DesktopReadingResources(app);
         var palette = new DesktopPalette(app);
-        var hadScrollbarPreference = app.Resources.TryGetValue(DesktopScrollbarPreference.ResourceKey, out var scrollbarPreference);
         try {
             app.Resources[DesktopScrollbarPreference.ResourceKey] = true;
             await host.AttachAsync(Tmp.CreateFile("navigator.jsonl", string.Join('\n', UnevenHistory()) + "\n"));
@@ -354,10 +355,10 @@ public partial class ChatTabViewSmokeTests {
             TurnPreview(false);
             ReducedMotion.OverrideForTesting(null);
             AppearanceScope.ResetReading(reading);
-            if (hadScrollbarPreference) app.Resources[DesktopScrollbarPreference.ResourceKey] = scrollbarPreference;
-            else app.Resources.Remove(DesktopScrollbarPreference.ResourceKey);
             palette.TryApply(DesktopTheme.Light);
             await host.CloseAsync();
+            if (hadScrollbarPreference) app.Resources[DesktopScrollbarPreference.ResourceKey] = scrollbarPreference;
+            else app.Resources.Remove(DesktopScrollbarPreference.ResourceKey);
         }
     });
 
@@ -725,11 +726,11 @@ public partial class ChatTabViewSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Dragging_the_navigator_to_the_top_loads_earlier_history() => RunOnUiAsync(async () => {
+    public Task Dragging_the_navigator_to_the_top_loads_earlier_history_and_holding_it_there_loads_more() => RunOnUiAsync(async () => {
         var time = new FakeTimeProvider();
         var lane = new FakeServerLane();
         using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
-        var server = new FakeSessionEvents([.. Enumerable.Range(0, 350).Select(i => i % 30 == 0
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(i => i % 30 == 0
             ? RemoteFixtures.Event(i, CanonicalEventTypes.UserMessageReceived, $$"""{"content":"Prompt {{i}}"}""")
             : RemoteFixtures.Event(i, CanonicalEventTypes.AssistantTextGenerated, $$"""{"content":"Reply {{i}}"}"""))]);
         var chat = new ChatTabViewModel("remote", AgentOrigin.Remote,
@@ -757,13 +758,89 @@ public partial class ChatTabViewSmokeTests {
                 Dispatcher.UIThread.RunJobs();
                 window.UpdateLayout();
             }
-            window.MouseUp(top, MouseButton.Left);
-            await WaitUntilAsync(() => chat.Items.Count == 350, what: "the earlier page after dragging to the top");
+            await WaitUntilAsync(() => chat.Items.Count == 600, what: "the earlier page after dragging to the top");
             await Assert.That(server.RequestCount).IsEqualTo(baseline + 1);
+            Dispatcher.UIThread.RunJobs();
+            window.UpdateLayout();
+
+            // Held against the top, a further move upward asks for the page before that one.
+            window.MouseMove(new Point(top.X, top.Y - 4), RawInputModifiers.LeftMouseButton);
+            Dispatcher.UIThread.RunJobs();
+            window.MouseUp(new Point(top.X, top.Y - 4), MouseButton.Left);
+            await WaitUntilAsync(() => chat.Items.Count == 700, what: "the next earlier page while held at the top");
         } finally {
             TurnPreview(false);
             window.Close();
             await chat.TeardownAsync();
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_press_on_a_mark_jumps_even_when_the_pill_scrolls_under_it_before_release() => RunOnUiAsync(async () => {
+        var host = new Host(marks: false);
+        try {
+            ReducedMotion.OverrideForTesting(true);
+            TurnPreview(true);
+            var lines = Enumerable.Range(1, 40).SelectMany(i => new[] { UserLine.Replace("hello", $"Prompt {i}"), AssistantLinkLine });
+            await host.LoadAsync(Tmp.CreateFile("pill-moves.jsonl", string.Join('\n', lines) + "\n"));
+            var navigator = Navigator(host.View);
+            var map = navigator.FindControl<ChatTurnMap>("TurnMap")!;
+            var outline = TurnOutline(navigator);
+            WheelUp(host);
+            host.Settle();
+            var y = Enumerable.Range(0, (int)map.Bounds.Height).Select(at => at + 0.5)
+                .Last(at => map.DestinationAt(new Point(1, at)) >= 0 && !map.OnPill(new Point(1, at)));
+            var target = map.Index!.Starts[map.DestinationAt(new Point(1, y))].Row;
+            var mark = map.TranslatePoint(new Point(map.Bounds.Width / 2, y), host.Window)!.Value;
+            host.Window.MouseMove(mark);
+            host.Window.MouseDown(mark, MouseButton.Left);
+            // Scrolling that carries on during the press brings the pill under the pointer.
+            host.Scroll.Offset = host.Scroll.Offset.WithY(map.OffsetAt(y - map.Viewport()!.Value.Height / 2));
+            host.Settle();
+            await Assert.That(map.OnPill(new Point(1, y))).IsTrue();
+
+            host.Window.MouseUp(mark, MouseButton.Left);
+            host.Settle();
+            await Assert.That(outline.IsEffectivelyVisible).IsFalse();
+            await Assert.That(host.View.NavigatorTranscript.ContainerFromItem(target)).IsNotNull();
+        } finally {
+            TurnPreview(false);
+            ReducedMotion.OverrideForTesting(null);
+            await host.CloseAsync();
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Output_arriving_during_a_drag_shows_no_preview() => RunOnUiAsync(async () => {
+        var host = new Host(marks: false);
+        try {
+            TurnPreview(true);
+            var lines = Enumerable.Range(1, 40).SelectMany(i => new[] { UserLine.Replace("hello", $"Prompt {i}"), AssistantLinkLine });
+            var path = Tmp.CreateFile("drag-refresh.jsonl", string.Join('\n', lines) + "\n");
+            await host.LoadAsync(path);
+            var navigator = Navigator(host.View);
+            var map = navigator.FindControl<ChatTurnMap>("TurnMap")!;
+            var peek = navigator.FindControl<Border>("TurnPeek")!;
+            var y = Enumerable.Range(0, (int)map.Bounds.Height).Select(at => at + 0.5)
+                .First(at => map.DestinationAt(new Point(1, at)) >= 0 && !map.OnPill(new Point(1, at)));
+            var mark = map.TranslatePoint(new Point(map.Bounds.Width / 2, y), host.Window)!.Value;
+            host.Window.MouseMove(mark);
+            host.Settle();
+            await Assert.That(peek.IsEffectivelyVisible).IsTrue();
+
+            host.Window.MouseDown(mark, MouseButton.Left);
+            host.Window.MouseMove(mark.WithY(mark.Y + 30), RawInputModifiers.LeftMouseButton);
+            host.Settle();
+            await Assert.That(peek.IsEffectivelyVisible).IsFalse();
+            await host.AppendLinesAndTickAsync(path, UserLine.Replace("hello", "Arrives mid-drag"), AssistantLinkLine);
+            host.Settle();
+            await Assert.That(peek.IsEffectivelyVisible).IsFalse();
+            host.Window.MouseUp(mark.WithY(mark.Y + 30), MouseButton.Left);
+        } finally {
+            TurnPreview(false);
+            await host.CloseAsync();
         }
     });
 

@@ -36,6 +36,8 @@ internal sealed partial class ChatTurnNavigator : UserControl {
     Point? _press;
     double _grab;
     bool _dragging;
+    /// Whether the press landed on the pill where it was then; scrolling can move the pill under a held press.
+    bool _pressedOnPill;
     bool _rebuild;
     bool _hasEarlier;
     int _outlineStarts;
@@ -168,7 +170,8 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         if (!available) Withdraw();
         SetAvailable(available);
         if (TurnOutline.IsVisible) UpdateOutline(rebuild);
-        if (_hover is { } point) Hover(point);
+        // A drag scrolls on live geometry and shows no preview, as it does when the transcript scrolls.
+        if (_hover is { } point && !_dragging) Hover(point);
         else TurnMap.InvalidateVisual();
     }
 
@@ -237,6 +240,7 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         if (!e.GetCurrentPoint(TurnMap).Properties.IsLeftButtonPressed || TurnMap.Viewport() is not { } viewport) return;
         var point = e.GetPosition(TurnMap);
         _press = point;
+        _pressedOnPill = OnPill(point);
         _dragging = false;
         TurnMap.Frozen = true;
         // Taking hold of the outline keeps it under the pointer where it was grabbed; elsewhere it centres there.
@@ -268,7 +272,6 @@ internal sealed partial class ChatTurnNavigator : UserControl {
     void OnMapReleased(object? sender, PointerReleasedEventArgs e) {
         if (_press is null || e.InitialPressMouseButton != MouseButton.Left) return;
         var dragged = _dragging;
-        var pressedAt = _press.Value;
         e.Pointer.Capture(null);
         EndPress();
         e.Handled = true;
@@ -284,7 +287,7 @@ internal sealed partial class ChatTurnNavigator : UserControl {
             EndHover();
             return;
         }
-        if (OnPill(pressedAt) && OnPill(point)) {
+        if (_pressedOnPill && OnPill(point)) {
             if (TurnOutline.IsVisible) CloseOutline(restoreFocus: true);
             else OpenOutline(TurnMap.TranslatePoint(point, this)?.Y);
             return;
