@@ -381,14 +381,20 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     // ⌘K everywhere on macOS. Off macOS Ctrl+K is a terminal key, so it yields to a focused terminal.
     void BindSearchShortcuts() {
-        var open = ReactiveCommand.Create(SearchCover.OpenFromKeyboard);
-        KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.K, KeyModifiers.Meta), Command = open });
+        var meta = new KeyBinding { Gesture = new KeyGesture(Key.K, KeyModifiers.Meta) };
+        KeyBindings.Add(meta);
         if (!ShortcutLabels.UsesCommandKey) {
             KeyBindings.Add(new KeyBinding {
                 Gesture = new KeyGesture(Key.K, KeyModifiers.Control),
-                Command = new UnlessTerminalFocused(this, open),
+                Command = new UnlessTerminalFocused(this, vm => vm.OpenSearchCommand),
             });
         }
+
+        void Apply() {
+            if ((DataContext as MainWindowViewModel)?.OpenSearchCommand is { } command) meta.Command = command;
+        }
+        Apply();
+        DataContextChanged += (_, _) => Apply();
     }
 
     // Ctrl+PageUp and Ctrl+PageDown on every platform, terminal focus included: they step through

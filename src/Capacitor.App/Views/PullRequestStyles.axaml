@@ -24,6 +24,7 @@
                 <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
             </Style>
             <Style Selector="^:pointerover"><Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" /></Style>
+            <Style Selector="^:focus-visible /template/ Border#FocusBorder"><Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" /></Style>
             <Style Selector="^:disabled"><Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" /></Style>
         </ControlTheme>
         <!-- Second level reads as a segmented control, not another underline, so it never competes with the section tabs. -->
@@ -51,6 +52,7 @@
                 <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
                 <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
             </Style>
+            <Style Selector="^:focus-visible /template/ Border#FocusBorder"><Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" /></Style>
             <Style Selector="^:disabled"><Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" /></Style>
         </ControlTheme>
     </Styles.Resources>

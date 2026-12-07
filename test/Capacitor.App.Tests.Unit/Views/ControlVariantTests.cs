@@ -1,4 +1,3 @@
-using System.Runtime.InteropServices;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Controls.Presenters;
@@ -110,52 +109,33 @@ public class ControlVariantTests {
     });
 
     [Test]
-    public Task The_halo_marks_keyboard_focus_and_clears_on_pointer_press() => AvaloniaSession.RunOnUiAsync(async () => {
-        using var rig = new Rig("kcapPrimary");
+    [MethodDataSource(nameof(ButtonVariants))]
+    public Task Keyboard_focus_is_visible(string variant) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new Rig(variant);
         var rest = rig.Read();
-        var bounds = rig.Button.Bounds;
-        Control? Halo() => AdornerLayer.GetAdorner(rig.Button);
-
-        await Assert.That(Halo()).IsNull();
-        await Assert.That(PixelOutsideButton()).IsEqualTo(rig.Canvas);
-        rig.Press();
+        rig.TabFocus();
         await Assert.That(rig.Button.IsFocused).IsTrue();
-        await Assert.That(Halo()).IsNull();
+        var focused = rig.Read();
+        var layer = AdornerLayer.GetAdornerLayer(rig.Button);
+        var adorned = layer?.Children.Any(c => c.IsVisible && ReferenceEquals(AdornerLayer.GetAdornedElement(c), rig.Button)) == true;
+        await Assert.That(focused != rest || adorned).IsTrue();
+    });
+
+    [Test]
+    public Task Default_keyboard_focus_draws_a_single_thin_outline() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new Rig("kcapGhost");
+        var layer = AdornerLayer.GetAdornerLayer(rig.Button)!;
+        Control? Outline() => layer.Children.SingleOrDefault(child => ReferenceEquals(AdornerLayer.GetAdornedElement(child), rig.Button));
+
+        rig.Press();
+        await Assert.That(Outline()).IsNull();
         rig.Release();
 
         rig.TabFocus();
-        await Assert.That(Halo()).IsTypeOf<Capacitor.App.Views.KeyboardFocusHalo>();
-        await Assert.That(Halo()!.IsHitTestVisible).IsFalse();
-        await Assert.That(rig.Read()).IsEqualTo(rest);
-        await Assert.That(rig.Button.Bounds).IsEqualTo(bounds);
-        await Assert.That(Contrast(PixelOutsideButton(), rig.Canvas)).IsGreaterThanOrEqualTo(3);
-
-        rig.Press();
-        await Assert.That(rig.Button.IsFocused).IsTrue();
-        await Assert.That(Halo()).IsNull();
-        rig.Release();
-        await Assert.That(PixelOutsideButton()).IsEqualTo(rig.Canvas);
-
-        rig.TabFocus();
-        rig.Window.MouseDown(new Point(15, 120), MouseButton.Left);
-        rig.Window.MouseUp(new Point(15, 120), MouseButton.Left);
-        rig.Pump();
-        await Assert.That(rig.Button.IsFocused).IsTrue();
-        await Assert.That(Halo()).IsNull();
-
-        rig.TabFocus();
-        rig.Button.IsEnabled = false;
-        rig.Pump();
-        await Assert.That(Halo()).IsNull();
-
-        Color PixelOutsideButton() {
-            using var frame = rig.Window.CaptureRenderedFrame()!;
-            var scale = frame.Dpi.X / 96;
-            var point = rig.Button.TranslatePoint(new Point(-2, bounds.Height / 2), rig.Window)!.Value;
-            using var pixels = frame.Lock();
-            var pixel = Marshal.ReadInt32(pixels.Address, (int)(point.Y * scale) * pixels.RowBytes + (int)(point.X * scale) * 4);
-            return Color.FromUInt32((uint)pixel);
-        }
+        var outline = (Border)Outline()!;
+        await Assert.That(outline.Child).IsNull();
+        await Assert.That(outline.BorderThickness).IsEqualTo(new Thickness(1));
+        await Assert.That(Contrast(Solid(outline.BorderBrush), rig.Canvas)).IsGreaterThanOrEqualTo(3);
     });
 
     [Test]
@@ -185,34 +165,7 @@ public class ControlVariantTests {
             var rest = Solid(Frame().BorderBrush);
             field.Focus(NavigationMethod.Tab);
             Dispatcher.UIThread.RunJobs();
-            await Assert.That(AdornerLayer.GetAdorner(field)).IsTypeOf<Capacitor.App.Views.KeyboardFocusHalo>();
-            await Assert.That(Solid(Frame().BorderBrush)).IsEqualTo(rest);
-            ((StackPanel)window.Content!).Children[0].Focus(NavigationMethod.Pointer);
-            await Assert.That(AdornerLayer.GetAdorner(field)).IsNull();
-            field.Focus(NavigationMethod.Pointer);
-            await Assert.That(AdornerLayer.GetAdorner(field)).IsNull();
-            await Assert.That(Solid(Frame().BorderBrush)).IsEqualTo(rest);
-            Capacitor.App.Views.KeyboardFocusHalo.FocusFromKeyboard(field);
-            await Assert.That(AdornerLayer.GetAdorner(field)).IsTypeOf<Capacitor.App.Views.KeyboardFocusHalo>();
-            ((StackPanel)window.Content!).Children[0].Focus(NavigationMethod.Pointer);
-            field.Focus(NavigationMethod.Pointer);
-            await Assert.That(AdornerLayer.GetAdorner(field)).IsNull();
-        } finally { window.Close(); }
-    });
-
-    [Test]
-    public Task A_list_row_marks_keyboard_focus_with_a_fill() => AvaloniaSession.RunOnUiAsync(async () => {
-        var row = new ListBoxItem { Content = "Choice" };
-        var window = new Window { Width = 320, Height = 120, Content = new ListBox { Items = { row } } };
-        window.Show();
-        try {
-            window.UpdateLayout();
-            var face = row.GetVisualDescendants().OfType<ContentPresenter>().First(p => p.Name == "PART_ContentPresenter");
-            var rest = Solid(face.Background);
-            row.Focus(NavigationMethod.Directional);
-            await Assert.That(Solid(face.Background)).IsNotEqualTo(rest);
-            await Assert.That(Solid(face.BorderBrush)).IsEqualTo(Colors.Transparent);
-            await Assert.That(AdornerLayer.GetAdorner(row)).IsNull();
+            await Assert.That(Solid(Frame().BorderBrush)).IsNotEqualTo(rest);
         } finally { window.Close(); }
     });
 
@@ -361,8 +314,10 @@ public class ControlVariantTests {
                     await Assert.That(rig.Read()).IsEqualTo(rest);
                     rig.TabFocus();
                     await Assert.That(rig.Button.IsFocused).IsTrue();
-                    await Assert.That(AdornerLayer.GetAdorner(rig.Button)).IsTypeOf<Capacitor.App.Views.KeyboardFocusHalo>();
-                    await Assert.That(rig.Read()).IsEqualTo(rest);
+                    var focused = rig.Read();
+                    var layer = AdornerLayer.GetAdornerLayer(rig.Button);
+                    var adorned = layer?.Children.Any(c => c.IsVisible && ReferenceEquals(AdornerLayer.GetAdornedElement(c), rig.Button)) == true;
+                    await Assert.That(focused != rest || adorned).IsTrue();
                 }
 
                 var backdrop = new Capacitor.App.Views.ModernBackdrop();

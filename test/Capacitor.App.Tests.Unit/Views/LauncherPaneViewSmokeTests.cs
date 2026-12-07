@@ -719,10 +719,11 @@ public class LauncherPaneViewSmokeTests {
         await Assert.That(visibleAfterSuccess).IsFalse();
     }
 
-    /// The embedded goal field stays transparent when it takes pointer focus.
+    /// Pins that the goal box draws no ring of its own on focus: the card is its boundary, so
+    /// the theme's focused border and fill stay off.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Pointer_focus_keeps_the_goal_field_transparent() {
+    public async Task A_focused_goal_box_draws_no_ring_inside_its_card() {
         var (thickness, transparent) = await AvaloniaSession.DispatchAsync(() => {
             var (vm, _, _, tmp) = Build();
             using var _tmp = tmp;
@@ -730,11 +731,11 @@ public class LauncherPaneViewSmokeTests {
             window.Show();
             Dispatcher.UIThread.RunJobs();
             var goal = Find<TextBox>(window, "GoalInput")!;
-            goal.Focus(NavigationMethod.Pointer);
+            goal.Focus();
             Dispatcher.UIThread.RunJobs();
             window.UpdateLayout();
-            var frame = goal.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
-            var result = (frame.BorderThickness, frame.Background is null or Avalonia.Media.ISolidColorBrush { Color.A: 0 });
+            var ring = goal.GetVisualDescendants().OfType<Border>().Single(b => b.Name == "PART_BorderElement");
+            var result = (ring.BorderThickness, ring.Background is null or Avalonia.Media.ISolidColorBrush { Color.A: 0 });
             window.Close();
             Dispatcher.UIThread.RunJobs();
             vm.Dispose();

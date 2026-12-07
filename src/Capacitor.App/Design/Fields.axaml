@@ -52,6 +52,9 @@
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
     </Style>
+    <Style Selector="TextBox.kcapField:focus /template/ Border#PART_BorderElement">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+    </Style>
     <Style Selector="Button.kcapField">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapFieldBorderBrush}" />
@@ -118,6 +121,10 @@
         <Setter Property="BorderBrush" Value="{StaticResource KcapFieldBorderBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
+    </Style>
+    <Style Selector="ComboBox.kcapField:focus /template/ Border#Background,
+                     ComboBox.kcapField:focus-visible /template/ Border#Background">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector="ComboBox.kcapField /template/ Border#HighlightBackground">
         <Setter Property="Background" Value="Transparent" />
@@ -211,6 +218,10 @@
     <Style Selector="ToggleSwitch.kcapSwitch:pointerover /template/ Border#SwitchTrack">
         <Setter Property="BorderBrush" Value="{StaticResource KcapMutedBrush}" />
     </Style>
+    <Style Selector="ToggleSwitch.kcapSwitch:focus-visible /template/ Border#SwitchTrack">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
+        <Setter Property="BorderThickness" Value="2" />
+    </Style>
     <!-- On fills the track and flips the thumb, so on and off differ by more than the thumb's side. -->
     <Style Selector="ToggleSwitch.kcapSwitch:checked /template/ Border#SwitchTrack">
         <Setter Property="Background" Value="{StaticResource KcapTextBrush}" />
@@ -218,6 +229,10 @@
     </Style>
     <Style Selector="ToggleSwitch.kcapSwitch:checked /template/ Border#SwitchThumb">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+    </Style>
+    <!-- Focus on a filled track draws its ring in the thumb's colour so it still stands out. -->
+    <Style Selector="ToggleSwitch.kcapSwitch:checked:focus-visible /template/ Border#SwitchTrack">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapSurfaceBrush}" />
     </Style>
     <Style Selector="ToggleSwitch.kcapSwitch:disabled">
         <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />

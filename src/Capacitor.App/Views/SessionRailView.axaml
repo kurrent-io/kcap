@@ -188,10 +188,10 @@
         <Style Selector="Button.railAlertLink views|AppIcon">
             <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
         </Style>
-        <Style Selector="Button.railAlertLink:pointerover views|AppIcon, Button.railAlertLink:keyboard-focus views|AppIcon">
+        <Style Selector="Button.railAlertLink:pointerover views|AppIcon, Button.railAlertLink:focus-visible views|AppIcon">
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         </Style>
-        <Style Selector="Button.railAlertLink:pointerover TextBlock#RailAlertText, Button.railAlertLink:keyboard-focus TextBlock#RailAlertText">
+        <Style Selector="Button.railAlertLink:pointerover TextBlock#RailAlertText, Button.railAlertLink:focus-visible TextBlock#RailAlertText">
             <Setter Property="TextDecorations" Value="Underline" />
         </Style>
         <Style Selector="Button#RailFilterButton views|AppIcon">
@@ -244,6 +244,11 @@
                          Button.selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector="Border.railSession.selected">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.selected">
             <Setter Property="Background" Value="Transparent" />
@@ -473,6 +478,7 @@
             <Setter Property="MinHeight" Value="28" />
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
             <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="Template">
                 <ControlTemplate TargetType="RadioButton">
@@ -506,6 +512,10 @@
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
+        <Style Selector="RadioButton.simplifiedMenuChoice:focus-visible /template/ Border#ChoiceBorder">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
+            <Setter Property="BorderThickness" Value="2" />
+        </Style>
         <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice">
             <Setter Property="CornerRadius" Value="8" />
         </Style>
@@ -528,6 +538,11 @@
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
             <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector=":is(TopLevel).modern RadioButton.simplifiedMenuChoice:focus-visible /template/ Border#ChoiceBorder">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFlyoutFocusRing}" />
         </Style>
         <Style Selector="Button.simplifiedFilterPill">
             <Setter Property="Padding" Value="8,2" />
@@ -637,6 +652,10 @@
                          views|SessionRailView.simplified Button#RailHelpButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
         </Style>
+        <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Button#RailInboxButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+                         :is(TopLevel).modern views|SessionRailView.simplified Button#RailHelpButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+        </Style>
         <Style Selector="Border.simplifiedFilterDotRing">
             <Setter Property="Background" Value="{StaticResource KcapSidePaneBrush}" />
         </Style>
@@ -668,7 +687,6 @@
         <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Button.simplifiedFilterPill">
             <Setter Property="CornerRadius" Value="999" />
         </Style>
-        <StyleInclude Source="avares://kcap-desktop/Design/RowFocus.axaml" />
     </UserControl.Styles>
 
     <Border Classes="railChrome">
@@ -1397,7 +1415,7 @@
                                                             <Button Grid.ColumnSpan="3" Command="{Binding OpenCommand}" HorizontalAlignment="Stretch"
                                                                     HorizontalContentAlignment="Stretch"
                                                                     AutomationProperties.Name="{Binding RowAccessibleName}"
-                                                                    Classes="railRow kcapFocusRow" Classes.selected="{Binding IsSelected}">
+                                                                    Classes="railRow" Classes.selected="{Binding IsSelected}">
                                                                 <Panel>
                                                                 <StackPanel Classes="classicRowBody" Spacing="3">
                                                                     <TextBlock Text="{Binding Primary}" FontSize="{StaticResource KcapFontSizeLarge}" LineHeight="20"

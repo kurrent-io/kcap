@@ -78,7 +78,7 @@
         <Style Selector="Button.topicEndRemove">
             <Setter Property="Opacity" Value="0" />
         </Style>
-        <Style Selector="Grid.topicEnd:pointerover Button.topicEndRemove, Button.topicEndRemove:keyboard-focus">
+        <Style Selector="Grid.topicEnd:pointerover Button.topicEndRemove, Button.topicEndRemove:focus-visible">
             <Setter Property="Opacity" Value="1" />
         </Style>
         <!-- A message's bookmark toggle shows on hover like the topic toggle, and stays once taken. -->
@@ -295,6 +295,9 @@
             <Setter Property="BorderThickness" Value="2,0,0,0" />
             <Setter Property="Margin" Value="6,2,0,6" />
             <Setter Property="Padding" Value="12,0,0,0" />
+        </Style>
+        <Style Selector="Border.toolInspection:focus-within">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         </Style>
         <Style Selector="TextBlock.toolInspectionHeading">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />

@@ -1035,7 +1035,7 @@ public partial class ChatTabView : UserControl {
     public void OpenFind() {
         if (DataContext is not ChatTabViewModel chat) return;
         chat.Find.Open(FirstVisibleIndex());
-        KeyboardFocusHalo.FocusFromKeyboard(FindInput);
+        FindInput.Focus();
         FindInput.SelectAll();
     }
 

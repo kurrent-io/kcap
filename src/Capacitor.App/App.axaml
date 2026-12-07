@@ -18,6 +18,13 @@
     </Application.Resources>
     <Application.Styles>
         <FluentTheme />
+        <Style Selector="AdornerLayer">
+            <Setter Property="DefaultFocusAdorner">
+                <FocusAdornerTemplate>
+                    <Border BorderBrush="{DynamicResource KcapFieldBorderBrush}" BorderThickness="1" CornerRadius="4" />
+                </FocusAdornerTemplate>
+            </Setter>
+        </Style>
         <StyleInclude Source="avares://MarkView.Avalonia/Themes/MarkdownTheme.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/MarkdownStyles.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/PullRequestStyles.axaml" />
@@ -82,6 +89,7 @@
             <Setter Property="Padding" Value="12,9" />
             <Setter Property="HorizontalAlignment" Value="Stretch" />
             <Setter Property="HorizontalContentAlignment" Value="Left" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
         </Style>
         <Style Selector="ToggleButton.acpOption:checked">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
@@ -110,6 +118,13 @@
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
         </Style>
+        <Style Selector="Button.acpOption:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+                         ToggleButton.acpOption:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+                         ToggleButton.acpOption:checked:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+                         ToggleButton.acpOption:checked:pointerover:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
+                         ToggleButton.acpOption:checked:pressed:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
+        </Style>
         <Style Selector="Button.acpOption:disabled /template/ ContentPresenter#PART_ContentPresenter,
                          ToggleButton.acpOption:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
@@ -122,6 +137,10 @@
                          Button.kcapVendorTab.active:pressed /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="Button.kcapVendorTab.active:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
         </Style>
         <Style Selector="Border.workspaceHeader">
             <Setter Property="Background" Value="Transparent" />
@@ -237,6 +256,5 @@
             <Setter Property="CornerRadius" Value="10" />
         </Style>
         <StyleInclude Source="avares://kcap-desktop/Design/Modern.axaml" />
-        <StyleInclude Source="avares://kcap-desktop/Design/Focus.axaml" />
     </Application.Styles>
 </Application>

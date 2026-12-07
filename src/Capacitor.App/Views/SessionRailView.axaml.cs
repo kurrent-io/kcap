@@ -110,7 +110,7 @@ public partial class SessionRailView : UserControl {
     }
 
     // A pointer-opened flyout leaves focus on its button, outside the popup, where Escape never reaches it.
-    // Focus the first row so Escape reaches the flyout.
+    // The first item takes focus either way, but shows the keyboard ring only when a key opened it.
     static void KeyboardDismissible(Button anchor) {
         if (anchor.Flyout is not Flyout { Content: Control content } flyout) return;
 

@@ -1,6 +1,0 @@
-<Styles xmlns="https://github.com/avaloniaui">
-    <Style Selector="Button.kcapFocusRow:keyboard-focus /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-        <Setter Property="BorderBrush" Value="Transparent" />
-    </Style>
-</Styles>

@@ -7,7 +7,7 @@
     <!-- Styled by NextWorkBandView, the only view that hosts it. The row itself is the button: pressing it fills the
          composer. ▶ and the menu show on hover, keyboard focus or the row the composer holds. -->
         <Grid x:Name="RowHost" Classes="nwbRowHost" Classes.filled="{Binding IsFilled}" Classes.busy="{Binding Busy}">
-            <Button x:Name="CardRow" Classes="nwbRow kcapFocusRow" Classes.filled="{Binding IsFilled}" Command="{Binding FillCommand}"
+            <Button x:Name="CardRow" Classes="nwbRow" Classes.filled="{Binding IsFilled}" Command="{Binding FillCommand}"
                     IsEnabled="{Binding !Busy}" ToolTip.Tip="{Binding FillTip}"
                     AutomationProperties.Name="{Binding AccessibleName}" AutomationProperties.HelpText="{Binding FillTip}">
                 <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">

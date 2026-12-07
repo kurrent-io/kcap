@@ -38,16 +38,6 @@ public partial class SessionSearchView : UserControl {
     MainWindowViewModel? Window => DataContext as MainWindowViewModel;
     SessionSearchViewModel? Search => Window?.Search;
 
-    internal void OpenFromKeyboard() {
-        if (Window is not { } window) return;
-        window.OpenSearchCommand.Execute().Subscribe();
-        Dispatcher.UIThread.Post(() => {
-            if (!IsEffectivelyVisible) return;
-            KeyboardFocusHalo.FocusFromKeyboard(SearchQueryBox);
-            SearchQueryBox.SelectAll();
-        }, DispatcherPriority.Loaded);
-    }
-
     void FocusAndSelect() {
         SearchQueryBox.Focus();
         SearchQueryBox.SelectAll();

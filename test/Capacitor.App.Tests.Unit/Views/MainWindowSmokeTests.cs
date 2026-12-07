@@ -1755,10 +1755,10 @@ public class MainWindowSmokeTests {
         }
     });
 
-    /// Keyboard opening marks the first row as the navigation target.
+    /// Opened with a key, the menu's first item shows the focus ring; opened with the pointer it takes focus without one.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task The_help_menu_highlights_keyboard_focus_only_when_a_key_opened_it() => AvaloniaSession.RunOnUiAsync(async () => {
+    public Task The_help_menu_shows_its_focus_ring_only_when_a_key_opened_it() => AvaloniaSession.RunOnUiAsync(async () => {
         var service = new FakeDaemonClientService();
         service.SnapshotsSubject.OnNext(Snap());
         var vm = new MainWindowViewModel(service, CancellationToken.None, TestActivity.New(), TimeProvider.System, openFeedback: null);
@@ -1779,7 +1779,7 @@ public class MainWindowSmokeTests {
             await Assert.That(flyout.IsOpen).IsTrue();
             var pointed = Focused();
             await Assert.That(pointed?.FindAncestorOfType<FlyoutPresenter>()).IsNotNull();
-            await Assert.That(pointed!.Classes.Contains(":keyboard-focus")).IsFalse();
+            await Assert.That(pointed!.Classes.Contains(":focus-visible")).IsFalse();
             flyout.Hide();
             Dispatcher.UIThread.RunJobs();
 
@@ -1790,7 +1790,7 @@ public class MainWindowSmokeTests {
             await Assert.That(flyout.IsOpen).IsTrue();
             var keyed = Focused();
             await Assert.That(keyed?.FindAncestorOfType<FlyoutPresenter>()).IsNotNull();
-            await Assert.That(keyed!.Classes.Contains(":keyboard-focus")).IsTrue();
+            await Assert.That(keyed!.Classes.Contains(":focus-visible")).IsTrue();
             flyout.Hide();
             Dispatcher.UIThread.RunJobs();
         } finally {
@@ -2411,7 +2411,8 @@ public class MainWindowSmokeTests {
         await Assert.That(query.SelectedText).IsEqualTo("auth");
     });
 
-    /// Ctrl+K yields to terminal input off macOS. ⌘K opens search with keyboard focus.
+    /// ⌘K is bound everywhere. Off macOS Ctrl+K is too, and it yields while the terminal has focus,
+    /// as Ctrl+R does; the command it wraps is the page's.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task Ctrl_k_yields_to_a_focused_terminal_off_mac() => AvaloniaSession.RunOnUiAsync(async () => {
@@ -2420,20 +2421,20 @@ public class MainWindowSmokeTests {
         using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id, attach: attach));
         service = host.Service;
         var bindings = host.Window.KeyBindings.Where(k => k.Gesture is { Key: Key.K }).ToArray();
-        var meta = bindings.Single(k => k.Gesture.KeyModifiers == KeyModifiers.Meta);
-        var control = bindings.SingleOrDefault(k => k.Gesture.KeyModifiers == KeyModifiers.Control);
-        await Assert.That(control is not null).IsEqualTo(!ShortcutLabels.UsesCommandKey);
-        control ??= new KeyBinding {
-            Gesture = new KeyGesture(Key.K, KeyModifiers.Control),
-            Command = new UnlessTerminalFocused(host.Window, meta.Command!),
-        };
+        var yield = new UnlessTerminalFocused(host.Window, m => m.OpenSearchCommand);
+
+        await Assert.That(bindings.Single(k => k.Gesture.KeyModifiers == KeyModifiers.Meta).Command).IsSameReferenceAs(host.Vm.OpenSearchCommand);
+        await Assert.That(bindings.Any(k => k.Gesture.KeyModifiers == KeyModifiers.Control)).IsEqualTo(!ShortcutLabels.UsesCommandKey);
+        if (!ShortcutLabels.UsesCommandKey) {
+            await Assert.That(bindings.Single(k => k.Gesture.KeyModifiers == KeyModifiers.Control).Command).IsNotSameReferenceAs(host.Vm.OpenSearchCommand);
+        }
 
         const string id = "0123456789abcdef0123456789abcdef";
         host.Vm.OpenSession(id);
         service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id));
         host.Settle();
         var workspace = (WorkspaceViewModel)host.Vm.CurrentWorkspace!;
-        await Assert.That(control.Command!.CanExecute(null)).IsTrue();
+        await Assert.That(yield.CanExecute(null)).IsTrue();
         await (workspace.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
         await attach.Created.Single().TriggerAttached([]);
         workspace.ShowTerminalCommand.Execute().Subscribe();
@@ -2442,20 +2443,11 @@ public class MainWindowSmokeTests {
         await Assert.That(terminal.Focus()).IsTrue();
 
         var passedThrough = new KeyEventArgs { Key = Key.K, KeyModifiers = KeyModifiers.Control };
-        control.TryHandle(passedThrough);
+        new KeyBinding { Gesture = new KeyGesture(Key.K, KeyModifiers.Control), Command = yield }.TryHandle(passedThrough);
 
-        await Assert.That(control.Command!.CanExecute(null)).IsFalse();
+        await Assert.That(yield.CanExecute(null)).IsFalse();
         await Assert.That(passedThrough.Handled).IsFalse();
         await Assert.That(host.Vm.IsSearchOpen).IsFalse();
-
-        var openSearch = new KeyEventArgs { Key = Key.K, KeyModifiers = KeyModifiers.Meta };
-        meta.TryHandle(openSearch);
-        host.Settle();
-        var query = host.Named<TextBox>("SearchQueryBox");
-        await Assert.That(openSearch.Handled).IsTrue();
-        await Assert.That(host.Vm.IsSearchOpen).IsTrue();
-        await Assert.That(host.Focused).IsSameReferenceAs(query);
-        await Assert.That(AdornerLayer.GetAdorner(query)).IsNotNull();
     });
 
     /// Ctrl+PageDown and Ctrl+PageUp reach the rail even while the terminal has focus.

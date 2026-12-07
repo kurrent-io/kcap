@@ -41,6 +41,10 @@
                          Grid.nwbRowHost.filled.busy Button.nwbRow /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         </Style>
+        <Style Selector="Button.nwbRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+        </Style>
         <Style Selector="Grid.nwbRowHost.busy Button.nwbRow">
             <Setter Property="Cursor" Value="Wait" />
         </Style>
@@ -158,7 +162,6 @@
             <Setter Property="Padding" Value="10,6" />
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
         </Style>
-        <StyleInclude Source="avares://kcap-desktop/Design/RowFocus.axaml" />
     </UserControl.Styles>
 
     <Grid x:Name="BandSection" RowDefinitions="Auto,*" MaxWidth="680"
