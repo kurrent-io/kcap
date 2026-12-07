@@ -784,7 +784,7 @@ public class SettingsWindowSmokeTests {
             await Assert.That(order).IsEquivalentTo([
                 "Privacy", "Daemon", "Experimental", "Search", "Background intelligence",
                 "[All profiles]", "Harnesses", "Accounts", "Usage data",
-                "[App]", "Appearance", "Notifications", "About kcap"
+                "[App]", "Appearance", "Notifications", "Experimental app features", "About kcap"
             ], CollectionOrdering.Matching);
             await Assert.That(tabs.SelectedItem).IsSameReferenceAs(window.FindControl<TabItem>("PrivacyTab"));
         } finally { window.Close(); }

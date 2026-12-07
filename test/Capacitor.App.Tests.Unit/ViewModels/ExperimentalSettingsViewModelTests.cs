@@ -44,6 +44,20 @@ public class ExperimentalSettingsViewModelTests {
     });
 
     [Test]
+    public Task Toggling_a_desktop_only_feature_saves_it_for_every_profile() => AvaloniaSession.RunOnUiAsync(async () => {
+        var store = new ExperimentalSettingsStore(Config.Root);
+        using var vm = new ExperimentalSettingsViewModel(store, "work", Connected(), [ExperimentalFeatures.ChatMarks]);
+        await vm.Loaded;
+
+        vm.Features.Single().IsEnabled = true;
+
+        await WorkspaceFixtures.WaitUntilAsync(() => store.Load("work").IsEnabled(ExperimentalFeatures.ChatMarks.Id), what: "the save");
+        using var other = new ExperimentalSettingsViewModel(store, "home", Connected(), [ExperimentalFeatures.ChatMarks]);
+        await other.Loaded;
+        await Assert.That(other.Features.Single().IsEnabled).IsTrue();
+    });
+
+    [Test]
     public Task A_switch_the_profile_never_set_shows_the_features_default() => AvaloniaSession.RunOnUiAsync(async () => {
         var store = new ExperimentalSettingsStore(Config.Root);
         IReadOnlyList<ExperimentalFeature> onByDefault = [ExperimentalFeatures.CodexAppServer with { OnByDefault = true }];
