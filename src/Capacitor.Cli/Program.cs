@@ -592,6 +592,7 @@ switch (command) {
         return await Run<ReviewCommand>().HandleReview(args[1]);
     }
     case "mcp": {
+        ClientAgent.Process = ClientAgent.Mcp;
         if (args.Length < 2) {
             Console.Error.WriteLine("Usage: kcap mcp review|judge|sessions|flows|flow-result|memory|workitems|plans|analytics|pages|knowledge|pass …");
             Console.Error.WriteLine("  kcap mcp review [--owner <owner> --repo <repo> --pr <number>]");
