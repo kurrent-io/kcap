@@ -22,6 +22,15 @@
             <Setter Property="views:StructuredTooltip.Model" Value="{Binding LinkTip}" />
             <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
         </Style>
+        <!-- The work item's badge sits at the row's end beside its key; an item the server serves
+             without a key yet leads with the badge, so the row does not open on a blank gap. -->
+        <Style Selector="Border#StatePill">
+            <Setter Property="Grid.Column" Value="1" />
+        </Style>
+        <Style Selector="Border#StatePill.keyless">
+            <Setter Property="Grid.Column" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
         <!-- Section titles are headings, so a screen reader can step through the pane by them. -->
         <Style Selector="TextBlock.eyebrow">
             <Setter Property="AutomationProperties.HeadingLevel" Value="2" />
@@ -468,9 +477,10 @@
                         <StackPanel Spacing="8">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                 <TextBlock x:Name="WorkContextKey" Text="{Binding Key}" FontSize="{StaticResource KcapFontSizeLarge}" FontWeight="SemiBold"
-                                           Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center"
+                                           Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                            IsVisible="{Binding Key, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                <views:StatusBadge x:Name="StatePill" Grid.Column="1" Classes="inflight"
+                                <views:StatusBadge x:Name="StatePill" Classes="inflight"
+                                                   Classes.keyless="{Binding Key, Converter={x:Static StringConverters.IsNullOrEmpty}}"
                                                    Classes.success="{Binding IsShipped}" Classes.neutral="{Binding IsClosed}"
                                                    Text="{Binding StateLabel}"
                                                    IsVisible="{Binding StateLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
