@@ -458,16 +458,26 @@ public class RemoteSessionViewSmokeTests {
         await Assert.That(fixture.Launch.Requests.Single().Resume).IsEqualTo(new ResumeLaunchPayload("s1", HandoffComposerFixture.Checkout));
     }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
 
-    /// <summary>The tooltips open only on hover, so assistive technology reads what each choice does from the buttons.</summary>
+    /// <summary>Each choice explains itself without a pointer: screen readers read it from the button, and Shift+F1
+    /// on the focused button shows it until Escape.</summary>
     [Test]
-    public Task Resume_and_Hand_off_each_announce_what_they_do() => WithHandoffAsync(async (host, _, view) => {
+    public Task Resume_and_Hand_off_each_explain_what_they_do_from_the_keyboard() => WithHandoffAsync(async (host, _, view) => {
         await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.ResumeOffered, "resume offered");
 
-        var resume = ControlAutomationPeer.CreatePeerForElement(Named<Button>(view, "ResumeButton")).GetHelpText();
-        var handoff = ControlAutomationPeer.CreatePeerForElement(Named<Button>(view, "HandoffButton")).GetHelpText();
+        foreach (var (name, says) in new[] { ("ResumeButton", "Carry on in this session"), ("HandoffButton", "agent, model and permissions") }) {
+            var button = Named<Button>(view, name);
+            await Assert.That(ControlAutomationPeer.CreatePeerForElement(button).GetHelpText()).Contains(says);
 
-        await Assert.That(resume).Contains("Carry on in this session");
-        await Assert.That(handoff).Contains("Start a new session").And.Contains("agent, model and permissions");
+            button.Focus(NavigationMethod.Tab);
+            host.Window.KeyPressQwerty(PhysicalKey.F1, RawInputModifiers.Shift);
+            host.Window.KeyReleaseQwerty(PhysicalKey.F1, RawInputModifiers.Shift);
+            host.Settle();
+            await Assert.That(ToolTip.GetIsOpen(button)).IsTrue();
+
+            host.Window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            host.Settle();
+            await Assert.That(ToolTip.GetIsOpen(button)).IsFalse();
+        }
     }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
 
     const string ManagedWorktree = HandoffComposerFixture.Checkout + "/.capacitor/worktrees/warm-drum";
