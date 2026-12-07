@@ -631,10 +631,10 @@
                                                     <!-- The daemon reports nothing for a desktop-only feature, so its switch is its whole state. -->
                                                     <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="{Binding Description}" />
                                                 </StackPanel>
-                                                <ToggleSwitch Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
-                                                              AutomationProperties.Name="{Binding DisplayName}"
-                                                              IsEnabled="{Binding CanChange}"
-                                                              IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                                                <views:KcapToggleSwitch Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
+                                                                        AutomationProperties.Name="{Binding DisplayName}"
+                                                                        IsEnabled="{Binding CanChange}"
+                                                                        IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
                                             </Grid>
                                         </Border>
                                     </DataTemplate>
