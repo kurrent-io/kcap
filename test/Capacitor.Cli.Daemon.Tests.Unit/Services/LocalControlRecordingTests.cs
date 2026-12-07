@@ -253,6 +253,7 @@ public class LocalControlRecordingTests {
     /// <summary>A link under the projects is how a path outside them reads as inside.</summary>
     [Test]
     public async Task A_transcript_linked_in_from_outside_the_projects_is_refused() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         await using var f = new Fixture();
         var outside = f.Transcript(directory: Path.Combine(f.Config.Home.Path, "notes", "-repo"));
         Directory.CreateDirectory(f.Projects);

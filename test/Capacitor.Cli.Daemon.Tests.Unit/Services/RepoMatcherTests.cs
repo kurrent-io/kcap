@@ -181,6 +181,7 @@ public class RepoMatcherTests {
     /// unless worktrees are resolved each spelling of a checkout must come back as given.</summary>
     [Test]
     public async Task FindAsync_WithoutResolveWorktrees_KeepsEachSpellingOfACheckout() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var tmp = new TempDir();
         var repo = MakeTempRepo(tmp, "repo", "https://github.com/contoso/widgets.git");
         var link = tmp.PathTo("repo-link");

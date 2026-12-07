@@ -303,6 +303,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
     /// recorded under a symlink to it, whatever the default.</summary>
     [Test]
     public async Task Consent_judges_where_a_symlinked_directory_resolves() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         var link   = Tmp.PathTo("link");
         var policy = Tmp.CreateDir("consent");
         var store  = new LaunchConsentStore(policy, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, TimeProvider.System);
@@ -478,6 +479,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
     /// symlink the session recorded, which could have been retargeted meanwhile.</summary>
     [Test]
     public async Task A_symlinked_directory_runs_where_it_resolves() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         await using var f = new Fixture(Tmp, new LoadableFactory("claude"));
         var link = Tmp.PathTo("link");
         Directory.CreateSymbolicLink(link, f.Checkout);

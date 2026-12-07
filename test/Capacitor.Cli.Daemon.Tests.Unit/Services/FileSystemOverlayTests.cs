@@ -16,6 +16,7 @@ public class FileSystemOverlayTests {
 
     [Test]
     public async Task OverlayDirectory_skips_symlinked_files() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var tmp = new OverlayDirs();
 
         // Create an external file that the symlink points to
@@ -33,6 +34,7 @@ public class FileSystemOverlayTests {
 
     [Test]
     public async Task OverlayDirectory_skips_symlinked_directories() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var tmp = new OverlayDirs();
 
         // Create an external directory with content
@@ -51,6 +53,7 @@ public class FileSystemOverlayTests {
 
     [Test]
     public async Task OverlayDirectory_handles_symlink_loop_without_recursion() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var tmp = new OverlayDirs();
 
         // Create a symlink loop: source/loop → source (points back to its ancestor)
