@@ -313,7 +313,7 @@ public class CopilotImportSourceTests {
         using var tmp = new TempDir();
         var storage   = tmp.CreateDir("Code", "User", "workspaceStorage");
         var folder    = tmp.CreateDir("work", "a b").Path;
-        WriteLocalSession(storage, "ws1", Sid1, new Uri(folder).AbsoluteUri);
+        WriteLocalSession(storage, "ws1", Sid1, VsCodeFolderUri.For(folder));
         WriteLocalSession(storage, "ws2", Sid2, "vscode-vfs://github/acme/repo");
         tmp.CreateFile(Path.Combine("Code", "User", "workspaceStorage", "ws1", "GitHub.copilot-chat", "transcripts", "notes.jsonl"), "{}\n");
 

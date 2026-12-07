@@ -158,9 +158,9 @@ public static class CopilotMovedChat {
         try { workspace = JsonNode.Parse(File.ReadAllText(workspaceJson)) as JsonObject; }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException or JsonException) { return false; }
 
-        if (LocalPath(Str(workspace?["folder"])) is { } folder) return SamePath(folder, cwd);
+        if (VsCodeFileUri.LocalPath(Str(workspace?["folder"])) is { } folder) return SamePath(folder, cwd);
 
-        if (LocalPath(Str(workspace?["workspace"])) is not { } file) return false;
+        if (VsCodeFileUri.LocalPath(Str(workspace?["workspace"])) is not { } file) return false;
 
         JsonObject? definition;
         try { definition = JsonNode.Parse(File.ReadAllText(file), null, new JsonDocumentOptions { CommentHandling = JsonCommentHandling.Skip, AllowTrailingCommas = true }) as JsonObject; }
@@ -170,9 +170,6 @@ public static class CopilotMovedChat {
 
         return SamePath(Path.GetFullPath(path, Path.GetDirectoryName(file)!), cwd);
     }
-
-    static string? LocalPath(string? uri) =>
-        uri is not null && Uri.TryCreate(uri, UriKind.Absolute, out var parsed) && parsed.IsFile ? parsed.LocalPath : null;
 
     static bool SamePath(string a, string b) =>
         string.Equals(Path.TrimEndingDirectorySeparator(Path.GetFullPath(a)), Path.TrimEndingDirectorySeparator(Path.GetFullPath(b)),
