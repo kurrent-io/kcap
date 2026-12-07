@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
@@ -271,6 +272,26 @@ public class CodexSubagentDiscoveryTests {
             .IsEquivalentTo([Dashless(ChildDashed), Dashless(grandDashed)]);
         await Assert.That(index[Dashless(OtherDashed)].Select(s => s.ChildDashlessId)).IsEquivalentTo([Dashless(otherChild)]);
         await Assert.That(index.ContainsKey(Dashless(loneDashed))).IsFalse();
+    }
+
+    /// <summary>The index reads a tree from its earliest root's day, as the per-parent scan does, so a directory from
+    /// before any of its roots, here one that cannot be read, is never entered.</summary>
+    [Test]
+    [UnsupportedOSPlatform("windows")]
+    public async Task IndexDescendants_reads_no_day_before_its_earliest_root() {
+        Skip.When(OperatingSystem.IsWindows() || Environment.UserName == "root", "file modes are not enforced");
+        using var tmp = new TempDir();
+        var parent = WriteParent(DayDir(tmp.Path));
+        WriteChild(DayDir(tmp.Path));
+        var older = Directory.CreateDirectory(Path.Combine(tmp.Path, "2025", "01", "01")).FullName;
+        File.SetUnixFileMode(older, UnixFileMode.None);
+
+        try {
+            var index = CodexSubagentDiscovery.IndexDescendants([(parent, Dashless(ParentDashed))]);
+            await Assert.That(index[Dashless(ParentDashed)].Select(s => s.ChildDashlessId)).IsEquivalentTo([Dashless(ChildDashed)]);
+        } finally {
+            File.SetUnixFileMode(older, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
     }
 
     /// <summary>The child-only pass over a loaded Codex session resumes each descendant past what the server holds for

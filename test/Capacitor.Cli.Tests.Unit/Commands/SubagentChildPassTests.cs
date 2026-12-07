@@ -1,3 +1,4 @@
+using System.Runtime.Versioning;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
@@ -302,6 +303,92 @@ public class SubagentChildPassTests : IDisposable {
     List<int> ParentLines() =>
         [.. Bodies("/hooks/transcript").Where(b => b["agent_id"] is null)
             .SelectMany(b => b["line_numbers"]!.AsArray().Select(n => n!.GetValue<int>()))];
+
+    /// <summary>A mark taken before a subagent's stop, at a redaction checkpoint or by an earlier import, does not say its
+    /// delivery finished: the pass still posts its hooks once, and passes over it only after that.</summary>
+    [Test]
+    public async Task A_mark_taken_before_the_stop_does_not_let_the_pass_skip_the_subagent() {
+        StubHooks();
+        var sessionPath = await WriteSessionAsync(Held);
+        StubWatermarks("s1", new Dictionary<string, int?> { [Held] = 2 });
+        var earlier = TranscriptImportLedger.Load(Config.Root);
+        earlier.Record(_server.Url!, "s1", new TranscriptImportMark(3, 2), Held);
+        earlier.Save();
+
+        using var client = new HttpClient();
+        var ledger = TranscriptImportLedger.Load(Config.Root);
+        await ChildPassAsync(client, sessionPath, new SubagentWatermarks(client, _server.Url!, TimeProvider.System, ledger));
+        ledger.Save();
+
+        await Assert.That(AgentLines(Held)).IsEmpty();
+        await Assert.That(Agents("/hooks/subagent-stop")).IsEquivalentTo([Held]);
+
+        _server.ResetLogEntries();
+        await ChildPassAsync(client, sessionPath, Watermarks(client));
+        await Assert.That(_server.LogEntries).IsEmpty();
+    }
+
+    /// <summary>A subagent that writes again while the pass sends its lines may be running: it gets no stop and no mark,
+    /// so a later pass finishes it.</summary>
+    [Test]
+    public async Task The_child_pass_posts_no_stop_to_a_subagent_that_wrote_while_its_lines_went() {
+        StubHooks();
+        var sessionPath = await WriteSessionAsync(Lost);
+        var child = Path.Combine(Path.ChangeExtension(sessionPath, null), "subagents", $"agent-{Lost}.jsonl");
+        StubWatermarks("s1", new Dictionary<string, int?> { [Lost] = null });
+
+        using var client = new HttpClient();
+        await ChildPassAsync(client, sessionPath, Watermarks(client),
+            new OnProgress(p => { if (p is SubagentStarted) File.SetLastWriteTimeUtc(child, DateTime.UtcNow); }));
+
+        await Assert.That(AgentLines(Lost)).IsEquivalentTo([0, 1, 2]);
+        await Assert.That(Agents("/hooks/subagent-stop")).IsEmpty();
+        await Assert.That(TranscriptImportLedger.Load(Config.Root).CoversSubagent(_server.Url!, "s1", Lost, 3)).IsFalse();
+    }
+
+    /// <summary>A tracked subagent is marked only once its hooks are recorded, so even a first import asks the server to
+    /// refuse a lifecycle write it failed to record rather than answer 200.</summary>
+    [Test]
+    public async Task A_first_import_asks_the_server_to_refuse_a_tracked_subagent_hook_it_failed_to_record() {
+        StubHooks();
+        var sessionPath = await WriteSessionAsync(Lost);
+
+        using var client = new HttpClient();
+        await SessionImporter.ImportSessionAsync(
+            client, _server.Url!, sessionPath, "s1", new SessionMetadata(), encodedCwd: null, TimeProvider.System,
+            ledger: TranscriptImportLedger.Load(Config.Root));
+
+        await Assert.That(Bodies("/hooks/subagent-start").Concat(Bodies("/hooks/subagent-stop"))
+            .All(b => b["strict"]?.GetValue<bool>() == true)).IsTrue();
+    }
+
+    /// <summary>An unreadable subagent transcript is not an empty one: the pass names it and leaves it for a later
+    /// import, and a resume fails rather than finish the parent without its lines.</summary>
+    [Test]
+    [UnsupportedOSPlatform("windows")]
+    public async Task An_unreadable_subagent_transcript_is_reported_not_taken_for_empty() {
+        Skip.When(OperatingSystem.IsWindows() || Environment.UserName == "root", "file modes are not enforced");
+        StubHooks();
+        var sessionPath = await WriteSessionAsync(Lost);
+        var child = Path.Combine(Path.ChangeExtension(sessionPath, null), "subagents", $"agent-{Lost}.jsonl");
+        File.SetUnixFileMode(child, UnixFileMode.None);
+        File.SetLastWriteTimeUtc(child, LongAgo);
+        StubWatermarks("s1", new Dictionary<string, int?> { [Lost] = null });
+        var warnings = new List<ImportWarning>();
+
+        try {
+            using var client = new HttpClient();
+            await ChildPassAsync(client, sessionPath, Watermarks(client), new OnProgress(p => { if (p is ImportWarning w) warnings.Add(w); }));
+            await Assert.That(((SubagentNotDelivered)warnings.Single()).AgentId).IsEqualTo(Lost);
+
+            await Assert.ThrowsAsync<UnauthorizedAccessException>(async () => await SessionImporter.ImportSessionAsync(
+                client, _server.Url!, sessionPath, "s1", new SessionMetadata(), encodedCwd: null, TimeProvider.System,
+                startLine: 1, strict: true, ledger: TranscriptImportLedger.Load(Config.Root)));
+            await Assert.That(Bodies("/hooks/subagent-stop")).IsEmpty();
+        } finally {
+            File.SetUnixFileMode(child, UnixFileMode.UserRead | UnixFileMode.UserWrite);
+        }
+    }
 
     /// <summary>A subagent written moments ago may still be running, and an imported stop would end it early.</summary>
     [Test]

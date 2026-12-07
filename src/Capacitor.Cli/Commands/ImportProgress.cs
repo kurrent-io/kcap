@@ -60,3 +60,8 @@ public sealed record SubagentNotDelivered(string SessionId, string AgentId, stri
     : ImportWarning(SessionId, AgentId) {
     public override string Message => $"{Scope}not delivered: {Reason}. A later import retries it.";
 }
+
+/// <summary>Subagents a pass over loaded sessions could not list, so it left them for a later import.</summary>
+public sealed record SubagentsUnlisted(string SessionId, string Reason) : ImportWarning(SessionId, null) {
+    public override string Message => $"subagents could not be listed: {Reason}. A later import retries them.";
+}

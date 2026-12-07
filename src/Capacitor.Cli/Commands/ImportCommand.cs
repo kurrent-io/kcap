@@ -4097,9 +4097,22 @@ class ImportCommand(
         var refusals  = SubagentRefusalLedger.Load(config);
         var children  = new SubagentWatermarks(httpClient, baseUrl, time, ledger);
         var canonical = new IngestCapability(httpClient, baseUrl, time);
-        var codex     = loaded.Any(s => s.Vendor is HarnessId.Codex)
-            ? CodexSubagentDiscovery.IndexDescendants(loaded.Where(s => s.Vendor is HarnessId.Codex).Select(s => (s.FilePath, s.SessionId)))
-            : [];
+        var codex     = IndexCodexDescendants();
+
+        Dictionary<string, List<CodexSubagentDiscovery.SubagentRollout>> IndexCodexDescendants() {
+            var roots = loaded.Where(s => s.Vendor is HarnessId.Codex).Select(s => (s.FilePath, s.SessionId)).ToList();
+            if (roots.Count == 0) return [];
+
+            try {
+                return CodexSubagentDiscovery.IndexDescendants(roots);
+            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+                // The Claude sessions still get their pass; the Codex ones wait for a run that can read the tree. One warning,
+                // named for the first of them: the failure is the tree's, not any one session's.
+                progress.Report(new SubagentsUnlisted(roots[0].SessionId, $"{e.Message} ({roots.Count} Codex session{(roots.Count == 1 ? "" : "s")})"));
+
+                return [];
+            }
+        }
 
         try {
             await Parallel.ForEachAsync(

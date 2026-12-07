@@ -242,16 +242,25 @@ public static class CodexSubagentDiscovery {
     /// <summary>
     /// Every transitive descendant of each root in <paramref name="roots"/>, keyed by the root's dashless id, from one
     /// read of each sessions tree's headers. <see cref="EnumerateDescendantRollouts"/> scans the tree once per parent,
-    /// which a pass over every loaded session cannot afford. A root with no descendants is absent.
+    /// which a pass over every loaded session cannot afford. A tree is read from the earliest root's day, as the
+    /// per-parent scan reads from its parent's. A root with no descendants is absent.
     /// </summary>
+    /// <exception cref="IOException">A directory of a tree could not be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">A directory of a tree could not be opened.</exception>
     public static Dictionary<string, List<SubagentRollout>> IndexDescendants(IEnumerable<(string TranscriptPath, string DashlessId)> roots) {
         var byRoot   = new Dictionary<string, List<SubagentRollout>>(StringComparer.Ordinal);
         var rootList = roots.ToList();
         // Keyed by tree too: a root reaches only the children its own tree holds, as a per-parent scan does.
         var byParent = new Dictionary<(string Tree, string Parent), List<SubagentRollout>>();
 
-        foreach (var tree in rootList.Select(r => SessionsRootFor(r.TranscriptPath)).OfType<string>().Distinct(StringComparer.Ordinal)) {
-            foreach (var (childId, filePath, _) in CodexPaths.Discover(tree, since: null)) {
+        var trees = rootList
+            .Select(r => (Tree: SessionsRootFor(r.TranscriptPath), Day: DayDirDate(r.TranscriptPath)))
+            .Where(r => r.Tree is not null)
+            .GroupBy(r => r.Tree!, StringComparer.Ordinal)
+            .Select(g => (Tree: g.Key, Since: g.Any(r => r.Day is null) ? null : g.Min(r => r.Day)));
+
+        foreach (var (tree, since) in trees) {
+            foreach (var (childId, filePath, _) in CodexPaths.Discover(tree, since)) {
                 var (outcome, meta) = ReadHeader(filePath);
                 if (outcome != RolloutHeader.Subagent || meta.ParentThreadIdDashless is not { } parent) continue;
 

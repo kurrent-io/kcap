@@ -16,9 +16,11 @@ internal sealed class SubagentWatermarks(HttpClient http, string baseUrl, TimePr
     /// may be the post that failed, so the subagent's hooks still go.
     /// </summary>
     /// <exception cref="HttpRequestException">The server could not answer the probe.</exception>
+    /// <exception cref="IOException">The transcript could not be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">The transcript could not be opened.</exception>
     /// <param name="repair">The child-only pass, which trusts a mark without asking and takes a held last line for delivery.</param>
     public async Task<ChildStart?> StartLineAsync(string sessionId, string agentId, string agentPath, bool repair, CancellationToken ct) {
-        var complete = CompleteLineCount(agentPath);
+        var complete = CountCompleteLines(agentPath);
         if (complete == 0 || repair && ledger.CoversSubagent(baseUrl, sessionId, agentId, complete)) return null;
 
         var read      = await new RoutedImportClient(http, time, baseUrl).FetchServerWatermarkAsync(sessionId, ct, agentId);
@@ -33,24 +35,35 @@ internal sealed class SubagentWatermarks(HttpClient http, string baseUrl, TimePr
         return new ChildStart(repair && watermark + 1 >= complete ? complete : 0, complete, heldThrough);
     }
 
-    /// <summary>Marks <paramref name="completeLines"/> of the subagent's transcript as delivered.</summary>
+    /// <summary>Marks the subagent's delivery finished, its stop landed, with <paramref name="completeLines"/> lines.</summary>
     public Task DeliveredAsync(string sessionId, string agentId, int completeLines, CancellationToken ct) =>
+        completeLines > 0 ? ledger.RecordAsync(http, baseUrl, sessionId, completeLines, ct, agentId: agentId, finished: true) : Task.CompletedTask;
+
+    /// <summary>Marks how far the subagent's lines landed while its delivery goes on; its stop has not been sent.</summary>
+    public Task CheckpointAsync(string sessionId, string agentId, int completeLines, CancellationToken ct) =>
         completeLines > 0 ? ledger.RecordAsync(http, baseUrl, sessionId, completeLines, ct, agentId: agentId) : Task.CompletedTask;
 
-    /// <summary>Marks the subagent as finished with, so no later pass sends it again.</summary>
-    public void Abandon(string sessionId, string agentId, string agentPath) =>
-        ledger.Record(baseUrl, sessionId, new TranscriptImportMark(CompleteLineCount(agentPath), TranscriptImportLedger.NoLines), agentId);
+    /// <summary>Marks the subagent finished with at <paramref name="lines"/>, so no later pass sends those lines again.</summary>
+    public void Abandon(string sessionId, string agentId, int lines) =>
+        ledger.Record(baseUrl, sessionId, new TranscriptImportMark(lines, TranscriptImportLedger.NoLines, Finished: true), agentId);
 
     /// <summary>Lines a newline has ended; a last line still being written is not counted.</summary>
-    static int CompleteLineCount(string path) {
-        try {
-            using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
-            Span<byte> buffer = stackalloc byte[64 * 1024];
-            var lines = 0;
-            int read;
-            while ((read = stream.Read(buffer)) > 0) lines += buffer[..read].Count((byte)'\n');
+    /// <exception cref="IOException">The file could not be read.</exception>
+    /// <exception cref="UnauthorizedAccessException">The file could not be opened.</exception>
+    internal static int CountCompleteLines(string path) {
+        using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        Span<byte> buffer = stackalloc byte[64 * 1024];
+        var lines = 0;
+        int read;
+        while ((read = stream.Read(buffer)) > 0) lines += buffer[..read].Count((byte)'\n');
 
-            return lines;
+        return lines;
+    }
+
+    /// <summary>As <see cref="CountCompleteLines"/>, with none for a file that cannot be read.</summary>
+    internal static int CountCompleteLinesOrNone(string path) {
+        try {
+            return CountCompleteLines(path);
         } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
             return 0;
         }
