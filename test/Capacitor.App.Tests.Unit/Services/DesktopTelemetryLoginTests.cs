@@ -41,8 +41,9 @@ public class DesktopTelemetryLoginTests {
 
         await DesktopTelemetryLogin.RetargetAsync(telemetry, Tokens, "default", "https://acme.kcap.ai", TelemetryEdition.Cloud);
         telemetry.Funnel.EditionOffered();
+        await telemetry.FlushAndClose();
 
-        var e = sink.Events[^1].Properties;
+        var e =sink.Events[^1].Properties;
         await Assert.That(e["org"]!.GetValue<string>()).IsEqualTo("acme");
         await Assert.That(e["edition"]!.GetValue<string>()).IsEqualTo("cloud");
         await Assert.That(e["logged_in"]!.GetValue<bool>()).IsTrue();

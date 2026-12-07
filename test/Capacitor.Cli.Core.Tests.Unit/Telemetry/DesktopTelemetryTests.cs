@@ -24,6 +24,7 @@ public class DesktopTelemetryTests {
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
 
         telemetry.Funnel.EditionOffered();
+        await telemetry.FlushAndClose();
 
         await Assert.That(sink.Events[^1].Properties["source"]!.GetValue<string>()).IsEqualTo("desktop");
     }
@@ -37,6 +38,7 @@ public class DesktopTelemetryTests {
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
 
         telemetry.Funnel.EditionOffered();
+        await telemetry.FlushAndClose();
 
         var e = sink.Events[^1];
         await Assert.That(e.Properties["edition"]!.GetValue<string>()).IsEqualTo("cloud");
@@ -51,9 +53,11 @@ public class DesktopTelemetryTests {
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
         telemetry.AddSharedProperty("logged_in", false);
         telemetry.Funnel.EditionOffered();
+        await telemetry.FlushAndClose();
 
         telemetry.Retarget("https://acme.kcap.ai", TelemetryEdition.Cloud, loggedIn: true);
         telemetry.Funnel.WorkspaceOffered();
+        await telemetry.FlushAndClose();
 
         var before = sink.Events[^2].Properties;
         var after  = sink.Events[^1].Properties;
@@ -76,6 +80,35 @@ public class DesktopTelemetryTests {
         sink.Release.SetResult(true);
     }
 
+    /// <summary>The consent file is read off the caller's thread, the event keeps the time it was captured at, and
+    /// the shutdown flush waits for an event captured just before it.</summary>
+    [Test]
+    public async Task An_eager_capture_reads_consent_off_the_caller_and_the_exit_flush_waits_for_it() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        var inCall       = false;
+        var readInCall   = false;
+        var gate         = new ManualResetEventSlim();
+        telemetry.AfterChoiceRead = () => {
+            if (Volatile.Read(ref inCall)) readInCall = true;
+            gate.Wait(TimeSpan.FromSeconds(10));
+        };
+
+        Volatile.Write(ref inCall, true);
+        telemetry.CaptureNow(new FirstRunEvent());
+        Volatile.Write(ref inCall, false);
+        var returned = DateTimeOffset.UtcNow;
+        await Task.Delay(100);
+        var exit = telemetry.FlushAndClose();
+        gate.Set();
+        await exit.WaitAsync(TimeSpan.FromSeconds(10));
+
+        await Assert.That(sink.Names).Contains("first_run");
+        await Assert.That(sink.Events[0].Timestamp).IsLessThanOrEqualTo(returned);
+        await Assert.That(sink.Flushes).IsGreaterThan(0);
+        await Assert.That(readInCall).IsFalse();
+    }
+
     [Test]
     public async Task The_notice_is_due_once_and_acknowledging_it_records_the_first_run() {
         var (telemetry, sink) = Start(new RecordingTelemetrySink());
@@ -84,6 +117,7 @@ public class DesktopTelemetryTests {
         await Assert.That(telemetry.NoticeDue(Config.Root)).IsTrue();
         telemetry.AcknowledgeNotice(Config.Root);
         telemetry.AcknowledgeNotice(Config.Root);
+        await telemetry.FlushAndClose();
 
         await Assert.That(telemetry.NoticeDue(Config.Root)).IsFalse();
         await Assert.That(sink.Names.Count(n => n == "first_run")).IsEqualTo(1);
@@ -299,8 +333,10 @@ public class DesktopTelemetryTests {
 
         TelemetryState.SetEnabled(false, Config.Root);
         telemetry.Funnel.EditionOffered();
+        await telemetry.FlushAndClose();
         TelemetryState.SetEnabled(true, Config.Root);
         telemetry.Funnel.WorkspaceOffered();
+        await telemetry.FlushAndClose();
         await telemetry.FlushAndClose();
 
         await Assert.That(telemetry.Enabled).IsTrue();
@@ -527,6 +563,7 @@ public class DesktopTelemetryTests {
         await Assert.That(telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings)).IsFalse();
         Directory.Delete(state);
         telemetry.Funnel.EditionOffered();
+        await telemetry.FlushAndClose();
         await Task.Delay(100);
 
         await Assert.That(telemetry.Enabled).IsFalse();
@@ -542,6 +579,7 @@ public class DesktopTelemetryTests {
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
         TelemetryState.SetEnabled(false, Config.Root);
         telemetry.Funnel.EditionOffered();
+        await telemetry.FlushAndClose();
         var state = Config.Root.Path("telemetry.json");
         File.Delete(state);
         Directory.CreateDirectory(state);
@@ -549,6 +587,7 @@ public class DesktopTelemetryTests {
         await Assert.That(telemetry.SwitchOff(Config.Root, UsageDataVia.DesktopSettings)).IsFalse();
         Directory.Delete(state);
         telemetry.Funnel.WorkspaceOffered();
+        await telemetry.FlushAndClose();
 
         await Assert.That(telemetry.Enabled).IsFalse();
         await Assert.That(sink.Events).IsEmpty();
@@ -567,11 +606,13 @@ public class DesktopTelemetryTests {
         telemetry.AddSharedProperties(new JsonObject { ["two"] = 2 });
         telemetry.Retarget("https://acme.kcap.ai", TelemetryEdition.Cloud, loggedIn: true);
         telemetry.Funnel.EditionOffered();
+        await telemetry.FlushAndClose();
         await Assert.That(built).IsEqualTo(0);
         await Assert.That(TelemetryDeviceId.ReadPersisted(Config.Root)).IsNull();
 
         telemetry.OptIn(Config.Root, UsageDataVia.DesktopSettings);
         telemetry.Funnel.WorkspaceOffered();
+        await telemetry.FlushAndClose();
         await WaitFor(() => sink.Sent.SelectMany(f => f.Events).Count() >= 2);
 
         await Assert.That(built).IsEqualTo(1);

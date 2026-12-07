@@ -8,6 +8,7 @@ namespace Capacitor.App.Tests.Unit;
 /// the environment turns telemetry off, so a test expecting nothing cannot pass on a dead facade.
 sealed class UsageProbe : IDisposable {
     readonly TempConfigRoot _config = new("usage");
+    readonly CliTelemetry   _telemetry;
 
     public RecordingTelemetrySink Sink { get; } = new();
 
@@ -17,11 +18,16 @@ sealed class UsageProbe : IDisposable {
         var telemetry = CliTelemetry.Start(
             TelemetryStartup.ForDesktopApp(null, "https://signup.example"), _config.Root, TimeProvider.System, () => Sink);
         TelemetryTestGuards.AssertEnabled("app", _config.Root, telemetry);
-        Usage = new DesktopUsage(telemetry);
+        _telemetry = telemetry;
+        Usage      = new DesktopUsage(telemetry);
     }
 
     /// The properties of each event sent under <paramref name="name"/>, in order.
-    public IReadOnlyList<JsonObject> Sent(string name) => [.. Sink.Events.Where(e => e.Name == name).Select(e => e.Properties)];
+    public IReadOnlyList<JsonObject> Sent(string name) {
+        _telemetry.SettleEagerCaptures().GetAwaiter().GetResult();
+
+        return [.. Sink.Events.Where(e => e.Name == name).Select(e => e.Properties)];
+    }
 
     public const string Absent = "(absent)";
 

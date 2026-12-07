@@ -21,8 +21,9 @@ public sealed class TelemetryProbe {
     public SetupJoin   Join   => Telemetry.Join;
     public SetupFunnel Funnel => Telemetry.Funnel;
 
-    public IReadOnlyList<TelemetryEvent> Events => Sink.Events;
-    public IReadOnlyList<string>         Names  => Sink.Names;
+    // The desktop facade captures eagerly on a background task; read back only once it has settled.
+    public IReadOnlyList<TelemetryEvent> Events { get { Telemetry.SettleEagerCaptures().GetAwaiter().GetResult(); return Sink.Events; } }
+    public IReadOnlyList<string>         Names  { get { Telemetry.SettleEagerCaptures().GetAwaiter().GetResult(); return Sink.Names; } }
 
     public static TelemetryProbe Start(
             string command, ConfigRoot config, string? serverUrl = null, bool loggedIn = false,

@@ -41,6 +41,8 @@ public sealed class CliTelemetry {
     TelemetryEdition        _edition;
     readonly bool           _debug;
     readonly bool           _desktop;
+    // Desktop only: the latest eager capture-and-flush, each chained onto the one before so they run in order.
+    Task                    _pendingEager = Task.CompletedTask;
 
     /// <summary>Set for the desktop app only, which outlives the commands run beside it: an opt-out a
     /// command saves must stop it too, so it re-reads the saved choice before it queues or ships.</summary>
@@ -57,6 +59,11 @@ public sealed class CliTelemetry {
     /// <summary>The saved opt-out count the live sink was built under: a change is an opt-out seen, even with an opt-in
     /// saved after it.</summary>
     volatile int            _optOuts;
+
+    /// <summary>Completes once every eager capture so far has been queued and flushed; lets a test read what the desktop sent.</summary>
+    internal Task SettleEagerCaptures() {
+        lock (_sinkGate) return _pendingEager;
+    }
 
     /// <summary>Runs between reading the saved choice and acting on it; lets a test land a switch in that window.</summary>
     internal Action?        AfterChoiceRead;
@@ -297,12 +304,15 @@ public sealed class CliTelemetry {
         try {
             if (!StillEnabled(out var optOuts)) return;
 
-            var e = Stamp(name, properties, at, org, ownOrg);
-            lock (_sinkGate) {
-                // An opt-out seen by another thread since the check makes this capture one from before it.
-                if (Enabled && _optOuts == optOuts) _sink.Enqueue(e);
-            }
+            Enqueue(Stamp(name, properties, at, org, ownOrg), optOuts);
         } catch { /* ignored */ }
+    }
+
+    void Enqueue(TelemetryEvent e, int optOuts) {
+        lock (_sinkGate) {
+            // An opt-out seen by another thread since the check makes this capture one from before it.
+            if (Enabled && _optOuts == optOuts) _sink.Enqueue(e);
+        }
     }
 
     TelemetryEvent Stamp(string name, JsonObject properties, DateTimeOffset? at = null, string? org = null, bool ownOrg = true) {
@@ -375,13 +385,31 @@ public sealed class CliTelemetry {
     /// again, so a deferred event is a lost event, not a delayed one. Safe here because this is a
     /// console app with no SynchronizationContext to deadlock against; do not convert to
     /// fire-and-forget. The desktop app is the exception: its callers sit on the UI thread, where
-    /// the wait could deadlock, and the process outlives the step, so the flush runs off-thread.
+    /// the wait could deadlock and a file read stalls, so only the stamping is done there; the consent check,
+    /// the queueing and the flush run in order on a background task, which <see cref="FlushAndClose"/> awaits.
     /// </summary>
     void CaptureNow(string name, JsonObject properties) {
-        Capture(name, properties);
+        if (!_desktop) {
+            Capture(name, properties);
+            FlushAndClose().GetAwaiter().GetResult();
+            return;
+        }
 
-        if (_desktop) _ = Task.Run(FlushAndClose);
-        else FlushAndClose().GetAwaiter().GetResult();
+        if (!Enabled && !CanResume) return;
+
+        // Stamped here, in memory only, so the event keeps the time and shared properties of this call.
+        var e = Stamp(name, properties);
+        lock (_sinkGate) {
+            _pendingEager = _pendingEager.ContinueWith(
+                _ => {
+                    try {
+                        if (StillEnabled(out var optOuts)) Enqueue(e, optOuts);
+                    } catch { /* ignored */ }
+                    return FlushNow();
+                },
+                TaskScheduler.Default
+            ).Unwrap();
+        }
     }
 
     public void RecordCommand(string command, string[] args, int exitCode, long durationMs) {
@@ -395,7 +423,18 @@ public sealed class CliTelemetry {
         } catch { /* ignored */ }
     }
 
+    /// <summary>Ship what is queued, after any eager capture still in flight, within the flush budget.</summary>
     public async Task FlushAndClose() {
+        try {
+            Task pending;
+            lock (_sinkGate) pending = _pendingEager;
+            await pending.WaitAsync(FlushBudget, _time);
+        } catch { /* ignored */ }
+
+        await FlushNow();
+    }
+
+    async Task FlushNow() {
         try {
             if (!StillEnabled() || StillWaiting() || DeviceId() is not { } deviceId) return;
 

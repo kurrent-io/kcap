@@ -149,10 +149,12 @@ public class UsageDataSettingsTests {
         var probe = Desktop();
         TelemetryState.SetEnabled(false, Config.Root);
         probe.Funnel.EditionOffered();
+        await probe.Telemetry.FlushAndClose();
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
 
         TelemetryState.SetEnabled(true, Config.Root);
         probe.Funnel.WorkspaceOffered();
+        await probe.Telemetry.FlushAndClose();
         using var privacy = new PrivacySettingsViewModel(probe.Telemetry, Config.Root, new UsageDataNotice(probe.Telemetry, Config.Root));
 
         await Assert.That(probe.Telemetry.Enabled).IsTrue();
