@@ -58,6 +58,22 @@ public class ProfileCommandTests {
         await Assert.That(config.Profiles).DoesNotContainKey("contoso");
     }
 
+    /// A profile name becomes a file name, and experimental.json keeps app-wide switches under "/app".
+    [Test]
+    [Arguments("/app")]
+    [Arguments("a/b")]
+    [Arguments("..")]
+    [Arguments(" ")]
+    public async Task AddProfile_refuses_a_name_that_cannot_be_a_file_name(string name) {
+        var configPath = AppConfig.GetConfigPath(Config.Root);
+
+        var result = await new ProfileCommand(Config.Root, new FixedCapacitorHttpClient(), AuthFixtures.NewTokenStore(Config.Root)).AddProfile(
+            name, "https://contoso.kcap.io", remotes: []);
+
+        await Assert.That(result).IsEqualTo(1);
+        await Assert.That(File.Exists(configPath) && (await File.ReadAllTextAsync(configPath)).Contains($"\"{name}\"")).IsFalse();
+    }
+
     [Test]
     public async Task AddProfile_SchemeLessInput_AddsHttpsAndStoresNormalizedUrl() {
         var configPath = AppConfig.GetConfigPath(Config.Root);
