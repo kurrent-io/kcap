@@ -390,6 +390,41 @@ public class SubagentChildPassTests : IDisposable {
         }
     }
 
+    /// <summary>Giving up on a subagent covers only the batch the server refused. Its later lines never went, so a later
+    /// pass sends them.</summary>
+    [Test]
+    public async Task Giving_up_on_a_refused_batch_leaves_the_lines_after_it_for_a_later_pass() {
+        StubHooks();
+        _server.Given(Request.Create().WithPath("/hooks/transcript").UsingPost()
+                .WithBody(new JsonPartialMatcher($$"""{"agent_id":"{{Lost}}","line_numbers":[0]}""")))
+            .AtPriority(1).RespondWith(Response.Create().WithStatusCode(500).WithBody("""{"processed":0,"failed":1}"""));
+        var sessionPath = await WriteSessionAsync(Lost);
+        var child = Path.Combine(Path.ChangeExtension(sessionPath, null), "subagents", $"agent-{Lost}.jsonl");
+        await File.WriteAllLinesAsync(child, Enumerable.Range(0, 250).Select(i =>
+            $$$"""{"type":"user","timestamp":"2026-03-15T10:00:00Z","message":{"content":"a{{{i}}}"}}"""));
+        File.SetLastWriteTimeUtc(child, LongAgo);
+        StubWatermarks("s1", new Dictionary<string, int?> { [Lost] = null });
+
+        using var client = new HttpClient();
+        Task<int> Pass(TranscriptImportLedger ledger) => SessionImporter.ImportChildrenAsync(
+            client, _server.Url!, sessionPath, "s1", new SessionMetadata(), encodedCwd: null, TimeProvider.System, HarnessId.Claude,
+            canonical: null, new SubagentWatermarks(client, _server.Url!, TimeProvider.System, ledger), giveUpOnRefusal: _ => true,
+            codexDescendants: null, progress: null, CancellationToken.None);
+
+        var first = TranscriptImportLedger.Load(Config.Root);
+        await Pass(first);
+        first.Save();
+        await Assert.That(AgentLines(Lost).Max()).IsLessThan(100);
+
+        _server.ResetMappings();
+        _server.ResetLogEntries();
+        StubHooks();
+        StubWatermarks("s1", new Dictionary<string, int?> { [Lost] = null });
+        await Pass(TranscriptImportLedger.Load(Config.Root));
+
+        await Assert.That(AgentLines(Lost)).IsEquivalentTo(Enumerable.Range(100, 150));
+    }
+
     /// <summary>A subagent written moments ago may still be running, and an imported stop would end it early.</summary>
     [Test]
     public async Task The_child_pass_leaves_a_subagent_still_being_written_to_the_live_recorder() {

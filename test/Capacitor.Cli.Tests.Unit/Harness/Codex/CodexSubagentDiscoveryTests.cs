@@ -294,6 +294,28 @@ public class CodexSubagentDiscoveryTests {
         }
     }
 
+    /// <summary>A day that cannot be read is reported and passed over, and the index still finds children in the days
+    /// after it.</summary>
+    [Test]
+    [UnsupportedOSPlatform("windows")]
+    public async Task IndexDescendants_passes_over_an_unreadable_day_and_reads_the_later_ones() {
+        Skip.When(OperatingSystem.IsWindows() || Environment.UserName == "root", "file modes are not enforced");
+        using var tmp = new TempDir();
+        var parent = WriteParent(DayDir(tmp.Path));
+        var blocked = Directory.CreateDirectory(Path.Combine(tmp.Path, "2026", "08", "11")).FullName;
+        WriteChild(Directory.CreateDirectory(Path.Combine(tmp.Path, "2026", "08", "12")).FullName);
+        File.SetUnixFileMode(blocked, UnixFileMode.None);
+        var unreadable = new List<string>();
+
+        try {
+            var index = CodexSubagentDiscovery.IndexDescendants([(parent, Dashless(ParentDashed))], (dir, _) => unreadable.Add(dir));
+            await Assert.That(index[Dashless(ParentDashed)].Select(s => s.ChildDashlessId)).IsEquivalentTo([Dashless(ChildDashed)]);
+            await Assert.That(unreadable).IsEquivalentTo([blocked]);
+        } finally {
+            File.SetUnixFileMode(blocked, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        }
+    }
+
     /// <summary>The child-only pass over a loaded Codex session resumes each descendant past what the server holds for
     /// it: a grandchild the server lacks goes from line 0, and a child it holds in full sends no lines.</summary>
     [Test]

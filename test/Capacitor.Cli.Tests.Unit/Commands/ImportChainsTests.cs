@@ -291,7 +291,7 @@ public class ImportChainsTests : IDisposable {
 
         using var client = new HttpClient();
         await Import().ImportAlreadyLoadedSubagentsAsync(
-            client, _server.Url!, [loaded, fresh], new Progress<ImportProgress>(), (sid, n) => delivered.Add((sid, n)), CancellationToken.None);
+            client, _server.Url!, [loaded, fresh], new Progress<ImportProgress>(), (sid, n) => delivered.Add((sid, n)), (_, _) => { }, CancellationToken.None);
 
         await Assert.That(delivered).IsEquivalentTo([("loaded", 1)]);
         var started = _server.LogEntries.Where(e => e.RequestMessage.Path == "/hooks/subagent-start")

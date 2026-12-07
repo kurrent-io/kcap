@@ -2062,6 +2062,9 @@ class ImportCommand(
             (sid, delivered) => display.Line(
                 $"  ↳ delivered {delivered} subagent{(delivered == 1 ? "" : "s")} of loaded session {SessionIds.Display(sid)}",
                 $"  [dim]↳[/] delivered {delivered} subagent{(delivered == 1 ? "" : "s")} of loaded session [cyan]{Markup.Escape(SessionIds.Display(sid))}[/]"),
+            (dir, reason) => display.Line(
+                $"! Codex subagents in {dir} could not be read: {reason}. A later import retries them.",
+                $"[yellow]![/] Codex subagents in {Markup.Escape(dir)} could not be read: {Markup.Escape(reason)}. A later import retries them."),
             CancellationToken.None);
 
         // --- Routed-source import phase (every non-chain source) ---
@@ -4084,6 +4087,7 @@ class ImportCommand(
             IEnumerable<SessionClassification> sessions,
             IProgress<ImportProgress>          progress,
             Action<string, int>                onDelivered,
+            Action<string, string>             onUnreadable,
             CancellationToken                  ct
         ) {
         var loaded = sessions
@@ -4101,17 +4105,12 @@ class ImportCommand(
 
         Dictionary<string, List<CodexSubagentDiscovery.SubagentRollout>> IndexCodexDescendants() {
             var roots = loaded.Where(s => s.Vendor is HarnessId.Codex).Select(s => (s.FilePath, s.SessionId)).ToList();
-            if (roots.Count == 0) return [];
 
-            try {
-                return CodexSubagentDiscovery.IndexDescendants(roots);
-            } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-                // The Claude sessions still get their pass; the Codex ones wait for a run that can read the tree. One warning,
-                // named for the first of them: the failure is the tree's, not any one session's.
-                progress.Report(new SubagentsUnlisted(roots[0].SessionId, $"{e.Message} ({roots.Count} Codex session{(roots.Count == 1 ? "" : "s")})"));
-
-                return [];
-            }
+            // A directory that cannot be read is passed over: the subagents in the others still go, and a later run that can
+            // read it delivers the rest.
+            return roots.Count == 0
+                ? []
+                : CodexSubagentDiscovery.IndexDescendants(roots, (dir, e) => onUnreadable(dir, e.Message));
         }
 
         try {

@@ -43,9 +43,22 @@ internal sealed class SubagentWatermarks(HttpClient http, string baseUrl, TimePr
     public Task CheckpointAsync(string sessionId, string agentId, int completeLines, CancellationToken ct) =>
         completeLines > 0 ? ledger.RecordAsync(http, baseUrl, sessionId, completeLines, ct, agentId: agentId) : Task.CompletedTask;
 
-    /// <summary>Marks the subagent finished with at <paramref name="lines"/>, so no later pass sends those lines again.</summary>
-    public void Abandon(string sessionId, string agentId, int lines) =>
-        ledger.Record(baseUrl, sessionId, new TranscriptImportMark(lines, TranscriptImportLedger.NoLines, Finished: true), agentId);
+    /// <summary>
+    /// Marks the subagent given up on through <paramref name="refusedThrough"/>, the end of the batch the server refused,
+    /// with its stop landed. No later pass sends those lines again; one resumes the lines after them, which never went.
+    /// </summary>
+    public Task AbandonAsync(string sessionId, string agentId, int refusedThrough, CancellationToken ct) =>
+        refusedThrough > 0 ? ledger.RecordAsync(http, baseUrl, sessionId, refusedThrough, ct, agentId: agentId, finished: true) : Task.CompletedTask;
+
+    /// <summary>The lines a give-up covers: the refused batch, short of a last record still being written, which a later
+    /// pass sends once it is complete. None when the file cannot be read, so nothing is marked.</summary>
+    internal static int GivenUpThrough(string path, int refusedThrough) {
+        try {
+            return Math.Min(refusedThrough, CountCompleteLines(path));
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            return 0;
+        }
+    }
 
     /// <summary>Lines a newline has ended; a last line still being written is not counted.</summary>
     /// <exception cref="IOException">The file could not be read.</exception>
@@ -58,15 +71,6 @@ internal sealed class SubagentWatermarks(HttpClient http, string baseUrl, TimePr
         while ((read = stream.Read(buffer)) > 0) lines += buffer[..read].Count((byte)'\n');
 
         return lines;
-    }
-
-    /// <summary>As <see cref="CountCompleteLines"/>, with none for a file that cannot be read.</summary>
-    internal static int CountCompleteLinesOrNone(string path) {
-        try {
-            return CountCompleteLines(path);
-        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
-            return 0;
-        }
     }
 }
 

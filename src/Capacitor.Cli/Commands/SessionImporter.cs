@@ -425,7 +425,7 @@ static class SessionImporter {
             return (CodexDelivery.Skipped, 0);
         } catch (TranscriptLinesRefusedException refused) when (GiveUpOnRefusedSubagent(sessionId, subAgentId, refused, giveUpOnRefusal, progress)) {
             whole     = false;
-            abandonAt = SubagentWatermarks.CountCompleteLinesOrNone(sub.FilePath);
+            abandonAt = SubagentWatermarks.GivenUpThrough(sub.FilePath, refused.RefusedThrough);
             subLines  = 0;
         }
 
@@ -439,7 +439,7 @@ static class SessionImporter {
             return (CodexDelivery.Skipped, subLines);
         }
 
-        if (abandonAt is { } abandonedAt) children?.Abandon(sessionId, subAgentId, abandonedAt);
+        if (abandonAt is { } abandonedAt && children is not null) await children.AbandonAsync(sessionId, subAgentId, abandonedAt, CancellationToken.None);
         else if (whole && children is not null) await children.DeliveredAsync(sessionId, subAgentId, complete.Value, CancellationToken.None);
 
         return (CodexDelivery.Delivered, subLines);
@@ -891,7 +891,7 @@ static class SessionImporter {
             return agentLines;
         } catch (TranscriptLinesRefusedException refused) when (GiveUpOnRefusedSubagent(sessionId, agentId, refused, giveUpOnRefusal, progress)) {
             dropped   = true;
-            abandonAt = SubagentWatermarks.CountCompleteLinesOrNone(agentPath);
+            abandonAt = SubagentWatermarks.GivenUpThrough(agentPath, refused.RefusedThrough);
         }
 
         progress?.Report(new SubagentFinished(agentId, agentLines));
@@ -917,7 +917,7 @@ static class SessionImporter {
         }
 
         // A lifecycle hook that failed stays retryable: nothing is marked until both landed.
-        if (abandonAt is { } abandonedAt) children?.Abandon(sessionId, agentId, abandonedAt);
+        if (abandonAt is { } abandonedAt && children is not null) await children.AbandonAsync(sessionId, agentId, abandonedAt, CancellationToken.None);
         else if (started && startLine is not null && !dropped && children is not null)
             await children.DeliveredAsync(sessionId, agentId, complete.Value, CancellationToken.None);
 
@@ -1118,7 +1118,7 @@ static class SessionImporter {
             // Not stored, so the route's projection has run past what the server holds.
             route?.FallBack();
 
-            if (refused) throw new TranscriptLinesRefusedException($"transcript batch lines {first + 1}-{last + 1} refused: {loss}");
+            if (refused) throw new TranscriptLinesRefusedException($"transcript batch lines {first + 1}-{last + 1} refused: {loss}", last + 1);
             if (failOnError) throw new HttpRequestException($"transcript batch lines {first + 1}-{last + 1} failed: {loss}", cause);
 
             progress?.Report(new BatchDropped(sessionId, agentId, first, last, loss));
@@ -1133,7 +1133,10 @@ static class SessionImporter {
     }
 
     /// <summary>A strict batch the server answered with lines it could not store, which sending it again does not change.</summary>
-    internal sealed class TranscriptLinesRefusedException(string message) : HttpRequestException(message);
+    /// <param name="RefusedThrough">The line after the refused batch: what the refusal covered, the lines after it unsent.</param>
+    internal sealed class TranscriptLinesRefusedException(string message, int RefusedThrough) : HttpRequestException(message) {
+        public int RefusedThrough { get; } = RefusedThrough;
+    }
 
     /// <summary>True when the answer names lines the server failed to store, not a server that failed to answer.</summary>
     static async Task<bool> RefusedLinesAsync(HttpResponseMessage resp) {

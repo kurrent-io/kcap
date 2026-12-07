@@ -245,9 +245,9 @@ public static class CodexSubagentDiscovery {
     /// which a pass over every loaded session cannot afford. A tree is read from the earliest root's day, as the
     /// per-parent scan reads from its parent's. A root with no descendants is absent.
     /// </summary>
-    /// <exception cref="IOException">A directory of a tree could not be read.</exception>
-    /// <exception cref="UnauthorizedAccessException">A directory of a tree could not be opened.</exception>
-    public static Dictionary<string, List<SubagentRollout>> IndexDescendants(IEnumerable<(string TranscriptPath, string DashlessId)> roots) {
+    /// <param name="onUnreadable">Told of each directory that could not be read; the index goes on without it.</param>
+    public static Dictionary<string, List<SubagentRollout>> IndexDescendants(
+            IEnumerable<(string TranscriptPath, string DashlessId)> roots, Action<string, Exception>? onUnreadable = null) {
         var byRoot   = new Dictionary<string, List<SubagentRollout>>(StringComparer.Ordinal);
         var rootList = roots.ToList();
         // Keyed by tree too: a root reaches only the children its own tree holds, as a per-parent scan does.
@@ -260,7 +260,7 @@ public static class CodexSubagentDiscovery {
             .Select(g => (Tree: g.Key, Since: g.Any(r => r.Day is null) ? null : g.Min(r => r.Day)));
 
         foreach (var (tree, since) in trees) {
-            foreach (var (childId, filePath, _) in CodexPaths.Discover(tree, since)) {
+            foreach (var (childId, filePath, _) in CodexPaths.Discover(tree, since, onUnreadable ?? (static (_, _) => { }))) {
                 var (outcome, meta) = ReadHeader(filePath);
                 if (outcome != RolloutHeader.Subagent || meta.ParentThreadIdDashless is not { } parent) continue;
 
