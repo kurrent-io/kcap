@@ -296,6 +296,54 @@ public class RemoteSubagentFeedTests {
     }
 
     [Test]
+    public async Task Rows_returned_without_a_grant_are_replaced_before_a_later_grant_covers_them() {
+        var server = new Server();
+        server.Events.Add(Text(0, "one"));
+        var clock = new FakeTimeProvider();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        using var feed = new RemoteSubagentFeed("s1", "a1", "claude", server.Read, () => true, clock, _ => { }, access);
+
+        // The parent's refusal lands while the first page is on its way.
+        server.OnRead = () => access.OnNext(SessionAccessState.Denied);
+        var refused = feed.ReadAppended();
+        await Assert.That(Texts(refused)).IsEqualTo("one");
+        await Assert.That(refused.CopyRevision).IsNull();
+
+        server.OnRead = null;
+        access.OnNext(SessionAccessState.Established);
+        clock.Advance(RemoteSubagentFeed.PollInterval);
+        var granted = feed.ReadAppended();
+        await Assert.That(granted.Status).IsEqualTo(FeedStatus.Reset);
+        await Assert.That(Texts(granted)).IsEqualTo("one");
+        await Assert.That(granted.CopyRevision is { } revision && feed.CanCopy(revision)).IsTrue();
+    }
+
+    [Test]
+    public async Task A_replay_refused_before_its_grant_replays_again_once_access_returns() {
+        var server = new Server();
+        server.Events.Add(Text(0, "one"));
+        var clock = new FakeTimeProvider();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var account = 1;
+        using var feed = new RemoteSubagentFeed("s1", "a1", "claude", server.Read, () => true, clock, _ => { }, access, account: () => account);
+        feed.ReadAppended();
+
+        account = 2;
+        server.OnRead = () => access.OnNext(SessionAccessState.Denied);
+        clock.Advance(RemoteSubagentFeed.PollInterval);
+        var refused = feed.ReadAppended();
+        await Assert.That(refused.CopyRevision).IsNull();
+
+        server.OnRead = null;
+        account = 1;
+        access.OnNext(SessionAccessState.Established);
+        clock.Advance(RemoteSubagentFeed.PollInterval);
+        var granted = feed.ReadAppended();
+        await Assert.That(granted.Status).IsEqualTo(FeedStatus.Reset);
+        await Assert.That(Texts(granted)).IsEqualTo("one");
+    }
+
+    [Test]
     public async Task A_replay_that_fails_starts_over_rather_than_appending_part_of_the_stream() {
         var server = new Server { PageSize = 1 };
         server.Events.Add(Text(0, "one"));

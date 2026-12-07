@@ -101,8 +101,9 @@ public sealed class ChatSelectionOverlay : Avalonia.Controls.Primitives.Template
                 && !block.Classes.Contains("messageAuthor")
                 && (block is SelectableTextBlock || block.Classes.Contains("toolLine")
                     || block.Classes.Contains("toolInspectionHeading") || block.Classes.Contains("toolInspectionNote")
-                    // A tool group's kind or summary is part of its text; other rows' headings are not.
-                    || block.Classes.Contains("toolKindChip") && block.DataContext is not (ShellCommandItem or AssistantThinkingItem or SystemNoteItem))
+                    // A heading is the row's text only while no body stands for it; the shell's output heading never is.
+                    || block.Classes.Contains("toolKindChip")
+                        && block.DataContext is not (ShellCommandItem or AssistantThinkingItem { IsExpanded: true } or SystemNoteItem { ShowsBody: true }))
                 && block.FindAncestorOfType<MarkdownView>() is null) {
                 yield return (block, text, 0, NoEmbedded);
             }

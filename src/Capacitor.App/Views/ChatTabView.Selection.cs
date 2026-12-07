@@ -335,6 +335,11 @@ public partial class ChatTabView {
             range.Set(at, at);
         }
         if (!range.Move(direction, message) || range.Focus is not { } focus) return;
+        // The endpoint's row is laid out before a link chip in it can be stepped over whole.
+        if (!message && range.IndexOf(focus) is >= 0 and var moving && ChatItems.ContainerFromIndex(moving) is null) {
+            ChatItems.ScrollIntoView(moving);
+            ChatItems.UpdateLayout();
+        }
         if (!message && ChatItems.ContainerFromIndex(range.IndexOf(focus)) is { } moved
             && ChatSelectionOverlay.OutsideEmbedded(moved, focus.Text, focus.Offset, direction) is var whole && whole != focus.Offset) {
             range.Extend(focus with { Offset = whole });
@@ -376,12 +381,13 @@ public partial class ChatTabView {
         if (_range is not { } range || TopLevel.GetTopLevel(this)?.Clipboard is not { } clipboard
             || plain is not null && !ChatItems.IsVisualAncestorOf(plain)) return null;
 
-        // The text is what was selected when Copy was asked for; the write still needs the same admitted feed.
+        // The text is what was selected when Copy was asked for; the write still needs the same admitted feed,
+        // taken first so it is never newer than the text it lets through.
+        var feed = range.CurrentFeed;
         string? text;
         if (range.HasRange) text = range.CopyText();
         else if (plain?.SelectedText is { Length: > 0 } selected) text = selected;
         else return null;
-        var feed = range.CurrentFeed;
         return MarkdownClipboard.InOrder(async () => {
             if (text is null || feed is null || !IsEffectivelyVisible || !ReferenceEquals(range, _range)
                 || !ReferenceEquals(feed, range.CurrentFeed)) return;

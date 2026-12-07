@@ -132,6 +132,7 @@ internal sealed class RemoteSubagentFeed(
                     // An ended subagent the server still cannot find counts toward completion, so its polls slow down.
                     if (ended) Settle(ended);
                     if (_replay) return new(FeedStatus.Ok, []);
+                    KeepUnadmitted(lines, admitted: null);
                     return new(lines.Count > 0 || !ended ? FeedStatus.Ok : FeedStatus.Missing, lines);
                 }
                 if (fetch.Unauthorized) {
@@ -139,12 +140,16 @@ internal sealed class RemoteSubagentFeed(
                         _refused = true;
                         DenyCopyLocked();
                     }
-                    return Failed(_replay ? [] : lines, "not authorized to read this subagent");
+                    if (_replay) lines.Clear();
+                    KeepUnadmitted(lines, admitted: null);
+                    return Failed(lines, "not authorized to read this subagent");
                 }
                 if (fetch.Page is not { } dto) {
                     if (fetch.Failure is { } why && why != _loggedFailure) log($"subagent read: {why}");
                     _loggedFailure = fetch.Failure;
-                    return Failed(_replay ? [] : lines, fetch.Failure is null ? "could not reach the server" : "could not read this subagent", admitted);
+                    if (_replay) lines.Clear();
+                    KeepUnadmitted(lines, admitted);
+                    return Failed(lines, fetch.Failure is null ? "could not reach the server" : "could not read this subagent", admitted);
                 }
                 admitted = AdmitCopy(revision, readAs);
                 _loggedFailure = null;
@@ -169,10 +174,18 @@ internal sealed class RemoteSubagentFeed(
             return new(FeedStatus.Ok, []);
         } catch (Exception ex) {
             log($"subagent read: {ex.Message}");
-            return Failed(_replay ? [] : lines, "could not read this subagent", admitted);
+            if (_replay) lines.Clear();
+            KeepUnadmitted(lines, admitted);
+            return Failed(lines, "could not read this subagent", admitted);
         }
-        _replay = false;
+        // Only an admitted page ends a replay; rows shown without one are replaced by the next read that is.
+        _replay = admitted is null && (_replay || lines.Count > 0);
         return new(status, lines) { CopyRevision = admitted };
+    }
+
+    // Rows that reach the chat without an admitted grant must not become copyable under a later one.
+    void KeepUnadmitted(List<ProjectedLine> lines, int? admitted) {
+        if (lines.Count > 0 && admitted is null) _replay = true;
     }
 
     // A replay that stops short starts over, so the rows it replaces are never followed by part of the stream.

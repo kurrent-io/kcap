@@ -729,6 +729,55 @@ public partial class ChatTabViewSmokeTests {
         }
     });
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_collapsed_thinking_row_is_selected_by_its_heading() => RunOnUiAsync(async () => {
+        var reading = new DesktopReadingResources(Application.Current!);
+        var host = new Host(marks: false);
+        try {
+            reading.Apply(new());
+            await host.LoadAsync(Tmp.CreateFile("collapsed-thinking.jsonl", [ThinkingLine]));
+            var thinking = host.Chat.Items.OfType<AssistantThinkingItem>().Single();
+            if (thinking.IsExpanded) thinking.Toggle();
+            host.Settle();
+            var list = host.View.FindControl<ItemsControl>("ChatItems")!;
+            var index = host.Chat.Items.IndexOf(thinking);
+            var container = (Control)list.ContainerFromIndex(index)!;
+            var text = host.Chat.Selection.Read(thinking);
+            await Assert.That(text).IsEqualTo(thinking.HeaderLabel);
+
+            var caret = ChatSelectionOverlay.Caret(container, ChatSelection.Point.At(thinking, text, text.Length, index), host.Scroll);
+            await Assert.That(caret).IsNotNull();
+        } finally {
+            await CloseSelectionHostAsync(host, reading);
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Shift_arrow_steps_over_a_link_chip_whose_row_has_scrolled_away() => RunOnUiAsync(async () => {
+        const string pull = "https://github.com/kurrent-io/kcap/pull/2625";
+        var reading = new DesktopReadingResources(Application.Current!);
+        var host = new Host(marks: false);
+        try {
+            reading.Apply(new());
+            await host.LoadAsync(Tmp.CreateFile("chip-away.jsonl", [Reply($"Opened {pull} for review."), .. Enumerable.Repeat(UserLine, 150)]));
+            var reply = host.Chat.Items.OfType<AssistantTextItem>().Single();
+            var list = host.View.FindControl<ItemsControl>("ChatItems")!;
+            var index = host.Chat.Items.IndexOf(reply);
+            await Assert.That(list.ContainerFromIndex(index)).IsNull();
+            var text = host.Chat.Selection.Read(reply);
+            var beforeChip = ChatSelection.Point.At(reply, text, "Opened ".Length, index);
+            host.Chat.Selection.Set(beforeChip, beforeChip);
+            list.Focus();
+            host.Window.KeyPressQwerty(PhysicalKey.ArrowRight, RawInputModifiers.Shift);
+            host.Settle();
+            await Assert.That(host.Chat.Selection.CopyText()).IsEqualTo(pull);
+        } finally {
+            await CloseSelectionHostAsync(host, reading);
+        }
+    });
+
     static async Task CloseSelectionHostAsync(Host host, DesktopReadingResources reading) {
         try {
             await host.CloseAsync();
