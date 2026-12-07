@@ -119,6 +119,7 @@ static class SessionImporter {
         var lineIndex = 0;
         var held      = false;
         var hold      = ImportHold.Redaction;
+        var children  = ledger is null ? null : new SubagentWatermarks(httpClient, baseUrl, time, ledger);
         // The first parent line no flushed batch covers, where the next import starts when an agent after it is held.
         var unsentFrom = startLine;
 
@@ -200,12 +201,14 @@ static class SessionImporter {
             unsentFrom = lineIndex;
         }
 
-        // False when a line of the agent's could not be redacted in time.
+        // False when a line of the agent's could not be redacted in time, or its watermark could not be read.
         async Task<bool> SendClaudeAgentAsync(string agentId, string agentPath) {
+            if (await ChildStartAsync(agentId, agentPath) is not { } start) return false;
+
             try {
                 await SendAgentLifecycle(httpClient, baseUrl, sessionId, agentId, scan?.AgentTypeByAgent.GetValueOrDefault(agentId),
                     scan?.SpawnCallByAgent.GetValueOrDefault(agentId), agentPath, cwd, transcriptPath, progress, time, canonical, stopAtLoss, strict,
-                    redactionClock, strict ? giveUpOnRefusal : null);
+                    redactionClock, strict ? giveUpOnRefusal : null, start.From, start.HeldThrough, children);
             } catch (CaptureLineHeldException) {
                 return false;
             }
@@ -236,80 +239,201 @@ static class SessionImporter {
             var codexSpawnCalls = CodexSubagentDiscovery.ReadSpawnCalls(transcriptPath);
 
             foreach (var sub in CodexSubagentDiscovery.EnumerateDescendantRollouts(transcriptPath, sessionId)) {
-                var subType    = CodexSubagentDiscovery.AgentTypeFrom(sub.AgentPath, sub.AgentNickname);
-                var subAgentId = sub.ChildDashlessId;
-
                 // Before the start hook, so a read that fails leaves no child started without a stop. It holds the parent:
                 // once the parent's last batch lands, the next import takes the session for loaded and skips the child.
-                (int Start, int HeldThrough) subResume;
-                try {
-                    subResume = await SubagentResumeAsync(subAgentId);
-                } catch (HttpRequestException) {
-                    hold = ImportHold.AgentWatermark;
+                if (await ChildStartAsync(sub.ChildDashlessId, sub.FilePath) is not { } start) return false;
 
-                    return false;
+                switch ((await SendCodexDescendantAsync(httpClient, baseUrl, sessionId, sub, codexSpawnCalls, start.From, start.HeldThrough, strict,
+                            progress, time, canonical, redactionClock, strict ? giveUpOnRefusal : null, children)).Delivery) {
+                    case CodexDelivery.Held:      return false;
+                    case CodexDelivery.Delivered: agentIds.Add(sub.ChildDashlessId); break;
                 }
-
-                if (!await PostSubagentHookAsync(httpClient, baseUrl, "subagent-start",
-                        SubagentHookPayloads.Start(sessionId, subAgentId, subType, sub.FilePath,
-                            CodexSubagentDiscovery.SpawnCallFor(codexSpawnCalls, sub.AgentPath), strict), time)) {
-                    if (strict) throw new HttpRequestException($"subagent-start for {subAgentId} failed");
-
-                    continue;
-                }
-
-                progress?.Report(new SubagentStarted(subAgentId));
-
-                int? subLines;
-                var  subComplete = new StrongBox<int>();
-
-                try {
-                    subLines = await SendTranscriptBatches(
-                        httpClient, baseUrl, sessionId, sub.FilePath, subAgentId, subResume.Start, time,
-                        progress: progress, vendor: HarnessId.Codex, failOnError: true, completeLines: subComplete, canonical: canonical,
-                        requireFile: strict, redactionClock: redactionClock, serverHeldThrough: subResume.HeldThrough);
-                } catch (CaptureLineHeldException) {
-                    subLines = null;
-                } catch (HttpRequestException) when (!strict) {
-                    continue;
-                } catch (TranscriptLinesRefusedException refused) when (GiveUp(subAgentId, refused)) {
-                    subLines = 0;
-                }
-
-                if (ledger is not null)
-                    await ledger.RecordAsync(httpClient, baseUrl, sessionId, subComplete.Value, CancellationToken.None, agentId: subAgentId);
-
-                if (subLines is not { } sent) return false;
-
-                progress?.Report(new SubagentFinished(subAgentId, sent));
-
-                if (!await PostSubagentHookAsync(httpClient, baseUrl, "subagent-stop",
-                        SubagentHookPayloads.Stop(sessionId, subAgentId, subType, sub.FilePath, strict), time) && strict)
-                    throw new HttpRequestException($"subagent-stop for {subAgentId} failed");
-
-                agentIds.Add(subAgentId);
             }
 
             return true;
         }
 
-        // A child resumes where its last import marked it delivered, while the server holds what it held then. An unmarked
-        // child starts over: the server's watermark counts only lines that produced an event, so it cannot tell a tail it
-        // took without one from a tail it never got. The second value is the last line the server already held.
-        async Task<(int Start, int HeldThrough)> SubagentResumeAsync(string agentId) {
-            if (ledger is null) return (0, TranscriptImportLedger.NoLines);
+        // Where a child resumes. A Claude child on a first import is sent whole; a Codex one asks even then, since a session
+        // the server answered no line for may be one whose read failed. Null holds the import, when the server could not
+        // say how much of the child it holds. A child a mark covers resends only its hooks.
+        async Task<(int? From, int HeldThrough)?> ChildStartAsync(string agentId, string agentPath) {
+            if (children is null || !strict && !isCodex) return (0, TranscriptImportLedger.NoLines);
 
-            var read = await new RoutedImportClient(httpClient, time, baseUrl).FetchServerWatermarkAsync(sessionId, CancellationToken.None, agentId);
-            var watermark = read ?? TranscriptImportLedger.NoLines;
+            try {
+                return await children.StartLineAsync(sessionId, agentId, agentPath, repair: false, CancellationToken.None) is { } start
+                    ? (start.From, start.HeldThrough)
+                    : (null, TranscriptImportLedger.NoLines);
+            } catch (HttpRequestException) {
+                hold = ImportHold.AgentWatermark;
 
-            // A stream the server does not know is also how it answers a read that failed, so the mark's watermark stands in.
-            return ledger.ResumeFrom(baseUrl, sessionId, watermark, agentId) is { } marked
-                ? (marked, watermark)
-                : (0, read ?? ledger.RecordedWatermark(baseUrl, sessionId, agentId) ?? TranscriptImportLedger.NoLines);
+                return null;
+            }
+        }
+    }
+
+    /// <summary>How long ago a subagent's transcript must have last been written for the child-only pass to take it.
+    /// Claude and Codex append to a running subagent's transcript at least every few seconds.</summary>
+    internal static readonly TimeSpan ActiveChildWindow = TimeSpan.FromMinutes(5);
+
+    /// <summary>
+    /// Child-only pass for a Claude or Codex session the server holds in full: each subagent is resumed past what the
+    /// server holds for it, so one a first import failed to deliver, or one lost before resumes replayed subagents, is
+    /// sent again. The parent is not touched. A subagent that cannot be delivered is reported as a
+    /// <see cref="SubagentNotDelivered"/> and left for a later import; the others still go.
+    /// </summary>
+    /// <param name="codexDescendants">The session's Codex descendants, from <see cref="CodexSubagentDiscovery.IndexDescendants"/>.</param>
+    /// <returns>How many subagents the server took lines of.</returns>
+    internal static async Task<int> ImportChildrenAsync(
+            HttpClient                                              httpClient,
+            string                                                  baseUrl,
+            string                                                  transcriptPath,
+            string                                                  sessionId,
+            SessionMetadata                                         metadata,
+            string?                                                 encodedCwd,
+            TimeProvider                                            time,
+            HarnessId                                               vendor,
+            IngestCapability?                                       canonical,
+            SubagentWatermarks                                      children,
+            Func<string, bool>?                                     giveUpOnRefusal,
+            IReadOnlyList<CodexSubagentDiscovery.SubagentRollout>?  codexDescendants,
+            IProgress<ImportProgress>?                              progress,
+            CancellationToken                                       ct
+        ) {
+        var sent = 0;
+
+        if (vendor is HarnessId.Codex) {
+            IReadOnlyDictionary<string, string>? spawnCalls = null;
+
+            foreach (var sub in codexDescendants ?? []) {
+                await DeliverAsync(sub.ChildDashlessId, sub.FilePath, async start => {
+                    spawnCalls ??= CodexSubagentDiscovery.ReadSpawnCalls(transcriptPath);
+                    var (delivery, lines) = await SendCodexDescendantAsync(httpClient, baseUrl, sessionId, sub, spawnCalls, start.From,
+                        start.HeldThrough, strict: true, progress, time, canonical, redactionClock: null, giveUpOnRefusal, children);
+
+                    return delivery is CodexDelivery.Held ? throw new CaptureLineHeldException() : lines;
+                });
+            }
+
+            return sent;
         }
 
-        bool GiveUp(string agentId, TranscriptLinesRefusedException refused) =>
-            GiveUpOnRefusedSubagent(sessionId, agentId, refused, giveUpOnRefusal, progress);
+        var cwd = metadata.Cwd ?? (encodedCwd is not null ? DecodeCwdFromDirName(encodedCwd) : null) ?? "";
+        AgentLifecycleScan? scan = null;
+
+        List<(string AgentId, string Path)> agents;
+        try {
+            agents = DiscoverAgentTranscripts(transcriptPath);
+        } catch (Exception e) when (e is IOException or UnauthorizedAccessException) {
+            progress?.Report(new SubagentNotDelivered(sessionId, "*", $"its subagents could not be listed: {e.Message}"));
+
+            return 0;
+        }
+
+        foreach (var (agentId, agentPath) in agents) {
+            await DeliverAsync(agentId, agentPath, async start => {
+                scan ??= ScanAgentLifecycle(transcriptPath);
+                return await SendAgentLifecycle(httpClient, baseUrl, sessionId, agentId, scan.AgentTypeByAgent.GetValueOrDefault(agentId),
+                    scan.SpawnCallByAgent.GetValueOrDefault(agentId), agentPath, cwd, transcriptPath, progress, time, canonical,
+                    stopAtLoss: false, strict: true, redactionClock: null, giveUpOnRefusal, start.From, start.HeldThrough, children);
+            });
+        }
+
+        return sent;
+
+        // A subagent still running belongs to the live recorder: an imported stop would end it early.
+        bool Active(string agentPath) => time.GetUtcNow() - File.GetLastWriteTimeUtc(agentPath) < ActiveChildWindow;
+
+        async Task DeliverAsync(string agentId, string agentPath, Func<ChildStart, Task<int>> send) {
+            ct.ThrowIfCancellationRequested();
+            if (Active(agentPath)) return;
+
+            try {
+                if (await children.StartLineAsync(sessionId, agentId, agentPath, repair: true, ct) is not { } start || Active(agentPath)) return;
+
+                if (await send(start) > 0) sent++;
+            } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
+                throw;
+            } catch (CaptureLineHeldException) {
+                progress?.Report(new SubagentNotDelivered(sessionId, agentId, "a line could not be redacted in time"));
+            } catch (Exception e) when (e is HttpRequestException or IOException or SessionDeletedException or JsonException) {
+                progress?.Report(new SubagentNotDelivered(sessionId, agentId, e.Message));
+            }
+        }
+    }
+
+    enum CodexDelivery { Delivered, Skipped, Held }
+
+    /// <summary>
+    /// Delivers one Codex descendant as a direct subagent of the root: start, transcript from <paramref name="startLine"/>
+    /// (none when null), stop. No content goes out without an acknowledged subagent-start, and no subagent-stop after a
+    /// failed transcript. A lenient delivery skips a child it fails; a strict one throws.
+    /// </summary>
+    static async Task<(CodexDelivery Delivery, int Lines)> SendCodexDescendantAsync(
+            HttpClient                              httpClient,
+            string                                  baseUrl,
+            string                                  sessionId,
+            CodexSubagentDiscovery.SubagentRollout  sub,
+            IReadOnlyDictionary<string, string>     spawnCalls,
+            int?                                    startLine,
+            int                                     heldThrough,
+            bool                                    strict,
+            IProgress<ImportProgress>?              progress,
+            TimeProvider                            time,
+            IngestCapability?                       canonical,
+            TimeProvider?                           redactionClock,
+            Func<string, bool>?                     giveUpOnRefusal,
+            SubagentWatermarks?                     children
+        ) {
+        var subType    = CodexSubagentDiscovery.AgentTypeFrom(sub.AgentPath, sub.AgentNickname);
+        var subAgentId = sub.ChildDashlessId;
+
+        if (!await PostSubagentHookAsync(httpClient, baseUrl, "subagent-start",
+                SubagentHookPayloads.Start(sessionId, subAgentId, subType, sub.FilePath,
+                    CodexSubagentDiscovery.SpawnCallFor(spawnCalls, sub.AgentPath), strict), time)) {
+            if (strict) throw new HttpRequestException($"subagent-start for {subAgentId} failed");
+
+            return (CodexDelivery.Skipped, 0);
+        }
+
+        progress?.Report(new SubagentStarted(subAgentId));
+
+        var subLines  = 0;
+        var complete  = new StrongBox<int>();
+        var whole     = startLine is not null;
+        var abandoned = false;
+
+        try {
+            if (startLine is { } from)
+                subLines = await SendTranscriptBatches(
+                    httpClient, baseUrl, sessionId, sub.FilePath, subAgentId, from, time,
+                    progress: progress, vendor: HarnessId.Codex, failOnError: true, completeLines: complete, canonical: canonical,
+                    requireFile: strict, redactionClock: redactionClock, serverHeldThrough: heldThrough);
+        } catch (CaptureLineHeldException) {
+            // The lines before the held one landed; the next import resumes there.
+            if (children is not null) await children.DeliveredAsync(sessionId, subAgentId, complete.Value, CancellationToken.None);
+
+            return (CodexDelivery.Held, subLines);
+        } catch (HttpRequestException) when (!strict) {
+            return (CodexDelivery.Skipped, 0);
+        } catch (TranscriptLinesRefusedException refused) when (GiveUpOnRefusedSubagent(sessionId, subAgentId, refused, giveUpOnRefusal, progress)) {
+            whole     = false;
+            abandoned = true;
+            subLines  = 0;
+        }
+
+        progress?.Report(new SubagentFinished(subAgentId, subLines));
+
+        if (!await PostSubagentHookAsync(httpClient, baseUrl, "subagent-stop",
+                SubagentHookPayloads.Stop(sessionId, subAgentId, subType, sub.FilePath, strict), time)) {
+            if (strict) throw new HttpRequestException($"subagent-stop for {subAgentId} failed");
+
+            return (CodexDelivery.Skipped, subLines);
+        }
+
+        if (abandoned) children?.Abandon(sessionId, subAgentId, sub.FilePath);
+        else if (whole && children is not null) await children.DeliveredAsync(sessionId, subAgentId, complete.Value, CancellationToken.None);
+
+        return (CodexDelivery.Delivered, subLines);
     }
 
     /// <summary>True, after reporting the skip, when <paramref name="giveUp"/> lets the refused subagent go.</summary>
@@ -709,7 +833,10 @@ static class SessionImporter {
             bool                       stopAtLoss,
             bool                       strict,
             TimeProvider?              redactionClock,
-            Func<string, bool>?        giveUpOnRefusal
+            Func<string, bool>?        giveUpOnRefusal,
+            int?                       startLine   = 0,
+            int                        heldThrough = TranscriptImportLedger.NoLines,
+            SubagentWatermarks?        children    = null
         ) {
         var resolvedAgentType = agentType ?? "task";
 
@@ -727,19 +854,31 @@ static class SessionImporter {
         // Without it the server answers 200 for a lifecycle write it failed to record.
         if (strict) agentStartHook["strict"] = true;
 
-        if (!await PostSubagentHookAsync(httpClient, baseUrl, "subagent-start", agentStartHook, time) && strict)
-            throw new HttpRequestException($"subagent-start for {agentId} failed");
+        var started = await PostSubagentHookAsync(httpClient, baseUrl, "subagent-start", agentStartHook, time);
+        if (!started && strict) throw new HttpRequestException($"subagent-start for {agentId} failed");
 
         progress?.Report(new SubagentStarted(agentId));
-        int agentLines;
+        var agentLines = 0;
+        var complete   = new StrongBox<int>();
+        var dropped    = false;
+        var abandoned  = false;
+        var observed   = new ObservedProgress(progress, e => dropped |= e is BatchDropped d && d.AgentId == agentId);
+        // A tracked child stops at its first lost batch: a later one would move its watermark past the hole, and the
+        // child-only pass resumes from that watermark. Its stop waits for the pass that delivers the rest.
+        var stopAtChildLoss = !strict && !stopAtLoss && children is not null;
 
         try {
-            agentLines = await SendTranscriptBatches(
-                httpClient, baseUrl, sessionId, agentPath, agentId, startLine: 0, time: time,
-                progress: progress, failOnError: strict, canonical: canonical, stopAtLoss: stopAtLoss, requireFile: strict,
-                redactionClock: redactionClock);
+            if (startLine is { } from)
+                agentLines = await SendTranscriptBatches(
+                    httpClient, baseUrl, sessionId, agentPath, agentId, startLine: from, time: time,
+                    progress: observed, failOnError: strict, canonical: canonical, stopAtLoss: stopAtLoss || stopAtChildLoss,
+                    requireFile: strict, completeLines: complete, redactionClock: redactionClock, serverHeldThrough: heldThrough);
+        } catch (TranscriptDeliveryAbortedException) when (stopAtChildLoss) {
+            progress?.Report(new SubagentFinished(agentId, agentLines));
+
+            return agentLines;
         } catch (TranscriptLinesRefusedException refused) when (GiveUpOnRefusedSubagent(sessionId, agentId, refused, giveUpOnRefusal, progress)) {
-            agentLines = 0;
+            dropped = abandoned = true;
         }
 
         progress?.Report(new SubagentFinished(agentId, agentLines));
@@ -757,10 +896,26 @@ static class SessionImporter {
         };
         if (strict) agentStopHook["strict"] = true;
 
-        if (!await PostSubagentHookAsync(httpClient, baseUrl, "subagent-stop", agentStopHook, time) && strict)
-            throw new HttpRequestException($"subagent-stop for {agentId} failed");
+        if (!await PostSubagentHookAsync(httpClient, baseUrl, "subagent-stop", agentStopHook, time)) {
+            if (strict) throw new HttpRequestException($"subagent-stop for {agentId} failed");
+
+            return agentLines;
+        }
+
+        // A lifecycle hook that failed stays retryable: nothing is marked until both landed.
+        if (abandoned) children?.Abandon(sessionId, agentId, agentPath);
+        else if (started && startLine is not null && !dropped && children is not null)
+            await children.DeliveredAsync(sessionId, agentId, complete.Value, CancellationToken.None);
 
         return agentLines;
+    }
+
+    /// <summary>Passes every event on, letting the caller watch them go by.</summary>
+    sealed class ObservedProgress(IProgress<ImportProgress>? inner, Action<ImportProgress> watch) : IProgress<ImportProgress> {
+        public void Report(ImportProgress value) {
+            watch(value);
+            inner?.Report(value);
+        }
     }
 
     /// <summary>

@@ -53,6 +53,16 @@ internal sealed class TranscriptImportLedger {
         }
     }
 
+    /// <summary>Whether a mark says at least <paramref name="lines"/> complete lines of a subagent's transcript were
+    /// delivered. Read without asking the server, so a pass over every subagent can pass over those it finished.</summary>
+    public bool CoversSubagent(string server, string sessionId, string agentId, int lines) {
+        lock (_gate) {
+            return _marks.TryGetValue(server, out var sessions)
+                && sessions.TryGetValue(Stream(sessionId, agentId), out var mark)
+                && mark.Lines >= lines;
+        }
+    }
+
     static string Stream(string sessionId, string? agentId) => agentId is null ? sessionId : $"{sessionId}/{agentId}";
 
     public async Task<TranscriptImportMark?> MatchFileAsync(string server, string sessionId, int watermark, string path, CancellationToken ct) {
