@@ -58,6 +58,10 @@ public sealed class TranscriptRecorder(
     int  _stopRequested;
     bool _subscribed;
 
+    // From a registration until its server position is applied, written under the rewind gate: a rewind that failed
+    // leaves the cursor above lines the server never took, and the source still registered.
+    bool _rewindOwed;
+
     // A moved file keeps its lines, so the drain carries on from the line it had reached. A missing
     // file this recorder has never seen, at line 0, is one Claude has not written yet; the cursor
     // alone cannot tell, since it stays at 0 while lines are buffered below the threshold.
@@ -241,6 +245,10 @@ public sealed class TranscriptRecorder(
                 await context.Housekeeping.BeforeDrainAsync(State, stop);
 
                 FollowMovedTranscript();
+
+                // A new connection carries calls before its Reconnected reaches this recorder, and a re-registration that
+                // failed waits for the next reconnect, so the loop registers before it drains rather than wait on either.
+                if (RegistrationOwed) await RegisterAgainAsync();
 
                 var drained = await DrainNewLinesGatedAsync(isFinalDrain: false, stop);
 
@@ -602,7 +610,7 @@ public sealed class TranscriptRecorder(
 
         _subscribed              =  true;
         transport.StopRequested += OnStopRequestedAsync;
-        transport.Reconnected   += OnReconnectedAsync;
+        transport.Reconnected   += RegisterAgainAsync;
     }
 
     void Unsubscribe() {
@@ -610,7 +618,7 @@ public sealed class TranscriptRecorder(
 
         _subscribed              =  false;
         transport.StopRequested -= OnStopRequestedAsync;
-        transport.Reconnected   -= OnReconnectedAsync;
+        transport.Reconnected   -= RegisterAgainAsync;
     }
 
     // A transport raises to a snapshot of its handlers, so one can run after this recorder is disposed. Neither
@@ -628,7 +636,7 @@ public sealed class TranscriptRecorder(
         return Task.CompletedTask;
     }
 
-    async Task OnReconnectedAsync() {
+    async Task RegisterAgainAsync() {
         try {
             if (HasLostClaim()) return;
 
@@ -1410,6 +1418,8 @@ public sealed class TranscriptRecorder(
                     sent = await TranscriptBatchBuffer.SendAsync(
                         batch,
                         async chunk => {
+                            if (Volatile.Read(ref _rewindOwed)) throw new IOException("The server's position from the last registration is not applied yet, so the batch was not sent.");
+
                             if (await _canonical.TrySendAsync(chunk, stamps, state.LinesProcessed, ct)) return null;
 
                             var ack = await transport.SendBatchAsync(chunk, ct);
@@ -1798,27 +1808,49 @@ public sealed class TranscriptRecorder(
 
     /// <summary>Registers through <paramref name="register"/> and, when the server's frontier is behind the cursor,
     /// rewinds to it with <see cref="ApplyReconnectRewindAsync"/>, all under <paramref name="gate"/>, the gate
-    /// <see cref="GatedDrainNewLinesAsync"/> holds. False, with neither frontier moved, when the rewind quarantined
-    /// the session.</summary>
+    /// <see cref="GatedDrainNewLinesAsync"/> holds. Does nothing for a source registered on the connection with that
+    /// registration's server position applied. False, with neither frontier moved, when the rewind quarantined the
+    /// session. The waits beat: the run loop makes them too, and the server can take long to answer a registration.</summary>
     internal async Task<bool> GatedReregisterAsync(
             SemaphoreSlim gate, WatchState state, Func<CancellationToken, Task<int>> register, CursorRewriteGuard? cursorGuard, CancellationToken ct) {
-        await gate.WaitAsync(ct);
+        while (!await gate.WaitAsync(HeartbeatSlice, ct)) context.Beat();
 
         try {
-            var serverPosition = await register(ct);
-            if (serverPosition >= state.LinesProcessed) return true;
+            // The run loop and a reconnect's handler can both come for one connection.
+            if (!RegistrationOwed) return true;
 
-            TryLog($"Server behind ({serverPosition} vs {state.LinesProcessed}), rewinding to resend gap");
+            Volatile.Write(ref _rewindOwed, true);
 
-            if (!await ApplyReconnectRewindAsync(state, serverPosition, cursorGuard, ct)) return false;
+            var serverPosition = await BeatingAsync(register(ct));
 
-            // Usage lines and the move marker sit above the server's frontier, so it cannot say whether it lost them
-            // with the gap.
-            state.CopilotLocalUsage?.ForgetSent();
-            (state.CopilotMoveMarkerSent, state.CopilotMoveLookups, state.CopilotMoveNextLookupAt) = (false, 0, default);
+            if (serverPosition < state.LinesProcessed) {
+                TryLog($"Server behind ({serverPosition} vs {state.LinesProcessed}), rewinding to resend gap");
+
+                if (!await ApplyReconnectRewindAsync(state, serverPosition, cursorGuard, ct)) return false;
+
+                // Usage lines and the move marker sit above the server's frontier, so it cannot say whether it lost them
+                // with the gap.
+                state.CopilotLocalUsage?.ForgetSent();
+                (state.CopilotMoveMarkerSent, state.CopilotMoveLookups, state.CopilotMoveNextLookupAt) = (false, 0, default);
+            }
+
+            Volatile.Write(ref _rewindOwed, false);
+
             return true;
         } finally {
             gate.Release();
+        }
+    }
+
+    bool RegistrationOwed => !transport.IsRegistered(source) || Volatile.Read(ref _rewindOwed);
+
+    // Ends when work does, which honours its own token.
+    async Task<T> BeatingAsync<T>(Task<T> work) {
+        while (true) {
+            await ((Task)work).WaitAsync(HeartbeatSlice, time).ConfigureAwait(ConfigureAwaitOptions.SuppressThrowing);
+            if (work.IsCompleted) return await work;
+
+            context.Beat();
         }
     }
 
