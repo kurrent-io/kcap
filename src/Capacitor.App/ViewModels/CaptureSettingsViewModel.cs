@@ -56,7 +56,7 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
 
     public string ProfileName => _store.ProfileName;
     public static string ManagedNote => PrivacySettingsViewModel.ManagedByOrganization;
-    // Read once: a save writes back what a managed field shows, which the config writer keeps out of config.json.
+    // Read once; the store keeps a managed field's own value on disk whatever the page sends.
     public bool VisibilityManaged { get; }
     public bool AllowedReposManaged { get; }
     public bool ExcludedReposManaged { get; }
@@ -204,13 +204,14 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
         }
         var allowedRepos = Lines(AllowedRepos);
         var excludedRepos = Lines(ExcludedRepos);
-        if (allowedRepos.Concat(excludedRepos).Any(r => r.Split('/') is not [ { Length: > 0 }, { Length: > 0 } ] || r.Any(char.IsWhiteSpace))) {
+        // A managed list is the organization's, and the save leaves it alone.
+        if ((AllowedReposManaged ? [] : allowedRepos).Concat(ExcludedReposManaged ? [] : excludedRepos).Any(r => r.Split('/') is not [ { Length: > 0 }, { Length: > 0 } ] || r.Any(char.IsWhiteSpace))) {
             Message = "Enter repositories as owner/repo, one per line.";
             return;
         }
         var allowedPaths = Lines(AllowedPaths);
         var excludedPaths = Lines(ExcludedPaths);
-        if (allowedPaths.Concat(excludedPaths).Any(p => !Path.IsPathFullyQualified(p) && !IsHomeRelative(p))) {
+        if ((AllowedPathsManaged ? [] : allowedPaths).Concat(ExcludedPathsManaged ? [] : excludedPaths).Any(p => !Path.IsPathFullyQualified(p) && !IsHomeRelative(p))) {
             Message = "Enter absolute folder paths or paths starting with ~/, one per line.";
             return;
         }

@@ -20,17 +20,20 @@ public sealed class SettingsProfileStore(ConfigRoot config, string profileName, 
     }
 
     /// <param name="keepVisibility">Leaves the audience on disk as it is now, whatever this page last read.</param>
+    /// <remarks>A managed field keeps the user's own value on disk, so removing management restores it.</remarks>
     public Task SaveCaptureAsync(Profile values, CancellationToken ct, bool keepVisibility = false) =>
         ConfigMutator.MutateStrictAsync(config, current => {
             var profile = Writable(current);
+            var managed = config.Managed.Load();
+            bool Keep(string key) => managed.ManagesProfileKey(profileName, key);
             return current with {
                 Profiles = new Dictionary<string, Profile>(current.Profiles) {
                     [profileName] = profile with {
-                        DefaultVisibility = keepVisibility ? profile.DefaultVisibility : values.DefaultVisibility,
-                        AllowedRepos = values.AllowedRepos,
-                        ExcludedRepos = values.ExcludedRepos,
-                        AllowedPaths = values.AllowedPaths,
-                        ExcludedPaths = values.ExcludedPaths,
+                        DefaultVisibility = keepVisibility || Keep("default_visibility") ? profile.DefaultVisibility : values.DefaultVisibility,
+                        AllowedRepos = Keep("allowed_repos") ? profile.AllowedRepos : values.AllowedRepos,
+                        ExcludedRepos = Keep("excluded_repos") ? profile.ExcludedRepos : values.ExcludedRepos,
+                        AllowedPaths = Keep("allowed_paths") ? profile.AllowedPaths : values.AllowedPaths,
+                        ExcludedPaths = Keep("excluded_paths") ? profile.ExcludedPaths : values.ExcludedPaths,
                     }
                 }
             };

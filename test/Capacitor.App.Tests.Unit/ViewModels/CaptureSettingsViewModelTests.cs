@@ -45,12 +45,13 @@ public class CaptureSettingsViewModelTests {
         await Assert.That(new SettingsProfileStore(Config.Root, "other", "https://other.example").LoadProfile().DefaultVisibility).IsEqualTo("org_public");
     });
 
-    /// <summary>A managed audience and list are locked: changing the audience is no edit, and a save of the
-    /// other fields leaves the user's own values for the managed ones in config.json.</summary>
+    /// <summary>A managed audience and list are locked: changing the audience is no edit, a managed list the page
+    /// would reject does not block a save, and the save leaves the user's own values for managed fields on disk.</summary>
     [Test]
     public Task Managed_fields_are_locked_and_a_save_keeps_the_users_own_values() => AvaloniaSession.RunOnUiAsync(async () => {
         var store = Seed();
-        Config.Manage("""{"profiles":{"work":{"default_visibility":"project","allowed_repos":["corp/app"]}}}""");
+        await store.SaveCaptureAsync(new Profile { DefaultVisibility = "private", AllowedRepos = ["me/own"] }, CancellationToken.None);
+        Config.Manage("""{"profiles":{"work":{"default_visibility":"project","allowed_repos":["corp/app","corp/app","not a repo"]}}}""");
         using var vm = new CaptureSettingsViewModel(store);
 
         await Assert.That(vm.VisibilityManaged).IsTrue();
@@ -58,7 +59,7 @@ public class CaptureSettingsViewModelTests {
         await Assert.That(vm.RepositoriesManaged).IsTrue();
         await Assert.That(vm.FoldersManaged).IsFalse();
         await Assert.That(vm.Visibility).IsEqualTo("project");
-        await Assert.That(vm.AllowedRepos).IsEqualTo("corp/app");
+        await Assert.That(vm.AllowedRepos).IsEqualTo("corp/app\ncorp/app\nnot a repo");
 
         vm.Visibility = "public";
         await Assert.That(vm.HasChanges).IsFalse();
@@ -68,7 +69,7 @@ public class CaptureSettingsViewModelTests {
         await Assert.That(vm.Saved).IsTrue();
         var onDisk = ConfigMutator.LoadPure(AppConfig.GetConfigPath(Config.Root)).Profiles["work"];
         await Assert.That(onDisk.DefaultVisibility).IsEqualTo("private");
-        await Assert.That(onDisk.AllowedRepos).IsEmpty();
+        await Assert.That(onDisk.AllowedRepos).IsEquivalentTo(new[] { "me/own" });
         await Assert.That(onDisk.ExcludedPaths).IsEquivalentTo(new[] { "~/secret" });
     });
 
