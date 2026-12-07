@@ -20,12 +20,13 @@ public sealed class SettingsProfileStore(ConfigRoot config, string profileName, 
     }
 
     /// <param name="keepVisibility">Leaves the audience on disk as it is now, whatever this page last read.</param>
+    /// <param name="locked">Keys the page showed as managed: their displayed values are the organization's, never the user's.</param>
     /// <remarks>A managed field keeps the user's own value on disk, so removing management restores it.</remarks>
-    public Task SaveCaptureAsync(Profile values, CancellationToken ct, bool keepVisibility = false) =>
+    public Task SaveCaptureAsync(Profile values, CancellationToken ct, bool keepVisibility = false, IReadOnlySet<string>? locked = null) =>
         ConfigMutator.MutateStrictAsync(config, current => {
             var profile = Writable(current);
             var managed = config.Managed.Load();
-            bool Keep(string key) => managed.ManagesProfileKey(profileName, key);
+            bool Keep(string key) => locked?.Contains(key) == true || managed.ManagesProfileKey(profileName, key);
             return current with {
                 Profiles = new Dictionary<string, Profile>(current.Profiles) {
                     [profileName] = profile with {

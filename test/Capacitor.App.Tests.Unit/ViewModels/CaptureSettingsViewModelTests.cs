@@ -73,6 +73,22 @@ public class CaptureSettingsViewModelTests {
         await Assert.That(onDisk.ExcludedPaths).IsEquivalentTo(new[] { "~/secret" });
     });
 
+    /// <summary>Management removed while the page is open still never saves what a locked field displayed.</summary>
+    [Test]
+    public Task A_field_locked_at_open_is_not_saved_after_management_goes() => AvaloniaSession.RunOnUiAsync(async () => {
+        var store = Seed();
+        await store.SaveCaptureAsync(new Profile { DefaultVisibility = "private", AllowedRepos = ["me/own"] }, CancellationToken.None);
+        Config.Manage("""{"profiles":{"work":{"allowed_repos":["corp/app"]}}}""");
+        using var vm = new CaptureSettingsViewModel(store);
+        File.Delete(Config.PathTo("system", ManagedSource.FileName));
+
+        vm.ExcludedPaths = "~/secret";
+        await vm.SaveAsync();
+
+        await Assert.That(vm.Saved).IsTrue();
+        await Assert.That(store.LoadProfile().AllowedRepos).IsEquivalentTo(new[] { "me/own" });
+    });
+
     /// Save writes normalised lines, so reformatting a list without changing its entries is not an edit.
     [Test]
     public Task Save_is_enabled_only_while_the_page_differs_from_the_profile() => AvaloniaSession.RunOnUiAsync(async () => {

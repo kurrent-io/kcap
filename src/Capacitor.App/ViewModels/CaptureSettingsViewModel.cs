@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Reactive;
 using System.Reactive.Linq;
 using Capacitor.App.Services;
@@ -26,6 +27,9 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     (string?, string, string, string, string) _typedAtSave;
     // The page is changing the selection itself, which is no edit of the user's.
     bool _pageSelects;
+    static readonly string[] CaptureKeys = ["default_visibility", "allowed_repos", "excluded_repos", "allowed_paths", "excluded_paths"];
+    // The fields shown as managed when the page opened; a save never writes what they display.
+    readonly FrozenSet<string> _locked;
 
     public CaptureSettingsViewModel(SettingsProfileStore store, CancellationToken appLifetime = default,
             bool isLocal = false, Func<CancellationToken, Task<VisibilityOptionsRead?>>? visibilityOptions = null) {
@@ -41,12 +45,12 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
         _allowedPaths = string.Join('\n', profile.AllowedPaths);
         _excludedPaths = string.Join('\n', profile.ExcludedPaths);
         _savedLists = EditedLists();
-        var managed = profile.ManagedKeys;
-        VisibilityManaged    = managed.Contains("default_visibility");
-        AllowedReposManaged  = managed.Contains("allowed_repos");
-        ExcludedReposManaged = managed.Contains("excluded_repos");
-        AllowedPathsManaged  = managed.Contains("allowed_paths");
-        ExcludedPathsManaged = managed.Contains("excluded_paths");
+        _locked = CaptureKeys.Where(profile.ManagedKeys.Contains).ToFrozenSet();
+        VisibilityManaged    = _locked.Contains("default_visibility");
+        AllowedReposManaged  = _locked.Contains("allowed_repos");
+        ExcludedReposManaged = _locked.Contains("excluded_repos");
+        AllowedPathsManaged  = _locked.Contains("allowed_paths");
+        ExcludedPathsManaged = _locked.Contains("excluded_paths");
         this.WhenAnyValue(x => x.Visibility, x => x.AllowedRepos, x => x.ExcludedRepos, x => x.AllowedPaths, x => x.ExcludedPaths,
                 x => x.VisibilityEditable, (_, _, _, _, _, _) => Unit.Default)
             .Subscribe(_ => Restate());
@@ -56,7 +60,6 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
 
     public string ProfileName => _store.ProfileName;
     public static string ManagedNote => PrivacySettingsViewModel.ManagedByOrganization;
-    // Read once; the store keeps a managed field's own value on disk whatever the page sends.
     public bool VisibilityManaged { get; }
     public bool AllowedReposManaged { get; }
     public bool ExcludedReposManaged { get; }
@@ -220,7 +223,7 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
             await _store.SaveCaptureAsync(new Profile {
                 DefaultVisibility = visibility, AllowedRepos = allowedRepos, ExcludedRepos = excludedRepos,
                 AllowedPaths = allowedPaths, ExcludedPaths = excludedPaths,
-            }, _lifetime.Token, keepVisibility);
+            }, _lifetime.Token, keepVisibility, _locked);
             if (!keepVisibility) {
                 _storedVisibility = visibility;
                 _shownVisibility = visibility;
