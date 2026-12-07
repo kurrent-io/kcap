@@ -206,6 +206,18 @@ public class ExperimentalCommandTests {
         await Assert.That(daemonFeature).DoesNotContain(ExperimentalCommand.DesktopAppOnlyText);
     }
 
+    /// A value saved before desktop-only features were app-wide still belongs to its profile alone.
+    [Test]
+    public async Task List_labels_an_older_desktop_app_value_as_this_profiles() {
+        Tmp.CreateFile(ExperimentalSettingsStore.FileName, """{"default":{"in-app-pages":true}}""");
+
+        var (exit, output, _) = await Run(_ => NotRunning);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains($"in-app-pages  on  {ExperimentalCommand.DesktopAppOnlyThisProfileText}");
+        await Assert.That(output).DoesNotContain(ExperimentalCommand.AllProfilesText);
+    }
+
     [Test]
     public async Task Enabling_a_desktop_app_feature_saves_it_without_waiting_on_the_daemon() {
         var probes = 0;
@@ -216,6 +228,15 @@ public class ExperimentalCommandTests {
         await Assert.That(output).Contains(ExperimentalCommand.AppliesInDesktopAppText);
         await Assert.That(probes).IsEqualTo(0);
         await Assert.That(new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path, ManagedSource.None)).Load("default").IsEnabled("in-app-pages")).IsTrue();
+    }
+
+    [Test]
+    public async Task Enabling_a_desktop_app_feature_applies_it_to_every_profile() {
+        var (exit, output, _) = await Run(_ => NotRunning, "enable", "chat-marks");
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(output).Contains($"Enabled chat-marks ({ExperimentalCommand.AllProfilesText})");
+        await Assert.That(new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path, ManagedSource.None)).Load("work").IsEnabled("chat-marks")).IsTrue();
     }
 
     [Test]

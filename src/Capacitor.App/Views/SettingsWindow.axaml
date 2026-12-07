@@ -329,13 +329,13 @@
                         <StackPanel Classes="settingsHeader">
                             <TextBlock Classes="kcapTitle" Text="Usage data" />
                             <TextBlock Classes="kcapSubtitle" TextWrapping="Wrap"
-                                       Text="Shared with the kcap command line on this computer." />
+                                       Text="Also applies to the kcap command line on this computer." />
                         </StackPanel>
 
                         <Border Classes="settingsCard">
                             <Grid Classes="settingsRow" ColumnDefinitions="*,Auto">
                                 <StackPanel Classes="settingsRowText">
-                                    <TextBlock Classes="kcapLabel" Text="Send usage data" />
+                                    <TextBlock Classes="kcapLabel" Text="Share usage data" />
                                     <TextBlock x:Name="UsageDataDescription" Classes="kcapHint" TextWrapping="Wrap"
                                                Text="{Binding Privacy.Description, FallbackValue={x:Null}}" />
                                     <TextBlock x:Name="UsageDataOverridden" Classes="kcapHint" TextWrapping="Wrap"
@@ -346,19 +346,23 @@
                                                IsVisible="{Binding Privacy.Hint, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}" />
                                 </StackPanel>
                                 <views:KcapToggleSwitch x:Name="UsageDataSwitch" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
-                                                        AutomationProperties.Name="Send usage data"
+                                                        AutomationProperties.Name="Share usage data"
                                                         IsEnabled="{Binding Privacy.CanChange, FallbackValue=False}"
                                                         IsChecked="{Binding Privacy.SendUsageData, FallbackValue=False}" />
                             </Grid>
                         </Border>
 
+                        <!-- Always on: shown as a locked switch so the row reads as a setting that is on, not a footnote. -->
                         <Border Classes="settingsCard">
-                            <Grid Classes="settingsRow">
+                            <Grid Classes="settingsRow" ColumnDefinitions="*,Auto">
                                 <StackPanel Classes="settingsRowText">
                                     <TextBlock Classes="kcapLabel" Text="Local server downloads" />
                                     <TextBlock x:Name="LocalBundleDisclosure" Classes="kcapHint" TextWrapping="Wrap"
-                                               Text="Setting up or upgrading a local server, or opening its Search settings, downloads the local server's signed release manifest from kurrent.io. Nothing is fetched when the app starts. The request carries no device id and is not usage data, so the switch above and DO_NOT_TRACK do not stop it." />
+                                               Text="Setting up or updating a local server, or opening its Search settings, checks kurrent.io for releases. The check doesn't identify you and isn't usage data, so it's always on." />
                                 </StackPanel>
+                                <views:KcapToggleSwitch x:Name="LocalBundleSwitch" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
+                                                        AutomationProperties.Name="Local server downloads"
+                                                        IsChecked="True" IsEnabled="False" />
                             </Grid>
                         </Border>
                     </views:SettingsPage>
@@ -593,6 +597,54 @@
                                    Text="{Binding NotificationMessage}" TextWrapping="Wrap"
                                    Foreground="{StaticResource KcapDangerBrush}"
                                    IsVisible="{Binding NotificationMessage, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
+                    </views:SettingsPage>
+                </ScrollViewer>
+            </TabItem>
+
+            <TabItem x:Name="AppExperimentalTab" Classes="settingsNav" AutomationProperties.Name="Experimental app features"
+                     IsVisible="{Binding AppExperimental, Converter={x:Static ObjectConverters.IsNotNull}}">
+                <TabItem.Header>
+                    <StackPanel Orientation="Horizontal" Spacing="10">
+                        <views:AppIcon Kind="FlaskConical" Size="16" />
+                        <TextBlock Text="Experimental" VerticalAlignment="Center" />
+                    </StackPanel>
+                </TabItem.Header>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
+                    <views:SettingsPage Classes="settingsPage">
+                        <StackPanel Classes="settingsHeader">
+                            <TextBlock Classes="kcapTitle" Text="Experimental" />
+                            <TextBlock Classes="kcapSubtitle" TextWrapping="Wrap"
+                                       Text="Try desktop app features that are still in development. Changes apply to the app for every profile." />
+                        </StackPanel>
+
+                        <Border Classes="settingsNotice"
+                                IsVisible="{Binding AppExperimental.Problem, Converter={x:Static StringConverters.IsNotNullOrEmpty}, FallbackValue=False}">
+                            <TextBlock x:Name="AppExperimentalProblem" Classes="kcapHint" TextWrapping="Wrap"
+                                       Foreground="{StaticResource KcapTextBrush}"
+                                       Text="{Binding AppExperimental.Problem, FallbackValue={x:Null}}" />
+                        </Border>
+
+                        <Border Classes="settingsCard">
+                            <ItemsControl ItemsSource="{Binding AppExperimental.Features, FallbackValue={x:Null}}">
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:ExperimentalFeatureRowViewModel">
+                                        <Border Classes="settingsListRow">
+                                            <Grid Classes="settingsRow" ColumnDefinitions="*,Auto">
+                                                <StackPanel Classes="settingsRowText">
+                                                    <TextBlock Classes="kcapLabel" Text="{Binding DisplayName}" />
+                                                    <!-- The daemon reports nothing for a desktop-only feature, so its switch is its whole state. -->
+                                                    <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="{Binding Description}" />
+                                                </StackPanel>
+                                                <views:KcapToggleSwitch Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
+                                                                        AutomationProperties.Name="{Binding DisplayName}"
+                                                                        IsEnabled="{Binding CanChange}"
+                                                                        IsChecked="{Binding IsEnabled, Mode=TwoWay}" />
+                                            </Grid>
+                                        </Border>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </Border>
                     </views:SettingsPage>
                 </ScrollViewer>
             </TabItem>
