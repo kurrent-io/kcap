@@ -119,6 +119,7 @@ public partial class App : Application {
     // The app's one store over app-state.json. Its lock is per instance, so a second store lets
     // two read-modify-write cycles interleave and drop an update.
     readonly AppStateStore _appState;
+    ChatReadingPositions? _chatReadingPositions;
 
     readonly UiScaleSetting _uiScale;
     readonly string? _openingDesktopColorScheme;
@@ -1420,7 +1421,9 @@ public partial class App : Application {
         // A pending ping is evidence the listing and summary can trail, so neither answers for it.
         var attention = new SessionAttentionTracker(serverLane, new SessionInterruptLog(readEvents, serverLane, readPending: readPending), _time);
         _sessionAccess = sessionAccess;
-        var remoteTranscripts = new RemoteTranscriptCache(SignedInSubject.From(serverLane.Status), sessionAccess.Transitions);
+        var appSubject = SignedInSubject.From(serverLane.Status);
+        var readingSubject = appSubject.Replay(1).RefCount();
+        var remoteTranscripts = new RemoteTranscriptCache(readingSubject, sessionAccess.Transitions);
         _remoteTranscripts = remoteTranscripts;
         // Sessions the rail hides are not read: nothing would show their PRs.
         var railShown = new ReplaySubject<Func<AgentRow, bool>>(1);
@@ -1533,7 +1536,10 @@ public partial class App : Application {
             : (category, message) => OpenFeedback(feedbackApi, feedbackTrailer, requestSignIn, category, message, feedbackMail);
         _menuBar?.SetFeedbackAction(openFeedback is null ? null : category => openFeedback(category, null));
 
-        var appSubject = SignedInSubject.From(serverLane.Status);
+        var readingPositions = _chatReadingPositions =
+            profiles?.Resolution is { ProfileName: { Length: > 0 } readingProfile, ServerUrl: { Length: > 0 } readingServer }
+                ? new ChatReadingPositions(_appState, RailPreferencesStore.ProfileKey(ServerIdentity.Canonicalize(readingServer) ?? readingServer, readingProfile), readingSubject)
+                : null;
         var commands = new SessionRunActivity((key, report, ended, handoff) =>
             new SessionRunMonitor(key, report, ended, service, directory, sessionAccess, readEvents, serverLane, _time, handoff));
         _commands = commands;
@@ -1549,6 +1555,7 @@ public partial class App : Application {
         var webView = new WebViewAvailability();
         // Desktop-only switches used to be saved per profile; the profile the app opened on sets them for all.
         if (profiles?.Resolution.ProfileName is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
+        WatchDesktopExperiment(ExperimentalFeatures.ChatTurnNavigator, profiles?.Resolution.ProfileName, ChatTabView.TurnNavigatorResource);
         var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.InAppPages);
         var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.LauncherNextWork);
         var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
@@ -1581,7 +1588,7 @@ public partial class App : Application {
             appSubject: appSubject, notifier: notifier, serverLane: serverLane.Status, workContextLayout: workContextLayout,
             handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
             pickers: pickers,
-            inAppPages: () => inAppPages.IsOn, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn());
+            inAppPages: () => inAppPages.IsOn, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), readingPositions: readingPositions);
         // The origin lookup below and this call are two reads of a cache the directory's own
         // background recompute mutates, so the row can be gone by the time this runs: no row, no
         // host, and the click opens nothing.
@@ -1596,7 +1603,7 @@ public partial class App : Application {
                     serverSessions: sessions, workContextLayout: workContextLayout, localMachine: localMachine, handoffOutcomes: handoffOutcomes,
                     heldMessages: heldMessages, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
-                    uploader: uploader, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages)
+                    uploader: uploader, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions)
                 : null;
         // One for the app's life: a failed hand-off's draft outlives the composer that sent it.
         var handoffDrafts = new HandoffDrafts(serverLane.LaunchFailures, directory, _time);
@@ -1634,7 +1641,7 @@ public partial class App : Application {
                     workContextLayout: workContextLayout, handoff: BuildHandoff, localMachine: localMachine,
                     handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
-                    models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages)
+                    models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions)
                 : null;
 
         // Windows hides the main window to the notification area on close, where nothing else says kcap is still there.
@@ -3672,14 +3679,16 @@ public partial class App : Application {
     // teardown REGISTERED here, so the drain below can only ever seal a set that already contains
     // it. The gate is latched even with no window ever built — a window built later still sees it.
     void LatchNavigation() {
+        // Unhook the workspace while its chats can still save their reading positions.
+        (_coordinator?.Window?.DataContext as MainWindowViewModel)?.LatchShutdown();
         _notificationAccessPrompt?.Dispose();
         _desktopNotifications?.Dispose();
         _appearanceSubscription?.Dispose();
         _colorScheme?.Dispose();
+        _desktopExperimentSubscriptions.Dispose();
         _desktopAppearance?.Dispose();
         _notificationBadgeSubscription?.Dispose();
         _windowLifecycle?.SetPendingNotificationCount(0);
-        (_coordinator?.Window?.DataContext as MainWindowViewModel)?.LatchShutdown();
         _navigation.Latch();
     }
 
@@ -3693,6 +3702,9 @@ public partial class App : Application {
         // Keep the UI context for the dialog closes below. Later quiesce awaits may resume on a
         // worker thread; the final UI disposal explicitly returns to the dispatcher.
         await _workspaceTeardown.DrainAsync();
+        if (_chatReadingPositions is { } positions) {
+            try { await positions.FlushAsync().WaitAsync(TimeSpan.FromSeconds(2), _time); } catch (TimeoutException) { }
+        }
         // Mark saves run in the background, and a background write does not hold the process open.
         if (_chatMarksFiles is { } marks) {
             try { await marks.FlushAsync().WaitAsync(TimeSpan.FromSeconds(2), _time); } catch (TimeoutException) { }

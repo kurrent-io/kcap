@@ -390,8 +390,13 @@
         </Border>
         <!-- The template owns the ScrollViewer: that is the shape Avalonia virtualizes. An
              ItemsControl inside an external ScrollViewer is measured at infinite height. -->
-        <views:ChatItemsControl x:Name="ChatItems" Grid.Row="2" ItemsSource="{Binding Items}"
+        <views:ChatItemsControl x:Name="ChatItems" Grid.Row="2" ItemsSource="{Binding Items}" KeyboardNavigation.IsTabStop="False"
                       AutomationProperties.Name="Transcript" AutomationProperties.LandmarkType="Main">
+            <ItemsControl.Styles>
+                <Style Selector="ScrollViewer#ChatScroll">
+                    <Setter Property="AllowAutoHide" Value="{DynamicResource KcapTranscriptAutoHideScrollbar}" />
+                </Style>
+            </ItemsControl.Styles>
             <ItemsControl.Template>
                 <ControlTemplate>
                     <ScrollViewer x:Name="ChatScroll" VerticalScrollBarVisibility="Auto" BringIntoViewOnFocusChange="False">
@@ -522,7 +527,7 @@
                                 Background="{StaticResource KcapSurfaceRaisedBrush}"
                                 IsVisible="{Binding HasCommand}">
                             <StackPanel Spacing="6">
-                                <TextBlock Classes="toolKindChip" HorizontalAlignment="Left">
+                                <TextBlock Classes="toolKindChip messageAuthor" HorizontalAlignment="Left">
                                     <TextBlock.Text>
                                         <MultiBinding Converter="{x:Static views:FirstTextConverter.Instance}">
                                             <Binding Path="Sender.Title" />
@@ -794,6 +799,17 @@
             </ItemsControl.DataTemplates>
         </views:ChatItemsControl>
         <!-- Over the list rather than in it, so a handle drag is not read as the scrollbar's. -->
+        <views:ChatSelectionOverlay x:Name="SelectionOverlay" Grid.Row="2" ClipToBounds="True"
+                                    IsHitTestVisible="False" IsVisible="False" Foreground="{StaticResource KcapTranscriptSelectionBrush}"
+                                    Opacity="{DynamicResource KcapTranscriptSelectionOpacity}" />
+        <!-- Floats over the transcript, so showing it never resizes the viewport the reader is in. -->
+        <Button x:Name="JumpToLatest" Grid.Row="2" ZIndex="5" HorizontalAlignment="Center" VerticalAlignment="Bottom"
+                Width="32" Height="32" Padding="0" CornerRadius="16" Margin="0,0,0,12"
+                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                Classes="kcapChip jumpToLatest" IsVisible="False" ToolTip.Tip="Jump to latest"
+                AutomationProperties.Name="Jump to latest" Click="OnJumpToLatest">
+            <views:AppIcon Kind="ArrowDown" Size="16" />
+        </Button>
         <Border x:Name="ChatColumnLeftHandle" Grid.Row="2" Classes="chatColumnHandle" ToolTip.Tip="Drag to resize the chat. Double-click to reset" />
         <Border x:Name="ChatColumnRightHandle" Grid.Row="2" Classes="chatColumnHandle" ToolTip.Tip="Drag to resize the chat. Double-click to reset" />
         <views:YieldingHandle x:Name="ChatLaneHandle" Grid.Row="2" Classes="chatColumnHandle" ToolTip.Tip="Drag to resize the agent's messages. Double-click to reset" />

@@ -1,3 +1,4 @@
+using System.Reactive.Subjects;
 using System.Text.Json;
 using Capacitor.App.Services;
 using Capacitor.App.ViewModels;
@@ -20,12 +21,14 @@ public class RemoteSubagentFeedTests {
         public readonly List<long> Requests = [];
         public int PageSize = 100;
         public bool Missing;
+        public bool Unauthorized;
         public int? FailRequest;
 
         public Task<StreamEventsFetch> Read(string sessionId, string agentId, long from, CancellationToken ct) {
             Requests.Add(from);
             if (FailRequest == Requests.Count) return Task.FromResult(new StreamEventsFetch(null));
             if (Missing) return Task.FromResult(new StreamEventsFetch(null, NotFound: true));
+            if (Unauthorized) return Task.FromResult(new StreamEventsFetch(null, Unauthorized: true));
             // As the server pages: `from` counts events already received, from the oldest one still kept.
             var page = Events.Skip((int)from).Take(PageSize).ToArray();
             int? next = from + page.Length < Events.Count ? (int)from + page.Length : null;
@@ -145,8 +148,64 @@ public class RemoteSubagentFeedTests {
         var first = feed.ReadAppended();
         await Assert.That(first.Status).IsEqualTo(FeedStatus.Ok);
         await Assert.That(Texts(first)).IsEqualTo("a,b");
+        // The page was admitted, so it stays copyable although the read behind it failed.
+        await Assert.That(first.CopyRevision).IsNotNull();
+        await Assert.That(feed.CanCopy(first.CopyRevision!.Value)).IsTrue();
 
         clock.Advance(RemoteSubagentFeed.PollInterval);
         await Assert.That(Texts(feed.ReadAppended())).IsEqualTo("c");
     }
+
+    [Test]
+    public async Task Only_a_refusal_revokes_reading_access_and_an_admitted_read_restores_it() {
+        var server = new Server { FailRequest = 1 };
+        server.Events.Add(Text(0, "one"));
+        var clock = new FakeTimeProvider();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        using var feed = new RemoteSubagentFeed("s1", "a1", "claude", server.Read, () => true, clock, _ => { }, access);
+
+        await Assert.That(feed.ReadAppended().Status).IsEqualTo(FeedStatus.Failed);
+        await Assert.That(feed.ReadingAccessRevoked).IsFalse();
+
+        server.Unauthorized = true;
+        clock.Advance(RemoteSubagentFeed.PollInterval);
+        feed.ReadAppended();
+        await Assert.That(feed.ReadingAccessRevoked).IsTrue();
+
+        server.Unauthorized = false;
+        clock.Advance(RemoteSubagentFeed.PollInterval);
+        await Assert.That(feed.ReadAppended().CopyRevision).IsNotNull();
+        await Assert.That(feed.ReadingAccessRevoked).IsFalse();
+    }
+
+    [Test]
+    public async Task A_child_copy_revision_requires_parent_access_and_an_admitted_child_read() {
+        var server = new Server();
+        server.Events.Add(Text(0, "one"));
+        var clock = new FakeTimeProvider();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var currentSession = true;
+        using var feed = new RemoteSubagentFeed("s1", "a1", "claude", server.Read, () => true, clock, _ => { }, access, () => currentSession);
+
+        var initial = feed.ReadAppended();
+        await Assert.That(initial.Status).IsEqualTo(FeedStatus.Ok);
+        await Assert.That(initial.CopyRevision).IsNotNull();
+        var previous = initial.CopyRevision!.Value;
+        await Assert.That(feed.CanCopy(previous)).IsTrue();
+
+        access.OnNext(SessionAccessState.Denied);
+        await Assert.That(feed.CanCopy(previous)).IsFalse();
+        access.OnNext(SessionAccessState.Established);
+        await Assert.That(feed.CanCopy(previous)).IsFalse();
+
+        clock.Advance(RemoteSubagentFeed.PollInterval);
+        var fresh = feed.ReadAppended().CopyRevision;
+        await Assert.That(fresh).IsNotNull();
+        await Assert.That(feed.CanCopy(previous)).IsFalse();
+        await Assert.That(feed.CanCopy(fresh!.Value)).IsTrue();
+
+        currentSession = false;
+        await Assert.That(feed.CanCopy(fresh.Value)).IsFalse();
+    }
+
 }
