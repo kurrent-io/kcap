@@ -247,6 +247,29 @@ public class RailKeyboardSmokeTests {
                 ((Avalonia.Automation.Provider.ISelectionItemProvider)Avalonia.Automation.Peers.ControlAutomationPeer.CreatePeerForElement(choice)).Select();
         }));
 
+    /// The view and filters pane opens beside the rail, so the sessions it filters stay in view.
+    [Test]
+    public Task The_view_and_filters_pane_opens_beside_the_rail_without_covering_it() =>
+        AvaloniaSession.RunOnUiAsync(() => WithRailAsync(async (window, _) => {
+            var vm = (MainWindowViewModel)window.DataContext!;
+            vm.SimplifiedRail = true;
+            Pump(window);
+            var railView = window.GetVisualDescendants().OfType<SessionRailView>().Single();
+            var filterBtn = railView.GetVisualDescendants().OfType<Button>().Single(b => b.Name == "SimplifiedFilterButton");
+            var flyout = (Flyout)filterBtn.Flyout!;
+            flyout.ShowAt(filterBtn);
+            Pump(window);
+            await Assert.That(flyout.IsOpen).IsTrue();
+
+            var content = (Control)flyout.Content!;
+            var railRight = railView.PointToScreen(new Point(railView.Bounds.Width, 0)).X;
+            var paneLeft = content.PointToScreen(new Point(0, 0)).X;
+            var buttonTop = filterBtn.PointToScreen(new Point(0, 0)).Y;
+            var paneTop = content.PointToScreen(new Point(0, 0)).Y;
+            await Assert.That(paneLeft).IsGreaterThanOrEqualTo(railRight);
+            await Assert.That(paneTop).IsLessThanOrEqualTo(buttonTop + 20);
+        }));
+
     /// Focus inside a header menu lives in the menu's popup, not under the header, and must still land on the
     /// other header's matching button when the setting flips with the menu open.
     [Test]

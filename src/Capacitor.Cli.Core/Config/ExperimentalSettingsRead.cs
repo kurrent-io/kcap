@@ -6,6 +6,10 @@ namespace Capacitor.Cli.Core.Config;
 public sealed record ExperimentalSettingsRead(bool Readable, IReadOnlyDictionary<string, bool> Features, string? Problem) {
     public static ExperimentalSettingsRead Empty { get; } = new(true, FrozenDictionary<string, bool>.Empty, null);
 
+    /// <summary>True once desktop-only features are saved for the whole app. Before then, each profile
+    /// still reads its own saved value for them.</summary>
+    public bool AppWide { get; init; }
+
     public bool IsEnabled(string id) => Features.TryGetValue(id, out var on) && on;
 
     public bool IsSet(string id) => Features.ContainsKey(id);

@@ -784,7 +784,7 @@ public class SettingsWindowSmokeTests {
             await Assert.That(order).IsEquivalentTo([
                 "Privacy", "Daemon", "Experimental", "Search", "Background intelligence",
                 "[All profiles]", "Harnesses", "Accounts", "Usage data",
-                "[App]", "Appearance", "Notifications", "About kcap"
+                "[App]", "Appearance", "Notifications", "Experimental app features", "About kcap"
             ], CollectionOrdering.Matching);
             await Assert.That(tabs.SelectedItem).IsSameReferenceAs(window.FindControl<TabItem>("PrivacyTab"));
         } finally { window.Close(); }
@@ -941,7 +941,7 @@ public class SettingsWindowSmokeTests {
             var peer = ControlAutomationPeer.CreatePeerForElement(window.FindControl<ToggleSwitch>("UsageDataSwitch")!);
 
             await Assert.That(peer.GetAutomationControlType()).IsEqualTo(AutomationControlType.CheckBox);
-            await Assert.That(peer.GetName()).IsEqualTo("Send usage data");
+            await Assert.That(peer.GetName()).IsEqualTo("Share usage data");
             var toggle = peer.GetProvider<IToggleProvider>()!;
             await Assert.That(toggle.ToggleState).IsEqualTo(ToggleState.On);
 
@@ -950,6 +950,31 @@ public class SettingsWindowSmokeTests {
 
             await Assert.That(privacy.SendUsageData).IsFalse();
             await Assert.That(toggle.ToggleState).IsEqualTo(ToggleState.Off);
+        } finally { window.Close(); }
+    });
+
+    /// <summary>Local server downloads cannot be turned off, so its switch reaches a screen reader as on and unavailable,
+    /// and stays on whatever the usage-data switch says.</summary>
+    [Test]
+    public Task The_local_server_downloads_switch_is_on_and_locked() => AvaloniaSession.RunOnUiAsync(async () => {
+        ConfigMutator.Mutate(Config.Root, c => c with { Profiles = new() {
+            ["work"] = new Profile { ServerUrl = "https://work.example" }
+        } });
+        var probe = TelemetryProbe.Start(TelemetryStartup.ForDesktopApp(null, AuthEndpoints.DefaultSignupUrl), Config.Root);
+        var privacy = new PrivacySettingsViewModel(probe.Telemetry, Config.Root, new UsageDataNotice(probe.Telemetry, Config.Root));
+        using var notifications = new NotificationSettingsService(Config.PathTo("notifications.json"));
+        using var vm = MakeViewModel(notifications, privacy: privacy);
+        var window = new SettingsWindow { DataContext = vm };
+        try {
+            window.Show();
+            Click(window, window.FindControl<TabItem>("UsageDataTab")!);
+            privacy.SendUsageData = false;
+            Settle(window);
+            var peer = ControlAutomationPeer.CreatePeerForElement(window.FindControl<ToggleSwitch>("LocalBundleSwitch")!);
+
+            await Assert.That(peer.GetName()).IsEqualTo("Local server downloads");
+            await Assert.That(peer.IsEnabled()).IsFalse();
+            await Assert.That(peer.GetProvider<IToggleProvider>()!.ToggleState).IsEqualTo(ToggleState.On);
         } finally { window.Close(); }
     });
 

@@ -9,7 +9,7 @@ using Capacitor.App.ViewModels;
 namespace Capacitor.App.Views;
 
 /// Marks a query's matches in rendered text blocks the way the search pane marks its own: SemiBold
-/// in KcapInfoBrush, with the current match also on KcapSelectionBrush. A run a match touches is
+/// in KcapInfoBrush, with the current match also on KcapFindCurrentBrush. A run a match touches is
 /// swapped for pieces split at the match's edges, so the text itself never changes: MarkView's
 /// selection index holds each block's plain text, and copying still reads it.
 sealed class FindHighlighter {
@@ -70,7 +70,7 @@ sealed class FindHighlighter {
         if (_current >= 0 && _current < _matches.Count)
             foreach (var piece in _matches[_current].Pieces) piece.ClearValue(TextElement.BackgroundProperty);
         _current = index >= 0 && index < _matches.Count ? index : -1;
-        if (_current < 0 || Brush(root, "KcapSelectionBrush") is not { } brush) return;
+        if (_current < 0 || Brush(root, "KcapFindCurrentBrush") is not { } brush) return;
         foreach (var piece in _matches[_current].Pieces) piece.Background = brush;
     }
 

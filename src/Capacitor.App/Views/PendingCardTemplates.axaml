@@ -66,12 +66,12 @@
                     <Setter Property="BorderBrush" Value="{StaticResource KcapMutedBrush}" />
                 </Style>
                 <Style Selector="Button.option.selected">
-                    <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
-                    <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+                    <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
                 </Style>
                 <Style Selector="Button.option.selected /template/ ContentPresenter#PART_ContentPresenter">
-                    <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
-                    <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+                    <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
                 </Style>
                 <Style Selector="Border.indicator">
                     <Setter Property="Width" Value="16" />
@@ -83,8 +83,8 @@
                     <Setter Property="Margin" Value="0,2,11,0" />
                 </Style>
                 <Style Selector="Button.option.selected Border.indicator">
-                    <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
-                    <Setter Property="Background" Value="{StaticResource KcapInfoBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
+                    <Setter Property="Background" Value="{StaticResource KcapTextBrush}" />
                 </Style>
                 <Style Selector="Button.step">
                     <Setter Property="Background" Value="Transparent" />
@@ -100,8 +100,8 @@
                     <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
                 </Style>
                 <Style Selector="Button.step.current">
-                    <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
-                    <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+                    <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
                     <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
                     <Setter Property="FontWeight" Value="SemiBold" />
                 </Style>
@@ -109,7 +109,7 @@
                     <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
                 </Style>
                 <Style Selector="Button.step.current /template/ ContentPresenter#PART_ContentPresenter">
-                    <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
+                    <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
                 </Style>
                 <Style Selector="Button.reviewRow">
                     <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
@@ -130,8 +130,8 @@
                 </Style>
                 <Style Selector="Button.option.selected:pressed /template/ ContentPresenter#PART_ContentPresenter,
                                  Button.step.current:pressed /template/ ContentPresenter#PART_ContentPresenter">
-                    <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
-                    <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+                    <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+                    <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
                 </Style>
                 <Style Selector="Button.option:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
                                  Button.step:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
@@ -139,7 +139,7 @@
                     <Setter Property="BorderBrush" Value="{StaticResource KcapPurpleBrush}" />
                 </Style>
                 <Style Selector="Button.option.selected:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-                    <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
+                    <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
                     <Setter Property="BorderBrush" Value="{StaticResource KcapPurpleBrush}" />
                 </Style>
                 <Style Selector="Button.reviewRow:disabled /template/ ContentPresenter#PART_ContentPresenter,
