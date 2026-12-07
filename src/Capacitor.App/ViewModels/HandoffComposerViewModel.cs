@@ -362,7 +362,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     public bool StartVisible => IsStripOpen && DisabledReason is null;
 
     public string Placeholder => ResumeVisible
-        ? "What should this session do next? Resume carries on here; Hand off starts a new session."
+        ? "What should this session do next?"
         : "What should the new session do next?";
 
     /// A resume was accepted and is being judged; the view turns live on success, the draft comes back on failure.
