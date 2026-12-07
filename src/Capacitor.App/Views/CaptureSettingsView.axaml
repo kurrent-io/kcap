@@ -55,6 +55,8 @@
                                    Text="Sessions already on the server keep their visibility." />
                         <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="{Binding VisibilityNote}"
                                    IsVisible="{Binding VisibilityNote, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                        <TextBlock x:Name="VisibilityManagedNote" Classes="kcapHint" TextWrapping="Wrap"
+                                   Text="{x:Static vm:CaptureSettingsViewModel.ManagedNote}" IsVisible="{Binding VisibilityManaged}" />
                     </StackPanel>
                     <Border Classes="settingsError warning" IsVisible="{Binding !VisibilityEditable}">
                         <Grid ColumnDefinitions="Auto,*" ColumnSpacing="10">
@@ -70,7 +72,7 @@
                                  AutomationProperties.Name="Default session visibility">
                             <ListBox.IsEnabled>
                                 <MultiBinding Converter="{x:Static BoolConverters.And}">
-                                    <Binding Path="VisibilityEditable" />
+                                    <Binding Path="VisibilityChangeable" />
                                     <Binding Path="!Loading" />
                                 </MultiBinding>
                             </ListBox.IsEnabled>
@@ -99,17 +101,19 @@
                                     <TextBlock Classes="kcapLabel" Text="Repositories" />
                                     <TextBlock Classes="kcapHint" TextWrapping="Wrap"
                                                Text="One owner/repo per line. An include list also skips sessions outside a recognised repository." />
+                                    <TextBlock Classes="kcapHint" TextWrapping="Wrap"
+                                               Text="{x:Static vm:CaptureSettingsViewModel.ManagedNote}" IsVisible="{Binding RepositoriesManaged}" />
                                 </StackPanel>
                                 <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
                                     <StackPanel Spacing="6">
                                         <TextBlock Classes="settingsFieldLabel" Text="Only record" />
-                                        <TextBox x:Name="AllowedReposInput" Classes="kcapField settingsList" Text="{Binding AllowedRepos, Mode=TwoWay}"
+                                        <TextBox x:Name="AllowedReposInput" Classes="kcapField settingsList" Text="{Binding AllowedRepos, Mode=TwoWay}" IsReadOnly="{Binding AllowedReposManaged}"
                                                  PlaceholderText="kurrent-io/kcap-cli"
                                                  AutomationProperties.Name="Include repositories" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Spacing="6">
                                         <TextBlock Classes="settingsFieldLabel" Text="Never record" />
-                                        <TextBox x:Name="ExcludedReposInput" Classes="kcapField settingsList" Text="{Binding ExcludedRepos, Mode=TwoWay}"
+                                        <TextBox x:Name="ExcludedReposInput" Classes="kcapField settingsList" Text="{Binding ExcludedRepos, Mode=TwoWay}" IsReadOnly="{Binding ExcludedReposManaged}"
                                                  PlaceholderText="No exclusions"
                                                  AutomationProperties.Name="Exclude repositories" />
                                     </StackPanel>
@@ -121,17 +125,19 @@
                                     <TextBlock Classes="kcapLabel" Text="Folders" />
                                     <TextBlock Classes="kcapHint" TextWrapping="Wrap"
                                                Text="One absolute path or ~/folder per line. A folder covers its subfolders." />
+                                    <TextBlock Classes="kcapHint" TextWrapping="Wrap"
+                                               Text="{x:Static vm:CaptureSettingsViewModel.ManagedNote}" IsVisible="{Binding FoldersManaged}" />
                                 </StackPanel>
                                 <Grid ColumnDefinitions="*,*" ColumnSpacing="12">
                                     <StackPanel Spacing="6">
                                         <TextBlock Classes="settingsFieldLabel" Text="Only record" />
-                                        <TextBox x:Name="AllowedPathsInput" Classes="kcapField settingsList" Text="{Binding AllowedPaths, Mode=TwoWay}"
+                                        <TextBox x:Name="AllowedPathsInput" Classes="kcapField settingsList" Text="{Binding AllowedPaths, Mode=TwoWay}" IsReadOnly="{Binding AllowedPathsManaged}"
                                                  PlaceholderText="~/work"
                                                  AutomationProperties.Name="Include folders" />
                                     </StackPanel>
                                     <StackPanel Grid.Column="1" Spacing="6">
                                         <TextBlock Classes="settingsFieldLabel" Text="Never record" />
-                                        <TextBox x:Name="ExcludedPathsInput" Classes="kcapField settingsList" Text="{Binding ExcludedPaths, Mode=TwoWay}"
+                                        <TextBox x:Name="ExcludedPathsInput" Classes="kcapField settingsList" Text="{Binding ExcludedPaths, Mode=TwoWay}" IsReadOnly="{Binding ExcludedPathsManaged}"
                                                  PlaceholderText="No exclusions"
                                                  AutomationProperties.Name="Exclude folders" />
                                     </StackPanel>
