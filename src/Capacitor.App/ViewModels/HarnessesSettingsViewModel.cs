@@ -144,7 +144,11 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
 
     internal async Task ToggleGrokBotAsync() {
         if (Busy || Scanning || !GrokBotShown) return;
-        if (GrokBotManaged) {
+        // Asked again at the click, so a setting managed since the last scan is not written over.
+        if (GrokBotManaged || _store.Manages("grok_bot.record")) {
+            if (!GrokBotManaged && ReadGrokBot().Recording is { } recording) GrokBotRecording = recording;
+            GrokBotManaged = true;
+            GrokBotMessage = PrivacySettingsViewModel.ManagedByOrganization;
             // The click has already flipped the checkbox.
             this.RaisePropertyChanged(nameof(GrokBotRecording));
             return;

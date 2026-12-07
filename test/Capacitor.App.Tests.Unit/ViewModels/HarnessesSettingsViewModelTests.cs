@@ -450,16 +450,25 @@ public class HarnessesSettingsViewModelTests {
         await Assert.That(row.Details!).Contains("preserved");
     });
 
-    /// <summary>A managed Grok Bot setting shows as managed and a click writes nothing.</summary>
+    /// <summary>A managed Grok Bot setting shows as managed and a click writes nothing, also when management
+    /// arrived after the page last looked.</summary>
     [Test]
-    public Task A_managed_grok_bot_switch_writes_nothing() => AvaloniaSession.RunOnUiAsync(async () => {
+    [Arguments(false)]
+    [Arguments(true)]
+    public Task A_managed_grok_bot_switch_writes_nothing(bool managedAfterScan) => AvaloniaSession.RunOnUiAsync(async () => {
         var store = Seed();
-        Config.Manage("""{"profiles":{"work":{"grok_bot":{"record":true}}}}""");
+        const string managed = """{"profiles":{"work":{"grok_bot":{"record":true}}}}""";
+        if (!managedAfterScan) Config.Manage(managed);
         using var vm = new HarnessesSettingsViewModel(store, Substitute.For<IKcapCli>(),
             _ => Task.FromResult<IReadOnlyDictionary<HarnessId, DetectedAgent>>(new Dictionary<HarnessId, DetectedAgent>()),
             grokBotFound: () => true);
 
         await vm.RescanAsync();
+        if (managedAfterScan) {
+            await Assert.That(vm.GrokBotManaged).IsFalse();
+            Config.Manage(managed);
+            await vm.ToggleGrokBotAsync();
+        }
         await Assert.That(vm.GrokBotManaged).IsTrue();
         await Assert.That(vm.GrokBotRecording).IsTrue();
         await Assert.That(vm.GrokBotMessage).IsEqualTo(PrivacySettingsViewModel.ManagedByOrganization);
