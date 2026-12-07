@@ -18,7 +18,7 @@ sealed partial class ClaudeHeadlessHarness(HarnessRegistry harnesses, DaemonConf
     string? Executable() => config.Binaries.Resolve(harnesses.LaunchCommand(HarnessId.Claude, config.ClaudePath));
 
     public Task<ClaudeCliOutcome> RunAsync(RunHeadlessPromptArgs args, TimeSpan timeout, CancellationToken ct) =>
-        ClaudeCliRunner.RunDetailedAsync(args.Prompt, timeout, time, Log, config.Profiles.Resolution.Profile, harnesses,
+        ClaudeCliRunner.RunDetailedAsync(args.Prompt, timeout, time, Log, config.Profiles.Effective, harnesses,
             model: args.Model, maxTurns: args.MaxTurns, promptViaStdin: true,
             jsonSchema: string.IsNullOrWhiteSpace(args.JsonSchema) ? null : args.JsonSchema,
             maxBudgetUsd: args.MaxBudgetUsd, systemPrompt: args.SystemPrompt,
