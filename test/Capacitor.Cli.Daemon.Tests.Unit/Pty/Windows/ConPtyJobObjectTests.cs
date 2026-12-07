@@ -15,9 +15,12 @@ public class ConPtyJobObjectTests {
         if (!OperatingSystem.IsWindows()) return;
 
         // cmd.exe spawns a grandchild `timeout` so the group/job boundary — not just the
-        // immediate child — is under test.
+        // immediate child — is under test. The absolute %SystemRoot% path is load-bearing:
+        // a bare `timeout` resolves through PATH, and a developer machine with Git's
+        // coreutils timeout ahead of System32 runs `timeout: invalid time interval '/t'`
+        // and the whole job exits before the capture below.
         await using var proc = ConPtyProcess.Spawn(
-            "cmd.exe", ["/c", "start /min cmd.exe /c timeout /t 60 >NUL & timeout /t 60 >NUL"],
+            "cmd.exe", ["/c", "start /min cmd.exe /c %SystemRoot%\\System32\\timeout.exe /t 60 >NUL & %SystemRoot%\\System32\\timeout.exe /t 60 >NUL"],
             AppContext.BaseDirectory, TimeProvider.System);
 
         await Task.Delay(500); // let the grandchild actually spawn before we kill the job
