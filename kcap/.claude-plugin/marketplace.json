@@ -14,7 +14,7 @@
     },
     {
       "name": "kcap-steering",
-      "description": "Delivers messages sent from the kcap web and mobile apps to a terminal Claude Code session, through the kcap daemon",
+      "description": "Delivers messages sent from the kcap web and mobile apps to a Claude Code session, through the kcap daemon",
       "source": "./steering",
       "category": "productivity"
     }

@@ -920,7 +920,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             AccountReadingSink?                               readings = null,
             // Null outside DaemonRunner: hosted sessions stay on their watchers.
             DaemonRecorder?                                   recorder = null,
-            // Null outside DaemonRunner: no terminal session is steered.
+            // Null outside DaemonRunner: no session is steered through the mod.
             ModAttachments?                                   attachments = null
         ) {
         _recorder        = recorder;
