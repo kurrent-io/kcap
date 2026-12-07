@@ -128,6 +128,16 @@ public partial class SessionRailView : UserControl {
         }, RoutingStrategies.Bubble);
     }
 
+    const double SimplifiedFilterFlyoutGap = 8;
+
+    // Anchored to the button's right edge, the flyout would still cover the strip of rail beyond
+    // the button; shift it past the rail's own right edge.
+    void OnSimplifiedFilterFlyoutOpening(object? sender, EventArgs e) {
+        if (sender is not Flyout flyout) return;
+        var buttonRight = SimplifiedFilterButton.TranslatePoint(new Point(SimplifiedFilterButton.Bounds.Width, 0), this);
+        flyout.HorizontalOffset = (buttonRight is { } p ? Math.Max(0, Bounds.Width - p.X) : 0) + SimplifiedFilterFlyoutGap;
+    }
+
     void OnSimplifiedFilterFlyoutOpened(object? sender, EventArgs e) {
         SimplifiedFilterButton.Classes.Set("active", true);
         if (TopLevel.GetTopLevel(this) is { } top)

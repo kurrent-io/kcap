@@ -907,8 +907,10 @@
                                     Classes.custom="{Binding FiltersDiffer}">
                                 <views:AppIcon Kind="SlidersHorizontal" Size="14" />
                                 <Button.Flyout>
-                                    <Flyout Placement="BottomEdgeAlignedRight" VerticalOffset="6" FlyoutPresenterClasses="kcapPanel sidePaneFlyout"
-                                            Opened="OnSimplifiedFilterFlyoutOpened" Closed="OnSimplifiedFilterFlyoutClosed">
+                                    <!-- Opens beside the rail, not over it, so the sessions stay visible while filtering;
+                                         the horizontal offset that clears the rail's edge is set on Opening. -->
+                                    <Flyout Placement="RightEdgeAlignedTop" FlyoutPresenterClasses="kcapPanel sidePaneFlyout"
+                                            Opening="OnSimplifiedFilterFlyoutOpening" Opened="OnSimplifiedFilterFlyoutOpened" Closed="OnSimplifiedFilterFlyoutClosed">
                                         <ScrollViewer x:Name="SimplifiedFilterScroll" MaxHeight="440"
                                                       HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
                                             <StackPanel Spacing="10" Margin="12" Width="276">
