@@ -16,8 +16,8 @@
         <Setter Property="HorizontalAlignment" Value="Stretch" />
         <Setter Property="Padding" Value="{DynamicResource KcapChatCardPadding}" />
         <Setter Property="CornerRadius" Value="{StaticResource KcapChatCardRadius}" />
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="Margin" Value="0,0,0,6" />
     </Style>

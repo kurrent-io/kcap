@@ -160,14 +160,11 @@
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
         <!-- A folded topic is a band, so it reads as content tucked away rather than a divider. -->
-        <Style Selector="Button.topicHeader.folded /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-        </Style>
         <Style Selector=":is(TopLevel).modern Button.topicHeader.folded">
             <Setter Property="FontWeight" Value="SemiBold" />
         </Style>
-        <Style Selector=":is(TopLevel).modern Button.topicHeader.folded /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+        <Style Selector="Button.topicHeader.folded /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
         </Style>
         <Style Selector="Button.toolSummary:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.toolSummary:pressed /template/ ContentPresenter#PART_ContentPresenter">
@@ -300,7 +297,7 @@
             <Setter Property="Padding" Value="12,0,0,0" />
         </Style>
         <Style Selector="Border.toolInspection:focus-within">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         </Style>
         <Style Selector="TextBlock.toolInspectionHeading">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeSmall}" />
