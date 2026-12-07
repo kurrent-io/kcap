@@ -145,11 +145,48 @@ public class HubRecorderTransportTests {
         await hub.WaitForAsync(h => h.Batches.Count == 1, "the raw batch after the answer");
     }
 
+    /// <summary>SignalR is connected again before it raises <c>Reconnected</c>, and the server takes a batch from a
+    /// connection that never registered its source. Let out then, a batch lands above the gap the rewind resends, and the
+    /// server drops the gap.</summary>
+    [Test]
+    public async Task A_batch_waits_for_its_source_to_register_on_a_new_connection() {
+        await using var hub        = await WatcherHubHost.StartAsync();
+        await using var link       = SeverableProxy.Start(hub.Url);
+        await using var connection = new HubConnectionBuilder()
+            .WithUrl($"{link.Url}/hubs/sessions")
+            .WithAutomaticReconnect([TimeSpan.Zero])
+            .AddJsonProtocol(options => options.PayloadSerializerOptions.PropertyNamingPolicy = JsonNamingPolicy.SnakeCaseLower)
+            .Build();
+        var transport = Transport(connection, Source.Key);
+        var back      = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var batch     = new TranscriptBatch { SessionId = Source.SessionId, AgentId = Source.AgentId, Lines = ["{}"], LineNumbers = [3] };
+        transport.Reconnected += () => {
+            back.TrySetResult();
+
+            return Task.CompletedTask;
+        };
+
+        await transport.ConnectAsync(Source, CancellationToken.None);
+        link.Sever();
+        await back.Task.WithinDeadlineAsync("the connection to come back");
+
+        await Assert.That(async () => await transport.SendBatchAsync(batch, CancellationToken.None)).Throws<IOException>();
+        await Assert.That(async () => await transport.SendCanonicalBatchAsync(Canonical(3), CancellationToken.None)).Throws<IOException>();
+
+        await transport.ConnectAsync(Source, CancellationToken.None);
+        await transport.SendBatchAsync(batch, CancellationToken.None);
+
+        await Assert.That(hub.ReceivedLineNumbers).IsEquivalentTo([3]);
+        await Assert.That(hub.CanonicalBatches).IsEmpty();
+    }
+
     /// <summary>What a transport on a connection that outlives its sources adds to the hub transport.</summary>
     sealed class DetachingTransport(HubRecorderTransport inner, HubConnection connection) : IRecorderTransport {
         public bool IsConnected => inner.IsConnected;
 
         public Task<int> ConnectAsync(RecordingSource source, CancellationToken ct) => inner.ConnectAsync(source, ct);
+
+        public bool IsRegistered(RecordingSource source) => inner.IsRegistered(source);
 
         public Task<int> SendBatchAsync(TranscriptBatch batch, CancellationToken ct) => inner.SendBatchAsync(batch, ct);
 
