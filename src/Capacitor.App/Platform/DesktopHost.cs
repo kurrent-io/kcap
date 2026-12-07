@@ -35,7 +35,8 @@ public abstract class DesktopHost : IDisposable {
     public static DesktopHost? Start(string[] args, bool updateRelaunch) {
         var relaunch = updateRelaunch || args.Contains(RelaunchArg, StringComparer.Ordinal);
         var uninstall = UninstallMode.Parse(args) is { Confirm: true };
-        if (SingleInstanceLock.Acquire(relaunch ? RelaunchWait : TimeSpan.Zero, uninstall) is not { } singleInstance) return null;
+        var link = AppLink.FirstIn(args);
+        if (SingleInstanceLock.Acquire(relaunch ? RelaunchWait : TimeSpan.Zero, uninstall, link) is not { } singleInstance) return null;
 
         var appDirectory = AppContext.BaseDirectory;
         if (OperatingSystem.IsMacOS()) return new MacDesktopHost(BundleLayout.CliDirectory(appDirectory), updateRelaunch, singleInstance);

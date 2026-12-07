@@ -10,7 +10,7 @@ public sealed class UsageDataStepViewModel : ReactiveObject, IWizardStep {
     public const string ShareTitle  = "Share usage data";
     public const string ShareDetail = "Shows us which parts of kcap get used and where setup gets stuck.";
     public const string OffTitle    = "Don't share";
-    public const string OffDetail   = "Nothing is sent, from this app or the kcap command. You can change this in Settings → Privacy.";
+    public const string OffDetail   = "Nothing is sent, from this app or the kcap command. You can change this in Settings → Usage data.";
 
     public const string LocalLede =
         "Your sessions stay on this machine whichever you choose. Usage data is separate: pseudonymous events about which "

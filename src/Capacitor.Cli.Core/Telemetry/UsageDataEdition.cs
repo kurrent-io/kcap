@@ -13,7 +13,7 @@ public static class UsageDataEdition {
     /// <summary>A profile for a server other than the local installation, which also keeps the local edition from
     /// being set up here. A config that cannot be read is not one.</summary>
     public static bool HasCloudProfile(ConfigRoot config, LocalRoot root) =>
-        ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(config), out var profiles)
+        ConfigMutator.TryLoadEffective(config, out var profiles)
      && LocalSetupState.HasForeignServerProfile(profiles, LocalEndpoints.Read(root));
 
     /// <summary>The desktop app's: a machine already set up for a cloud workspace keeps the notice and opt-out; every

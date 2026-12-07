@@ -134,7 +134,13 @@ kcap recap --get-turn <N> [sessionId]
 
 For a plain metadata index instead of the outline (turn #, prompt excerpt, tool names, file count, token count, time range — no prose), use `kcap recap --per-turn [sessionId]`.
 
-**MCP agents:** call `list_turns` to get a session's full turn map (`turn_index`, `prose`, `user_prompt`, `tools`, `files`, token counts), then `get_turn(session_id, turn_index)` for one turn's full transcript. Use `get_session_summary` for the whole-session narrative instead of drilling into individual turns.
+**MCP agents:** call `list_turns` to page through a session's turn map (`turn_index`, `prose`, `user_prompt`, `assistant_text`, `tools`, `files`, token counts). It returns 10 turns at a time with `total_turns` and `next_offset`, so a long session takes several pages. Then call `get_turn(session_id, turn_index)` for one turn's full transcript. Use `get_session_summary` for the whole-session narrative instead of drilling into individual turns; its `turn_count` says how long the session is.
+
+To read what a session did last, never walk the turns from 0:
+
+- **The last messages**, including a running session's turn in progress: `get_session_transcript(session_id, from_end: true, limit: 20)`.
+- **The last closed turn in full**: `get_turn(session_id, turn_index: -1)`.
+- **The last few turns' summaries and replies**: `list_turns(session_id, last: 5)`.
 
 ## Plans
 

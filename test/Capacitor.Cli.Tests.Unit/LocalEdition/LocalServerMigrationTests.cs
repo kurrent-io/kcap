@@ -45,9 +45,21 @@ public class LocalServerMigrationTests {
 
     readonly FakeTimeProvider _time = new();
     readonly List<LocalServerUnit> _awaited = [];
+    readonly List<string> _announced = [];
 
     /// <summary>How long the restarted server takes to answer ready; null when it never does.</summary>
     readonly System.Runtime.CompilerServices.StrongBox<TimeSpan?> _readyAfter = new(TimeSpan.FromSeconds(23));
+
+    /// <summary>Whether the server was still up under its old supervisor when the restart was announced.</summary>
+    bool? _upWhenAnnounced;
+
+    void Announce(string line) {
+        _announced.Add(line);
+        _upWhenAnnounced = _store.Current is null ? Scheduled.Running : !_pipe.Verbs.Contains(ServicePipeVerbs.ServerUnenroll);
+    }
+
+    /// <summary>Writing the notice fails, as it does when the console's pipe is closed.</summary>
+    static void AnnounceToClosedConsole(string _) => throw new IOException("The pipe has been ended.");
 
     Task WaitReady(LocalServerUnit unit, CancellationToken ct) {
         _awaited.Add(unit);
@@ -59,10 +71,12 @@ public class LocalServerMigrationTests {
         return Task.CompletedTask;
     }
 
-    Task<LocalServerMove?> ToServiceAsync(bool serviceRunsServers = true) =>
-        LocalServerMigration.ToServiceAsync(Root, Home, _time, Scheduled, Service, _store, () => serviceRunsServers, WaitReady, CancellationToken.None);
+    Task<LocalServerMove?> ToServiceAsync(bool serviceRunsServers = true, Action<string>? announce = null) =>
+        LocalServerMigration.ToServiceAsync(Root, Home, _time, Scheduled, Service, _store, () => serviceRunsServers, WaitReady,
+            announce ?? Announce, CancellationToken.None);
 
-    Task<LocalServerMove?> ToTaskAsync() => LocalServerMigration.ToTaskAsync(Home, _time, Scheduled, Service, _store, WaitReady, CancellationToken.None);
+    Task<LocalServerMove?> ToTaskAsync(Action<string>? announce = null) => LocalServerMigration.ToTaskAsync(Home, _time, Scheduled, Service,
+        _store, WaitReady, announce ?? Announce, CancellationToken.None);
 
     [Test]
     public async Task A_server_its_task_runs_moves_to_the_service_running() {
@@ -89,6 +103,63 @@ public class LocalServerMigrationTests {
         await Assert.That(said!.Failed).IsFalse();
         await Assert.That(said.Message).Contains("restarted it");
         await Assert.That(said.Message).Contains("down for 23 seconds");
+    }
+
+    /// <summary>The restart takes about a minute, so the user hears of it before it starts rather than only after.</summary>
+    [Test]
+    public async Task A_running_server_moving_to_the_service_announces_its_restart_before_it_starts() {
+        Installed();
+        Scheduled.Install(Unit);
+
+        await ToServiceAsync();
+
+        await Assert.That(_announced).IsEquivalentTo([LocalServerMigration.MovingToService]);
+        await Assert.That(_upWhenAnnounced).IsTrue();
+    }
+
+    [Test]
+    public async Task A_notice_the_console_cannot_take_does_not_stop_a_move_to_the_service() {
+        Installed();
+        Scheduled.Install(Unit);
+
+        var said = await ToServiceAsync(announce: AnnounceToClosedConsole);
+
+        await Assert.That(said!.Failed).IsFalse();
+        await Assert.That(said.Message).Contains("restarted it");
+        await Assert.That(_store.Current).IsNotNull();
+    }
+
+    [Test]
+    public async Task A_notice_the_console_cannot_take_does_not_stop_a_move_back_to_a_task() {
+        Installed();
+        Service.Install(Unit);
+
+        var said = await ToTaskAsync(AnnounceToClosedConsole);
+
+        await Assert.That(said!.Failed).IsFalse();
+        await Assert.That(said.Message).Contains("restarted it");
+        await Assert.That(_store.Current).IsNull();
+    }
+
+    [Test]
+    public async Task A_stopped_server_moving_to_the_service_announces_nothing() {
+        Installed();
+        Scheduled.Install(Unit);
+        await Scheduled.StopAsync(Unit, CancellationToken.None);
+
+        await ToServiceAsync();
+
+        await Assert.That(_announced).IsEmpty();
+    }
+
+    [Test]
+    public async Task A_server_left_under_its_task_announces_nothing() {
+        Installed();
+        Scheduled.Install(Unit);
+
+        await ToServiceAsync(serviceRunsServers: false);
+
+        await Assert.That(_announced).IsEmpty();
     }
 
     [Test]
@@ -182,6 +253,17 @@ public class LocalServerMigrationTests {
         await Assert.That(said.Message).Contains("down for 23 seconds");
     }
 
+    [Test]
+    public async Task A_running_server_moving_back_to_a_task_announces_its_restart_before_it_starts() {
+        Installed();
+        Service.Install(Unit);
+
+        await ToTaskAsync();
+
+        await Assert.That(_announced).IsEquivalentTo([LocalServerMigration.MovingToTask]);
+        await Assert.That(_upWhenAnnounced).IsTrue();
+    }
+
     /// <summary>The task keeps the server, since the service is going; only the outcome is a failure.</summary>
     [Test]
     public async Task A_server_that_does_not_come_back_under_its_task_fails_the_move() {
@@ -207,6 +289,7 @@ public class LocalServerMigrationTests {
 
         await Assert.That(_log).IsEquivalentTo(["install", "stop"]);
         await Assert.That(_awaited).IsEmpty();
+        await Assert.That(_announced).IsEmpty();
         await Assert.That(said!.Message).Contains("stays stopped");
     }
 
@@ -217,7 +300,7 @@ public class LocalServerMigrationTests {
         _pipe.Answer = _ => null;
         _log.Clear();
 
-        await Assert.ThrowsAsync<LocalLifecycleException>(ToTaskAsync);
+        await Assert.ThrowsAsync<LocalLifecycleException>(() => ToTaskAsync());
 
         await Assert.That(_store.Current!.Stopped).IsFalse();
         await Assert.That(_log).IsEmpty();

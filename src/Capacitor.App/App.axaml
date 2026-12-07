@@ -46,7 +46,7 @@
              every style, and a style closer to the control beats one declared here — which is why
              the resting brush cannot stay behind in the view either. -->
         <Style Selector="Border.attachTarget">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
         </Style>
         <Style Selector="Border.workspaceHeader, Border.subagentHeader">
             <Setter Property="Background" Value="Transparent" />
@@ -86,12 +86,12 @@
             <Setter Property="FocusAdorner" Value="{x:Null}" />
         </Style>
         <Style Selector="ToggleButton.acpOption:checked">
-            <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
         </Style>
         <Style Selector="ToggleButton.acpOption:checked /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
         </Style>
         <Style Selector="Button.acpOption /template/ ContentPresenter#PART_ContentPresenter,
                          ToggleButton.acpOption /template/ ContentPresenter#PART_ContentPresenter">
@@ -103,14 +103,14 @@
                          Button.acpOption:pressed /template/ ContentPresenter#PART_ContentPresenter,
                          ToggleButton.acpOption:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          ToggleButton.acpOption:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapMutedBrush}" />
         </Style>
         <Style Selector="ToggleButton.acpOption:checked /template/ ContentPresenter#PART_ContentPresenter,
                          ToggleButton.acpOption:checked:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          ToggleButton.acpOption:checked:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
         </Style>
         <Style Selector="Button.acpOption:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
                          ToggleButton.acpOption:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
@@ -155,16 +155,17 @@
             <Setter Property="Opacity" Value="{StaticResource KcapDisabledOpacity}" />
         </Style>
         <StyleInclude Source="avares://kcap-desktop/Views/SettingsStyles.axaml" />
+        <!-- The shell's panes take their role colours, shared with Modern (Design/Themes.axaml). -->
         <Style Selector="Window.mainShellWindow, Window.settingsShellWindow, views|WorkspaceView, views|RemoteSessionView">
-            <Setter Property="Background" Value="{StaticResource KcapCanvasBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
         </Style>
         <Style Selector="Grid#LauncherPane">
             <Setter Property="Margin" Value="24,20,24,24" />
         </Style>
         <Style Selector="Border.railChrome">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSidePaneBrush}" />
             <Setter Property="BorderThickness" Value="0,0,1,0" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
         </Style>
         <Style Selector="Border.railFooter">
             <Setter Property="BorderThickness" Value="0,1,0,0" />
@@ -184,10 +185,10 @@
             <Setter Property="Background" Value="Transparent" />
         </Style>
         <Style Selector="Border.workContextChrome">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSidePaneBrush}" />
         </Style>
         <Style Selector="views|WorkContextView Border.card">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="10" />
@@ -205,15 +206,15 @@
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
         </Style>
         <Style Selector="Border.composerBand">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
             <Setter Property="BorderThickness" Value="0,1,0,0" />
         </Style>
         <Style Selector="Border.composerCard">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapComposerBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="10" />
         </Style>
@@ -231,7 +232,7 @@
             <Setter Property="Padding" Value="12,7" />
         </Style>
         <Style Selector="Border.launcherGoalCard">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapComposerBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="12" />
         </Style>
@@ -240,11 +241,11 @@
             <Setter Property="CornerRadius" Value="12" />
         </Style>
         <Style Selector="Border#SearchBackground">
-            <Setter Property="Background" Value="{StaticResource KcapCanvasBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
         </Style>
         <Style Selector="Border.searchModalCard">
             <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
             <Setter Property="BorderThickness" Value="1" />
             <Setter Property="CornerRadius" Value="10" />
         </Style>

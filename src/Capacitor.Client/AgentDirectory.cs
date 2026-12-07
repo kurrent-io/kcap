@@ -63,7 +63,8 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
     readonly IDaemonClientService _local;
     readonly RepoIdentityResolver _repoIdentity;
     readonly Func<string, string> _resolveLocalRepoRoot;
-    readonly string? _localMachineId;
+    readonly Func<string?>? _readLocalMachineId;
+    string? _localMachineId;
     readonly string? _appServerUrl;
     readonly TimeProvider _time;
     // Nothing else need ever change in an idle directory, so expiry is this timer's job alone.
@@ -109,18 +110,20 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
     readonly HashSet<string> _timedSessions = new(StringComparer.Ordinal);
     bool _disposed;
 
+    /// <param name="localMachineId">Reads this machine's id, null until machine.json exists.</param>
     /// <param name="localStarting">The local daemon's process is up but not yet serving its socket.</param>
     /// <param name="resumingAgents">The agent ids the local daemon's resume ledger holds as resuming.</param>
     public AgentDirectory(
             IDaemonClientService local, IRemoteAgentsService remote, IServerLane lane,
             RepoIdentityResolver repoIdentity, Func<string, string> resolveLocalRepoRoot,
-            string? localMachineId, string? appServerUrl, TimeProvider time,
+            Func<string?>? localMachineId, string? appServerUrl, TimeProvider time,
             IServerSessionsService? sessions = null,
             IObservable<bool>? localStarting = null, Func<IReadOnlySet<string>>? resumingAgents = null) {
         _local = local;
         _repoIdentity = repoIdentity;
         _resolveLocalRepoRoot = resolveLocalRepoRoot;
-        _localMachineId = localMachineId;
+        _readLocalMachineId = localMachineId;
+        _localMachineId = localMachineId?.Invoke();
         _appServerUrl = appServerUrl;
         _time = time;
         _sessions = sessions;
@@ -169,8 +172,17 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
         remote.Agents.Connect().ToCollection()
             .Subscribe(items => { lock (_lock) _remoteAgents = [.. items]; Recompute(); })
             .DisposeWith(_subscriptions);
+        // The daemon writes machine.json as it first registers, which can be after the app starts: an id
+        // still missing is read again with each listing, and without it the twin is never proven.
         remote.Daemons
-            .Subscribe(d => { lock (_lock) _daemons = d; Recompute(); })
+            .Subscribe(d => {
+                var machine = _localMachineId ?? _readLocalMachineId?.Invoke();
+                lock (_lock) {
+                    _daemons = d;
+                    _localMachineId = machine;
+                }
+                Recompute();
+            })
             .DisposeWith(_subscriptions);
         // Subscribed before Status so a replayed snapshot's connected flag is overridden when
         // Status is currently Unreachable; on a live Connected event, Snapshots arrives ahead of

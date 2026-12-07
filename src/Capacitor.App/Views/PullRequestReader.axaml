@@ -3,8 +3,7 @@
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
              xmlns:views="clr-namespace:Capacitor.App.Views"
              x:Class="Capacitor.App.Views.PullRequestReader"
-             x:DataType="vm:PullRequestContextViewModel"
-             Background="{StaticResource KcapCanvasBrush}">
+             x:DataType="vm:PullRequestContextViewModel">
     <Grid RowDefinitions="Auto,Auto,*,Auto">
         <StackPanel Margin="24,20,24,0" Spacing="8">
             <Grid ColumnDefinitions="Auto,*,Auto,Auto" ColumnSpacing="10" IsVisible="{Binding HasChoice}">
@@ -87,8 +86,8 @@
                 </TabStrip>
                 <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8" VerticalAlignment="Center" IsVisible="{Binding IsThreads}">
                     <TextBlock Text="Show resolved" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
-                    <ToggleSwitch x:Name="ShowResolvedToggle" Classes="kcapSwitch" IsChecked="{Binding IncludeResolved, Mode=TwoWay}"
-                                  IsEnabled="{Binding CanReveal}" AutomationProperties.Name="Show resolved threads" />
+                    <views:KcapToggleSwitch x:Name="ShowResolvedToggle" Classes="kcapSwitch" IsChecked="{Binding IncludeResolved, Mode=TwoWay}"
+                                            IsEnabled="{Binding CanReveal}" AutomationProperties.Name="Show resolved threads" />
                 </StackPanel>
             </Grid>
         </StackPanel>

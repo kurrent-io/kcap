@@ -2,15 +2,16 @@ kcap setup — Configure server, login, and install hooks
 
 Usage: kcap setup [<tenant>] [options]
 
-On macOS and Windows the desktop app is the easier way to set up. kcap setup
-is for the terminal, and with --no-prompt for scripts, sandboxes and fleets:
-see "Unattended setup" below for both editions.
+On macOS, Windows and Linux the desktop app is the easier way to set up.
+kcap setup is for the terminal, and with --no-prompt for scripts, sandboxes
+and fleets: see "Unattended setup" below for both editions.
 
 A bare kcap setup in a terminal first asks how you want to run kcap, as
 the desktop app does: "For you, locally" runs the local edition (--local,
-Apple silicon Macs and x64 Windows); "For your team, cloud" opens sign-up in
-your browser, where you create the workspace, then discovers it once you press
-Enter; "Already have a workspace?" goes straight to discovery.
+Apple silicon Macs, x64 Windows and x64 Linux); "For your team, cloud"
+opens sign-up in your browser, where you create the workspace, then
+discovers it once you press Enter; "Already have a workspace?" goes
+straight to discovery.
 
 With no <tenant> or --server-url, setup discovers your workspace: it signs you
 in with your organization's single sign-on, then lets you pick from the
@@ -44,7 +45,8 @@ Options:
                               and saves it.
   --local                     Install and start a kcap server on this machine
                               instead of using a hosted workspace (Apple silicon
-                              Macs and x64 Windows). See "Local edition" below.
+                              Macs, x64 Windows and x64 Linux). See "Local
+                              edition" below.
                               Cannot be combined with <tenant>, --server-url, --discover,
                               --org, --slug, --tier, --invite-code, --device,
                               --github or --muse-assistant.
@@ -76,8 +78,9 @@ Options:
                               --json that is a windows_service_declined or
                               windows_service_unavailable line, not a failure.
                               A running server its Scheduled Task had moves to
-                              the service restarted; setup waits until it is
-                              ready again, and fails when it does not come back.
+                              the service restarted; setup says so before it
+                              starts, waits until it is ready again, and fails
+                              when it does not come back.
   --intelligence <answer>     With --local: who runs the server's background
                               model calls (titles, outcomes, evals). claude or
                               codex runs your own agent through this machine's
@@ -352,9 +355,13 @@ changes.
 
 Local edition: `kcap setup --local` runs a kcap server on this machine
 instead of a hosted workspace, then continues with login, hooks and the daemon
-against it. Apple silicon Macs and x64 Windows only for now; on Windows the
-server runs under the kcap-service Windows service when it is installed
-(--windows-service installs it), and otherwise as a per-user Scheduled Task.
+against it. Apple silicon Macs, x64 Windows and x64 Linux only for now. On
+Windows the server runs under the kcap-service Windows service when it is
+installed (--windows-service installs it), and otherwise as a per-user
+Scheduled Task. On Linux it needs systemd, whose user unit runs the server
+while you are logged in, and the ICU library (libicu, which stock Ubuntu
+installs; a minimal container may not have it). The musl builds of kcap
+cannot install it.
 The first version is for a
 machine with one user: on a shared machine, other OS users can open the web UI
 and act as its admin, so setup asks you to confirm that and the install itself
@@ -520,3 +527,8 @@ Legacy:
           skip    → alias for --skip-claude-hooks
         New scripts should use --skip-claude-hooks / --skip-codex-hooks. For
         project-scope installs, prefer `kcap plugin install --project`.
+
+On a machine whose settings are managed by your organization (see `kcap help config`),
+setup lists the managed keys, uses the managed server address whatever --server-url
+says, imports or skips past sessions as import_past_sessions decides, and leaves the
+git hook out, removing one it finds, when git_hook is false.

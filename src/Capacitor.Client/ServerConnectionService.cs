@@ -526,6 +526,13 @@ public sealed class ServerConnectionService : IServerLane, ILaunchClient, IAsync
         }
     }
 
+    /// The HTTP read behind <see cref="GetLaunchFailureDetailsAsync"/>, set by the host once its
+    /// authenticated client exists; without one the lane has no details to offer.
+    public Func<string, CancellationToken, Task<string?>>? LaunchFailureDetailsFetch { get; set; }
+
+    public async Task<string?> GetLaunchFailureDetailsAsync(string agentId, CancellationToken ct) =>
+        LaunchFailureDetailsFetch is { } fetch ? await fetch(agentId, ct).ConfigureAwait(false) : null;
+
     /// A hung call would leave the hand-off composer checking for as long as it hangs.
     static readonly TimeSpan LaunchFeaturesTimeout = TimeSpan.FromSeconds(10);
 

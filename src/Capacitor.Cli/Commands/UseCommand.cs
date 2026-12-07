@@ -29,6 +29,12 @@ public sealed class UseCommand(ConfigRoot config, WorkingDirectory workdir, Toke
     ) {
         var selectsGlobally = global || repoPath is null;
 
+        if (config.Managed.Load().ActiveProfile is { } managed) {
+            await Console.Error.WriteLineAsync(
+                $"The active profile is managed by your organization ('{managed}'), so it cannot be changed here.");
+            return 1;
+        }
+
         // The outgoing active profile's legacy credential is settled before the name it follows moves.
         if (selectsGlobally) {
             if (!ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(config), out var before)) {

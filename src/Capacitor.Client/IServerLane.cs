@@ -41,6 +41,9 @@ public interface IServerLane {
     Task<IReadOnlyList<Capacitor.Remote.Models.DaemonInfo>?> GetConnectedDaemonsAsync(CancellationToken ct);
     /// Null when the lane has no live connection right now, or the call failed.
     Task<IReadOnlyList<Capacitor.Remote.Models.DaemonAccountsDto>?> GetDaemonAccountsAsync(CancellationToken ct);
+    /// The log lines behind a launch failure, served only to the user who launched the agent. Null when
+    /// there are none, the caller is not that user, or the call failed.
+    Task<string?> GetLaunchFailureDetailsAsync(string agentId, CancellationToken ct);
     Task<HubCallOutcome> RequestStopAgentAsync(string agentId, CancellationToken ct);
     Task<HubCallOutcome> SubscribeToChatAsync(string sessionId, CancellationToken ct);
     Task<HubCallOutcome> UnsubscribeFromChatAsync(string sessionId, CancellationToken ct);

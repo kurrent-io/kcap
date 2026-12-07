@@ -40,6 +40,8 @@ public sealed class BackdropBlur : Control {
     public static readonly StyledProperty<CornerRadius> CornerRadiusProperty =
         AvaloniaProperty.Register<BackdropBlur, CornerRadius>(nameof(CornerRadius));
 
+    const string WorkspaceBrushKey = "KcapReadingPaneBrush";
+
     public static readonly StyledProperty<double> TintOpacityProperty =
         AvaloniaProperty.Register<BackdropBlur, double>(nameof(TintOpacity), 0.68);
 
@@ -85,10 +87,15 @@ public sealed class BackdropBlur : Control {
 
         var dark = ActualThemeVariant == ThemeVariant.Dark;
         var kind = Kind;
-        var sourceKey = dark
-            ? (UseCanvasInDark ? "KcapCanvasBrush" : "KcapSurfaceBrush")
-            : (kind == BackdropBlurKind.Card ? "KcapSurfaceBrush" : "KcapCanvasBrush");
-        var baseColor = this.TryFindResource(sourceKey, out var found) && found is ISolidColorBrush brush
+        // Every header and composer edge sits on a Modern workspace island, so it tints with that island's own colour.
+        // Theme-dictionary entries resolve only for a named variant, hence ActualThemeVariant.
+        var sourceKey = kind != BackdropBlurKind.Card && !(dark && UseCanvasInDark)
+                && this.TryFindResource(WorkspaceBrushKey, ActualThemeVariant, out _)
+            ? WorkspaceBrushKey
+            : dark
+                ? (UseCanvasInDark ? "KcapCanvasBrush" : "KcapSurfaceBrush")
+                : (kind == BackdropBlurKind.Card ? "KcapSurfaceBrush" : "KcapCanvasBrush");
+        var baseColor = this.TryFindResource(sourceKey, ActualThemeVariant, out var found) && found is ISolidColorBrush brush
             ? brush.Color
             : dark ? Color.FromRgb(0x20, 0x21, 0x23) : Colors.White;
         if (dark && UseCanvasInDark && kind == BackdropBlurKind.Card) {

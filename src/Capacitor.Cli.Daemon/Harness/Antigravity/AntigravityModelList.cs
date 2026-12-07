@@ -35,7 +35,7 @@ internal sealed partial class AntigravityModelList(
     public IReadOnlyList<string> FingerprintPaths => [];
 
     public IReadOnlyList<VendorModelOption>? Parse(string stdout) {
-        var models = new List<VendorModelOption>();
+        var rows = new List<(string Id, string Label)>();
         foreach (var raw in stdout.Split('\n')) {
             // Only the end is trimmed: a row that starts with a separator has an empty id column.
             var line  = raw.TrimEnd();
@@ -43,10 +43,9 @@ internal sealed partial class AntigravityModelList(
             var id    = (split.Success ? line[..split.Index] : line).Trim();
             var label = split.Success ? line[(split.Index + split.Length)..].Trim() : "";
             if (id.Length == 0 || id.Any(char.IsWhiteSpace)) continue;
-            if (models.Any(m => m.Value == id)) continue;
-            models.Add(new(id, label.Length > 0 ? label : id));
+            rows.Add((id, label.Length > 0 ? label : id));
         }
-        return models.Count == 0 ? null : models;
+        return rows.Count == 0 ? null : AntigravityModelIds.Group(rows);
     }
 
     /// <summary>A single space is never a column break: progress and error text is ordinary prose.</summary>

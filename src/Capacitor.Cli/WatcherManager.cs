@@ -873,7 +873,7 @@ public sealed partial class WatcherManager(
                 if (newLines.Count > 0)
                     route ??= TranscriptPost.RouteAsync(
                         new IngestCapability(httpClient, Url!, time, IngestCapability.DrainBudget), vendor, sessionId, agentId, transcriptPath, startLine,
-                        DrainReplayBudget, ReplayCapture.With(redaction.Redact), time, CancellationToken.None);
+                        DrainReplayBudget, ReplayCapture.AsHeld(redaction.Redact, time), time, CancellationToken.None);
 
                 var canonical = route is null ? null : await route;
 
@@ -914,13 +914,25 @@ public sealed partial class WatcherManager(
         }
     }
 
-    /// <summary>Waits for the holder inside what is left of <see cref="FinishSourceBudget"/>. Short of finding nothing
-    /// listening, the hook drains nothing: the source is the daemon's, which finishes it whether or not anyone is still
-    /// waiting.</summary>
+    /// <summary>Asks the daemon beating its claim on a terminal session's own source for its final drain, for a hook that
+    /// then sends what is left itself and posts the session's end. Naming no process, the hook is taken for the run's own,
+    /// and the daemon leaves the end to it. Waits no longer than <paramref name="within"/>; the daemon finishes whether or
+    /// not anyone is still waiting.</summary>
+    public async Task FinishWithDaemonAsync(string sessionId, string transcriptPath, string vendor, TimeSpan within) {
+        var key = new RecordingSource(sessionId, null, transcriptPath, vendor, null).Key;
+
+        if (within > TimeSpan.Zero && _claims.Read(key) is RecorderClaimState.DaemonFresh)
+            await AskDaemonToFinishAsync(key, _claims.Holder(key), sessionId, from: null, within);
+    }
+
+    /// <summary>Waits for the holder inside what is left of <see cref="FinishSourceBudget"/>, and no longer than
+    /// <paramref name="within"/>. Short of finding nothing listening, the hook drains nothing: the source is the daemon's,
+    /// which finishes it whether or not anyone is still waiting.</summary>
     /// <param name="from">Told only to the holder of a terminal claim. A daemon from before terminal sessions holds only
     /// hosted claims, and reads a finish naming a process as a key it doesn't hold.</param>
-    async Task<RecordingFinish> AskDaemonToFinishAsync(string key, string? holder, string sessionId, ProcessIncarnation? from) {
-        using var budget = new CancellationTokenSource(FinishWait(), time);
+    async Task<RecordingFinish> AskDaemonToFinishAsync(string key, string? holder, string sessionId, ProcessIncarnation? from, TimeSpan? within = null) {
+        var       wait   = FinishWait();
+        using var budget = new CancellationTokenSource(within is { } cap && cap < wait ? cap : wait, time);
 
         try {
             var finish = await _daemonRecording.FinishSourceAsync(key, holder, _claims.IsTerminal(key) ? from : null, budget.Token).WaitAsync(budget.Token);

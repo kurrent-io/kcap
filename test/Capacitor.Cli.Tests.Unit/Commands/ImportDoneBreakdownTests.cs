@@ -448,4 +448,22 @@ public class ImportDoneBreakdownTests {
 
         await Assert.That(resolved).IsEqualTo(ImportOutcome.Loaded);
     }
+    /// <summary>A resumed session still being written is neither imported nor failed: the per-source row counts it
+    /// apart, and a re-run is not offered for it.</summary>
+    [Test]
+    public async Task A_session_still_being_written_is_counted_apart_from_failures() {
+        var classifications = new[] {
+            Cls("a", HarnessId.Claude, ImportCommand.ClassificationStatus.Partial),
+            Cls("b", HarnessId.Claude, ImportCommand.ClassificationStatus.Partial),
+            Cls("c", HarnessId.Claude, ImportCommand.ClassificationStatus.New),
+        };
+
+        var counts = ImportCommand.ComputePerSourceFinalCounts(
+            classifications, imported: 1, routedOutcomes: null, resumed: 1, active: 1);
+
+        await Assert.That(counts.Active).IsEqualTo(1);
+        await Assert.That(counts.Errored).IsEqualTo(1);
+        await Assert.That(counts.Failed).IsEqualTo(1);
+        await Assert.That(counts.Total).IsEqualTo(classifications.Length);
+    }
 }

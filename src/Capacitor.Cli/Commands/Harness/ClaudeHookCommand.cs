@@ -473,6 +473,10 @@ public sealed class ClaudeHookCommand(
         // stores it; the daemon matches the two exactly.
         var subagentId = agentId?.Replace("-", "");
 
+        // A mod's own call tells the daemon nothing about the agent: relayed, it would show an idle agent working, and
+        // its completion, matched by name and input, would withdraw the agent's own prompt for an identical call.
+        var agentsCall = !ClaudePluginToolCall.Is(toolUseId);
+
         // Retiring a held prompt goes first: it and the heartbeat below share this hook's budget
         // and each post caps at 1s, so a wedged bridge must not let the heartbeat starve the notice
         // that frees a prompt the daemon still holds — a stale subagent count instead recovers by
@@ -480,7 +484,7 @@ public sealed class ClaudeHookCommand(
         // Claude's permission prompt carries no tool id; a finished turn covers a terminal deny,
         // which runs no tool; a finished subagent covers its own prompts, since the parent's turn
         // ending says nothing about a background subagent's.
-        if (command is "post-tool-use" or "post-tool-use-failure" && toolUseId is not null)
+        if (command is "post-tool-use" or "post-tool-use-failure" && toolUseId is not null && agentsCall)
             await DaemonBridgeRelay.NotifyToolSettledAsync(hosted, "claude", sessionId, cwd, toolUseId, subagentId, budget, toolName, toolInput,
                 clock.Time.GetUtcNow().ToUnixTimeMilliseconds());
 
@@ -495,11 +499,11 @@ public sealed class ClaudeHookCommand(
         // A subagent's hook (agent_id set) runs with the parent's environment but is not the
         // parent's turn: it reports the subagent alive or gone and never touches the parent's
         // wait — a background subagent must not clear a wait the parent just began.
-        if (subagentId is not null)
+        if (agentsCall && subagentId is not null)
             await DaemonBridgeRelay.NotifySubagentAsync(
                 hosted, "claude", sessionId, cwd, subagentId, live: command != "subagent-stop",
                 clock.Time.GetUtcNow().ToUnixTimeMilliseconds(), budget);
-        else if (command switch { "stop" => true, "user-prompt-submit" or "pre-tool-use" => false, _ => (bool?) null } is { } waiting)
+        else if (agentsCall && command switch { "stop" => true, "user-prompt-submit" or "pre-tool-use" => false, _ => (bool?) null } is { } waiting)
             await DaemonBridgeRelay.NotifyInputWaitAsync(hosted, "claude", sessionId, cwd, waiting, budget);
         HookTiming.Mark("daemon-relay");
 

@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Runtime.Versioning;
 using Capacitor.App.Services.CliAdoption;
 using Capacitor.Cli.Core;
@@ -47,7 +48,7 @@ public class AdoptionPathStepTests {
     };
 
     Built Build(Func<string?> loginKcap, IReadOnlyList<string> stable, Func<string, ShimResult>? shim = null) {
-        var config    = new ConfigRoot(Tmp.CreateDir("config"));
+        var config    = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var store     = new AdoptionRecordStore(config);
         var inventory = new AdoptedLinkInventory(config);
         var probe     = new FakeLoginShellProbe { KcapPathFreshBehavior = _ => Task.FromResult(loginKcap()) };

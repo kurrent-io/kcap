@@ -749,7 +749,14 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
 
     static void Log(string note) => Console.Error.WriteLine($"kcap: remote chat: {note}");
 
-    public void HandDraftTo(AgentOrigin origin) => _drafts?.Move(AgentOrigin.Remote, origin, AgentId);
+    public void HandDraftTo(AgentOrigin origin) {
+        if (_drafts is null) return;
+        // Taken before the move: the move tells this composer its draft is gone, and an emptied box no longer names
+        // the send it showed, so the send's text would land in the moved draft twice.
+        var (sends, inComposer) = Chat.TakeUnconfirmedSends();
+        _drafts.Move(AgentOrigin.Remote, origin, AgentId);
+        _drafts.Return(origin, AgentId, sends, inComposer);
+    }
 
     /// The server keeps a subagent's events on a stream of its own, which only its events route serves.
     void OpenSubagent(RunRow row) {

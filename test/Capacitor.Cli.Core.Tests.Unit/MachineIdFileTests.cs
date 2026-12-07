@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 namespace Capacitor.Cli.Core.Tests.Unit;
 
 /// <summary>
@@ -62,7 +63,7 @@ public class MachineIdFileTests {
         var unreadable = 0;
 
         for (var round = 0; round < rounds; round++) {
-            var root = new ConfigRoot(Config.CreateDir($"r{round}"));
+            var root = new ConfigRoot(Config.CreateDir($"r{round}"), ManagedSource.None);
             var path = root.Path("machine.json");
             var done = 0;
 

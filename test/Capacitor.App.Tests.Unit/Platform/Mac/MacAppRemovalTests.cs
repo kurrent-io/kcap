@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Runtime.Versioning;
 using Capacitor.App.Platform.Mac;
 using Capacitor.Cli.Core;
@@ -94,7 +95,7 @@ public class MacAppRemovalTests {
     public async Task An_adopted_link_goes_after_the_cli_deleted_the_inventory() {
         var bundle = Bundle();
         var home   = new UserHome(Tmp.CreateDir("home"));
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var link   = Path.Combine(Tmp.CreateDir("nvm-bin"), "kcap");
         File.CreateSymbolicLink(link, Path.Combine(bundle, "Contents", "MacOS", "kcap"));
         new AdoptedLinkInventory(config).Add(link);

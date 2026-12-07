@@ -93,6 +93,9 @@ public sealed class FakeServerLane : IServerLane {
     public Task<IReadOnlyList<DaemonInfo>?> GetConnectedDaemonsAsync(CancellationToken ct) => DaemonsHandler();
     public Task<IReadOnlyList<DaemonAccountsDto>?> GetDaemonAccountsAsync(CancellationToken ct) => DaemonAccountsHandler();
 
+    public Func<string, Task<string?>> LaunchFailureDetailsHandler { get; set; } = _ => Task.FromResult<string?>(null);
+    public Task<string?> GetLaunchFailureDetailsAsync(string agentId, CancellationToken ct) => LaunchFailureDetailsHandler(agentId);
+
     public Task<HubCallOutcome> RequestStopAgentAsync(string agentId, CancellationToken ct) {
         Append(ref _calls, $"stop:{agentId}");
         Append(ref _stops, agentId);

@@ -59,7 +59,7 @@ sealed class DaemonServiceCommands(
             if (elevated != 0) return await ElevationFailedAsync(elevated, "install");
 
             // The daemon still moves when the server did not come back; the exit says the server did not.
-            var moved = await LocalEdition.LocalServerMigration.ToServiceAsync(Core.LocalEdition.LocalRoot.FromEnvironment(home), home, time);
+            var moved = await LocalEdition.LocalServerMigration.ToServiceAsync(Core.LocalEdition.LocalRoot.FromEnvironment(home), home, time, Console.Out.WriteLine);
             await ReportServerMoveAsync(moved);
             serverMoveFailed = moved is { Failed: true };
         }
@@ -146,7 +146,7 @@ sealed class DaemonServiceCommands(
         // Before anything else: the service is not removed from under a server it still runs.
         LocalEdition.LocalServerMove? moved;
         try {
-            moved = await LocalEdition.LocalServerMigration.ToTaskAsync(home, time);
+            moved = await LocalEdition.LocalServerMigration.ToTaskAsync(home, time, Console.Out.WriteLine);
         } catch (Exception ex) when (ex is Core.LocalEdition.LocalLifecycleException or IOException or UnauthorizedAccessException) {
             await Console.Error.WriteLineAsync($"The local server could not be moved off kcap-service: {ex.Message}. The Windows service was not changed.");
             return 1;
@@ -1698,7 +1698,7 @@ sealed class DaemonServiceCommands(
     static string? BakedProfileServerUrl(IReadOnlyDictionary<string, string> env, string? profile, ConfigRoot root) {
         if (string.IsNullOrEmpty(profile)) return null;
         try {
-            var config = ConfigMutator.LoadPure(UnitIdentity.ConfigPathFromUnitEnv(env, root));
+            var config = root.Managed.Load().Apply(ConfigMutator.LoadPure(UnitIdentity.ConfigPathFromUnitEnv(env, root)));
             return config.Profiles.TryGetValue(profile, out var p) ? p.ServerUrl : null;
         } catch {
             return null;

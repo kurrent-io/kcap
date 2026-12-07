@@ -127,6 +127,30 @@ public class LocalControlHelloTests {
         await Assert.That(ready.Capabilities).IsEquivalentTo(LocalControlCapabilities.Current);
     }
 
+    /// <summary>The live server waits for the boot's resume ledger before it answers: a snapshot served earlier would
+    /// omit the agents the daemon is about to resume. A hello that accepts a starting daemon is still told it is starting.</summary>
+    [Test]
+    public async Task A_held_hand_over_keeps_the_socket_starting_until_the_resume_ledger_loads() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var starting  = BindStarting("hello-ledger", cts.Token);
+        await using var fixture = starting.Fixture;
+        var ledgerLoaded = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        starting.Listener.HoldHandOverUntil(ledgerLoaded.Task);
+
+        await fixture.StartServerAsync(cts.Token, socket: starting.Socket, starting: starting.Listener);
+        var held = AskAsync(starting.Socket.Path, new LocalFrame(FrameType.Hello), cts.Token);
+        await Task.Delay(200, cts.Token);
+        await Assert.That(held.IsCompleted).IsFalse();
+        var stillStarting = Reply(await AskAsync(starting.Socket.Path, LocalFrame.HelloJson(FrameType.Hello, AcceptsStarting), cts.Token));
+        await Assert.That(stillStarting.Starting == true).IsTrue();
+
+        ledgerLoaded.SetResult();
+
+        var answered = Reply(await held.WaitAsync(TimeSpan.FromSeconds(5), cts.Token));
+        await Assert.That(answered.Starting).IsNull();
+        await Assert.That(answered.Capabilities).IsEquivalentTo(LocalControlCapabilities.Current);
+    }
+
     [Test]
     public async Task Hello_with_client_info_gets_a_reply_naming_version_name_and_capabilities() {
         await RunAsync("hello-a", async (h, ct) => {

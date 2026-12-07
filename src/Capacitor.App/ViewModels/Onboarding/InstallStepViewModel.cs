@@ -1,5 +1,6 @@
 using System.ComponentModel;
 using System.Reactive;
+using System.Runtime.InteropServices;
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.LocalEdition;
@@ -401,23 +402,24 @@ public sealed class InstallStepViewModel : ReactiveObject, IWizardStep {
         }
         if (repair is ClientRepairOutcome.Failed failed)
             Console.Error.WriteLine($"kcap app: could not update the older copy at {failed.Path}: {SecretRedactor.RedactLine(failed.Reason)}");
-        if (!repair.Ready) ClientProblem = ProblemText(repair, OperatingSystem.IsWindows());
+        if (!repair.Ready) ClientProblem = ProblemText(repair, LocalClientFloor.CurrentOs);
 
         return repair.Ready;
     }
 
-    internal static string ProblemText(ClientRepairOutcome outcome, bool windows) => outcome switch {
+    internal static string ProblemText(ClientRepairOutcome outcome, OSPlatform os) => outcome switch {
         ClientRepairOutcome.Cancelled c =>
             $"An older kcap at {c.Path} has to be updated before kcap can install, and macOS needs your password to do it. Try again to update it.",
         // A Windows install of the app is updated in place, never moved aside.
-        ClientRepairOutcome.OldApp a when windows =>
+        ClientRepairOutcome.OldApp a when os == OSPlatform.Windows =>
             $"The kcap app installed at {a.Path} is an older version. Update the kcap app, then try again.",
         ClientRepairOutcome.OldApp a =>
             $"An older copy of the kcap app is at {a.Path}. Move it to the Trash, then try again.",
         ClientRepairOutcome.Unrepairable u =>
             $"An older kcap at {u.Path} comes first on PATH, and setup can't update it. Update or remove it, then try again.",
+        // Only Windows and Linux have a floor above the local rules, which npm's newest release can fall short of.
         ClientRepairOutcome.StillOld s =>
-            $"npm updated the kcap at {s.Path}{(s.Version is { } v ? $" to {v.Split('+')[0]}" : "")}, but that version can't run the local edition on Windows yet. Remove it, or take its folder off PATH, then try again.",
+            $"npm updated the kcap at {s.Path}{(s.Version is { } v ? $" to {v.Split('+')[0]}" : "")}, but that version can't run the local edition on {(os == OSPlatform.Windows ? "Windows" : "Linux")} yet. Remove it, or take its folder off PATH, then try again.",
         ClientRepairOutcome.Failed f =>
             $"kcap couldn’t update the older copy at {f.Path}. Check that you can modify it, then try again.",
         _ => OldClientText,

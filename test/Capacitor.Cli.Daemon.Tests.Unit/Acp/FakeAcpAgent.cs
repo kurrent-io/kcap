@@ -564,8 +564,9 @@ public sealed class FakeAcpAgent : IAsyncDisposable {
             return;
         }
 
+        // A held response ends with the fake's own shutdown rather than writing to a connection already torn down.
         if (HoldSetConfigOptionResponse is { } gate)
-            await gate.Task.ConfigureAwait(false);
+            await gate.Task.WaitAsync(ct).ConfigureAwait(false);
 
         var value = @params is { } p && p.TryGetProperty("value", out var valueEl) ? valueEl.GetString() ?? "" : "";
 

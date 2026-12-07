@@ -21,7 +21,7 @@ if [ "${#matches[@]}" -ne 1 ]; then
 fi
 src="${matches[0]}"
 
-pin=$(grep -E "\[\"$rid\"\]" "$here/../src/Capacitor.Cli/Commands/SqliteNativeResolver.cs" \
+pin=$(grep -E "\[\"$rid\"\]" "$here/../src/Capacitor.Cli.Sqlite/SqliteNativeResolver.cs" \
       | grep -oE '[0-9a-f]{64}' | head -1 || true)
 [ -n "$pin" ] || { echo "::error::no SqliteNativeResolver pin found for $rid"; exit 1; }
 actual="$(sha256_of "$src")"

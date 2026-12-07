@@ -3,8 +3,7 @@
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
              xmlns:views="clr-namespace:Capacitor.App.Views"
              x:Class="Capacitor.App.Views.ArtefactsView"
-             x:DataType="vm:ArtefactsTabViewModel"
-             Background="{StaticResource KcapCanvasBrush}">
+             x:DataType="vm:ArtefactsTabViewModel">
     <UserControl.Styles>
         <Style Selector="Button.artefactRow">
             <Setter Property="Background" Value="Transparent" />

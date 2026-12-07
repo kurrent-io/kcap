@@ -205,6 +205,9 @@ internal static class AntigravityNdjson {
 /// on that one <see cref="Flush"/> call, call before result.
 /// </summary>
 internal sealed class AntigravityStepAccumulator {
+    /// <summary>The result of a call the user interrupted: the server reads this marker as an interrupt, not a failure.</summary>
+    internal const string InterruptedResult = "[Request interrupted by user for tool use]";
+
     sealed class StepBuffer {
         public readonly StringBuilder Text = new();
         public string?  StepType;
@@ -315,6 +318,22 @@ internal sealed class AntigravityStepAccumulator {
         if (done is not null) foreach (var index in done) _steps.Remove(index);
 
         return envelopes ?? [];
+    }
+
+    /// <summary>Settles every call still running as interrupted, for a turn whose process was killed under it.</summary>
+    public IReadOnlyList<AcpEventEnvelope> SettleOpenCalls() {
+        var open = _steps.Where(s => s.Value is { IsTool: true, ToolCallEmitted: true } && s.Value.State is not ("DONE" or "ERROR"))
+                         .Select(s => s.Key)
+                         .OrderBy(k => k)
+                         .ToList();
+
+        foreach (var index in open) _steps.Remove(index);
+
+        return [.. open.Select(index => new AcpEventEnvelope(
+            Kind: AcpEventKind.ToolResult,
+            ToolCallId: index.ToString(),
+            ToolResult: InterruptedResult,
+            ToolIsError: true))];
     }
 
     // Every terminal tool step settles its call, even one that reported no output: an unsettled call

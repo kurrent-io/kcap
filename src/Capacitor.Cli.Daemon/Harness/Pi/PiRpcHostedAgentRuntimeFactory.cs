@@ -188,7 +188,8 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
                 time,
                 readyDeadline: readyDeadline,
                 journal: ctx.Journal,
-                requestInteraction: requestInteraction);
+                requestInteraction: requestInteraction,
+                reopened: ctx.ResumeSessionId is { Length: > 0 });
         } catch {
             // Construction itself failing (it should not, in practice) still leaves a spawned child —
             // no orphan pi processes.

@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Net;
 using System.Text.Json;
 using Capacitor.Cli.Core;
@@ -27,7 +28,7 @@ public class GrokBotWatcherTests {
     readonly List<string> _log = [];
 
     GrokBotWatcher Watcher(Server server, TimeProvider? time = null, Func<string, int, RedactionOutcome>? redaction = null, string url = "https://acme.kcap.ai/") => new(
-        new ConfigRoot(Tmp.PathTo("config")), Resolutions.Of(new() { ServerUrl = url, DefaultVisibility = "org_public" }),
+        new ConfigRoot(Tmp.PathTo("config"), ManagedSource.None), Resolutions.Of(new() { ServerUrl = url, DefaultVisibility = "org_public" }),
         new UserHome(Tmp.PathTo("home")), new FixedCapacitorHttpClient(background: server), time ?? TimeProvider.System) { Redaction = redaction };
 
     /// <summary>A store holding one chat of two entries, both far older than the gap.</summary>

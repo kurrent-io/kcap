@@ -73,6 +73,17 @@ public sealed class TokenStore(
     string LegacyTokenPath { get; } = config.Path("tokens.json");
     string TokenDir        { get; } = config.Path("tokens");
 
+    /// <summary>Whether <paramref name="profile"/> can name a profile: it becomes a file name here, so it
+    /// cannot be empty, "." or "..", or hold a path separator or other character a file name cannot.</summary>
+    public static bool IsValidProfileName(string profile) {
+        try {
+            ValidateProfileName(profile);
+            return true;
+        } catch (ArgumentException) {
+            return false;
+        }
+    }
+
     static void ValidateProfileName(string profile) {
         if (string.IsNullOrWhiteSpace(profile)) {
             throw new ArgumentException("Profile name must not be empty.", nameof(profile));

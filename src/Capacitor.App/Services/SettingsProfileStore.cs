@@ -14,7 +14,7 @@ public sealed class SettingsProfileStore(ConfigRoot config, string profileName, 
     }
 
     public Profile LoadProfile() {
-        if (!ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(config), out var current))
+        if (!ConfigMutator.TryLoadEffective(config, out var current))
             throw new InvalidOperationException("Could not read the profile settings.");
         return Profile(current);
     }
@@ -22,7 +22,7 @@ public sealed class SettingsProfileStore(ConfigRoot config, string profileName, 
     /// <param name="keepVisibility">Leaves the audience on disk as it is now, whatever this page last read.</param>
     public Task SaveCaptureAsync(Profile values, CancellationToken ct, bool keepVisibility = false) =>
         ConfigMutator.MutateStrictAsync(config, current => {
-            var profile = Profile(current);
+            var profile = Writable(current);
             return current with {
                 Profiles = new Dictionary<string, Profile>(current.Profiles) {
                     [profileName] = profile with {
@@ -38,7 +38,7 @@ public sealed class SettingsProfileStore(ConfigRoot config, string profileName, 
 
     public Task SaveGrokBotRecordAsync(bool record, CancellationToken ct) =>
         ConfigMutator.MutateStrictAsync(config, current => {
-            var profile = Profile(current);
+            var profile = Writable(current);
             return current with {
                 Profiles = new Dictionary<string, Profile>(current.Profiles) {
                     [profileName] = profile with { GrokBot = (profile.GrokBot ?? new GrokBotSettings()) with { Record = record } }
@@ -66,7 +66,7 @@ public sealed class SettingsProfileStore(ConfigRoot config, string profileName, 
 
     Task SaveAsync(Func<DaemonSettings, DaemonSettings> update, CancellationToken ct) =>
         ConfigMutator.MutateStrictAsync(config, current => {
-            var profile = Profile(current);
+            var profile = Writable(current);
             return current with {
                 Profiles = new Dictionary<string, Profile>(current.Profiles) {
                     [profileName] = profile with { Daemon = update(profile.Daemon ?? new DaemonSettings()) }
@@ -82,6 +82,13 @@ public sealed class SettingsProfileStore(ConfigRoot config, string profileName, 
         InvalidOperationException { Message: ProfileChangedMessage } => ProfileChangedMessage,
         _ => fallback,
     };
+
+    /// <summary>The user's own entry for the profile, after checking the bound server against the effective one: a
+    /// managed server_url differs from what the user wrote, and a managed-only profile has no entry yet.</summary>
+    Profile Writable(ProfileConfig current) {
+        Profile(config.Managed.Load().Apply(current));
+        return current.Profiles.TryGetValue(profileName, out var own) ? own : new Profile();
+    }
 
     Profile Profile(ProfileConfig current) {
         if (!current.Profiles.TryGetValue(profileName, out var profile) ||
