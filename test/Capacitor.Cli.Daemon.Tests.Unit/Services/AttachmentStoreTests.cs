@@ -8,6 +8,7 @@ public class AttachmentStoreTests {
 
     [Test]
     public async Task Directory_is_hashed_under_the_state_dir_and_removed_without_following_links() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         var store = new AttachmentStore(Tmp.Path);
         var dir = store.DirectoryFor("agent-1");
         await Assert.That(dir).IsEqualTo(Tmp.PathTo("attachments", AgentFileNames.For("agent-1")));
