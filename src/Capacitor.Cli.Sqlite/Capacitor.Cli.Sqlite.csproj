@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+    <PropertyGroup>
+        <TargetFramework>net11.0</TargetFramework>
+        <IsAotCompatible>true</IsAotCompatible>
+        <IsTrimmable>true</IsTrimmable>
+    </PropertyGroup>
+    <ItemGroup>
+        <InternalsVisibleTo Include="Capacitor.Cli.Sqlite.Tests.Unit" />
+    </ItemGroup>
+    <ItemGroup>
+        <ProjectReference Include="..\Capacitor.Cli.Core\Capacitor.Cli.Core.csproj" />
+    </ItemGroup>
+    <ItemGroup>
+        <!-- Both providers and no bundle: the daemon picks one per platform, and the CLI adds the e_sqlite3 bundle
+             itself. Neither ships a native engine from here. -->
+        <PackageReference Include="Microsoft.Data.Sqlite.Core" />
+        <PackageReference Include="SQLitePCLRaw.core" />
+        <PackageReference Include="SQLitePCLRaw.provider.e_sqlite3" />
+        <PackageReference Include="SQLitePCLRaw.provider.sqlite3" />
+    </ItemGroup>
+</Project>

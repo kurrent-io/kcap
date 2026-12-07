@@ -53,6 +53,16 @@ public sealed class SessionRuns(TimeProvider time) {
 
     public int Count(RunState state) => _counts[(int)state];
 
+    /// Set once the owner has folded the transcript it read; until then an empty set of rows says
+    /// nothing about what the session is running.
+    public bool Seeded { get; private set; }
+
+    public void MarkSeeded() {
+        if (Seeded) return;
+        Seeded = true;
+        Changed?.Invoke();
+    }
+
     /// Raised after any call that changed how many rows present any one state, or how many running
     /// rows are in the background.
     public event Action? Changed;

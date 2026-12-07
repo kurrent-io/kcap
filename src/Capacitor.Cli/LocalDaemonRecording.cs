@@ -14,16 +14,14 @@ namespace Capacitor.Cli;
 public sealed class LocalDaemonRecording(
         DaemonStore store, HostedAgent hosted, string? daemonName, TerminalHandOff? terminal = null, TimeProvider? time = null) : IDaemonRecordingClient {
     public Task<RecordingHandOver> TryRecordAsync(RecordingSource source, bool skipTitle, int? follows, CancellationToken ct) {
-        if (source.Vendor != "claude") return Task.FromResult(RecordingHandOver.Unanswered);
-
         if (hosted.AgentId is { } agentId) {
-            return daemonName is { Length: > 0 } name
+            return source.Vendor == "claude" && daemonName is { Length: > 0 } name
                 ? RecordingIpc.RecordAsync(store, name, new RecordSourceDto(agentId, source.SessionId, source.AgentId, source.TranscriptPath, source.Vendor, source.Cwd, skipTitle), ct)
                 : Task.FromResult(RecordingHandOver.Unanswered);
         }
 
         // A hosted run that names no agent isn't a terminal session, and gets a watcher like any source no daemon takes.
-        if (hosted.IsHosted || terminal is null) return Task.FromResult(RecordingHandOver.Unanswered);
+        if (hosted.IsHosted || terminal is null || !TerminalHandOff.Takes(source)) return Task.FromResult(RecordingHandOver.Unanswered);
 
         // Every terminal session's start comes through here, so a daemon with recording off costs it no socket I/O.
         if (!DaemonRecordingMarker.Exists(store, terminal.DaemonName)) return Task.FromResult(RecordingHandOver.Declined);

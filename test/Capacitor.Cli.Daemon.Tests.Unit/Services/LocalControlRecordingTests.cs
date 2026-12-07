@@ -13,11 +13,14 @@ using Microsoft.Extensions.Time.Testing;
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 
 /// <summary>A terminal session's hook handing its session to the daemon. There is no agent to tie the session to, so the
-/// daemon holds what the hook resolved against its own: profile, server, config and claims directories, the Claude
-/// projects the transcript sits in, and a Claude process still running. Whatever fails, the answer is a refusal, and the
-/// hook starts a watcher.</summary>
+/// daemon holds what the hook resolved against its own: profile, server, config and claims directories, where the vendor
+/// keeps the transcript, and the agent's process still running. Whatever fails, the answer is a refusal, and the hook
+/// starts a watcher.</summary>
 public class LocalControlRecordingTests {
     const string Session = "0123456789abcdef0123456789abcdef";
+
+    // Cursor names a transcript by the dashed id its hook sends without dashes.
+    static readonly string Dashed = Guid.ParseExact(Session, "N").ToString("D");
 
     static readonly ProcessIncarnation Claude = new(4242, "test:claude");
 
@@ -68,6 +71,19 @@ public class LocalControlRecordingTests {
 
             return path;
         }
+
+        /// <summary>A transcript where Cursor files a session's own, at <paramref name="relative"/> under the home when given.</summary>
+        public string CursorTranscript(string? relative = null) {
+            var path = Path.Combine(Config.Home.Path, relative ?? Path.Combine(".cursor", "projects", "Users-me-repo", "agent-transcripts", Dashed, $"{Dashed}.jsonl"));
+            Directory.CreateDirectory(Path.GetDirectoryName(path)!);
+            File.WriteAllText(path, """{"role":"user","message":{"content":[{"type":"text","text":"Summarise the README"}]}}""" + "\n");
+
+            return path;
+        }
+
+        /// <summary>What Cursor's hook sends: no Claude directory, and the process is the editor's.</summary>
+        public RecordTerminalSourceDto CursorSource(string? transcript = null) =>
+            Source(transcript ?? CursorTranscript()) with { Vendor = "cursor", ClaudeHome = null };
 
         public RecordTerminalSourceDto Source(string? transcript = null) => new(
             Session, null, transcript ?? Transcript(), "claude", "/repo", false,
@@ -367,6 +383,67 @@ public class LocalControlRecordingTests {
         await Assert.That(f.Recorder.ActiveKeys).IsEmpty();
         await Assert.That(f.Claims.Read(Session)).IsEqualTo(RecorderClaimState.None);
         await Assert.That(f.Transport.DrainCompletes).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_cursor_terminal_hook_is_recorded_under_a_terminal_claim() {
+        await using var f = new Fixture();
+        var transcript = f.CursorTranscript();
+
+        await Assert.That(await f.HandOverAsync(f.CursorSource(transcript))).IsEqualTo(RecordingIpc.Recording);
+
+        await WaitHarness.PollUntilAsync(() => f.Transport.Batches.Count > 0);
+        await Assert.That(f.Claims.Read(Session)).IsEqualTo(RecorderClaimState.DaemonFresh);
+        await Assert.That(f.Claims.IsHosted(Session)).IsFalse();
+        await Assert.That(f.Listed.Single()).IsEqualTo(new RecordedSource(null, Session, null, CanonicalPath.Resolve(transcript), "cursor", "/repo", false, Process: Claude));
+    }
+
+    /// <summary>Only a session's own file under this daemon's Cursor projects is that session's transcript.</summary>
+    [Test]
+    [Arguments("flat")]
+    [Arguments("other-directory")]
+    [Arguments("not-agent-transcripts")]
+    [Arguments("no-workspace")]
+    [Arguments("outside-projects")]
+    [Arguments("claude-projects")]
+    public async Task A_cursor_transcript_not_filed_as_its_sessions_own_is_refused(string layout) {
+        await using var f = new Fixture();
+        var file = $"{Dashed}.jsonl";
+        var transcript = layout == "claude-projects" ? f.Transcript() : f.CursorTranscript(layout switch {
+            "flat"                  => Path.Combine(".cursor", "projects", "Users-me-repo", "agent-transcripts", file),
+            "other-directory"       => Path.Combine(".cursor", "projects", "Users-me-repo", "agent-transcripts", "other", file),
+            "not-agent-transcripts" => Path.Combine(".cursor", "projects", "Users-me-repo", "chats", Dashed, file),
+            "no-workspace"          => Path.Combine(".cursor", "projects", "agent-transcripts", Dashed, file),
+            _                       => Path.Combine("notes", "Users-me-repo", "agent-transcripts", Dashed, file),
+        });
+
+        await Assert.That(await f.HandOverAsync(f.CursorSource(transcript))).IsEqualTo(RecordingIpc.Refused);
+        await Assert.That(f.Claims.Read(Session)).IsEqualTo(RecorderClaimState.None);
+    }
+
+    /// <summary>A Cursor subagent's transcript names nothing of its parent, so its source stays with a watcher.</summary>
+    [Test]
+    public async Task A_cursor_subagent_is_refused() {
+        await using var f = new Fixture();
+
+        await Assert.That(await f.HandOverAsync(f.CursorSource() with { SubagentId = "a1b2c3" })).IsEqualTo(RecordingIpc.Refused);
+        await Assert.That(f.Claims.Read($"{Session}-a1b2c3")).IsEqualTo(RecorderClaimState.None);
+    }
+
+    /// <summary>Cursor's session-end hook names no process, and its source finishes as Claude's does: the final drain,
+    /// then the claim goes, ahead of the backfill and end post the hook makes after it.</summary>
+    [Test]
+    public async Task Cursor_session_end_finishes_through_the_daemon() {
+        await using var f = new Fixture();
+        await f.HandOverAsync(f.CursorSource());
+        await WaitHarness.PollUntilAsync(() => f.Transport.Batches.Count > 0);
+
+        await Assert.That(await f.FinishAsync(Session)).IsEqualTo(RecordingIpc.Finished);
+
+        await Assert.That(f.Recorder.ActiveKeys).IsEmpty();
+        await Assert.That(f.Claims.Read(Session)).IsEqualTo(RecorderClaimState.None);
+        await Assert.That(f.Transport.DrainCompletes).IsEqualTo(1);
+        await Assert.That(f.Listed).IsEmpty();
     }
 
     /// <summary>A Claude process that exits with no session-end hook still ends its source, as an agent's exit ends a

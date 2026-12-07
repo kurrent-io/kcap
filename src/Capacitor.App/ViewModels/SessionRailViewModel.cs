@@ -491,7 +491,6 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                     Persist();
                 }, ageTicks, openServerSession, _groupingChanges, _rowComparer, _sortChanges, sessionActions, models, wakeUpMap, endedListPartial))
             .DisposeMany()
-            .AutoRefreshOnObservable(g => g.SortKeyChanged)
             .SortAndBind(_groupsSource, _groupComparer)
             .Subscribe()
             .DisposeWith(_disposables);
@@ -732,20 +731,19 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     /// then a session the user must recover, even once ended; then everything else, which the
     /// direction orders by last updated. A Resuming row keeps the input wait of its last snapshot,
     /// so only a live Idle or Working row's wait counts.
-    internal static int AttentionRank(RailSessionViewModel row) => AttentionRank(row.Row, row.Status.Kind);
-
-    internal static int AttentionRank(AgentRow row, AgentStatusKind statusKind) => statusKind switch {
+    internal static int AttentionRank(RailSessionViewModel row) => row.Status.Kind switch {
         AgentStatusKind.NeedsYou or AgentStatusKind.Answer => 0,
-        AgentStatusKind.Idle or AgentStatusKind.Working when SessionStatusDots.WaitsOnUser(row) => 0,
+        AgentStatusKind.Idle or AgentStatusKind.Working when SessionStatusDots.WaitsOnUser(row.Row) => 0,
         AgentStatusKind.Failed or AgentStatusKind.DaemonDown or AgentStatusKind.Interrupted => 1,
         _ => 2,
     };
 
-    /// Repositories first, then folders, then "No repository" — ordered within each section by the
-    /// active sort; days newest first (or oldest first when ascending chronologically); statuses fixed.
+    /// Repositories, then folders, then "No repository", each by name; days newest first (oldest first
+    /// when ascending chronologically); statuses fixed. The sort orders rows, never repository groups:
+    /// a group ranked by its sessions jumps every time one of them moves.
     internal static IComparer<RailGroupViewModel> GroupComparer(RailGrouping grouping, RailSort sort = RailSort.LastUpdated, bool descending = true) =>
         Comparer<RailGroupViewModel>.Create((a, b) => grouping switch {
-            RailGrouping.Repository => CompareRepositories(a, b, sort, descending),
+            RailGrouping.Repository => CompareRepositories(a, b),
             RailGrouping.Date => sort is RailSort.LastUpdated or RailSort.Created && !descending
                 ? string.CompareOrdinal(a.Key, b.Key)
                 : string.CompareOrdinal(b.Key, a.Key),
@@ -755,24 +753,11 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     static int GroupTier(RailGroupViewModel group) =>
         group.IsNoRepository ? 2 : group.IsFolder ? 1 : 0;
 
-    static int CompareRepositories(RailGroupViewModel a, RailGroupViewModel b, RailSort sort, bool descending) {
+    static int CompareRepositories(RailGroupViewModel a, RailGroupViewModel b) {
         var byTier = GroupTier(a).CompareTo(GroupTier(b));
         if (byTier != 0) return byTier;
-
-        if (sort == RailSort.NeedsYou) {
-            var byRank = a.BestAttentionRank.CompareTo(b.BestAttentionRank);
-            if (byRank != 0) return byRank;
-        }
-
-        var (left, right) = descending ? (b, a) : (a, b);
-        var order = sort switch {
-            RailSort.Created => left.LatestCreatedAt.CompareTo(right.LatestCreatedAt),
-            RailSort.Title => StringComparer.OrdinalIgnoreCase.Compare(left.BaseLabel, right.BaseLabel),
-            _ => left.LatestActivityAt.CompareTo(right.LatestActivityAt),
-        };
-        if (order != 0) return order;
-
-        // Disambiguated groups sharing a BaseLabel stay side by side in path key order.
+        // BaseLabel, not the qualified label, which changes as groups come and go. Groups sharing one
+        // stay side by side in key order, their folder path's order.
         var byLabel = StringComparer.OrdinalIgnoreCase.Compare(a.BaseLabel, b.BaseLabel);
         return byLabel != 0 ? byLabel : string.CompareOrdinal(a.Key, b.Key);
     }

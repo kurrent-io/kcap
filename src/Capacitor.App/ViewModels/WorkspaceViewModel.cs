@@ -607,7 +607,16 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
 
     readonly ComposerDrafts? _drafts;
 
-    public void HandDraftTo(AgentOrigin origin) => _drafts?.Move(AgentOrigin.Local, origin, AgentId);
+    public void HandDraftTo(AgentOrigin origin) {
+        if (_drafts is null) return;
+        // Taken before the move: the move tells this composer its draft is gone, and an emptied box no longer names
+        // the send it showed, so the send's text would land in the moved draft twice.
+        IReadOnlyList<QueuedChatMessage> sends = [];
+        QueuedChatMessage? inComposer = null;
+        if (Chat is { } chat) (sends, inComposer) = chat.TakeUnconfirmedSends();
+        _drafts.Move(AgentOrigin.Local, origin, AgentId);
+        _drafts.Return(origin, AgentId, sends, inComposer);
+    }
 
     /// A subagent's transcript sits beside its parent's on this machine, written as it runs.
     void OpenSubagent(RunRow row) {

@@ -17,28 +17,32 @@ public class SettingsWindowsServiceTests {
 
     readonly List<LifecyclePrompt> _prompts = [];
     int _moves;
+    SettingsViewModel? _vm;
+    bool? _restartNoticeDuringMove;
 
     static ServiceSnapshot Snapshot(string supervisor, bool installable) =>
         new("daemon-a", true, "running", null, null, 7, 7, false, false, Supervisor: supervisor, WindowsServiceInstallable: installable);
 
     SettingsViewModel MakeViewModel(ServiceSnapshot? snapshot, MutationOutcome outcome, bool confirm = true, int activeAgents = 0,
-            BackgroundIntelligenceSettingsViewModel? intelligence = null) {
+            BackgroundIntelligenceSettingsViewModel? intelligence = null, bool? localServerInstalled = null) {
         ConfigMutator.Mutate(Config.Root, c => c with { Profiles = new() {
             ["work"] = new Profile { ServerUrl = "https://work.example", Daemon = new DaemonSettings { Name = "daemon-a" } }
         } });
         var service = new FakeDaemonClientService();
         service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, ["settings/1", DaemonLifecycleController.ResumeCapability]));
         service.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(active: activeAgents));
-        return new SettingsViewModel(new SettingsProfileStore(Config.Root, "work", "https://work.example"),
+        return _vm = new SettingsViewModel(new SettingsProfileStore(Config.Root, "work", "https://work.example"),
             service, new ScriptedLocalControlOps(), (_, _) => Task.FromResult(false),
             (_, _) => throw new InvalidOperationException("the move runs through the lifecycle controller"),
             (prompt, _) => { _prompts.Add(prompt); return Task.FromResult(confirm); },
             _ => Task.FromResult(false), true, Task.CompletedTask, (_, _) => Task.FromResult(true),
             moveToWindowsService: _ => {
                 _moves++;
+                _restartNoticeDuringMove = _vm!.LocalServerRestarting;
                 return Task.FromResult<MutationOutcome?>(outcome);
             },
-            serviceStatus: _ => Task.FromResult(snapshot)) { Intelligence = intelligence };
+            serviceStatus: _ => Task.FromResult(snapshot),
+            localServerInstalled: localServerInstalled is { } installed ? () => installed : null) { Intelligence = intelligence };
     }
 
     static async Task SettleAsync(Func<bool> ready) {
@@ -61,6 +65,36 @@ public class SettingsWindowsServiceTests {
         await Assert.That(vm.WindowsServiceMessage).IsEqualTo("The daemon now runs under the kcap Windows service.");
         await Assert.That(vm.WindowsServiceOffered).IsFalse();
         await Assert.That(vm.WindowsServiceVisible).IsTrue();
+    });
+
+    /// <summary>The move restarts an installed local server for about a minute, so the window says so while the move
+    /// runs and stops saying it once the move is over, whatever its outcome.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task A_move_with_a_local_server_installed_shows_the_restart_notice_until_it_finishes(bool succeeds) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var vm = MakeViewModel(Snapshot("windows_scheduled_task", installable: true),
+            succeeds ? new MutationOutcome.Succeeded() : new MutationOutcome.Refused("elevation_declined", RecoverySurface.Attention),
+            localServerInstalled: true);
+        await SettleAsync(() => vm.WindowsServiceOffered);
+
+        await vm.WindowsServiceCommand.Execute();
+
+        await Assert.That(_restartNoticeDuringMove).IsTrue();
+        await Assert.That(vm.LocalServerRestarting).IsFalse();
+    });
+
+    [Test]
+    [Arguments(false)]
+    [Arguments(null)]
+    public Task A_move_without_a_local_server_shows_no_restart_notice(bool? localServerInstalled) => AvaloniaSession.RunOnUiAsync(async () => {
+        using var vm = MakeViewModel(Snapshot("windows_scheduled_task", installable: true), new MutationOutcome.Succeeded(),
+            localServerInstalled: localServerInstalled);
+        await SettleAsync(() => vm.WindowsServiceOffered);
+
+        await vm.WindowsServiceCommand.Execute();
+
+        await Assert.That(_restartNoticeDuringMove).IsFalse();
     });
 
     [Test]

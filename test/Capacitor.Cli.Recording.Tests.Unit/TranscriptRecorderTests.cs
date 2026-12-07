@@ -523,12 +523,37 @@ public class TranscriptRecorderTests {
         await Assert.That(_transport.CapabilityAsks).IsEqualTo(1);
     }
 
+    /// <summary>A collab subagent's rollout streams into its parent's session under its own agent id, on line-hash ids.</summary>
+    [Test]
+    public async Task A_codex_subagents_rollout_sends_canonical_batches_under_its_agent_id() {
+        const string agentId = "019a0000000070008000000000000002";
+        string[] rollout = [
+            """{"timestamp":"2026-11-16T08:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"brief"}]}}""",
+            """{"timestamp":"2026-11-16T08:00:01Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}""",
+        ];
+        var path = Tmp.CreateFile("rollout.jsonl", Jsonl(rollout));
+        _transport.SupportsCanonical = true;
+        using var recorder = Recorder(path, agentId: agentId, vendor: "codex");
+        using var stop     = new CancellationTokenSource();
+
+        var run = recorder.RunAsync(stop.Token);
+        await CanonicalLinesSent(_transport, 2);
+        await stop.CancelAsync();
+        await run;
+
+        var batch = _transport.CanonicalBatches.Single();
+        await Assert.That((batch.Vendor, batch.SessionId, batch.AgentId)).IsEqualTo(("codex", Sid, agentId));
+        await Assert.That(batch.Events.Select(e => e.EventId)).IsEquivalentTo(
+            [TranscriptIds.CodexRecord(rollout[0]), TranscriptIds.CodexRecord(rollout[1])], CollectionOrdering.Matching);
+        await Assert.That(_transport.Batches).IsEmpty();
+    }
+
     /// <summary>The server is not even asked: a vendor outside the canonical list sends what it always has.</summary>
     [Test]
-    public async Task A_codex_source_sends_raw_lines_whatever_the_server_supports() {
+    public async Task A_vendor_outside_the_canonical_list_sends_raw_lines_whatever_the_server_supports() {
         var path = Tmp.CreateFile("t.jsonl", Jsonl(Session[..2]));
         _transport.SupportsCanonical = true;
-        using var recorder = Recorder(path, agentId: "a1", vendor: "codex");
+        using var recorder = Recorder(path, agentId: "a1", vendor: "cursor");
         using var stop     = new CancellationTokenSource();
 
         var run = recorder.RunAsync(stop.Token);

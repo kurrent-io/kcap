@@ -21,7 +21,7 @@ namespace Capacitor.Cli.Commands;
 /// interleaved agent lifecycle events at the correct chronological position.
 /// </summary>
 static class SessionImporter {
-    // The redaction an import captures lines with, which a resumed import's replay decides a large line with.
+    // The redaction an import captures lines with, which a resumed import's replay projects each line through.
     static readonly LineCaptureDecider ImportCapture = ReplayCapture.With(TranscriptCapture.EncodeRecorded);
 
     /// <summary>
@@ -45,6 +45,11 @@ static class SessionImporter {
     /// A refused or undeliverable parent batch, subagent batch or subagent hook throws instead of being
     /// passed over. The parent watermark then stays short of the failed subagent, so the next resume replays it.
     /// </param>
+    /// <param name="ledger">Where a Codex subagent resumes from and records how far it was delivered, as its parent's
+    /// import does.</param>
+    /// <param name="redactionClock">Times each line's redaction; the system clock when null.</param>
+    /// <param name="serverHeldThrough">The parent's last line the server held before this import. A usage is never
+    /// restated for an event on it or before it, which the delivery that stored the event may have stamped already.</param>
     internal static async Task<ImportResult> ImportSessionAsync(
             HttpClient                 httpClient,
             string                     baseUrl,
@@ -58,7 +63,10 @@ static class SessionImporter {
             IngestCapability?          canonical  = null,
             bool                       stopAtLoss = false,
             int                        startLine  = 0,
-            bool                       strict     = false
+            bool                       strict     = false,
+            TranscriptImportLedger?    ledger     = null,
+            TimeProvider?              redactionClock = null,
+            int                        serverHeldThrough = TranscriptImportLedger.NoLines
         ) {
         if (!strict && !File.Exists(transcriptPath))
             return new(sessionId, [], 0);
@@ -93,6 +101,7 @@ static class SessionImporter {
         var totalSent  = 0;
         var route      = await TranscriptPost.RouteAsync(
             canonical, vendor.VendorId, sessionId, agentId: null, transcriptPath, startLine, Timeout.InfiniteTimeSpan, ImportCapture, time, CancellationToken.None);
+        route?.ServerHeldThrough(serverHeldThrough);
 
         // Read the main transcript line by line, batching and flushing as needed,
         // with agent lifecycle events inserted at the right positions.
@@ -101,6 +110,10 @@ static class SessionImporter {
         using var reader = OpenReader(stream, snapshotEnd);
         DateTimeOffset? endTimestamp = null;
         var lineIndex = 0;
+        var held      = false;
+        var hold      = ImportHold.Redaction;
+        // The first parent line no flushed batch covers, where the next import starts when an agent after it is held.
+        var unsentFrom = startLine;
 
         while (await reader.ReadLineAsync() is { } line) {
             if (strict && line.Contains("\"timestamp\"", StringComparison.Ordinal) && ReadTimestamp(line) is { } timestamp)
@@ -122,69 +135,109 @@ static class SessionImporter {
                 }
 
                 if (!batch.IsEmpty) await FlushAsync();
-                await SendClaudeAgentAsync(agentId, agentPath);
+                if (!await SendClaudeAgentAsync(agentId, agentPath)) {
+                    held = true;
+                    break;
+                }
             }
 
+            if (held) break;
+
             if (!string.IsNullOrWhiteSpace(line)) {
-                var captured = TranscriptCapture.EncodeRecorded(line);
-                if (captured.Loss is { } loss) progress?.Report(new CaptureLineLost(sessionId, null, lineIndex, loss));
+                var captured = TranscriptCapture.EncodeRecorded(line, redactionClock ?? TimeProvider.System);
+                if (captured.Loss is { } loss) {
+                    if (loss.IsTransient()) {
+                        if (!batch.IsEmpty) await FlushAsync();
+                        progress?.Report(new CaptureLineHeld(sessionId, null, lineIndex));
+                        held = true;
+                        break;
+                    }
+
+                    progress?.Report(new CaptureLineLost(sessionId, null, lineIndex, loss));
+                }
                 var bytes = TranscriptBatchBuffer.SizeOf(captured.Line);
-                // A strict import keeps even a full last batch buffered until trailing agents land.
+                // Even a full last batch stays buffered until the agents that follow the transcript land.
                 if (batch.IsFull || !batch.Fits(bytes)) await FlushAsync();
                 batch.Add(captured.Line, lineIndex, bytes);
-                if (!strict && batch.IsFull) await FlushAsync();
             }
 
             lineIndex++;
         }
+
+        if (held) return HeldAt(lineIndex);
 
         if (stream.Position < snapshotEnd)
             throw new IOException($"Transcript shortened during import: {transcriptPath}");
 
         var completeLines = strict ? lineIndex : CompleteLines(stream, lineIndex);
 
-        // A strict import delivers the agents that follow the transcript before its last batch: once
-        // that batch lands the server holds the whole parent, and the next import would skip them.
-        if (strict) await SendTrailingAgentsAsync();
+        // The agents that follow the transcript go before its last batch: once that batch lands the server holds the whole
+        // parent, and the next import would skip them.
+        if (!await SendTrailingAgentsAsync()) return HeldAt(unsentFrom);
         if (!batch.IsEmpty) await FlushAsync();
-        if (!strict) await SendTrailingAgentsAsync();
 
         return new ImportResult(sessionId, agentIds, totalSent, completeLines) {
             EndTimestamp = endTimestamp,
             TailDeferred = snapshotEnd is { } end && stream.Length > end,
         };
 
-        async Task FlushAsync() =>
+        ImportResult HeldAt(int line) => new(sessionId, agentIds, totalSent, line) { Hold = hold };
+
+        async Task FlushAsync() {
             totalSent += await FlushBatchAsync(
                 httpClient, baseUrl, sessionId, agentId: null, batch, vendor, route, failOnError: strict, stopAtLoss, progress, time);
-
-        async Task SendClaudeAgentAsync(string agentId, string agentPath) {
-            await SendAgentLifecycle(httpClient, baseUrl, sessionId, agentId, scan?.AgentTypeByAgent.GetValueOrDefault(agentId),
-                scan?.SpawnCallByAgent.GetValueOrDefault(agentId), agentPath, cwd, transcriptPath, progress, time, canonical, stopAtLoss, strict);
-            sentAgents.Add(agentId);
-            agentIds.Add(agentId);
+            unsentFrom = lineIndex;
         }
 
-        async Task SendTrailingAgentsAsync() {
+        // False when a line of the agent's could not be redacted in time.
+        async Task<bool> SendClaudeAgentAsync(string agentId, string agentPath) {
+            try {
+                await SendAgentLifecycle(httpClient, baseUrl, sessionId, agentId, scan?.AgentTypeByAgent.GetValueOrDefault(agentId),
+                    scan?.SpawnCallByAgent.GetValueOrDefault(agentId), agentPath, cwd, transcriptPath, progress, time, canonical, stopAtLoss, strict,
+                    redactionClock);
+            } catch (CaptureLineHeldException) {
+                return false;
+            }
+
+            sentAgents.Add(agentId);
+            agentIds.Add(agentId);
+
+            return true;
+        }
+
+        // False when the import holds: a line of an agent's could not be redacted in time, or a subagent's watermark could
+        // not be read.
+        async Task<bool> SendTrailingAgentsAsync() {
             foreach (var (agentId, agentPath) in agentTranscripts) {
                 if (sentAgents.Contains(agentId)) continue;
                 // A sidecar can become readable after a failed trailing upload. Its invocation
                 // may already be on the server even though the child still needs delivery.
                 if (scan?.DirectlyReferencedAgents.Contains(agentId) == true && positions?.ContainsKey(agentId) != true) continue;
-                await SendClaudeAgentAsync(agentId, agentPath);
+                if (!await SendClaudeAgentAsync(agentId, agentPath)) return false;
             }
 
             // Codex collab subagents live in their own rollouts, linked by parent_thread_id, and carry
             // no in-band markers to interleave on. Every transitive descendant goes in as a direct
             // subagent of this root. No content goes out without an acknowledged subagent-start, and
             // no subagent-stop after a failed transcript; a re-import retries, since event ids are deterministic.
-            if (!isCodex) return;
+            if (!isCodex) return true;
 
             var codexSpawnCalls = CodexSubagentDiscovery.ReadSpawnCalls(transcriptPath);
 
             foreach (var sub in CodexSubagentDiscovery.EnumerateDescendantRollouts(transcriptPath, sessionId)) {
                 var subType    = CodexSubagentDiscovery.AgentTypeFrom(sub.AgentPath, sub.AgentNickname);
                 var subAgentId = sub.ChildDashlessId;
+
+                // Before the start hook, so a read that fails leaves no child started without a stop. It holds the parent:
+                // once the parent's last batch lands, the next import takes the session for loaded and skips the child.
+                (int Start, int HeldThrough) subResume;
+                try {
+                    subResume = await SubagentResumeAsync(subAgentId);
+                } catch (HttpRequestException) {
+                    hold = ImportHold.AgentWatermark;
+
+                    return false;
+                }
 
                 if (!await PostSubagentHookAsync(httpClient, baseUrl, "subagent-start",
                         SubagentHookPayloads.Start(sessionId, subAgentId, subType, sub.FilePath,
@@ -196,17 +249,26 @@ static class SessionImporter {
 
                 progress?.Report(new SubagentStarted(subAgentId));
 
-                int subLines;
+                int? subLines;
+                var  subComplete = new StrongBox<int>();
 
                 try {
                     subLines = await SendTranscriptBatches(
-                        httpClient, baseUrl, sessionId, sub.FilePath, subAgentId,
-                        startLine: 0, time, progress: progress, vendor: HarnessId.Codex, failOnError: true, requireFile: strict);
+                        httpClient, baseUrl, sessionId, sub.FilePath, subAgentId, subResume.Start, time,
+                        progress: progress, vendor: HarnessId.Codex, failOnError: true, completeLines: subComplete, canonical: canonical,
+                        requireFile: strict, redactionClock: redactionClock, serverHeldThrough: subResume.HeldThrough);
+                } catch (CaptureLineHeldException) {
+                    subLines = null;
                 } catch (HttpRequestException) when (!strict) {
                     continue;
                 }
 
-                progress?.Report(new SubagentFinished(subAgentId, subLines));
+                if (ledger is not null)
+                    await ledger.RecordAsync(httpClient, baseUrl, sessionId, subComplete.Value, CancellationToken.None, agentId: subAgentId);
+
+                if (subLines is not { } sent) return false;
+
+                progress?.Report(new SubagentFinished(subAgentId, sent));
 
                 if (!await PostSubagentHookAsync(httpClient, baseUrl, "subagent-stop",
                         SubagentHookPayloads.Stop(sessionId, subAgentId, subType, sub.FilePath, strict), time) && strict)
@@ -214,6 +276,23 @@ static class SessionImporter {
 
                 agentIds.Add(subAgentId);
             }
+
+            return true;
+        }
+
+        // A child resumes where its last import marked it delivered, while the server holds what it held then. An unmarked
+        // child starts over: the server's watermark counts only lines that produced an event, so it cannot tell a tail it
+        // took without one from a tail it never got. The second value is the last line the server already held.
+        async Task<(int Start, int HeldThrough)> SubagentResumeAsync(string agentId) {
+            if (ledger is null) return (0, TranscriptImportLedger.NoLines);
+
+            var read = await new RoutedImportClient(httpClient, time, baseUrl).FetchServerWatermarkAsync(sessionId, CancellationToken.None, agentId);
+            var watermark = read ?? TranscriptImportLedger.NoLines;
+
+            // A stream the server does not know is also how it answers a read that failed, so the mark's watermark stands in.
+            return ledger.ResumeFrom(baseUrl, sessionId, watermark, agentId) is { } marked
+                ? (marked, watermark)
+                : (0, read ?? ledger.RecordedWatermark(baseUrl, sessionId, agentId) ?? TranscriptImportLedger.NoLines);
         }
     }
 
@@ -601,7 +680,8 @@ static class SessionImporter {
             TimeProvider               time,
             IngestCapability?          canonical,
             bool                       stopAtLoss,
-            bool                       strict
+            bool                       strict,
+            TimeProvider?              redactionClock
         ) {
         var resolvedAgentType = agentType ?? "task";
 
@@ -625,7 +705,8 @@ static class SessionImporter {
         progress?.Report(new SubagentStarted(agentId));
         var agentLines = await SendTranscriptBatches(
             httpClient, baseUrl, sessionId, agentPath, agentId, startLine: 0, time: time,
-            progress: progress, failOnError: strict, canonical: canonical, stopAtLoss: stopAtLoss, requireFile: strict);
+            progress: progress, failOnError: strict, canonical: canonical, stopAtLoss: stopAtLoss, requireFile: strict,
+            redactionClock: redactionClock);
         progress?.Report(new SubagentFinished(agentId, agentLines));
 
         var agentStopHook = new JsonObject {
@@ -667,12 +748,16 @@ static class SessionImporter {
     /// is what catches a marker written during the only batch of a short transcript. Keep it cheap: a
     /// marker check over an already-resolved identity, not a correlator run per batch.
     /// </param>
-    /// <param name="completeLines">Receives <see cref="CompleteLines"/> for the read.</param>
+    /// <param name="completeLines">Receives <see cref="CompleteLines"/> for the read, or the index of a held line.</param>
     /// <param name="canonical">Asked whether the server takes canonical batches; null sends raw lines.</param>
     /// <param name="sentCanonical">Receives whether every batch went on the canonical route.</param>
     /// <param name="stopAtLoss">A batch the server does not take ends delivery with
     /// <see cref="TranscriptDeliveryAbortedException"/>, while normalization stays lenient: a later batch would move the
     /// server's watermark past the lost lines, and the next import resumes from the watermark.</param>
+    /// <param name="redactionClock">Times each line's redaction; the system clock when null.</param>
+    /// <param name="serverHeldThrough">The stream's last line the server held before this read. A usage is never restated
+    /// for an event on it or before it, which the delivery that stored the event may have stamped already.</param>
+    /// <exception cref="CaptureLineHeldException">A line could not be redacted in time; the lines before it were sent.</exception>
     internal static async Task<int> SendTranscriptBatches(
             HttpClient                 httpClient,
             string                     baseUrl,
@@ -692,7 +777,9 @@ static class SessionImporter {
             IngestCapability?          canonical         = null,
             bool                       stopAtLoss        = false,
             bool                       requireFile       = false,
-            StrongBox<bool>?           sentCanonical     = null
+            StrongBox<bool>?           sentCanonical     = null,
+            TimeProvider?              redactionClock    = null,
+            int                        serverHeldThrough = TranscriptImportLedger.NoLines
         ) {
         if (!requireFile && !File.Exists(filePath)) return 0;
 
@@ -700,6 +787,7 @@ static class SessionImporter {
         var batch     = new TranscriptBatchBuffer();
         var route     = await TranscriptPost.RouteAsync(
             canonical, vendor.VendorId, sessionId, agentId, filePath, startLine, Timeout.InfiniteTimeSpan, ImportCapture, time, CancellationToken.None);
+        route?.ServerHeldThrough(serverHeldThrough);
 
         await using var stream = new FileStream(filePath, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
         using var       reader = new StreamReader(stream);
@@ -717,10 +805,20 @@ static class SessionImporter {
             // A null number leaves the line out.
             if (!string.IsNullOrWhiteSpace(line)
              && (lineNumberFor is null ? checked(lineIndex + lineNumberOffset) : lineNumberFor(lineIndex)) is { } lineNumber) {
-                var captured   = TranscriptCapture.EncodeRecorded(line);
+                var captured   = TranscriptCapture.EncodeRecorded(line, redactionClock ?? TimeProvider.System);
                 var bytes      = TranscriptBatchBuffer.SizeOf(captured.Line);
 
-                if (captured.Loss is { } loss) progress?.Report(new CaptureLineLost(sessionId, agentId, lineNumber, loss));
+                if (captured.Loss is { } loss) {
+                    if (loss.IsTransient()) {
+                        if (!batch.IsEmpty) await FlushAsync();
+                        completeLines?.Value = lineIndex;
+                        progress?.Report(new CaptureLineHeld(sessionId, agentId, lineNumber));
+
+                        throw new CaptureLineHeldException();
+                    }
+
+                    progress?.Report(new CaptureLineLost(sessionId, agentId, lineNumber, loss));
+                }
                 if (!batch.Fits(bytes)) await FlushAsync();
                 batch.Add(captured.Line, lineNumber, bytes);
                 if (batch.IsFull) await FlushAsync();
@@ -960,4 +1058,10 @@ static class SessionImporter {
 public record ImportResult(string SessionId, List<string> AgentIds, int LinesSent, int CompleteLines = 0) {
     internal DateTimeOffset? EndTimestamp { get; init; }
     internal bool TailDeferred { get; init; }
+
+    /// <summary>Why the import stopped short, when it did; the next one starts the main transcript at
+    /// <see cref="CompleteLines"/>.</summary>
+    internal ImportHold? Hold { get; init; }
+
+    internal bool Held => Hold is not null;
 }

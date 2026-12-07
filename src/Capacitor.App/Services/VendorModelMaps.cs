@@ -9,7 +9,7 @@ internal static class VendorModelMaps {
     public static IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>? FromStatus(Dictionary<string, VendorModelOption[]>? wire) =>
         wire?.ToDictionary(
             kv => kv.Key,
-            kv => (IReadOnlyList<ModelChoice>) [.. kv.Value.Select(o => new ModelChoice(o.Value, o.Label))],
+            kv => (IReadOnlyList<ModelChoice>) [.. kv.Value.Select(o => new ModelChoice(o.Value, o.Label, o.Efforts))],
             StringComparer.OrdinalIgnoreCase);
 
     public static IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>? FromRegistry(Dictionary<string, VendorModelOptionDto[]>? wire) =>

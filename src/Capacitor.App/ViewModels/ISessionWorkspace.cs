@@ -13,6 +13,7 @@ public interface ISessionWorkspace {
     Task TeardownAsync();
     /// Fires once the session is over for good; a row that only left this lane is not an end.
     IObservable<Unit> Ended { get; }
-    /// Gives the composer's unsent draft to the same session's workspace on the other lane.
+    /// Gives the composer's unsent draft, and the sends this lane never confirmed, to the same session's workspace on
+    /// the other lane: the lane change is what ends their wait here.
     void HandDraftTo(AgentOrigin origin);
 }

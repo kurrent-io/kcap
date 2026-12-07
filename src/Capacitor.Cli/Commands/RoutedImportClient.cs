@@ -11,12 +11,21 @@ internal sealed class RoutedImportClient(HttpClient http, TimeProvider time, str
     /// <summary>The highest line the server holds for the session, or for one agent's stream within it; null when it holds none.</summary>
     /// <exception cref="SessionDeletedException">The server deleted the session.</exception>
     /// <exception cref="HttpRequestException">Any other unsuccessful status, carried on the exception.</exception>
-    public async Task<int?> FetchServerLastLineAsync(string sessionId, CancellationToken ct, string? agentId = null) {
+    public async Task<int?> FetchServerLastLineAsync(string sessionId, CancellationToken ct, string? agentId = null) =>
+        await FetchServerWatermarkAsync(sessionId, ct, agentId) is { } line and >= 0 ? line : null;
+
+    /// <summary>As <see cref="FetchServerLastLineAsync"/>, except that a stream the server holds without a line answers
+    /// <see cref="TranscriptImportLedger.NoLines"/>, and null is one it does not know, which is also how it answers a
+    /// read that failed.</summary>
+    /// <exception cref="SessionDeletedException">The server deleted the session.</exception>
+    /// <exception cref="HttpRequestException">Any other unsuccessful status, carried on the exception.</exception>
+    public async Task<int?> FetchServerWatermarkAsync(string sessionId, CancellationToken ct, string? agentId = null) {
         var url = $"{baseUrl}/api/sessions/{sessionId}/last-line" + (agentId is not null ? $"?agentId={Uri.EscapeDataString(agentId)}" : "");
         using var resp = await http.GetWithRetryAsync(url, time, ct: ct);
 
         SessionDeletedException.ThrowIfDeleted(resp, sessionId);
-        if (resp.StatusCode is HttpStatusCode.NotFound or HttpStatusCode.NoContent) return null;
+        if (resp.StatusCode == HttpStatusCode.NotFound) return null;
+        if (resp.StatusCode == HttpStatusCode.NoContent) return TranscriptImportLedger.NoLines;
         if (!resp.IsSuccessStatusCode) throw new HttpRequestException($"watermark probe returned {(int)resp.StatusCode}", null, resp.StatusCode);
 
         var       body = await resp.Content.ReadAsStringAsync(ct);

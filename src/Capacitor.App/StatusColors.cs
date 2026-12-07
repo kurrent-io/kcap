@@ -6,8 +6,8 @@ namespace Capacitor.App;
 public static class StatusColors {
     public const string Connected   = "#64D998";
     public const string InProgress  = "#EBB64F";
-    public const string Disrupted   = "#FF9087";
+    public const string Disrupted   = "#FFA8A0";
     public const string Unavailable = "#B0B1B0";
     /// Work in progress that needs nothing, in the launcher spinner's muted grey.
-    public const string Pending     = "#BDBEBD";
+    public const string Pending     = "#C2C3C2";
 }

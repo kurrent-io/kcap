@@ -919,4 +919,46 @@ public partial class ChatTabViewModelTests {
         public Task<UploadOutcome> UploadAsync(IReadOnlyList<StagedAttachment> files, CancellationToken ct) =>
             Task.FromResult(new UploadOutcome(UploadKind.Uploaded, files.Select(_ => "file-1").ToList(), null));
     }
+
+    /// <summary>A send the server took for an agent that then came back on this machine's own lane leaves the remote tab
+    /// with the lane change and returns to the local composer, after the draft that moved with it, with a notice to
+    /// check the chat before sending it again. A teammate's message stays with the server.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_unconfirmed_remote_send_returns_to_the_local_composer_after_a_lane_change() {
+        await RunOnUiAsync(async () => {
+            var drafts = new ComposerDrafts();
+            var lane = new FakeServerLane();
+            lane.StatusSubject.OnNext(new(ServerLaneState.Connected, Subject: "u2"));
+            var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+            var session = new BehaviorSubject<ChatSessionInfo>(Session("s1"));
+            var queue = new Subject<IReadOnlyList<QueuedInputItem>>();
+            var input = new ServerChatInput("a1", lane, access, session, hasTerminal: true, senderIdentity: Viewer("u2"));
+            var remote = new ChatTabViewModel(
+                "a1", AgentOrigin.Remote, session, Observable.Return<string[]?>(null), input, new NoAttachmentUploader(), _ => new ScriptedFeed { ResetNext = true },
+                new RecordingOpener(), new FakeTimeProvider(), new FakePermissionService(), new SessionRuns(new FakeTimeProvider()), serverQueue: queue,
+                drafts: drafts);
+            await WaitUntilAsync(() => remote.HasSeed, what: "the seed");
+            remote.ComposerText = "Reply with the word cobalt.";
+            await remote.SendCommand.Execute();
+            queue.OnNext([Item("from a teammate", Guid.NewGuid(), sender: "u9")]);
+            remote.ComposerText = "half a thought";
+            await Assert.That(remote.QueuedMessages.Select(q => q.Text).ToList()).IsEquivalentTo(["Reply with the word cobalt.", "from a teammate"]);
+            var local = new Harness(TranscriptChat.For("claude"), input: new ScriptedInput(), drafts: drafts);
+
+            await remote.TeardownAsync();
+            var (sends, inComposer) = remote.TakeUnconfirmedSends();
+            drafts.Move(AgentOrigin.Remote, AgentOrigin.Local, "a1");
+            drafts.Return(AgentOrigin.Local, "a1", sends, inComposer);
+
+            await Assert.That(remote.QueuedMessages.Select(q => q.Text).ToList()).IsEquivalentTo(["from a teammate"]);
+            await Assert.That(local.Chat.ComposerText).IsEqualTo("half a thought\n\nReply with the word cobalt.");
+            await Assert.That(local.Chat.ComposerHint).IsEqualTo(QueuedChatMessage.ReturnedNote);
+            var reopened = new Harness(TranscriptChat.For("claude"), input: new ScriptedInput(), drafts: drafts);
+            await Assert.That(reopened.Chat.ComposerText).IsEqualTo("half a thought\n\nReply with the word cobalt.");
+            await Assert.That(reopened.Chat.ComposerHint).IsNotEqualTo(QueuedChatMessage.ReturnedNote);
+            await local.TeardownAsync();
+            await reopened.TeardownAsync();
+        });
+    }
 }

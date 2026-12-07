@@ -286,8 +286,10 @@ public class SessionImporterResumeTests : IDisposable {
         public void Report(ImportProgress progress) => action(progress);
     }
 
+    /// <summary>Once the parent's last batch lands the server holds the whole parent, and the next import would not come
+    /// back for an agent that stopped at a line it could not redact in time.</summary>
     [Test]
-    public async Task New_import_delivers_trailing_agents_after_the_parent() {
+    public async Task New_import_delivers_trailing_agents_before_the_parents_last_batch() {
         RespondOk("/hooks/transcript");
         RespondOk("/hooks/subagent-start");
         RespondOk("/hooks/subagent-stop");
@@ -301,6 +303,6 @@ public class SessionImporterResumeTests : IDisposable {
 
         await Assert.That(result.AgentIds).IsEquivalentTo([Compact]);
         var posts = _server.LogEntries.Select(e => e.RequestMessage.Path).ToList();
-        await Assert.That(string.Join(" ", posts)).IsEqualTo("/hooks/transcript /hooks/subagent-start /hooks/transcript /hooks/subagent-stop");
+        await Assert.That(string.Join(" ", posts)).IsEqualTo("/hooks/subagent-start /hooks/transcript /hooks/subagent-stop /hooks/transcript");
     }
 }

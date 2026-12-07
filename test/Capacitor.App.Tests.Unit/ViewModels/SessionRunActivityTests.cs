@@ -8,12 +8,13 @@ namespace Capacitor.App.Tests.Unit.ViewModels;
 public class SessionRunActivityTests {
     static readonly DateTimeOffset T0 = new(2026, 10, 8, 10, 0, 0, TimeSpan.Zero);
 
-    static SessionRuns RunningCommand() {
+    static SessionRuns RunningCommand(bool seeded = false) {
         var runs = new SessionRuns(new FakeTimeProvider(T0));
         runs.Apply(new([], [], [
             new RunSignal.Started("c1", "make check", "", T0, RunKind.Shell, Provisional: true),
             new RunSignal.Detached("c1", "b1"),
         ]));
+        if (seeded) runs.MarkSeeded();
         return runs;
     }
 
@@ -91,10 +92,79 @@ public class SessionRunActivityTests {
         IReadOnlyDictionary<string, RunningWork> latest = new Dictionary<string, RunningWork>();
         using var subscription = activity.Running.Subscribe(running => latest = running);
         activity.Track("remote:a1", RunningCommand()).Dispose();
-        using var reopened = activity.Track("remote:a1", RunningCommand());
+        using var reopened = activity.Track("remote:a1", RunningCommand(seeded: true));
         await Assert.That(stopped).IsTrue();
         report!(default);
         await Assert.That(latest.GetValueOrDefault("remote:a1").Commands).IsEqualTo(1);
+    }
+
+    /// A reopened workspace has read nothing yet; counting its empty rows would drop a waiting
+    /// parent's subagents and move its rail row into Waiting on you until the first read.
+    [Test]
+    public async Task A_reopened_workspace_counts_only_once_it_has_read_its_transcript() {
+        Action<RunningWork>? report = null;
+        var stopped = false;
+        using var activity = new SessionRunActivity((_, changed, _, _) => {
+            report = changed;
+            return Disposable.Create(() => stopped = true);
+        });
+        IReadOnlyDictionary<string, RunningWork> latest = new Dictionary<string, RunningWork>();
+        using var subscription = activity.Running.Subscribe(running => latest = running);
+        activity.Track("remote:a1", RunningCommand(seeded: true)).Dispose();
+        report!(new(0, 2));
+
+        var runs = new SessionRuns(new FakeTimeProvider(T0));
+        using var reopened = activity.Track("remote:a1", runs);
+        await Assert.That(latest.GetValueOrDefault("remote:a1")).IsEqualTo(new RunningWork(0, 2));
+        await Assert.That(stopped).IsFalse();
+
+        runs.MarkSeeded();
+        await Assert.That(latest.ContainsKey("remote:a1")).IsFalse();
+        await Assert.That(stopped).IsTrue();
+    }
+
+    [Test]
+    public async Task A_workspace_closed_before_its_first_read_leaves_the_monitor_running() {
+        var monitors = 0;
+        var stopped = 0;
+        Action<RunningWork>? report = null;
+        using var activity = new SessionRunActivity((_, changed, _, _) => {
+            monitors++;
+            report = changed;
+            return Disposable.Create(() => stopped++);
+        });
+        IReadOnlyDictionary<string, RunningWork> latest = new Dictionary<string, RunningWork>();
+        using var subscription = activity.Running.Subscribe(running => latest = running);
+        activity.Track("remote:a1", RunningCommand(seeded: true)).Dispose();
+        report!(new(0, 1));
+
+        activity.Track("remote:a1", new SessionRuns(new FakeTimeProvider(T0))).Dispose();
+
+        await Assert.That(monitors).IsEqualTo(1);
+        await Assert.That(stopped).IsEqualTo(0);
+        await Assert.That(latest.GetValueOrDefault("remote:a1")).IsEqualTo(new RunningWork(0, 1));
+    }
+
+    /// Two views of one session overlap: the older one changing must not stop the newer one's monitor.
+    [Test]
+    public async Task An_older_view_changing_leaves_a_newer_views_monitor_running() {
+        Action<RunningWork>? report = null;
+        var stopped = false;
+        using var activity = new SessionRunActivity((_, changed, _, _) => {
+            report = changed;
+            return Disposable.Create(() => stopped = true);
+        });
+        IReadOnlyDictionary<string, RunningWork> latest = new Dictionary<string, RunningWork>();
+        using var subscription = activity.Running.Subscribe(running => latest = running);
+        var older = RunningCommand(seeded: true);
+        using var olderView = activity.Track("remote:a1", older);
+        activity.Track("remote:a1", RunningCommand(seeded: true)).Dispose();
+        report!(new(0, 3));
+
+        older.Clear();
+
+        await Assert.That(stopped).IsFalse();
+        await Assert.That(latest.GetValueOrDefault("remote:a1")).IsEqualTo(new RunningWork(0, 3));
     }
 
     sealed class DisposalRecordingFeed : IChatTranscriptFeed {

@@ -15,6 +15,7 @@ public sealed class QueuedChatMessage(string text, int composerEdits, int genera
     public const string UnknownPickupNote = "Waiting for delivery confirmation from the agent";
     public const string NotCancelledDiscardTip = "Stop tracking this message. It is not cancelled: the agent may still receive it.";
     public const string NotPickedUpNote = "The agent hasn't picked this up. Check its terminal, then send it again or discard it";
+    public const string ReturnedNote = "This message was not confirmed while the agent reconnected. Check the chat before sending it again.";
 
     public string Text { get; } = text;
     /// The server's queue item carries no attachments, so a prompt that was only files arrives

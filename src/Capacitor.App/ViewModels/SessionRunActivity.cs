@@ -16,6 +16,9 @@ public sealed class SessionRunActivity(
     sealed class Registration : IDisposable {
         public RunningWork Work;
         public bool Detached;
+        /// A monitor reports what it read, so a detached registration always counts.
+        public Func<bool> Seeded = () => true;
+        public bool Counts => Detached || Seeded();
         public readonly SerialDisposable Watch = new();
         public IDisposable Tracking = Disposable.Empty;
 
@@ -27,20 +30,19 @@ public sealed class SessionRunActivity(
 
     public IObservable<IReadOnlyDictionary<string, RunningWork>> Running => _running;
 
-    /// The newest registration for a key is the one counted: a reopened session's workspace is
-    /// built before the outgoing one is torn down, and that teardown drops only its own entry.
+    /// The newest registration that has read its transcript is the one counted: a reopened
+    /// session's workspace starts with no rows, and counting it before its first read drops the
+    /// session's subagents for a moment, moving its rail row between status groups. The monitor
+    /// it replaces keeps reporting until then. A teardown drops only its own entry.
     /// <paramref name="handOff"/> is asked only when a monitor takes over, for the feed to carry on from.
     public IDisposable Track(string rowKey, SessionRuns runs, Func<TranscriptFeedHandoff?>? handOff = null) {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        var registration = new Registration();
+        var registration = new Registration { Seeded = () => runs.Seeded };
         if (!_byKey.TryGetValue(rowKey, out var registrations)) _byKey[rowKey] = registrations = [];
-        foreach (var previous in registrations.Where(r => r.Detached).ToArray()) {
-            previous.Dispose();
-            registrations.Remove(previous);
-        }
         registrations.Add(registration);
         void Changed() {
             registration.Work = runs.Work;
+            if (runs.Seeded) RetireMonitors(registrations, registration);
             Publish();
         }
         runs.Changed += Changed;
@@ -49,8 +51,11 @@ public sealed class SessionRunActivity(
         return Disposable.Create(() => {
             registration.Tracking.Dispose();
             if (_disposed) return;
-            if (watch is not null && ReferenceEquals(registrations[^1], registration)) {
+            // A workspace closed before its first read knows less than the monitor still running.
+            var monitored = !runs.Seeded && registrations.Any(r => r.Detached);
+            if (watch is not null && ReferenceEquals(registrations[^1], registration) && !monitored) {
                 registration.Detached = true;
+                RetireMonitors(registrations, registration);
                 var handoff = handOff?.Invoke();
                 try {
                     registration.Watch.Disposable = watch(rowKey, work => {
@@ -77,10 +82,23 @@ public sealed class SessionRunActivity(
         }
     }
 
+    /// Only monitors older than the successor: a newer one outranks it.
+    static void RetireMonitors(List<Registration> registrations, Registration successor) {
+        var at = registrations.IndexOf(successor);
+        foreach (var previous in registrations.Take(at).Where(r => r.Detached).ToArray()) {
+            previous.Dispose();
+            registrations.Remove(previous);
+        }
+    }
+
+    static Registration Counted(List<Registration> registrations) =>
+        registrations.LastOrDefault(r => r.Counts) ?? registrations[^1];
+
     void Publish() {
         var next = _byKey
-            .Where(pair => !pair.Value[^1].Work.IsIdle)
-            .ToFrozenDictionary(pair => pair.Key, pair => pair.Value[^1].Work, StringComparer.Ordinal);
+            .Select(pair => (pair.Key, Counted(pair.Value).Work))
+            .Where(pair => !pair.Work.IsIdle)
+            .ToFrozenDictionary(pair => pair.Key, pair => pair.Work, StringComparer.Ordinal);
         var current = _running.Value;
         if (next.Count == current.Count && next.All(pair => current.GetValueOrDefault(pair.Key) == pair.Value)) return;
         _running.OnNext(next.Count == 0 ? FrozenDictionary<string, RunningWork>.Empty : next);

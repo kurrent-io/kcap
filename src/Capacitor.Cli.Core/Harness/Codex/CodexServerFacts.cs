@@ -6,13 +6,8 @@ namespace Capacitor.Cli.Core.Harness.Codex;
 
 /// A user message's turn id and content item kinds, which the server keeps outside the message: its
 /// session-detail read carries them as `vendors.codex`, in the shape of the message's own `codex` slug,
-/// and its live tail as the event metadata keys below.
+/// and its live tail as the event metadata keys in `CodexMetadataKeys`.
 static class CodexServerFacts {
-    const string TurnIdKey = "$codexTurnId";
-
-    /// Comma-joined; Codex's kind names hold no commas.
-    const string ContentItemKindsKey = "$codexContentItemKinds";
-
     /// Puts what the server kept onto the message's `codex` slug; a field the message already carries wins.
     public static void Restore(UserMessageReceived message, JsonElement? vendors, string? metadata) {
         if ((FromVendors(vendors) ?? FromMetadata(metadata)) is not { } facts) return;
@@ -35,7 +30,7 @@ static class CodexServerFacts {
         try {
             using var doc = JsonDocument.Parse(metadata);
             var root = doc.RootElement;
-            return Facts(root.Str(TurnIdKey), root.Str(ContentItemKindsKey)?.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList());
+            return Facts(root.Str(CodexMetadataKeys.TurnId), root.Str(CodexMetadataKeys.ContentItemKinds)?.Split(',', StringSplitOptions.RemoveEmptyEntries).ToList());
         } catch (JsonException) {
             return null;
         }

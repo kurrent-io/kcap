@@ -63,6 +63,7 @@ public class CodexGoldenTests {
         ["payload"]         = Payload(e.Payload),
         ["usage"]           = e.Usage is null ? null : JsonNode.Parse(JsonFormatter.Default.Format(e.Usage)),
         ["usageIsEcho"]     = e.UsageIsEcho,
+        ["vendorMetadata"]  = e.VendorMetadata is null ? null : new JsonObject([.. e.VendorMetadata.Select(m => KeyValuePair.Create(m.Key, (JsonNode?)m.Value))]),
     };
 
     static JsonNode? Payload(object payload) => payload switch {

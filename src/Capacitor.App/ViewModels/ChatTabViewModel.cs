@@ -463,10 +463,42 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     // Counted as an edit, so a send settling in this tab cannot clear text it did not type.
     void OnStoredDraftChanged(string text) {
-        if (string.Equals(_composerText, text, StringComparison.Ordinal)) return;
-        _composerEdits++;
-        this.RaiseAndSetIfChanged(ref _composerText, text, nameof(ComposerText));
+        if (!string.Equals(_composerText, text, StringComparison.Ordinal)) {
+            _composerEdits++;
+            this.RaiseAndSetIfChanged(ref _composerText, text, nameof(ComposerText));
+        }
+        TakeBackReturnedSends();
     }
+
+    /// Sends the session's other lane never confirmed: ComposerDrafts.Return already put their text in the draft, so
+    /// their files go back in the tray and the notice says why the text is there.
+    void TakeBackReturnedSends() {
+        if (_drafts?.TakeReturned(_origin, _agentId) is not { } files) return;
+        Notice(RefusalNotice.Render(Tray.AddAll(files)) is { } refused
+            ? $"{QueuedChatMessage.ReturnedNote} Not every file came back: {refused}"
+            : QueuedChatMessage.ReturnedNote);
+    }
+
+    /// Own sends no echo or server state has settled, in send order, retired from this tab so the session's workspace
+    /// on its next lane can hand them back, with the one whose text the composer still shows unedited. A send still in
+    /// flight goes too, and its late answer is not queued here. A message the server holds for an attached agent stays
+    /// with the server.
+    internal (IReadOnlyList<QueuedChatMessage> Sends, QueuedChatMessage? InComposer) TakeUnconfirmedSends() {
+        var sends = Tracked.Where(q => q is { IsForeign: false, Acknowledged: false, DeliveryState: null })
+            .OrderBy(q => q.SendOrder).ToList();
+        foreach (var send in sends) {
+            _queuedMessages.Remove(send);
+            _unechoed.Remove(send);
+            _superseded.RemoveAll(pair => ReferenceEquals(pair.Old, send) || ReferenceEquals(pair.Replacement, send));
+            if (ReferenceEquals(_lastSent, send)) _lastSent = null;
+            if (ReferenceEquals(_sending, send)) _handedOff = send;
+        }
+        var inComposer = sends.LastOrDefault(q =>
+            q.ComposerEdits == _composerEdits && string.Equals(q.Text, _composerText, StringComparison.Ordinal));
+        return (sends, inComposer);
+    }
+
+    QueuedChatMessage? _handedOff;
 
     readonly ComposerHistory _history = new();
     // Own sends, until the transcript echoes them into the history. The queue's acknowledgement
@@ -1060,6 +1092,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _composerText = drafts?.Get(origin, agentId) ?? "";
         _history.Stash(drafts?.TakeStash(origin, agentId) ?? "");
         drafts?.Watch(origin, agentId, OnStoredDraftChanged).DisposeWith(_disposables);
+        TakeBackReturnedSends();
         _planActivity = planActivity;
         _openCard = openCard;
         // Null clears the card: the outcome belonged to a session the chat no longer shows.
@@ -1355,7 +1388,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     RefreshQueuedSend();
                 }
             }
-            if (_lifetimeToken.IsCancellationRequested) return;
+            // A retry handed to the other lane took this row's text with it.
+            if (_lifetimeToken.IsCancellationRequested || (replacement is not null && ReferenceEquals(replacement, _handedOff))) return;
             if (outcome is null or ChatSendOutcome.Rejected) {
                 _superseded.RemoveAll(pair => ReferenceEquals(pair.Old, message));
                 message.RetriedAs = null;
@@ -2010,8 +2044,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             outcome = ChatSendOutcome.Unconfirmed;
         }
         finally { _sending = null; }
-        if (_lifetimeToken.IsCancellationRequested) {
-            // The tab is gone, so nothing else will clear the stored copy of a delivered prompt.
+        if (_lifetimeToken.IsCancellationRequested || ReferenceEquals(queued, _handedOff)) {
+            // The tab is gone, or the send went back to the composer on the session's other lane, so nothing else
+            // will clear the stored copy of a delivered prompt.
             if (outcome == ChatSendOutcome.Accepted) {
                 _drafts?.ClearDelivered(draftRevision);
                 delivered?.Invoke();
@@ -2149,8 +2184,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     async Task ReadAndApplyAsync(FeedLease lease, int settleEpoch) {
         var baselineVersion = Volatile.Read(ref _baselineVersion);
         var inputGeneration = _inputGeneration;
+        // An empty read can be the older pages reaching the session's start, which seeds the runs.
         var canSkipEmpty = Phase == ChatTabPhase.Reading && _failureNote is null
-            && Tracked.All(queued => queued.IsForeign || queued.HasBaseline);
+            && Tracked.All(queued => queued.IsForeign || queued.HasBaseline)
+            && (_runs.Seeded || lease.Feed is not RemoteTranscriptFeed);
         try {
             var read = lease.Feed is RemoteTranscriptFeed
                 ? lease.Feed.ReadAppended()
@@ -2490,6 +2527,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
         Phase = ChatTabPhase.Reading;
         ApplyFeedRuns(read);
+        // A remote feed answers empty until its seed lands, so only a read after the seed counts. Here, not
+        // where an older page is inserted: the same read's live lines can still end a run that page started.
+        if (HasSeed || _lease?.Feed is not RemoteTranscriptFeed) MarkRunsSeeded();
         if (cursor is null) {
             if (read.Status == FeedStatus.Reset) {
                 SyncPendingCardItems();
@@ -2511,6 +2551,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// a live session's are read regardless, for the runs they start, and any session's while the feed prefetches.
     void RequestOlderUnasked() {
         if (ShowsNoTranscriptRows() || !_ended || _lease?.Feed is RemoteTranscriptFeed { PrefetchesOlder: true }) RequestOlder();
+    }
+
+    /// A remote seed holds only the latest window, and a run started before it is learned only from
+    /// an older page, so the runs count as read once the session's start is folded. A refused older
+    /// page never reaches it, leaving the full-history monitor counted. A pending replacement history
+    /// can restore runs the rows on screen have lost.
+    void MarkRunsSeeded() {
+        if (_lease?.Feed is RemoteTranscriptFeed { ReachedStart: false } or RemoteTranscriptFeed { HasUndrainedOlder: true }
+            or RemoteTranscriptFeed { HasPendingReset: true }) return;
+        _runs.MarkSeeded();
     }
 
     bool ShowsNoTranscriptRows() => _items.All(static item => item.IsTail);

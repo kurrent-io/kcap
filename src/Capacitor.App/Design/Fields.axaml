@@ -53,7 +53,7 @@
         <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
     </Style>
     <Style Selector="TextBox.kcapField:focus /template/ Border#PART_BorderElement">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector="Button.kcapField">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
@@ -72,14 +72,17 @@
         <Setter Property="BorderBrush" Value="{StaticResource KcapMutedBrush}" />
     </Style>
     <Style Selector="Button.kcapField.kcapLauncher">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapFieldBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
     </Style>
     <Style Selector="Button.kcapField.kcapLauncher /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapFieldBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
     </Style>
     <Style Selector="Button.kcapField.kcapLauncher:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                      Button.kcapField.kcapLauncher:pressed /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapFieldHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapChipHoverRimBrush}" />
     </Style>
     <Style Selector="NumericUpDown.kcapField">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
@@ -121,7 +124,7 @@
     </Style>
     <Style Selector="ComboBox.kcapField:focus /template/ Border#Background,
                      ComboBox.kcapField:focus-visible /template/ Border#Background">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector="ComboBox.kcapField /template/ Border#HighlightBackground">
         <Setter Property="Background" Value="Transparent" />
@@ -129,7 +132,7 @@
     </Style>
     <Style Selector="ComboBox.kcapField /template/ Border#PopupBorder">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
         <Setter Property="Padding" Value="4" />
@@ -179,15 +182,15 @@
         <Setter Property="CornerRadius" Value="{StaticResource KcapControlRadius}" />
     </Style>
     <Style Selector="TabItem.kcapSettingsTab:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="TabItem.kcapSettingsTab:selected /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-        <Setter Property="Foreground" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="TabItem.kcapSettingsTab:selected /template/ Border#PART_SelectedPipe">
-        <Setter Property="Background" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="ToggleSwitch.kcapSwitch">
         <Setter Property="Width" Value="44" />
@@ -221,8 +224,8 @@
     </Style>
     <!-- On fills the track and flips the thumb, so on and off differ by more than the thumb's side. -->
     <Style Selector="ToggleSwitch.kcapSwitch:checked /template/ Border#SwitchTrack">
-        <Setter Property="Background" Value="{StaticResource KcapInfoBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapTextBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="ToggleSwitch.kcapSwitch:checked /template/ Border#SwitchThumb">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />

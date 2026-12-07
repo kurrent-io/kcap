@@ -656,7 +656,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     readonly IObservable<IReadOnlyList<DaemonInfo>> _daemons;
     readonly Func<CancellationToken, Task<string?>> _viewerId;
     readonly IObservable<ServerLaneStatus> _laneStatus;
-    readonly string? _localMachineId;
+    readonly Func<string?>? _localMachineId;
 
     /// Live mirror of the local availability CombineLatest below, read (never bound directly) by
     /// ListMachinesAsync to stamp the local MachineOption's Connected flag at the moment asked.
@@ -770,8 +770,8 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     /// success landing after the user navigated away open nothing.</param>
     /// <param name="viewerId">Read fresh per call. Null offers no remote daemon; ownership is never
     /// guessed.</param>
-    /// <param name="localMachineId">Excludes the local daemon's own registry twin from the remote
-    /// options.</param>
+    /// <param name="localMachineId">Reads this machine's id, null until machine.json exists; excludes the local
+    /// daemon's own registry twin from the remote options.</param>
     /// <param name="launchFailures">A failure for a tracked id renders as StartError; an unknown id is
     /// another client's launch.</param>
     /// <param name="directory">A row for a tracked id confirms success. Null leaves only a LaunchFailed or
@@ -785,7 +785,7 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             Action<string, AgentOrigin, int>? openSessionIfCurrent = null, Action? requestSignIn = null,
             IObservable<IReadOnlyList<DaemonInfo>>? daemons = null,
             Func<CancellationToken, Task<string?>>? viewerId = null,
-            IObservable<ServerLaneStatus>? laneStatus = null, string? localMachineId = null,
+            IObservable<ServerLaneStatus>? laneStatus = null, Func<string?>? localMachineId = null,
             IObservable<LaunchFailure>? launchFailures = null, IAgentDirectory? directory = null,
             IObservable<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>>? modelCatalog = null,
             IAttachmentUploader? uploader = null, string? appServerUrl = null,
@@ -882,6 +882,12 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
             .Scan((Prev: ServerVendorModelCatalog.Empty, Next: ServerVendorModelCatalog.Empty), (acc, next) => (acc.Next, next))
             .Subscribe(pair => {
                 if (ShouldClearSelection(SelectedVendor, SelectedModel, pair.Prev, pair.Next)) SelectedModel = "";
+            })
+            .DisposeWith(_disposables);
+        this.WhenAnyValue(x => x.SelectedModel, x => x.SelectedEffort, x => x.EffectiveModelCatalog)
+            .Subscribe(_ => {
+                if (SelectedEffort is { } effort && !HostedHarnessCatalog.EffortsFor(ModelChoicesFor(SelectedVendor), SelectedModel).Contains(effort))
+                    SelectedEffort = null;
             })
             .DisposeWith(_disposables);
 
@@ -1936,11 +1942,10 @@ public sealed partial class HomeViewModel : ReactiveObject, IDisposable, ICompos
     }
 
     /// A daemon with the local machine id and the local daemon's own name is this same daemon's
-    /// registry entry, not a distinct remote target — MachineId is null-guarded so an app that has
-    /// never learned its own machine id (localMachineId: null) never treats a name collision as a
-    /// twin (LocalDaemonTwin's identical guard).
+    /// registry entry, not a distinct remote target. Without a machine id a name collision is never
+    /// a twin, as in LocalDaemonTwin.
     bool IsLocalTwin(DaemonInfo d) =>
-        _localMachineId is not null && d.MachineId == _localMachineId
+        _localMachineId?.Invoke() is { } machine && d.MachineId == machine
         && string.Equals(d.Name, _daemon.DaemonName, StringComparison.Ordinal);
 
     /// The one ownership filter: every remote daemon this ViewModel ever offers or resolves by

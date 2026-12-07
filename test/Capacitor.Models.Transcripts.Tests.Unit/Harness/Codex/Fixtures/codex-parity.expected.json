@@ -29,7 +29,8 @@
           }
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -57,7 +58,8 @@
           "timestamp": "2026-09-04T09:00:03Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -78,7 +80,8 @@
           "timestamp": "2026-09-04T09:00:04Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -106,7 +109,8 @@
           }
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -132,7 +136,8 @@
           }
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -162,7 +167,8 @@
           "timestamp": "2026-09-04T09:00:07Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -210,7 +216,8 @@
           }
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -240,7 +247,8 @@
           "timestamp": "2026-09-04T09:00:10Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -262,7 +270,8 @@
           "timestamp": "2026-09-04T09:00:11Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -346,7 +355,8 @@
           ]
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -399,7 +409,8 @@
           "timestamp": "2026-09-04T09:00:17Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -428,7 +439,8 @@
           }
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -464,7 +476,8 @@
           }
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -486,7 +499,8 @@
           "timestamp": "2026-09-04T09:00:20Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -508,7 +522,8 @@
           "timestamp": "2026-09-04T09:00:21Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -568,7 +583,8 @@
           ]
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -622,7 +638,8 @@
           "timestamp": "2026-09-04T09:00:28Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -650,7 +667,8 @@
           }
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -687,7 +705,8 @@
           ]
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -718,7 +737,8 @@
           "timestamp": "2026-09-04T09:00:31Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       },
       {
         "type": "ToolResultReceived",
@@ -732,7 +752,8 @@
           "timestamp": "2026-09-04T09:00:31.000000100Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -770,7 +791,8 @@
           "timestamp": "2026-09-04T09:00:33Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       },
       {
         "type": "ToolResultReceived",
@@ -784,7 +806,8 @@
           "timestamp": "2026-09-04T09:00:33.000000100Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -813,7 +836,8 @@
           }
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -865,7 +889,8 @@
           ]
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -901,7 +926,8 @@
           "encrypted_content": "gAAAA-summary"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -932,7 +958,8 @@
           "timestamp": "2026-09-04T09:00:36Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -954,7 +981,8 @@
           "timestamp": "2026-09-04T09:00:37Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -997,7 +1025,11 @@
           }
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": {
+          "$codexTurnId": "019a0000-0000-7000-8000-000000000002",
+          "$codexContentItemKinds": "user.text"
+        }
       }
     ],
     "amendments": []
@@ -1027,7 +1059,8 @@
           "timestamp": "2026-09-04T09:00:40Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -1061,7 +1094,8 @@
           "timestamp": "2026-09-04T09:00:41Z"
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
@@ -1113,7 +1147,8 @@
           ]
         },
         "usage": null,
-        "usageIsEcho": false
+        "usageIsEcho": false,
+        "vendorMetadata": null
       }
     ],
     "amendments": []
