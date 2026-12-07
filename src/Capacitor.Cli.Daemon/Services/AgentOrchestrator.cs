@@ -5092,10 +5092,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 UseShellExecute        = false,
                 CreateNoWindow         = true,
                 Environment = {
-                    [ProfileOverrides.UrlVar] = _config.ServerUrl,
                     [ConfigRoot.ConfigDirEnvVar] = _config.ConfigRoot.Directory
                 }
             };
+            // The child applies its profile's settings, so it travels by name; a URL would leave it on the active profile.
+            if (_config.Profiles.Resolution.ProfileName is { Length: > 0 } profile) {
+                psi.Environment[ProfileOverrides.ProfileVar] = profile;
+                psi.Environment.Remove(ProfileOverrides.UrlVar);
+            } else {
+                psi.Environment[ProfileOverrides.UrlVar] = _config.ServerUrl;
+            }
             psi.ArgumentList.Add("generate-whats-done");
             psi.ArgumentList.Add(sessionId);
 
@@ -6913,7 +6919,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         var result = await TitleGeneration.GenerateAsync(
             agent.Prompt!, null, _time, msg => _logger.LogDebug("Title generation ({AgentId}): {Message}", agent.Id, msg),
-            _config.Profiles.Resolution.Profile, _harnesses, _configRoot,
+            _config.Profiles.Effective, _harnesses, _configRoot,
             vendor: agent.Vendor, ct: ct);
 
         return result?.Result;

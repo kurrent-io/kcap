@@ -16,11 +16,13 @@ namespace Capacitor.Cli.Core;
 /// <para>
 /// Users on PAYG / API-key auth opt in via <c>use_provider_api_key: true</c>
 /// on their active profile, or via <c>KCAP_USE_PROVIDER_API_KEY=1</c> as a
-/// runtime escape hatch. The env var wins when set to a recognised value.
+/// runtime escape hatch. The env var wins when set to a recognised value, unless device management
+/// sets <c>use_provider_api_key</c>.
 /// </para>
 /// </summary>
 public static class ProviderApiKeyPolicy {
     public const string EnvVarName = "KCAP_USE_PROVIDER_API_KEY";
+    const string ManagedKey = "use_provider_api_key";
 
     /// <summary>
     /// Convenience entry point: the env var, plus the profile the caller resolved.
@@ -32,6 +34,8 @@ public static class ProviderApiKeyPolicy {
     /// Pure resolver — exposed for testing.
     /// </summary>
     public static bool ShouldKeepProviderKey(string? envValue, Profile? profile) {
+        if (profile?.ManagedKeys.Contains(ManagedKey) == true) return profile.UseProviderApiKey;
+
         if (TryParseBool(envValue) is { } envOverride) {
             return envOverride;
         }

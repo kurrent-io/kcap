@@ -13,6 +13,7 @@ public sealed record DaemonSettingsAckDto(bool Ok, string? Reason, int? MaxAgent
 public static class DaemonSettingsReasons {
     public const string Malformed       = "malformed";
     public const string InvalidMaxAgents = "invalid_max_agents";
+    public const string Managed         = "managed";
     /// Client-side only: the request or the reply never crossed the socket.
     public const string Transport       = "transport";
 }

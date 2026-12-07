@@ -3509,7 +3509,7 @@ class ImportCommand(
             }
 
             var result = await TitleGeneration.GenerateAsync(
-                userText, assistantText, time, _ => { }, profiles.Resolution.Profile, harnesses, config, vendor.VendorId);
+                userText, assistantText, time, _ => { }, profiles.Effective, harnesses, config, vendor.VendorId);
 
             if (result is null) {
                 return TitleResult.Skipped;
