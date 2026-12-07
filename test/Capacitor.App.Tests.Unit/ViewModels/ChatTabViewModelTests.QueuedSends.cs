@@ -5,6 +5,7 @@ using Capacitor.App.ViewModels;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using DynamicData;
+using TUnit.Assertions.Enums;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 using static Capacitor.App.Tests.Unit.WorkspaceFixtures;
 
@@ -20,9 +21,10 @@ public partial class ChatTabViewModelTests {
             var input = new ScriptedInput();
             var h = new Harness(TranscriptChat.For("claude"), input: input);
             var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
-            await h.PushAsync(Dto(path) with { AwaitingInput = true });
+            await h.PushAsync(Dto(path) with { AwaitingInput = false });
             await SendAsync(h, input, "look");
             var queued = h.Chat.QueuedMessages.Single();
+            await h.PushAsync(Dto(path) with { AwaitingInput = true });
             await Assert.That(queued.CanSendNow).IsTrue();
             await Assert.That(queued.PickupNote).IsEqualTo(QueuedChatMessage.IdlePickupNote);
 
@@ -49,9 +51,8 @@ public partial class ChatTabViewModelTests {
             input.Pending!.SetResult(ChatSendOutcome.Accepted);
             await forced;
             await Assert.That(input.Sends).Count().IsEqualTo(2);
-            await Assert.That(h.Chat.QueuedMessages).Count().IsEqualTo(1);
-            await Assert.That(h.Chat.QueuedMessages.Single()).IsNotSameReferenceAs(queued);
-            await Assert.That(h.Chat.QueuedMessages.Single().Text).IsEqualTo("look");
+            await Assert.That(h.Chat.QueuedMessages).IsEmpty().Because("an idle agent takes the resend at once");
+            await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Single(t => t.IsSending).Text).IsEqualTo("look");
             await h.TeardownAsync();
         });
     }
@@ -341,16 +342,21 @@ public partial class ChatTabViewModelTests {
                 var retry = h.Chat.SendQueuedCommand.Execute(queued).ToTask();
                 input.Pending!.SetResult(outcome);
                 await retry;
-                var remaining = h.Chat.QueuedMessages.Single();
-                if (outcome == ChatSendOutcome.Rejected) await Assert.That(remaining).IsSameReferenceAs(queued);
-                else await Assert.That(remaining).IsNotSameReferenceAs(queued);
-                await Assert.That(remaining.IsUnconfirmed).IsEqualTo(outcome == ChatSendOutcome.Rejected);
-                await Assert.That(remaining.CanSendNow).IsTrue();
+                if (outcome == ChatSendOutcome.Rejected) {
+                    var remaining = h.Chat.QueuedMessages.Single();
+                    await Assert.That(remaining).IsSameReferenceAs(queued);
+                    await Assert.That(remaining.IsUnconfirmed).IsTrue();
+                    await Assert.That(remaining.CanSendNow).IsTrue();
+                } else {
+                    await Assert.That(h.Chat.QueuedMessages).IsEmpty().Because("an idle agent takes the retry at once");
+                    await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Single(t => t.IsSending).Text).IsEqualTo("look");
+                }
                 await Assert.That(h.Chat.ComposerText).IsEqualTo(outcome == ChatSendOutcome.Accepted ? "" : "look");
 
                 File.AppendAllText(path, User("look") + "\n");
                 await h.TickAsync();
                 await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+                await Assert.That(h.Chat.Items.OfType<UserTurnItem>().Any(t => t.IsSending)).IsFalse();
             } finally { await h.TeardownAsync(); }
         });
     }
@@ -936,23 +942,67 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// An agent that creates its transcript on the first prompt writes that prompt's echo as the file's first line.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task Initial_history_and_preexisting_partial_lines_cannot_acknowledge_a_send(bool missing) {
+    public async Task A_send_made_before_the_transcript_existed_is_acknowledged_by_its_first_line() {
         await RunOnUiAsync(async () => {
             var input = new ScriptedInput();
             var h = new Harness(TranscriptChat.For("claude"), input: input);
             try {
-                var path = missing ? Tmp.PathTo("missing.jsonl") : Tmp.CreateFile("partial.jsonl", UserLine);
+                var path = Tmp.PathTo("missing.jsonl");
                 await h.PushAsync(Dto(path));
                 h.Chat.ComposerText = "hello";
                 var send = h.Chat.SendCommand.Execute().ToTask();
                 input.Pending!.SetResult(ChatSendOutcome.Accepted);
                 await send;
-                if (missing) File.WriteAllText(path, UserLine + "\n");
-                else File.AppendAllText(path, "\n");
+                await Assert.That(h.Chat.QueuedMessages).Count().IsEqualTo(1);
+                File.WriteAllText(path, UserLine + "\n");
+                await h.TickAsync();
+                await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// The file can appear with that echo half written: a read that finds no complete line must not
+    /// measure the send from past it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_first_line_still_being_written_acknowledges_a_send_made_before_the_transcript_existed() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                var path = Tmp.PathTo("missing.jsonl");
+                await h.PushAsync(Dto(path));
+                h.Chat.ComposerText = "hello";
+                var send = h.Chat.SendCommand.Execute().ToTask();
+                input.Pending!.SetResult(ChatSendOutcome.Accepted);
+                await send;
+                File.WriteAllText(path, UserLine);
+                await h.TickAsync();
+                await Assert.That(h.Chat.HasQueuedMessages).IsTrue();
+                File.AppendAllText(path, "\n");
+                await h.TickAsync();
+                await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_preexisting_partial_line_cannot_acknowledge_a_send() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                var path = Tmp.CreateFile("partial.jsonl", UserLine);
+                await h.PushAsync(Dto(path));
+                h.Chat.ComposerText = "hello";
+                var send = h.Chat.SendCommand.Execute().ToTask();
+                input.Pending!.SetResult(ChatSendOutcome.Accepted);
+                await send;
+                File.AppendAllText(path, "\n");
                 await h.TickAsync();
                 await Assert.That(h.Chat.QueuedMessages).Count().IsEqualTo(1);
                 File.AppendAllText(path, UserLine + "\n");
@@ -1006,6 +1056,115 @@ public partial class ChatTabViewModelTests {
                 h.Daemon.Agents.Remove("a1");
                 await Assert.That(h.Chat.StatusText).IsEqualTo("Done");
                 await Assert.That(h.Chat.QueuedMessages.Single().IsUnconfirmed).IsTrue();
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// A lane change takes the own sends still waiting out of the tab, in send order, and leaves none of them queued; a
+    /// send the transcript echoed was delivered and stays out of it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Taking_unconfirmed_sends_leaves_an_echoed_send_and_no_queued_row() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
+            await h.PushAsync(Dto(path));
+            await SendAsync(h, input, "first");
+            await SendAsync(h, input, "second");
+            await SendAsync(h, input, "third");
+            await h.TickAsync();
+            File.AppendAllText(path, User("first") + "\n");
+            await h.TickAsync();
+            await Assert.That(h.Chat.QueueSummary).IsEqualTo("2 messages queued");
+
+            var (taken, _) = h.Chat.TakeUnconfirmedSends();
+
+            await Assert.That(taken.Select(q => q.Text).ToList()).IsEquivalentTo(["second", "third"], CollectionOrdering.Matching);
+            await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+            await h.TeardownAsync();
+        });
+    }
+
+    /// A send still in flight at a lane change goes with the unconfirmed ones, named as the composer's own text while
+    /// the user has not edited it, and its late answer queues nothing in the tab it left.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Taking_unconfirmed_sends_takes_one_in_flight_and_its_late_answer_queues_nothing() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
+            await h.PushAsync(Dto(path));
+            h.Chat.ComposerText = "hello";
+            var send = h.Chat.SendCommand.Execute().ToTask();
+
+            var (taken, inComposer) = h.Chat.TakeUnconfirmedSends();
+            input.Pending!.SetResult(ChatSendOutcome.Unconfirmed);
+            await send;
+
+            await Assert.That(taken.Select(q => q.Text).ToList()).IsEquivalentTo(["hello"]);
+            await Assert.That(inComposer).IsSameReferenceAs(taken[0]);
+            await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
+            await h.TeardownAsync();
+        });
+    }
+
+    /// A retry would go out text-only, so an attachment row is never retried and a lane change hands it over with its
+    /// own files.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task An_attachment_send_is_not_retried_and_a_lane_change_takes_it_with_its_files() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var uploader = new HoldingUploader();
+            var h = new Harness(TranscriptChat.For("claude"), input: input, uploader: uploader);
+            try {
+                var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
+                await h.PushAsync(Dto(path));
+                h.Chat.ComposerText = "look at this";
+                h.Chat.Tray.AddAll([new StagedAttachment("shot.png", "image/png", new byte[] { 1 })]);
+                var send = h.Chat.SendCommand.Execute().ToTask();
+                await uploader.Started.Task;
+                uploader.Release.SetResult(new UploadOutcome(UploadKind.Uploaded, ["file-1"], null));
+                await WaitUntilAsync(() => input.Pending is not null, what: "the send reaching the channel");
+                input.Pending!.SetResult(ChatSendOutcome.Accepted);
+                await send;
+                await Assert.That(h.Chat.Tray.Count).IsEqualTo(0);
+                var queued = h.Chat.QueuedMessages.Single();
+                await Assert.That(queued.CanSendNow).IsFalse();
+
+                await h.Chat.SendQueuedCommand.Execute(queued).ToTask();
+                await Assert.That(input.Sends).Count().IsEqualTo(1);
+
+                var (taken, _) = h.Chat.TakeUnconfirmedSends();
+
+                await Assert.That(taken).IsEquivalentTo([queued]);
+                await Assert.That(taken[0].Files.Select(f => f.FileName).ToList()).IsEquivalentTo(["shot.png"]);
+            } finally { await h.TeardownAsync(); }
+        });
+    }
+
+    /// A retry handed to the other lane mid-flight took the row's text there, so its refusal leaves the original row
+    /// retired rather than queued beside the moved draft.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_handed_off_retry_that_is_refused_does_not_restore_its_original_row() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput();
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            try {
+                var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
+                await h.PushAsync(Dto(path));
+                await SendAsync(h, input, "look");
+                var retry = h.Chat.SendQueuedCommand.Execute(h.Chat.QueuedMessages.Single()).ToTask();
+
+                var (taken, _) = h.Chat.TakeUnconfirmedSends();
+                input.Pending!.SetResult(ChatSendOutcome.Rejected);
+                await retry;
+
+                await Assert.That(taken.Select(q => q.Text).ToList()).IsEquivalentTo(["look"]);
+                await Assert.That(h.Chat.HasQueuedMessages).IsFalse();
             } finally { await h.TeardownAsync(); }
         });
     }

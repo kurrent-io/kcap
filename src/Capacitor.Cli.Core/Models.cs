@@ -1067,6 +1067,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(PlanArtifactsResponseDto))]
 [JsonSerializable(typeof(Plans.PlanLedgerDto))]
 [JsonSerializable(typeof(List<Plans.SessionPlanDto>))]
+[JsonSerializable(typeof(WakeUps.ListWakeUpsDto))]
 [JsonSerializable(typeof(MessageSenders.MessageSendersRequest))]
 [JsonSerializable(typeof(MessageSenders.MessageSendersResponseDto))]
 [JsonSerializable(typeof(EvalContextResult))]
@@ -1245,6 +1246,7 @@ public sealed record CurationApplyResponse {
 [JsonSerializable(typeof(AgentRunStopped))]
 [JsonSerializable(typeof(AgentRunHeartbeat))]
 [JsonSerializable(typeof(PermissionDecision))]
+[JsonSerializable(typeof(RespondToPermissionRequest))]
 [JsonSerializable(typeof(HostedPermissionRequest))]
 [JsonSerializable(typeof(PermissionResolution))]
 [JsonSerializable(typeof(EndAgentSessionResult))]
@@ -1379,6 +1381,21 @@ public readonly record struct PermissionDecision(
         JsonElement? UpdatedInput,
         // The reason a person gave with a deny. Absent from a server that predates it.
         string?      Message = null
+    );
+
+/// <summary>
+/// The server's <c>RespondToPermission2</c> payload, field for field. <c>SettledBy</c> names why the daemon
+/// settled a request nobody answered, so the server does not credit the answer to the daemon's owner.
+/// </summary>
+public readonly record struct RespondToPermissionRequest(
+        string       SessionId,
+        string       RequestId,
+        string       Behavior,
+        JsonElement? ApplyPermissions,
+        JsonElement? UpdatedInput,
+        string?      SelectedOptionId,
+        string?      SelectedOptionLabel,
+        string?      SettledBy
     );
 
 /// <summary>
@@ -2533,9 +2550,12 @@ public readonly record struct AgentUnregistered(
         bool?   WorktreeRemoved    = null
     );
 
+/// <param name="Details">Diagnostics for the user who launched the agent, served to no one else; a server that predates it ignores the field.</param>
 public readonly record struct LaunchFailed(
         string AgentId,
-        string Reason
+        string Reason,
+        [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingNull)]
+        string? Details = null
     );
 
 public readonly record struct TerminalOutput(

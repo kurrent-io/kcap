@@ -6,11 +6,11 @@ using Microsoft.Extensions.Logging;
 namespace Capacitor.Cli.Daemon.Services;
 
 /// <summary>
-/// Answers the local control socket while the daemon is still probing its vendors. A hello that accepts a starting
-/// daemon is answered at once, marked starting and advertising nothing; every other frame, a plain hello included,
-/// waits on its connection and is handed to <see cref="LocalControlServer"/> once it is live. So each client gets the
-/// answer a ready daemon gives, only later, and no capability is advertised before its handler can run. A launch is
-/// the exception: it is refused, for the client to retry.
+/// Answers the local control socket while the daemon is still starting. A hello that accepts a starting daemon is
+/// answered at once, marked starting and advertising nothing; every other frame, a plain hello included, waits on its
+/// connection and is handed to <see cref="LocalControlServer"/> once it is live and the boot has loaded what it
+/// resumes. So each client gets the answer a ready daemon gives, only later, and no capability is advertised before
+/// its handler can run. A launch is the exception: it is refused, for the client to retry.
 /// </summary>
 internal sealed partial class StartingLocalControl(DaemonConfig config, ILogger<StartingLocalControl> logger) : IDisposable {
     public delegate Task Dispatch(LocalFrame first, Stream stream, CancellationToken ct);
@@ -20,6 +20,7 @@ internal sealed partial class StartingLocalControl(DaemonConfig config, ILogger<
     readonly TaskCompletionSource<Dispatch> _ready = new(TaskCreationOptions.RunContinuationsAsynchronously);
     readonly CancellationTokenSource        _accepting = new();
     Task                                    _loop = Task.CompletedTask;
+    Task                                    _handOverAfter = Task.CompletedTask;
 
     /// <summary>Starts accepting on <paramref name="listener"/>. <paramref name="ct"/> is the daemon's lifetime: a connection
     /// still waiting when it ends is closed.</summary>
@@ -28,8 +29,15 @@ internal sealed partial class StartingLocalControl(DaemonConfig config, ILogger<
         _loop = Task.Run(() => AcceptAsync(listener, accepting, ct), CancellationToken.None);
     }
 
-    /// <summary>Stops accepting and hands every waiting connection, and any accepted from here on, to <paramref name="dispatch"/>.</summary>
-    public async Task HandOverAsync(Dispatch dispatch) {
+    /// <summary>Keeps the socket starting until <paramref name="booted"/> completes. A ready daemon's snapshot lists the
+    /// agents its resume ledger is bringing back, and one served before the ledger is loaded omits them: a client takes
+    /// that as the agents gone, and the app strands a session open on the server lane.</summary>
+    public void HoldHandOverUntil(Task booted) => _handOverAfter = booted;
+
+    /// <summary>Stops accepting and hands every waiting connection, and any accepted from here on, to <paramref name="dispatch"/>,
+    /// once the hold set by <see cref="HoldHandOverUntil"/> is released.</summary>
+    public async Task HandOverAsync(Dispatch dispatch, CancellationToken ct = default) {
+        await _handOverAfter.WaitAsync(ct);
         _ready.TrySetResult(dispatch);
         await _accepting.CancelAsync();
         try { await _loop; } catch { /* the loop logs its own faults */ }

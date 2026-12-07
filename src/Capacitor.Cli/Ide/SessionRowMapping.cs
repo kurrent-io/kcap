@@ -3,17 +3,21 @@ using Capacitor.Client;
 namespace Capacitor.Cli.Ide;
 
 internal static class SessionRowMapping {
-    public static SessionRow From(AgentRow row) => new(
+    /// <param name="localMachineId">This machine's id, which local and pending rows run on.</param>
+    /// <param name="localDaemonName">The local daemon's name, which hosts local and pending rows.</param>
+    /// <param name="viewerIds">Every id the signed-in user goes by, empty until the server has said.</param>
+    public static SessionRow From(AgentRow row, string? localMachineId, string? localDaemonName, IReadOnlySet<string> viewerIds) => new(
         Key: row.Key,
         Origin: Origin(row.Origin),
         Id: row.Id,
         SessionId: row.SessionId,
-        Kind: row.Kind,
+        Kind: Kind(row.Kind),
         Vendor: row.Vendor,
-        Status: row.Status,
+        Status: Status(row.Status),
         Title: row.Title,
         Model: row.Model,
         Branch: row.Branch,
+        RepoKey: row.RepoGroupKey,
         RepoLabel: row.RepoGroupLabel,
         WorktreePath: row.WorktreePath,
         CreatedAt: Utc(row.CreatedAt),
@@ -25,9 +29,35 @@ internal static class SessionRowMapping {
         // A failed local agent is not ended: it stays live because it needs the user.
         IsEnded: row.IsEndedSession || row is { Origin: AgentOrigin.Local, Status: "Completed" },
         IsTerminalSession: row.IsTerminalSession,
+        OwnerUserId: row.OwnerUserId,
         OwnerName: row.OwnerName,
-        OwnerIsViewer: row.OwnerIsViewer,
-        MachineBadge: row.MachineBadge);
+        // A remote row the server has not listed names its owner but not whether that is the viewer.
+        OwnerIsViewer: row.OwnerIsViewer ?? (row.OwnerUserId is { } owner && viewerIds.Count > 0 ? viewerIds.Contains(owner) : null),
+        DaemonName: IsLocal(row) ? localDaemonName : row.DaemonName,
+        MachineId: IsLocal(row) ? localMachineId : row.Recording?.MachineId,
+        AccountId: row.AccountId ?? row.Recording?.AccountId,
+        AccountLabel: row.AccountLabel,
+        PullRequests: row.ListedPullRequests?.Items is { } pulls
+            ? [.. pulls.Select(pull => new SessionPullRequest(pull.Owner, pull.RepoName, pull.Number, pull.Url))]
+            : null);
+
+    static bool IsLocal(AgentRow row) => row.Origin is AgentOrigin.Local or AgentOrigin.Pending;
+
+    // A kind or status added later goes out as the services' own word.
+    static string Kind(string kind) => kind == "review-flow" ? "review_flow" : kind;
+
+    static string Status(string status) => status switch {
+        "Starting"                 => "starting",
+        "Running"                  => "running",
+        "Idle"                     => "idle",
+        "Completed"                => "completed",
+        "Failed"                   => "failed",
+        "Interrupted"              => "interrupted",
+        "Resuming"                 => "resuming",
+        AgentRow.DaemonDownStatus  => "daemon_down",
+        AgentRow.ParkedStatus      => "parked",
+        _                          => status,
+    };
 
     static string Origin(AgentOrigin origin) => origin switch {
         AgentOrigin.Local   => "local",

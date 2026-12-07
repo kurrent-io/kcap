@@ -75,6 +75,15 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
         if (exit == 0 && !args.Contains(ToolsOnlyFlag)) {
             var gitHook = new GitHookInstaller(env.Home, env.ResolveMcpBinaryPath);
 
+            if (!GitHookInstaller.Wanted(env.Profiles.Active)) {
+                if (gitHook.IsInstalled() && !gitHook.Remove()) {
+                    _refreshFailed = true;
+                    await env.Stderr.WriteLineAsync("git_hook is off, but the installed git hook could not be removed.");
+                }
+
+                return exit;
+            }
+
             // Refresh repairs a recording hook, or puts back one that removed itself, but never opts into one.
             if (args.Contains("--if-installed")) {
                 if (!gitHook.Refresh()) {
@@ -1895,6 +1904,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             case SettingsEdit.Unchanged when !refreshOnly && CopilotToolSearch.IsTurnedOff(settings):
                 await env.Stdout.WriteLineAsync(CopilotToolSearchOffLine(settings));
                 break;
+            case SettingsEdit.Failed when CopilotToolSearch.IsTurnedOff(settings):
+                _refreshFailed = true;
+                await env.Stderr.WriteLineAsync($"Warning: {CopilotToolSearchMarkerLine(settings)}");
+                break;
             case SettingsEdit.Malformed or SettingsEdit.Failed:
                 _refreshFailed = true;
                 await env.Stderr.WriteLineAsync(
@@ -1902,6 +1915,10 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
                 break;
         }
     }
+
+    internal static string CopilotToolSearchMarkerLine(string settings) =>
+        $"could not delete {CopilotToolSearch.MarkerPath(settings)}, which marks {CopilotToolSearch.Key} as kcap's; "
+      + "delete it, or removing kcap will take out a value you turn on later.";
 
     internal static string CopilotToolSearchOnLine(string settings) =>
         $"Copilot tool search turned on ({CopilotToolSearch.Key} in {settings}): Copilot now loads the tools of every MCP server, "
@@ -1978,10 +1995,37 @@ public sealed class PluginCommand(PluginEnvironment env, WorkingDirectory workdi
             await env.Stderr.WriteLineAsync($"Could not update {copilot.InstructionsMd} to remove Copilot instructions.");
         }
 
+        var toolSearchFailed = await ReleaseCopilotToolSearchAsync(copilot.SettingsJson);
+
         var skills = await ReleaseSharedSkillsAsync(HarnessId.Copilot);
 
-        return hooksFailed || mcpFailed || instrFailed || skills.HadErrors ? 1 : 0;
+        return hooksFailed || mcpFailed || instrFailed || toolSearchFailed || skills.HadErrors ? 1 : 0;
     }
+
+    /// <returns>True when the setting could not be released.</returns>
+    async Task<bool> ReleaseCopilotToolSearchAsync(string settings) {
+        switch (CopilotToolSearch.Release(settings)) {
+            case CopilotToolSearchRelease.Reverted:
+                await env.Stdout.WriteLineAsync(CopilotToolSearchRevertedLine(settings));
+                break;
+            case CopilotToolSearchRelease.LeftOn:
+                await env.Stdout.WriteLineAsync(CopilotToolSearchLeftOnLine(settings));
+                break;
+            case CopilotToolSearchRelease.Failed:
+                await env.Stderr.WriteLineAsync(
+                    $"Could not update {settings} to turn Copilot tool search back off; run `copilot config toolSearch false` to turn it off.");
+                return true;
+        }
+
+        return false;
+    }
+
+    internal static string CopilotToolSearchRevertedLine(string settings) =>
+        $"Copilot tool search turned back off (removed {CopilotToolSearch.Key} from {settings}, which kcap set).";
+
+    internal static string CopilotToolSearchLeftOnLine(string settings) =>
+        $"Copilot tool search stays on ({CopilotToolSearch.Key} in {settings}); kcap did not set it, so it leaves it. "
+      + "Run `copilot config toolSearch false` to turn it off.";
 
     /// <summary>
     /// Writes kcap's own Copilot hooks file. Copilot merges every

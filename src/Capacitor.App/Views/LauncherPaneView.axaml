@@ -428,10 +428,16 @@
                                     <SelectableTextBlock Grid.Column="1" x:Name="StartErrorText" Text="{Binding StartError}"
                                                FontSize="{StaticResource KcapFontSizeBody}" LineHeight="18" TextWrapping="Wrap" VerticalAlignment="Center"
                                                IsVisible="{Binding StartError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                    <Button Grid.Row="1" Grid.Column="1" x:Name="RequestRepositoryAccessButton" Classes="kcapChip"
-                                            Content="Open Privacy settings" Click="OnRequestRepositoryAccessClick"
-                                            IsVisible="{Binding CanRequestRepositoryAccess}"
-                                            HorizontalAlignment="Left" Margin="0,8,0,0" Padding="12,4" />
+                                    <StackPanel Grid.Row="1" Grid.Column="1" Orientation="Horizontal">
+                                        <Button x:Name="RequestRepositoryAccessButton" Classes="kcapChip"
+                                                Content="Open Privacy settings" Click="OnRequestRepositoryAccessClick"
+                                                IsVisible="{Binding CanRequestRepositoryAccess}"
+                                                HorizontalAlignment="Left" Margin="0,8,0,0" Padding="12,4" />
+                                        <Button x:Name="SendStartErrorToSupportButton" Classes="kcapChip"
+                                                Content="Send to Kurrent Support" Command="{Binding SendStartErrorToSupportCommand}"
+                                                IsVisible="{Binding CanSendStartErrorToSupport}"
+                                                HorizontalAlignment="Left" Margin="8,8,0,0" Padding="12,4" />
+                                    </StackPanel>
                                     <Button Grid.Column="2" x:Name="UseDefaultAccountButton" Classes="kcapChip" Content="Use default"
                                             Command="{Binding UseDefaultAccountCommand}" IsVisible="{Binding StartErrorOffersDefault}"
                                             VerticalAlignment="Center" Margin="12,0,0,0" Padding="12,4" />

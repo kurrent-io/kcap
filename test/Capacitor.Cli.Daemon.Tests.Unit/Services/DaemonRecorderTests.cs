@@ -82,7 +82,10 @@ public class DaemonRecorderTests {
                 lock (Ends) {
                     var delivery = first.TryDequeue(out var next) ? next : SessionEndDelivery.Delivered;
 
-                    if (delivery is SessionEndDelivery.Delivered) Ends.Add((source.Key, end, (time ?? TimeProvider.System).GetUtcNow()));
+                    if (delivery is SessionEndDelivery.Delivered) {
+                        Ends.Add((source.Key, end, (time ?? TimeProvider.System).GetUtcNow()));
+                        EndVendors.Add(source.Vendor);
+                    }
                     else Undelivered.Add(source.Key);
 
                     return Task.FromResult(delivery);
@@ -92,6 +95,9 @@ public class DaemonRecorderTests {
 
     /// <summary>Every session end the recorder posted, with the time it posted it.</summary>
     List<(string Key, System.Text.Json.Nodes.JsonObject End, DateTimeOffset At)> Ends { get; } = [];
+
+    /// <summary>The vendor each of <see cref="Ends"/> was posted for, whose session-end route it went to.</summary>
+    List<string> EndVendors { get; } = [];
 
     int EndCount {
         get {
@@ -229,6 +235,23 @@ public class DaemonRecorderTests {
         await Assert.That(end["session_id"]?.GetValue<string>()).IsEqualTo(Session);
         await Assert.That(end.ContainsKey("agent_host_id")).IsFalse();
         await Assert.That(SessionEndRecord.TryClaim(Paths, Session, source.Process!, time.GetUtcNow())).IsEqualTo(SessionEndTurn.Done);
+    }
+
+    /// <summary>Quitting the editor ends a Cursor session as a watcher's parent monitor ends it, on Cursor's route.</summary>
+    [Test]
+    public async Task A_cursor_session_whose_editor_quits_gets_its_end_on_cursors_route() {
+        var time   = new FakeTimeProvider(DateTimeOffset.UtcNow);
+        await using var recorder = NewRecorder(time: time);
+        var source = Terminal(Transcript("""{"role":"user","message":{"content":[{"type":"text","text":"Summarise the README"}]}}""")) with { Vendor = "cursor" };
+        await recorder.TryRecordAsync(source, CancellationToken.None);
+        await WaitHarness.PollUntilAsync(() => Transport.Batches.Count > 0);
+
+        Exited.Add(4242);
+        recorder.FinishExitedProcesses();
+        await Stepping(time, () => EndCount == 1 && List.Load().Count == 0);
+
+        await Assert.That(Ends.Single().End["reason"]?.GetValue<string>()).IsEqualTo("parent_exited");
+        await Assert.That(EndVendors.Single()).IsEqualTo("cursor");
     }
 
     /// <summary>The SessionEnd hook's continuation runs detached and can land after the process has gone. Its finish

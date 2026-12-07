@@ -5,8 +5,8 @@ using System.Text.Json;
 namespace Capacitor.Cli.Core.Transcripts;
 
 /// <summary>The limits the recorder's secret redaction reads a transcript line under, and what follows from them for a
-/// line before any secret is looked for. A replay that projects raw lines skips the ones a capture replaced with a
-/// capture-loss line, which nothing projects, so it rebuilds what the batches after them were built on.</summary>
+/// line before any secret is looked for. A replay skips the lines a capture replaced with a capture-loss line, which
+/// nothing projects, so it rebuilds what the batches after them were built on.</summary>
 public static class CaptureRule {
     /// <summary>The most UTF-8 bytes a captured line has, as read and as rewritten.</summary>
     public const int MaxRecordBytes = 4 * 1024 * 1024;

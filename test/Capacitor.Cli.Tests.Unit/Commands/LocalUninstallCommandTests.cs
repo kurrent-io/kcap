@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
@@ -41,7 +42,7 @@ public class LocalUninstallCommandTests {
     }
 
     async Task<(int Exit, string Out, string Err)> RunAsync(params string[] args) {
-        var config  = new ConfigRoot(Tmp.CreateDir("cfg"));
+        var config  = new ConfigRoot(Tmp.CreateDir("cfg"), ManagedSource.None);
         var stacks  = new StackFactory(() => new(Root, Home, Service, new HttpClient(), TimeProvider.System, new FakeOutgoingRecorders(_log), config));
         var command = new LocalCommand(stacks, new LocalUpgradeCommand(stacks), new LocalFetchCommand(stacks), new LocalIntelligenceCommand(new FixedCapacitorHttpClient(), new LocalRoot("/no-local-root"), config), new NoBrowser(), new FakeOutgoingRecorders(_log), config, Home);
 

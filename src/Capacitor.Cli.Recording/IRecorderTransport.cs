@@ -14,8 +14,16 @@ public interface IRecorderTransport {
     /// <paramref name="ct"/> stops only what comes before the call leaves the client.</summary>
     Task<int> ConnectAsync(RecordingSource source, CancellationToken ct);
 
+    /// <summary>Whether a call made now goes out on the connection <paramref name="source"/> last registered on. A new
+    /// connection carries calls before <see cref="Reconnected"/> is raised, so this, not <see cref="IsConnected"/>, says
+    /// whether the source has to register again.</summary>
+    bool IsRegistered(RecordingSource source);
+
     /// <summary>Sends one batch. A Cursor batch returns the server's acknowledged next line, which can be short of
     /// what was sent. No other vendor's batch is acknowledged by line, so those callers ignore the result.</summary>
+    /// <exception cref="IOException">The batch's source is not registered on the connection, and nothing was sent. The
+    /// server takes a batch from any connection and drops a line at or below one it took, so a batch sent ahead of the
+    /// registration would bury the gap the recorder's rewind then resends.</exception>
     Task<int> SendBatchAsync(TranscriptBatch batch, CancellationToken ct);
 
     /// <summary>Whether the server on this connection takes canonical batches. A server without the call, or one whose
@@ -24,6 +32,7 @@ public interface IRecorderTransport {
 
     /// <summary>Sends one canonical batch. A batch the server cannot take comes back unsupported with nothing stored, and
     /// a send that fails says nothing of what the server stored.</summary>
+    /// <exception cref="IOException">As for <see cref="SendBatchAsync"/>.</exception>
     Task<CanonicalSendResult> SendCanonicalBatchAsync(CanonicalTranscriptBatch batch, CancellationToken ct);
 
     Task SendTitleAsync(string sessionId, string title, CancellationToken ct);

@@ -10,7 +10,8 @@ namespace Capacitor.Cli.Commands;
 /// watermark only counts lines that produced an event, so a transcript ending in lines it ignores reads
 /// as unfinished forever; a mark taken at that same watermark says those lines were already sent.
 /// A mark applies only while the server still answers the watermark it recorded, so a server that lost
-/// or gained lines since falls back to its own watermark.
+/// or gained lines since falls back to its own watermark. An agent's stream is marked under
+/// <c>{session}/{agent}</c>, beside its session.
 /// </summary>
 internal sealed class TranscriptImportLedger {
     internal const string FileName = "transcript-imports.json";
@@ -24,7 +25,7 @@ internal sealed class TranscriptImportLedger {
 
     readonly ConfigRoot                                                          _config;
     readonly Dictionary<string, Dictionary<string, TranscriptImportMark>>        _marks;
-    readonly Dictionary<(string Server, string SessionId), TranscriptImportMark> _pending     = [];
+    readonly Dictionary<(string Server, string Stream), TranscriptImportMark>    _pending     = [];
     readonly List<Delivered>                                                     _unconfirmed = [];
     readonly Lock                                                                _gate        = new();
 
@@ -39,7 +40,20 @@ internal sealed class TranscriptImportLedger {
     public static TranscriptImportLedger ForRecording(ConfigRoot config) => new(config, Empty());
 
     /// <summary>The line to resume from when the server's watermark is still the one the mark recorded.</summary>
-    public int? ResumeFrom(string server, string sessionId, int watermark) => MatchingMark(server, sessionId, watermark)?.Lines;
+    public int? ResumeFrom(string server, string sessionId, int watermark, string? agentId = null) =>
+        MatchingMark(server, Stream(sessionId, agentId), watermark)?.Lines;
+
+    /// <summary>The watermark the stream's mark recorded. The server held at least that much, whatever it answers now: it
+    /// answers no line for a stream its session projection has not caught up with, or one it failed to read.</summary>
+    public int? RecordedWatermark(string server, string sessionId, string? agentId = null) {
+        lock (_gate) {
+            return _marks.TryGetValue(server, out var sessions) && sessions.TryGetValue(Stream(sessionId, agentId), out var mark)
+                ? mark.Watermark
+                : null;
+        }
+    }
+
+    static string Stream(string sessionId, string? agentId) => agentId is null ? sessionId : $"{sessionId}/{agentId}";
 
     public async Task<TranscriptImportMark?> MatchFileAsync(string server, string sessionId, int watermark, string path, CancellationToken ct) {
         var mark = MatchingMark(server, sessionId, watermark);
@@ -52,10 +66,10 @@ internal sealed class TranscriptImportLedger {
         }
     }
 
-    TranscriptImportMark? MatchingMark(string server, string sessionId, int watermark) {
+    TranscriptImportMark? MatchingMark(string server, string stream, int watermark) {
         lock (_gate) {
             return _marks.TryGetValue(server, out var sessions)
-                && sessions.TryGetValue(sessionId, out var mark)
+                && sessions.TryGetValue(stream, out var mark)
                 && mark.Watermark == watermark
                 && mark.Lines > watermark
                     ? mark
@@ -63,14 +77,15 @@ internal sealed class TranscriptImportLedger {
         }
     }
 
-    public void Record(string server, string sessionId, TranscriptImportMark mark) {
-        lock (_gate) _pending[(server, sessionId)] = mark;
+    public void Record(string server, string sessionId, TranscriptImportMark mark, string? agentId = null) {
+        lock (_gate) _pending[(server, Stream(sessionId, agentId))] = mark;
     }
 
     /// <summary>Marks <paramref name="completeLines"/> as delivered at the server's current watermark. A watermark the
     /// server cannot answer yet is asked for again by <see cref="ConfirmAsync"/>.</summary>
-    public async Task RecordAsync(HttpClient httpClient, string baseUrl, string sessionId, int completeLines, CancellationToken ct, string? prefixSha256 = null) {
-        var delivered = new Delivered(baseUrl, sessionId, completeLines, prefixSha256);
+    public async Task RecordAsync(
+            HttpClient httpClient, string baseUrl, string sessionId, int completeLines, CancellationToken ct, string? prefixSha256 = null, string? agentId = null) {
+        var delivered = new Delivered(baseUrl, sessionId, completeLines, prefixSha256, agentId);
         if (!await SettleAsync(httpClient, delivered, ct)) lock (_gate) _unconfirmed.Add(delivered);
     }
 
@@ -115,11 +130,12 @@ internal sealed class TranscriptImportLedger {
     /// <summary>False when the server's answer may still change to one a mark can be taken at.</summary>
     async Task<bool> SettleAsync(HttpClient httpClient, Delivered d, CancellationToken ct) {
         try {
-            using var resp = await httpClient.GetAsync($"{d.Server}/api/sessions/{d.SessionId}/last-line", ct);
+            var agent = d.AgentId is null ? "" : $"?agentId={Uri.EscapeDataString(d.AgentId)}";
+            using var resp = await httpClient.GetAsync($"{d.Server}/api/sessions/{d.SessionId}/last-line{agent}", ct);
             if (resp.StatusCode == HttpStatusCode.NotFound || HttpClientExtensions.IsRetryableStatus(resp.StatusCode)) return false;
 
             if (resp.StatusCode == HttpStatusCode.NoContent) {
-                if (d.Lines > 0) Record(d.Server, d.SessionId, new TranscriptImportMark(d.Lines, NoLines, d.PrefixSha256));
+                if (d.Lines > 0) Record(d.Server, d.SessionId, new TranscriptImportMark(d.Lines, NoLines, d.PrefixSha256), d.AgentId);
                 return true;
             }
 
@@ -127,7 +143,7 @@ internal sealed class TranscriptImportLedger {
 
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
             if (doc.RootElement.Num("last_line_number") is { } watermark && d.Lines > watermark)
-                Record(d.Server, d.SessionId, new TranscriptImportMark(d.Lines, (int)watermark, d.PrefixSha256));
+                Record(d.Server, d.SessionId, new TranscriptImportMark(d.Lines, (int)watermark, d.PrefixSha256), d.AgentId);
 
             return true;
         } catch (Exception e) when (e is HttpRequestException || e is OperationCanceledException && !ct.IsCancellationRequested) {
@@ -137,7 +153,7 @@ internal sealed class TranscriptImportLedger {
         }
     }
 
-    readonly record struct Delivered(string Server, string SessionId, int Lines, string? PrefixSha256);
+    readonly record struct Delivered(string Server, string SessionId, int Lines, string? PrefixSha256, string? AgentId);
 
     /// <summary>Merges this run's marks into the file. Best effort: a mark that never lands costs only a
     /// resend on the next import.</summary>
@@ -151,9 +167,9 @@ internal sealed class TranscriptImportLedger {
                     var onDisk = Read(_config, out var unreadable) ?? (unreadable ? null : Empty());
                     if (onDisk is null) return;
 
-                    foreach (var ((server, sessionId), mark) in _pending) {
+                    foreach (var ((server, stream), mark) in _pending) {
                         if (!onDisk.TryGetValue(server, out var sessions)) onDisk[server] = sessions = new(StringComparer.Ordinal);
-                        sessions[sessionId] = mark;
+                        sessions[stream] = mark;
                     }
 
                     Directory.CreateDirectory(_config.Directory);

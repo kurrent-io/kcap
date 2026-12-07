@@ -50,11 +50,11 @@ class RecapCommand(
             var date  = entry.StartedAt.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
             var title = entry.Title ?? "(untitled)";
             await Console.Out.WriteLineAsync($"## {title}");
-            await Console.Out.WriteLineAsync($"*Session {entry.SessionId} | {date}*");
+            await Console.Out.WriteLineAsync($"*Session {SessionIds.Display(entry.SessionId)} | {date}*");
             await Console.Out.WriteLineAsync();
             await Console.Out.WriteLineAsync(RecapTranscript.Printable(entry.Summary));
             await Console.Out.WriteLineAsync();
-            await Console.Out.WriteLineAsync($"Full transcript: `kcap recap --full {entry.SessionId}`");
+            await Console.Out.WriteLineAsync($"Full transcript: `kcap recap --full {SessionIds.Display(entry.SessionId)}`");
             await Console.Out.WriteLineAsync();
             await Console.Out.WriteLineAsync("---");
             await Console.Out.WriteLineAsync();
@@ -75,7 +75,7 @@ class RecapCommand(
         }
 
         if (result is RecapResult.NotFound) {
-            Console.Error.WriteLine($"Session not found: {sessionId}");
+            Console.Error.WriteLine($"Session not found: {SessionIds.Display(sessionId)}");
 
             return 1;
         }
@@ -105,7 +105,7 @@ class RecapCommand(
 
         foreach (var sid in sessionIds) {
             if (showHeaders) {
-                Console.Out.WriteLine($"# Session {sid}");
+                Console.Out.WriteLine($"# Session {SessionIds.Display(sid)}");
                 Console.Out.WriteLine();
             }
 
@@ -129,10 +129,20 @@ class RecapCommand(
                 }
             }
 
-            var outline = await FetchTurnOutline(sid);
+            var turnsJson = await FetchTurnsJson(sid);
+            var outline   = turnsJson is null ? "" : FormatTurnOutline(turnsJson);
 
             if (outline.Length > 0) {
                 Console.Out.WriteLine(StatusGlyphs.ForConsole(outline));
+                printedAnything = true;
+            }
+
+            var own = entries.Where(e => e.SessionId == sid || (e.SessionId is null && sid == sessionIds[0]));
+
+            if (turnsJson is not null && RecapTranscript.ParseTurns(turnsJson) is { } turns
+             && OpenTailLine(turns.Count > 0 ? turns[^1].Index : null, RecapTranscript.OpenActivity(own, turns), sid) is { } tail) {
+                Console.Out.WriteLine(tail);
+                Console.Out.WriteLine();
                 printedAnything = true;
             }
         }
@@ -171,20 +181,38 @@ class RecapCommand(
     /// </summary>
     internal static string DrillDownPointer(IReadOnlyList<string> sessionIds) =>
         sessionIds.Count == 1
-            ? $"→ kcap recap --get-turn <N> {sessionIds[0]} for one turn's full detail"
+            ? $"→ kcap recap --get-turn <N> {SessionIds.Display(sessionIds[0])} for one turn's full detail"
             : "→ kcap recap --get-turn <N> <sessionId> for one turn's full detail";
 
-    /// <summary>GETs /turns for one session and renders the outline block, or "" on any non-success.</summary>
-    async Task<string> FetchTurnOutline(string sessionId) {
+    /// <summary>GETs /turns for one session, or null on any non-success: the outline is best-effort enrichment on top
+    /// of the summary, so recap never fails on it.</summary>
+    async Task<string?> FetchTurnsJson(string sessionId) {
         try {
             // Escape the id — session ids can be free-form slugs; matches the MCP BuildTurnsUrl path.
-            var result = await sessionsApi.GetTurnsAsync(Uri.EscapeDataString(sessionId));
-
-            return result is TurnsResult.Found(var json) ? FormatTurnOutline(json) : "";
+            return await sessionsApi.GetTurnsAsync(Uri.EscapeDataString(sessionId)) is TurnsResult.Found(var json) ? json : null;
         } catch (CapacitorApiException) {
-            // Outline is best-effort enrichment on top of the summary — never fail recap on it.
-            return "";
+            return null;
         }
+    }
+
+    /// <summary>Names the prompts and replies no closed turn covers yet, which the outline cannot show, or null when
+    /// there are none. <paramref name="lastTurnIndex"/> is null when no turn is closed.</summary>
+    internal static string? OpenTailLine(int? lastTurnIndex, IReadOnlyList<RecapEntry> open, string sessionId) {
+        var prompts = open.Count(e => e.Type == "user_prompt");
+        var replies = open.Count(e => e.Type == "assistant_text");
+
+        if (prompts == 0 && replies == 0) return null;
+
+        var parts = new List<string>(2);
+        if (prompts > 0) parts.Add(prompts == 1 ? "1 prompt" : $"{prompts} prompts");
+        if (replies > 0) parts.Add(replies == 1 ? "1 reply" : $"{replies} replies");
+
+        var what = string.Join(" and ", parts);
+        var show = $"kcap recap --full {sessionId} shows them.";
+
+        return lastTurnIndex is { } index
+            ? $"After turn {index}: {what} not closed into a turn yet; {show}"
+            : $"No turn is closed yet: {what}; {show}";
     }
 
     /// <summary>Every captured prompt, reply, tool call and result, per session: each closed turn's
@@ -196,7 +224,7 @@ class RecapCommand(
 
         foreach (var sid in sessionIds) {
             if (showHeaders) {
-                await Console.Out.WriteLineAsync($"# Session {sid}");
+                await Console.Out.WriteLineAsync($"# Session {SessionIds.Display(sid)}");
                 await Console.Out.WriteLineAsync();
             }
 
@@ -239,7 +267,7 @@ class RecapCommand(
         }
 
         if (result is TurnsResult.NotFound) {
-            Console.Error.WriteLine($"Session not found: {sessionId}");
+            Console.Error.WriteLine($"Session not found: {SessionIds.Display(sessionId)}");
 
             return 1;
         }
@@ -254,7 +282,7 @@ class RecapCommand(
             return 0;
         }
 
-        await Console.Out.WriteLineAsync($"# Turns for session {sessionId}");
+        await Console.Out.WriteLineAsync($"# Turns for session {SessionIds.Display(sessionId)}");
         await Console.Out.WriteLineAsync();
 
         foreach (var turn in doc.RootElement.EnumerateArray()) {
@@ -276,7 +304,7 @@ class RecapCommand(
             await Console.Out.WriteLineAsync();
         }
 
-        Console.Error.WriteLine($"Use `kcap recap --get-turn <N> {sessionId}` for full turn detail.");
+        Console.Error.WriteLine($"Use `kcap recap --get-turn <N> {SessionIds.Display(sessionId)}` for full turn detail.");
 
         return 0;
     }
@@ -298,7 +326,7 @@ class RecapCommand(
         }
 
         if (result is TurnDetailResult.NotFound) {
-            Console.Error.WriteLine($"Turn {turnIndex} not found for session {sessionId}");
+            Console.Error.WriteLine($"Turn {turnIndex} not found for session {SessionIds.Display(sessionId)}");
 
             return 1;
         }
@@ -313,7 +341,7 @@ class RecapCommand(
             return 0;
         }
 
-        await Console.Out.WriteLineAsync(StatusGlyphs.ForConsole($"# Turn {turnIndex} — session {sessionId}"));
+        await Console.Out.WriteLineAsync(StatusGlyphs.ForConsole($"# Turn {turnIndex} — session {SessionIds.Display(sessionId)}"));
         await Console.Out.WriteLineAsync();
         await Console.Out.WriteAsync(RecapTranscript.RenderTrace(trace));
 

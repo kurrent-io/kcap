@@ -17,10 +17,10 @@ static class LocalUsageDataQuestion {
     public const string NotShared = "Usage data: not shared. kcap config set telemetry on shares it.";
     public const string NotSaved  = "Usage data: not shared. The choice could not be saved, so nothing is sent.";
 
-    /// <summary>No choice saved and no environment variable deciding. A choice that cannot be read is not asked
-    /// again: it may be an opt-out.</summary>
-    public static bool Due(ConfigRoot config) =>
-        Due(TelemetryState.TryRead(config), TelemetrySettings.Resolve(null, UnsavedConsent.Withhold));
+    /// <summary>No choice saved and nothing else deciding: an environment variable, a dev build or CI. A choice that
+    /// cannot be read is not asked again: it may be an opt-out.</summary>
+    public static bool Due(ConfigRoot config, TelemetryHost host) =>
+        Due(TelemetryState.TryRead(config), TelemetrySettings.Resolve(config, null, host, UnsavedConsent.Withhold));
 
     internal static bool Due(TelemetryStateFile? saved, TelemetryDecision unsaved) =>
         saved is { Enabled: null } && unsaved.Reason == TelemetrySettings.LocalReason;

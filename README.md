@@ -82,7 +82,7 @@ During setup, choose how you want to run kcap:
 
 ```bash
 kcap setup           # Interactive wizard (cloud workspace or local edition)
-kcap setup --local   # Run kcap locally on your machine (macOS ARM64 / Windows x64)
+kcap setup --local   # Run kcap locally on your machine (macOS ARM64 / Windows x64 / Linux x64)
 ```
 
 On Windows, pass `--windows-service` with `kcap setup --local` to run the local server under the `kcap-service` Windows service instead of a per-user Scheduled Task; see `kcap setup --help` and `kcap local --help` for service and recovery options.
@@ -128,6 +128,7 @@ Full guides and reference documentation live at **[kurrent.io/docs/kcap](https:/
 
 - **CLI platforms:** macOS (ARM64), Linux (x64, ARM64), Linux Alpine/musl (x64, ARM64), Windows (x64)
 - **Desktop app:** macOS 15+ (Apple Silicon), Windows 10+ (x64), Linux (x64)
+- **Local edition:** macOS (ARM64), Windows (x64), Linux (x64, glibc, with systemd and `libicu`)
 - **CLI runtime:** Self-contained NativeAOT binary (no runtime dependencies; Node.js only required for `npm` installs)
 - **Optional:** GitHub CLI (`gh`) or GitLab CLI (`glab`) for automatic PR/MR tagging and local PR context
 

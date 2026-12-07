@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Text.Json.Nodes;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core;
@@ -13,7 +14,7 @@ public class StartupMarksTests {
 
     [Test]
     public async Task A_mark_is_stamped_with_the_milliseconds_since_the_process_started() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var clock = new FakeTimeProvider();
         var started = clock.GetUtcNow();
         clock.Advance(TimeSpan.FromMilliseconds(1234.9));
@@ -30,7 +31,7 @@ public class StartupMarksTests {
     /// The stamp is the moment passed in, not the moment the write ran.
     [Test]
     public async Task A_mark_observed_earlier_keeps_its_own_time() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var clock = new FakeTimeProvider();
         var started = clock.GetUtcNow();
         var marks = new StartupMarks(new LifecycleLog(config, clock, "/home/u"), clock, started);
@@ -44,7 +45,7 @@ public class StartupMarksTests {
 
     [Test]
     public async Task Each_mark_is_written_once_per_process() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var clock = new FakeTimeProvider();
         var marks = new StartupMarks(new LifecycleLog(config, clock, "/home/u"), clock, clock.GetUtcNow());
 
@@ -60,7 +61,7 @@ public class StartupMarksTests {
 
     [Test]
     public async Task An_unknown_process_start_omits_the_stamp() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var clock = new FakeTimeProvider();
         var marks = new StartupMarks(new LifecycleLog(config, clock, "/home/u"), clock, processStart: null);
 

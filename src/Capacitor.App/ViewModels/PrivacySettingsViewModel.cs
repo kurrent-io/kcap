@@ -6,10 +6,17 @@ namespace Capacitor.App.ViewModels;
 
 /// Settings' Privacy tab: whether this device sends kcap usage data. The switch writes the flag
 /// `kcap config set telemetry` writes, so the app and the CLI share it; an environment variable outranks
-/// it, and the tab says which.
+/// it, a dev build or a CI run sends nothing, and the tab says which.
 public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
-    internal const string TakesEffectOnRelaunch = "Usage data starts again the next time the app opens.";
-    internal const string CouldNotSave          = "Could not save this choice.";
+    /// The switch's own label says what it is, so this skips straight to what is and isn't sent.
+    internal const string Summary =
+        "Helps us see which features get used and where setup gets stuck. Never includes your prompts, transcripts or "
+      + "file names. Linked to your workspace and whoever created it, so it isn't anonymous.";
+    internal const string TakesEffectOnRelaunch = "Starts the next time you open the app.";
+    internal const string CouldNotSave          = "Couldn't save. Usage data stays off.";
+    internal const string ManagedByOrganization = "Managed by your organization.";
+    /// In a dev build or CI run, unsetting the variable locks the switch off rather than handing the choice here.
+    internal const string DevOrCiEnvOnly        = "Controlled by KCAP_TELEMETRY.";
 
     readonly CliTelemetry    _telemetry;
     readonly ConfigRoot      _config;
@@ -23,19 +30,27 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
         _notice.TurnedOff += OnTurnedOff;
 
         // A choice that cannot be read sends nothing, so the switch shows it off; no choice reads as the edition says.
-        var decision = TelemetrySettings.Resolve(TelemetryState.TryRead(config) is { } saved ? saved.Enabled : false, telemetry.Unsaved);
+        var decision = TelemetrySettings.Resolve(
+            config, TelemetryState.TryRead(config) is { } saved ? saved.Enabled : false, telemetry.Host, telemetry.Unsaved);
         _send      = decision.Enabled;
-        Overridden = decision.Reason is "KCAP_TELEMETRY" or "DO_NOT_TRACK"
-            ? $"{decision.Reason} is set where kcap was started, so it decides this. Unset it and relaunch kcap to choose here."
-            : null;
+        // Only kcap's own developers and CI runs meet a dev build or CI lock, so the switch stays off without a note.
+        CanChange  = decision.Reason is not (TelemetrySettings.DevBuildReason or TelemetrySettings.CiReason);
+        Overridden = decision.Reason switch {
+            "KCAP_TELEMETRY" when telemetry.Host.DevBuild || telemetry.Host.Ci => DevOrCiEnvOnly,
+            "KCAP_TELEMETRY" or "DO_NOT_TRACK" =>
+                $"Controlled by {decision.Reason}. Remove it and reopen kcap to choose here.",
+            TelemetrySettings.ManagedReason => ManagedByOrganization,
+            _                               => null,
+        };
+        CanChange &= Overridden is null;
     }
 
-    public string Description => UsageDataNotice.Text;
+    public string Description => Summary;
 
-    /// Why the switch cannot change anything, or null when it can.
+    /// Why the switch cannot change anything, or null when it can or when a dev build or CI run locks it.
     public string? Overridden { get; }
 
-    public bool CanChange => Overridden is null;
+    public bool CanChange { get; }
 
     public string? Hint {
         get;

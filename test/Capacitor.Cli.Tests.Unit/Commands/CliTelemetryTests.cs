@@ -1,6 +1,7 @@
 using Capacitor.Cli.Core;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Commands;
+using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
@@ -185,5 +186,22 @@ public class CliTelemetryTests {
         // The disabled facade must not resurrect anything on the exit-time flush either.
         await probe.Telemetry.FlushAndClose();
         await Assert.That(probe.Events).IsEmpty();
+    }
+
+    /// <summary>A dev build or CI run comes up off over a saved opt-in, and never builds the sink it would ship through.</summary>
+    [Test]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task A_dev_build_or_ci_run_starts_off_whatever_was_saved(bool devBuild, bool ci) {
+        TelemetryState.SetEnabled(true, Config.Root);
+        var sinkBuilt = false;
+
+        var telemetry = CliTelemetry.Start(
+            new TelemetryStartup("setup", null, AuthEndpoints.DefaultSignupUrl, false, false), Config.Root, TimeProvider.System,
+            () => { sinkBuilt = true; return new RecordingTelemetrySink(); }, new TelemetryHost(devBuild, ci));
+
+        await Assert.That(telemetry.Enabled).IsFalse();
+        await Assert.That(sinkBuilt).IsFalse();
+        await Assert.That(telemetry.Host).IsEqualTo(new TelemetryHost(devBuild, ci));
     }
 }

@@ -64,7 +64,7 @@ public class SetupDaemonServiceTests {
     static Task<(FirstRunMachineActionResult Result, string? RenameLine)> EnsureWithLineAsync(
             Func<Task<FlowEnsure?>>? ladder = null) =>
         SetupDaemonService.EnsureAsync(
-            new ConfigRoot("/nonexistent-config-root"),
+            new ConfigRoot("/nonexistent-config-root", ManagedSource.None),
             new ProfileContext(new(ServerUrl, "default", null, null), new ProfileConfig()),
             new UserHome("/nonexistent-home"),
             TimeProvider.System,
@@ -236,7 +236,7 @@ public class SetupDaemonServiceTests {
 
     static Task<string?> RefreshPathAsync(Func<Task<PathRefresh?>> refresh) =>
         SetupDaemonService.RefreshPathAsync(
-            new ConfigRoot("/nonexistent-config-root"),
+            new ConfigRoot("/nonexistent-config-root", ManagedSource.None),
             new ProfileContext(new(ServerUrl, "default", null, null), new ProfileConfig()),
             new UserHome("/nonexistent-home"),
             TimeProvider.System,

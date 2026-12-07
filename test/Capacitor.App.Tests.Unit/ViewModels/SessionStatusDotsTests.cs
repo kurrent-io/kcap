@@ -359,4 +359,28 @@ public class SessionStatusDotsTests {
         await Assert.That(rollup.AccessibleName).IsEqualTo("1 session interrupted");
         await Assert.That(resuming.AccessibleName).IsEqualTo("2 sessions resuming");
     }
+
+    /// The wake-up line sits right under the status word, ahead of the harness and the model.
+    [Test]
+    public async Task A_wake_up_fact_follows_the_status_sentence() {
+        var status = SessionStatusDots.Present("Running", true, true, null, false, null, null, null,
+            harness: "Claude Code", wakeUp: "Wake-up at 13:59 (in 4m)");
+
+        await Assert.That(status.Label).IsEqualTo("Idle");
+        await Assert.That(status.Facts[1].Text).IsEqualTo("Wake-up at 13:59 (in 4m)");
+        await Assert.That(status.Facts[2].Caption).IsEqualTo("Harness");
+    }
+
+    /// The rollup keeps one line per session, so the wake-up rides on that session's line.
+    [Test]
+    public async Task A_rollup_carries_each_rows_wake_up_fact() {
+        var row = Local("a", awaiting: true, title: "Waiting");
+        var other = Local("b", awaiting: true, title: "Quiet");
+
+        var rollup = SessionStatusDots.Rollup([row, other], new HashSet<string>(),
+            wakeUps: new Dictionary<string, string> { [row.Key] = "Wake-up at 13:59 (in 4m)" });
+
+        await Assert.That(rollup!.Tip.Split('\n')).IsEquivalentTo(
+            ["2 sessions idle", "Waiting — Idle · Wake-up at 13:59 (in 4m)", "Quiet — Idle"]);
+    }
 }

@@ -26,7 +26,8 @@ namespace Capacitor.Cli.Commands;
 
 class ImportCommand(
         ConfigRoot config, ProfileContext profiles, UserHome home, HarnessRegistry harnesses,
-        ICapacitorHttpClient http, GitProviderRouter router, TimeProvider time, ImportConsole console, AccountStore? accounts = null) {
+        ICapacitorHttpClient http, GitProviderRouter router, TimeProvider time, ImportConsole console, AccountStore? accounts = null,
+        TimeProvider? redactionClock = null) {
     static readonly TimeSpan ProgressPollGap = TimeSpan.FromMilliseconds(250);
 
     // Read from parallel workers; keyed by the normalized home so two spellings of one directory share an index.
@@ -224,6 +225,7 @@ class ImportCommand(
                     Heading("By source", "green");
 
                     var withDeleted  = f.Deleted  > 0;
+                    var withActive   = f.Active   > 0;
                     var withDeferred = f.Deferred > 0;
                     var sub          = new Grid();
 
@@ -238,6 +240,7 @@ class ImportCommand(
                         "[dim]Errored[/]",
                     ];
                     if (withDeleted) header.Add("[dim]Deleted[/]");
+                    if (withActive) header.Add("[dim]Still active[/]");
                     if (withDeferred) header.Add("[dim]Queued[/]");
 
                     for (var i = 0; i < header.Count; i++) sub.AddColumn();
@@ -257,6 +260,7 @@ class ImportCommand(
                             sf.Errored    > 0 ? $"[red]{sf.Errored}[/]" : "0",
                         ];
                         if (withDeleted) row.Add(sf.Deleted.ToString());
+                        if (withActive) row.Add(sf.Active.ToString());
                         if (withDeferred) row.Add(sf.Deferred.ToString());
 
                         sub.AddRow([.. row]);
@@ -272,6 +276,7 @@ class ImportCommand(
                 if (f.TooShort   > 0) grid.AddRow("[bold]Too short[/]", f.TooShort.ToString());
                 if (f.Excluded   > 0) grid.AddRow("[bold]Excluded[/]", f.Excluded.ToString());
                 if (f.Deleted    > 0) grid.AddRow("[bold]Deleted[/]", f.Deleted.ToString());
+                if (f.Active     > 0) grid.AddRow("[bold]Still active[/]", f.Active.ToString());
                 if (f.ProbeError > 0) grid.AddRow("[bold]Probe errors[/]", $"[red]{f.ProbeError}[/]");
                 if (f.Errored    > 0) grid.AddRow("[bold]Errored[/]", $"[red]{f.Errored}[/]");
                 if (f.Deferred   > 0) grid.AddRow("[bold]Queued[/]", f.Deferred.ToString());
@@ -307,6 +312,7 @@ class ImportCommand(
                         if (sf.TooShort   > 0) Terminal.Out.WriteLine($"{Indented}  Too short           {sf.TooShort}");
                         if (sf.Excluded   > 0) Terminal.Out.WriteLine($"{Indented}  Excluded            {sf.Excluded}");
                         if (sf.Deleted    > 0) Terminal.Out.WriteLine($"{Indented}  Deleted             {sf.Deleted}");
+                        if (sf.Active     > 0) Terminal.Out.WriteLine($"{Indented}  Still active        {sf.Active}");
                         if (sf.ProbeError > 0) Terminal.Out.WriteLine($"{Indented}  Probe errors        {sf.ProbeError}");
                         if (sf.Errored    > 0) Terminal.Out.WriteLine($"{Indented}  Errored             {sf.Errored}");
                         if (sf.Deferred   > 0) Terminal.Out.WriteLine($"{Indented}  Queued              {sf.Deferred}");
@@ -321,6 +327,7 @@ class ImportCommand(
                 if (f.TooShort   > 0) Terminal.Out.WriteLine($"{Indented}Too short           {f.TooShort}");
                 if (f.Excluded   > 0) Terminal.Out.WriteLine($"{Indented}Excluded            {f.Excluded}");
                 if (f.Deleted    > 0) Terminal.Out.WriteLine($"{Indented}Deleted             {f.Deleted}");
+                if (f.Active     > 0) Terminal.Out.WriteLine($"{Indented}Still active        {f.Active}");
                 if (f.ProbeError > 0) Terminal.Out.WriteLine($"{Indented}Probe errors        {f.ProbeError}");
                 if (f.Errored    > 0) Terminal.Out.WriteLine($"{Indented}Errored             {f.Errored}");
                 if (f.Deferred   > 0) Terminal.Out.WriteLine($"{Indented}Queued              {f.Deferred}");
@@ -563,6 +570,77 @@ class ImportCommand(
         internal int Eligible => New + Partial;
     }
 
+    /// <summary>Names the sessions the Plan grid counts as too short, which nothing else names: the first
+    /// <paramref name="limit"/>, each with its folder and line count, under the <c>--min-lines</c> that would import
+    /// every one of them. Empty when there are none.</summary>
+    /// <remarks>Both classifiers count a short session as too short even when the capture scope excludes it, so a
+    /// session in <paramref name="ignored"/> is left out: a lower <c>--min-lines</c> would not import it, and its
+    /// folder is one the user asked kcap to leave alone.</remarks>
+    internal static List<string> TooShortLines(
+            IReadOnlyList<SessionClassification> classifications,
+            int                                  minLines,
+            Func<string, string?>                folderOf,
+            IReadOnlySet<string>                 ignored,
+            int                                  limit = 5
+        ) {
+        var tooShort = classifications
+            .Where(c => c.Status == ClassificationStatus.TooShort && !ignored.Contains(c.SessionId))
+            .ToList();
+        if (tooShort.Count == 0) return [];
+
+        var lowest = Math.Max(1, tooShort.Min(c => c.TotalLines));
+        var lines  = new List<string>(Math.Min(tooShort.Count, limit) + 2) {
+            $"Too short (under {minLines} lines; --min-lines {lowest} imports {(tooShort.Count == 1 ? "it" : "them")}):",
+        };
+
+        foreach (var c in tooShort.Take(limit)) {
+            var folder = folderOf(c.SessionId) ?? c.Meta.Cwd;
+            lines.Add($"  {SessionIds.Display(c.SessionId)}{(folder is null ? "" : $" in {folder}")}, {c.TotalLines} line{(c.TotalLines == 1 ? "" : "s")}");
+        }
+
+        if (tooShort.Count > limit) lines.Add($"  and {tooShort.Count - limit} more");
+
+        return lines;
+    }
+
+    /// <summary>The counts the confirmation summary shows for <paramref name="scoped"/>: a session the capture scope
+    /// excludes is left out first, then one dated before <paramref name="since"/>, by the same rule <c>--since</c>
+    /// applies later.</summary>
+    internal static ImportConfirmationCounts ConfirmationCounts(
+            IEnumerable<(string SessionId, DateTimeOffset? StartedAt)>  scoped,
+            IReadOnlySet<string>                                        ignored,
+            DateOnly?                                                   since,
+            IReadOnlyDictionary<string, (string Owner, string Name)?>   resolved
+        ) {
+        var repos    = new List<string>();
+        var seen     = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var inRepos  = 0;
+        var outside  = 0;
+        var excluded = 0;
+        var before   = 0;
+
+        foreach (var (sessionId, startedAt) in scoped) {
+            if (ignored.Contains(sessionId)) {
+                excluded++;
+                continue;
+            }
+
+            if (since is { } cutoff && startedAt is { } at && DateOnly.FromDateTime(at.UtcDateTime) < cutoff) {
+                before++;
+                continue;
+            }
+
+            if (resolved.GetValueOrDefault(sessionId) is { } repo) {
+                inRepos++;
+                if (seen.Add($"{repo.Owner}/{repo.Name}")) repos.Add($"{repo.Owner}/{repo.Name}");
+            } else {
+                outside++;
+            }
+        }
+
+        return new(inRepos, repos, outside, excluded, before, since);
+    }
+
     /// <summary>
     /// The line that makes a capped run's split visible before it starts, so the batch it imports is not
     /// read as all the work there was.
@@ -611,14 +689,16 @@ class ImportCommand(
     /// folds into Excluded (server said "already current"), <c>routedOutcomes.Failed</c> into Errored.
     /// Chain-phase vendors (Claude/Codex) split their imported sessions into Loaded and
     /// <paramref name="resumed"/> the way the totals do, and count (New+Partial)−imported as Errored,
-    /// less the sessions a cap deferred: those never ran, and the totals count them as Deferred.
+    /// less the sessions a cap deferred (those never ran, and the totals count them as Deferred) and the
+    /// <paramref name="active"/> ones still being written.
     /// </remarks>
     internal static FinalCounts ComputePerSourceFinalCounts(
             IReadOnlyList<SessionClassification>   classifications,
             int                                    imported,
             (int Loaded, int Skipped, int Failed)? routedOutcomes,
             int                                    resumed     = 0,
-            IReadOnlySet<string>?                  deferredIds = null
+            IReadOnlySet<string>?                  deferredIds = null,
+            int                                    active      = 0
         ) {
         var counts   = ComputeCounts(classifications);
         var deferred = CountDeferred(classifications, deferredIds);
@@ -651,7 +731,7 @@ class ImportCommand(
             TooShort: counts.TooShort,
             Excluded: counts.Excluded,
             ProbeError: counts.ProbeError,
-            Errored: counts.Eligible - imported - deferred,
+            Errored: counts.Eligible - imported - deferred - active,
             TitlesGenerated: 0,
             TitlesSkipped: 0,
             TitlesFailed: 0,
@@ -660,7 +740,8 @@ class ImportCommand(
             RanBackground: false,
             RequestedSummaries: false,
             Deleted: counts.Deleted,
-            Deferred: deferred
+            Deferred: deferred,
+            Active: active
         );
     }
 
@@ -690,7 +771,8 @@ class ImportCommand(
             bool RequestedSummaries,
             bool RequestedTitles = false,
             int  Deleted = 0,
-            int  Deferred = 0
+            int  Deferred = 0,
+            int  Active = 0
         ) {
         /// <summary>Reached the server this run. A resume is an import that finished, not a third thing.</summary>
         internal int Imported => Loaded + Resumed;
@@ -699,9 +781,9 @@ class ImportCommand(
         /// is work a cap left for the background import: neither done nor failed.</summary>
         internal int Total => Imported + Skipped + Failed + Deferred;
 
-        /// <summary>Deliberately not sent — already there, too short, an excluded repo, or deleted on the
-        /// server. Not failures.</summary>
-        internal int Skipped => AlreadyLoaded + TooShort + Excluded + Deleted;
+        /// <summary>Deliberately not sent or not finished — already there, too short, an excluded repo, deleted on the
+        /// server, or <see cref="Active"/>. Not failures.</summary>
+        internal int Skipped => AlreadyLoaded + TooShort + Excluded + Deleted + Active;
 
         /// <summary>Should have landed and did not. Re-running retries exactly these.</summary>
         internal int Failed => ProbeError + Errored;
@@ -798,6 +880,16 @@ class ImportCommand(
     internal static string FormatSkippedReasonMarkup(string sessionId, string reason) =>
         $"[red]✗[/] Skipping [cyan]{Markup.Escape(SessionIds.Display(sessionId))}[/] [[{Markup.Escape(reason)}]]";
 
+    /// <summary>The line for a resumed session left unfinished because it is still being written. The app counts a
+    /// "Skipping {sid} (...)" line as settled, not failed.</summary>
+    internal static string ActiveSessionLine(string sessionId) =>
+        $"Skipping {SessionIds.Display(sessionId)} ({ActiveSessionReason})";
+
+    internal static string FormatActiveSessionMarkup(string sessionId) =>
+        $"[dim]–[/] Skipping [cyan]{Markup.Escape(SessionIds.Display(sessionId))}[/] [dim]({ActiveSessionReason})[/]";
+
+    const string ActiveSessionReason = "still being written; a later import finishes it";
+
     /// <summary>
     /// Builds the Spectre markup for the "✓ Loading {sid}... N lines [verb]"
     /// line. See <see cref="FormatSkippedReasonMarkup"/> for why the outer
@@ -835,6 +927,14 @@ class ImportCommand(
             bool                          nested                  = false,
             ImportSkip?                   skip                    = null
         ) {
+        // A managed visibility is every import's default, foreground or background: no caller's choice or share
+        // pass widens it, though a pass may still narrow to private.
+        if (profiles.Snapshot.Managed.ManagesProfileKey(profiles.Name, "default_visibility")
+         && profiles.Effective?.DefaultVisibility is { } managedVisibility) {
+            defaultVisibility = managedVisibility;
+            shareWithOrg      = false;
+        }
+
         // A caller that wants the figures rather than the rendering says so by handing one over; the
         // console is the default consumer, not the only one.
         var discoverySink = onDiscovered ?? (result => WriteDiscoveryReport(console.Out, result.Summary, discoverJson));
@@ -1197,12 +1297,18 @@ class ImportCommand(
             ? "private (--private)"
             : defaultVisibility is { } stamped ? $"{stamped} (from profile)" : "the server's default";
 
+        var confirmationCounts = ConfirmationCounts(
+            sources.SelectMany((src, i) => filteredPerSource[i].Select(d => (d.SessionId, since is null ? null : src.DiscoveryAge(d)))),
+            ignored,
+            since,
+            resolved);
+
         if (!ImportScopePrompt.PromptConfirm(
                 console.Ansi,
                 console.Error,
                 scope,
-                totalAfterScope,
-                sampleRepos,
+                skip,
+                confirmationCounts,
                 visibilityDesc,
                 skipConfirmation,
                 display.Indented
@@ -1448,6 +1554,8 @@ class ImportCommand(
         display.BeginPhase("Plan");
         display.WritePlanGrid(planCounts, planBySource);
 
+        foreach (var line in TooShortLines(classifications, minLines, sessionCwds.GetValueOrDefault, ignored)) display.Line(line);
+
         // A probe error alone cannot tell a down server from a bad session, and the Done grid's "re-run
         // to retry" reads as a transient blip unless the cause is named.
         if (planCounts.ProbeError > 0 && await ServerReachability.UnreachableReasonAsync(httpClient, baseUrl, time) is { } unreachable)
@@ -1534,6 +1642,7 @@ class ImportCommand(
         var       summaryFailures    = new ConcurrentBag<(string SessionId, string Reason)>();
         var       importedSessionIds = new ConcurrentBag<string>();
         var       resumedSessionIds  = new ConcurrentBag<string>();
+        var       activeSessionIds   = new ConcurrentBag<string>();
         var       partitionSucceeded = new ConcurrentBag<string>();
         var       partitionSkipped   = new ConcurrentBag<string>();
         var       partitionFailed    = new ConcurrentBag<string>();
@@ -1557,6 +1666,12 @@ class ImportCommand(
                 if (selectedIds?.Contains(sid) == true) partitionFailed.Add(sid);
 
                 display.Line($"Skipping {SessionIds.Display(sid)} [{reason}]", FormatSkippedReasonMarkup(sid, reason));
+            },
+            OnSessionActive = (_, sid) => {
+                activeSessionIds.Add(sid);
+                if (selectedIds?.Contains(sid) == true) partitionSkipped.Add(sid);
+
+                display.Line(ActiveSessionLine(sid), FormatActiveSessionMarkup(sid));
             },
             OnSessionWarning = (_, sid, message) => WarnSession(sid, message),
             OnSessionEnded = (_, c, outcome, lines) => {
@@ -1883,6 +1998,13 @@ class ImportCommand(
                                     // Errors print to scrollback above the live region —
                                     // Spectre.Console.Progress flushes prior writes.
                                     console.Ansi.MarkupLine(display.Indented + FormatSkippedReasonMarkup(sid, reason));
+                                },
+                                OnSessionActive = (slot, sid) => {
+                                    activeSessionIds.Add(sid);
+                                    if (selectedIds?.Contains(sid) == true) partitionSkipped.Add(sid);
+                                    bar.Increment(1);
+                                    IdleSlot(slot);
+                                    console.Ansi.MarkupLine(display.Indented + FormatActiveSessionMarkup(sid));
                                 },
                             };
 
@@ -2256,7 +2378,8 @@ class ImportCommand(
             RequestedTitles: titleTaskCount > 0,
             RequestedSummaries: summaryTaskCount > 0,
             Deleted: planCounts.Deleted,
-            Deferred: deferredCount
+            Deferred: deferredCount,
+            Active: importResult.Active
         );
 
         // Per-source FinalCounts. With a single source there's no sub-grid;
@@ -2267,6 +2390,7 @@ class ImportCommand(
         if (sources.Count > 1) {
             var importedSet = importedSessionIds.ToHashSet(StringComparer.Ordinal);
             var resumedSet  = resumedSessionIds.ToHashSet(StringComparer.Ordinal);
+            var activeSet   = activeSessionIds.ToHashSet(StringComparer.Ordinal);
 
             doneBySource = classifications
                 .GroupBy(c => c.Vendor)
@@ -2283,7 +2407,8 @@ class ImportCommand(
                             imported,
                             hasRouted ? routed : null,
                             slice.Count(c => resumedSet.Contains(c.SessionId)),
-                            deferredIds
+                            deferredIds,
+                            slice.Count(c => activeSet.Contains(c.SessionId))
                         );
                     },
                     StringComparer.Ordinal
@@ -3397,7 +3522,8 @@ class ImportCommand(
 
     enum TitleResult { Generated, Skipped, Failed }
 
-    internal sealed record ImportChainsResult(int Loaded, int Resumed, int Errored);
+    /// <param name="Active">Resumed sessions left unfinished because they are still being written.</param>
+    internal sealed record ImportChainsResult(int Loaded, int Resumed, int Errored, int Active = 0);
 
     internal sealed record ChainWorkerEvents {
         /// <summary>Fired before a worker begins importing a session on its slot.</summary>
@@ -3411,6 +3537,12 @@ class ImportCommand(
 
         /// <summary>Fired when a session import fails on a worker slot.</summary>
         public required Action<int, string, string> OnSessionErrored { get; init; } // slot, sessionId, reason
+
+        /// <summary>
+        /// Fired when a resumed session is left unfinished because it is still being written: its transcript grew
+        /// during the import, or its last line is not complete. Not a failure, and a re-run now would not finish it.
+        /// </summary>
+        public required Action<int, string> OnSessionActive { get; init; } // slot, sessionId
 
         /// <summary>Fired for an <see cref="ImportWarning"/>: content the import left behind without failing.</summary>
         public required Action<int, string, string> OnSessionWarning { get; init; } // slot, sessionId, message
@@ -3469,7 +3601,9 @@ class ImportCommand(
         var loaded    = 0;
         var resumed   = 0;
         var errored   = 0;
-        var ledger    = TranscriptImportLedger.ForRecording(config);
+        var active    = 0;
+        var ledger    = TranscriptImportLedger.Load(config);
+        var refusals  = SubagentRefusalLedger.Load(config);
         var canonical = new IngestCapability(httpClient, baseUrl, time);
 
         var queue = Channel.CreateUnbounded<List<SessionClassification>>(
@@ -3500,7 +3634,7 @@ class ImportCommand(
                                 var linesSent = 0;
 
                                 try {
-                                    (r, linesSent) = await ImportSingleSessionAsync(httpClient, baseUrl, session, slot, events, ledger, canonical, ct, sessionCwds, defaultVisibility, stopAtLoss);
+                                    (r, linesSent) = await ImportSingleSessionAsync(httpClient, baseUrl, session, slot, events, ledger, refusals, canonical, ct, sessionCwds, defaultVisibility, stopAtLoss);
                                 } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                                     throw;
                                 } catch (Exception ex) {
@@ -3512,9 +3646,10 @@ class ImportCommand(
                                     case SessionImportOutcome.Loaded:  Interlocked.Increment(ref loaded); break;
                                     case SessionImportOutcome.Resumed: Interlocked.Increment(ref resumed); break;
                                     case SessionImportOutcome.Errored: Interlocked.Increment(ref errored); break;
+                                    case SessionImportOutcome.Active:  Interlocked.Increment(ref active); break;
                                 }
 
-                                if (r != SessionImportOutcome.Errored) {
+                                if (r is SessionImportOutcome.Loaded or SessionImportOutcome.Resumed) {
                                     events.OnSessionEnded(slot, session, r, linesSent);
                                 }
                             }
@@ -3530,12 +3665,13 @@ class ImportCommand(
             await ledger.ConfirmAsync(httpClient, time, ct);
         } finally {
             ledger.Save();
+            refusals.Save();
         }
 
-        return new(loaded, resumed, errored);
+        return new(loaded, resumed, errored, active);
     }
 
-    internal enum SessionImportOutcome { Loaded, Resumed, Errored }
+    internal enum SessionImportOutcome { Loaded, Resumed, Active, Errored }
 
     /// <summary>
     /// Prefer the already remap-/worktree-resolved cwd computed up front into
@@ -3558,6 +3694,7 @@ class ImportCommand(
             int                    slot,
             ChainWorkerEvents      events,
             TranscriptImportLedger ledger,
+            SubagentRefusalLedger  refusals,
             IngestCapability       canonical,
             CancellationToken      ct,
             IReadOnlyDictionary<string, string>? sessionCwds       = null,
@@ -3610,12 +3747,24 @@ class ImportCommand(
                     canonical: canonical,
                     stopAtLoss: stopAtLoss,
                     startLine: session.ResumeFromLine,
-                    strict: true
+                    strict: true,
+                    ledger: ledger,
+                    redactionClock: redactionClock,
+                    giveUpOnRefusal: agentId => refusals.Refused(baseUrl, session.SessionId, agentId)
                 );
                 var (_, _, linesSent, completeLines) = resumed;
-                if (resumed.TailDeferred || completeLines <= session.ResumeFromLine) {
-                    events.OnSessionErrored(slot, session.SessionId, "The transcript tail changed or is incomplete. Retry the import once it is stable.");
+                if (resumed.Hold is { } resumedHold) return await HoldAsync(resumedHold, completeLines, linesSent);
+                // Fewer lines than the server holds: the transcript was cut, which a later import cannot repair. A growing
+                // transcript's snapshot still holds every line the server does.
+                if (completeLines < session.ResumeFromLine) {
+                    events.OnSessionErrored(slot, session.SessionId, "The transcript is shorter than what the server holds.");
                     return (SessionImportOutcome.Errored, linesSent);
+                }
+
+                // Still being written: session-end would close a session that is in use.
+                if (resumed.TailDeferred || completeLines == session.ResumeFromLine) {
+                    events.OnSessionActive(slot, session.SessionId);
+                    return (SessionImportOutcome.Active, linesSent);
                 }
 
                 var (_, resumeTitleCancelled) = await TryPostCodexHarnessTitleAsync(httpClient, baseUrl, session, perSessionProgress, ct);
@@ -3652,6 +3801,7 @@ class ImportCommand(
                     return (SessionImportOutcome.Errored, linesSent);
                 }
 
+                refusals.Forget(baseUrl, session.SessionId);
                 if (!transcriptDropped) await ledger.RecordAsync(httpClient, baseUrl, session.SessionId, completeLines, ct);
 
                 return (SessionImportOutcome.Resumed, linesSent);
@@ -3789,7 +3939,11 @@ class ImportCommand(
                 perSessionProgress,
                 session.Vendor,
                 canonical,
-                stopAtLoss
+                stopAtLoss,
+                ledger: ledger,
+                redactionClock: redactionClock,
+                // The server answered no line, as it also does for a read that failed; the mark's watermark says what it held.
+                serverHeldThrough: ledger.RecordedWatermark(baseUrl, session.SessionId) ?? TranscriptImportLedger.NoLines
             );
         } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
             throw;
@@ -3798,6 +3952,8 @@ class ImportCommand(
 
             return (SessionImportOutcome.Errored, 0);
         }
+
+        if (importResult.Hold is { } hold) return await HoldAsync(hold, importResult.CompleteLines, importResult.LinesSent);
 
         var (harnessTitled, titleCancelled) = await TryPostCodexHarnessTitleAsync(httpClient, baseUrl, session, perSessionProgress, ct);
 
@@ -3844,6 +4000,17 @@ class ImportCommand(
         events.OnBackgroundWorkReady((session.SessionId, generateWhatsDone, session.Vendor));
 
         return (SessionImportOutcome.Loaded, importResult.LinesSent);
+
+        // Left open, and marked delivered up to the line it stopped at, so the next import starts there.
+        async Task<(SessionImportOutcome, int)> HoldAsync(ImportHold hold, int completeLines, int linesSent) {
+            if (!transcriptDropped) await ledger.RecordAsync(httpClient, baseUrl, session.SessionId, completeLines, ct);
+            events.OnSessionErrored(slot, session.SessionId, hold switch {
+                ImportHold.AgentWatermark => "The server did not say how much of a subagent it holds, so the import stopped before the session's last lines. The next import starts there.",
+                _                         => "A line could not be redacted in time, so the import stopped before it. The next import starts there.",
+            });
+
+            return (SessionImportOutcome.Errored, linesSent);
+        }
     }
 
     // A cancellation during the title post is held until session-end has been sent, which then runs uncancelled and is

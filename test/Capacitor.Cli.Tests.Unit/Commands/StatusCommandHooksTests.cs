@@ -245,21 +245,25 @@ public class StatusCommandHooksTests {
 
     static readonly DateTimeOffset Now = new(2026, 10, 8, 12, 0, 0, TimeSpan.Zero);
 
-    /// <summary>Configured is not recording: a wired agent that never ran a hook says what to do next,
-    /// and Codex, which runs no hook until trusted, says so too.</summary>
+    /// <summary>Configured is not recording: a wired agent that never ran a hook says what to do next.</summary>
     [Test]
     public async Task RecordingLine_tells_a_wired_but_silent_agent_what_to_do() {
-        await Assert.That(StatusCommand.RecordingLine(HarnessId.Claude, "Claude Code", null, Now))
+        await Assert.That(StatusCommand.RecordingLine("Claude Code", null, Now))
             .IsEqualTo("Claude Code: no hook event yet. Start a new Claude Code session");
-        await Assert.That(StatusCommand.RecordingLine(HarnessId.Codex, "Codex", null, Now)).Contains("trust the kcap hooks");
-        await Assert.That(StatusCommand.RecordingLine(HarnessId.Codex, "Codex", null, Now)).Contains("`codex exec` never asks");
     }
 
-    /// <summary>Hooks Codex already trusts need only a new session, not a trust step they have had.</summary>
+    /// <summary>Codex trust that could not be checked (a probe that outlasted its deadline) still runs the
+    /// hooks, and the recording line asks for no trust step setup may already have taken; only hooks known
+    /// to be untrusted get the trust advice, on their own line.</summary>
     [Test]
-    public async Task RecordingLine_asks_no_trust_of_codex_hooks_codex_trusts() {
-        await Assert.That(StatusCommand.RecordingLine(HarnessId.Codex, "Codex", null, Now, CodexHooksTrust.Trusted))
-            .IsEqualTo("Codex: no hook event yet. Start a new Codex session");
+    public async Task RecordingLine_does_not_ask_for_trust_it_could_not_check() {
+        await Assert.That(StatusCommand.HooksRun(HarnessId.Codex, wired: true, null, CodexHooksTrust.Unknown)).IsTrue();
+
+        var line = StatusCommand.RecordingLine("Codex", null, Now);
+
+        await Assert.That(line).IsEqualTo("Codex: no hook event yet. Start a new Codex session");
+        await Assert.That(line).DoesNotContain("accept its prompt");
+        await Assert.That(line).DoesNotContain("never asks");
     }
 
     [Test]
@@ -268,7 +272,7 @@ public class StatusCommandHooksTests {
     [Arguments(180, "3h ago")]
     [Arguments(4320, "3d ago")]
     public async Task RecordingLine_reports_how_long_ago_the_last_hook_ran(int minutesAgo, string expected) {
-        var line = StatusCommand.RecordingLine(HarnessId.Claude, "Claude Code", Now.AddMinutes(-minutesAgo), Now);
+        var line = StatusCommand.RecordingLine("Claude Code", Now.AddMinutes(-minutesAgo), Now);
 
         await Assert.That(line).IsEqualTo($"Claude Code: hooks running, last hook event {expected}");
     }

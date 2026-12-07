@@ -580,7 +580,7 @@ sealed class SetupCommand(
         init;
     }
 
-    /// <summary>Whether the edition choice offers the local edition, which runs on Apple silicon Macs and x64 Windows.</summary>
+    /// <summary>Whether the edition choice offers the local edition on this machine.</summary>
     internal bool LocalEditionAvailable { get; init; } = LocalPlatform.Current().SupportsLocalEdition;
 
     internal bool SteeringOffered { get; init; } = SteeringIpc.Offered;
@@ -648,7 +648,16 @@ sealed class SetupCommand(
                 return SetupExit.Refused;
             }
 
-            if (parsed!.Json && !parsed.WholeRun) return await RunLocalJsonAsync(parsed);
+            if (parsed!.Json && !parsed.WholeRun) {
+                if (ManagedServerUrl(await AppConfig.LoadProfileConfig(config)) is { } managedJsonServer) {
+                    WriteJsonLine(LocalSetupJsonLines.Failed(LocalInstallFailureCode.OtherServer,
+                        $"The server address is managed by your organization ({managedJsonServer}); --local cannot change it."));
+
+                    return SetupExit.Refused;
+                }
+
+                return await RunLocalJsonAsync(parsed);
+            }
 
             local = parsed;
         }
@@ -741,6 +750,26 @@ sealed class SetupCommand(
         if (workspaceArgError is not null) {
             await Console.Error.WriteLineAsync($"  {workspaceArgError}");
             return SetupExit.Refused;
+        }
+
+        var managedConfig = await AppConfig.LoadProfileConfig(config);
+        if (!managedConfig.Managed.IsEmpty) {
+            AnsiConsole.MarkupLine(
+                $"  [dim]Managed by your organization: {Markup.Escape(string.Join(", ", managedConfig.Managed.AllKeys))}[/]");
+        }
+
+        if (ManagedServerUrl(managedConfig) is { } managedServer) {
+            if (local is not null || requestedWorkspace is not null) {
+                await Console.Error.WriteLineAsync(
+                    $"  The server address is managed by your organization ({managedServer}); --local, --org and --slug cannot change it.");
+
+                return SetupExit.Refused;
+            }
+
+            if (serverUrlArg is not null && AppConfig.NormalizeUrl(serverUrlArg) != managedServer)
+                await Console.Error.WriteLineAsync($"  Using {managedServer}, the server address your organization manages, instead of {serverUrlArg}.");
+
+            serverUrlArg = managedServer;
         }
 
         if (noPrompt && serverUrlArg is null && local is null && requestedWorkspace is null) {
@@ -849,7 +878,7 @@ sealed class SetupCommand(
         // Usage data held so far goes out on the cloud edition; the local edition asks first, and a run that cannot
         // ask leaves it unsent.
         if (local is null) telemetry.SettleEdition(local: false);
-        else if (!noPrompt && !local.NoPrompt && AnsiConsole.Profile.Capabilities.Interactive && LocalUsageDataQuestion.Due(config))
+        else if (!noPrompt && !local.NoPrompt && AnsiConsole.Profile.Capabilities.Interactive && LocalUsageDataQuestion.Due(config, telemetry.Host))
             AnsiConsole.MarkupLine($"  {Markup.Escape(LocalUsageDataQuestion.Record(LocalUsageDataQuestion.Ask(), telemetry, config))}");
 
         if (serverUrlArg is not null) {
@@ -1010,7 +1039,20 @@ sealed class SetupCommand(
                   (await AppConfig.LoadProfileConfig(config))
                       .Profiles.GetValueOrDefault(activeProfile)?.DefaultVisibility ?? "org_public");
 
-        if (serverIsLocal) {
+        // A managed visibility is what every session of this profile gets, imports included, whatever the flag says.
+        var managedVisibility = await AppConfig.LoadProfileConfig(config) is var visibilityConfig
+                             && visibilityConfig.Managed.ManagesProfileKey(activeProfile, "default_visibility")
+            ? visibilityConfig.Profiles.GetValueOrDefault(activeProfile)?.DefaultVisibility
+            : null;
+
+        if (managedVisibility is not null) {
+            defaultVisibility = managedVisibility;
+
+            if (GetArg(args, "--default-visibility") is { } asked && !string.Equals(asked, managedVisibility, StringComparison.OrdinalIgnoreCase))
+                await Console.Error.WriteLineAsync($"  Using {managedVisibility}, the visibility your organization manages, instead of {asked}.");
+
+            await Console.Out.WriteLineAsync($"  Default visibility: {defaultVisibility} (managed by your organization)");
+        } else if (serverIsLocal) {
             var flagged = GetArg(args, "--default-visibility")?.ToLowerInvariant();
 
             defaultVisibility = flagged
@@ -1265,7 +1307,14 @@ sealed class SetupCommand(
         var installedPaths = CodingAgentsStep.InstalledPaths(installResult, stepPaths).ToList();
         var gitHook        = new GitHookInstaller(home);
 
-        if (installResult.AnyHooksInstalled && gitHook.Install(out var gitConfigChanged)) {
+        var effectiveProfile = (await AppConfig.LoadProfileConfig(config)).Profiles.GetValueOrDefault(activeProfile);
+
+        if (!GitHookInstaller.Wanted(effectiveProfile)) {
+            if (gitHook.IsInstalled())
+                WriteLine(gitHook.Remove()
+                    ? "  [green]✓[/] Git hook removed: git_hook is off."
+                    : "  [yellow]![/] git_hook is off, but setup could not remove the installed git hook.");
+        } else if (installResult.AnyHooksInstalled && gitHook.Install(out var gitConfigChanged)) {
             WriteLine(GitHookLine(GitHookInstaller.InstalledGitVersion()));
 
             if (gitConfigChanged) installedPaths.AddRange([gitHook.ConfigFilePath, gitHook.HookFilePath]);
@@ -1396,8 +1445,9 @@ sealed class SetupCommand(
         var defaultProfile = new Profile();
         string? previousDaemonName = null;
 
+        var setupManaged = config.Managed.Load();
         await ConfigMutator.MutateAsync(config, c => {
-            activeName         = c.ActiveName;
+            activeName         = setupManaged.Apply(c).ActiveName;
             defaultProfile     = c.Profiles.GetValueOrDefault(activeName) ?? new Profile();
             previousDaemonName = defaultProfile.Daemon?.Name;
 
@@ -1507,10 +1557,19 @@ sealed class SetupCommand(
         var authSatisfied = machineSignedIn || await IsAuthSatisfiedAsync(
             provider, async () => (await store.GetValidTokensForServerAsync(activeName, serverUrl)).Tokens is not null);
 
+        var importConfig  = await AppConfig.LoadProfileConfig(config);
+        var importPolicy  = importConfig.Profiles.GetValueOrDefault(activeName)?.ImportPastSessions;
+        // A managed answer outranks --skip-import; the user's own does not.
+        var importManaged = importConfig.Managed.ManagesProfileKey(activeName, "import_past_sessions") && !museAssistant;
+        var importSkipped = importManaged
+            ? importPolicy == false
+            : skipImport || importPolicy == false;
+        if (ImportPolicyLine(importPolicy, importSkipped) is { } policyLine) AnsiConsole.MarkupLine(policyLine);
+
         var importResult = await RunImportStepAsync(new ImportStepInputs(
             AuthSatisfied:       authSatisfied,
-            SkipImport:          skipImport,
-            NoPrompt:            noPrompt,
+            SkipImport:          importSkipped,
+            NoPrompt:            noPrompt || importPolicy == true,
             PromptYesNo:         question => AnsiConsole.Prompt(new ConfirmationPrompt(Markup.Escape(question)) { DefaultValue = true }),
             // Naming runs the user's own agent, which an installation without background intelligence never does.
             PromptNameSessions:  LocalIntelligenceGate.For(config, localRoot).Allows(serverUrl)
@@ -1525,7 +1584,8 @@ sealed class SetupCommand(
             Paths:               stepPaths,
             BrowserImport:       browserAnswers.Import,
             BrowserImportFailed: browserAnswers.ImportFailed,
-            BrowserFinished:     browserAnswers.FlowStillLive,
+            // The browser was not asked when import_past_sessions answers, so its finishing decides nothing.
+            BrowserFinished:     importPolicy is null && browserAnswers.FlowStillLive,
             BrowserHandoffPrompt: browserAnswers.HandoffPrompt,
             BrowserBackground:   browserAnswers.Background,
             // A skip flag replaces what an earlier setup of this installation left out; without one that is left out again.
@@ -1534,9 +1594,10 @@ sealed class SetupCommand(
             ImportOutcomes:      local?.ImportOutcomes,
             // A run that cannot ask imports what the flags chose; it never opens a prompt to find out.
             ChooseProjects:      AnsiConsole.Profile.Capabilities.Interactive ? ChooseProjectsPrompt : null,
-            RememberedImport:    remembered?.Import,
+            RememberedImport:    importPolicy == true ? null : remembered?.Import,
             // Both saves build on the answers as they stand, so the second keeps what the first recorded.
-            ImportAnswered:      remembered is null ? null : import => (remembered = remembered with { Import = import }).Save(config),
+            // The organization's answer is not the user's, so it is not kept as theirs once the policy goes.
+            ImportAnswered:      remembered is null || importManaged ? null : import => (remembered = remembered with { Import = import }).Save(config),
             LeftOut:             remembered is null ? null : leftOut => (remembered = remembered with { LeftOut = leftOut }).Save(config)));
 
         _json?.Completed(outcome: importResult.Ran ? "ran" : "skipped");
@@ -1869,6 +1930,22 @@ sealed class SetupCommand(
     /// <summary>The foreground pass's session cap: how many sessions setup imports inline before
     /// handing the remainder of the machine's history to the background child.</summary>
     internal const int ForegroundImportCap = 5;
+
+    /// <summary>The server address device management fixes for the profile setup configures, or null.</summary>
+    internal static string? ManagedServerUrl(ProfileConfig effective) {
+        var name = effective.Managed.ActiveProfile ?? effective.ActiveName;
+
+        return effective.Managed.ManagesProfileKey(name, "server_url") && effective.Profiles.GetValueOrDefault(name)?.ServerUrl is { Length: > 0 } url
+            ? AppConfig.NormalizeUrl(url)
+            : null;
+    }
+
+    /// <summary>What setup says when <c>import_past_sessions</c> answers the import question for it.</summary>
+    internal static string? ImportPolicyLine(bool? importPastSessions, bool skipImport) => importPastSessions switch {
+        false                => "  [dim]· Not importing past sessions: import_past_sessions is off.[/]",
+        true when !skipImport => "  [dim]· Importing past sessions without asking: import_past_sessions is on.[/]",
+        _                    => null,
+    };
 
     /// <summary>Everything <see cref="RunImportStepAsync"/> needs, so the step is callable without
     /// driving the whole wizard.</summary>
@@ -2747,13 +2824,26 @@ sealed class SetupCommand(
     static readonly TimeSpan LoginShellProbeBudget = TimeSpan.FromSeconds(12);
 
     /// <summary>
-    /// The profile the import lane runs under. <see cref="ImportCommand"/> reads its base URL from the
-    /// context it is handed, and <c>profiles</c> is resolved at process start, before setup has asked
-    /// for a server — on a first run it names none at all, and the one this run chose is not persisted
-    /// until after this leg returns.
+    /// The profile the import lane runs under: setup's own, read now. <c>profiles</c> is resolved at process start,
+    /// before setup has asked for a server, and can name another profile, whose settings (managed visibility among
+    /// them) are not this import's; the server this run chose is not persisted until after this leg returns.
     /// </summary>
-    internal static ProfileContext ImportContext(ProfileContext profiles, string serverUrl, LocalEndpoints local) =>
-        new(profiles.Resolution.Retargeted(serverUrl, local), profiles.Snapshot);
+    internal static ProfileContext ImportContext(
+            ProfileContext profiles, ProfileConfig snapshot, string profileName, string serverUrl, LocalEndpoints local) =>
+        new(profiles.Resolution.Retargeted(serverUrl, local) with {
+                ProfileName = profileName,
+                Profile     = snapshot.Profiles.GetValueOrDefault(profileName) ?? (profiles.Name == profileName ? profiles.Resolution.Profile : null),
+            },
+            snapshot);
+
+    /// <summary>The lane the browser's Import step reaches: with <c>import_past_sessions</c> set, one that reports an
+    /// empty disk so the screen moves on and the terminal import step applies the policy.</summary>
+    internal static IFirstRunImportLane? BrowserImportLane(bool? importPolicy, IFirstRunImportLane? own) =>
+        importPolicy is null ? own : PolicyImportLane.Instance;
+
+    /// <summary>What the browser's answer about importing decides: nothing once the policy has.</summary>
+    internal static FirstRunImportAnswer? BrowserImportAnswer(bool? importPolicy, FirstRunFlowResult result) =>
+        importPolicy is null ? FirstRunFlowOutcomes.Import(result) : null;
 
     /// <summary>Creates the first-run flow, opens the browser on it, and polls it as itself, returning
     /// the Agents decision for Step 4 to apply. <b>Nothing is configured here</b> — what crosses is
@@ -2774,6 +2864,7 @@ sealed class SetupCommand(
 
         FirstRunFlowResult result;
         SetupImportLane?   importing = null;
+        bool?              importPolicy        = null;
 
         // Through the ONE authenticated-client choke point, so the bearer refreshes and a 401 is
         // recovered rather than ending a wait that can outlive a short-lived WorkOS token. The try
@@ -2808,8 +2899,11 @@ sealed class SetupCommand(
                     config, harnesses,
                     Environment.MachineName, await LoginShellFindsCliAsync(time), time);
 
-                importing = new SetupImportLane(
-                    config, ImportContext(profiles, serverUrl, LocalEndpoints.Read(localRoot)), home, flowHttp, harnesses, router, time,
+                // import_past_sessions answers whether to import, so the browser is not asked; the import step runs it.
+                var importSnapshot = await AppConfig.LoadProfileConfig(config);
+                importPolicy = importSnapshot.Profiles.GetValueOrDefault(profileName)?.ImportPastSessions;
+                importing = importPolicy is not null ? null : new SetupImportLane(
+                    config, ImportContext(profiles, importSnapshot, profileName, serverUrl, LocalEndpoints.Read(localRoot)), home, flowHttp, harnesses, router, time,
                     spawner, serverUrl, profileName, defaultVisibility, workdir.Path, paths, accounts: accounts);
 
                 using var progress = new SpectreFirstRunFlowProgress(time);
@@ -2817,7 +2911,7 @@ sealed class SetupCommand(
                 result = await new BrowserFirstRunFlow(
                         new FirstRunFlowClient(client, time), progress, browser, time,
                         actions:   new SetupMachineActions(time),
-                        importing: importing)
+                        importing: BrowserImportLane(importPolicy, importing))
                     .RunAsync(serverUrl, report, CancellationToken.None);
             }
         } catch (Exception ex) when (ex is not OperationCanceledException) {
@@ -2839,7 +2933,7 @@ sealed class SetupCommand(
 
         return new BrowserFlowAnswers(
             FirstRunFlowOutcomes.Agents(result),
-            FirstRunFlowOutcomes.Import(result),
+            BrowserImportAnswer(importPolicy, result),
             importing?.Failed == true,
             FlowId(result),
             result is FirstRunFlowResult.Finished,

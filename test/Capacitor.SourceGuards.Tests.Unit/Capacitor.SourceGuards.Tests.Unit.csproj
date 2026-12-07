@@ -8,6 +8,7 @@
         <!-- What the guards read as text. CI selects this suite for a change under either. -->
         <TestSelectionDirectory Include="../../src" />
         <TestSelectionDirectory Include="../../test" />
+        <TestSelectionDirectory Include="../../.github/workflows" />
     </ItemGroup>
     <ItemGroup>
         <ProjectReference Include="..\Capacitor.Tests.Helpers\Capacitor.Tests.Helpers.csproj" />

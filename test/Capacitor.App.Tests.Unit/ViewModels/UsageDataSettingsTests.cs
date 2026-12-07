@@ -116,6 +116,39 @@ public class UsageDataSettingsTests {
         await Assert.That(privacy.Hint).IsEqualTo(PrivacySettingsViewModel.CouldNotSave);
     }
 
+    /// <summary>A dev build or CI run sends nothing whatever the switch says, so the switch is locked off. Only kcap's own
+    /// developers and CI meet this, so the tab adds no note about it.</summary>
+    [Test, NotInParallel]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task A_dev_build_or_ci_run_locks_the_switch_off(bool devBuild, bool ci) {
+        using var noTel = EnvScope.Exclusive("KCAP_TELEMETRY", null);
+        using var noDnt = EnvScope.Exclusive("DO_NOT_TRACK", null);
+        var telemetry = CliTelemetry.Disabled(TimeProvider.System, host: new TelemetryHost(devBuild, ci));
+
+        using var privacy = new PrivacySettingsViewModel(telemetry, Config.Root, new UsageDataNotice(telemetry, Config.Root));
+
+        await Assert.That(privacy.SendUsageData).IsFalse();
+        await Assert.That(privacy.CanChange).IsFalse();
+        await Assert.That(privacy.Overridden).IsNull();
+    }
+
+    /// <summary>KCAP_TELEMETRY decides in a dev build or CI run, but unsetting it there locks the switch off rather than
+    /// handing the choice to the tab, so the tab names the variable without offering to choose here.</summary>
+    [Test, NotInParallel]
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task Kcap_telemetry_in_a_dev_build_or_ci_names_the_variable(bool devBuild, bool ci) {
+        using var tel   = EnvScope.Exclusive("KCAP_TELEMETRY", "1");
+        using var noDnt = EnvScope.Exclusive("DO_NOT_TRACK", null);
+        var telemetry = CliTelemetry.Disabled(TimeProvider.System, host: new TelemetryHost(devBuild, ci));
+
+        using var privacy = new PrivacySettingsViewModel(telemetry, Config.Root, new UsageDataNotice(telemetry, Config.Root));
+
+        await Assert.That(privacy.Overridden).IsEqualTo(PrivacySettingsViewModel.DevOrCiEnvOnly);
+        await Assert.That(privacy.CanChange).IsFalse();
+    }
+
     void Unwritable() {
         var path = Config.Root.Path("telemetry.json");
         if (File.Exists(path)) File.Delete(path);

@@ -27,15 +27,22 @@ public abstract class ChatItemViewModel : ReactiveObject {
 
     /// Whether this is the reply's last row, after which its time and Copy sit.
     public bool EndsReply { get; internal set => this.RaiseAndSetIfChanged(ref field, value); }
+
+    /// Not a transcript row: it stays below every one a read adds, and no topic folds it.
+    internal virtual bool IsTail => false;
 }
 
 public sealed class UserTurnItem(string text, IReadOnlyList<UserAttachment>? attachments = null, SenderLabel? sender = null,
     ChatTimestamp? time = null, bool undelivered = false) : ChatItemViewModel {
     public const string UndeliveredNote = "Not delivered: the agent never received this message";
+    public const string SendingNote = "Sending";
 
     public string Text { get; } = text;
     /// Recorded by the server for a queued message the agent never picked up.
     public bool IsUndelivered { get; } = undelivered;
+    /// This pane's copy of a send, standing in until the transcript's echo replaces it.
+    public bool IsSending { get; init; }
+    internal override bool IsTail => IsSending;
     public SenderLabel Sender { get; } = sender ?? new SenderLabel(default, null);
     public bool HasText => !string.IsNullOrWhiteSpace(Text);
     public IReadOnlyList<UserAttachment> Attachments { get; } = attachments ?? [];
@@ -616,4 +623,5 @@ public sealed class ToolGroupItem : ChatItemViewModel, IExpandableItem {
 public sealed class PendingCardItem(PendingCardViewModel card, bool packsWithPrevious = false) : ChatItemViewModel {
     public PendingCardViewModel Card { get; } = card;
     public bool PacksWithPrevious { get; } = packsWithPrevious;
+    internal override bool IsTail => true;
 }

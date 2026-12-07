@@ -5,6 +5,36 @@
     <SolidColorBrush x:Key="KcapCanvasBrush" />
     <SolidColorBrush x:Key="KcapSurfaceBrush" />
     <SolidColorBrush x:Key="KcapSurfaceRaisedBrush" />
+    <!-- Shell roles, one source for Classic and Modern: the reading pane, the side panes (rail, work
+         context, settings sidebar) and what sits on them, and the desk Modern floats them on. -->
+    <SolidColorBrush x:Key="KcapReadingPaneBrush" />
+    <SolidColorBrush x:Key="KcapSidePaneBrush" />
+    <SolidColorBrush x:Key="KcapDeskBrush" />
+    <SolidColorBrush x:Key="KcapPaneRimBrush" />
+    <SolidColorBrush x:Key="KcapSideFieldBrush" />
+    <SolidColorBrush x:Key="KcapSideChipBrush" />
+    <SolidColorBrush x:Key="KcapSideBadgeBrush" />
+    <SolidColorBrush x:Key="KcapSideHoverBrush" />
+    <SolidColorBrush x:Key="KcapSidePressedBrush" />
+    <SolidColorBrush x:Key="KcapSelectionRimBrush" />
+    <SolidColorBrush x:Key="KcapSideRimBrush" />
+    <!-- The composer and other input cards (find, search), and keyboard focus, in both looks. -->
+    <SolidColorBrush x:Key="KcapComposerBrush" />
+    <SolidColorBrush x:Key="KcapInputRimBrush" />
+    <SolidColorBrush x:Key="KcapFocusRimBrush" />
+    <!-- Cards, chips, segments and fields, in both looks. -->
+    <SolidColorBrush x:Key="KcapCardBrush" />
+    <SolidColorBrush x:Key="KcapCardRimBrush" />
+    <SolidColorBrush x:Key="KcapChipBrush" />
+    <SolidColorBrush x:Key="KcapChipRimBrush" />
+    <SolidColorBrush x:Key="KcapChipHoverBrush" />
+    <SolidColorBrush x:Key="KcapChipHoverRimBrush" />
+    <SolidColorBrush x:Key="KcapChipPressedBrush" />
+    <SolidColorBrush x:Key="KcapSegmentTrackBrush" />
+    <SolidColorBrush x:Key="KcapSegmentThumbBrush" />
+    <SolidColorBrush x:Key="KcapSegmentThumbRimBrush" />
+    <SolidColorBrush x:Key="KcapFieldBrush" />
+    <SolidColorBrush x:Key="KcapFieldHoverBrush" />
     <SolidColorBrush x:Key="KcapBorderBrush" />
     <SolidColorBrush x:Key="KcapChoiceBorderBrush" />
     <SolidColorBrush x:Key="KcapBorderStrongBrush" />
@@ -40,6 +70,7 @@
     <SolidColorBrush x:Key="KcapControlHoverBrush" />
     <SolidColorBrush x:Key="KcapControlPressedBrush" />
     <SolidColorBrush x:Key="KcapSelectionBrush" />
+    <SolidColorBrush x:Key="KcapFindCurrentBrush" />
     <SolidColorBrush x:Key="KcapTextSelectionBrush" />
     <SolidColorBrush x:Key="KcapTopicRailBrush" Opacity="0.55" />
     <SolidColorBrush x:Key="KcapTopicBrush" />

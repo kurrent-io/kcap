@@ -47,6 +47,16 @@ static class TestWatchers {
     public static WatcherManager For(
             ConfigRoot config, ProfileContext profiles, ICapacitorHttpClient http, IWatcherSpawner spawner) =>
         new(config, profiles, http, SystemProcessStarter.Instance, WatcherPaths.FromEnvironment(config), spawner, TimeProvider.System);
+    /// <summary>A manager that reaches the test's daemon rather than none.</summary>
+    public static WatcherManager For(
+            ConfigRoot config, ProfileContext profiles, ICapacitorHttpClient http, IDaemonRecordingClient daemon) {
+        var paths   = WatcherPaths.FromEnvironment(config);
+        var starter = SystemProcessStarter.Instance;
+
+        return new WatcherManager(
+            config, profiles, http, starter, paths, new ProcessWatcherSpawner(config, profiles, paths, starter, TimeProvider.System), TimeProvider.System, daemon);
+    }
+
     /// <summary>A manager over a directory the test names, rather than the one the environment does.</summary>
     public static WatcherManager In(
             WatcherPaths paths, ConfigRoot config, ProfileContext profiles, ICapacitorHttpClient http) =>

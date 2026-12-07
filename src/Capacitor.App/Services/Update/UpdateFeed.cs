@@ -1,4 +1,5 @@
 using System.Runtime.InteropServices;
+using Capacitor.Cli.Core.Config;
 
 namespace Capacitor.App.Services.Update;
 
@@ -23,8 +24,17 @@ public static class UpdateFeed {
         return $"osx-{arch}";
     }
 
-    public static string Resolve(Func<string, string?> getEnv) {
-        var overrideUrl = getEnv(OverrideVariable);
-        return string.IsNullOrWhiteSpace(overrideUrl) ? BaseUrl : overrideUrl.Trim();
+    public static string Resolve(Func<string, string?> getEnv) => Resolve(getEnv, null);
+
+    /// A managed <c>hosts.desktop_app_feed</c> wins, then <see cref="OverrideVariable"/>, then the
+    /// user's own <c>hosts.desktop_app_feed</c>.
+    public static string Resolve(Func<string, string?> getEnv, ProfileConfig? config) {
+        var name = config?.ActiveName ?? ProfileConfig.DefaultName;
+
+        return HostsSettings.Pick(
+            config?.Managed.ManagesProfileKey(name, "hosts.desktop_app_feed") == true,
+            HostsSettings.ConfiguredDesktopAppFeed(config?.Active?.Hosts),
+            getEnv(OverrideVariable),
+            BaseUrl);
     }
 }

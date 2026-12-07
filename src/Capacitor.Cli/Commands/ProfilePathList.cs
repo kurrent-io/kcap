@@ -18,4 +18,5 @@ sealed record ProfilePathList(
     string                           Gerund,
     Func<Profile, string[]>          Get,
     Func<Profile, string[], Profile> With,
+    string                           Key,
     string?                          EmptyNote = null);

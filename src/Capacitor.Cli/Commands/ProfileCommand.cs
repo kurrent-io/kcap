@@ -52,10 +52,18 @@ public sealed class ProfileCommand(ConfigRoot config, ICapacitorHttpClient http,
     }
 
     internal async Task<int> AddProfile(string name, string serverUrl, string[] remotes, bool skipProbe = true) {
+        if (!TokenStore.IsValidProfileName(name)) {
+            await Console.Error.WriteLineAsync($"'{name}' cannot be a profile name. Profile names are used as file names, so pick one without a path separator.");
+
+            return 1;
+        }
+
         var stored = await LoadConfig();
 
         if (stored.Profiles.ContainsKey(name)) {
-            await Console.Error.WriteLineAsync($"Profile '{name}' already exists. Remove it first.");
+            await Console.Error.WriteLineAsync(stored.Managed.Manages("profiles", name)
+                ? $"Profile '{name}' is managed by your organization."
+                : $"Profile '{name}' already exists. Remove it first.");
 
             return 1;
         }
@@ -117,6 +125,9 @@ public sealed class ProfileCommand(ConfigRoot config, ICapacitorHttpClient http,
             case ProfileRemovalOutcome.IsActive:
                 await Console.Error.WriteLineAsync($"Profile '{name}' is the active profile. Select another first: kcap use <other> --global");
                 return 1;
+            case ProfileRemovalOutcome.Managed:
+                await Console.Error.WriteLineAsync($"Profile '{name}' is managed by your organization and cannot be removed.");
+                return 1;
             default:
                 await Console.Error.WriteLineAsync("The configuration file could not be read; nothing was removed.");
                 return 1;
@@ -134,6 +145,8 @@ public sealed class ProfileCommand(ConfigRoot config, ICapacitorHttpClient http,
         }
 
         await Console.Out.WriteLineAsync($"Profile: {name}");
+        if (stored.Managed.ProfileKeys(name) is { Count: > 0 } managed)
+            await Console.Out.WriteLineAsync($"  managed by your organization: {string.Join(", ", managed)}");
         await Console.Out.WriteLineAsync($"  server_url: {profile.ServerUrl ?? "(not set)"}");
         await Console.Out.WriteLineAsync($"  default_visibility: {profile.DefaultVisibility}");
         await Console.Out.WriteLineAsync($"  update_check: {profile.UpdateCheck}");
@@ -178,13 +191,14 @@ public sealed class ProfileCommand(ConfigRoot config, ICapacitorHttpClient http,
 
     async Task<ProfileConfig> LoadConfig() {
         var configPath = AppConfig.GetConfigPath(config);
+        var managed    = config.Managed.Load();
 
         if (!File.Exists(configPath))
-            return new ProfileConfig { Profiles = new Dictionary<string, Profile> { ["default"] = new() } };
+            return managed.Apply(new ProfileConfig { Profiles = new Dictionary<string, Profile> { ["default"] = new() } });
 
         var json = await File.ReadAllTextAsync(configPath);
 
-        return ConfigMigration.MigrateIfNeeded(json).Config;
+        return managed.Apply(ConfigMigration.MigrateIfNeeded(json).Config);
     }
 
     static async Task<int> PrintUsage() {

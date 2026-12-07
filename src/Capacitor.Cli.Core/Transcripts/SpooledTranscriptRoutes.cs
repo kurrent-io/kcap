@@ -5,7 +5,7 @@ namespace Capacitor.Cli.Core.Transcripts;
 /// <param name="replayBudget">The most a stream's replay may take. One that cannot finish sends the stream raw, which a
 /// server always takes, rather than leave its tail, and the session's end behind it, to a pass that would run out the
 /// same way.</param>
-/// <param name="decide">The redaction that captured the spooled tails, for a replay to decide a large line with.</param>
+/// <param name="decide">The capture that sent the spooled tails, which a replay projects each line through.</param>
 public sealed class SpooledTranscriptRoutes(HttpClient client, string baseUrl, TimeSpan replayBudget, TimeProvider time, LineCaptureDecider? decide = null) {
     readonly IngestCapability _capability = new(client, baseUrl, time, IngestCapability.DrainBudget);
 

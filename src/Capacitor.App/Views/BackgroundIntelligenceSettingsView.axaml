@@ -120,9 +120,9 @@
                                        Foreground="{StaticResource KcapDangerBrush}"
                                        IsVisible="{Binding OutcomesError, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                         </StackPanel>
-                        <ToggleSwitch x:Name="IntelligenceOutcomesToggle" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
-                                      AutomationProperties.Name="Summarise what each imported session achieved"
-                                      IsEnabled="{Binding CanToggleOutcomes}" IsChecked="{Binding ImportOutcomes, Mode=TwoWay}" />
+                        <views:KcapToggleSwitch x:Name="IntelligenceOutcomesToggle" Grid.Column="1" Classes="kcapSwitch" VerticalAlignment="Center"
+                                                AutomationProperties.Name="Summarise what each imported session achieved"
+                                                IsEnabled="{Binding CanToggleOutcomes}" IsChecked="{Binding ImportOutcomes, Mode=TwoWay}" />
                     </Grid>
                 </Border>
             </StackPanel>

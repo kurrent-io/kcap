@@ -9,7 +9,7 @@ namespace Capacitor.App.Platform.Windows;
 
 /// What uninstalling the app undoes on Windows: the Scheduled Tasks that run this install's daemon, whose wrapper
 /// would otherwise retry the deleted binary at every sign-in, the local server this app's CLI installed (its data
-/// kept), and the user PATH entry the app added. Best effort: Velopack kills the hook at 30 s, so each step has its
+/// kept), the kcap:// link registration and the user PATH entry the app added. Best effort: Velopack kills the hook at 30 s, so each step has its
 /// own budget inside that, the quick PATH removal goes last, and the uninstall goes ahead whatever happens here.
 public static class WindowsUninstallCleanup {
     internal static readonly TimeSpan DaemonStepTimeout = TimeSpan.FromSeconds(10);
@@ -22,7 +22,10 @@ public static class WindowsUninstallCleanup {
     [SupportedOSPlatform("windows")]
     public static void Run(string appDirectory, UserHome home) {
         var cli = Path.Combine(BundleLayout.CliDirectory(appDirectory), CliResolver.BundledCliFileName);
-        Run(cli, appDirectory, LocalRoot.FromEnvironment(home), RunBounded, () => RemovePath(cli),
+        Run(cli, appDirectory, LocalRoot.FromEnvironment(home), RunBounded, () => {
+                RemoveLinkScheme(appDirectory);
+                RemovePath(cli);
+            },
             Environment.GetEnvironmentVariable(CompletedEnvVar) == "1");
     }
 
@@ -40,6 +43,14 @@ public static class WindowsUninstallCleanup {
 
     // A journal without a registry is a setup that never finished, which still left a server to remove.
     static bool LocalInstalled(LocalRoot local) => File.Exists(local.RegistryPath) || File.Exists(local.JournalPath);
+
+    [SupportedOSPlatform("windows")]
+    static void RemoveLinkScheme(string appDirectory) {
+        try {
+            WindowsLinkScheme.Unregister(appDirectory);
+        } catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) {
+        }
+    }
 
     [SupportedOSPlatform("windows")]
     static void RemovePath(string cli) {

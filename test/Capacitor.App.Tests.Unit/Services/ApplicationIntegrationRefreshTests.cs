@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.App.Platform.Mac;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core;
@@ -25,7 +26,7 @@ public class ApplicationIntegrationRefreshTests {
     [Arguments("timeout")]
     [Arguments("exception")]
     public async Task Failed_repair_reports_a_warning_and_retries_on_the_next_launch(string failure) {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var target = Tmp.PathTo("Applications/kcap.app");
         var fail = true;
         var runner = new Runner((_, _) => {
@@ -47,7 +48,7 @@ public class ApplicationIntegrationRefreshTests {
 
     [Test]
     public async Task Cancelled_repair_propagates_and_keeps_the_retry_marker() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var target = Tmp.PathTo("Applications/kcap.app");
         using var cancellation = new CancellationTokenSource();
         var runner = new Runner((_, _) => {
@@ -63,7 +64,7 @@ public class ApplicationIntegrationRefreshTests {
 
     [Test]
     public async Task Another_bundle_does_not_consume_the_pending_repair() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var runner = new Runner((_, _) => throw new InvalidOperationException("Wrong app must not refresh"));
         var refresh = new ApplicationIntegrationRefresh(config, runner);
         refresh.Schedule(Tmp.PathTo("Applications/kcap.app"));
@@ -95,7 +96,7 @@ public class ApplicationIntegrationRefreshTests {
             }
             return new ProcessResult(0, "", "", false);
         });
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var refresh = new ApplicationIntegrationRefresh(config, runner);
         var retirement = new ApplicationRetirement(config, TimeProvider.System, _ => []);
         var mover = new ApplicationsMover(runner, (from, to) => { Directory.Move(from, to); return true; }, apps,
@@ -117,7 +118,7 @@ public class ApplicationIntegrationRefreshTests {
     /// A Velopack install names its root in the marker and ships its CLI under current\bin, two levels below it.
     [Test]
     public async Task A_Windows_install_is_refreshed_by_its_bundled_cli_and_the_marker_cleared() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var root = Tmp.CreateDir("kcap");
         var cli = Path.Combine(root, "current", "bin", "kcap.exe");
         var ran = new List<(string File, string[] Args)>();
@@ -140,7 +141,7 @@ public class ApplicationIntegrationRefreshTests {
 
     [Test]
     public async Task A_failed_Windows_refresh_warns_and_keeps_the_marker_for_the_next_launch() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var root = Tmp.CreateDir("kcap");
         var refresh = new ApplicationIntegrationRefresh(config, new Runner((_, _) => new ProcessResult(1, "", "hooks failed", false)));
         refresh.Schedule(root);
@@ -154,7 +155,7 @@ public class ApplicationIntegrationRefreshTests {
 
     [Test]
     public async Task A_marker_for_another_Windows_install_runs_nothing() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var runner = new Runner((_, _) => throw new InvalidOperationException("Another install must not refresh"));
         var refresh = new ApplicationIntegrationRefresh(config, runner);
         refresh.Schedule(Tmp.CreateDir("other"));
@@ -167,7 +168,7 @@ public class ApplicationIntegrationRefreshTests {
 
     [Test]
     public async Task A_second_refresh_waits_for_the_first_then_skips_because_the_marker_is_gone() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var target = Tmp.PathTo("Applications/kcap.app");
         var entered = new TaskCompletionSource();
         var release = new TaskCompletionSource();
@@ -193,7 +194,7 @@ public class ApplicationIntegrationRefreshTests {
 
     [Test]
     public async Task A_marker_with_a_trailing_separator_still_matches_the_bundle() {
-        var config = new ConfigRoot(Tmp.CreateDir("config"));
+        var config = new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None);
         var target = Tmp.PathTo("Applications/kcap.app");
         var runner = new Runner((_, _) => new ProcessResult(0, "", "", false));
         var refresh = new ApplicationIntegrationRefresh(config, runner);

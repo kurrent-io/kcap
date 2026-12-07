@@ -108,7 +108,7 @@ public static class LifecycleSpoolDrain {
     /// <para><paramref name="onLifecycleOutcome"/> sees what the server made of each lifecycle entry, for a caller that
     /// must tell a delivered end from one a rejection removed. False keeps the entry spooled for a retry.
     /// <paramref name="holds"/> keeps an entry spooled unsent, for a later pass. <paramref name="decide"/> is the
-    /// redaction that captured the spooled tails, which a replay before a tail decides a large line with.
+    /// capture that sent the spooled tails, which a replay before a tail projects each line through.
     /// <paramref name="reportNeedsImport"/> tells the user about a session marked for import, whose markers then go;
     /// without it they stay.</para>
     /// </summary>

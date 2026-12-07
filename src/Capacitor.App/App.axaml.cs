@@ -19,6 +19,7 @@ using Avalonia.Media;
 using Avalonia.Platform;
 using Avalonia.Platform.Storage;
 using Avalonia.Threading;
+using Capacitor.App.Platform;
 using Capacitor.App.Services;
 using Capacitor.App.Services.Composer;
 using Capacitor.App.Services.Inbox;
@@ -77,6 +78,7 @@ public partial class App : Application {
 
     // And its one read of KCAP_CONFIG_DIR, besides Program's for the crash log.
     readonly ConfigRoot _config = ConfigRoot.FromEnvironment();
+    AppUpdateSettings UpdateSettings => field ??= new AppUpdateSettings(_config, Environment.GetEnvironmentVariable);
 
     // And its one read of KCAP_URL / KCAP_PROFILE.
     readonly ProfileOverrides _serverEnv  = ProfileOverrides.FromEnvironment();
@@ -137,8 +139,7 @@ public partial class App : Application {
 
     /// <summary>The machines a local edition bundle is built for, as the CLI's preflight decides it.</summary>
     static bool LocalEditionSupported =>
-        (OperatingSystem.IsMacOS() && RuntimeInformation.OSArchitecture == Architecture.Arm64)
-     || (OperatingSystem.IsWindows() && RuntimeInformation.OSArchitecture == Architecture.X64);
+        LocalBundleTargets.Has(UpdateFeed.Channel(OperatingSystem.IsWindows(), OperatingSystem.IsLinux(), RuntimeInformation.OSArchitecture));
 
     public App() {
         // About opens Settings → About, the one About surface; the platform's own About covers the
@@ -258,6 +259,9 @@ public partial class App : Application {
     DesktopNotificationCoordinator? _desktopNotifications;
     readonly Subject<string?> _viewedAgent = new();
     readonly Subject<Unit> _experimentalSaved = new();
+    // kcap:// links from the launch, a later launch and the operating system, held until the main window can open them.
+    readonly HeldLinks _appLinks = new();
+    Action<string>? _appLinksDuringSetup;
     /// Sessions with a workspace open in the main window; notification leases establish access
     /// to every session, so established access alone does not mean open.
     readonly BehaviorSubject<IReadOnlySet<string>> _openSessions = new(FrozenSet<string>.Empty);
@@ -272,6 +276,7 @@ public partial class App : Application {
     SessionAccessService? _sessionAccess;
     RemoteTranscriptCache? _remoteTranscripts;
     PullRequestToneCache? _pullRequestTones;
+    PendingWakeUps? _pendingWakeUps;
     ConsentPromptCoordinator? _promptCoordinator;
     // Disposed with the other UI services below: it holds a constructor-scoped subscription to
     // the shared ticker, which is RefCount'd — an undisposed subscriber keeps the Interval (and
@@ -363,11 +368,11 @@ public partial class App : Application {
     // Outside a packed bundle Velopack reports not-installed and the coordinator stays inert; a
     // constructor failure degrades the same way rather than taking startup down. In a snap, snapd
     // owns updates and the install is a read-only mount, so Velopack is never consulted.
-    static IAppUpdater CreateUpdater(BetaUpdatesSetting betaUpdates) {
+    static IAppUpdater CreateUpdater(BetaUpdatesSetting betaUpdates, AppUpdateSettings settings) {
         if (SnapLayout.OfRunningBinary() is not null) return InertAppUpdater.Instance;
 
         try {
-            return new VelopackAppUpdater(Environment.GetEnvironmentVariable, () => betaUpdates.Choice);
+            return new VelopackAppUpdater(settings.Read().EffectiveFeed, () => betaUpdates.Choice);
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap app: updater unavailable: {ex.Message}");
             return InertAppUpdater.Instance;
@@ -434,6 +439,7 @@ public partial class App : Application {
             if (_uninstallMode is { } uninstall) {
                 RunUninstallMode(desktop, uninstall);
             } else {
+                ReceiveAppLinks(desktop);
                 // Install the menu before startup can show a window.
                 _menuBar = new AppMenuBar(new ShellUrlOpener(), () => desktop.Windows, () => MainWindowAction(_coordinator));
                 _menuBar.Install();
@@ -442,6 +448,34 @@ public partial class App : Application {
         }
 
         base.OnFrameworkInitializationCompleted();
+    }
+
+    void ReceiveAppLinks(IClassicDesktopStyleApplicationLifetime desktop) {
+        if (AppLink.FirstIn(desktop.Args ?? []) is { } launchLink) _appLinks.Raise(launchLink);
+        Program.Host.SingleInstance.LinkRequested += _appLinks.Raise;
+        // macOS hands a link to the running copy, or to the copy it starts for one, as an activation.
+        if (this.TryGetFeature<IActivatableLifetime>() is { } activation)
+            activation.Activated += (_, e) => {
+                if (e is ProtocolActivatedEventArgs { Kind: ActivationKind.OpenUri } link) _appLinks.Raise(link.Uri.OriginalString);
+            };
+    }
+
+    // Setup can take as long as the user likes, and has no profile to open an item in until it is done.
+    void SendAppLinksToTheWebDuringSetup() {
+        var web = new AppLinkRouter(new ShellUrlOpener(), () => null, _ => false, _ => false, _ => false);
+        _appLinksDuringSetup = link => Dispatcher.UIThread.Post(() => web.Open(link));
+        _appLinks.Listen(_appLinksDuringSetup);
+    }
+
+    // Opens a link once the main window is up, after any update hand-over, so it lands on the window the user sees.
+    async Task OpenAppLinksAsync(AppLinkRouter router) {
+        await _updateHandedOver.Task;
+        Dispatcher.UIThread.Post(() => {
+            _appLinks.Ignore(_appLinksDuringSetup);
+            _appLinks.Listen(link => Dispatcher.UIThread.Post(() => {
+                if (!_shutdownStarted) router.Open(link);
+            }));
+        });
     }
 
     // A failed startup latches the coordinator but keeps it, and a quit latches it too: showing a
@@ -464,7 +498,7 @@ public partial class App : Application {
                 if (RunInstallLocationGuard(desktop)) return; // the guard window owns the rest of this run
                 if (await RunLegacyInstallGuardAsync(desktop)) return;
             }
-            _updater = CreateUpdater(_betaUpdates);
+            _updater = CreateUpdater(_betaUpdates, UpdateSettings);
             if (UpdateCoordinator.TryApplyPendingAtStartup(_updater, Program.Host.UpdateRelaunch,
                     HandOver(AppUpdateTransition.PendingAtStartup), LifecycleLog)) return; // the process is being replaced
             TakeUpdateTransition();
@@ -483,15 +517,17 @@ public partial class App : Application {
             _lane = lane;
             _adoption = BuildCliAdoption(lane, laneRunner, laneProbe);
 
-            // Before setup can open: an uninstall asked for from Installed apps while it is up should still ask.
+            // Before setup can open: an uninstall asked for from Installed apps while it is up should still ask, and a
+            // link clicked while it is up should reach it.
             if (OperatingSystem.IsWindows()
              && Platform.Windows.VelopackInstall.Current(Environment.ProcessPath, Program.Host.CliDirectory) is { } installed)
-                PointInstalledAppsAtThisUninstall(installed);
+                RegisterThisInstall(installed);
 
             var gateStarted = _time.GetTimestamp();
             var (gate, profiles) = await ResolveAndEvaluateGateAsync(_config, _foreignHttp.GetRequiredService<TokenStore>(), _serverEnv, _localRoot, _time, _shutdown.Token);
             var gateTook = _time.GetElapsedTime(gateStarted);
             var showWizard = ShouldShowWizard(gate, desktop.Args, Program.FirstRunAfterInstall);
+            if (showWizard) SendAppLinksToTheWebDuringSetup();
             TimeSpan? graphTook = null;
             await RunWizardThenBuildGraphAsync(
                 gate, profiles, showWizard,
@@ -564,7 +600,7 @@ public partial class App : Application {
                 desktop, ex, _service, _shutdown,
                 [_tray, _trayVm, _promptCoordinator, _consent, _desktopNotifications, _notificationSink,
                     _notificationSessions, _notificationSettings, _permissionFeed, _attention, _handoffDrafts, _commands, _permissions, _accounts, _sessionAccess, _remoteTranscripts,
-                    _pullRequestTones, _launchApprovals, _webWorkspace, _activity, _home, _localServer, _localStack, _rail, _pause, _staleDaemonNudge, _restartPending, _expectedRestart,
+                    _pullRequestTones, _pendingWakeUps, _launchApprovals, _webWorkspace, _activity, _home, _localServer, _localStack, _rail, _pause, _staleDaemonNudge, _restartPending, _expectedRestart,
                     _adoption],
                 _lifecycle, _lane, _localUpgrade, _localSearch, _menuBar, _coordinator);
             await DisposeServerClientsAsync(); // after _home above
@@ -596,6 +632,7 @@ public partial class App : Application {
             _sessionAccess = null;
             _remoteTranscripts = null;
             _pullRequestTones = null;
+            _pendingWakeUps = null;
             _pause = null;
             _activity = null;
             _launchApprovals = null;
@@ -826,14 +863,20 @@ public partial class App : Application {
         else StartUninstall(desktop, uninstall, prepareApp: false);
     }
 
-    // Best effort: an entry left as the installer wrote it still uninstalls, only without the question.
+    // Best effort: an entry left as the installer wrote it still uninstalls, only without the question, and without the
+    // link registration a kcap:// link opens nothing.
     [System.Runtime.Versioning.SupportedOSPlatform("windows")]
-    static void PointInstalledAppsAtThisUninstall(Platform.Windows.VelopackInstall install) {
+    static void RegisterThisInstall(Platform.Windows.VelopackInstall install) {
         if (Environment.ProcessPath is not { } exe) return;
         try {
             Platform.Windows.WindowsUninstallCommand.PointAtApp(install.Root, exe);
         } catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) {
             Console.Error.WriteLine($"kcap: could not point Installed apps at kcap's own uninstall: {ex.Message}");
+        }
+        try {
+            Platform.Windows.WindowsLinkScheme.Register(exe);
+        } catch (Exception ex) when (ex is UnauthorizedAccessException or IOException or System.Security.SecurityException) {
+            Console.Error.WriteLine($"kcap: could not register kcap:// links: {ex.Message}");
         }
     }
 
@@ -1035,6 +1078,17 @@ public partial class App : Application {
         return false;
     }
 
+    async Task AdoptAppWideExperimentsAsync(string profile) {
+        try {
+            var store = new ExperimentalSettingsStore(_config);
+            if (!await store.AdoptAppWideAsync(profile, _shutdown.Token))
+                Console.Error.WriteLine($"kcap: {store.Path} could not be read; experimental switches stay per profile until it is fixed");
+        } catch (OperationCanceledException) when (_shutdown.IsCancellationRequested) {
+        } catch (Exception ex) {
+            Console.Error.WriteLine($"kcap: could not move the desktop experimental switches to the app: {ex.Message}");
+        }
+    }
+
     async Task RetirePreviousBundleAsync(string? bundleRoot) {
         try {
             await Task.Run(() => new ApplicationRetirement(_config, _time).RunPendingAsync(bundleRoot, _shutdown.Token));
@@ -1232,7 +1286,7 @@ public partial class App : Application {
                 ShowUpdateClosingWindow();
                 desktop.TryShutdown();
             }), _shutdown.Token,
-            handingOver: HandOver(AppUpdateTransition.InApp), log: LifecycleLog,
+            handingOver: HandOver(AppUpdateTransition.InApp), log: LifecycleLog, automatic: () => UpdateSettings.Read().CheckEnabled,
             daemonStop: UpdateDaemonStop.ForPlatform(OperatingSystem.IsWindows(), lane, _daemonStore, service.DaemonName, expectedRestart, _time));
         _updateCheckSubscription = _updates.CheckProgress.Subscribe(progress =>
             Dispatcher.UIThread.Post(() => ShowUpdateCheckProgress(progress)));
@@ -1294,16 +1348,17 @@ public partial class App : Application {
         var workContext = new ServerWorkContextSource(_config, profiles, _serverEnv, _machineEnv, localRoot: _localRoot);
         var pullRequests = new ServerPullRequestSource(_config, profiles, _serverEnv, _machineEnv, _time, localRoot: _localRoot);
         var plans = new ServerPlanSource(_config, profiles, _serverEnv, _machineEnv, localRoot: _localRoot);
+        var wakeUpSource = new ServerWakeUpSource(_config, profiles, _serverEnv, _machineEnv, localRoot: _localRoot);
         var planArtifacts = new ServerPlanArtifactSource(_config, profiles, _serverEnv, _machineEnv, localRoot: _localRoot,
             viewerName: ServerPlanArtifactSource.StoredSignInName(_foreignHttp.GetRequiredService<TokenStore>(), profiles));
         var senders = new ServerMessageSenderSource(_config, profiles, _serverEnv, _machineEnv, localRoot: _localRoot);
         var ghRunner = new ProcessRunner(_time);
         var gh = new GitHubCliRunner(ghRunner, OperatingSystem.IsWindows() ? null : new LoginShellProbe(ghRunner, Environment.GetEnvironmentVariable), Environment.GetEnvironmentVariable);
-        var serverClients = new ServerClients(serverLane, workContext, pullRequests, plans, planArtifacts, senders);
+        var serverClients = new ServerClients(serverLane, workContext, pullRequests, plans, planArtifacts, senders, wakeUps: wakeUpSource);
 
         var localMachine = new LocalMachine(new MachineId(_config));
-        var machineId = localMachine.Id;
         var sessionHttp = ServerHttp(profiles);
+        serverLane.LaunchFailureDetailsFetch = ServerLaunchFailureHttp.Details(sessionHttp, profiles);
         var remoteAgents = new RemoteAgentsService(
             serverLane, RemoteAgentsService.HttpFetch(sessionHttp, profiles),
             postRename: RemoteAgentsService.HttpRename(sessionHttp, profiles),
@@ -1316,7 +1371,7 @@ public partial class App : Application {
         var repoIdentity = new RepoIdentityResolver();
         var directory = new AgentDirectory(
             service, remoteAgents, serverLane, repoIdentity, GitRepository.ResolveMainRepoRoot,
-            machineId, profiles?.Resolution.ServerUrl, _time, sessions,
+            () => localMachine.Id, profiles?.Resolution.ServerUrl, _time, sessions,
             localStarting: expectedRestart.Starting,
             resumingAgents: () => DaemonResumeLedger.ResumingAgents(_daemonStore, service.DaemonName));
         _remoteAgents = remoteAgents;
@@ -1371,6 +1426,8 @@ public partial class App : Application {
         var railShown = new ReplaySubject<Func<AgentRow, bool>>(1);
         var pullRequestTones = new PullRequestToneCache(directory, readers, TimeProvider.System, railShown);
         _pullRequestTones = pullRequestTones;
+        var pendingWakeUps = new PendingWakeUps(directory, wakeUpSource, _time, serverClients.SignInCompleted);
+        _pendingWakeUps = pendingWakeUps;
         var githubLinks = _githubLinks = new GitHubLinkStatuses(new GitHubCliLinkLookup(gh, _gh, _time).LookUpAsync, _time,
             RxSchedulers.MainThreadScheduler, pullRequestTones.Summaries);
         _permissionFeed = permissionFeed;
@@ -1471,10 +1528,10 @@ public partial class App : Application {
         Func<FeedbackSubmission, FeedbackMailOutcome>? feedbackMail = isLocalServer
             ? s => FeedbackMail.Send(s, SystemBrowser.Instance, Clipboard.TryCopy)
             : null;
-        Action<FeedbackCategory>? openFeedback = feedbackApi is null
+        Action<FeedbackCategory, string?>? openFeedback = feedbackApi is null
             ? null
-            : category => OpenFeedback(feedbackApi, feedbackTrailer, requestSignIn, category, feedbackMail);
-        _menuBar?.SetFeedbackAction(openFeedback);
+            : (category, message) => OpenFeedback(feedbackApi, feedbackTrailer, requestSignIn, category, message, feedbackMail);
+        _menuBar?.SetFeedbackAction(openFeedback is null ? null : category => openFeedback(category, null));
 
         var appSubject = SignedInSubject.From(serverLane.Status);
         var commands = new SessionRunActivity((key, report, ended, handoff) =>
@@ -1490,6 +1547,8 @@ public partial class App : Application {
                 && vm.OpenSession(AgentLinkLabels.HeldIdOf(directory.Rows, agentId) ?? agentId));
         var pageLinks = new PageLinkRouter(() => profiles?.Resolution.ServerUrl);
         var webView = new WebViewAvailability();
+        // Desktop-only switches used to be saved per profile; the profile the app opened on sets them for all.
+        if (profiles?.Resolution.ProfileName is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
         var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.InAppPages);
         var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.LauncherNextWork);
         var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
@@ -1522,7 +1581,7 @@ public partial class App : Application {
             appSubject: appSubject, notifier: notifier, serverLane: serverLane.Status, workContextLayout: workContextLayout,
             handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
             pickers: pickers,
-            inAppPages: () => inAppPages.IsOn, models: sessionModels, chatMarks: ChatMarksIfOn());
+            inAppPages: () => inAppPages.IsOn, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn());
         // The origin lookup below and this call are two reads of a cache the directory's own
         // background recompute mutates, so the row can be gone by the time this runs: no row, no
         // host, and the click opens nothing.
@@ -1537,7 +1596,7 @@ public partial class App : Application {
                     serverSessions: sessions, workContextLayout: workContextLayout, localMachine: localMachine, handoffOutcomes: handoffOutcomes,
                     heldMessages: heldMessages, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
-                    uploader: uploader, models: sessionModels, chatMarks: ChatMarksIfOn(), promptImages: promptImages)
+                    uploader: uploader, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages)
                 : null;
         // One for the app's life: a failed hand-off's draft outlives the composer that sent it.
         var handoffDrafts = new HandoffDrafts(serverLane.LaunchFailures, directory, _time);
@@ -1575,7 +1634,7 @@ public partial class App : Application {
                     workContextLayout: workContextLayout, handoff: BuildHandoff, localMachine: localMachine,
                     handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
-                    models: sessionModels, chatMarks: ChatMarksIfOn(), promptImages: promptImages)
+                    models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages)
                 : null;
 
         // Windows hides the main window to the notification area on close, where nothing else says kcap is still there.
@@ -1597,9 +1656,9 @@ public partial class App : Application {
                 agentsAwaitingAnswer: permissions.AgentsAwaitingAnswer, agentsRunningWork: commands.Running,
                 requestSignIn: requestSignIn,
                 lifecycleAttention: lifecycleAttention, identityReport: lifecycle.IdentityReport,
-                pullRequestSummaries: pullRequestTones.Summaries, railShown: railShown, githubLinks: githubLinks,
+                pullRequestSummaries: pullRequestTones.Summaries, wakeUps: pendingWakeUps.Changes, railShown: railShown, githubLinks: githubLinks,
                 directory: directory, remoteAgents: remoteAgents, lane: serverLane, localAccounts: accounts.Snapshot, readings: readings,
-                viewerId: viewerId, localMachineId: machineId, restartPending: restartPending.Wait,
+                viewerId: viewerId, localMachineId: () => localMachine.Id, restartPending: restartPending.Wait,
                 daemonOnOtherInstall: daemonOnOtherInstall,
                 // A row present on both lanes is the local one: the local socket is the richer
                 // workspace, and the directory only keeps both rows when the twin is unproven.
@@ -1661,6 +1720,24 @@ public partial class App : Application {
         // they are read back off the window's DataContext for disposal.
         _home = (_coordinator.Window?.DataContext as MainWindowViewModel)?.Home;
         _rail = (_coordinator.Window?.DataContext as MainWindowViewModel)?.Rail;
+
+        bool HoldsAgent(string rowId) =>
+            directory.Rows.Lookup($"local:{rowId}").HasValue || directory.Rows.Lookup($"pending:{rowId}").HasValue
+         || directory.Rows.Lookup($"remote:{rowId}").HasValue;
+        bool Holds(string rowId) => HoldsAgent(rowId) || directory.Rows.Lookup($"server:{rowId}").HasValue;
+        bool OpenInMainWindow(Func<MainWindowViewModel, bool> open) {
+            if (_shutdownStarted || _coordinator is not { } shownBy) return false;
+            var opened = false;
+            shownBy.ShowMainWindow(window => opened = window.DataContext is MainWindowViewModel main && open(main));
+            return opened;
+        }
+        _ = OpenAppLinksAsync(new AppLinkRouter(opener, () => profiles?.Resolution.ServerUrl,
+            tryOpenSession: id => Holds(id) && OpenInMainWindow(vm => vm.OpenSession(id)),
+            tryOpenServerSession: id => OpenInMainWindow(vm => vm.OpenSession(id, AgentOrigin.Server)),
+            tryOpenAgent: agentId => {
+                var id = AgentLinkLabels.HeldIdOf(directory.Rows, agentId) ?? agentId;
+                return HoldsAgent(id) && OpenInMainWindow(vm => vm.OpenSession(id));
+            }));
 
         var localSkipped = new BehaviorSubject<bool>(false);
         if (!_shutdownStarted) _ = SettleComponentsAsync(localUpgrade, isLocalServer, () => localSkipped.OnNext(true));
@@ -2032,7 +2109,8 @@ public partial class App : Application {
                 harnesses: CreateHarnessesSettings(settings, service.DaemonName),
                 capture: new CaptureSettingsViewModel(settings, _shutdown.Token,
                     isLocal: IsLocalServer(settings.ServerUrl, _localRoot),
-                    visibilityOptions: ct => ReadSettingsVisibilityOptionsAsync(settings, ct))) {
+                    visibilityOptions: ct => ReadSettingsVisibilityOptionsAsync(settings, ct)),
+                localServerInstalled: () => LocalEndpoints.Read(_localRoot).Active is not null) {
                 Accounts = _accounts is { } accounts
                     ? new AccountsSettingsViewModel(accounts, lane.RunAsync, service.DaemonName, settings.ProfileName,
                         discover: () => AccountDiscovery.Find(
@@ -2046,10 +2124,15 @@ public partial class App : Application {
                     ? NewIntelligenceSettings(settings, service.DaemonName, upgrade, search)
                     : null,
                 Experimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
+                    ExperimentalFeatures.All.Where(f => !ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
+                    saved: () => _experimentalSaved.OnNext(Unit.Default)),
+                AppExperimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
+                    ExperimentalFeatures.All.Where(f => ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
                     saved: () => _experimentalSaved.OnNext(Unit.Default)),
                 About = new AboutSettingsViewModel(service, SettingsCli(settings, service.DaemonName).Cli.VersionAsync, _localStack,
                     _updates?.MenuItem, _updates is not null ? RunUpdateMenuActionAsync : null,
-                    followsBetas: () => _updater.AllowsPrerelease, setBetaUpdates: SetBetaUpdatesAsync, appLifetime: _shutdown.Token),
+                    followsBetas: () => _updater.AllowsPrerelease, setBetaUpdates: SetBetaUpdatesAsync, updateSettings: UpdateSettings,
+                    appLifetime: _shutdown.Token),
             };
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not open settings: {ex.Message}");
@@ -2109,17 +2192,17 @@ public partial class App : Application {
             .StartWith(FeedbackTrailer.Build(appVersion, service.DaemonName, null, cliVersion())));
 
     internal void OpenFeedback(IFeedbackApi api, IObservable<string> trailer, Action? signIn, FeedbackCategory category,
-            Func<FeedbackSubmission, FeedbackMailOutcome>? mail = null) {
+            string? initialMessage = null, Func<FeedbackSubmission, FeedbackMailOutcome>? mail = null) {
         if (_shutdownStarted) return;
         if (_feedbackWindow is { } open) {
             if (open.WindowState == WindowState.Minimized) open.WindowState = WindowState.Normal;
             open.Activate();
-            ((FeedbackViewModel)open.DataContext!).Reopen(category);
+            ((FeedbackViewModel)open.DataContext!).Reopen(category, initialMessage);
             return;
         }
 
         var vm = new FeedbackViewModel(api, category, trailer, RuntimeInformation.OSDescription,
-            signIn: signIn, appLifetime: _shutdown.Token, mail: mail);
+            signIn: signIn, appLifetime: _shutdown.Token, mail: mail, initialMessage: initialMessage);
 
         var window = new FeedbackWindow { DataContext = vm };
         _feedbackWindow = window;
@@ -2600,17 +2683,18 @@ public partial class App : Application {
             IObservable<string?>? lifecycleAttention = null, IObservable<string?>? identityReport = null,
             IObservable<IReadOnlyDictionary<string, RunningWork>>? agentsRunningWork = null,
             IObservable<IReadOnlyDictionary<string, RailPullRequestSummary>>? pullRequestSummaries = null,
+            IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
             IObserver<Func<AgentRow, bool>>? railShown = null, GitHubLinkStatuses? githubLinks = null,
             IAgentDirectory? directory = null, IRemoteAgentsService? remoteAgents = null,
             IServerLane? lane = null, IObservable<AccountsSnapshotDto?>? localAccounts = null,
             Func<CancellationToken, Task<string?>>? viewerId = null,
-            string? localMachineId = null, IObservable<DaemonRestartWait>? restartPending = null,
+            Func<string?>? localMachineId = null, IObservable<DaemonRestartWait>? restartPending = null,
             IObservable<DaemonOnOtherInstall?>? daemonOnOtherInstall = null,
             Func<string, AgentOrigin?>? originOf = null,
             Func<string, RemoteSessionViewModel?>? remoteWorkspaceFactory = null,
             IObservable<IReadOnlyDictionary<string, IReadOnlyList<ModelChoice>>>? modelCatalog = null,
             IAttachmentUploader? uploader = null, string? appServerUrl = null,
-            Action<FeedbackCategory>? openFeedback = null, IObservable<Action?>? settingsAction = null,
+            Action<FeedbackCategory, string?>? openFeedback = null, IObservable<Action?>? settingsAction = null,
             (MainWindow Window, AppState State)? adopt = null, AppState? state = null, bool show = true,
             Action? requestSetup = null, HistoryImportRun? historyImport = null,
             IObservable<bool>? backgroundPriority = null, IObservable<ReloadState?>? reloadState = null,
@@ -2692,7 +2776,8 @@ public partial class App : Application {
             retryListing: remoteAgents is null ? null : remoteAgents.RefreshDaemonsAsync, readings: readings,
             branches: new GitBranchReader(new ProcessRunner(time), time),
             pickers: pickers,
-            launchFailed: agentId => vm?.CloseFailedLaunch(agentId)) {
+            launchFailed: agentId => vm?.CloseFailedLaunch(agentId),
+            openFeedback: openFeedback, launchFailureDetails: lane is null ? null : lane.GetLaunchFailureDetailsAsync) {
                 LocalStack = localStack, UsageNotice = usageNotice, NextWork = nextWorkBand,
                 OpenFolderPrivacySettings = OperatingSystem.IsMacOS() ? () => MacPrivacySettings.OpenFilesAndFolders(new ShellUrlOpener()) : null,
             };
@@ -2737,7 +2822,7 @@ public partial class App : Application {
             openServerSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server),
             sessions: sessions, preferences: initialRail, persistPreferences: persistRail,
             scopeLocked: localServer?.IsLocalServer == true, shownRows: railShown, sessionActions: railActions,
-            models: sessionModels, bindUserPreferences: bindRailUser, notifier: notifier);
+            models: sessionModels, wakeUps: wakeUps, bindUserPreferences: bindRailUser, notifier: notifier);
         // The page mutates on whatever thread its inputs arrive on, so every input lands on the UI thread.
         Func<Func<string, PinPresentation, CancellationToken, Task<SearchOpenOutcome>>, SessionSearchViewModel>? searchFactory =
             search is null || sessions is null ? null : open => new SessionSearchViewModel(
@@ -2775,7 +2860,7 @@ public partial class App : Application {
             originOf: originOf, remoteWorkspaceFactory: remoteWorkspaceFactory, directory: resolvedDirectory,
             serverWorkspaceFactory: serverWorkspaceFactory, sessions: sessions,
             searchFactory: searchFactory, appServerUrl: appServerUrl,
-            openFeedback: openFeedback, opener: new ShellUrlOpener(), requestSignIn: requestSignIn,
+            openFeedback: openFeedback is null ? null : category => openFeedback(category, null), opener: new ShellUrlOpener(), requestSignIn: requestSignIn,
             settingsAction: settingsAction, requestSetup: requestSetup, historyImport: historyImport,
             backgroundPriority: backgroundPriority, reloadState: reloadState, isReloading: isReloading, reloadDaemon: reloadDaemon, openLaunchApprovals: openLaunchApprovals,
             movingToWindowsService: movingToWindowsService) {
@@ -2959,7 +3044,7 @@ public partial class App : Application {
     // Deliberately literal ActiveProfile (no KCAP_PROFILE layering) — a divergence there is fail-safe
     // via the daemon's own identity-conditional ack.
     internal static (string Profile, string Server, string DaemonName) ResolveConsentFlipIdentity(ConfigRoot root, LocalRoot local) {
-        if (!ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(root), out var config)) return ("", "", "");
+        if (!ConfigMutator.TryLoadEffective(root, out var config)) return ("", "", "");
 
         var profileName = config.ActiveProfile;
         var profile     = config.Profiles.GetValueOrDefault(profileName);
@@ -2976,7 +3061,7 @@ public partial class App : Application {
     /// an empty-string sentinel — when nothing resolves, which is what keeps its factories fail-closed.
     /// </summary>
     internal static (string Profile, string Server, string DaemonName)? ResolveWizardIdentity(ConfigRoot root, ProfileOverrides env, LocalRoot local) {
-        if (!ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(root), out var config)) return null;
+        if (!ConfigMutator.TryLoadEffective(root, out var config)) return null;
 
         var resolved = new ProfileResolver(
             config, cliServerUrl: null, env.Url, env.Profile,
@@ -2994,7 +3079,7 @@ public partial class App : Application {
 
     /// The daemon name the resolved profile carries, or null when it never saved one.
     internal static string? ResolveConfiguredDaemonName(ConfigRoot root, ProfileOverrides env, LocalRoot local) {
-        if (!ConfigMutator.TryLoadPure(AppConfig.GetConfigPath(root), out var config)) return null;
+        if (!ConfigMutator.TryLoadEffective(root, out var config)) return null;
 
         var resolved = new ProfileResolver(
             config, cliServerUrl: null, env.Url, env.Profile,
@@ -3643,7 +3728,7 @@ public partial class App : Application {
                 IDisposable?[] ui = [
                     _tray, _trayVm, _promptCoordinator, _consent, _desktopNotifications, _notificationSink,
                     _notificationSessions, _notificationSettings, _permissionFeed, _attention, _handoffDrafts, _commands, _permissions, _accounts, _sessionAccess, _remoteTranscripts,
-                    _pullRequestTones, _launchApprovals, _webWorkspace, _activity, _home, _localServer, _localStack, _rail, _pause, _staleDaemonNudge, _restartPending, _expectedRestart,
+                    _pullRequestTones, _pendingWakeUps, _launchApprovals, _webWorkspace, _activity, _home, _localServer, _localStack, _rail, _pause, _staleDaemonNudge, _restartPending, _expectedRestart,
                     _adoption,
                 ];
                 if (shutdown) {

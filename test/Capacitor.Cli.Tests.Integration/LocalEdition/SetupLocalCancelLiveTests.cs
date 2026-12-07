@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Diagnostics;
 using System.Text.Json;
 using Capacitor.Cli.Core;
@@ -42,7 +43,7 @@ public class SetupLocalCancelLiveTests {
             .RespondWith(Response.Create().WithStatusCode(200).WithDelay(TimeSpan.FromSeconds(60)));
 
         try {
-            var psi = KcapProcess.StartInfo(Daemons.Store, new ConfigRoot(Tmp.CreateDir("config")),
+            var psi = KcapProcess.StartInfo(Daemons.Store, new ConfigRoot(Tmp.CreateDir("config"), ManagedSource.None),
                 "setup", "--local", "--json", "--single-user", "--yes");
             psi.Environment["HOME"]                         = Tmp.CreateDir("home");
             psi.Environment[LocalRoot.EnvVar]               = root;

@@ -192,6 +192,8 @@ sealed class LocalInstaller(
                 $"Setup could not finish its commit ({ex.Message}). Nothing was removed; run kcap setup --local again to finish it.");
         }
 
+        LocalBundleStager.DropCache(root);
+
         _progress.TryReport(committed);
 
         return committed;
@@ -360,6 +362,9 @@ sealed class LocalInstaller(
         } catch (LocalBundleException bundle) {
             throw new LocalInstallFailure(bundle.Code, bundle.Message);
         }
+
+        // Nothing rolls a reuse back, so the restaged version stays whatever follows.
+        LocalBundleStager.DropCache(root);
     }
 
     async Task RollBackAsync(LifecycleLease lease, LifecycleJournalEntry entry, LocalInstallFailure failure) {
@@ -403,7 +408,7 @@ sealed class LocalInstaller(
     string ActiveProfile() {
         var path = AppConfig.GetConfigPath(config);
 
-        if (!ConfigMutator.TryLoadPure(path, out var cfg))
+        if (!ConfigMutator.TryLoadEffective(config, out var cfg))
             throw new LocalInstallFailure(LocalInstallFailureCode.ConfigUnreadable,
                 $"The configuration file {path} cannot be read. Fix or remove it, then run setup again.");
 

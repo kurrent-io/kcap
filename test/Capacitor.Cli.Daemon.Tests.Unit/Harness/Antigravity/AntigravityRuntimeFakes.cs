@@ -38,6 +38,15 @@ internal enum FakeTurn {
     /// <c>WaitForConversationIdAsync</c> fault call site (the clean-success tail of
     /// <c>ProcessTurnAsync</c>, not <c>EnterTerminal</c>), the path easiest to miss.</summary>
     NormalWithoutConversationId,
+
+    /// <summary>Emits <c>init</c> and a running <c>run_command</c> tool step (index 3), then blocks until its
+    /// cancellation token fires: a turn cut off mid-command.</summary>
+    ToolCallNeverEnds,
+
+    /// <summary>Emits <c>init</c>, a running <c>run_command</c> tool step (index 3) and a <c>result</c> with
+    /// <c>status: SUCCESS</c>, then blocks until its cancellation token fires: a turn that finished but whose
+    /// child has not exited yet.</summary>
+    ResultThenNeverEnds,
 }
 
 /// <summary><see cref="IAgyTurnProcess"/> fake for ONE turn. A fresh instance is handed out by
@@ -52,6 +61,14 @@ internal sealed class FakeAgyTurnProcess(FakeTurn turn, string conversationId, i
     public int? ExitCode       { get; private set; }
     public int  TerminateCalls { get; private set; }
     public int  DisposeCalls   { get; private set; }
+
+    /// <summary>A child no kill reaches, which the runtime must never treat as gone.</summary>
+    public bool SurvivesKill   { get; init; }
+
+    readonly TaskCompletionSource _blocked = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+    /// <summary>Completes once a blocking turn has been read up to its block, every line before it handled.</summary>
+    public Task Blocked => _blocked.Task;
 
     public async IAsyncEnumerable<string> ReadLinesAsync([EnumeratorCancellation] CancellationToken ct) {
         var effectiveId = turn switch {
@@ -77,6 +94,18 @@ internal sealed class FakeAgyTurnProcess(FakeTurn turn, string conversationId, i
                 ExitCode  = 1;
                 break;
 
+            case FakeTurn.ResultThenNeverEnds:
+                yield return """{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"sleep 120"}}}}""";
+                yield return $$$"""{"event":"result","result":{"conversation_id":"{{{effectiveId}}}","status":"SUCCESS"}}""";
+                _blocked.TrySetResult();
+                await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+                break;
+
+            case FakeTurn.ToolCallNeverEnds:
+                yield return """{"event":"step_update","step_update":{"step_index":3,"state":"ACTIVE","step_type":"tool","tool_name":"run_command","tool_info":{"name":"run_command","parameters":{"CommandLine":"sleep 120"}}}}""";
+                await Task.Delay(Timeout.Infinite, ct).ConfigureAwait(false);
+                break;
+
             case FakeTurn.NeverEnds:
                 // Blocks until the runtime's own cancellation (owner-cancel or a deadline) fires —
                 // simulates a turn that is genuinely still running.
@@ -98,6 +127,8 @@ internal sealed class FakeAgyTurnProcess(FakeTurn turn, string conversationId, i
 
     public Task TerminateAsync(TimeSpan? timeout = null) {
         TerminateCalls++;
+        if (SurvivesKill) return Task.CompletedTask;
+
         HasExited = true;
         ExitCode ??= -1;
         return Task.CompletedTask;

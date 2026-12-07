@@ -16,11 +16,17 @@
         <PackageReference Include="Tomlyn" />
         <PackageReference Include="Microsoft.Extensions.TimeProvider.Testing" />
         <PackageReference Include="WireMock.Net" />
+        <!-- The e_sqlite3 the daemon loads off macOS, beside the test binary so no test downloads it. No bundle: its
+             initializer would set a provider before the daemon chooses one. -->
+        <PackageReference Include="SQLite" />
     </ItemGroup>
     <ItemGroup>
         <!-- Hosts a real SignalR hub for the wire tests: positional hub arity is checked by the
              protocol layer, which a seam-overriding ServerConnection double never reaches. -->
         <FrameworkReference Include="Microsoft.AspNetCore.App" />
+    </ItemGroup>
+    <ItemGroup>
+        <None Include="Harness\Antigravity\Engine\Fixtures\**" CopyToOutputDirectory="PreserveNewest" />
     </ItemGroup>
     <ItemGroup>
         <Using Include="Capacitor.Tests.Helpers" />

@@ -27,6 +27,7 @@ public static class SessionRowMenu {
     static Flyout Build() {
         var flyout = new Flyout();
         flyout.FlyoutPresenterClasses.Add("kcapPanel");
+        flyout.FlyoutPresenterClasses.Add("sidePaneFlyout");
         var panel = new StackPanel { Spacing = 2, Margin = new(6), MinWidth = 180 };
         var buttons = new List<(Button Button, Item Item)>();
         foreach (var item in Items) {

@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.App.Services;
 using Capacitor.App.Services.CliAdoption;
 using Capacitor.Cli.Core;
@@ -22,7 +23,7 @@ public class AdoptionIntegrationsTests {
 
     static readonly ProcessResult Ok = new(0, "", "", false);
 
-    ConfigRoot Config => new(Tmp.CreateDir("config"));
+    ConfigRoot Config => new(Tmp.CreateDir("config"), ManagedSource.None);
     string Bundle => Tmp.PathTo("Applications/kcap.app");
     string Cli => Path.Combine(Bundle, "Contents", "MacOS", "kcap");
 

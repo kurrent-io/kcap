@@ -195,6 +195,28 @@ public class SessionRailViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task A_collapsed_group_shows_a_local_rows_wake_up_only_while_the_daemon_reports_the_apps_server() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var time = new Microsoft.Extensions.Time.Testing.FakeTimeProvider(new DateTimeOffset(2026, 12, 1, 13, 55, 0, TimeSpan.Zero));
+            time.SetLocalTimeZone(TimeZoneInfo.Utc);
+            using var directory = new FakeAgentDirectory();
+            directory.LocalOnAppServer.OnNext(false);
+            using var wakeUps = new BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>>(new Dictionary<string, SessionWakeUps> {
+                ["s1"] = new([new PendingWakeUp(Guid.NewGuid(), time.GetUtcNow() + TimeSpan.FromMinutes(5), "Read CI", Claimed: false)], time.GetUtcNow()),
+            });
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, time, wakeUps: wakeUps);
+            directory.Rows.AddOrUpdate(AgentRow.FromLocal(Dto("a", "/a") with { SessionId = "s1" }, new RepoIdentity("path:/a", "a")) with { AwaitingInput = true });
+            var group = rail.Groups.Single();
+            await group.ToggleCommand.Execute();
+
+            await Assert.That(group.HeaderStatus!.Tip).DoesNotContain("Wake-up");
+            directory.LocalOnAppServer.OnNext(true);
+            await Assert.That(group.HeaderStatus!.Tip).Contains("Wake-up at 14:00");
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task Unrelated_pending_changes_leave_other_repository_and_session_presentations_untouched() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var directory = new FakeAgentDirectory();
@@ -1282,7 +1304,37 @@ public class SessionRailViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Repository_grouping_places_repositories_before_folders_before_no_repository_and_sorts_within_each_section() {
+    public async Task Repository_groups_hold_their_place_when_a_session_in_one_gets_newer() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var directory = new FakeAgentDirectory();
+            using var rail = new SessionRailViewModel(directory, _ => { }, _ => { }, TimeProvider.System);
+
+            static AgentRow Repo(string id, string slug, DateTime created, DateTime? updated = null) =>
+                AgentRow.FromLocal(Dto(id, $"/src/{slug}", created: created),
+                    new RepoIdentity($"repo:{slug}", slug)) with { LastActivityAt = updated };
+
+            directory.Rows.AddOrUpdate([
+                Repo("a1", "acme/alpha", Noon.AddHours(-1), Noon),
+                Repo("z1", "acme/zeta", Noon.AddHours(-2), Noon.AddHours(-1)),
+            ]);
+            await Assert.That(Labels(rail)).IsEquivalentTo(["acme/alpha", "acme/zeta"], CollectionOrdering.Matching);
+
+            directory.Rows.AddOrUpdate(Repo("z1", "acme/zeta", Noon.AddHours(-2), Noon.AddMinutes(5)));
+            await Assert.That(Labels(rail)).IsEquivalentTo(["acme/alpha", "acme/zeta"], CollectionOrdering.Matching)
+                .Because("activity in one repository must not move its group");
+
+            rail.Sort = RailSort.Created;
+            directory.Rows.AddOrUpdate(Repo("z2", "acme/zeta", Noon.AddMinutes(10)));
+            await Assert.That(Labels(rail)).IsEquivalentTo(["acme/alpha", "acme/zeta"], CollectionOrdering.Matching)
+                .Because("a new session in one repository must not move its group");
+            await Assert.That(rail.Groups[1].Sessions.Select(s => s.Id)).IsEquivalentTo(["z2", "z1"], CollectionOrdering.Matching)
+                .Because("the sort still orders the sessions inside each group");
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Repository_grouping_places_repositories_before_folders_before_no_repository_by_name_whatever_the_sort() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             using var pending = new BehaviorSubject<IReadOnlySet<string>>(FrozenSet<string>.Empty);
             using var directory = new FakeAgentDirectory();
@@ -1306,10 +1358,8 @@ public class SessionRailViewModelTests {
                 AgentRow.FromLocal(Dto("none", null, created: Noon), RepoIdentity.NoRepository),
             ]);
 
-            // Default (LastUpdated Descending): Repositories newest-updated first, then Folders newest-updated first, then No repository.
-            await Assert.That(Labels(rail)).IsEquivalentTo(
-                ["kurrent-io/kcap", "acme/alpha-server", "kurrent-io/kcap-web", "kcap-performance", "nortonandreev", "No repository"],
-                CollectionOrdering.Matching);
+            string[] byName = ["acme/alpha-server", "kurrent-io/kcap", "kurrent-io/kcap-web", "kcap-performance", "nortonandreev", "No repository"];
+            await Assert.That(Labels(rail)).IsEquivalentTo(byName, CollectionOrdering.Matching);
             await Assert.That(rail.Groups.Select(g => g.IsSectionStart)).IsEquivalentTo(
                 [false, false, false, true, false, true],
                 CollectionOrdering.Matching);
@@ -1324,40 +1374,20 @@ public class SessionRailViewModelTests {
                 [false, false, false, false, false, true],
                 CollectionOrdering.Matching);
 
-            // Ascending flips within each section while keeping Repositories -> Folders -> No repository.
-            rail.Descending = false;
-            await Assert.That(Labels(rail)).IsEquivalentTo(
-                ["kurrent-io/kcap-web", "acme/alpha-server", "kurrent-io/kcap", "nortonandreev", "kcap-performance", "No repository"],
-                CollectionOrdering.Matching);
-
-            // Created Descending orders each section by latest session CreatedAt.
-            rail.Descending = true;
-            rail.Sort = RailSort.Created;
-            await Assert.That(Labels(rail)).IsEquivalentTo(
-                ["kurrent-io/kcap-web", "kurrent-io/kcap", "acme/alpha-server", "nortonandreev", "kcap-performance", "No repository"],
-                CollectionOrdering.Matching);
-
-            // NeedsYou floats groups with live attention to the top of their section when pending changes without a row revision.
-            rail.Sort = RailSort.NeedsYou;
-            pending.OnNext(new HashSet<string>(StringComparer.Ordinal) { "r-web", "f-user" });
-            await Assert.That(Labels(rail)).IsEquivalentTo(
-                ["kurrent-io/kcap-web", "kurrent-io/kcap", "acme/alpha-server", "nortonandreev", "kcap-performance", "No repository"],
-                CollectionOrdering.Matching);
-            pending.OnNext(FrozenSet<string>.Empty);
-
-            // Title Ascending orders A-Z within Repositories and A-Z within Folders; Descending flips Z-A within each.
-            rail.Sort = RailSort.Title;
-            rail.Descending = false;
-            await Assert.That(Labels(rail)).IsEquivalentTo(
-                ["acme/alpha-server", "kurrent-io/kcap", "kurrent-io/kcap-web", "kcap-performance", "nortonandreev", "No repository"],
-                CollectionOrdering.Matching);
-            rail.Descending = true;
-            await Assert.That(Labels(rail)).IsEquivalentTo(
-                ["kurrent-io/kcap-web", "kurrent-io/kcap", "acme/alpha-server", "nortonandreev", "kcap-performance", "No repository"],
-                CollectionOrdering.Matching);
+            // The timestamps above disagree with name order, so a sort that ranked groups would show here.
+            foreach (var sort in Enum.GetValues<RailSort>())
+            foreach (var descending in new[] { true, false }) {
+                rail.Sort = sort;
+                rail.Descending = descending;
+                pending.OnNext(new HashSet<string>(StringComparer.Ordinal) { "r-web", "f-user" });
+                await Assert.That(Labels(rail)).IsEquivalentTo(byName, CollectionOrdering.Matching)
+                    .Because($"{sort} {(descending ? "descending" : "ascending")} orders rows, not groups");
+                pending.OnNext(FrozenSet<string>.Empty);
+            }
 
             // Date grouping clears repository section dividers and follows chronological direction under Updated/Created.
             rail.Sort = RailSort.LastUpdated;
+            rail.Descending = true;
             rail.Grouping = RailGrouping.Date;
             await Assert.That(rail.Groups.Any(g => g.IsSectionStart)).IsFalse();
             var descDays = Labels(rail).ToArray();

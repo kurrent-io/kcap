@@ -74,7 +74,7 @@ public sealed class StatusCommand(
         var activity = new HookActivity(config, time);
 
         foreach (var h in harnesses.Where(h => HooksRun(h.Id, h.Signals.IsWired, codexRefused, codexTrust)))
-            await Line($"           {RecordingLine(h.Id, h.Label, activity.LastEvent(h.VendorId), time.GetUtcNow(), codexTrust)}");
+            await Line($"           {RecordingLine(h.Label, activity.LastEvent(h.VendorId), time.GetUtcNow())}");
 
         if (harnesses.FirstOrDefault(h => h.Id == HarnessId.Muse) is { } muse
             && MuseHooksDetailLine(harnesses.Of<MuseHarness>().Paths.SettingsJson,
@@ -582,14 +582,13 @@ public sealed class StatusCommand(
     /// <summary>
     /// Whether a wired agent has run a kcap hook on this machine: proof the hooks loaded (and, for
     /// Codex, were trusted), not that a session reached the server. Hooks load only in a new session.
+    /// Codex hooks known to be untrusted never reach here; unknown trust is usually a trust probe that
+    /// timed out on a cold start, so it gets no trust advice.
     /// </summary>
-    internal static string RecordingLine(
-            HarnessId id, string label, DateTimeOffset? lastEvent, DateTimeOffset now, CodexHooksTrust codexTrust = CodexHooksTrust.Unknown) =>
+    internal static string RecordingLine(string label, DateTimeOffset? lastEvent, DateTimeOffset now) =>
         lastEvent is { } at
             ? $"{label}: hooks running, last hook event {Ago(now - at)}"
-            : id is HarnessId.Codex && codexTrust != CodexHooksTrust.Trusted
-                ? $"{label}: no hook event yet. Start a new session with `codex` and accept its prompt to trust the kcap hooks (`codex exec` never asks)"
-                : $"{label}: no hook event yet. Start a new {label} session";
+            : $"{label}: no hook event yet. Start a new {label} session";
 
     /// <summary>Muse has one hook group per lifecycle event, so a hand-edited settings.json can leave
     /// the harness wired with some events missing. Null when every event is present.</summary>

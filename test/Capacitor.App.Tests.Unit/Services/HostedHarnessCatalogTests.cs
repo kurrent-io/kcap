@@ -296,4 +296,16 @@ public class HostedHarnessCatalogTests {
         await Assert.That(HostedHarnessCatalog.TileFor("muse-assistant")).IsEqualTo(("MA", "KcapMuseAssistantBrandBrush"));
         await Assert.That(HostedHarnessCatalog.Build(null).Select(o => o.Vendor)).DoesNotContain("muse-assistant");
     }
+
+    /// A saved pick can still carry an effort-suffixed id that the catalog lists under its base.
+    [Test]
+    [Arguments("base", "high")]
+    [Arguments("base-medium", "high")]
+    [Arguments("BASE", "low,medium,high,xhigh,max")]
+    [Arguments("other-medium", "low,medium,high,xhigh,max")]
+    public async Task The_offered_efforts_follow_the_listed_model(string model, string offered) {
+        ModelChoice[] listed = [new("base", "Base", ["high"]), new("other", "Other")];
+
+        await Assert.That(string.Join(",", HostedHarnessCatalog.EffortsFor(listed, model))).IsEqualTo(offered);
+    }
 }

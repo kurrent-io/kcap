@@ -139,6 +139,10 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
             return await HandleSessionSummaryAsync(id, arguments, client, baseUrl);
         }
 
+        if (toolName == ListTurnsTool.Name) {
+            return await HandleListTurnsAsync(id, arguments, client, baseUrl);
+        }
+
         if (toolName == SessionEvalsTool.Name) {
             return await HandleSessionEvalsAsync(id, arguments, client, baseUrl);
         }
@@ -157,7 +161,6 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
             using var httpResponse = toolName switch {
                 "get_session_transcript" => await client.GetAsync(BuildTranscriptUrl(baseUrl, arguments)),
                 "get_turn"               => await client.GetAsync(BuildTurnDetailUrl(baseUrl, arguments)),
-                "list_turns"             => await client.GetAsync(BuildTurnsUrl(baseUrl, arguments)),
                 "list_repo_sessions"     => await client.GetAsync(BuildRepoSessionsUrl(baseUrl, arguments, cwdRepoHash, time)),
                 "list_repo_plans"        => await client.GetAsync(BuildRepoPlansUrl(baseUrl, arguments, cwdRepoHash)),
                 "get_declared_plans"     => await client.GetAsync(BuildDeclaredPlansUrl(baseUrl, arguments, out singlePlan)),
@@ -181,12 +184,20 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
                 return McpResponses.ToolResult(id, SessionListingUnsupportedMessage, isError: true);
             }
 
+            if (toolName == "get_turn" && httpResponse.StatusCode == HttpStatusCode.NotFound && IsNegativeTurnIndex(arguments)) {
+                return McpResponses.ToolResult(id, $"Error: HTTP 404 — {body} {NegativeTurnIndexHint}", isError: true);
+            }
+
             if (!httpResponse.IsSuccessStatusCode) {
                 return McpResponses.ToolResult(id, $"Error: HTTP {(int)httpResponse.StatusCode} — {body}", isError: true);
             }
 
             if (toolName == "list_repo_sessions" && IsWindowed(arguments) && !EchoesWindow(body)) {
                 return McpResponses.ToolResult(id, TimeFilterUnsupportedMessage, isError: true);
+            }
+
+            if (toolName == "get_session_transcript" && IsTailWindow(arguments) && !EchoesFromEnd(body)) {
+                return McpResponses.ToolResult(id, FromEndUnsupportedMessage, isError: true);
             }
 
             // get_declared_plans by plan_id: wrap the single-plan body so the tool always answers an array.
@@ -278,6 +289,7 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
             using var lookupsCts = new CancellationTokenSource(TimeSpan.FromSeconds(10), time);
             var       plansTask  = FetchBestEffortAsync(client, plansUrl, "declared plans", lookupsCts.Token);
             var       itemsTask  = itemsUrl is null ? Task.FromResult<string?>(null) : FetchBestEffortAsync(client, itemsUrl, "work items", lookupsCts.Token);
+            var       turnsTask  = ListTurnsTool.FetchTurnCountAsync(client, baseUrl, sessionId, lookupsCts.Token);
             try {
                 using var recap = await client.GetAsync(recapUrl);
                 var       body  = await recap.Content.ReadAsStringAsync();
@@ -290,16 +302,43 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
                     return McpResponses.ToolResult(id, $"Error: HTTP {(int)recap.StatusCode} — {body}", isError: true);
                 }
 
-                return McpResponses.ToolResult(id, ProjectRecapToSummary(body, await plansTask, await itemsTask));
+                return McpResponses.ToolResult(id, ProjectRecapToSummary(body, await plansTask, await itemsTask, await turnsTask));
             } finally {
                 lookupsCts.Cancel();   // a no-op once the lookups finished; otherwise ends them now, before the loop's next request
                 await plansTask;       // never throws: FetchBestEffortAsync catches everything, cancellation included
                 await itemsTask;
+                await turnsTask;
             }
         } catch (ArgumentException ex) {
             return McpResponses.ToolResult(id, $"Error: {ex.Message}", isError: true);
         } catch (HttpRequestException ex) {
             return McpResponses.ToolResult(id, $"Error: {ex.Message}", isError: true);
+        }
+    }
+
+    async Task<string> HandleListTurnsAsync(JsonNode id, JsonObject? arguments, HttpClient client, string baseUrl) {
+        try {
+            var       url      = ListTurnsTool.BuildUrl(baseUrl, arguments, out var paging);
+            using var response = await client.GetAsync(url);
+            var       body     = await response.Content.ReadAsStringAsync();
+
+            if (response.StatusCode == HttpStatusCode.Unauthorized) {
+                return McpResponses.ToolResult(id, await AuthRejectionNotice.ForPersistentUnauthorizedAsync(tokens, profiles.Name, baseUrl, time), isError: true);
+            }
+
+            if (!response.IsSuccessStatusCode) {
+                return McpResponses.ToolResult(id, $"Error: HTTP {(int)response.StatusCode} — {body}", isError: true);
+            }
+
+            TryReadBool(arguments, "full_text", out var fullText);
+
+            return McpResponses.ToolResult(id, ListTurnsTool.ProjectPage(body, ListTurnsTool.ReadTotal(response), paging, fullText));
+        } catch (ArgumentException ex) {
+            return McpResponses.ToolResult(id, $"Error: {ex.Message}", isError: true);
+        } catch (HttpRequestException ex) {
+            return McpResponses.ToolResult(id, $"Error: {ex.Message}", isError: true);
+        } catch (JsonException) {
+            return McpResponses.ToolResult(id, "Error: the session's turns could not be read: the response was not a JSON array.", isError: true);
         }
     }
 
@@ -392,6 +431,12 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
     internal const string TimeFilterUnsupportedMessage =
         "This server ignores since, until and cursor: the time filter needs a newer server. Nothing is listed, because an unfiltered result would look filtered.";
 
+    internal const string FromEndUnsupportedMessage =
+        "This server ignores from_end: reading a transcript from its end needs a newer server. Nothing is returned, because the first page would look like the last. Call again without from_end to read total_events, then pass an offset close to it.";
+
+    internal const string NegativeTurnIndexHint =
+        "A server that predates negative turn indexes finds none: call list_turns with last: 1 for the last turn's turn_index.";
+
     internal const string SessionListingUnsupportedMessage =
         "This server does not list sessions across repositories yet. Pass repo: \"<owner>/<name>\" to list one repository.";
 
@@ -415,6 +460,27 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
 
     internal static bool IsAllRepositories(JsonObject? args) =>
         TextOf(args, "repo") is { } repo && string.Equals(repo.Trim(), "all", StringComparison.OrdinalIgnoreCase);
+
+    internal static bool IsNegativeTurnIndex(JsonObject? args) =>
+        McpToolArguments.TryReadIntLenient(args, "turn_index", out var index) && index < 0;
+
+    /// <summary>The server ignores <c>from_end</c> beside <c>around_event</c>, so that window carries no echo.</summary>
+    internal static bool IsTailWindow(JsonObject? args) =>
+        TryReadBool(args, "from_end", out var fromEnd) && fromEnd && !McpToolArguments.TryReadIntLenient(args, "around_event", out _);
+
+    /// <summary>A transcript window taken from the end says so; an older server answers the first page instead.
+    /// A body that is no JSON at all is left for the caller to pass through as it is.</summary>
+    internal static bool EchoesFromEnd(string body) {
+        try {
+            using var doc = JsonDocument.Parse(body);
+
+            return doc.RootElement.ValueKind == JsonValueKind.Object
+                && doc.RootElement.TryGetProperty("from_end", out var echoed)
+                && echoed.ValueKind == JsonValueKind.True;
+        } catch (JsonException) {
+            return true;
+        }
+    }
 
     internal static bool IsWindowed(JsonObject? args) =>
         TextOf(args, "since") is not null || TextOf(args, "until") is not null || TextOf(args, "cursor") is not null;
@@ -741,14 +807,7 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
         return $"{baseUrl}/api/sessions/{Uri.EscapeDataString(id)}/turns/{turnIndex}";
     }
 
-    internal static string BuildTurnsUrl(string baseUrl, JsonObject? args) {
-        var id = args?["session_id"]?.GetValue<string>()
-         ?? throw new ArgumentException("Missing required argument: session_id");
-
-        return $"{baseUrl}/api/sessions/{Uri.EscapeDataString(id)}/turns";
-    }
-
-    static string BuildTranscriptUrl(string baseUrl, JsonObject? args) {
+    internal static string BuildTranscriptUrl(string baseUrl, JsonObject? args) {
         var id = args?["session_id"]?.GetValue<string>()
          ?? throw new ArgumentException("Missing required argument: session_id");
 
@@ -785,6 +844,10 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
 
         if (TryReadBool(args, "include_thinking", out var t)) {
             qs.Add($"include_thinking={(t ? "true" : "false")}");
+        }
+
+        if (IsTailWindow(args)) {
+            qs.Add("from_end=true");
         }
 
         return qs.Count == 0 ? url : url + "?" + string.Join("&", qs);
@@ -846,10 +909,10 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
     }
 
     /// <summary>
-    /// Projects a /recap response (RecapEntry[]) into { summary_text, plan, declared_plans? } for agent consumption.
+    /// Projects a /recap response (RecapEntry[]) into { summary_text, plan, turn_count?, declared_plans? } for agent consumption.
     /// "Latest of type wins" — walks entries in order and keeps the last value for each type.
     /// </summary>
-    internal static string ProjectRecapToSummary(string body, string? plansBody = null, string? workItemsBody = null) {
+    internal static string ProjectRecapToSummary(string body, string? plansBody = null, string? workItemsBody = null, int? turnCount = null) {
         string? summaryText = null;
         string? plan        = null;
 
@@ -884,6 +947,10 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
             sb.Append("null");
         } else {
             AppendJsonString(sb, plan);
+        }
+
+        if (turnCount is { } turns) {
+            sb.Append(",\"turn_count\":").Append(turns.ToString(CultureInfo.InvariantCulture));
         }
 
         if (ProjectDeclaredPlans(plansBody) is { } declaredPlans) {
@@ -1004,7 +1071,7 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
         ),
         new(
             "list_repo_sessions",
-            "List the sessions you are allowed to see on a repository, or on every repository with repo: \"all\". Without a time window, state defaults to active and rows are ordered by last activity, running ones first, so no finished session appears unless you pass state: \"all\" or \"ended\", and one row back on a busy repo usually means only your own session is running. With since and/or until the tool lists the sessions worked on in that period: state then defaults to all, rows are ordered by started_at, newest first, and the response echoes the window it applied as since and until. A session is in the window when it started before until and ended at or after since, or, while still open, was last active at or after since. Activity is not checked event by event, so a session that spans the window lists for it even if it was idle inside it. since and until each take an instant ending in Z or an offset (2026-09-27T09:00:00Z), a date (2026-09-27, the start of that day in this machine's time zone) or a duration back from now (36h, 14d, 2w); for one whole day pass that date as since and the next date as until, and pass the same instant as both to list the sessions that spanned it. When the response carries next_cursor there are more rows: call again with cursor set to it, the same repo and optionally limit, and nothing else, because the cursor carries the window, state, owner and touching_path of the page it came from. total counts the whole window, not the rows left. An argument the tool does not declare (from, to, a date range) is refused with an error naming it. Each row carries session_id, owner, repo, vendor, status, access_level, stale, started_at, ended_at, last_activity_at, branch, cwd, last_prompt, write_attempt_paths and write_attempt_count; repo is the session's primary repository, null when it has none. Rows are visibility-filtered: a teammate who is missing may simply have a private session. Below access_level \"full\" the branch, cwd, prompt and paths are blank, and touching_path only ever matches sessions you hold at \"full\". stale is set only on an active session with no activity for over an hour; an ended session is never stale. write_attempt_paths are Edit/Write tool inputs recorded at invocation time: attempts, not confirmed writes; first call per event only; paths as the tool received them; nothing from Bash, MultiEdit, NotebookEdit, apply_patch, MCP file tools or subagents. On a running session, list_turns works at \"activity\" and above while get_turn and get_session_transcript need \"full\": for a full row, the latest closed turn is get_turn on the last index list_turns returns; an activity row stops at list_turns. Reach for this when you find unexplained state in a checkout and need to know which session is doing it, or to answer what you or the team worked on over a period: owner: \"me\" for your own work, no owner for everyone you can see. Read what a listed session did with get_session_summary.",
+            "List the sessions you are allowed to see on a repository, or on every repository with repo: \"all\". Without a time window, state defaults to active and rows are ordered by last activity, running ones first, so no finished session appears unless you pass state: \"all\" or \"ended\", and one row back on a busy repo usually means only your own session is running. With since and/or until the tool lists the sessions worked on in that period: state then defaults to all, rows are ordered by started_at, newest first, and the response echoes the window it applied as since and until. A session is in the window when it started before until and ended at or after since, or, while still open, was last active at or after since. Activity is not checked event by event, so a session that spans the window lists for it even if it was idle inside it. since and until each take an instant ending in Z or an offset (2026-09-27T09:00:00Z), a date (2026-09-27, the start of that day in this machine's time zone) or a duration back from now (36h, 14d, 2w); for one whole day pass that date as since and the next date as until, and pass the same instant as both to list the sessions that spanned it. When the response carries next_cursor there are more rows: call again with cursor set to it, the same repo and optionally limit, and nothing else, because the cursor carries the window, state, owner and touching_path of the page it came from. total counts the whole window, not the rows left. An argument the tool does not declare (from, to, a date range) is refused with an error naming it. Each row carries session_id, owner, repo, vendor, status, access_level, stale, started_at, ended_at, last_activity_at, branch, cwd, last_prompt, write_attempt_paths and write_attempt_count; repo is the session's primary repository, null when it has none. Rows are visibility-filtered: a teammate who is missing may simply have a private session. Below access_level \"full\" the branch, cwd, prompt and paths are blank, and touching_path only ever matches sessions you hold at \"full\". stale is set only on an active session with no activity for over an hour; an ended session is never stale. write_attempt_paths are Edit/Write tool inputs recorded at invocation time: attempts, not confirmed writes; first call per event only; paths as the tool received them; nothing from Bash, MultiEdit, NotebookEdit, apply_patch, MCP file tools or subagents. On a running session, list_turns works at \"activity\" and above while get_turn and get_session_transcript need \"full\": for a full row, the latest closed turn is get_turn with turn_index -1 and the latest messages are get_session_transcript with from_end: true; an activity row stops at list_turns. Reach for this when you find unexplained state in a checkout and need to know which session is doing it, or to answer what you or the team worked on over a period: owner: \"me\" for your own work, no owner for everyone you can see. Read what a listed session did with get_session_summary.",
             new(
                 "object",
                 new() {
@@ -1052,7 +1119,7 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
         ),
         new(
             "get_session_summary",
-            "Get a concise summary of a past session: the 'what was done' narrative (summary_text), the plan text the session captured (plan, if any), and declared_plans — one {plan_id, completed, total, total_known, blocked, finished, is_complete, is_current} per plan the session or its continuation chain declared tasks or documents for, absent when it declared none. blocked counts the tasks waiting on something outside the plan. finished is whether that plan's work is done; is_complete only says nothing was withheld from your view. Read a plan's tasks with get_declared_plans(plan_id). Also lists `work_items` the session is attached to. To take over a session's work items and unfinished plans — continuing a session whose agent is gone — call `continue_session` in kcap-handoff, or run `kcap recap <id> --continue`. Use this to orient yourself before drilling into the full transcript. The server returns only sessions the signed-in user may see; another user's private session is refused, never revealed.",
+            "Get a concise summary of a past session: the 'what was done' narrative (summary_text), the plan text the session captured (plan, if any), and declared_plans — one {plan_id, completed, total, total_known, blocked, finished, is_complete, is_current} per plan the session or its continuation chain declared tasks or documents for, absent when it declared none. blocked counts the tasks waiting on something outside the plan. finished is whether that plan's work is done; is_complete only says nothing was withheld from your view. Read a plan's tasks with get_declared_plans(plan_id). Also lists `work_items` the session is attached to. To take over a session's work items and unfinished plans — continuing a session whose agent is gone — call `continue_session` in kcap-handoff, or run `kcap recap <id> --continue`. turn_count is the number of closed turns list_turns pages through, absent when the server does not report it. Use this to orient yourself before drilling into the full transcript. The server returns only sessions the signed-in user may see; another user's private session is refused, never revealed.",
             new(
                 "object",
                 new() { ["session_id"] = new("string", "Session ID returned by search_sessions") },
@@ -1062,7 +1129,7 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
         ),
         new(
             "get_session_transcript",
-            "Get speaker-tagged transcript excerpts from a past session. Use `around_event` (paired with `agent_id` for subagent hits) returned by search_sessions to fetch the exact decision context. Default window is 50 events from the beginning; with `around_event` it's ±5/15 by default. The server returns only sessions the signed-in user may read in full; another user's private session is refused, never revealed.",
+            "Get speaker-tagged transcript excerpts from a session. Use `around_event` (paired with `agent_id` for subagent hits) returned by search_sessions to fetch the exact decision context; with `around_event` the window is ±5/15 events by default. Otherwise the window is the first 50 events, paged with offset and limit, or with from_end: true the last `limit` messages, which is how to read what a session said last, including a running session's turn in progress. With from_end, offset skips that many messages back from the end, so offset: 20, limit: 20 is the 20 before the last 20. total_events counts every stored event, including ones that render no message, so an offset near total_events can come back empty; use from_end for the end. The server returns only sessions the signed-in user may read in full; another user's private session is refused, never revealed.",
             new(
                 "object",
                 new() {
@@ -1071,8 +1138,9 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
                     ["agent_id"]         = new("string", "When the search hit was in a subagent stream, the agent_id returned alongside hit_event_index."),
                     ["before"]           = new("integer", "Events before around_event. Default 5."),
                     ["after"]            = new("integer", "Events after around_event. Default 15."),
-                    ["limit"]            = new("integer", "When around_event is unset. Default 50."),
-                    ["offset"]           = new("integer", "When around_event is unset. Default 0."),
+                    ["limit"]            = new("integer", "When around_event is unset. Default 50, at most 200."),
+                    ["offset"]           = new("integer", "When around_event is unset: events to skip from the start, or with from_end messages to skip from the end. Default 0."),
+                    ["from_end"]         = new("boolean", "When around_event is unset: return the last `limit` messages instead of the first. Default false."),
                     ["chain"]            = new("boolean", "Include chained_sessions metadata. Default false."),
                     ["include_thinking"] = new("boolean", "Include assistant thinking blocks. Default false.")
                 },
@@ -1082,27 +1150,18 @@ sealed class McpSessionsServer(ConfigRoot config, ProfileContext profiles, Token
         ),
         new(
             "get_turn",
-            "Get the full event transcript for one turn (user prompt, tool calls + results, assistant text) by session_id + turn_index. A turn is one user message and the assistant's full response up to the next user message. Use get_session_summary or search_sessions to find a session, then drill into specific turns by index.",
+            "Get the full event transcript for one closed turn (user prompt, tool calls + results, assistant text) by session_id + turn_index. A turn is one user message and the assistant's full response up to the next user message. A negative turn_index counts back from the most recent closed turn: -1 is the last one, -2 the one before it. A running session's turn in progress has no transcript here; read it with get_session_transcript and from_end: true. Use get_session_summary or search_sessions to find a session, then drill into specific turns by index.",
             new(
                 "object",
                 new() {
                     ["session_id"] = new("string",  "Session ID (from search_sessions or get_session_summary)."),
-                    ["turn_index"] = new("integer", "Zero-based turn index.")
+                    ["turn_index"] = new("integer", "Zero-based turn index, as list_turns reports it, or a negative index counting back from the last closed turn (-1).")
                 },
                 ["session_id", "turn_index"]
             ),
             McpToolAnnotations.Read
         ),
-        new(
-            "list_turns",
-            "List all turns of a past session with their prose summaries. A turn is one user message and the assistant's full response up to the next user message. Returns per turn: turn_index, prose (1-3 sentence summary; may be null for trivial/older turns), user_prompt, tools, files, and token counts. Use this to map a session turn by turn, then call get_turn(session_id, turn_index) for one turn's full transcript, or get_session_summary for the whole-session narrative.",
-            new(
-                "object",
-                new() { ["session_id"] = new("string", "Session ID (from search_sessions or get_session_summary).") },
-                ["session_id"]
-            ),
-            McpToolAnnotations.Read
-        ),
+        ListTurnsTool.Definition,
         SessionEvalsTool.Definition,
         EvalReportTool.ReportDefinition,
         EvalReportTool.RunsDefinition,

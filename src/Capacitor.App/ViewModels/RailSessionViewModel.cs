@@ -98,6 +98,13 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     readonly ObservableAsPropertyHelper<AgentStatusPresentation> _status;
     public AgentStatusPresentation Status => _status.Value;
 
+    readonly ObservableAsPropertyHelper<string?> _wakeUpTip;
+    /// The pending wake-up's line, as the status tooltip also carries it; null without one.
+    public string? WakeUpTip => _wakeUpTip.Value;
+
+    readonly ObservableAsPropertyHelper<bool> _hasWakeUp;
+    public bool HasWakeUp => _hasWakeUp.Value;
+
     /// What a remote or server row says while the server lane is down: it cannot update, so it is
     /// the last state the server reported. The window's connection notice says how to reconnect.
     public const string LaneStaleNote = "Not connected to the server, so this is the last known state";
@@ -132,6 +139,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             Action<string>? openServer = null, IObservable<RailGrouping>? grouping = null,
             IRailSessionActions? sessionActions = null,
             IObservable<SessionModelCatalog>? models = null,
+            IObservable<IReadOnlyDictionary<string, SessionWakeUps>>? wakeUps = null,
             IObservable<RailSort>? sort = null) {
         _time = time;
         _row = new BehaviorSubject<AgentRow>(row).DisposeWith(_disposables);
@@ -177,11 +185,22 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
                 RefreshMeta();
             }).DisposeWith(_disposables);
         var catalog = models?.ObserveOn(RxSchedulers.MainThreadScheduler) ?? Observable.Return(SessionModelCatalog.Empty);
-        _status = _row.CombineLatest(agentsWithPending, answering, work, catalog,
-                (current, pending, asked, running, labels) => (Row: current, Pending: pending.Contains(current.Id), Asked: asked.Contains(current.Id),
-                    Work: running.GetValueOrDefault(current.Key), Model: labels.LabelFor(current)))
+        // The age ticks move "in 4m" along; the fact changes at most once a minute.
+        var wakeUpFact = _row.CombineLatest(
+                wakeUps ?? Observable.Return<IReadOnlyDictionary<string, SessionWakeUps>>(FrozenDictionary<string, SessionWakeUps>.Empty),
+                localOnAppServer ?? Observable.Return(true),
+                (ageTicks ?? Observable.Empty<Unit>()).StartWith(Unit.Default),
+                (current, map, localReadable, _) => current.SessionId is { Length: > 0 } sid && (current.Origin != AgentOrigin.Local || localReadable)
+                    ? WakeUpText.Fact(map.GetValueOrDefault(sid), time) : null)
             .DistinctUntilChanged()
-            .Select(state => SessionStatusDots.ForRow(state.Row, state.Pending, state.Asked, state.Work, state.Model))
+            .Replay(1).RefCount();
+        _wakeUpTip = wakeUpFact.ToProperty(this, x => x.WakeUpTip, initialValue: null).DisposeWith(_disposables);
+        _hasWakeUp = wakeUpFact.Select(fact => fact is not null).ToProperty(this, x => x.HasWakeUp, initialValue: false).DisposeWith(_disposables);
+        _status = _row.CombineLatest(agentsWithPending, answering, work, catalog, wakeUpFact,
+                (current, pending, asked, running, labels, fact) => (Row: current, Pending: pending.Contains(current.Id), Asked: asked.Contains(current.Id),
+                    Work: running.GetValueOrDefault(current.Key), Model: labels.LabelFor(current), WakeUp: fact))
+            .DistinctUntilChanged()
+            .Select(state => SessionStatusDots.ForRow(state.Row, state.Pending, state.Asked, state.Work, state.Model, state.WakeUp))
             .ToProperty(this, x => x.Status, initialValue: SessionStatusDots.ForRow(row, pending: false))
             .DisposeWith(_disposables);
         this.WhenAnyValue(x => x.Status)

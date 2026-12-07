@@ -75,6 +75,12 @@ public sealed class HandoffChoicesViewModel : ReactiveObject, ILaunchChoices, ID
                 if (HomeViewModel.ShouldClearSelection(SelectedVendor, SelectedModel, pair.Prev, pair.Next)) SetModel("");
             })
             .DisposeWith(_disposables);
+        this.WhenAnyValue(x => x.SelectedModel, x => x.SelectedEffort, x => x.EffectiveModelCatalog)
+            .Subscribe(_ => {
+                if (SelectedEffort is { } effort && !HostedHarnessCatalog.EffortsFor(ModelChoicesFor(SelectedVendor), SelectedModel).Contains(effort))
+                    SetEffort(null);
+            })
+            .DisposeWith(_disposables);
 
         if (readings is null) {
             _accounts.SetSupport(AccountSupport.Unsupported, fetchFailed: false);

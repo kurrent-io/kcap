@@ -221,6 +221,8 @@ sealed class LocalUpgrade(LocalStack stack, IProgress<LocalInstallEvent> progres
                 switched: true);
         }
 
+        LocalBundleStager.DropCache(stack.Root);
+
         progress.Report(new LocalInstallEvent.Switched(details.To));
     }
 

@@ -46,9 +46,8 @@ public partial class LaunchChipsView : UserControl {
         model.Label.Contains(term, StringComparison.OrdinalIgnoreCase)
      || model.Slug.Contains(term, StringComparison.OrdinalIgnoreCase);
 
-    // Effort picker over HostedHarnessCatalog.EffortLadder; Default hands the choice back to the
-    // harness. A wrong value for a given vendor surfaces as that session's own launch error, same
-    // as the CLI's --effort. Separator after Default matches Permissions (base vs escalations).
+    // Default hands the choice back to the harness. Where the catalog does not name a model's levels the
+    // whole ladder is offered, and a wrong one surfaces as that session's own launch error.
     void OnEffortChipClick(object? sender, RoutedEventArgs e) {
         if (DataContext is not ILaunchChoices vm || sender is not Control anchor) return;
 
@@ -59,8 +58,9 @@ public partial class LaunchChipsView : UserControl {
             vm.SelectedEffort = null;
             flyout.Hide();
         }));
-        rows.Children.Add(this.ChoiceSeparator());
-        foreach (var effort in HostedHarnessCatalog.EffortLadder) {
+        var efforts = HostedHarnessCatalog.EffortsFor(vm.ModelChoicesFor(vm.SelectedVendor), vm.SelectedModel);
+        if (efforts.Count > 0) rows.Children.Add(this.ChoiceSeparator());
+        foreach (var effort in efforts) {
             var value = effort;
             rows.Children.Add(this.ChoiceRow(HostedHarnessCatalog.EffortLabelFor(value), vm.SelectedEffort == effort, () => {
                 vm.SelectedEffort = value;
@@ -190,7 +190,10 @@ public partial class LaunchChipsView : UserControl {
         // default panel (a daemon advertising more harnesses) leaves no dead band under it.
         right.Children.Add(new ScrollViewer { Content = rows });
 
-        var rail = new Border { BorderThickness = new Thickness(0, 0, 1, 0), BorderBrush = border, Child = tabs };
+        var rail = new Border {
+            BorderThickness = new Thickness(0, 0, 1, 0), BorderBrush = border,
+            Child = new ScrollViewer { Content = tabs },
+        };
 
         var root = new Grid { ColumnDefinitions = new ColumnDefinitions("52,*"), Width = 440 };
         void FitRail() {
@@ -205,6 +208,7 @@ public partial class LaunchChipsView : UserControl {
             Placement = PlacementMode.BottomEdgeAlignedLeft, Content = root, VerticalOffset = 6,
         };
         flyout.FlyoutPresenterClasses.Add("kcapPanel");
+        ChoiceMenus.CapToWindow(flyout, root);
 
         async void Pick(string vendor, string slug) {
             await vm.ChooseHarnessAsync(vendor);

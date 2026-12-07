@@ -12,7 +12,7 @@ sealed class LocalInstallerFactory(
     : ILocalInstallerFactory {
     public LocalInstaller Create() {
         if (!OperatingSystem.IsMacOS() && !OperatingSystem.IsLinux() && !OperatingSystem.IsWindows())
-            throw new LocalInstallFailure(LocalInstallFailureCode.UnsupportedPlatform, "The local edition runs on Apple silicon Macs and x64 Windows for now.");
+            throw new LocalInstallFailure(LocalInstallFailureCode.UnsupportedPlatform, LocalPlatform.Unsupported);
         if (OperatingSystem.IsLinux() && !ServiceManagerFactory.SystemdRunning())
             throw new LocalInstallFailure(LocalInstallFailureCode.UnsupportedPlatform,
                 "The local edition on Linux needs systemd, which is not running on this machine.");

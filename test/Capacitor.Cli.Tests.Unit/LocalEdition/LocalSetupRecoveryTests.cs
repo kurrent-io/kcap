@@ -29,7 +29,7 @@ public class LocalSetupRecoveryTests {
 
     LocalRoot Root => field ??= LocalRoot.Resolve(null, Home);
 
-    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"));
+    ConfigRoot Config => field ??= new(Tmp.PathTo("cfg"), ManagedSource.None);
 
     string ConfigPath => AppConfig.GetConfigPath(Config);
 
@@ -283,7 +283,7 @@ public class LocalSetupRecoveryTests {
     [Test]
     public async Task Mkdir_then_crash_resyncs_the_parent_before_allowed() {
         var parent = Tmp.PathTo("fresh", "a");
-        var config = new ConfigRoot(Path.Combine(parent, "b"));
+        var config = new ConfigRoot(Path.Combine(parent, "b"), ManagedSource.None);
 
         await CrashAt($"mkdir:{parent}", installer: Installer(config: config));
 
@@ -430,7 +430,7 @@ public class LocalSetupRecoveryTests {
 
         // Setup B, under another root, installs and commits while A's journal waits.
         var rootB = LocalRoot.Resolve(Path.Combine(Home.Path, "rootB"), Home);
-        await Assert.That(await Run(Installer(rootB, new(Tmp.PathTo("cfgB")), new FakeLocalServer([], rootB),
+        await Assert.That(await Run(Installer(rootB, new(Tmp.PathTo("cfgB"), ManagedSource.None), new FakeLocalServer([], rootB),
             new FakeBundle(Tmp.PathTo("bundleB.tar.gz"), Version)))).IsNull();
 
         var plistB = File.ReadAllText(Plist);
@@ -587,16 +587,16 @@ public class LocalSetupRecoveryTests {
 
         try {
             Directory.SetCurrentDirectory(Tmp.PathTo("cwdA"));
-            recorded = new(Path.GetFullPath("rel-cfg"));
+            recorded = new(Path.GetFullPath("rel-cfg"), ManagedSource.None);
 
-            await CrashAt("setup:after-committing", installer: Installer(config: new ConfigRoot("rel-cfg")));
+            await CrashAt("setup:after-committing", installer: Installer(config: new ConfigRoot("rel-cfg", ManagedSource.None)));
 
             var interrupted = Journal(Root)!;
             await Assert.That(interrupted.Details[LocalSetupJournal.ConfigDirKey]).IsEqualTo(recorded.Directory);
 
             Directory.SetCurrentDirectory(Tmp.PathTo("cwdB"));
 
-            var failure = await Recover(Installer(config: new ConfigRoot(Path.GetDirectoryName(broken)!)));
+            var failure = await Recover(Installer(config: new ConfigRoot(Path.GetDirectoryName(broken)!, ManagedSource.None)));
 
             await Assert.That(failure?.Code).IsEqualTo(LocalInstallFailureCode.ConfigUnreadable);
             await AssertCommitted(interrupted, recorded);
@@ -613,7 +613,7 @@ public class LocalSetupRecoveryTests {
         var rootB = LocalRoot.Resolve(Path.Combine(Home.Path, "rootB"), Home);
 
         var a = Installer(Root, Config, new FakeLocalServer([], Root), new FakeBundle(Tmp.PathTo("a.tar.gz"), Version), new FakeTimeProvider());
-        var b = Installer(rootB, new(Tmp.PathTo("cfgB")), new FakeLocalServer([], rootB), new FakeBundle(Tmp.PathTo("b.tar.gz"), Version),
+        var b = Installer(rootB, new(Tmp.PathTo("cfgB"), ManagedSource.None), new FakeLocalServer([], rootB), new FakeBundle(Tmp.PathTo("b.tar.gz"), Version),
             new FakeTimeProvider());
 
         var outcomes = await Task.WhenAll(Outcome(a), Outcome(b));
