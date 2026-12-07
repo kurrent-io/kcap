@@ -3,8 +3,7 @@
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
              xmlns:views="clr-namespace:Capacitor.App.Views"
              x:Class="Capacitor.App.Views.PageViewer"
-             x:DataType="vm:PageViewerViewModel"
-             Background="{StaticResource KcapCanvasBrush}">
+             x:DataType="vm:PageViewerViewModel">
     <Grid RowDefinitions="Auto,*">
         <Border x:Name="PendingBar" IsVisible="{Binding HasPending}" Padding="24,8"
                 Background="{StaticResource KcapWarningDimBrush}">

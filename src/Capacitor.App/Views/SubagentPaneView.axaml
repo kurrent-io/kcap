@@ -3,8 +3,7 @@
              xmlns:vm="clr-namespace:Capacitor.App.ViewModels"
              xmlns:views="clr-namespace:Capacitor.App.Views"
              x:Class="Capacitor.App.Views.SubagentPaneView"
-             x:DataType="vm:SubagentPaneViewModel"
-             Background="{StaticResource KcapCanvasBrush}">
+             x:DataType="vm:SubagentPaneViewModel">
     <Grid RowDefinitions="Auto,*">
         <Panel x:Name="HeaderOverlay" Grid.Row="0" ZIndex="5">
             <views:BackdropBlur Kind="TopEdge" Margin="0,0,0,-24" TintOpacity="0.72" />
