@@ -44,6 +44,12 @@ static class SessionImporter {
     /// <param name="strict">
     /// A refused or undeliverable parent batch, subagent batch or subagent hook throws instead of being
     /// passed over. The parent watermark then stays short of the failed subagent, so the next resume replays it.
+    /// A subagent whose transcript is missing, or that <paramref name="giveUpOnRefusal"/> lets go, is skipped with a
+    /// <see cref="SubagentSkipped"/> instead: no retry would deliver it.
+    /// </param>
+    /// <param name="giveUpOnRefusal">
+    /// Asked, in a strict import, each time the server refuses a subagent's lines as unparsable; true skips the
+    /// subagent. Null never gives up.
     /// </param>
     /// <param name="ledger">Where a Codex subagent resumes from and records how far it was delivered, as its parent's
     /// import does.</param>
@@ -66,7 +72,8 @@ static class SessionImporter {
             bool                       strict     = false,
             TranscriptImportLedger?    ledger     = null,
             TimeProvider?              redactionClock = null,
-            int                        serverHeldThrough = TranscriptImportLedger.NoLines
+            int                        serverHeldThrough = TranscriptImportLedger.NoLines,
+            Func<string, bool>?        giveUpOnRefusal = null
         ) {
         if (!strict && !File.Exists(transcriptPath))
             return new(sessionId, [], 0);
@@ -126,10 +133,14 @@ static class SessionImporter {
             }
 
             foreach (var agentId in agentsByLine?[lineIndex] ?? []) {
-                if (!agentPaths.TryGetValue(agentId, out var agentPath)) {
+                // Claude writes a child's file before the parent references it, so one written since discovery is found here.
+                if (!agentPaths.TryGetValue(agentId, out var agentPath) && strict && AgentTranscriptPath(transcriptPath, agentId) is var late && File.Exists(late))
+                    agentPaths[agentId] = agentPath = late;
+
+                if (agentPath is null) {
                     // A notification can name a shell task. Only Claude agent evidence requires a file.
-                    if (strict && scan?.FirstLineByAgent.ContainsKey(agentId) == true)
-                        throw new IOException($"Subagent {agentId} has no transcript at parent line {lineIndex + 1}");
+                    if (strict && scan?.FirstLineByAgent.ContainsKey(agentId) == true && sentAgents.Add(agentId))
+                        progress?.Report(new SubagentSkipped(sessionId, agentId, $"no transcript file for the subagent referenced at parent line {lineIndex + 1}"));
 
                     continue;
                 }
@@ -194,7 +205,7 @@ static class SessionImporter {
             try {
                 await SendAgentLifecycle(httpClient, baseUrl, sessionId, agentId, scan?.AgentTypeByAgent.GetValueOrDefault(agentId),
                     scan?.SpawnCallByAgent.GetValueOrDefault(agentId), agentPath, cwd, transcriptPath, progress, time, canonical, stopAtLoss, strict,
-                    redactionClock);
+                    redactionClock, strict ? giveUpOnRefusal : null);
             } catch (CaptureLineHeldException) {
                 return false;
             }
@@ -261,6 +272,8 @@ static class SessionImporter {
                     subLines = null;
                 } catch (HttpRequestException) when (!strict) {
                     continue;
+                } catch (TranscriptLinesRefusedException refused) when (GiveUp(subAgentId, refused)) {
+                    subLines = 0;
                 }
 
                 if (ledger is not null)
@@ -294,6 +307,20 @@ static class SessionImporter {
                 ? (marked, watermark)
                 : (0, read ?? ledger.RecordedWatermark(baseUrl, sessionId, agentId) ?? TranscriptImportLedger.NoLines);
         }
+
+        bool GiveUp(string agentId, TranscriptLinesRefusedException refused) =>
+            GiveUpOnRefusedSubagent(sessionId, agentId, refused, giveUpOnRefusal, progress);
+    }
+
+    /// <summary>True, after reporting the skip, when <paramref name="giveUp"/> lets the refused subagent go.</summary>
+    static bool GiveUpOnRefusedSubagent(
+            string sessionId, string agentId, TranscriptLinesRefusedException refused, Func<string, bool>? giveUp, IProgress<ImportProgress>? progress) {
+        if (giveUp?.Invoke(agentId) != true) return false;
+
+        progress?.Report(new SubagentSkipped(sessionId, agentId,
+            $"the server refused its lines in {SubagentRefusalLedger.Limit} imports ({refused.Message})"));
+
+        return true;
     }
 
     /// <summary>POSTs one subagent lifecycle hook; false on any failure so the caller can
@@ -681,7 +708,8 @@ static class SessionImporter {
             IngestCapability?          canonical,
             bool                       stopAtLoss,
             bool                       strict,
-            TimeProvider?              redactionClock
+            TimeProvider?              redactionClock,
+            Func<string, bool>?        giveUpOnRefusal
         ) {
         var resolvedAgentType = agentType ?? "task";
 
@@ -703,10 +731,17 @@ static class SessionImporter {
             throw new HttpRequestException($"subagent-start for {agentId} failed");
 
         progress?.Report(new SubagentStarted(agentId));
-        var agentLines = await SendTranscriptBatches(
-            httpClient, baseUrl, sessionId, agentPath, agentId, startLine: 0, time: time,
-            progress: progress, failOnError: strict, canonical: canonical, stopAtLoss: stopAtLoss, requireFile: strict,
-            redactionClock: redactionClock);
+        int agentLines;
+
+        try {
+            agentLines = await SendTranscriptBatches(
+                httpClient, baseUrl, sessionId, agentPath, agentId, startLine: 0, time: time,
+                progress: progress, failOnError: strict, canonical: canonical, stopAtLoss: stopAtLoss, requireFile: strict,
+                redactionClock: redactionClock);
+        } catch (TranscriptLinesRefusedException refused) when (GiveUpOnRefusedSubagent(sessionId, agentId, refused, giveUpOnRefusal, progress)) {
+            agentLines = 0;
+        }
+
         progress?.Report(new SubagentFinished(agentId, agentLines));
 
         var agentStopHook = new JsonObject {
@@ -887,7 +922,8 @@ static class SessionImporter {
         var        first = batch.FirstLineNumber;
         var        last  = batch.LastLineNumber;
         string?    loss;
-        Exception? cause = null;
+        Exception? cause   = null;
+        var        refused = false;
 
         try {
             using var resp = await TranscriptPost.SendAsync(httpClient, baseUrl, payload, route, time, mayAttempt: null, CancellationToken.None);
@@ -903,6 +939,7 @@ static class SessionImporter {
             }
 
             loss = resp.IsSuccessStatusCode ? null : $"HTTP {(int)resp.StatusCode}";
+            if (failOnError && resp.StatusCode is HttpStatusCode.InternalServerError) refused = await RefusedLinesAsync(resp);
         } catch (HttpRequestException ex) {
             loss  = ex.Message;
             cause = ex;
@@ -912,6 +949,7 @@ static class SessionImporter {
             // Not stored, so the route's projection has run past what the server holds.
             route?.FallBack();
 
+            if (refused) throw new TranscriptLinesRefusedException($"transcript batch lines {first + 1}-{last + 1} refused: {loss}");
             if (failOnError) throw new HttpRequestException($"transcript batch lines {first + 1}-{last + 1} failed: {loss}", cause);
 
             progress?.Report(new BatchDropped(sessionId, agentId, first, last, loss));
@@ -923,6 +961,19 @@ static class SessionImporter {
         batch.Clear();
 
         return flushed;
+    }
+
+    /// <summary>A strict batch the server answered with lines it could not store, which sending it again does not change.</summary>
+    internal sealed class TranscriptLinesRefusedException(string message) : HttpRequestException(message);
+
+    /// <summary>True when the answer names lines the server failed to store, not a server that failed to answer.</summary>
+    static async Task<bool> RefusedLinesAsync(HttpResponseMessage resp) {
+        try {
+            using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync());
+            return doc.RootElement.ValueKind is JsonValueKind.Object && doc.RootElement.Num("failed") > 0;
+        } catch (Exception e) when (e is JsonException or HttpRequestException or InvalidOperationException) {
+            return false;
+        }
     }
 
     /// <summary>The first posted line a 409 left unaccepted, or the batch's first line when the body
@@ -995,6 +1046,9 @@ static class SessionImporter {
     /// <summary>
     /// Discover agent transcript files in the subagents/ directory alongside the session transcript.
     /// </summary>
+    static string AgentTranscriptPath(string sessionTranscriptPath, string agentId) =>
+        Path.Combine(Path.ChangeExtension(sessionTranscriptPath, null), "subagents", $"agent-{agentId}.jsonl");
+
     internal static List<(string AgentId, string Path)> DiscoverAgentTranscripts(string sessionTranscriptPath) {
         var results      = new List<(string, string)>();
         var sessionDir   = Path.ChangeExtension(sessionTranscriptPath, null);
