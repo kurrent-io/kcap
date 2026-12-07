@@ -419,14 +419,15 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
         row.Status = AgentInstallStatus.Installing;
         row.Message = null;
 
-        var done = new List<HarnessId>();
-        row.Installed = done;
         try {
             HarnessId? failed = null;
             foreach (var member in row.ToInstall) {
-                var result = await _cli.PluginInstallAsync(member.PluginInstallFlag, _shutdownToken, row.InstallOptionsFor(member)).ConfigureAwait(true);
+                var options = row.InstallOptionsFor(member);
+                var answers = string.Join(' ', options);
+                if (row.InstalledWith.TryGetValue(member, out var had) && had == answers) continue;
+                var result = await _cli.PluginInstallAsync(member.PluginInstallFlag, _shutdownToken, options).ConfigureAwait(true);
                 if (result is { ExitCode: 0, TimedOut: false }) {
-                    done.Add(member);
+                    row.InstalledWith[member] = answers;
                     continue;
                 }
                 Console.Error.WriteLine($"kcap: harness installation failed ({result.ExitCode}): {result.Stderr}");
@@ -434,10 +435,12 @@ public sealed class HarnessesStepViewModel : ReactiveObject, IWizardStep {
                 break;
             }
             row.Status = failed is null ? AgentInstallStatus.Succeeded : AgentInstallStatus.Failed;
-            if (failed is { } missed)
+            if (failed is { } missed) {
+                var done = row.Installed.Where(m => m != missed).ToList();
                 row.Message = done.Count == 0
                     ? "Could not finish setting up this tool. Try again."
                     : $"Set up {string.Join(" and ", done.Select(HarnessRegistry.NameOf))}, but not {HarnessRegistry.NameOf(missed)}. Try again.";
+            }
         } catch (Exception ex) {
             row.Status = AgentInstallStatus.Failed;
             Console.Error.WriteLine($"kcap: harness setup failed: {ex.Message}");

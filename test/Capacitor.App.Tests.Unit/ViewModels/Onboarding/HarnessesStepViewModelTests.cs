@@ -359,6 +359,60 @@ public class HarnessesStepViewModelTests {
         await Assert.That(message).IsEqualTo("Set up Grok Build, but not Cursor. Try again.");
     }
 
+    /// A retry leaves alone a member an earlier attempt installed with the same answers, so a retry that fails
+    /// again still records it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_failed_retry_keeps_the_member_an_earlier_attempt_installed() {
+        var (afterFailure, retryFlags, message, afterSuccess, succeeded) = await AvaloniaSession.DispatchAsync(async () => {
+            var h = new Harness(Config.Root, new Dictionary<HarnessId, DetectedAgent> {
+                [HarnessId.Cursor] = new(true, true),
+                [HarnessId.Grok]   = new(true, true),
+            });
+            var cursorFails = true;
+            h.Cli.PluginInstallBehavior = (flag, _) => Task.FromResult(
+                flag == "--cursor" && cursorFails ? new ProcessResult(1, "", "cursor failed", false) : new ProcessResult(0, "", "", false));
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            h.Vm.Visibility = "private";
+            await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
+
+            var before = h.Cli.PluginInstallCalls.Count;
+            await h.Row("Cursor/Grok Build").RetryCommand.Execute().ToTask();
+            var retried = h.Cli.PluginInstallCalls.Skip(before).ToList();
+            var failedAgain = (h.Vm.Recording, h.Row("Cursor/Grok Build").Message);
+
+            cursorFails = false;
+            await h.Row("Cursor/Grok Build").RetryCommand.Execute().ToTask();
+
+            return (failedAgain.Recording, retried, failedAgain.Message, h.Vm.Recording, h.Row("Cursor/Grok Build").Succeeded);
+        });
+
+        await Assert.That(afterFailure).IsEquivalentTo([HarnessId.Grok]);
+        await Assert.That(retryFlags).IsEquivalentTo(new string?[] { "--cursor" });
+        await Assert.That(message).IsEqualTo("Set up Grok Build, but not Cursor. Try again.");
+        await Assert.That(afterSuccess).IsEquivalentTo([HarnessId.Grok, HarnessId.Cursor]);
+        await Assert.That(succeeded).IsTrue();
+    }
+
+    /// Grok takes no tools of its own, so a Grok-only row with recording off has nothing to install and is not
+    /// turned on, whatever its Tools answer says.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_grok_only_row_without_recording_is_not_turned_on() {
+        var (selected, tools) = await AvaloniaSession.DispatchAsync(async () => {
+            var h = new Harness(Config.Root, new Dictionary<HarnessId, DetectedAgent> {
+                [HarnessId.Grok] = new(true, true),
+            });
+            await h.Vm.OnEnterAsync(CancellationToken.None);
+            h.Row("Cursor/Grok Build").Record = false;
+
+            return (h.Row("Cursor/Grok Build").Selected, h.Row("Cursor/Grok Build").Tools);
+        });
+
+        await Assert.That(tools).IsTrue();
+        await Assert.That(selected).IsFalse();
+    }
+
     /// Turning harnesses on is confirmed on the page that did it: the wizard stays with the rows'
     /// outcomes, offers only Continue, and that Continue moves on without installing again.
     [Test]

@@ -69,7 +69,7 @@ public sealed class HarnessRowViewModel : ReactiveObject {
         }
     }
 
-    public bool Selected => Record || Tools;
+    public bool Selected => ToInstall.Count > 0;
 
     public AgentInstallStatus Status {
         get;
@@ -94,10 +94,13 @@ public sealed class HarnessRowViewModel : ReactiveObject {
 
     /// The members this row's answers install: one that takes no tools of its own follows Record alone.
     internal IReadOnlyList<HarnessId> ToInstall =>
-        [.. Members.Where(m => Record || HarnessInstallOptions.ToolsBundled(m) || HarnessInstallOptions.OffersTools(m))];
+        [.. Members.Where(m => Record || Tools && (HarnessInstallOptions.ToolsBundled(m) || HarnessInstallOptions.OffersTools(m)))];
 
-    /// The members the last attempt installed, which a partly failed row still leaves in place.
-    internal IReadOnlyList<HarnessId> Installed { get; set; } = [];
+    /// Each member installed so far, with the options it was installed with. A failed attempt leaves earlier
+    /// installs in place, so a retry skips a member whose answers have not changed rather than forgetting it.
+    internal OrderedDictionary<HarnessId, string> InstalledWith { get; } = [];
+
+    internal IReadOnlyList<HarnessId> Installed => [.. InstalledWith.Keys];
 
     internal IReadOnlyList<string> InstallOptionsFor(HarnessId member) =>
         HarnessInstallOptions.For(member, Record, HarnessInstallOptions.OffersTools(member) ? Tools : Record);
