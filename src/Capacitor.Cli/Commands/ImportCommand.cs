@@ -3603,6 +3603,7 @@ class ImportCommand(
         var errored   = 0;
         var active    = 0;
         var ledger    = TranscriptImportLedger.Load(config);
+        var refusals  = SubagentRefusalLedger.Load(config);
         var canonical = new IngestCapability(httpClient, baseUrl, time);
 
         var queue = Channel.CreateUnbounded<List<SessionClassification>>(
@@ -3633,7 +3634,7 @@ class ImportCommand(
                                 var linesSent = 0;
 
                                 try {
-                                    (r, linesSent) = await ImportSingleSessionAsync(httpClient, baseUrl, session, slot, events, ledger, canonical, ct, sessionCwds, defaultVisibility, stopAtLoss);
+                                    (r, linesSent) = await ImportSingleSessionAsync(httpClient, baseUrl, session, slot, events, ledger, refusals, canonical, ct, sessionCwds, defaultVisibility, stopAtLoss);
                                 } catch (OperationCanceledException) when (ct.IsCancellationRequested) {
                                     throw;
                                 } catch (Exception ex) {
@@ -3664,6 +3665,7 @@ class ImportCommand(
             await ledger.ConfirmAsync(httpClient, time, ct);
         } finally {
             ledger.Save();
+            refusals.Save();
         }
 
         return new(loaded, resumed, errored, active);
@@ -3692,6 +3694,7 @@ class ImportCommand(
             int                    slot,
             ChainWorkerEvents      events,
             TranscriptImportLedger ledger,
+            SubagentRefusalLedger  refusals,
             IngestCapability       canonical,
             CancellationToken      ct,
             IReadOnlyDictionary<string, string>? sessionCwds       = null,
@@ -3746,7 +3749,8 @@ class ImportCommand(
                     startLine: session.ResumeFromLine,
                     strict: true,
                     ledger: ledger,
-                    redactionClock: redactionClock
+                    redactionClock: redactionClock,
+                    giveUpOnRefusal: agentId => refusals.Refused(baseUrl, session.SessionId, agentId)
                 );
                 var (_, _, linesSent, completeLines) = resumed;
                 if (resumed.Hold is { } resumedHold) return await HoldAsync(resumedHold, completeLines, linesSent);
@@ -3797,6 +3801,7 @@ class ImportCommand(
                     return (SessionImportOutcome.Errored, linesSent);
                 }
 
+                refusals.Forget(baseUrl, session.SessionId);
                 if (!transcriptDropped) await ledger.RecordAsync(httpClient, baseUrl, session.SessionId, completeLines, ct);
 
                 return (SessionImportOutcome.Resumed, linesSent);
