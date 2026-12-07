@@ -43,6 +43,8 @@ public sealed class CliTelemetry {
     readonly bool           _desktop;
     // Desktop only: the latest eager capture-and-flush, each chained onto the one before so they run in order.
     Task                    _pendingEager = Task.CompletedTask;
+    // Guards only _pendingEager and is never held across I/O, so a desktop caller cannot wait on a consent read.
+    readonly object         _eagerGate = new();
 
     /// <summary>Set for the desktop app only, which outlives the commands run beside it: an opt-out a
     /// command saves must stop it too, so it re-reads the saved choice before it queues or ships.</summary>
@@ -62,7 +64,7 @@ public sealed class CliTelemetry {
 
     /// <summary>Completes once every eager capture so far has been queued and flushed; lets a test read what the desktop sent.</summary>
     internal Task SettleEagerCaptures() {
-        lock (_sinkGate) return _pendingEager;
+        lock (_eagerGate) return _pendingEager;
     }
 
     /// <summary>Runs between reading the saved choice and acting on it; lets a test land a switch in that window.</summary>
@@ -308,10 +310,12 @@ public sealed class CliTelemetry {
         } catch { /* ignored */ }
     }
 
-    void Enqueue(TelemetryEvent e, int optOuts) {
+    /// <param name="optOuts">The opt-out count the capture was made under; null for one made while paused, which an
+    /// opt-in saved since may resume.</param>
+    void Enqueue(TelemetryEvent e, int? optOuts) {
         lock (_sinkGate) {
             // An opt-out seen by another thread since the check makes this capture one from before it.
-            if (Enabled && _optOuts == optOuts) _sink.Enqueue(e);
+            if (Enabled && (optOuts is null || _optOuts == optOuts)) _sink.Enqueue(e);
         }
     }
 
@@ -399,11 +403,13 @@ public sealed class CliTelemetry {
 
         // Stamped here, in memory only, so the event keeps the time and shared properties of this call.
         var e = Stamp(name, properties);
-        lock (_sinkGate) {
+        // The opt-out count of this call, so an opt-out landing before the background step still drops the event.
+        int? optOuts = Enabled ? _optOuts : null;
+        lock (_eagerGate) {
             _pendingEager = _pendingEager.ContinueWith(
-                _ => {
+                previous => {
                     try {
-                        if (StillEnabled(out var optOuts)) Enqueue(e, optOuts);
+                        if (StillEnabled()) Enqueue(e, optOuts);
                     } catch { /* ignored */ }
                     return FlushNow();
                 },
@@ -427,7 +433,7 @@ public sealed class CliTelemetry {
     public async Task FlushAndClose() {
         try {
             Task pending;
-            lock (_sinkGate) pending = _pendingEager;
+            lock (_eagerGate) pending = _pendingEager;
             await pending.WaitAsync(FlushBudget, _time);
         } catch { /* ignored */ }
 

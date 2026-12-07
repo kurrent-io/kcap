@@ -86,11 +86,12 @@ public class DesktopTelemetryTests {
     public async Task An_eager_capture_reads_consent_off_the_caller_and_the_exit_flush_waits_for_it() {
         var (telemetry, sink) = Start(new RecordingTelemetrySink());
         TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        var callerThread = Environment.CurrentManagedThreadId;
         var inCall       = false;
         var readInCall   = false;
         var gate         = new ManualResetEventSlim();
         telemetry.AfterChoiceRead = () => {
-            if (Volatile.Read(ref inCall)) readInCall = true;
+            if (Volatile.Read(ref inCall) && Environment.CurrentManagedThreadId == callerThread) readInCall = true;
             gate.Wait(TimeSpan.FromSeconds(10));
         };
 
@@ -107,6 +108,32 @@ public class DesktopTelemetryTests {
         await Assert.That(sink.Events[0].Timestamp).IsLessThanOrEqualTo(returned);
         await Assert.That(sink.Flushes).IsGreaterThan(0);
         await Assert.That(readInCall).IsFalse();
+    }
+
+    /// <summary>An event captured before an opt-out is dropped even when the opt-out and a later opt-in land
+    /// before its background step runs.</summary>
+    [Test]
+    public async Task An_eager_capture_made_before_an_opt_out_is_dropped_after_an_opt_in() {
+        var (telemetry, sink) = Start(new RecordingTelemetrySink());
+        TelemetryTestGuards.AssertEnabled("app", Config.Root, telemetry);
+        var firstRead = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var hold      = new ManualResetEventSlim();
+        var blocked   = 0;
+        telemetry.AfterChoiceRead = () => {
+            if (Interlocked.Exchange(ref blocked, 1) == 1) return;
+            firstRead.SetResult();
+            hold.Wait(TimeSpan.FromSeconds(10));
+        };
+        telemetry.CaptureNow(new SetupEditionOfferedEvent());
+        await firstRead.Task.WaitAsync(TimeSpan.FromSeconds(10));
+        telemetry.CaptureNow(new FirstRunEvent());
+
+        TelemetryState.SetEnabled(false, Config.Root);
+        TelemetryState.SetEnabled(true, Config.Root);
+        hold.Set();
+        await telemetry.FlushAndClose();
+
+        await Assert.That(sink.Names).DoesNotContain("first_run");
     }
 
     [Test]
