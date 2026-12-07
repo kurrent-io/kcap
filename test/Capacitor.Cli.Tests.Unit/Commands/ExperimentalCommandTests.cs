@@ -236,7 +236,7 @@ public class ExperimentalCommandTests {
 
         await Assert.That(exit).IsEqualTo(0);
         await Assert.That(output).Contains($"Enabled chat-marks ({ExperimentalCommand.AllProfilesText})");
-        await Assert.That(new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path)).Load("work").IsEnabled("chat-marks")).IsTrue();
+        await Assert.That(new ExperimentalSettingsStore(new ConfigRoot(Tmp.Path, ManagedSource.None)).Load("work").IsEnabled("chat-marks")).IsTrue();
     }
 
     [Test]
