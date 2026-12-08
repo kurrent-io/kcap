@@ -340,5 +340,14 @@ public class AtifExporterTests {
             .IsEqualTo("[REDACTED-VALUE][REDACTED-VALUE] [REDACTED-VALUE]");
     }
 
+    [Test]
+    public async Task Supplied_values_never_rewrite_an_automatic_marker() {
+        var result = Export("""[{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Login","arguments":{"password":"hunter2plain"}}]}}]""");
+        var replaced = TrajectoryExport.Redact(result, ["REDACTED"]);
+        await Assert.That(replaced).IsEqualTo(0);
+        await Assert.That(result["steps"]![0]!["tool_calls"]![0]!["arguments"]!["password"]!.GetValue<string>())
+            .IsEqualTo("[REDACTED]");
+    }
+
     static JsonObject Export(string events) => AtifExporter.Convert("session", new JsonObject { ["vendor"] = "claude" }, (JsonArray)JsonNode.Parse(events)!);
 }

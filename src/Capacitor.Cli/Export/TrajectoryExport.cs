@@ -107,6 +107,11 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             var builder = new StringBuilder(text.Length);
             var index = 0;
             while (index < text.Length) {
+                if (AutomaticMarkerWidth(text.AsSpan(index)) is > 0 and var automatic) {
+                    builder.Append(text, index, automatic);
+                    index += automatic;
+                    continue;
+                }
                 var width = 0;
                 foreach (var value in supplied)
                     if (value.Length > width && text.AsSpan(index).StartsWith(value, StringComparison.Ordinal))
@@ -123,5 +128,18 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         }
 
         return replaced;
+    }
+
+    // Automatic secret redaction has already run, so its markers are input here and a supplied value
+    // must not rewrite one. The widths follow the redactor: [REDACTED] for a value, [REDACTED]-<n> for
+    // a property name it replaced.
+    static int AutomaticMarkerWidth(ReadOnlySpan<char> span) {
+        const string marker = "[REDACTED]";
+        if (span.StartsWith(marker, StringComparison.Ordinal)) return marker.Length;
+        const string named = "[REDACTED]-";
+        if (!span.StartsWith(named, StringComparison.Ordinal)) return 0;
+        var width = named.Length;
+        while (width < span.Length && char.IsAsciiDigit(span[width])) width++;
+        return width > named.Length ? width : 0;
     }
 }
