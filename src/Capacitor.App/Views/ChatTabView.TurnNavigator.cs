@@ -33,6 +33,11 @@ public partial class ChatTabView {
         Grid.SetRow(navigator, Grid.GetRow(ChatItems));
         navigator.ZIndex = NavigatorZIndex;
         grid.Children.Insert(grid.Children.IndexOf(FindBar), navigator);
+        // The gutter is the navigator's from the start, before it has turns to show: the transcript column, and
+        // the composer sized to it, would otherwise narrow under the reader once they load. The composer keeps
+        // the same inset, so it stays centred under the column rather than the whole pane.
+        ChatItems.Margin = new Thickness(0, 0, ChatTurnNavigator.ReservedWidth, 0);
+        ComposerColumn.Margin = new Thickness(0, 0, ChatTurnNavigator.ReservedWidth, 0);
         PlaceFloatingControls();
         navigator.Start(this, chat, scroll);
     }
@@ -43,7 +48,10 @@ public partial class ChatTabView {
         if (restoreFocus && navigator.HasFocus) FocusAfterNavigator();
         navigator.Stop();
         (navigator.Parent as Grid)?.Children.Remove(navigator);
-        ReserveNavigatorSpace(false);
+        ChatItems.ClearValue(MarginProperty);
+        ComposerColumn.ClearValue(MarginProperty);
+        PlaceFloatingControls();
+        ShowNavigator(false);
     }
 
     /// Opens the turn navigator's outline when the navigator is showing.
@@ -51,16 +59,10 @@ public partial class ChatTabView {
         if (_turnNavigator is { IsVisible: true } navigator) navigator.OpenOutline();
     }
 
-    internal void ReserveNavigatorSpace(bool reserve) {
-        if (reserve) {
-            ChatItems.Margin = new Thickness(0, 0, ChatTurnNavigator.ReservedWidth, 0);
-            // The map's viewport pill is the thumb, so the native bar would only repeat it.
-            _scroll?.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Hidden);
-        } else {
-            ChatItems.ClearValue(MarginProperty);
-            _scroll?.ClearValue(ScrollViewer.VerticalScrollBarVisibilityProperty);
-        }
-        PlaceFloatingControls();
+    internal void ShowNavigator(bool shown) {
+        // The map's viewport pill is the thumb, so the native bar would only repeat it.
+        if (shown) _scroll?.SetValue(ScrollViewer.VerticalScrollBarVisibilityProperty, ScrollBarVisibility.Hidden);
+        else _scroll?.ClearValue(ScrollViewer.VerticalScrollBarVisibilityProperty);
         RefreshJumpToLatest();
     }
 
@@ -69,10 +71,10 @@ public partial class ChatTabView {
     // The navigator's capsule ends in the jump to the latest output, in place of the floating button.
     Button? NavigatorLatest => _turnNavigator is { IsVisible: true } navigator ? navigator.Latest : null;
 
-    // These float over the reading area, which the navigator's gutter narrows when it is shown. The
+    // These float over the reading area, which the navigator's gutter narrows while it is on. The
     // navigator itself stays clear of the glass header and composer, as the reading area does.
     void PlaceFloatingControls() {
-        var gutter = _turnNavigator?.IsVisible == true ? ChatTurnNavigator.ReservedWidth : 0;
+        var gutter = _turnNavigator is not null ? ChatTurnNavigator.ReservedWidth : 0;
         FindBar.Margin = new Thickness(0, 10 + _effectiveTopInset, gutter > 0 ? gutter + ChatTurnNavigator.GutterInset : 22, 0);
         JumpToLatest.Margin = new Thickness(0, 0, gutter, 12 + _effectiveBottomInset);
         if (_turnNavigator is not { } navigator) return;

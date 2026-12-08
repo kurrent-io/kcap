@@ -148,7 +148,7 @@ internal sealed partial class ChatTurnNavigator : UserControl {
     void SetAvailable(bool available) {
         if (IsVisible == available) return;
         IsVisible = available;
-        _view?.ReserveNavigatorSpace(available);
+        _view?.ShowNavigator(available);
     }
 
     void QueueRefresh() => _refresh ??= Dispatcher.UIThread.InvokeAsync(Refresh, DispatcherPriority.Background);
