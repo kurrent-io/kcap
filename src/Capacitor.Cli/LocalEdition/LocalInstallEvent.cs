@@ -59,6 +59,10 @@ abstract record LocalInstallEvent {
     /// before, whose vectors no longer match.</summary>
     public sealed record EmbeddingBuiltinConfigured(string? Replaced = null) : LocalInstallEvent;
 
+    /// <summary>The server embeds with Cohere through its Cohere connection. <paramref name="Replaced"/> names the model
+    /// configured before, whose vectors no longer match.</summary>
+    public sealed record EmbeddingCohereConfigured(string? Replaced = null) : LocalInstallEvent;
+
     /// <summary>The built-in model sets in <paramref name="Directory"/> were deleted once the server ran without them;
     /// <paramref name="Left"/> bytes could not be, typically because something still held a file open.</summary>
     public sealed record EmbeddingBuiltinRemoved(string Directory, long Freed, long Left) : LocalInstallEvent {

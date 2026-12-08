@@ -64,6 +64,13 @@ Options:
   --builtin-embeddings        With --local: embed with the built-in model for
                               search by meaning, downloading it if it is not in
                               place. Needs nothing else installed.
+  --cohere-embeddings         With --local: embed with Cohere for search by
+                              meaning, through the key and endpoint the
+                              background intelligence answer gives Cohere. Not
+                              checked at setup: while Cohere cannot embed, the
+                              server searches by keyword. Refused with an
+                              --intelligence answer other than cohere; asked
+                              about only when --intelligence cohere is given.
   --no-embeddings             With --local: search by keyword only, removing a
                               model an earlier setup configured and deleting a
                               downloaded built-in model, which it reports with the
@@ -118,10 +125,10 @@ Options:
                               (Ctrl+C or SIGTERM) was received, whichever line
                               came last. Takes only --single-user, --yes,
                               --no-update-check, --embedding-model,
-                              --no-embeddings, --builtin-embeddings and
-                              --windows-service, and
-                              without one of the last three chooses as
-                              --no-prompt does. With --discover: the workspace
+                              --no-embeddings, --builtin-embeddings,
+                              --cohere-embeddings and --windows-service, and
+                              without an embedding flag chooses as --no-prompt
+                              does. With --discover: the workspace
                               report.
   --daemon-name <name>        Daemon name. With --no-prompt, a name another
                               machine's daemon holds fails (exit 1); otherwise it is the
@@ -292,6 +299,7 @@ changes.
   One user on this machine (local)      --single-user           required*
   Install kcap local (local)            --yes                   required*
   Search by meaning (local)             --builtin-embeddings,   chosen**
+                                        --cohere-embeddings,
                                         --embedding-model,
                                         --no-embeddings
   Share usage data (local)              - (kcap config set      not shared,
@@ -383,8 +391,9 @@ kcap command and the desktop app; a saved choice is not asked again. A run that
 cannot ask shares nothing and saves no choice; kcap config set telemetry on|off
 changes it later.
 Search by meaning uses Ollama on http://localhost:11434 with mxbai-embed-large
-(1024 dimensions, about 670 MB), pulled if missing, or the built-in model, which
-setup downloads and kcap runs itself. With no embedding flag, an earlier choice
+(1024 dimensions, about 670 MB), pulled if missing, the built-in model, which
+setup downloads and kcap runs itself, or Cohere's embed-v4.0 through the
+background intelligence connection to Cohere. With no embedding flag, an earlier choice
 stands; with none recorded, setup uses Ollama when it is running and the built-in
 model otherwise, asking first unless --no-prompt. When neither is available, or
 the download or pull fails, setup carries on and search works by keyword. A

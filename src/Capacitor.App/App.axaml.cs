@@ -1505,7 +1505,10 @@ public partial class App : Application {
             Search = localSearch is null ? null : new LocalSearchViewModel(
                 () => LocalEmbeddingFile.Read(_localRoot), ct => LocalBuiltinOffer.LookupAsync(_localRoot, ct), serverLane.Status, localSearch, localUpgrade, () => serverLane.RestartAsync(),
                 _shutdown.Token, openSettings: _openSearchSettings, builtinModelReady: () => LocalBuiltinOffer.InstalledModelReady(_localRoot),
-                readHealth: localEmbeddingHealth),
+                readHealth: localEmbeddingHealth,
+                readIntelligenceVendor: async ct => await lifecycleCli.LocalIntelligenceStatusAsync(ct) is IntelligenceSettingsOutcome.Read { Settings: var read }
+                    ? read.Vendor
+                    : null),
         };
         _localStack = localStack;
         IObservable<bool>? stackOwnsStart = null;

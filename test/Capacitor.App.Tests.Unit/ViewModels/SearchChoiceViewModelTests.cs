@@ -223,6 +223,37 @@ public class SearchChoiceViewModelTests {
         });
     }
 
+    /// Cohere is selectable only while background intelligence runs on Cohere, and then passes its flag; a pick the
+    /// offer withdraws falls back, while a recorded Cohere choice stays selectable.
+    [Test]
+    public async Task Cohere_is_offered_only_while_intelligence_runs_on_cohere_and_a_recorded_choice_stays() {
+        await AvaloniaSession.DispatchAsync(async () => {
+            var picked = new SearchChoiceViewModel(_ => Task.FromResult(false), _ => Task.FromResult(false));
+            picked.Prefill(LocalEmbeddingSetting.Declined);
+            await Assert.That(picked.CohereEnabled).IsFalse();
+            picked.UseCohere = true;
+            await Assert.That(picked.UseKeyword).IsTrue();
+
+            picked.OfferCohere(true);
+            picked.UseCohere = true;
+            await Assert.That(picked.Choice).IsEqualTo(LocalEmbeddingChoice.Cohere);
+            await Assert.That(picked.Choice.Args).IsEquivalentTo(["--cohere-embeddings"]);
+
+            picked.OfferCohere(false);
+            await Assert.That(picked.CohereEnabled).IsFalse();
+            await Assert.That(picked.UseKeyword).IsTrue();
+            await Assert.That(picked.Choice.Args).IsEmpty();
+
+            var recorded = new SearchChoiceViewModel(_ => Task.FromResult(false), _ => Task.FromResult(false));
+            recorded.Prefill(LocalEmbeddingSetting.Cohere);
+            recorded.OfferCohere(false);
+            await Assert.That(recorded.CohereEnabled).IsTrue();
+            await Assert.That(recorded.UseCohere).IsTrue();
+            await Assert.That(recorded.Choice).IsEqualTo(LocalEmbeddingChoice.Cohere);
+            return true;
+        });
+    }
+
     /// Both downloads name their size before anything is fetched.
     [Test]
     public async Task Each_search_by_meaning_option_names_its_download_size() {
