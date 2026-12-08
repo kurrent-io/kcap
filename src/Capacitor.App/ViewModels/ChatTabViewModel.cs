@@ -1313,10 +1313,18 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     && (AgentStatus.Kind == AgentStatusKind.Working || AgentStatus.IsRunningUnknownTurn))
             .DisposeWith(_disposables);
 
+        // An attached session shows the button without its input being able to send the key, to point at the terminal.
+        var canInterrupt = Observable.CombineLatest(
+                this.WhenAnyValue(x => x.ShowsInterrupt, x => x.IsAttached, x => x.ModInterrupts,
+                    (shows, attached, mod) => shows && (!attached || mod)),
+                _input.WhenAnyValue(i => i.CanInterrupt),
+                (offered, can) => offered && can)
+            .DistinctUntilChanged();
+
         // The button still interrupts an unproven turn; only the shortcut, which a user presses
         // without looking, needs the daemon's proof that a prompt is not sitting idle.
-        _canInterruptWithEscape = this.WhenAnyValue(x => x.ShowsInterrupt, x => x.AgentStatus, x => x.IsAttached, x => x.ModInterrupts,
-                (shows, status, attached, mod) => shows && (!attached || mod) && status.InForegroundTurn)
+        _canInterruptWithEscape = Observable.CombineLatest(canInterrupt, this.WhenAnyValue(x => x.AgentStatus),
+                (can, status) => can && status.InForegroundTurn)
             .ToProperty(this, x => x.CanInterruptWithEscape, initialValue: false)
             .DisposeWith(_disposables);
 
@@ -1516,10 +1524,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         });
         _disposables.Add(DiscardQueuedCommand);
 
-        InterruptCommand = ReactiveCommand.CreateFromTask(
-            () => _input.InterruptAsync(_lifetimeToken),
-            this.WhenAnyValue(x => x.ShowsInterrupt, x => x.IsAttached, x => x.ModInterrupts,
-                (shows, attached, mod) => shows && (!attached || mod)));
+        InterruptCommand = ReactiveCommand.CreateFromTask(() => _input.InterruptAsync(_lifetimeToken), canInterrupt);
         _disposables.Add(InterruptCommand);
 
         OpenLinkCommand = ReactiveCommand.Create(openLink ?? (url => LinkPolicy.Open(_opener, url)));

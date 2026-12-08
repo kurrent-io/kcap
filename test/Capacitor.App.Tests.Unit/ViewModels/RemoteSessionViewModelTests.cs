@@ -2500,6 +2500,22 @@ public class RemoteSessionViewModelTests {
         });
     }
 
+    /// A viewer whose messages wait for the owner may not press keys, so the interrupt an attached session's mod would take
+    /// stays disabled for them rather than doing nothing.
+    [Test]
+    public async Task An_attached_sessions_interrupt_is_disabled_for_a_viewer_who_may_not_press_keys() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            var held = new AgentViewerRightsDto { Reaches = true, HoldMessages = true, AnswerQuestions = true, ApproveToolUse = true };
+            var vm = h.Build(AttachedRow(modInterrupts: true) with { ViewerRights = held });
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+            await WaitUntilAsync(() => vm.Chat.ShowsInterrupt, what: "the interrupt");
+
+            await Assert.That(await vm.Chat.InterruptCommand.CanExecute.FirstAsync()).IsFalse();
+            await vm.TeardownAsync();
+        });
+    }
+
     /// A question in an attached session, Claude's own or an ACP one, can only be answered at its terminal: the card
     /// says so and offers no answer, whoever the viewer is.
     [Test]
