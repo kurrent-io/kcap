@@ -50,6 +50,8 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         "shape", "drive", "segments"
     };
 
+    static readonly string[] SpellableSlots = ["N", "D", "B", "P", "X"];
+
     internal static void Redact(JsonNode root, IReadOnlyList<string> values) {
         var protocol = new HashSet<(JsonObject, string)>();
         // Exporter-written keys that are only a location: their name stays, the recorded value still gets redacted.
@@ -60,9 +62,11 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         var supplied = values.SelectMany(value => IsThisSession(value) ? Spellings(value) : [value])
             .Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
         // A listed value whose own credential fragment automatic masking replaces is still listed, in the
-        // form the masked text ends up holding.
-        var maskedValues = supplied.Select(value => SecretRedactor.RedactValue(value, keyIsSecret: false))
-            .OfType<string>().Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
+        // form the masked text ends up holding. Both compete in one longest-first pass, so a listed title
+        // wins over its masked form's shorter parts; a property name only takes the exact listed values.
+        var maskedValues = supplied.Select(value => SecretRedactor.RedactValue(value, keyIsSecret: false)).OfType<string>().ToArray();
+        var replacements = supplied.Concat(maskedValues).Distinct(StringComparer.Ordinal)
+            .OrderByDescending(value => value.Length).ToArray();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false);
 
@@ -93,7 +97,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         }
 
         (string Original, string Key)[] RenameKeys(JsonObject obj) {
-            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) || written.Contains((obj, pair.Key)) ? pair.Key : Literal(pair.Key), pair.Value)).ToArray();
+            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) || written.Contains((obj, pair.Key)) ? pair.Key : Replace(pair.Key, supplied), pair.Value)).ToArray();
             if (renamed.All(pair => pair.Key == pair.Original)) return [.. renamed.Select(pair => (pair.Original, pair.Key))];
             if (renamed.Select(pair => pair.Key).Distinct(StringComparer.Ordinal).Count() != renamed.Length)
                 throw new JsonException("Redaction made two recorded property names identical; the export was not written.");
@@ -105,19 +109,21 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         // Automatic masking decides on the recorded text, so a listed value that is a credential's label
         // cannot hide the credential behind it. Whatever it leaves of a listed value is replaced next.
         string RedactText(string text, bool secret) =>
-            Literal(SecretRedactor.RedactValue(text, secret) ?? text);
+            Replace(SecretRedactor.RedactValue(text, secret) ?? text, replacements);
 
-        string Literal(string text) {
-            foreach (var value in supplied) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
-            foreach (var value in maskedValues) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
+        static string Replace(string text, IReadOnlyList<string> values) {
+            foreach (var value in values) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
             return text;
         }
 
         bool IsThisSession(string value) =>
             session is not null && SessionIds.Canonical(value) == SessionIds.Canonical(session);
 
-        static IEnumerable<string> Spellings(string value) => Guid.TryParse(value, out var guid)
-            ? new[] { value, guid.ToString("N"), guid.ToString("D") }
-            : new[] { value };
+        static IEnumerable<string> Spellings(string value) {
+            if (!Guid.TryParse(value, out var guid)) return [value];
+            return SpellableSlots
+                .SelectMany(format => new[] { guid.ToString(format), guid.ToString(format).ToUpperInvariant() })
+                .Prepend(value);
+        }
     }
 }

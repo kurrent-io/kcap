@@ -12,8 +12,8 @@ case-sensitive replacement in recorded values and property names, not automatic
 personal-data detection. A replacement that makes two property names identical fails
 the export. A listed value is matched both against the recorded text and against what
 automatic secret masking leaves of it, so listing a title that also carries a credential
-still removes the whole title. A listed session id masks every GUID spelling of that
-session; any other listed value is replaced exactly as recorded.
+still removes the whole title. A listed session id also masks that session's other
+standard GUID spellings, in either case.
 
 Unknown harness versions and repository starting snapshots are not inferred. Non-chat
 event counts are recorded in extra.kcap. Missing tool calls or unreadable child streams

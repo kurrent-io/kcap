@@ -163,6 +163,27 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task A_listed_title_wins_over_a_shorter_listed_part_of_it() {
+        const string title = "Rotate the ghp_012345678901234567890123456789012345 key";
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "claude", ["title"] = title });
+        TrajectoryExport.Redact(result, [title, "Rotate"]);
+        await Assert.That(result["extra"]!["kcap"]!["title"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
+    }
+
+    [Test]
+    public async Task Masked_variants_of_a_listed_value_do_not_rename_recorded_keys() {
+        const string value = "password: hunter2plain";
+        var result = Export("""
+            [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Tag","arguments":{"password: hunter2plain":"one","password: [REDACTED]":"two"}}]}}]
+            """);
+        TrajectoryExport.Redact(result, [value]);
+        var arguments = result["steps"]![0]!["tool_calls"]![0]!["arguments"]!;
+        await Assert.That(arguments["[REDACTED]"]).IsNotNull();
+        await Assert.That(arguments["password: [REDACTED]"]).IsNotNull();
+    }
+
+    [Test]
     public async Task Listed_uppercase_guid_masks_the_dashed_session_id() {
         var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
             sessionId: "5eed0001000040008000000000000001");
