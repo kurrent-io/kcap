@@ -108,6 +108,27 @@ public class IntelligenceStepViewModelTests {
         await Assert.That(h.Vm.Applied!.ResolvesTitles).IsTrue();
     }
 
+    /// <summary>An on-premises Cohere authenticates at its network boundary, so its endpoint alone lets the step go on, and
+    /// the import answer that follows resends it</summary>
+    [Test]
+    public async Task Cohere_on_its_own_endpoint_goes_on_without_a_key() {
+        var h = new Harness();
+        await h.EnterAsync();
+        h.Option(IntelligenceOption.ProviderToken).IsSelected = true;
+        h.Vm.SelectedVendor = IntelligenceVendor.Cohere;
+
+        await Assert.That(h.Vm.OffersBaseUrl).IsTrue();
+        await Assert.That(h.Vm.CanContinue).IsFalse();
+        h.Vm.BaseUrl = " https://cohere.internal ";
+        await Assert.That(h.Vm.CanContinue).IsTrue();
+
+        await h.Vm.CanLeaveAsync(WizardNavigation.Next, CancellationToken.None);
+        await h.Vm.ApplyImportOutcomesAsync(true, CancellationToken.None);
+
+        await Assert.That(string.Join(",", h.Cli.IntelligenceCalls.Select(c => c.BaseUrl))).IsEqualTo("https://cohere.internal,https://cohere.internal");
+        await Assert.That(h.Cli.IntelligenceCalls[0].Key).IsEqualTo("");
+    }
+
     [Test]
     public async Task A_provider_needs_a_key_and_leaves_an_untouched_default_model_to_the_server() {
         var h = new Harness();
@@ -202,6 +223,6 @@ public class IntelligenceStepViewModelTests {
         await h.Vm.ApplyImportOutcomesAsync(false, CancellationToken.None);
 
         await Assert.That(h.Cli.IntelligenceCalls[1]).IsEqualTo((IntelligenceAnswer.Provider(IntelligenceVendor.Cohere),
-            (string?)null, (string?)"co", (bool?)false));
+            (string?)null, (string?)"co", (bool?)false, (string?)null));
     }
 }

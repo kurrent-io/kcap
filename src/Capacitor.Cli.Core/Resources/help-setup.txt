@@ -99,6 +99,9 @@ Options:
                               refused or unreachable answer never fails setup.
   --intelligence-model <m>    With --intelligence <provider>: the model to run.
                               Without it the server's default runs.
+  --intelligence-base-url <u> With --intelligence cohere: your own Cohere
+                              endpoint instead of the hosted API. The key is
+                              then optional, read only from COHERE_API_KEY.
   --import-outcomes           With --local: imported sessions also get a summary
                               of what each achieved (the default).
                               --no-import-outcomes turns it off.
@@ -294,7 +297,8 @@ changes.
   Share usage data (local)              - (kcap config set      not shared,
                                         telemetry on first)     nothing saved
   Who runs background intelligence      --intelligence,         kept; none on
-  (local)                               --intelligence-model    a new install
+  (local)                               --intelligence-model,   a new install
+                                        --intelligence-base-url
   Summarise what imported sessions      --import-outcomes,      the server's
   achieved (local)                      --no-import-outcomes    choice (yes)
   Default visibility                    --default-visibility    the workspace's

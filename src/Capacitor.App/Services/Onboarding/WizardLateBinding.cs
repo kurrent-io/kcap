@@ -92,8 +92,9 @@ public sealed class LateBoundKcapCli(Func<IKcapCli> bind, string? cliPath) : IKc
         bind().ImportDiscoverAsync(vendorFlags, ct);
 
     public Task<Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome> LocalIntelligenceAsync(
-            Cli.Core.Setup.Intelligence.IntelligenceAnswer answer, string? model, string? apiKey, bool? importOutcomes, CancellationToken ct) =>
-        bind().LocalIntelligenceAsync(answer, model, apiKey, importOutcomes, ct);
+            Cli.Core.Setup.Intelligence.IntelligenceAnswer answer, string? model, string? apiKey, string? baseUrl, bool? importOutcomes,
+            CancellationToken ct) =>
+        bind().LocalIntelligenceAsync(answer, model, apiKey, baseUrl, importOutcomes, ct);
 
     public Task<Cli.Core.Setup.Intelligence.IntelligenceSettingsOutcome> LocalIntelligenceStatusAsync(CancellationToken ct) =>
         bind().LocalIntelligenceStatusAsync(ct);
