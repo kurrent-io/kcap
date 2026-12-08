@@ -330,5 +330,56 @@ public class AtifExporterTests {
         await Assert.That(result["steps"]![0]!["tool_calls"]![0]!["arguments"]!["[REDACTED]"]).IsNotNull();
     }
 
+    [Test]
+    [Arguments(@"C:\\Users\\me\\.pi\\agent\\sessions\\--C--work--\\2026-12-08T20-08-25-503Z_01a25745-8c9e-7206-ae4a-440927aaf096.jsonl")]
+    [Arguments("/home/me/.pi/agent/sessions/--work--/2026-12-08T20-08-25-503Z_01a25745-8c9e-7206-ae4a-440927aaf096.jsonl")]
+    public async Task A_pi_child_session_names_its_parent_by_session_id(string parentFile) {
+        var result = Export($$$"""
+            [
+              {"event_type":"SessionStarted","payload":{"extensions":{"pi":{"cwd":"/w","version":3,"parent_session":"{{{parentFile}}}"} } } },
+              {"event_type":"UserMessageReceived","payload":{"content":"Check the tests"}}
+            ]
+            """);
+        TrajectoryExport.Redact(result, ["parent_session_id"]);
+
+        var kcap = result["extra"]!["kcap"]!;
+        await Assert.That(kcap["parent_session_id"]!.GetValue<string>()).IsEqualTo("01a257458c9e7206ae4a440927aaf096");
+        await Assert.That(kcap["omitted_event_types"]!["SessionStarted"]!.GetValue<int>()).IsEqualTo(1);
+        await Assert.That(result.ToJsonString().Contains(".pi", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
+    [Arguments("""{"pi":{"cwd":"/w","version":3,"parent_session":null}}""")]
+    [Arguments("""{"pi":{"parent_session":"/home/me/notes.jsonl"}}""")]
+    [Arguments("""{"claude_code":{"parent_session":"/x/2026_01a25745-8c9e-7206-ae4a-440927aaf096.jsonl"}}""")]
+    public async Task A_session_naming_no_pi_parent_file_has_no_parent_id(string extensions) {
+        var result = Export($$$"""
+            [
+              {"event_type":"SessionStarted","payload":{"extensions":{{{extensions}}}}},
+              {"event_type":"UserMessageReceived","payload":{"content":"Check the tests"}}
+            ]
+            """);
+
+        await Assert.That(result["extra"]!["kcap"]!["parent_session_id"]).IsNull();
+    }
+
+    /// <summary>A Pi extension's message is a user-channel step, as Pi hands it to the model, and keeps the extension's
+    /// <c>custom_type</c> beside it.</summary>
+    [Test]
+    public async Task A_pi_extension_message_is_a_user_step_that_keeps_its_custom_type() {
+        var result = Export("""
+            [
+              {"event_type":"UserMessageReceived","payload":{"content":"list the files"}},
+              {"event_type":"UserMessageReceived","payload":{"content":"[Answered by Mini]\nRequest: list the files",
+                "extensions":{"pi":{"custom_type":"router-mini","display":true,"details":{"steps":2}}}}}
+            ]
+            """);
+
+        var step = result["steps"]![1]!;
+        await Assert.That(step["source"]!.GetValue<string>()).IsEqualTo("user");
+        await Assert.That(step["message"]!.GetValue<string>()).IsEqualTo("[Answered by Mini]\nRequest: list the files");
+        await Assert.That(step["extra"]!["kcap"]!["extensions"]!["pi"]!["custom_type"]!.GetValue<string>()).IsEqualTo("router-mini");
+    }
+
     static JsonObject Export(string events) => AtifExporter.Convert("session", new JsonObject { ["vendor"] = "claude" }, (JsonArray)JsonNode.Parse(events)!);
 }

@@ -44,7 +44,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         "metrics", "prompt_tokens", "completion_tokens", "cached_tokens", "kcap_usage", "cache_creation_input_tokens",
         "context_management", "event_type", "event_number", "extensions", "encrypted_reasoning_omitted", "repo", "owner",
         "branch", "start_sha", "url", "start_branch", "start_source", "pr", "number", "omitted_event_types",
-        "repository_snapshot_available", "unattributed_usage_backfills", "export_scope", "excluded_subagent_ids",
+        "repository_snapshot_available", "unattributed_usage_backfills", "export_scope", "excluded_subagent_ids", "parent_session_id",
         "subagent_trajectories", "action", "status", "is_error", "exit_code", "kind", "command", "paths", "cwd", "text",
         "shape", "drive", "segments"
     };
