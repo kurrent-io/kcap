@@ -11,11 +11,18 @@ internal static class AtifExporter {
         // The export must still give every call its own tool_call_id, so a repeated id is suffixed.
         var calls = new Dictionary<string, (JsonObject Step, string CallId)>(StringComparer.Ordinal);
         var exportedIds = new HashSet<string>(StringComparer.Ordinal);
+        // Each id resumes its own suffix count, so a session that reuses one id pays one candidate per call.
+        var nextSuffix = new Dictionary<string, int>(StringComparer.Ordinal);
         string CallIdFor(string recordedId) {
-            if (exportedIds.Add(recordedId)) return recordedId;
-            for (var suffix = 2; ; suffix++) {
+            if (exportedIds.Add(recordedId)) {
+                nextSuffix[recordedId] = 2;
+                return recordedId;
+            }
+            for (var suffix = nextSuffix.GetValueOrDefault(recordedId, 2); ; suffix++) {
                 var candidate = string.Concat(recordedId, "#", suffix.ToString(CultureInfo.InvariantCulture));
-                if (exportedIds.Add(candidate)) return candidate;
+                if (!exportedIds.Add(candidate)) continue;
+                nextSuffix[recordedId] = suffix + 1;
+                return candidate;
             }
         }
         var kcap = new JsonObject { ["session_id"] = sessionId };

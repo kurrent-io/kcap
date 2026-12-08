@@ -129,6 +129,31 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task One_id_reused_many_times_keeps_counting_its_suffix() {
+        // The suffix count resumes per id instead of restarting at #2, so a long session allocates one
+        // candidate per call rather than one per suffix already handed out.
+        const int calls = 200;
+        var events = new JsonArray();
+        for (var i = 0; i < calls; i++) {
+            events.Add((JsonNode)new JsonObject {
+                ["event_type"] = "AssistantToolCallsGenerated",
+                ["payload"] = new JsonObject { ["tool_calls"] = new JsonArray(new JsonObject { ["call_id"] = "x", ["tool_name"] = "Read" }) }
+            });
+            events.Add((JsonNode)new JsonObject {
+                ["event_type"] = "ToolResultReceived",
+                ["payload"] = new JsonObject { ["call_id"] = "x", ["result"] = i }
+            });
+        }
+        var result = AtifExporter.Convert("session", new JsonObject { ["vendor"] = "pi" }, events);
+        AtifIntegrity.Validate(result);
+        var steps = (JsonArray)result["steps"]!;
+        await Assert.That(steps.Count).IsEqualTo(calls);
+        await Assert.That(steps[0]!["tool_calls"]![0]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("x");
+        await Assert.That(steps[calls - 1]!["tool_calls"]![0]!["tool_call_id"]!.GetValue<string>()).IsEqualTo($"x#{calls}");
+        await Assert.That(steps[calls - 1]!["observation"]!["results"]![0]!["source_call_id"]!.GetValue<string>()).IsEqualTo($"x#{calls}");
+    }
+
+    [Test]
     public async Task Unknown_repository_snapshot_stays_unknown() {
         var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Do it"}}]""");
         await Assert.That(result["extra"]!["kcap"]!["repo"]!["start_sha"]).IsNull();
