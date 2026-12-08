@@ -1,3 +1,5 @@
+using System.Buffers;
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Http;
@@ -49,7 +51,15 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         "shape", "drive", "segments"
     };
 
-    internal static void Redact(JsonNode root, IReadOnlyList<string> values) {
+    /// Deliberately not the `[REDACTED]` marker automatic secret redaction writes: replacing a supplied
+    /// value is a different act, and a reader must be able to tell them apart.
+    internal const string SuppliedValueMarker = "[REDACTED-VALUE]";
+
+    /// Replaces every occurrence of a supplied value and returns how many it replaced.
+    internal static int Redact(JsonNode root, IReadOnlyList<string> values) {
+        var replaced = 0;
+        // An empty value would match at every offset and never advance; a repeated one adds no coverage.
+        var supplied = values.Where(value => value.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
         var protocol = new HashSet<(JsonObject, string)>();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false);
@@ -89,11 +99,53 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             return [.. renamed.Select(pair => (pair.Original, pair.Key))];
         }
 
-        string RedactText(string text, bool secret) => Literal(SecretRedactor.RedactValue(text, secret) ?? text);
+        // Automatic secret redaction sees the text as recorded: masking a supplied value over a
+        // credential's label ("password") first would hide what its pattern keys on. Its output is then
+        // read for supplied values, which a secret-named field skips because automatic redaction masks
+        // that value whole; a listed value spelling part of a marker relabels it, and it stays masked.
+        string RedactText(string text, bool secret) {
+            var automatic = SecretRedactor.RedactValue(text, secret);
+            if (secret) return automatic ?? text;
+            return Literal(automatic ?? text);
+        }
 
         string Literal(string text) {
-            foreach (var value in values) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
-            return text;
+            if (supplied.Length == 0 || !supplied.Any(value => text.Contains(value, StringComparison.Ordinal))) return text;
+            // Coverage of the text itself, so a listed value is never published in part because another
+            // one overlapped it, and the bookkeeping cannot outgrow the string being redacted.
+            var covered = ArrayPool<byte>.Shared.Rent(text.Length);
+            try {
+                covered.AsSpan(0, text.Length).Clear();
+                foreach (var value in supplied) {
+                    // A hit that cannot reach past the coverage so far changes nothing, so the search skips
+                    // to the first start that could; and each hit costs its own length once, not per offset.
+                    var filled = 0;
+                    for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = Search(at)) {
+                        var end = at + value.Length;
+                        var from = Math.Max(at, filled);
+                        covered.AsSpan(from, end - from).Fill(1);
+                        filled = end;
+                    }
+
+                    int Search(int found) => text.IndexOf(value, Math.Max(found + 1, filled - value.Length + 1), StringComparison.Ordinal);
+                }
+                var builder = new StringBuilder(text.Length);
+                var index = 0;
+                while (index < text.Length) {
+                    if (covered[index] == 0) {
+                        builder.Append(text[index++]);
+                        continue;
+                    }
+                    while (index < text.Length && covered[index] != 0) index++;
+                    builder.Append(SuppliedValueMarker);
+                    replaced++;
+                }
+                return builder.ToString();
+            } finally {
+                ArrayPool<byte>.Shared.Return(covered);
+            }
         }
+
+        return replaced;
     }
 }
