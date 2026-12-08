@@ -95,7 +95,7 @@ public class ExportCommandTests {
         var code = await new ExportCommand(new FakeApi())
             .Handle(["export", "s", "--format", "atif", "--output", temp.PathTo("trajectory.json"), "--redact-values", values]);
         await Assert.That(code).IsEqualTo(0);
-        await Assert.That(output.GetCapturedOutput()).Contains("replaced 1 occurrence");
+        await Assert.That(output.GetCapturedOutput()).Contains("replaced 1 span");
     }
 
     [Test]

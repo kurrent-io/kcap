@@ -109,25 +109,27 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
 
         string Literal(string text) {
             if (supplied.Length == 0 || !supplied.Any(value => text.Contains(value, StringComparison.Ordinal))) return text;
-            // One pass over the recorded text, longest match at each position: what this pass writes is
-            // never scanned again. A value spelling part of an automatic marker can relabel it, and that
-            // span is masked either way — keeping the label is not worth leaving a listed value behind.
+            // Every occurrence of every listed value, merged where they overlap: taking one winner per
+            // position would leave the rest of an occurrence that started inside it readable, and the
+            // union masks no character that no listed value covered.
+            var spans = new List<(int Start, int End)>();
+            foreach (var value in supplied)
+                for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + 1, StringComparison.Ordinal))
+                    spans.Add((at, at + value.Length));
+            spans.Sort(static (left, right) => left.Start != right.Start ? left.Start.CompareTo(right.Start) : right.End.CompareTo(left.End));
+            var masked = new List<(int Start, int End)>();
+            foreach (var span in spans) {
+                if (masked.Count > 0 && span.Start < masked[^1].End) masked[^1] = (masked[^1].Start, Math.Max(masked[^1].End, span.End));
+                else masked.Add(span);
+            }
             var builder = new StringBuilder(text.Length);
-            var index = 0;
-            while (index < text.Length) {
-                var width = 0;
-                foreach (var value in supplied)
-                    if (value.Length > width && text.AsSpan(index).StartsWith(value, StringComparison.Ordinal))
-                        width = value.Length;
-                if (width == 0) {
-                    builder.Append(text[index++]);
-                    continue;
-                }
-                builder.Append(SuppliedValueMarker);
-                index += width;
+            var cursor = 0;
+            foreach (var (start, end) in masked) {
+                builder.Append(text, cursor, start - cursor).Append(SuppliedValueMarker);
+                cursor = end;
                 replaced++;
             }
-            return builder.ToString();
+            return builder.Append(text, cursor, text.Length - cursor).ToString();
         }
 
         return replaced;

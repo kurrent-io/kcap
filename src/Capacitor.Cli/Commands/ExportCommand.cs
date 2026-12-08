@@ -59,7 +59,7 @@ internal sealed class ExportCommand(ITrajectoryApi api) {
         // The file is published; a closed stdout must not turn that into a reported failure.
         var report = redactFile is null
             ? ""
-            : $" (replaced {replaced} {(replaced == 1 ? "occurrence" : "occurrences")} of the supplied values)";
+            : $" (replaced {replaced} {(replaced == 1 ? "span" : "spans")} of the supplied values)";
         try {
             await Console.Out.WriteLineAsync($"Exported ATIF-v1.7 to {destination}{report}");
         } catch (IOException) { }

@@ -332,12 +332,20 @@ public class AtifExporterTests {
     }
 
     [Test]
-    public async Task Adjacent_and_overlapping_supplied_values_take_the_longest_match_once() {
+    public async Task Overlapping_supplied_values_are_masked_as_one_span_and_adjacent_ones_stay_apart() {
         var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"abcabc abcd"}}]""");
         var replaced = TrajectoryExport.Redact(result, ["abc", "bc", "abcd"]);
         await Assert.That(replaced).IsEqualTo(3);
         await Assert.That(result["steps"]![0]!["message"]!.GetValue<string>())
             .IsEqualTo("[REDACTED-VALUE][REDACTED-VALUE] [REDACTED-VALUE]");
+    }
+
+    [Test]
+    public async Task A_listed_value_starting_inside_another_is_masked_with_it() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"abcd"}}]""");
+        var replaced = TrajectoryExport.Redact(result, ["ab", "bcd"]);
+        await Assert.That(replaced).IsEqualTo(1);
+        await Assert.That(result["steps"]![0]!["message"]!.GetValue<string>()).IsEqualTo("[REDACTED-VALUE]");
     }
 
     [Test]

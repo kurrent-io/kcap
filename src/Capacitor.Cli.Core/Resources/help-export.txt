@@ -10,13 +10,13 @@ The default scope is tree; unreadable children still fail a full-tree export.
 Secret redaction runs again on export. --redact-values supplies a UTF-8 file containing
 one exact customer-sensitive value per line; empty lines are ignored. This is literal,
 case-sensitive replacement in recorded values and property names, not automatic
-personal-data detection. Where several listed values could match at one position, the longest
-wins. Automatic secret redaction runs first, on recorded text as captured, so a supplied value
-cannot hide the label or syntax its patterns key on; supplied values are then matched against
-what it left, a pass never matching what it wrote.
+personal-data detection. Where listed values overlap, the spans they cover are replaced as one,
+so no listed value is left partly visible. Automatic secret redaction runs first, on recorded
+text as captured, so a supplied value cannot hide the label or syntax its patterns key on;
+supplied values are then matched against what it left, and a pass never matches what it wrote.
 A replacement that makes two property names identical fails the export. A replaced supplied
 value is marked [REDACTED-VALUE], which automatic secret redaction never writes, so the two
-stay distinguishable; the command prints how many occurrences it replaced.
+stay distinguishable; the command prints how many spans it replaced.
 
 Unknown harness versions and repository starting snapshots are not inferred. Non-chat
 event counts are recorded in extra.kcap. Missing tool calls or unreadable child streams
