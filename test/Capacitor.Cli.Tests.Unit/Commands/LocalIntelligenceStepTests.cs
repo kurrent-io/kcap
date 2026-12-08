@@ -188,7 +188,7 @@ public class LocalIntelligenceStepTests {
         var applied = await step.RunAsync(Args());
 
         await Assert.That(applied).IsEqualTo(Took);
-        await Assert.That(server.Requests[0]).IsEqualTo(new IntelligenceSetupRequest("provider", null, "cohere", "command-r", "typed", true));
+        await Assert.That(server.Requests[0]).IsEqualTo(new IntelligenceSetupRequest("provider", null, "cohere", "command-r", "typed", true, BaseUrl: ""));
         await Assert.That(server.Requests[1].Harness).IsEqualTo("claude");
         await Assert.That(string.Join('\n', said)).Contains("The provider refused the key: 401");
     }

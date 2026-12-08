@@ -31,10 +31,11 @@ public sealed record IntelligenceAnswer(string Mode, string? Harness, Intelligen
 
     /// <param name="model">The provider's model, or null for the server's default; the vendor's own default stands in
     /// where the server has none.</param>
-    /// <param name="baseUrl">An on-premises endpoint for a vendor that runs one, or null for its hosted API.</param>
+    /// <param name="baseUrl">An on-premises endpoint for a vendor that runs one, or null for its hosted API. Such a vendor
+    /// always sends one, empty for hosted: the server keeps the stored endpoint when it is omitted.</param>
     public IntelligenceSetupRequest Request(string? model, string? apiKey, bool? importOutcomes, string? baseUrl = null) =>
         Vendor is { } vendor
             ? new(Mode, null, vendor.Id, string.IsNullOrWhiteSpace(model) ? vendor.ServerHasDefault ? null : vendor.DefaultModel : model.Trim(),
-                apiKey, importOutcomes, vendor.OnPremises && !string.IsNullOrWhiteSpace(baseUrl) ? baseUrl.Trim() : null)
+                apiKey, importOutcomes, vendor.OnPremises ? baseUrl?.Trim() ?? "" : null)
             : new(Mode, Harness, ImportOutcomes: importOutcomes);
 }

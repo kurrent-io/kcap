@@ -49,10 +49,11 @@ public class IntelligenceAnswerTests {
 
     [Test]
     [Arguments("cohere", " https://cohere.internal ", "https://cohere.internal")]
-    [Arguments("cohere", " ", null)]
+    [Arguments("cohere", " ", "")]
+    [Arguments("cohere", null, "")]
     [Arguments("anthropic", "https://cohere.internal", null)]
     [Arguments("claude", "https://cohere.internal", null)]
-    public async Task Only_a_vendor_that_runs_on_its_own_endpoint_sends_one(string token, string baseUrl, string? sent) =>
+    public async Task Only_a_vendor_that_runs_on_its_own_endpoint_sends_one(string token, string? baseUrl, string? sent) =>
         await Assert.That(IntelligenceAnswer.Parse(token)!.Request(null, null, null, baseUrl).BaseUrl).IsEqualTo(sent);
 
     [Test]
