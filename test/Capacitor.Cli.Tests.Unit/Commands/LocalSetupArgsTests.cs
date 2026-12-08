@@ -240,6 +240,8 @@ internal sealed class LocalSetupArgsTests {
     [Arguments(new[] { "--intelligence", "openai", "--intelligence-base-url", "https://x.internal" }, "runs on your own endpoint: cohere")]
     [Arguments(new[] { "--intelligence-base-url", "https://x.internal" }, "runs on your own endpoint: cohere")]
     [Arguments(new[] { "--intelligence", "cohere", "--intelligence-base-url" }, "--intelligence-base-url needs the endpoint's URL")]
+    [Arguments(new[] { "--intelligence", "cohere", "--intelligence-base-url=" }, "--intelligence-base-url needs the endpoint's URL")]
+    [Arguments(new[] { "--intelligence", "cohere", "--intelligence-base-url", "  " }, "--intelligence-base-url needs the endpoint's URL")]
     public async Task Intelligence_flags_that_cannot_work_are_refused(string[] flags, string reason) {
         var (parsed, error) = LocalSetupArgs.Parse(["setup", "--local", "--no-prompt", .. flags], kcapUrlEnv: null, variable: _ => null);
 
