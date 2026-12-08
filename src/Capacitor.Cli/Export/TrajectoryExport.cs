@@ -1,5 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Recording;
 
@@ -53,9 +54,15 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         var protocol = new HashSet<(JsonObject, string)>();
         // Exporter-written keys that are only a location: their name stays, the recorded value still gets redacted.
         var written = new HashSet<(JsonObject, string)>();
-        // A GUID has two spellings, and an operator may list either: the file masks both, so a list made
-        // against one spelling still hides the other.
-        var supplied = values.SelectMany(Spellings).Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
+        // A session id has several spellings and the file writes the dashed one, so a list made against any
+        // spelling of this session still hides it. Recorded data keeps the exact text the operator listed.
+        var session = root is JsonObject trajectory ? AtifExporter.Text(trajectory, "session_id") : null;
+        var supplied = values.SelectMany(value => IsThisSession(value) ? Spellings(value) : [value])
+            .Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
+        // A listed value whose own credential fragment automatic masking replaces is still listed, in the
+        // form the masked text ends up holding.
+        var maskedValues = supplied.Select(value => SecretRedactor.RedactValue(value, keyIsSecret: false))
+            .OfType<string>().Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false);
 
@@ -95,20 +102,22 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             return [.. renamed.Select(pair => (pair.Original, pair.Key))];
         }
 
-        // A listed value is replaced before automatic masking, so a listed title that also carries a
-        // credential loses the whole listed value rather than only the credential inside it.
-        string RedactText(string text, bool secret) {
-            var replaced = Literal(text);
-            return SecretRedactor.RedactValue(replaced, secret) ?? replaced;
-        }
+        // Automatic masking decides on the recorded text, so a listed value that is a credential's label
+        // cannot hide the credential behind it. Whatever it leaves of a listed value is replaced next.
+        string RedactText(string text, bool secret) =>
+            Literal(SecretRedactor.RedactValue(text, secret) ?? text);
 
         string Literal(string text) {
             foreach (var value in supplied) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
+            foreach (var value in maskedValues) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
             return text;
         }
 
+        bool IsThisSession(string value) =>
+            session is not null && SessionIds.Canonical(value) == SessionIds.Canonical(session);
+
         static IEnumerable<string> Spellings(string value) => Guid.TryParse(value, out var guid)
-            ? new[] { guid.ToString("N"), guid.ToString("D") }
+            ? new[] { value, guid.ToString("N"), guid.ToString("D") }
             : new[] { value };
     }
 }

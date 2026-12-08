@@ -153,6 +153,32 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task Listed_credential_label_does_not_hide_the_credential_behind_it() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "claude", ["title"] = "password: hunter2plain" });
+        TrajectoryExport.Redact(result, ["password"]);
+        var title = result["extra"]!["kcap"]!["title"]!.GetValue<string>();
+        await Assert.That(title).DoesNotContain("hunter2plain");
+        await Assert.That(title).DoesNotContain("password");
+    }
+
+    [Test]
+    public async Task Listed_uppercase_guid_masks_the_dashed_session_id() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            sessionId: "5eed0001000040008000000000000001");
+        TrajectoryExport.Redact(result, ["5EED0001-0000-4000-8000-000000000001"]);
+        await Assert.That(result["session_id"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
+    }
+
+    [Test]
+    public async Task Listed_text_is_replaced_verbatim_where_it_was_recorded() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Order 5EED0001-0000-4000-8000-000000000001"}}]""",
+            sessionId: "5eed0001-0000-4000-8000-000000000001");
+        TrajectoryExport.Redact(result, ["5EED0001-0000-4000-8000-000000000001"]);
+        await Assert.That(result["steps"]![0]!["message"]!.GetValue<string>()).IsEqualTo("Order [REDACTED]");
+    }
+
+    [Test]
     public async Task Unlisted_credential_in_a_title_is_still_masked_automatically() {
         var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
             new JsonObject { ["vendor"] = "claude", ["title"] = "Rotate the ghp_012345678901234567890123456789012345 key" });
