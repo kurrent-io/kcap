@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using System.Text.Json;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
@@ -16,6 +17,8 @@ namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
 /// </summary>
 [ExcludeOn(OS.Windows)] // Unix-domain socket path
 public class DaemonSettingsIpcTests {
+    [TempConfigRoot] public required TempConfigRoot Config { get; init; }
+
     sealed record Harness(LocalControlServer Server, AgentOrchestrator Orchestrator, DaemonConfig Config, string SockPath);
 
     /// The server double is the test's own: the counting one for republish assertions, the
@@ -81,6 +84,21 @@ public class DaemonSettingsIpcTests {
         var frame = await FrameCodec.ReadAsync(s, ct);
         await Assert.That(frame!.Type).IsEqualTo(FrameType.DaemonStatus);
         return JsonSerializer.Deserialize(frame.Text, StatusIpcJsonContext.Default.DaemonStatusDto)!;
+    }
+
+    [Test]
+    public async Task A_put_is_refused_when_device_management_sets_max_agents() {
+        await RunAsync(new CaptureServerConnection(), async (h, ct) => {
+            h.Config.ConfigRoot = Config.Root;
+            h.Config.Profiles   = new ProfileContext(new(null, "default", null, null), new ProfileConfig());
+            Config.Manage("""{"profiles":{"default":{"daemon":{"max_agents":3}}}}""");
+            var before = h.Config.MaxConcurrentAgents;
+
+            var ack = await PutAsync(h, """{"max_agents":2}""", ct);
+
+            await Assert.That(ack).IsEqualTo(new DaemonSettingsAckDto(false, DaemonSettingsReasons.Managed, before));
+            await Assert.That(h.Config.MaxConcurrentAgents).IsEqualTo(before);
+        });
     }
 
     [Test]

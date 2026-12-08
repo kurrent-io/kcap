@@ -69,6 +69,11 @@ public record CwdRemap {
 }
 
 public record Profile {
+    /// <summary>The keys of this profile device management sets — empty for a profile read straight
+    /// from the user's file.</summary>
+    [JsonIgnore]
+    public ManagedProfileKeys ManagedKeys { get; init; } = ManagedProfileKeys.None;
+
     [JsonPropertyName("server_url")]
     public string? ServerUrl { get; init; }
 
@@ -149,7 +154,7 @@ public record Profile {
     /// in the spawn environment for headless agent CLIs (title generation,
     /// summaries, judges). Default <c>false</c> scrubs them so subscription
     /// auth (claude.ai / ChatGPT account) is used instead.
-    /// Override at runtime with <c>KCAP_USE_PROVIDER_API_KEY=1</c>.
+    /// Override at runtime with <c>KCAP_USE_PROVIDER_API_KEY=1</c>, unless device management sets it.
     /// </summary>
     [JsonPropertyName("use_provider_api_key")]
     public bool UseProviderApiKey { get; init; }

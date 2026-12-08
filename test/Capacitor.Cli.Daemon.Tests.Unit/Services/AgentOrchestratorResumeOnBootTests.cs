@@ -421,6 +421,7 @@ public class AgentOrchestratorResumeOnBootTests {
     [Arguments("disallowed")]
     [Arguments("intact")]
     public async Task An_in_place_directory_is_authorized_again_before_its_restart_resume(string change) {
+        Skip.When(OperatingSystem.IsWindows() && change == "replaced", "symlinks need a privilege on Windows");
         // Allowed as resolved, the form the entry records: a Mac's temp root is a symlink into /private.
         var allowed = ResolvedDirectory("own");
         var f = Build(new ResumableFactory { PtyStyle = true }, c => c.AllowedRepoPaths = [.. c.AllowedRepoPaths, allowed]);

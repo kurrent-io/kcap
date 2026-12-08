@@ -44,11 +44,26 @@ public class LocalIntelligenceArgsTests {
     [Arguments(new[] { "status", "--daily-limit", "5" }, "takes only --json")]
     [Arguments(new[] { "status", "--import-outcomes" }, "takes only --json")]
     [Arguments(new[] { "status", "claude" }, "takes only --json")]
+    [Arguments(new[] { "status", "--base-url", "https://cohere.internal" }, "takes only --json")]
+    [Arguments(new[] { "anthropic", "--base-url", "https://cohere.internal" }, "runs on your own endpoint: cohere")]
+    [Arguments(new[] { "claude", "--base-url=https://cohere.internal" }, "runs on your own endpoint: cohere")]
+    [Arguments(new[] { "cohere", "--base-url" }, "--base-url needs the endpoint's URL")]
+    [Arguments(new[] { "cohere", "--base-url=" }, "--base-url needs the endpoint's URL")]
     public async Task Anything_else_is_refused(string[] argv, string reason) {
         var (args, error) = LocalIntelligenceArgs.Parse(argv);
 
         await Assert.That(args).IsNull();
         await Assert.That(error).Contains(reason);
+    }
+
+    [Test]
+    [Arguments("--base-url", " https://cohere.internal ")]
+    [Arguments("--base-url= https://cohere.internal ", null)]
+    public async Task Cohere_takes_its_own_endpoint(string flag, string? value) {
+        var (args, error) = LocalIntelligenceArgs.Parse(value is null ? ["cohere", flag] : ["cohere", flag, value]);
+
+        await Assert.That(error).IsNull();
+        await Assert.That(args!.BaseUrl).IsEqualTo("https://cohere.internal");
     }
 
     [Test]

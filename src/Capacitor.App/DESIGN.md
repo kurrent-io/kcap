@@ -105,3 +105,7 @@ Map marks use the virtualizer's row positions and sit where their turn starts, s
 Turn marks use a quieter neutral ink than the viewport pill's rim, while the mark under the pointer keeps its size and takes primary text ink, so it stays inside the viewport pill. Higher contrast strengthens the track, marks and viewport rim and degrades the glass surfaces to opaque cards. The capsule sits inset from the pane's edge, clear of the work inspector's resize handle. In Modern that handle is centred in the gap between the islands; in Classic its rule stays on the boundary while its grab area keeps to the inspector side, so the transcript's scrollbar keeps its own pointer target.
 
 The standard transcript scrollbar follows the system’s visibility preference. macOS uses the preferred AppKit scroller style, Windows uses the user’s automatic hiding setting, and GNOME uses its overlay-scrolling preference. Returning to the app refreshes that choice.
+
+## Work-context focus
+
+Keep a keyboard path back to Details as the inspector fits, collapses or reopens. If focus is inside a pane that must hide, move it to the visible Details control. Opening that control puts focus on the inspector's Hide details action.

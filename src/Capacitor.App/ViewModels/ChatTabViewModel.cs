@@ -433,6 +433,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     const string InterruptedStatus = "Interrupted";
 
+    /// The card standing in for the composer marks a session no restart resumed the way its status
+    /// badge does, so the reason under the transcript reads as the same state.
+    public bool ComposerHintIsInterrupted => NotResumed;
+
     /// The empty-chat offer sits over the messages, so a chat with history has this one beside the
     /// activity row's warning instead.
     public bool ShowsActivityTerminalOffer => ShowTerminal is not null && LaunchPromptUnsent && !ShowsTerminalMenu;
@@ -448,6 +452,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         this.RaisePropertyChanged(nameof(EmptyState));
         this.RaisePropertyChanged(nameof(ShowsEmptyState));
         this.RaisePropertyChanged(nameof(ComposerHint));
+        this.RaisePropertyChanged(nameof(ComposerHintIsInterrupted));
         this.RaisePropertyChanged(nameof(ShowsComposerBand));
     }
 
