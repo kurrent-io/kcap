@@ -247,6 +247,32 @@ public class AgentDirectoryTests {
         await Assert.That(dir.IsProvenLocalTwin("mod-1")).IsFalse();
     }
 
+    /// The registry carries no turn verdict, so the row standing for an attached agent takes the one its daemon reports,
+    /// turn by turn; another daemon's agent of the same id is a different session and takes nothing.
+    [Test]
+    public async Task An_attached_agents_registry_row_carries_the_turn_its_daemon_reports() {
+        var (local, remote, _, dir) = Build();
+        using var _d = dir;
+        local.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap());
+        local.StatusSubject.OnNext(new(AttachState.Connected, null, ["status/1"]));
+        static AgentStatusDto Steered(bool? awaitingInput) => new(
+            "mod-1", "attached", "claude", null, "Running", null, null, null, DateTime.UnixEpoch, null, null,
+            HasTerminal: false, SessionId: "s1", AwaitingInput: awaitingInput);
+        local.Agents.AddOrUpdate(Steered(awaitingInput: false));
+        remote.DaemonsSubject.OnNext([TwinDaemon]);
+        remote.Cache.AddOrUpdate(Remote("mod-1", daemon: "daemon-a", sessionId: "s1") with { Attached = true });
+
+        await Assert.That(dir.Rows.Lookup("remote:mod-1").Value.AwaitingInput).IsFalse();
+
+        local.Agents.AddOrUpdate(Steered(awaitingInput: true));
+
+        await Assert.That(dir.Rows.Lookup("remote:mod-1").Value.AwaitingInput).IsTrue();
+
+        remote.Cache.AddOrUpdate(Remote("mod-1", daemon: "elsewhere", sessionId: "s2") with { Attached = true });
+
+        await Assert.That(dir.Rows.Lookup("remote:mod-1").Value.AwaitingInput).IsNull();
+    }
+
     /// The registry lists a killed daemon's agents live until the server notices the disconnect. With the twin
     /// neither serving nor starting, its rows read as not running, and only its rows: another daemon's agents are live.
     [Test]

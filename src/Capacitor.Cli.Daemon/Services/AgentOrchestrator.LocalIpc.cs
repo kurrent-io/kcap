@@ -109,14 +109,15 @@ internal partial class AgentOrchestrator {
 
         return [
             .. live, .. ledger.Where(l => !listed.Contains(l.Entry.AgentId)).Select(l => LedgerStatusRow(l.Entry, l.Status)),
-            .. (_attachments?.Live ?? []).Select(AttachedStatusRow)
+            .. (_attachments?.Live ?? []).Select(a => AttachedStatusRow(a, _attachments!.RuntimeOf(a.AgentId)?.AwaitingInput))
         ];
     }
 
     /// <summary>No repository, worktree or terminal: the daemon knows the session and nothing it would host.</summary>
-    static AgentStatusDto AttachedStatusRow(ModAttachmentRecord attached) => new(
+    static AgentStatusDto AttachedStatusRow(ModAttachmentRecord attached, bool? awaitingInput) => new(
         attached.AgentId, AttachedKind, "claude", null, "Running", null, null, null, attached.AttachedAt.UtcDateTime, null, null,
-        HasTerminal: false, SessionId: SessionIds.Canonical(attached.SessionId), TranscriptFormat: TranscriptFormats.Vendor);
+        HasTerminal: false, SessionId: SessionIds.Canonical(attached.SessionId), AwaitingInput: awaitingInput,
+        TranscriptFormat: TranscriptFormats.Vendor);
 
     /// <summary>The session the server files the agent under: the one it was launched or resumed into, else
     /// the ACP session its runtime opened. Null until the agent has one.</summary>
