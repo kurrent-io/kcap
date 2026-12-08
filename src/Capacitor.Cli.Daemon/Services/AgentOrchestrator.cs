@@ -1302,15 +1302,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     /// The bridge's attributed turn-boundary verdict for a PTY-hosted agent, whose runtime cannot
     /// attest its own turns. Lands on the live agent's clock; an id the daemon does not hold
-    /// (torn down since the hook fired) is dropped. Either verdict of the agent's own proves a prompt reached it. A child's
-    /// verdict moves the wait alone, as a hint the agent is busy: it is no turn of the agent's, so it confirms no prompt and
-    /// clears no soft session end. It does not track the child: Codex children have no liveness relay.
-    void HandleInputWait(string agentId, bool waiting, bool fromSubagent) {
+    /// (torn down since the hook fired) is dropped. Either verdict proves a prompt reached it.
+    void HandleInputWait(string agentId, bool waiting) {
         if (!_agents.TryGetValue(agentId, out var agent)) return;
 
-        agent.ActivityClock.SetAwaitingInput(waiting, attestsTurn: !fromSubagent);
-
-        if (fromSubagent) return;
+        agent.ActivityClock.SetAwaitingInput(waiting);
 
         var unconfirmed = agent.Runtime.LaunchPromptUnconfirmed;
         agent.Runtime.NoteTurnRelayed();
