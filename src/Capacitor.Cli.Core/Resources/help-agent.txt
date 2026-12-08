@@ -69,11 +69,11 @@ Review and flow agents:
   `stop` refuses unless you pass --force.
 
 Attached sessions:
-  A Claude Code session you run in your own terminal and steer from the web
-  (KIND `attached`, see `kcap daemon steering`) is steered by the daemon but
-  not hosted by it. `stop` disconnects steering from it and leaves the session
-  running in its terminal; `stop --all` leaves it alone unless you pass
-  --force.
+  A Claude Code session you run in your own terminal or in the Claude desktop
+  app and steer from the web (KIND `attached`, see `kcap daemon steering`) is
+  steered by the daemon but not hosted by it. `stop` disconnects steering from
+  it and leaves the session running; `stop --all` leaves it alone unless you
+  pass --force.
 
 Daemon restarts:
   A daemon restart stops the agents and the new daemon resumes them under the

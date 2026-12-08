@@ -46,13 +46,13 @@ public class AgentCommandStopTests {
     public async Task Stopping_an_attached_session_reads_as_disconnecting_steering() {
         var one = await StopAsync("one", [List, LocalFrame.StopAck($"{Steered}\tstopped")], Steered);
 
-        await Assert.That(one).IsEqualTo($"Disconnected steering from {Steered}. Its Claude Code session keeps running in its terminal.\n");
+        await Assert.That(one).IsEqualTo($"Disconnected steering from {Steered}. Its Claude Code session keeps running.\n");
 
         var all = await StopAsync("all", [List, LocalFrame.StopAck($"{Hosted}\tstopped")], "--all", "-y");
 
         await Assert.That(all).Contains($"  • {Hosted}  /r1");
         await Assert.That(all).Contains(
-            "Leaving 1 steered terminal session(s) alone — pass --force to disconnect steering from them; "
+            "Leaving 1 steered session(s) alone — pass --force to disconnect steering from them; "
           + "their Claude Code sessions keep running:");
         await Assert.That(all).Contains($"  • {Steered}\n");
         await Assert.That(all).Contains($"Stopped {Hosted}.");
@@ -62,8 +62,8 @@ public class AgentCommandStopTests {
         var forced = await StopAsync("forced",
             [List, LocalFrame.StopAck($"{Hosted}\tstopped"), LocalFrame.StopAck($"{Steered}\tstopped")], "--all", "-y", "--force");
 
-        await Assert.That(forced).Contains("Will disconnect steering from 1 terminal session(s); their Claude Code sessions keep running:");
-        await Assert.That(forced).Contains($"Disconnected steering from {Steered}. Its Claude Code session keeps running in its terminal.");
+        await Assert.That(forced).Contains("Will disconnect steering from 1 session(s); their Claude Code sessions keep running:");
+        await Assert.That(forced).Contains($"Disconnected steering from {Steered}. Its Claude Code session keeps running.");
         await Assert.That(forced).Contains($"Stopped {Hosted}.");
         await Assert.That(forced).DoesNotContain("review agent");
         await Assert.That(forced).DoesNotContain($"Stopped {Steered}");
@@ -86,7 +86,7 @@ public class AgentCommandStopTests {
         await Assert.That(output.Overlapped).IsFalse();
         await Assert.That(output.ToString()).Contains($"\nStopped {Hosted}.\n");
         await Assert.That(output.ToString()).Contains(
-            $"\nDisconnected steering from {Steered}. Its Claude Code session keeps running in its terminal.\n");
+            $"\nDisconnected steering from {Steered}. Its Claude Code session keeps running.\n");
     }
 
     [Test]
@@ -95,7 +95,7 @@ public class AgentCommandStopTests {
             "--all", "-y");
 
         await Assert.That(text).IsEqualTo(
-            "No agents to stop. 1 steered terminal session(s) left alone — pass --force to disconnect steering from them; "
+            "No agents to stop. 1 steered session(s) left alone — pass --force to disconnect steering from them; "
           + "their Claude Code sessions keep running.\n");
     }
 
@@ -107,7 +107,7 @@ public class AgentCommandStopTests {
         await Assert.That(await Command(input).HandleAsync(["agent", "stop", "--all", "--force", "--daemon", "ask"], baseUrl: null)).IsEqualTo(0);
 
         await Assert.That(Out.ToString()).Contains(
-            "Will disconnect steering from 1 terminal session(s); their Claude Code sessions keep running:\n"
+            "Will disconnect steering from 1 session(s); their Claude Code sessions keep running:\n"
           + $"  • {Steered}\n"
           + "Stop 1 and disconnect steering from 1? [y/N] Cancelled.");
         await Assert.That(Out.ToString()).DoesNotContain("Disconnected");

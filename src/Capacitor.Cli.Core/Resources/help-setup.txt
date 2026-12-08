@@ -126,7 +126,7 @@ Options:
   --daemon-name <name>        Daemon name. With --no-prompt, a name another
                               machine's daemon holds fails (exit 1); otherwise it is the
                               prompt's suggestion, moved to a free variant if held
-  --steering <on|off>         Answer the terminal steering question. On runs
+  --steering <on|off>         Answer the steering question. On runs
                               `kcap daemon steering on` for this daemon once its
                               service is up, which installs the kcap-steering
                               Claude Code plugin the first time, wherever kcap's
@@ -316,8 +316,7 @@ changes.
                                         grok_bot.record true)
   Keep provider API keys                --use-provider-api-key  kept
   Daemon name                           --daemon-name           suggested
-  Turn on terminal steering (not on     --steering              as it stands
-  Windows)
+  Turn on steering (not on Windows)     --steering              as it stands
   Import past sessions                  --skip-import           yes***
   Which projects to import              --skip-import-repo,     every one***
                                         --skip-import-folder
@@ -462,7 +461,7 @@ the machine keeps one daemon; one that belongs to another profile, or whose
 daemon is busy, or any when the new name already had a service, is left in
 place, as it is on Linux, and setup prints the `kcap daemon service uninstall
 --name` command that removes it. With the service up, and kcap's Claude Code
-plugin installed, it then asks whether to turn on terminal steering,
+plugin installed, it then asks whether to turn on steering,
 suggesting steering as it stands (no unless it is on): a yes runs `kcap daemon
 steering on` for this daemon, which installs the kcap-steering Claude Code
 plugin the first time, and a no while it is on runs `kcap daemon steering off`.
