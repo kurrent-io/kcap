@@ -187,13 +187,19 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     bool _localOnAppServer = true;
     readonly SerialDisposable _rebind = new();
 
-    /// null = the launcher pane shows; non-null = that session's workspace,
-    /// local or remote. Exactly one at a time, and this VM owns it: every swap starts the outgoing
-    /// one's tracked teardown.
+    /// null = the launcher pane shows; non-null = that session's workspace, local or remote, in the
+    /// active pane. This VM owns it: a swap starts the outgoing one's tracked teardown unless the
+    /// outgoing one stays open beside it.
     public ISessionWorkspace? CurrentWorkspace {
         get;
         private set => this.RaiseAndSetIfChanged(ref field, value);
     }
+
+    readonly List<ISessionWorkspace> _besides = [];
+
+    /// Workspaces open in panes beside the active one. They stay attached, but only the current one is
+    /// watched for its session ending or moving lanes: a pane catches up when it is activated.
+    public IReadOnlyList<ISessionWorkspace> Besides => _besides;
 
     /// The session id of the open workspace, null while none is open or its session is unknown.
     public IObservable<string?> OpenSessionId => Observable.Switch(this.WhenAnyValue(x => x.CurrentWorkspace)
@@ -925,6 +931,12 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
             return true;
         }
 
+        if (_besides.Find(beside => beside.AgentId == agentId && !Superseded(beside, lane)) is { } shown) {
+            ActivateWorkspace(shown);
+            if (revealInRail) Rail?.NotifySessionOpened(agentId, lane);
+            return true;
+        }
+
         ISessionWorkspace? next = lane switch {
             AgentOrigin.Remote => _remoteFactory?.Invoke(agentId),
             AgentOrigin.Server => _serverFactory?.Invoke(agentId),
@@ -935,6 +947,39 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         SwapTo(next);
         if (revealInRail) Rail?.NotifySessionOpened(agentId, lane);
         return true;
+    }
+
+    /// Opens the session in a pane of its own, keeping the current workspace open in its pane.
+    /// False, with nothing kept, when the session is already the current one or does not open.
+    public bool OpenSessionBeside(string agentId, AgentOrigin origin) {
+        if (CurrentWorkspace is not { } open) return OpenSession(agentId, origin);
+        _besides.Add(open);
+        if (OpenSession(agentId, origin) && !ReferenceEquals(CurrentWorkspace, open)) return true;
+        _besides.Remove(open);
+        return false;
+    }
+
+    /// Makes a workspace open in another pane the current one. The one it replaces is not torn down:
+    /// it stays open in its own pane. Not recorded in the history: the place left is still on screen.
+    public void ActivateWorkspace(ISessionWorkspace workspace) {
+        if (_shutdownLatched || _navigation.ShutdownLatched || !_besides.Remove(workspace)) return;
+        if (CurrentWorkspace is { } open) _besides.Add(open);
+        SwapTo(workspace);
+    }
+
+    /// The open workspace, current or beside it, that opening this row would show.
+    public ISessionWorkspace? OpenWorkspaceFor(string agentId, AgentOrigin origin) =>
+        (CurrentWorkspace is { } open ? _besides.Prepend(open) : _besides)
+            .FirstOrDefault(workspace => workspace.AgentId == agentId && !Superseded(workspace, origin));
+
+    /// A pane closed: the workspace it held beside the current one is torn down.
+    public void ReleaseWorkspace(ISessionWorkspace workspace) {
+        if (_besides.Remove(workspace)) _trackTeardown(workspace.TeardownAsync);
+    }
+
+    void ReleaseBesides() {
+        foreach (var beside in _besides) _trackTeardown(beside.TeardownAsync);
+        _besides.Clear();
     }
 
     public void OpenSessionPullRequest(string agentId, AgentOrigin origin, PullRequestSubjectDto? subject = null) {
@@ -979,11 +1024,13 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     (NavigationEntry Entry, int Generation)? _parked;
 
     /// Hide-to-tray: releases the workspace as CloseWorkspace does, but remembers the session and its
-    /// tab for RestoreParkedWorkspace. The pin stays, since a session opened from search may have no
-    /// rail row without it. A repeated park with nothing open keeps what the first one remembered.
+    /// tab for RestoreParkedWorkspace. The panes beside it are released and not remembered. The pin
+    /// stays, since a session opened from search may have no rail row without it. A repeated park
+    /// with nothing open keeps what the first one remembered.
     public void ParkWorkspace() {
         if (_shutdownLatched || _navigation.ShutdownLatched) return;
         var parked = CurrentWorkspace is { } open ? EntryFor(open) : _parked?.Entry;
+        ReleaseBesides();
         SwapTo(null);
         _parked = parked is not null ? (parked, _navigation.Generation) : null;
     }
@@ -1099,6 +1146,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         if (_shutdownLatched) return;
         _shutdownLatched = true;
         var live = CurrentWorkspace;
+        ReleaseBesides();
         CurrentWorkspace = null;
         _rebind.Disposable = Disposable.Empty;
         _handoff.Disposable = Disposable.Empty;
@@ -1112,7 +1160,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         CurrentWorkspace = next;
         if (Rail is not null) Rail.SelectedSessionKey = KeyOf(next);
         _navigation.Bump();
-        if (outgoing is not null) _trackTeardown(outgoing.TeardownAsync);
+        if (outgoing is not null && !_besides.Contains(outgoing)) _trackTeardown(outgoing.TeardownAsync);
         _handoff.Disposable = Disposable.Empty;
         // Last, so a watch that fires synchronously on its first element cannot have the swap it
         // caused overwritten by the arming that is still returning.

@@ -67,6 +67,12 @@
                             ToolTip.Tip="Show details" AutomationProperties.Name="Show details">
                         <views:AppIcon Kind="PanelRightOpen" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
                     </Button>
+                    <Button x:Name="ClosePaneButton" Classes="kcapGhost kcapIcon"
+                            IsVisible="{Binding $parent[views:SessionPane].IsSplit, FallbackValue=False}"
+                            Command="{Binding $parent[views:SessionPane].CloseCommand, FallbackValue={x:Null}}"
+                            ToolTip.Tip="Close pane" AutomationProperties.Name="Close pane">
+                        <views:AppIcon Kind="X" Size="14" Foreground="{StaticResource KcapMutedBrush}" />
+                    </Button>
                 </StackPanel>
             </Grid>
             </Border>

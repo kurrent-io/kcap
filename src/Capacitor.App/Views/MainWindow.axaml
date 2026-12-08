@@ -88,22 +88,15 @@
                             </Border>
                         </Border>
 
-                        <ContentControl x:Name="WorkspaceHost" Content="{Binding CurrentWorkspace}">
-                            <ContentControl.IsVisible>
+                        <!-- The session panes, split side by side or stacked; laid out in MainWindow.Panes. -->
+                        <Decorator x:Name="PaneArea">
+                            <Decorator.IsVisible>
                                 <MultiBinding Converter="{x:Static BoolConverters.And}">
                                     <Binding Path="CurrentWorkspace" Converter="{x:Static ObjectConverters.IsNotNull}" />
                                     <Binding Path="!IsSearchOpen" />
                                 </MultiBinding>
-                            </ContentControl.IsVisible>
-                            <ContentControl.DataTemplates>
-                                <views:RetainedViewTemplate x:DataType="vm:WorkspaceViewModel">
-                                    <views:WorkspaceView />
-                                </views:RetainedViewTemplate>
-                                <views:RetainedViewTemplate x:DataType="vm:RemoteSessionViewModel">
-                                    <views:RemoteSessionView />
-                                </views:RetainedViewTemplate>
-                            </ContentControl.DataTemplates>
-                        </ContentControl>
+                            </Decorator.IsVisible>
+                        </Decorator>
 
                         <views:SessionSearchView x:Name="SearchCover" IsVisible="{Binding IsSearchOpen}" />
 

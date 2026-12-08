@@ -195,6 +195,70 @@ public class WorkspaceNavigationTests {
         });
     }
 
+    /// A session opened in a pane of its own leaves the workspace it displaces attached, beside it.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_session_opened_beside_keeps_the_current_workspace_open() {
+        await RunOnUiAsync(async () => {
+            var nav = NewNav();
+            await OpenAttachedAsync(nav, "a1");
+            var first = nav.Vm.CurrentWorkspace;
+            nav.Daemon.Agents.AddOrUpdate(Agent("a2"));
+
+            var opened = nav.Vm.OpenSessionBeside("a2", AgentOrigin.Local);
+
+            await Assert.That(opened).IsTrue();
+            await Assert.That(nav.Vm.CurrentWorkspace?.AgentId).IsEqualTo("a2");
+            await Assert.That(nav.Vm.Besides).IsEquivalentTo([first!]);
+            await Assert.That(nav.Tracker.Registered).IsEmpty();
+        });
+    }
+
+    /// Opening a session already open in another pane activates that workspace: no second attach is
+    /// built, and the one it replaces stays open in its pane.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Opening_a_session_open_beside_activates_its_workspace() {
+        await RunOnUiAsync(async () => {
+            var nav = NewNav();
+            await OpenAttachedAsync(nav, "a1");
+            var first = nav.Vm.CurrentWorkspace;
+            nav.Daemon.Agents.AddOrUpdate(Agent("a2"));
+            nav.Vm.OpenSessionBeside("a2", AgentOrigin.Local);
+            var second = nav.Vm.CurrentWorkspace;
+
+            nav.Vm.OpenSession("a1");
+
+            await Assert.That(nav.Vm.CurrentWorkspace).IsSameReferenceAs(first);
+            await Assert.That(nav.Vm.Besides).IsEquivalentTo([second!]);
+            await Assert.That(nav.Opened).IsEquivalentTo(["a1", "a2"]);
+            await Assert.That(nav.Tracker.Registered).IsEmpty();
+        });
+    }
+
+    /// A workspace beside the current one is torn down when its pane closes, and every one of them
+    /// when the window hides to the tray.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_workspace_beside_is_torn_down_when_its_pane_goes(bool park) {
+        await RunOnUiAsync(async () => {
+            var nav = NewNav();
+            await OpenAttachedAsync(nav, "a1");
+            var first = nav.Vm.CurrentWorkspace!;
+            nav.Daemon.Agents.AddOrUpdate(Agent("a2"));
+            nav.Vm.OpenSessionBeside("a2", AgentOrigin.Local);
+
+            if (park) nav.Vm.ParkWorkspace();
+            else nav.Vm.ReleaseWorkspace(first);
+
+            await Assert.That(nav.Vm.Besides).IsEmpty();
+            await Assert.That(nav.Tracker.Registered.Count).IsEqualTo(park ? 2 : 1);
+            await Assert.That(nav.Vm.CurrentWorkspace?.AgentId).IsEqualTo(park ? null : "a2");
+        });
+    }
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task A_session_already_ended_when_opened_stays_open() {

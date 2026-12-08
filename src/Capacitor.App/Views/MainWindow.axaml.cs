@@ -111,7 +111,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
     WindowNotificationManager? _notifications;
     IDisposable? _notifierSubscription;
 
-    PullRequestContextViewModel? _foregroundPullRequests;
+    HashSet<PullRequestContextViewModel> _foregroundPullRequests = [];
 
     /// Assigned by App.BuildAndShowMainWindow — the SAME IAppNotifier instance
     /// AgentActionService pushes into, so the toast overlay and stderr mirroring are always in
@@ -206,6 +206,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     public MainWindow() {
         InitializeComponent();
+        BindPanes();
         PaneCycle.Attach(this);
         WindowControls.Spacing = RailClearance.Spacing;
         RailToggleButton.Margin = new Thickness(0, 0, RailClearance.ToggleGap - RailClearance.Spacing, 0);
@@ -281,6 +282,7 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
                         : vm.WhenAnyValue(x => x.CurrentWorkspace)))
                 .Subscribe(workspace => {
                     if (workspace is null) Dispatcher.UIThread.Post(LauncherView.FocusComposer, DispatcherPriority.Loaded);
+                    SyncPanes();
                     UpdateWorkspaceVisibility();
                 })
                 .DisposeWith(disposables);
@@ -554,6 +556,8 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
     // property is the one signal that tracks on-screen state across a hide/reopen cycle.
     protected override void OnPropertyChanged(AvaloniaPropertyChangedEventArgs change) {
         base.OnPropertyChanged(change);
+        // A hide-to-tray releases the panes beside the current one even when no workspace is open.
+        if (change.Property == IsVisibleProperty) SyncPanes();
         // DataContextProperty too — defensive: production always assigns DataContext before the
         // first Show(), but this keeps the check correct even if a caller (a test) does it the
         // other way around.
@@ -563,14 +567,11 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
 
     // Visibility, never keyboard focus, keeps a PR reader's access lease renewed beside another app.
     void UpdateWorkspaceVisibility() {
-        if (DataContext is MainWindowViewModel vm) {
-            var pullRequests = vm.CurrentWorkspace?.PullRequests;
-            if (_foregroundPullRequests != pullRequests) _foregroundPullRequests?.SetForeground(false);
-            _foregroundPullRequests = pullRequests;
-            pullRequests?.SetForeground(IsVisible && WindowState != WindowState.Minimized);
-        } else {
-            _foregroundPullRequests?.SetForeground(false);
-            _foregroundPullRequests = null;
-        }
+        HashSet<PullRequestContextViewModel> shown = DataContext is MainWindowViewModel { CurrentWorkspace: not null }
+            ? [.. _panes.Select(pane => pane.Workspace?.PullRequests).OfType<PullRequestContextViewModel>()]
+            : [];
+        foreach (var gone in _foregroundPullRequests.Except(shown)) gone.SetForeground(false);
+        _foregroundPullRequests = shown;
+        foreach (var pullRequests in shown) pullRequests.SetForeground(IsVisible && WindowState != WindowState.Minimized);
     }
 }
