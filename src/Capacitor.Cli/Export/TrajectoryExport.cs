@@ -52,6 +52,10 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
 
     static readonly string[] SpellableSlots = ["N", "D", "B", "P", "X"];
 
+    /// Values that name a tool call. A reference masked into another call's id breaks the file, so these
+    /// take the operator's exact text where the session and trajectory ids may take any spelling.
+    static readonly HashSet<string> CallReferenceKeys = new(StringComparer.Ordinal) { "tool_call_id", "source_call_id" };
+
     internal static void Redact(JsonNode root, IReadOnlyList<string> values) {
         var protocol = new HashSet<(JsonObject, string)>();
         // Exporter-written keys that are only a location: their name stays, the recorded value still gets redacted.
@@ -60,6 +64,8 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         // spelling of this session still hides it. A property name keeps only the text the operator wrote,
         // since a generated spelling could collide with a key that is already recorded.
         var session = root is JsonObject trajectory ? AtifExporter.Text(trajectory, "session_id") : null;
+        // A reference is compared by other references, so it takes the operator's text only: a generated
+        // spelling could collapse two recorded ids into one masked id.
         var listed = values.Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
         var supplied = listed.SelectMany(value => IsThisSession(value) ? Spellings(value) : [value])
             .Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
@@ -81,12 +87,13 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
                 foreach (var (original, key) in RenameKeys(obj)) {
                     if (protocol.Contains((obj, key))) continue;
                     var secret = inSecret || SecretRedactor.IsSecretKey(original);
-                    if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = RedactText(text, secret);
+                    var needles = CallReferenceKeys.Contains(original) ? listed : supplied;
+                    if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = RedactText(text, secret, needles);
                     else if (obj[key] is { } child) RedactNode(child, secret);
                 }
             } else if (current is JsonArray array) {
                 for (var i = 0; i < array.Count; i++) {
-                    if (array[i] is JsonValue value && value.TryGetValue<string>(out var text)) array[i] = RedactText(text, inSecret);
+                    if (array[i] is JsonValue value && value.TryGetValue<string>(out var text)) array[i] = RedactText(text, inSecret, supplied);
                     else if (array[i] is { } child) RedactNode(child, inSecret);
                 }
             }
@@ -105,18 +112,18 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         // Automatic masking decides on the recorded text, so a listed value that is a credential's own label
         // cannot hide the credential behind it. Where a listed value and a credential cover overlapping
         // text, neither survives a replacement of its own, so both ranges are masked over the recorded text.
-        string RedactText(string text, bool secret) {
+        string RedactText(string text, bool secret, IReadOnlyList<string> needles) {
             var masked = SecretRedactor.RedactValue(text, secret) ?? text;
-            if (masked == text || secret) return Replace(masked, supplied);
-            var listedSpans = Occurrences(text, supplied);
+            if (masked == text || secret) return Replace(masked, needles);
+            var listedSpans = Occurrences(text, needles);
             if (listedSpans.Count == 0) return masked;
             var secretSpans = SecretRedactor.SecretSpans(text);
-            if (!listedSpans.Any(listed => secretSpans.Any(secretSpan => Overlaps(listed, secretSpan))))
-                return Replace(masked, supplied);
+            if (!listedSpans.Any(covered => secretSpans.Any(secretSpan => Overlaps(covered, secretSpan))))
+                return Replace(masked, needles);
             // Masking one credential can expose the boundary a later rule needs, so the fallback keeps
-            // masking over its own output until nothing new shows.
+            // masking over its own output until it stops finding anything, as the sequential pass would.
             var fallback = Mask(text, listedSpans, secretSpans);
-            for (var pass = 0; pass < 3; pass++) {
+            for (var pass = 0; pass < 8; pass++) {
                 var exposed = SecretRedactor.SecretSpans(fallback);
                 if (exposed.Count == 0) break;
                 fallback = Mask(fallback, [], exposed);

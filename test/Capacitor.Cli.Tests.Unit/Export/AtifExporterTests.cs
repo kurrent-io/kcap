@@ -228,6 +228,20 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task A_session_spelling_does_not_rewrite_a_tool_call_id() {
+        var result = Export("""
+            [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[
+              {"call_id":"5eed0001-0000-4000-8000-000000000001","tool_name":"Read"},
+              {"call_id":"5eed0001000040008000000000000001","tool_name":"Read"}]}}]
+            """, sessionId: "5eed0001-0000-4000-8000-000000000001");
+        TrajectoryExport.Redact(result, ["5eed0001-0000-4000-8000-000000000001"]);
+        var calls = (JsonArray)result["steps"]![0]!["tool_calls"]!;
+        await Assert.That(calls[0]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
+        await Assert.That(calls[1]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("5eed0001000040008000000000000001");
+        await Assert.That(() => AtifIntegrity.Validate(result)).ThrowsNothing();
+    }
+
+    [Test]
     public async Task Listed_uppercase_guid_masks_the_dashed_session_id() {
         var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
             sessionId: "5eed0001000040008000000000000001");
