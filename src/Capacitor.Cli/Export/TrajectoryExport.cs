@@ -75,8 +75,9 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         // the session part takes the spellings, so two siblings stay two ids.
         var sessionOnly = listed.Where(IsThisSession).SelectMany(Spellings)
             .Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
-        var sessionPrefixes = sessionOnly.Select(value => value + ":").OrderByDescending(value => value.Length)
-            .Concat(sessionOnly).ToArray();
+        var trajectoryNeedles = sessionOnly.Select(value => value + ":").OrderByDescending(value => value.Length)
+            .Concat(sessionOnly).Concat(listed).Distinct(StringComparer.Ordinal)
+            .OrderByDescending(value => value.Length).ToArray();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false, supplied);
 
@@ -95,8 +96,10 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
                 foreach (var (original, key) in RenameKeys(obj)) {
                     if (protocol.Contains((obj, key))) continue;
                     var secret = inSecret || SecretRedactor.IsSecretKey(original);
+                    // Only a trajectory root carries the exporter's identity fields; a recorded argument of
+                    // the same name is customer text and takes the operator's values as written.
                     var keyed = OpaqueIdKeys.Contains(original) ? listed
-                        : original == "trajectory_id" ? sessionPrefixes
+                        : original == "trajectory_id" && obj["steps"] is not null ? trajectoryNeedles
                         : supplied;
                     if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = RedactText(text, secret, keyed);
                     else if (obj[key] is { } child) RedactNode(child, secret, keyed);

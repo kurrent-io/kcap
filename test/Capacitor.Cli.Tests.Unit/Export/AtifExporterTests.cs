@@ -238,6 +238,16 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task A_recorded_argument_named_trajectory_id_takes_the_operator_values() {
+        var result = Export("""
+            [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Tag","arguments":{"trajectory_id":"Alice Example"}}]}}]
+            """);
+        TrajectoryExport.Redact(result, ["Alice Example"]);
+        var arguments = result["steps"]![0]!["tool_calls"]![0]!["arguments"]!;
+        await Assert.That(arguments["trajectory_id"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
+    }
+
+    [Test]
     public async Task A_session_spelling_does_not_rewrite_a_tool_call_id() {
         var result = Export("""
             [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[
