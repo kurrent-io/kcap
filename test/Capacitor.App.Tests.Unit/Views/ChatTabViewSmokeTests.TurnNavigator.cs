@@ -846,6 +846,50 @@ public partial class ChatTabViewSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public Task The_composer_holds_still_under_the_transcript_column_when_the_navigator_appears() => RunOnUiAsync(async () => {
+        var host = new Host(marks: false);
+        try {
+            // Wide enough that the column is its share of the transcript rather than its minimum width.
+            host.Window.Width = 1400;
+            host.Settle();
+            var find = host.View.FindControl<Control>("FindBar")!;
+            var jump = host.View.FindControl<Button>("JumpToLatest")!;
+            var floatingWithout = (find.Margin, jump.Margin);
+            TurnPreview(true);
+            var path = Tmp.CreateFile("first-turns.jsonl", "");
+            await host.LoadAsync(path);
+            host.Settle();
+            var navigator = Navigator(host.View);
+            await Assert.That(navigator.IsVisible).IsFalse();
+            var composer = host.View.FindControl<Grid>("ComposerColumn")!;
+            Rect Placed(Control control) => new(control.TranslatePoint(default, host.Window)!.Value, control.Bounds.Size);
+            var before = Placed(composer);
+            var laneBefore = host.View.LaneWidth;
+
+            await host.AppendLinesAndTickAsync(path, UserLine.Replace("hello", "First"), AssistantLinkLine,
+                UserLine.Replace("hello", "Second"), AssistantLinkLine);
+            host.Settle();
+            await Assert.That(navigator.IsVisible).IsTrue();
+            await Assert.That(Placed(composer)).IsEqualTo(before);
+            await Assert.That(host.View.LaneWidth).IsEqualTo(laneBefore);
+            // The composer is centred under the transcript column, which the navigator's gutter narrows.
+            var items = Placed(host.View.FindControl<ItemsControl>("ChatItems")!);
+            await Assert.That(Placed(composer).Center.X).IsEqualTo(items.Center.X).Within(1);
+
+            // Turned off, the navigator gives the pane back to the transcript, the composer and the floating controls.
+            TurnPreview(false);
+            host.Settle();
+            var pane = Placed(host.View.FindControl<ItemsControl>("ChatItems")!);
+            await Assert.That(Placed(composer).Center.X).IsEqualTo(pane.Center.X).Within(1);
+            await Assert.That((find.Margin, jump.Margin)).IsEqualTo(floatingWithout);
+        } finally {
+            TurnPreview(false);
+            await host.CloseAsync();
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public Task Navigator_without_multiple_turns_scrolls_as_a_thumb_until_a_second_turn_arrives() => RunOnUiAsync(async () => {
         var host = new Host(marks: false);
         try {
