@@ -154,6 +154,25 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task The_exporters_title_key_keeps_its_name_while_a_recorded_one_is_renamed() {
+        var result = Export("""
+            [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Tag","arguments":{"title":"customer"}}]}}]
+            """, new JsonObject { ["vendor"] = "claude", ["title"] = "Alice Example" });
+        TrajectoryExport.Redact(result, ["title"]);
+        await Assert.That(result["steps"]![0]!["tool_calls"]![0]!["arguments"]!["[REDACTED]"]!.GetValue<string>()).IsEqualTo("customer");
+        await Assert.That(result["extra"]!["kcap"]!["title"]!.GetValue<string>()).IsEqualTo("Alice Example");
+    }
+
+    [Test]
+    public async Task Exported_title_is_redacted_like_any_other_recorded_text() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "claude", ["title"] = "Fix Alice Example's bug" });
+        TrajectoryExport.Redact(result, ["Alice Example"]);
+        await Assert.That(result["extra"]!["kcap"]!["title"]!.GetValue<string>()).IsEqualTo("Fix [REDACTED]'s bug");
+        await Assert.That(result.ToJsonString().Contains("Alice Example", StringComparison.Ordinal)).IsFalse();
+    }
+
+    [Test]
     public async Task Broad_redaction_that_collapses_call_ids_is_rejected() {
         var result = Export("""
             [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"one","tool_name":"Read"},{"call_id":"two","tool_name":"Read"}]}}]

@@ -39,7 +39,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
     /// Keys the exporter writes. They keep their names so the file stays ATIF; every other key is recorded data.
     static readonly HashSet<string> StructuralKeys = new(StringComparer.Ordinal) {
         "schema_version", "session_id", "trajectory_id", "agent", "name", "version", "model_name", "steps", "final_metrics",
-        "total_steps", "notes", "extra", "kcap", "step_id", "source", "message", "timestamp", "reasoning_content", "title",
+        "total_steps", "notes", "extra", "kcap", "step_id", "source", "message", "timestamp", "reasoning_content",
         "tool_calls", "tool_call_id", "function_name", "arguments", "observation", "results", "source_call_id", "content",
         "metrics", "prompt_tokens", "completion_tokens", "cached_tokens", "kcap_usage", "cache_creation_input_tokens",
         "context_management", "event_type", "event_number", "extensions", "encrypted_reasoning_omitted", "repo", "owner",
@@ -51,6 +51,8 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
 
     internal static void Redact(JsonNode root, IReadOnlyList<string> values) {
         var protocol = new HashSet<(JsonObject, string)>();
+        // Exporter-written keys that are only a location: their name stays, the recorded value still gets redacted.
+        var written = new HashSet<(JsonObject, string)>();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false);
 
@@ -58,6 +60,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             protocol.Add((trajectory, "schema_version"));
             if (trajectory["steps"] is JsonArray steps)
                 foreach (var step in steps.OfType<JsonObject>()) protocol.Add((step, "source"));
+            if (trajectory["extra"]?["kcap"] is JsonObject kcap) written.Add((kcap, "title"));
             if (trajectory["subagent_trajectories"] is JsonArray children)
                 foreach (var child in children.OfType<JsonObject>()) KeepProtocol(child);
         }
@@ -80,7 +83,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         }
 
         (string Original, string Key)[] RenameKeys(JsonObject obj) {
-            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) ? pair.Key : Literal(pair.Key), pair.Value)).ToArray();
+            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) || written.Contains((obj, pair.Key)) ? pair.Key : Literal(pair.Key), pair.Value)).ToArray();
             if (renamed.All(pair => pair.Key == pair.Original)) return [.. renamed.Select(pair => (pair.Original, pair.Key))];
             if (renamed.Select(pair => pair.Key).Distinct(StringComparer.Ordinal).Count() != renamed.Length)
                 throw new JsonException("Redaction made two recorded property names identical; the export was not written.");
