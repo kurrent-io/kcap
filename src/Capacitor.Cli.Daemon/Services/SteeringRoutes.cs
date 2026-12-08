@@ -64,7 +64,7 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
 
     async Task<SteeringHttpResponse> NextAsync(SteeringHttpRequest request, CancellationToken ct) {
         if (Read(request, SteeringJsonContext.Default.SteeringNextRequest) is not { AgentId: { } agentId, ProcessKey: { } process } body
-         || !ModAttachments.IsAgentId(agentId) || !IsProcessKey(process))
+         || !ModAttachments.IsAgentId(agentId) || !IsProcessKey(process) || !IsTurnId(body.TurnId))
             return Invalid;
 
         Guid? outstanding = null;
@@ -75,7 +75,7 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
             outstanding = id;
         }
 
-        if (await attachments.NextAsync(agentId, process, body.Idle, outstanding) is not { } reply) return new SteeringHttpResponse(204, []);
+        if (await attachments.NextAsync(agentId, process, body.Idle, outstanding, body.TurnId) is not { } reply) return new SteeringHttpResponse(204, []);
 
         var answer = Json(reply, SteeringJsonContext.Default.SteeringNextReply);
 
@@ -122,10 +122,10 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
         if (Read(request, SteeringJsonContext.Default.SteeringInterruptedRequest) is not {
                 AgentId: { } agentId, ProcessKey: { } process,
                 Outcome: SteeringInterruptedRequest.Aborted or SteeringInterruptedRequest.NoTurn } body
-         || !ModAttachments.IsAgentId(agentId) || !IsProcessKey(process))
+         || !ModAttachments.IsAgentId(agentId) || !IsProcessKey(process) || !IsTurnId(body.TurnId))
             return Task.FromResult(Invalid);
 
-        attachments.Interrupted(agentId, process, aborted: body.Outcome == SteeringInterruptedRequest.Aborted);
+        attachments.Interrupted(agentId, process, aborted: body.Outcome == SteeringInterruptedRequest.Aborted, body.TurnId);
 
         return Task.FromResult(new SteeringHttpResponse(200, Done));
     }
@@ -188,6 +188,8 @@ internal sealed class SteeringRoutes(ModAttachments attachments, LocalPermission
     static SteeringHttpResponse Json<T>(T reply, JsonTypeInfo<T> type) => new(200, JsonSerializer.SerializeToUtf8Bytes(reply, type));
 
     static bool IsProcessKey(string key) => key.Length is > 0 and <= MaxProcessKey && key.All(c => c is >= ' ' and <= '~');
+
+    static bool IsTurnId(string? turnId) => turnId is null || IsProcessKey(turnId);
 
     static bool IsControl(string? control) =>
         control is { Length: > 0 and <= MaxControl } && control.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-' or '.');

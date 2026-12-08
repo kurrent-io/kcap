@@ -138,6 +138,7 @@ export const register: Register = on => {
     let lookAgainAt = 0
     let timer: Timer | undefined
     let every = POLL_MS
+    let reporting: Promise<unknown> | undefined
     let ticking = false
     let inert = false
     let attachAfter = 0
@@ -230,12 +231,11 @@ export const register: Register = on => {
       }
     }
 
-    // The daemon withdraws the prompts held in a turn that was aborted. A turn the engine says has ended, or one no load
-    // kept the id of, is reported as none, and they are left to the terminal.
-    const interrupt = async (agentId: string) => {
+    // The daemon withdraws the prompts held in a turn that was aborted. A turn the engine says has ended, one that is
+    // not the turn the poll ran, or one no load kept the id of, is reported as none, and they are left to the terminal.
+    const interrupt = async (agentId: string, turnId: string | undefined) => {
       let outcome = 'no_turn'
-      const turnId = entry.turn.id
-      if (turnId) {
+      if (turnId && entry.turn.running && entry.turn.id === turnId) {
         try {
           await $.turn.abort({ turnId })
           outcome = 'aborted'
@@ -243,14 +243,20 @@ export const register: Register = on => {
           $.ui.log(`the interrupted turn could not be aborted: ${String(err)}`, { to: 'debug' })
         }
       }
-      await call('/interrupted', { agentId, processKey: key, outcome }, CALL_MS)
+      reporting = call('/interrupted', { agentId, processKey: key, outcome, turnId }, CALL_MS)
+      try {
+        await reporting
+      } finally {
+        reporting = undefined
+      }
     }
 
     // A dispatch handed over while the session changed is still this process's: it lands in the new conversation.
     const poll = async (agentId: string) => {
+      const turnId = entry.turn.running ? entry.turn.id : undefined
       const reply = await call(
         '/next',
-        { agentId, idle: !entry.turn.running && !entry.changing, outstanding: entry.held?.dispatchId, processKey: key },
+        { agentId, idle: !entry.turn.running && !entry.changing, outstanding: entry.held?.dispatchId, processKey: key, turnId },
         CALL_MS,
       )
       if (reply?.status !== 200) return
@@ -267,7 +273,7 @@ export const register: Register = on => {
         else inert = true
         await save()
       } else if (answer.interrupt === true) {
-        await interrupt(agentId)
+        await interrupt(agentId, turnId)
       }
     }
 
@@ -408,7 +414,10 @@ export const register: Register = on => {
         timer?.cancel()
       },
 
+      // A turn starts only once the daemon has the report on the one aborted before it, so the prompts that report
+      // withdraws cannot include the new turn's.
       turn: async turn => {
+        if (turn.running) await reporting
         entry.turn = turn
         await save()
       },

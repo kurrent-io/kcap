@@ -18,7 +18,11 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
     long _lastBeat = time.GetTimestamp();
     int _handingOver;
     bool? _idle;
+    string? _turn;
     long? _interruptedAt;
+    string? _interruptedTurn;
+    bool _handedOut;
+    string? _handedOutTurn;
 
     public ModAttachmentRecord Attachment { get { lock (_gate) return _attachment; } }
 
@@ -93,33 +97,53 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
 
     public void Beat() => Volatile.Write(ref _lastBeat, time.GetTimestamp());
 
-    /// <summary>What the mod's poll said of its turn. With none running, a queued interrupt has nothing left to stop.</summary>
-    public void Polled(bool idle) {
+    /// <summary>What the mod's poll said of its turn, and which one it runs; a mod too old to say names none. With none
+    /// running, a queued interrupt has nothing left to stop.</summary>
+    public void Polled(bool idle, string? turnId = null) {
         lock (_gate) {
             _idle = idle;
+            _turn = idle ? null : turnId;
             if (idle) _interruptedAt = null;
         }
     }
 
-    /// <summary>Queues an interrupt for the mod's next poll; dropped, and false, when its last poll ran no turn.</summary>
+    /// <summary>Queues an interrupt for the turn the mod's last poll ran; dropped, and false, when that poll ran none.</summary>
     public bool QueueInterrupt() {
         lock (_gate) {
             if (_idle == true) return false;
 
-            _interruptedAt = time.GetTimestamp();
+            _interruptedAt   = time.GetTimestamp();
+            _interruptedTurn = _turn;
 
             return true;
         }
     }
 
-    /// <summary>Takes the queued interrupt, if it is younger than <paramref name="lifetime"/>.</summary>
-    public bool TakeInterrupt(TimeSpan lifetime) {
+    /// <summary>Takes the queued interrupt, if it is younger than <paramref name="lifetime"/> and the poll runs the turn it
+    /// was queued for: one queued for a turn that has since ended must not stop the next.</summary>
+    public bool TakeInterrupt(TimeSpan lifetime, string? turnId = null) {
         lock (_gate) {
             if (_interruptedAt is not { } at) return false;
 
             _interruptedAt = null;
 
-            return time.GetElapsedTime(at) < lifetime;
+            return time.GetElapsedTime(at) < lifetime && _interruptedTurn == turnId;
+        }
+    }
+
+    /// <summary>The interrupt went out to the mod for <paramref name="turnId"/>.</summary>
+    public void HandedInterrupt(string? turnId) {
+        lock (_gate) (_handedOut, _handedOutTurn) = (true, turnId);
+    }
+
+    /// <summary>Takes the interrupt handed out, when the mod's report names its turn: true once per interrupt.</summary>
+    public bool TakeHandedInterrupt(string? turnId) {
+        lock (_gate) {
+            if (!_handedOut || _handedOutTurn != turnId) return false;
+
+            (_handedOut, _handedOutTurn) = (false, null);
+
+            return true;
         }
     }
 

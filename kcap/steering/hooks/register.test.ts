@@ -884,8 +884,9 @@ test('An_interrupt_aborts_the_running_turn_and_says_so', async ($, on) => {
 
   w.interrupts = 1
   await w.clock.advance(1000)
+  expect(w.sent('/next').at(-1)).toMatchObject({ idle: false, turnId: 't1' })
   expect(w.aborts).toEqual(['t1'])
-  expect(w.sent('/interrupted')).toEqual([{ agentId: AGENT, processKey: KEY, outcome: 'aborted' }])
+  expect(w.sent('/interrupted')).toEqual([{ agentId: AGENT, processKey: KEY, outcome: 'aborted', turnId: 't1' }])
 
   await w.clock.advance(2000)
   expect(w.aborts).toEqual(['t1'])
@@ -915,7 +916,47 @@ test('An_interrupt_the_turn_ended_under_reports_no_turn', async ($, on) => {
   w.interrupts = 1
   await w.clock.advance(1000)
   expect(w.aborts).toEqual(['t1'])
-  expect(w.sent('/interrupted')).toEqual([{ agentId: AGENT, processKey: KEY, outcome: 'no_turn' }])
+  expect(w.sent('/interrupted')).toEqual([{ agentId: AGENT, processKey: KEY, outcome: 'no_turn', turnId: 't1' }])
+})
+
+// The poll ran one turn and its answer came after the next began: the interrupt was for the turn that ended.
+test('An_interrupt_for_a_turn_that_ended_while_the_poll_waited_aborts_nothing', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  await w.clock.advance(1000)
+  await turnStart($, 't1')
+  w.replies['/next'] = async () => {
+    await turnEnd($, 't1')
+    await turnStart($, 't2')
+    return { status: 200, body: { interrupt: true } }
+  }
+
+  await w.clock.advance(1000)
+  expect(w.aborts).toEqual([])
+  expect(w.sent('/interrupted')).toEqual([{ agentId: AGENT, processKey: KEY, outcome: 'no_turn', turnId: 't1' }])
+})
+
+// The daemon withdraws what is held when the report arrives, so a turn started before it could lose its own prompts.
+test('A_turn_starts_only_once_the_daemon_has_the_report_on_the_one_aborted_before_it', async ($, on) => {
+  const w = world(on)
+  await begin($, w)
+  await w.clock.advance(1000)
+  await turnStart($, 't1')
+  w.replies['/interrupted'] = w.late(5000, '/interrupted')
+  w.interrupts = 1
+  await w.clock.advance(1000)
+  expect(w.aborts).toEqual(['t1'])
+
+  let started = false
+  const next = turnStart($, 't2').then(() => {
+    started = true
+  })
+  await w.clock.advance(1000)
+  expect(started).toBe(false)
+
+  await w.clock.advance(4000)
+  await next
+  expect(started).toBe(true)
 })
 
 test('A_reload_mid_turn_still_aborts_it', async ($, on) => {

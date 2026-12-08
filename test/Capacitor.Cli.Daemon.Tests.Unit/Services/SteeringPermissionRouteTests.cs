@@ -232,24 +232,29 @@ public class SteeringPermissionRouteTests {
         await Assert.That(await rig.Attachments.NextAsync(AgentId, ProcessKey, idle: false, outstanding: null)).IsNull();
     }
 
-    /// <summary>The mod aborted the turn, which leaves nothing for a prompt held in it to wait for.</summary>
+    /// <summary>The mod aborted the turn its interrupt went out for, which leaves nothing for a prompt held in it since to
+    /// wait for. A report from another process, or on another turn, leaves the prompt held.</summary>
     [Test]
     public async Task A_turn_the_mod_aborted_takes_its_held_prompts_with_it() {
         using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
         await using var rig = NewRig();
         rig.Server.AwaitScript = (_, ct) => Never(ct);
         await rig.AttachAsync();
+        await rig.Attachments.NextAsync(AgentId, ProcessKey, idle: false, outstanding: null, turnId: "t1");
+        rig.Attachments.TakeKey(AgentId, "Escape");
+        await Assert.That(await rig.Attachments.NextAsync(AgentId, ProcessKey, idle: false, outstanding: null, turnId: "t1"))
+            .IsEqualTo(SteeringNextReply.Interrupting);
 
         using var hook = await rig.SendAsync(Prompt, cts.Token);
         await rig.WaitHeldAsync();
 
-        using (var noTurn = await rig.SendAsync($$"""{"agentId":"{{AgentId}}","processKey":"{{ProcessKey}}","outcome":"no_turn"}""", cts.Token, "/interrupted"))
-            await Assert.That(await AnswerOf(noTurn, cts.Token)).IsEqualTo(("200", "{}"));
-        using (var another = await rig.SendAsync($$"""{"agentId":"{{AgentId}}","processKey":"9999:other","outcome":"aborted"}""", cts.Token, "/interrupted"))
+        using (var another = await rig.SendAsync($$"""{"agentId":"{{AgentId}}","processKey":"9999:other","outcome":"aborted","turnId":"t1"}""", cts.Token, "/interrupted"))
             await Assert.That(await AnswerOf(another, cts.Token)).IsEqualTo(("200", "{}"));
+        using (var later = await rig.SendAsync($$"""{"agentId":"{{AgentId}}","processKey":"{{ProcessKey}}","outcome":"aborted","turnId":"t2"}""", cts.Token, "/interrupted"))
+            await Assert.That(await AnswerOf(later, cts.Token)).IsEqualTo(("200", "{}"));
         await Assert.That(rig.Broker.PendingSnapshot().Count).IsEqualTo(1);
 
-        using var aborted = await rig.SendAsync($$"""{"agentId":"{{AgentId}}","processKey":"{{ProcessKey}}","outcome":"aborted"}""", cts.Token, "/interrupted");
+        using var aborted = await rig.SendAsync($$"""{"agentId":"{{AgentId}}","processKey":"{{ProcessKey}}","outcome":"aborted","turnId":"t1"}""", cts.Token, "/interrupted");
 
         await Assert.That(await AnswerOf(aborted, cts.Token)).IsEqualTo(("200", "{}"));
         await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", Interrupted));

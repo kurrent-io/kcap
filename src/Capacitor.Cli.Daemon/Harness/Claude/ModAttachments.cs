@@ -472,9 +472,12 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     }
 
     /// <summary>What the mod made of an interrupt: a turn it aborted takes the prompts held in it, which nothing will
-    /// answer now.</summary>
-    public void Interrupted(string agentId, string processKey, bool aborted) {
-        if (aborted && HoldsAs(agentId, processKey)) InterruptHeld(agentId);
+    /// answer now. Only a report on the turn the interrupt went out for counts, once.</summary>
+    public void Interrupted(string agentId, string processKey, bool aborted, string? turnId = null) {
+        ModAttachedAgentRuntime? runtime;
+        lock (_gate) _live.TryGetValue(agentId, out runtime);
+
+        if (runtime?.ProcessKey == processKey && runtime.TakeHandedInterrupt(turnId) && aborted) InterruptHeld(agentId);
     }
 
     /// <summary>
@@ -489,7 +492,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     /// while a turn runs carries a queued interrupt, unless a prompt held since takes it. Null when there is nothing to
     /// hand over.
     /// </summary>
-    public async Task<SteeringNextReply?> NextAsync(string agentId, string processKey, bool idle, Guid? outstanding) {
+    public async Task<SteeringNextReply?> NextAsync(string agentId, string processKey, bool idle, Guid? outstanding, string? turnId = null) {
         ModAttachedAgentRuntime? runtime;
         bool                     attached;
 
@@ -500,9 +503,15 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
 
         if (!attached) return GoneReply(agentId, processKey);
 
-        runtime!.Polled(idle);
+        runtime!.Polled(idle, turnId);
 
-        if (!idle) return runtime.TakeInterrupt(InterruptLifetime) && !InterruptHeld(agentId) ? SteeringNextReply.Interrupting : null;
+        if (!idle) {
+            if (!runtime.TakeInterrupt(InterruptLifetime, turnId) || InterruptHeld(agentId)) return null;
+
+            runtime.HandedInterrupt(turnId);
+
+            return SteeringNextReply.Interrupting;
+        }
         if (outstanding is not null) return null;
 
         RejectUnheld(processKey);
