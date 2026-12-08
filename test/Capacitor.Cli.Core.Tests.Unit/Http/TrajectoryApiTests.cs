@@ -44,10 +44,38 @@ public class TrajectoryApiTests : IDisposable {
     }
 
     [Test]
-    public async Task Hidden_session_fails_without_producing_empty_export() {
+    public async Task Hidden_or_missing_session_says_not_found_without_the_api_path() {
         _server.Given(Request.Create().WithPath("/api/sessions/s/events").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(HttpStatusCode.NotFound));
-        await Assert.That(async () => await Api().GetEventsAsync("s")).Throws<CapacitorApiException>();
+        var failure = await Assert.That(async () => await Api().GetEventsAsync("s")).Throws<CapacitorApiException>();
+        await Assert.That(failure!.Status).IsEqualTo(404);
+        await Assert.That(failure.Message).Contains("Session not found: s");
+        await Assert.That(failure.Message).DoesNotContain("/api/");
+    }
+
+    [Test]
+    public async Task Missing_summary_says_not_found_instead_of_naming_the_route() {
+        _server.Given(Request.Create().WithPath("/api/sessions/s/summary").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(HttpStatusCode.NotFound));
+        var failure = await Assert.That(async () => await Api().GetSessionAsync("s")).Throws<CapacitorApiException>();
+        await Assert.That(failure!.Message).Contains("Session not found: s");
+        await Assert.That(failure.Message).DoesNotContain("/api/");
+    }
+
+    [Test]
+    public async Task Missing_child_stream_is_not_reported_as_a_missing_session() {
+        _server.Given(Request.Create().WithPath("/api/sessions/s/agents/child/events").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(HttpStatusCode.NotFound));
+        var failure = await Assert.That(async () => await Api().GetEventsAsync("s", "child")).Throws<CapacitorApiException>();
+        await Assert.That(failure!.Message).Contains("Subagent not found in session s: child.");
+    }
+
+    [Test]
+    public async Task Not_found_message_keeps_a_recorded_agent_id_out_of_the_terminal() {
+        var failure = await Assert.That(async () => await Api().GetEventsAsync("s", "child\u001b[2J")).Throws<CapacitorApiException>();
+        await Assert.That(failure!.Status).IsEqualTo(404);
+        await Assert.That(failure.Message).DoesNotContain("\u001b");
+        await Assert.That(failure.Message).Contains("Subagent not found in session s: child[2J.");
     }
 
     [Test]

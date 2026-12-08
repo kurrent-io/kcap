@@ -3,14 +3,21 @@ Export a recorded session as an ATIF-v1.7 trajectory.
 Usage: kcap export <session-id> --format atif --output <new-file.json> [--scope tree|root] [--redact-values <file>]
 
 Reads canonical events through the server's existing access checks, follows event pages,
-and embeds recorded subagent streams. The destination must not already exist.
+and embeds recorded subagent streams. atif is the only format this command writes. The
+destination must not already exist.
 --scope root reads only the parent stream and records excluded child ids in extra.kcap.
 The default scope is tree; unreadable children still fail a full-tree export.
 Secret redaction runs again on export. --redact-values supplies a UTF-8 file containing
 one exact customer-sensitive value per line; empty lines are ignored. This is literal,
 case-sensitive replacement in recorded values and property names, not automatic
-personal-data detection. A replacement that makes two property names identical fails
-the export.
+personal-data detection. Automatic secret redaction runs first, on recorded text as captured,
+so a supplied value cannot hide the label or syntax its patterns key on; supplied values are
+then matched against what it left, a pass never matching what it wrote, and overlapping matches
+are replaced as one span.
+A value inside a secret-named field is masked by automatic redaction as a whole and is not
+counted as a supplied span. A replacement that makes two property names identical fails the
+export. A replaced supplied value is marked [REDACTED-VALUE], which automatic secret redaction
+never writes, so the two stay distinguishable; the command prints how many spans it replaced.
 
 Unknown harness versions and repository starting snapshots are not inferred. Non-chat
 event counts are recorded in extra.kcap. Missing tool calls or unreadable child streams
