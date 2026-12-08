@@ -414,6 +414,56 @@ public partial class ChatTabViewSmokeTests {
         }
     });
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_subagent_replayed_under_another_account_restores_that_account_s_reading_position() => RunOnUiAsync(async () => {
+        var reading = new DesktopReadingResources(Application.Current!);
+        using var subjects = new BehaviorSubject<string?>("reader-a");
+        var positions = new ChatReadingPositions(new AppStateStore(Tmp.PathTo("subagent-accounts.json")), "northwind", subjects);
+        var time = new FakeTimeProvider();
+        var events = Enumerable.Range(0, 60).Select(i => new Capacitor.Remote.Models.SessionEventDto {
+            EventType = CanonicalEventTypes.AssistantTextGenerated, EventNumber = i,
+            Payload = System.Text.Json.JsonElement.Parse($$"""{"content":"Event {{i:D3}}"}"""),
+        }).ToArray();
+        var account = 1;
+        var runs = new SessionRuns(time);
+        runs.Apply(new([], [], [new RunSignal.Started("c1", "Explore", "Map", time.GetUtcNow()), new RunSignal.Identified("c1", "a1")]));
+        var pane = new SubagentPaneViewModel(
+            runs, runs.Rows.Single(), "Parent", AgentOrigin.Remote, "parent", "claude", "s1/a1",
+            _ => new RemoteSubagentFeed("s1", "a1", "claude",
+                (_, _, from, _) => Task.FromResult(new StreamEventsFetch(new Capacitor.Remote.Models.StreamEventsPage {
+                    Events = events.Skip((int)from).ToArray(), LastEventNumber = events[^1].EventNumber,
+                })), () => true, time, _ => { }, account: () => account),
+            new RecordingOpener(), time, new FakePermissionService(), () => { }, positions);
+        var view = new ChatTabView { DataContext = pane.Chat };
+        var window = new Window { Content = view, Width = 900, Height = 600 };
+        try {
+            reading.Apply(new());
+            window.Show();
+            await WaitUntilAsync(() => pane.Chat.ReadingFeedReady, what: "the child's rows under the first account");
+            var scope = pane.Chat.ReadingScope("reader-b", pane.Chat.ReadingFeedKey!);
+            await positions.ReadAsync(scope);
+            positions.Remember(scope, new ChatReadingPosition(new ChatMessageKey(12, 0), 11, ChatReadingAnchor.Proof(new AssistantTextItem("Event 012"))));
+            await positions.FlushAsync();
+
+            account = 2;
+            subjects.OnNext("reader-b");
+            Dispatcher.UIThread.RunJobs();
+            // The first account's rows are still on screen, so the second cannot claim them yet.
+            await Assert.That(pane.Chat.AllowsReadingSubject("reader-b")).IsFalse();
+            time.Advance(RemoteSubagentFeed.PollInterval);
+            var list = view.FindControl<ItemsControl>("ChatItems")!;
+            await WaitUntilAsync(() => {
+                window.UpdateLayout();
+                return list.ItemsPanelRoot is ChatVirtualizingPanel panel && panel.GetReadingAnchor()?.Key.Line == 12;
+            }, what: "the second account's position once the child is read again under it");
+        } finally {
+            window.Close();
+            await pane.TeardownAsync();
+            AppearanceScope.ResetReading(reading);
+        }
+    });
+
     sealed class HeldLoadStore(IAppStateStore inner) : IAppStateStore {
         readonly TaskCompletionSource _gate = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public bool Loaded { get; private set; }

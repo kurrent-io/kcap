@@ -2363,6 +2363,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                         _readingFeedReady = false;
                     } else InvalidateReadingPosition();
                 }
+                // The replay replaces every row, so the account it was read as may claim them.
+                _readingFeedSubject = null;
                 ResetSelectionFeed(seeded: true, read.CopyRevision);
                 HasSeed = true;
                 // Skip everything the new source replays: it may be history, not receipts. The feed
