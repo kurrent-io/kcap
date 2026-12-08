@@ -122,6 +122,105 @@ public class ControlVariantTests {
     });
 
     [Test]
+    public Task Default_keyboard_focus_draws_a_single_thin_outline() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var rig = new Rig("kcapGhost");
+        var layer = AdornerLayer.GetAdornerLayer(rig.Button)!;
+        Control? Outline() => layer.Children.SingleOrDefault(child => ReferenceEquals(AdornerLayer.GetAdornedElement(child), rig.Button));
+
+        rig.Press();
+        await Assert.That(Outline()).IsNull();
+        rig.Release();
+
+        rig.TabFocus();
+        var outline = (Border)Outline()!;
+        await Assert.That(outline.Child).IsNull();
+        await Assert.That(outline.BorderThickness).IsEqualTo(new Thickness(1));
+        await Assert.That(Contrast(Over(Solid(outline.BorderBrush), rig.Canvas), rig.Canvas)).IsGreaterThanOrEqualTo(3);
+    });
+
+    [Test]
+    [Arguments(true, "kcapPrimary")]
+    [Arguments(false, "kcapPrimary")]
+    [Arguments(true, "kcapDangerFill")]
+    [Arguments(false, "kcapDangerFill")]
+    public Task The_keyboard_outline_contrasts_with_a_filled_button(bool light, string variant) => AvaloniaSession.RunOnUiAsync(async () => {
+        var palette = new DesktopPalette(Application.Current!);
+        try {
+            await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            using var rig = new Rig(variant);
+            rig.TabFocus();
+            var outline = (Border)AdornerLayer.GetAdornerLayer(rig.Button)!.Children.Single(
+                child => ReferenceEquals(AdornerLayer.GetAdornedElement(child), rig.Button));
+
+            double OutlineContrast(Color fill) => Contrast(Over(Solid(outline.BorderBrush), fill), fill);
+            await Assert.That(OutlineContrast(rig.Read().Background)).IsGreaterThanOrEqualTo(3);
+            rig.Hover();
+            await Assert.That(OutlineContrast(rig.Read().Background)).IsGreaterThanOrEqualTo(3);
+        } finally {
+            palette.TryApply(DesktopTheme.Light);
+        }
+    });
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task The_keyboard_outline_tracks_when_a_focused_chip_becomes_primary(bool light) => AvaloniaSession.RunOnUiAsync(async () => {
+        var palette = new DesktopPalette(Application.Current!);
+        try {
+            await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            using var rig = new Rig("kcapChip");
+            rig.TabFocus();
+            var outline = (Border)AdornerLayer.GetAdornerLayer(rig.Button)!.Children.Single(
+                child => ReferenceEquals(AdornerLayer.GetAdornedElement(child), rig.Button));
+            var chipInk = Solid(outline.BorderBrush);
+
+            rig.Button.Classes.Remove("kcapChip");
+            rig.Button.Classes.Add("kcapPrimary");
+            rig.Pump();
+            var fill = rig.Read().Background;
+            await Assert.That(rig.Button.IsFocused).IsTrue();
+            await Assert.That(Contrast(Over(Solid(outline.BorderBrush), fill), fill)).IsGreaterThanOrEqualTo(3);
+
+            rig.Button.Classes.Remove("kcapPrimary");
+            rig.Button.Classes.Add("kcapChip");
+            rig.Pump();
+            await Assert.That(Solid(outline.BorderBrush)).IsEqualTo(chipInk);
+        } finally {
+            palette.TryApply(DesktopTheme.Light);
+        }
+    });
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task The_keyboard_outline_tracks_when_send_becomes_idle(bool light) => AvaloniaSession.RunOnUiAsync(async () => {
+        var app = Application.Current!;
+        var palette = new DesktopPalette(app);
+        try {
+            await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            using var rig = new Rig("kcapPrimary");
+            rig.TabFocus();
+            var outline = (Border)AdornerLayer.GetAdornerLayer(rig.Button)!.Children.Single(
+                child => ReferenceEquals(AdornerLayer.GetAdornedElement(child), rig.Button));
+            var filledInk = Solid(outline.BorderBrush);
+
+            rig.Button.Classes.Add("sendIdle");
+            rig.Pump();
+            await Assert.That(rig.Button.IsFocused).IsTrue();
+            foreach (var key in new[] { "KcapBorderBrush", "KcapBorderStrongBrush" }) {
+                var idleFill = Solid((IBrush)app.FindResource(key)!);
+                await Assert.That(Contrast(Over(Solid(outline.BorderBrush), idleFill), idleFill)).IsGreaterThanOrEqualTo(3);
+            }
+
+            rig.Button.Classes.Remove("sendIdle");
+            rig.Pump();
+            await Assert.That(Solid(outline.BorderBrush)).IsEqualTo(filledInk);
+        } finally {
+            palette.TryApply(DesktopTheme.Light);
+        }
+    });
+
+    [Test]
     [MethodDataSource(nameof(ButtonVariants))]
     public Task A_disabled_button_reads_as_disabled_and_gives_no_feedback(string variant) => AvaloniaSession.RunOnUiAsync(async () => {
         using var rig = new Rig(variant);
