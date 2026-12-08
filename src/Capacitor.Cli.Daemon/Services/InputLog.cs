@@ -18,6 +18,9 @@ namespace Capacitor.Cli.Daemon.Services;
 internal sealed partial class InputLog {
     const UnixFileMode OwnerOnly = UnixFileMode.UserRead | UnixFileMode.UserWrite;
 
+    // An unfollowed log's file carries this as its suspension, so a daemon that reads no Unfollowed stamps nothing from it.
+    const string AwaitingFirstRecorder = "no recorder has asked about the process's lines yet";
+
     readonly string _path;
     readonly TimeProvider _time;
     readonly ILogger _logger;
@@ -214,7 +217,7 @@ internal sealed partial class InputLog {
         _firstLine           = state.FirstLine;
         _acknowledgedThrough = state.AcknowledgedThrough;
         _nextPosition        = state.NextPosition;
-        _suspended           = state.Suspended;
+        _suspended           = state is { Unfollowed: true, Suspended: AwaitingFirstRecorder } ? null : state.Suspended;
         _suspendedAt         = state.SuspendedAt;
         _unfollowed          = state.Unfollowed;
         _entries.AddRange(entries);
@@ -228,7 +231,8 @@ internal sealed partial class InputLog {
     void Persist() {
         if (_retired) return;
 
-        var state = new InputLogState(_firstLine, _acknowledgedThrough, _nextPosition, _suspended, _suspendedAt, [.. _entries], _unfollowed, [.. _matches]);
+        var suspended = _suspended ?? (_unfollowed ? AwaitingFirstRecorder : null);
+        var state     = new InputLogState(_firstLine, _acknowledgedThrough, _nextPosition, suspended, _suspendedAt, [.. _entries], _unfollowed, [.. _matches]);
 
         try {
             var directory = Path.GetDirectoryName(_path)!;

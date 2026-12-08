@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Services;
 using Microsoft.Extensions.Logging;
@@ -92,6 +93,23 @@ public class InputLogTests {
 
         await Assert.That(restarted.Compares(11)).IsFalse();
         await Assert.That(restarted.IsSuspended).IsTrue();
+    }
+
+    /// <summary>A daemon that reads no follow mark would stamp for a recorder that started past the first line, so to
+    /// it the log of a process still waiting for its first recorder reads as suspended</summary>
+    [Test]
+    public async Task An_unclaimed_processs_log_is_suspended_to_a_daemon_that_reads_no_follow_mark() {
+        Open().ResetForNewProcess(firstLine: 10, claimed: false);
+        await Assert.That(Open().IsSuspended).IsFalse();
+
+        var state = JsonNode.Parse(File.ReadAllText(LogPath))!.AsObject();
+        state.Remove("unfollowed");
+        File.WriteAllText(LogPath, state.ToJsonString());
+
+        var log = Open();
+
+        await Assert.That(log.IsSuspended).IsTrue();
+        await Assert.That(log.Compares(10)).IsFalse();
     }
 
     /// <summary>Its file is from a launch the daemon claimed, which no other recorder reads first</summary>
