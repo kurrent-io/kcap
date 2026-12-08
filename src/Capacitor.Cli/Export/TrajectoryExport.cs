@@ -113,7 +113,15 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             var secretSpans = SecretRedactor.SecretSpans(text);
             if (!listedSpans.Any(listed => secretSpans.Any(secretSpan => Overlaps(listed, secretSpan))))
                 return Replace(masked, supplied);
-            return Mask(text, listedSpans, secretSpans);
+            // Masking one credential can expose the boundary a later rule needs, so the fallback keeps
+            // masking over its own output until nothing new shows.
+            var fallback = Mask(text, listedSpans, secretSpans);
+            for (var pass = 0; pass < 3; pass++) {
+                var exposed = SecretRedactor.SecretSpans(fallback);
+                if (exposed.Count == 0) break;
+                fallback = Mask(fallback, [], exposed);
+            }
+            return fallback;
         }
 
         static bool Overlaps((int Start, int Length) left, (int Start, int Length) right) =>
