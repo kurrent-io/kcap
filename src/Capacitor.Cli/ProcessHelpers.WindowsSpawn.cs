@@ -35,7 +35,7 @@ static partial class ProcessHelpers {
     /// <para>The child is left with null standard handles, which is what a detached worker
     /// wants: it logs to its own file and must never write onto the agent's console.</para>
     /// </remarks>
-    internal static unsafe int? StartDetachedWindows(ProcessStartInfo startInfo) {
+    internal static unsafe int? StartDetachedWindows(ProcessStartInfo startInfo, bool outliveJob = false) {
         if (!OperatingSystem.IsWindows()) {
             return null;
         }
@@ -44,7 +44,7 @@ static partial class ProcessHelpers {
         var environment = Terminated(BuildEnvironmentBlock(startInfo.Environment));
 
         var workingDirectory = startInfo.WorkingDirectory is { Length: > 0 } directory ? directory : null;
-        var (breakaway, adopter) = PlanJobEscape();
+        var (breakaway, adopter) = outliveJob ? PlanJobEscape() : (false, null);
 
         // An adopter that can't be opened or used leaves the plain spawn, which is no worse than not trying.
         if (adopter is { } adopterPid && TryStartUnder(adopterPid, startInfo.FileName, commandLine, environment, workingDirectory) is { } adopted) {

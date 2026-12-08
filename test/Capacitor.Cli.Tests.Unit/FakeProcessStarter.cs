@@ -22,6 +22,9 @@ sealed class FakeProcessStarter : IProcessStarter {
     public ProcessStartInfo? Seen   { get; private set; }
     public int               Starts { get; private set; }
 
+    /// <summary>Whether the last detached start asked to leave a job that would kill it.</summary>
+    public bool OutlivesJob { get; private set; }
+
     public Process? Start(ProcessStartInfo psi) {
         Seen = psi;
         Starts++;
@@ -31,7 +34,11 @@ sealed class FakeProcessStarter : IProcessStarter {
 
     /// <summary>Counts alongside <see cref="Start"/>: a test asserting a guard ran cares that
     /// nothing was spawned, not which spawn shape the caller reached for.</summary>
-    public int? StartDetached(ProcessStartInfo psi) => Start(psi)?.Id;
+    public int? StartDetached(ProcessStartInfo psi, bool outliveJob = false) {
+        OutlivesJob = outliveJob;
+
+        return Start(psi)?.Id;
+    }
 
     /// <summary>
     /// Counts alongside <see cref="Start"/> too, and hands back the stub child's own stdin so a

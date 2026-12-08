@@ -15,9 +15,9 @@ public sealed class SystemProcessStarter : IProcessStarter {
     /// Unix marks its own pipe descriptors close-on-exec instead, which <c>exec</c> honours,
     /// and hands back the parent's ends of the redirect pipes.
     /// </summary>
-    public int? StartDetached(ProcessStartInfo psi) {
+    public int? StartDetached(ProcessStartInfo psi, bool outliveJob = false) {
         if (OperatingSystem.IsWindows()) {
-            return ProcessHelpers.StartDetachedWindows(psi);
+            return ProcessHelpers.StartDetachedWindows(psi, outliveJob);
         }
 
         ProcessHelpers.PreventInheritedHandles();
