@@ -23,7 +23,7 @@ public class AgentDirectoryStateTransitionTests {
     };
 
     static RepoSessionDto Listed(string id = "S", string status = "active", string cwd = "/r", string branch = "listed") => new() {
-        SessionId = id, Status = status, Cwd = cwd, Branch = branch, AccessLevel = "full", Vendor = "claude", Title = "Recorded title",
+        SessionId = id, Status = status, Cwd = cwd, Branch = branch, Vendor = "claude", Title = "Recorded title",
         Owner = new() { UserId = "me", DisplayName = "Original owner" },
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
         EndedAt = status == "active" ? null : DateTimeOffset.UnixEpoch,
@@ -103,7 +103,6 @@ public class AgentDirectoryStateTransitionTests {
         await Assert.That(row.OwnerName).IsEqualTo(update == AgentOrigin.Server ? "New owner" : "Original owner");
         await Assert.That(row.OwnerIsViewer).IsTrue();
         await Assert.That(row.LastActivityAt).IsEqualTo(update == AgentOrigin.Server ? DateTime.UnixEpoch.AddHours(1) : DateTime.UnixEpoch);
-        await Assert.That(row.AccessLevel).IsEqualTo(row.Origin == AgentOrigin.Server ? "full" : null);
         await Assert.That(row.Status).IsEqualTo(row.Origin == AgentOrigin.Server && (phase is "finished" or "restored") ? "Completed" : "Running");
         if (update == AgentOrigin.Local) {
             await Assert.That(row.RepoPath).IsEqualTo("/updated");

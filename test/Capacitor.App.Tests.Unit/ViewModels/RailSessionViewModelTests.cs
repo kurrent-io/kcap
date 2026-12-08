@@ -694,7 +694,7 @@ public class RailSessionViewModelTests {
 
     static AgentRow ServerRow(string status = "ended", string ownerName = "Tony Young", bool stale = false, string? repoName = "kcap-cli", bool hosted = false) =>
         AgentRow.FromServer(new RepoSessionDto {
-            SessionId = "s1", Status = status, AccessLevel = "full", Vendor = "claude", Title = "Desktop app RAM growth",
+            SessionId = "s1", Status = status, Vendor = "claude", Title = "Desktop app RAM growth",
             Owner = new() { UserId = "u2", DisplayName = ownerName, AvatarUrl = "https://avatars.example/u2" },
             StartedAt = new DateTimeOffset(Started), LastActivityAt = new DateTimeOffset(status == "ended" ? Ended : Started),
             EndedAt = status == "ended" ? new DateTimeOffset(Ended) : null, Stale = stale,

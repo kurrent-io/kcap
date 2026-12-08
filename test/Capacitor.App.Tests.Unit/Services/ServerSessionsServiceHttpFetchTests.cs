@@ -13,7 +13,7 @@ public class ServerSessionsServiceHttpFetchTests {
         server.Given(Request.Create().WithPath("/api/sessions/listing").UsingGet()
                   .WithParam("state", "ended").WithParam("limit", "20").WithParam("offset", "0").WithParam("owner", "me"))
               .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
-                  .WithBody("""{"items":[{"session_id":"s1","status":"ended","access_level":"full","started_at":"2026-10-22T13:04:24Z","last_activity_at":"2026-10-22T16:56:41Z"}],"total":212,"limit":20,"offset":0}"""));
+                  .WithBody("""{"items":[{"session_id":"s1","status":"ended","started_at":"2026-10-22T13:04:24Z","last_activity_at":"2026-10-22T16:56:41Z"}],"total":212,"limit":20,"offset":0}"""));
         var (http, profiles, provider) = await WireMockLane.BuildAsync(server, Config.Root);
         await using var _ = provider;
 

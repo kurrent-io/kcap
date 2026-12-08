@@ -257,7 +257,7 @@ public class PullRequestToneCacheTests {
 
     /// The viewer's own listed session, as the directory marks it once the owners read has landed.
     static AgentRow ServerRow(string sessionId, string status) => AgentRow.FromServer(new RepoSessionDto {
-        SessionId = sessionId, Status = status, AccessLevel = "full", Vendor = "claude", Title = "Session",
+        SessionId = sessionId, Status = status, Vendor = "claude", Title = "Session",
         Owner = new() { UserId = "u1", DisplayName = "Alexey" },
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch.AddHours(1),
         EndedAt = status == "ended" ? DateTimeOffset.UnixEpoch.AddHours(1) : null,
@@ -324,7 +324,7 @@ public class PullRequestToneCacheTests {
         await Assert.That(source.Overviews).IsEqualTo(0);
     }
 
-    /// Withheld below full access, or listed with none: no mark, and no fall back to the PR routes.
+    /// Withheld, or listed with none: no mark, and no fall back to the PR routes.
     [Test]
     public async Task A_listed_row_without_visible_links_shows_no_mark_and_is_not_read() {
         var (directory, source, time, cache) = Build();

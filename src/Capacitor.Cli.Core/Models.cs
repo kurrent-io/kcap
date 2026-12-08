@@ -394,7 +394,6 @@ record RepoSessionDto(
         RepoSessionOwnerDto?      Owner,
         string?                   Vendor,
         string                    Status,
-        string                    AccessLevel,
         bool                      Stale,
         DateTimeOffset            StartedAt,
         DateTimeOffset?           EndedAt,

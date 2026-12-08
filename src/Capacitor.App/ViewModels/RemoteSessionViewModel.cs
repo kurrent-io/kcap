@@ -302,11 +302,6 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
 
     public string AccessNote => OriginChangedToLocal ? OriginChangedNote : Access switch {
         RemoteSessionAccess.Connecting => "Connecting to the session…",
-        // The chat pane, and the hand-off composer in it, is hidden here, so the note carries its reason.
-        RemoteSessionAccess.Denied when IsSessionOnly && _row.AccessLevel is { Length: > 0 } level && level != "full" =>
-            SessionEnded && _handoffFactory is not null
-                ? $"Shared with you at {level} access only · open it in web · {HandoffComposerViewModel.NeedsFullAccess}"
-                : $"Shared with you at {level} access only · open it in web",
         RemoteSessionAccess.Denied => "You no longer have access to this session",
         RemoteSessionAccess.Offline => "Not connected to the server",
         RemoteSessionAccess.NoSession => !SessionEnded ? "Waiting for the session to start"
@@ -504,7 +499,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 .Filter(r => r.Key == row.Key)
                 .SelectMany(changes => changes.Where(c => c.Reason != ChangeReason.Remove).Select(c => c.Current))
                 .Where(r => r.IsEndedSession)
-                .DistinctUntilChanged(r => (r.AccessLevel, r.RepoGroupKey, r.Branch, r.RepoPath, r.Vendor, r.Title))
+                .DistinctUntilChanged(r => (r.RepoGroupKey, r.Branch, r.RepoPath, r.WorktreePath, r.Vendor, r.Title, r.Recording))
                 .ObserveOn(RxSchedulers.MainThreadScheduler)
                 .Subscribe(r => _handoff?.UpdateSource(HandoffComposerViewModel.SourceOf(r)))
                 .DisposeWith(_disposables);
@@ -622,11 +617,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             SessionEnded = row.IsEndedSession;
             _seenLive |= !SessionEnded;
             SyncHandoff();
-            // Below full access the server grants no chat; the note names the level instead of a loss.
-            if (row.AccessLevel is { Length: > 0 } level && level != "full") {
-                if (_leasedSession is not null) Release();
-                Access = RemoteSessionAccess.Denied;
-            } else if (sessionId is { Length: > 0 } && sessionId != _leasedSession) AcquireLease(sessionId);
+            if (sessionId is { Length: > 0 } && sessionId != _leasedSession) AcquireLease(sessionId);
             PublishSession(ended: SessionEnded);
             this.RaisePropertyChanged(nameof(IsSessionOnly));
             this.RaisePropertyChanged(nameof(ShowsStop));
@@ -756,8 +747,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     }
 
     bool CanCopyTranscript(string sessionId) =>
-        _sessionIds.Value == sessionId && Access != RemoteSessionAccess.Denied
-            && (_row.Origin != AgentOrigin.Server || _row.AccessLevel is null or "" or "full");
+        _sessionIds.Value == sessionId && Access != RemoteSessionAccess.Denied;
 
     static void Log(string note) => Console.Error.WriteLine($"kcap: remote chat: {note}");
 

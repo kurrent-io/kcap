@@ -16,14 +16,14 @@ internal sealed record SessionMergeState {
     public DateTime? NextExpiry => HostedUntil is { } hosted && (FinishedUntil is null || hosted < FinishedUntil) ? hosted : FinishedUntil;
 
     static readonly FrozenDictionary<SessionMergeKind, (SessionFieldSource Status, SessionFieldSource Checkout,
-            SessionFieldSource Branch, SessionFieldSource Owner, SessionFieldSource Activity, SessionFieldSource Access)> Sources =
-        new Dictionary<SessionMergeKind, (SessionFieldSource, SessionFieldSource, SessionFieldSource, SessionFieldSource, SessionFieldSource, SessionFieldSource)> {
-            [SessionMergeKind.HostedLocally]  = (HostedRow, HostedRow,        HostedThenListing,   Listing, Listing, HostedRow),
-            [SessionMergeKind.HostedRemotely] = (HostedRow, HostedRow,        HostedThenListing,   Listing, Listing, HostedRow),
-            [SessionMergeKind.HandingOver]    = (Listing,   RetainedCheckout, RetainedThenListing, Listing, Listing, Listing),
-            [SessionMergeKind.FinishedHeld]   = (HeldEnd,   RetainedCheckout, RetainedThenListing, Listing, Listing, Listing),
-            [SessionMergeKind.RecordedOnly]   = (Listing,   RetainedCheckout, RetainedThenListing, Listing, Listing, Listing),
-            [SessionMergeKind.Restored]       = (Listing,   Listing,          Listing,             Listing, Listing, Listing),
+            SessionFieldSource Branch, SessionFieldSource Owner, SessionFieldSource Activity)> Sources =
+        new Dictionary<SessionMergeKind, (SessionFieldSource, SessionFieldSource, SessionFieldSource, SessionFieldSource, SessionFieldSource)> {
+            [SessionMergeKind.HostedLocally]  = (HostedRow, HostedRow,        HostedThenListing,   Listing, Listing),
+            [SessionMergeKind.HostedRemotely] = (HostedRow, HostedRow,        HostedThenListing,   Listing, Listing),
+            [SessionMergeKind.HandingOver]    = (Listing,   RetainedCheckout, RetainedThenListing, Listing, Listing),
+            [SessionMergeKind.FinishedHeld]   = (HeldEnd,   RetainedCheckout, RetainedThenListing, Listing, Listing),
+            [SessionMergeKind.RecordedOnly]   = (Listing,   RetainedCheckout, RetainedThenListing, Listing, Listing),
+            [SessionMergeKind.Restored]       = (Listing,   Listing,          Listing,             Listing, Listing),
         }.ToFrozenDictionary();
 
     public (SessionMergeState State, IReadOnlySet<string> KeptRows) Transition(
@@ -112,7 +112,7 @@ internal sealed record SessionMergeState {
 
     AgentRow ApplyListing(AgentRow row, RepoSessionDto listing, bool? ownerIsViewer, SessionMergeKind kind) {
         var fields = Sources[kind];
-        var retained = fields.Checkout == RetainedCheckout && listing.AccessLevel == "full" ? Checkout : null;
+        var retained = fields.Checkout == RetainedCheckout ? Checkout : null;
         if (retained is not null) row = retained.Apply(row);
         var branch = fields.Branch switch {
             HostedThenListing => row.Branch ?? listing.Branch,
@@ -129,7 +129,6 @@ internal sealed record SessionMergeState {
             // A server that sends no session start leaves a remote row its registration time, which a
             // daemon reconnect moves past the session's start.
             CreatedAt = row is { Origin: AgentOrigin.Remote, CreatedAtIsSessionStart: false } ? listing.StartedAt.UtcDateTime : row.CreatedAt,
-            AccessLevel = fields.Access == Listing ? listing.AccessLevel : row.AccessLevel,
             ListedPullRequests = listing.PullRequests,
             Branch = branch,
         };
