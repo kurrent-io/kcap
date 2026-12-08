@@ -117,16 +117,17 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             try {
                 covered.AsSpan(0, text.Length).Clear();
                 foreach (var value in supplied) {
-                    // One value can match at every offset of repetitive text, so only the part of a hit
-                    // beyond what is already covered is written; without this each hit costs its length.
+                    // A hit that cannot reach past the coverage so far changes nothing, so the search skips
+                    // to the first start that could; and each hit costs its own length once, not per offset.
                     var filled = 0;
-                    for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + 1, StringComparison.Ordinal)) {
+                    for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = Search(at)) {
                         var end = at + value.Length;
-                        if (end <= filled) continue;
                         var from = Math.Max(at, filled);
                         covered.AsSpan(from, end - from).Fill(1);
                         filled = end;
                     }
+
+                    int Search(int found) => text.IndexOf(value, Math.Max(found + 1, filled - value.Length + 1), StringComparison.Ordinal);
                 }
                 var builder = new StringBuilder(text.Length);
                 var index = 0;
