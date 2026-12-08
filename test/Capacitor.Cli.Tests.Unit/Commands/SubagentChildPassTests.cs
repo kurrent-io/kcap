@@ -242,6 +242,31 @@ public class SubagentChildPassTests : IDisposable {
         await Assert.That(ParentLines()).IsEquivalentTo([0, 1, 2]);
     }
 
+    /// <summary>A server answers 200 for a batch whose lines it failed to store unless the batch asks it to refuse. A
+    /// tracked subagent's batches ask, so a first import stops it at such a batch, unmarked and without its stop, while
+    /// the parent still goes.</summary>
+    [Test]
+    public async Task A_first_import_stops_a_tracked_subagent_at_a_batch_the_server_could_not_store() {
+        StubHooks();
+        _server.Given(Request.Create().WithPath("/hooks/transcript").UsingPost()
+                .WithBody(new JsonPartialMatcher($$"""{"agent_id":"{{Lost}}","strict":true}""")))
+            .AtPriority(1).RespondWith(Response.Create().WithStatusCode(500).WithBody("""{"processed":2,"failed":1}"""));
+        var sessionPath = await WriteSessionAsync(Lost);
+        var warnings = new List<ImportWarning>();
+
+        using var client = new HttpClient();
+        var ledger = TranscriptImportLedger.Load(Config.Root);
+        await SessionImporter.ImportSessionAsync(
+            client, _server.Url!, sessionPath, "s1", new SessionMetadata(), encodedCwd: null, TimeProvider.System,
+            new OnProgress(p => { if (p is ImportWarning w) warnings.Add(w); }), ledger: ledger);
+        ledger.Save();
+
+        await Assert.That(Agents("/hooks/subagent-stop")).IsEmpty();
+        await Assert.That(((SubagentNotDelivered)warnings.Single()).AgentId).IsEqualTo(Lost);
+        await Assert.That(ParentLines()).IsEquivalentTo([0, 1, 2]);
+        await Assert.That(TranscriptImportLedger.Load(Config.Root).CoversSubagent(_server.Url!, "s1", Lost, 3)).IsFalse();
+    }
+
     /// <summary>A first import carries on past a failed subagent-start, so the subagent is left for the child pass to
     /// start again rather than marked delivered.</summary>
     [Test]

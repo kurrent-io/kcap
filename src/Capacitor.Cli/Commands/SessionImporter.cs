@@ -349,9 +349,8 @@ static class SessionImporter {
 
         async Task DeliverAsync(string agentId, string agentPath, Func<ChildStart, Task<int>> send) {
             ct.ThrowIfCancellationRequested();
-            if (Active(agentPath)) return;
-
             try {
+                if (Active(agentPath)) return;
                 if (await children.StartLineAsync(sessionId, agentId, agentPath, repair: true, ct) is not { } start || Active(agentPath)) return;
 
                 if (await send(start) > 0) sent++;
@@ -878,7 +877,8 @@ static class SessionImporter {
         int? abandonAt = null;
         var observed   = new ObservedProgress(progress, e => dropped |= e is BatchDropped d && d.AgentId == agentId);
         // A tracked child stops at its first lost batch: a later one would move its watermark past the hole, and the
-        // child-only pass resumes from that watermark. Its stop waits for the pass that delivers the rest.
+        // child-only pass resumes from that watermark. Its batches ask the server to refuse lines it could not store,
+        // which it otherwise answers 200 for. Its stop waits for the pass that delivers the rest.
         var stopAtChildLoss = !strict && !stopAtLoss && children is not null;
         // Taken before the lines are read: a record finished while its refused batch was posted must not count as given up.
         var completeBefore = giveUpOnRefusal is null ? 0 : SubagentWatermarks.CompleteLinesBefore(agentPath);
@@ -887,15 +887,16 @@ static class SessionImporter {
             if (startLine is { } from)
                 agentLines = await SendTranscriptBatches(
                     httpClient, baseUrl, sessionId, agentPath, agentId, startLine: from, time: time,
-                    progress: observed, failOnError: strict, canonical: canonical, stopAtLoss: stopAtLoss || stopAtChildLoss,
+                    progress: observed, failOnError: strict || stopAtChildLoss, canonical: canonical, stopAtLoss: stopAtLoss,
                     requireFile: strict, completeLines: complete, redactionClock: redactionClock, serverHeldThrough: heldThrough);
-        } catch (TranscriptDeliveryAbortedException) when (stopAtChildLoss) {
-            progress?.Report(new SubagentFinished(agentId, agentLines));
-
-            return agentLines;
         } catch (TranscriptLinesRefusedException refused) when (GiveUpOnRefusedSubagent(sessionId, agentId, refused, giveUpOnRefusal, progress)) {
             dropped   = true;
             abandonAt = Math.Min(refused.RefusedThrough, completeBefore);
+        } catch (HttpRequestException e) when (stopAtChildLoss) {
+            progress?.Report(new SubagentNotDelivered(sessionId, agentId, e.Message));
+            progress?.Report(new SubagentFinished(agentId, agentLines));
+
+            return agentLines;
         }
 
         progress?.Report(new SubagentFinished(agentId, agentLines));

@@ -286,9 +286,12 @@ public class CodexSubagentDiscoveryTests {
         var older = Directory.CreateDirectory(Path.Combine(tmp.Path, "2025", "01", "01")).FullName;
         File.SetUnixFileMode(older, UnixFileMode.None);
 
+        var unreadable = new List<string>();
+
         try {
-            var index = CodexSubagentDiscovery.IndexDescendants([(parent, Dashless(ParentDashed))]);
+            var index = CodexSubagentDiscovery.IndexDescendants([(parent, Dashless(ParentDashed))], (dir, _) => unreadable.Add(dir));
             await Assert.That(index[Dashless(ParentDashed)].Select(s => s.ChildDashlessId)).IsEquivalentTo([Dashless(ChildDashed)]);
+            await Assert.That(unreadable).IsEmpty();
         } finally {
             File.SetUnixFileMode(older, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
