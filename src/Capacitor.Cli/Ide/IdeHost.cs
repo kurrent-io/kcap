@@ -11,8 +11,9 @@ namespace Capacitor.Cli.Ide;
 
 /// <summary>
 /// Serves the session services to one client: each subscription gets a snapshot of the rows under its git roots,
-/// then batched changes to those rows only. Every notification leaves through one queue, in the order it was
-/// decided under the lock, so a subscription's snapshot always goes out before its changes.
+/// then batched changes to those rows only. A session is one row, under its kcap id, whichever lanes list it. Every
+/// notification leaves through one queue, in the order it was decided under the lock, so a subscription's snapshot
+/// always goes out before its changes.
 /// </summary>
 internal sealed class IdeHost : IDisposable {
     const int ProtocolVersion = 1;
@@ -32,14 +33,13 @@ internal sealed class IdeHost : IDisposable {
     readonly ITimer _batch;
     readonly Lock _lock = new();
     readonly Dictionary<string, AgentRow> _rows = new(StringComparer.Ordinal);
-    readonly HashSet<string> _changed = new(StringComparer.Ordinal);
     readonly Dictionary<string, IdeSubscription> _subscriptions = new(StringComparer.Ordinal);
     readonly IdeOutbox _outbox;
     readonly CompositeDisposable _feeds = new();
     IdeRpcLoop? _loop;
     ConnectionChanged? _connection;
     IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
-    bool _initialized, _announcing, _batchArmed, _disposed;
+    bool _initialized, _announcing, _batchArmed, _changed, _disposed;
 
     public IdeHost(
             IDaemonClientService daemon, IServerLane lane, IServerSessionsService sessions, IAgentDirectory directory,
@@ -88,7 +88,6 @@ internal sealed class IdeHost : IDisposable {
 
             _disposed = true;
             _subscriptions.Clear();
-            _changed.Clear();
             _batch.Dispose();
             _outbox.Dispose();
         }
@@ -142,14 +141,8 @@ internal sealed class IdeHost : IDisposable {
         lock (_lock) {
             if (_disposed) return Task.CompletedTask;
 
-            List<SessionRow> rows = [];
-            foreach (var row in _rows.Values) {
-                if (!subscription.Scope.Matches(row)) continue;
-
-                var wire = SessionRowMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds);
-                subscription.Sent[row.Key] = wire;
-                rows.Add(wire);
-            }
+            var rows = Shown(subscription);
+            foreach (var row in rows) subscription.Sent[row.Id] = row;
 
             // Registered only once its snapshot is built: a throw above leaves no subscription without one.
             _subscriptions[subscription.Id] = subscription;
@@ -209,9 +202,9 @@ internal sealed class IdeHost : IDisposable {
             foreach (var change in changes) {
                 if (change.Reason == ChangeReason.Remove) _rows.Remove(change.Key);
                 else _rows[change.Key] = change.Current;
-
-                if (_subscriptions.Count > 0) _changed.Add(change.Key);
             }
+
+            _changed |= _subscriptions.Count > 0;
 
             Arm();
         }
@@ -224,13 +217,13 @@ internal sealed class IdeHost : IDisposable {
             if (_disposed) return;
 
             _viewerIds = ids;
-            if (_subscriptions.Count > 0) _changed.UnionWith(_rows.Keys);
+            _changed |= _subscriptions.Count > 0;
             Arm();
         }
     }
 
     void Arm() {
-        if (_changed.Count == 0 || _batchArmed) return;
+        if (!_changed || _batchArmed) return;
 
         _batchArmed = true;
         _batch.Change(BatchWindow, Timeout.InfiniteTimeSpan);
@@ -243,26 +236,54 @@ internal sealed class IdeHost : IDisposable {
 
             foreach (var subscription in _subscriptions.Values) {
                 List<SessionRow> upserts = [];
-                List<string> removes = [];
-                foreach (var key in _changed) {
-                    if (_rows.TryGetValue(key, out var row) && subscription.Scope.Matches(row)) {
-                        var wire = SessionRowMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds);
-                        if (subscription.Sent.TryGetValue(key, out var sent) && sent == wire) continue;
+                var shown = Shown(subscription).ToDictionary(row => row.Id, StringComparer.Ordinal);
+                foreach (var row in shown.Values) {
+                    if (subscription.Sent.TryGetValue(row.Id, out var sent) && sent == row) continue;
 
-                        subscription.Sent[key] = wire;
-                        upserts.Add(wire);
-                    } else if (subscription.Sent.Remove(key)) {
-                        removes.Add(key);
-                    }
+                    subscription.Sent[row.Id] = row;
+                    upserts.Add(row);
                 }
+
+                List<string> removes = [.. subscription.Sent.Keys.Where(id => !shown.ContainsKey(id))];
+                foreach (var id in removes) subscription.Sent.Remove(id);
 
                 if (upserts.Count > 0 || removes.Count > 0)
                     Send("sessions/changed", new SessionsChanged(subscription.Id, [.. upserts], [.. removes]), IdeJsonContext.Default.SessionsChanged, subscription);
             }
 
-            _changed.Clear();
+            _changed = false;
         }
     }
+
+    /// <summary>The rows the subscription shows, one per id. Two rows claim one session when a resumed agent's
+    /// predecessor is still listed or a twin is unproven: a live agent wins over an ended one, then this machine's
+    /// over another's, then the most recently active.</summary>
+    List<SessionRow> Shown(IdeSubscription subscription) =>
+        [.. _rows.Values
+            .Where(subscription.Scope.Matches)
+            .Select(row => SessionRowMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds))
+            .GroupBy(row => row.Id, StringComparer.Ordinal)
+            .Select(claims => claims
+                .OrderBy(row => Liveness(row.Status))
+                .ThenBy(row => Lane(row.Origin))
+                .ThenByDescending(row => row.LastActivityAt ?? row.CreatedAt)
+                .ThenBy(row => row.AgentId, StringComparer.Ordinal)
+                .First())
+            .OrderBy(row => row.CreatedAt)
+            .ThenBy(row => row.Id, StringComparer.Ordinal)];
+
+    static int Liveness(string status) => status switch {
+        "starting" or "running" or "idle" or "resuming" => 0,
+        "completed"                                     => 2,
+        _                                               => 1,
+    };
+
+    static int Lane(string origin) => origin switch {
+        "local"   => 0,
+        "remote"  => 1,
+        "pending" => 2,
+        _         => 3,
+    };
 
     void OnConnection(ConnectionChanged connection) {
         lock (_lock) {

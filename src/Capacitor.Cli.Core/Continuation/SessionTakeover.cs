@@ -280,7 +280,8 @@ public sealed class SessionTakeover(ISessionLivenessSource local, TimeProvider t
             HttpClient client, string baseUrl, string previous, string current, RunState writes, CancellationToken ct) {
         var result = (JsonObject)JsonNode.Parse("""{"status":"failed","results":[]}""")!;
         try {
-            var body = $"{{\"previous_session_id\":\"{JsonEncodedText.Encode(previous)}\",\"session_id\":\"{JsonEncodedText.Encode(current)}\"}}";
+            // record_continuation has the server link the two sessions too; an older server ignores it.
+            var body = $"{{\"previous_session_id\":\"{JsonEncodedText.Encode(previous)}\",\"session_id\":\"{JsonEncodedText.Encode(current)}\",\"record_continuation\":true}}";
             using var response = await client.PostAsync($"{baseUrl}/api/loose-ends/adopt", new StringContent(body, Encoding.UTF8, "application/json"), ct);
             var json = ParseObject(await response.Content.ReadAsStringAsync(ct));
             var code = Str(json?["code"]);

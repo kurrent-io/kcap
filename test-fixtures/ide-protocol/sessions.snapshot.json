@@ -5,9 +5,8 @@
     "subscription_id": "sub-1",
     "rows": [
       {
-        "key": "server:fedcba9876543210fedcba9876543210",
+        "id": "0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d",
         "origin": "server",
-        "id": "fedcba9876543210fedcba9876543210",
         "session_id": "fedcba9876543210fedcba9876543210",
         "kind": "session",
         "vendor": "codex",
@@ -39,10 +38,11 @@
         ]
       },
       {
-        "key": "local:0123456789abcdef0123456789abcdef",
+        "id": "0193a8d1-0a2b-7c3d-8e4f-5a6b7c8d9e0f",
         "origin": "local",
-        "id": "0123456789abcdef0123456789abcdef",
+        "agent_id": "0123456789abcdef0123456789abcdef",
         "session_id": "11112222333344445555666677778888",
+        "continues": "0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d",
         "kind": "agent",
         "vendor": "claude",
         "status": "running",
@@ -68,9 +68,9 @@
         "account_label": "Work"
       },
       {
-        "key": "remote:89abcdef0123456789abcdef01234567",
+        "id": "89c47e5b-afd5-5864-827d-e5b6ee9c7f0f",
         "origin": "remote",
-        "id": "89abcdef0123456789abcdef01234567",
+        "agent_id": "89abcdef0123456789abcdef01234567",
         "session_id": "99998888777766665555444433332222",
         "kind": "agent",
         "vendor": "claude",
@@ -91,9 +91,9 @@
         "daemon_name": "build-box"
       },
       {
-        "key": "local:76543210fedcba9876543210fedcba98",
+        "id": "0193a8e2-1b3c-7d4e-9f5a-6b7c8d9e0f1a",
         "origin": "local",
-        "id": "76543210fedcba9876543210fedcba98",
+        "agent_id": "76543210fedcba9876543210fedcba98",
         "kind": "agent",
         "vendor": "claude",
         "status": "starting",
@@ -107,9 +107,9 @@
         "machine_id": "machine-dev-laptop"
       },
       {
-        "key": "pending:0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        "id": "0193a8e7-2c4d-7e5f-8a6b-7c8d9e0f1a2b",
         "origin": "pending",
-        "id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
+        "agent_id": "0f1e2d3c4b5a69788796a5b4c3d2e1f0",
         "kind": "agent",
         "vendor": "codex",
         "status": "starting",

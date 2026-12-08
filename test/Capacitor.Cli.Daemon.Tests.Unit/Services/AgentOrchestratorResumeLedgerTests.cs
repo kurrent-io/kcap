@@ -213,6 +213,48 @@ public class AgentOrchestratorResumeLedgerTests {
         }
     }
 
+    /// An ACP agent has its session at launch, so no later discovery fills the id in.
+    [Test]
+    public async Task An_acp_launch_writes_its_kcap_id_with_the_entry() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [new ObservingAcpFactory()]);
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("ledger-acp", repoPath) with {
+            KcapSessionId = "0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d" });
+
+        await Assert.That(orch.ResumeLedger!.TryRead("ledger-acp")!.KcapSessionId).IsEqualTo("0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d");
+    }
+
+    /// A daemon that stops while the runtime starts resumes from the pre-start entry, so the id is already in it.
+    [Test]
+    public async Task The_pre_start_entry_carries_the_kcap_id() {
+        using var repoPath = GitRepo.CreateWithCommit();
+        var factory = new ObservingAcpFactory();
+        await using var orch = AgentOrchestratorHarness.BuildOrchestrator(
+            new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
+            allowedRepoPath: repoPath, extraRuntimeFactories: [factory]);
+        factory.Observe = () => orch.ResumeLedger!.TryRead("ledger-pre-start");
+
+        await orch.HandleLaunchAgentForTest(AgentOrchestratorHarness.NewCursorLaunch("ledger-pre-start", repoPath) with {
+            KcapSessionId = "0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d" });
+
+        await Assert.That(factory.ObservedAtStart!.KcapSessionId).IsEqualTo("0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d");
+    }
+
+    [Test]
+    public async Task A_found_session_writes_its_kcap_id_to_the_entry() {
+        await using var orch = Build();
+        var agent = orch.SeedAgentForTest("ledger-kcap", kcapSessionId: "0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d");
+
+        orch.WriteLedger(agent, cmd: null, origin: "server", consent: null);
+        agent.SessionId = "sess";
+        orch.UpdateLedgerSession(agent);
+
+        await Assert.That(orch.ResumeLedger!.TryRead("ledger-kcap")!.KcapSessionId).IsEqualTo("0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d");
+    }
+
     [Test]
     public async Task A_flow_participant_writes_no_entry() {
         await using var orch = Build();
