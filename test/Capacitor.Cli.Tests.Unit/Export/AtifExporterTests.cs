@@ -1,7 +1,6 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Export;
-using Capacitor.Cli.Recording;
 
 namespace Capacitor.Cli.Tests.Unit.Export;
 
@@ -135,23 +134,7 @@ public class AtifExporterTests {
         await Assert.That(result["session_id"]!.GetValue<string>()).IsEqualTo("sess-1");
     }
 
-    [Test]
-    public async Task Listed_undashed_session_id_masks_the_dashed_one_in_the_file() {
-        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
-            sessionId: "5eed0001000040008000000000000001");
-        TrajectoryExport.Redact(result, ["5eed0001000040008000000000000001"]);
-        await Assert.That(result["session_id"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
-        await Assert.That(result["trajectory_id"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
-    }
 
-    [Test]
-    public async Task Listed_title_carrying_a_credential_is_replaced_whole() {
-        const string title = "Rotate the ghp_012345678901234567890123456789012345 key";
-        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
-            new JsonObject { ["vendor"] = "claude", ["title"] = title });
-        TrajectoryExport.Redact(result, [title]);
-        await Assert.That(result["extra"]!["kcap"]!["title"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
-    }
 
     [Test]
     public async Task Listed_credential_label_does_not_hide_the_credential_behind_it() {
@@ -163,121 +146,16 @@ public class AtifExporterTests {
         await Assert.That(title).DoesNotContain("password");
     }
 
-    [Test]
-    public async Task A_listed_title_wins_over_a_shorter_listed_part_of_it() {
-        const string title = "Rotate the ghp_012345678901234567890123456789012345 key";
-        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
-            new JsonObject { ["vendor"] = "claude", ["title"] = title });
-        TrajectoryExport.Redact(result, [title, "Rotate"]);
-        await Assert.That(result["extra"]!["kcap"]!["title"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
-    }
 
-    [Test]
-    public async Task Masked_variants_of_a_listed_value_do_not_rename_recorded_keys() {
-        const string value = "token: abc123def456";
-        var result = Export("""
-            [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Tag","arguments":{"token: abc123def456":"one","token: [REDACTED]":"two"}}]}}]
-            """);
-        TrajectoryExport.Redact(result, [value]);
-        var arguments = result["steps"]![0]!["tool_calls"]![0]!["arguments"]!;
-        await Assert.That(arguments["[REDACTED]"]).IsNotNull();
-        await Assert.That(arguments["token: [REDACTED]"]).IsNotNull();
-    }
 
-    [Test]
-    public async Task A_listed_phrase_masking_splits_is_still_removed_whole() {
-        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
-            new JsonObject { ["vendor"] = "claude", ["title"] = "token Foo Bar" });
-        TrajectoryExport.Redact(result, ["Foo Bar"]);
-        var title = result["extra"]!["kcap"]!["title"]!.GetValue<string>();
-        await Assert.That(title).DoesNotContain("Foo");
-        await Assert.That(title).DoesNotContain("Bar");
-    }
 
-    [Test]
-    public async Task A_listed_value_over_a_masked_credential_leaves_neither_behind() {
-        const string title = "ghp_012345678901234567890123456789012345 Bar";
-        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
-            new JsonObject { ["vendor"] = "claude", ["title"] = title });
-        // The fixture must hold a fragment automatic masking changes, or the overlap path this test pins never runs.
-        await Assert.That(SecretRedactor.RedactValue(title, keyIsSecret: false)).IsNotEqualTo(title);
-        TrajectoryExport.Redact(result, ["2345678901234567890123456789012345 Bar"]);
-        var maskedTitle = result["extra"]!["kcap"]!["title"]!.GetValue<string>();
-        await Assert.That(maskedTitle).DoesNotContain("Bar");
-        await Assert.That(maskedTitle).DoesNotContain("ghp_");
-    }
 
-    [Test]
-    public async Task A_listed_value_repeated_beside_a_masked_credential_is_masked_at_every_occurrence() {
-        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
-            new JsonObject { ["vendor"] = "claude", ["title"] = "ghp_012345678901234567890123456789012345Bar and Bar" });
-        TrajectoryExport.Redact(result, ["Bar"]);
-        var maskedTitle = result["extra"]!["kcap"]!["title"]!.GetValue<string>();
-        await Assert.That(maskedTitle).DoesNotContain("Bar");
-        await Assert.That(maskedTitle).DoesNotContain("ghp_");
-    }
 
-    [Test]
-    public async Task A_listed_credential_label_still_hides_the_value_behind_it() {
-        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
-            new JsonObject { ["vendor"] = "claude", ["title"] = "TOKEN=abc123def456" });
-        TrajectoryExport.Redact(result, ["TOKEN"]);
-        var title = result["extra"]!["kcap"]!["title"]!.GetValue<string>();
-        await Assert.That(title).DoesNotContain("abc123def456");
-        await Assert.That(title).DoesNotContain("TOKEN");
-    }
 
-    [Test]
-    public async Task Masking_the_session_leaves_a_child_trajectory_id_its_own() {
-        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
-            sessionId: "5eed0001-0000-4000-8000-000000000001", agentId: "child");
-        TrajectoryExport.Redact(result, ["5eed0001000040008000000000000001"]);
-        var trajectory = result["trajectory_id"]!.GetValue<string>();
-        await Assert.That(trajectory).DoesNotContain("5eed0001");
-        await Assert.That(trajectory).Contains("child");
-    }
 
-    [Test]
-    public async Task A_recorded_argument_named_tool_call_id_gets_the_session_spellings() {
-        var result = Export("""
-            [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Tag","arguments":{"tool_call_id":"5eed0001-0000-4000-8000-000000000001"}}]}}]
-            """, sessionId: "5eed0001-0000-4000-8000-000000000001");
-        TrajectoryExport.Redact(result, ["5eed0001000040008000000000000001"]);
-        var arguments = result["steps"]![0]!["tool_calls"]![0]!["arguments"]!;
-        await Assert.That(arguments["tool_call_id"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
-    }
 
-    [Test]
-    public async Task A_recorded_argument_named_trajectory_id_takes_the_operator_values() {
-        var result = Export("""
-            [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Tag","arguments":{"trajectory_id":"Alice Example"}}]}}]
-            """);
-        TrajectoryExport.Redact(result, ["Alice Example"]);
-        var arguments = result["steps"]![0]!["tool_calls"]![0]!["arguments"]!;
-        await Assert.That(arguments["trajectory_id"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
-    }
 
-    [Test]
-    public async Task A_session_spelling_does_not_rewrite_a_tool_call_id() {
-        var result = Export("""
-            [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[
-              {"call_id":"5eed0001-0000-4000-8000-000000000001","tool_name":"Read"},
-              {"call_id":"5eed0001000040008000000000000001","tool_name":"Read"}]}}]
-            """, sessionId: "5eed0001-0000-4000-8000-000000000001");
-        TrajectoryExport.Redact(result, ["5eed0001-0000-4000-8000-000000000001"]);
-        var calls = (JsonArray)result["steps"]![0]!["tool_calls"]!;
-        await Assert.That(calls[0]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
-        await Assert.That(calls[1]!["tool_call_id"]!.GetValue<string>()).IsEqualTo("5eed0001000040008000000000000001");
-        await Assert.That(() => AtifIntegrity.Validate(result)).ThrowsNothing();
-    }
 
-    [Test]
-    public async Task Listed_uppercase_guid_masks_the_dashed_session_id() {
-        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
-            sessionId: "5eed0001000040008000000000000001");
-        TrajectoryExport.Redact(result, ["5EED0001-0000-4000-8000-000000000001"]);
-        await Assert.That(result["session_id"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
-    }
 
     [Test]
     public async Task Listed_text_is_replaced_verbatim_where_it_was_recorded() {
@@ -314,24 +192,7 @@ public class AtifExporterTests {
         await Assert.That(observation["extra"]!["kcap"]!["extensions"]).IsNotNull();
     }
 
-    [Test]
-    public async Task The_exporters_title_key_keeps_its_name_while_a_recorded_one_is_renamed() {
-        var result = Export("""
-            [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Tag","arguments":{"title":"customer"}}]}}]
-            """, new JsonObject { ["vendor"] = "claude", ["title"] = "Alice Example" });
-        TrajectoryExport.Redact(result, ["title"]);
-        await Assert.That(result["steps"]![0]!["tool_calls"]![0]!["arguments"]!["[REDACTED]"]!.GetValue<string>()).IsEqualTo("customer");
-        await Assert.That(result["extra"]!["kcap"]!["title"]!.GetValue<string>()).IsEqualTo("Alice Example");
-    }
 
-    [Test]
-    public async Task Exported_title_is_redacted_like_any_other_recorded_text() {
-        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
-            new JsonObject { ["vendor"] = "claude", ["title"] = "Fix Alice Example's bug" });
-        TrajectoryExport.Redact(result, ["Alice Example"]);
-        await Assert.That(result["extra"]!["kcap"]!["title"]!.GetValue<string>()).IsEqualTo("Fix [REDACTED]'s bug");
-        await Assert.That(result.ToJsonString().Contains("Alice Example", StringComparison.Ordinal)).IsFalse();
-    }
 
     [Test]
     public async Task Broad_redaction_that_collapses_call_ids_is_rejected() {

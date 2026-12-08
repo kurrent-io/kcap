@@ -125,10 +125,6 @@ public static partial class SecretRedactor {
     public static string? RedactValue(ReadOnlySpan<char> value, bool keyIsSecret) =>
         OutOfProcessPatterns.Redact(value, keyIsSecret, RedactionBudget.Unlimited);
 
-    /// <summary>Where automatic masking would replace something in this value.</summary>
-    public static IReadOnlyList<(int Start, int Length)> SecretSpans(ReadOnlySpan<char> value) =>
-        OutOfProcessPatterns.Spans(value, RedactionBudget.Unlimited);
-
     static string? RedactJsonStringValues(string line, int byteCount, RedactionBudget budget, SecretPatterns patterns) {
         if (line.Length == 0) return null;
 

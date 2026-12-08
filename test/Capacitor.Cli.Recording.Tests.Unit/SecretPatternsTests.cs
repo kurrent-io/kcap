@@ -74,15 +74,6 @@ public partial class SecretPatternsTests {
     }
 
     [Test]
-    public async Task Spans_report_the_ranges_automatic_masking_replaces() {
-        var spans = SecretRedactor.SecretSpans("key ghp_abcdefghij0123 end");
-        await Assert.That(spans.Count).IsEqualTo(1);
-        await Assert.That(spans[0].Start).IsEqualTo(4);
-        await Assert.That(spans[0].Length).IsEqualTo(18);
-        await Assert.That(SecretRedactor.SecretSpans("nothing here").Count).IsEqualTo(0);
-    }
-
-    [Test]
     [Arguments("OAUTH2_TOKEN=abc", "OAUTH2_TOKEN=[REDACTED]")]
     [Arguments("Db_Password=hunter2", "Db_Password=[REDACTED]")]
     [Arguments("export my_api_key=abc def", "export my_api_key=[REDACTED] def")]

@@ -1,6 +1,5 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
-using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Recording;
 
@@ -50,30 +49,12 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         "shape", "drive", "segments"
     };
 
-    static readonly string[] SpellableSlots = ["N", "D", "B", "P", "X"];
-
     internal static void Redact(JsonNode root, IReadOnlyList<string> values) {
         var protocol = new HashSet<(JsonObject, string)>();
         // Exporter-written keys that are only a location: their name stays, the recorded value still gets redacted.
         var written = new HashSet<(JsonObject, string)>();
-        // A session id has several spellings and the file writes the dashed one, so a list made against any
-        // spelling of this session still hides it. A property name keeps only the text the operator wrote,
-        // since a generated spelling could collide with a key that is already recorded.
-        var session = root is JsonObject trajectory ? AtifExporter.Text(trajectory, "session_id") : null;
-        // A reference is compared by other references, so it takes the operator's text only: a generated
-        // spelling could collapse two recorded ids into one masked id.
-        var listed = values.Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
-        var supplied = listed.SelectMany(value => IsThisSession(value) ? Spellings(value) : [value])
-            .Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
-        // A child trajectory id is the session id, a colon, then an id this build never interprets: only
-        // the session part takes the spellings, so two siblings stay two ids.
-        var sessionOnly = listed.Where(IsThisSession).SelectMany(Spellings)
-            .Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
-        var trajectoryNeedles = sessionOnly.Select(value => value + ":").OrderByDescending(value => value.Length)
-            .Concat(sessionOnly).Concat(listed).Distinct(StringComparer.Ordinal)
-            .OrderByDescending(value => value.Length).ToArray();
         if (root is JsonObject top) KeepProtocol(top);
-        RedactNode(root, false, supplied);
+        RedactNode(root, false);
 
         void KeepProtocol(JsonObject trajectory) {
             protocol.Add((trajectory, "schema_version"));
@@ -84,34 +65,25 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
                 foreach (var child in children.OfType<JsonObject>()) KeepProtocol(child);
         }
 
-        void RedactNode(JsonNode current, bool inSecret, IReadOnlyList<string> needles) {
+        void RedactNode(JsonNode current, bool inSecret) {
             if (current is JsonObject obj) {
                 // Secrecy is judged on the recorded name, before a literal replacement can hide it.
                 foreach (var (original, key) in RenameKeys(obj)) {
                     if (protocol.Contains((obj, key))) continue;
                     var secret = inSecret || SecretRedactor.IsSecretKey(original);
-                    // A recorded argument can carry one of these names too, and there it is customer text:
-                    // only the exporter's own reference fields take the narrower identity rules.
-                    var exported = original switch {
-                        "tool_call_id" when obj["function_name"] is not null => listed,
-                        "source_call_id" when obj["content"] is not null => listed,
-                        "excluded_subagent_ids" when obj["export_scope"] is not null => listed,
-                        "trajectory_id" when obj["steps"] is not null => trajectoryNeedles,
-                        _ => supplied
-                    };
-                    if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = RedactText(text, secret, exported);
-                    else if (obj[key] is { } child) RedactNode(child, secret, exported);
+                    if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = RedactText(text, secret);
+                    else if (obj[key] is { } child) RedactNode(child, secret);
                 }
             } else if (current is JsonArray array) {
                 for (var i = 0; i < array.Count; i++) {
-                    if (array[i] is JsonValue value && value.TryGetValue<string>(out var text)) array[i] = RedactText(text, inSecret, needles);
-                    else if (array[i] is { } child) RedactNode(child, inSecret, needles);
+                    if (array[i] is JsonValue value && value.TryGetValue<string>(out var text)) array[i] = RedactText(text, inSecret);
+                    else if (array[i] is { } child) RedactNode(child, inSecret);
                 }
             }
         }
 
         (string Original, string Key)[] RenameKeys(JsonObject obj) {
-            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) || written.Contains((obj, pair.Key)) ? pair.Key : Replace(pair.Key, listed), pair.Value)).ToArray();
+            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) || written.Contains((obj, pair.Key)) ? pair.Key : Literal(pair.Key), pair.Value)).ToArray();
             if (renamed.All(pair => pair.Key == pair.Original)) return [.. renamed.Select(pair => (pair.Original, pair.Key))];
             if (renamed.Select(pair => pair.Key).Distinct(StringComparer.Ordinal).Count() != renamed.Length)
                 throw new JsonException("Redaction made two recorded property names identical; the export was not written.");
@@ -120,76 +92,11 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             return [.. renamed.Select(pair => (pair.Original, pair.Key))];
         }
 
-        // Automatic masking decides on the recorded text, so a listed value that is a credential's own label
-        // cannot hide the credential behind it. Where a listed value and a credential cover overlapping
-        // text, neither survives a replacement of its own, so both ranges are masked over the recorded text.
-        string RedactText(string text, bool secret, IReadOnlyList<string> needles) {
-            var masked = SecretRedactor.RedactValue(text, secret) ?? text;
-            if (masked == text || secret) return Replace(masked, needles);
-            var listedSpans = Occurrences(text, needles);
-            if (listedSpans.Count == 0) return masked;
-            var secretSpans = SecretRedactor.SecretSpans(text);
-            if (!listedSpans.Any(covered => secretSpans.Any(secretSpan => Overlaps(covered, secretSpan))))
-                return Replace(masked, needles);
-            // Masking one credential can expose the boundary a later rule needs, so the fallback keeps
-            // masking over its own output until it stops finding anything, as the sequential pass would.
-            var fallback = Mask(text, listedSpans, secretSpans);
-            for (var pass = 0; pass < 8; pass++) {
-                var exposed = SecretRedactor.SecretSpans(fallback);
-                if (exposed.Count == 0) break;
-                fallback = Mask(fallback, [], exposed);
-            }
-            return fallback;
-        }
+        string RedactText(string text, bool secret) => Literal(SecretRedactor.RedactValue(text, secret) ?? text);
 
-        static bool Overlaps((int Start, int Length) left, (int Start, int Length) right) =>
-            left.Start < right.Start + right.Length && right.Start < left.Start + left.Length;
-
-        static string Replace(string text, IReadOnlyList<string> needles) {
-            foreach (var needle in needles) text = text.Replace(needle, "[REDACTED]", StringComparison.Ordinal);
+        string Literal(string text) {
+            foreach (var value in values) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
             return text;
-        }
-
-        static string Mask(string text, IReadOnlyList<(int Start, int Length)> listedSpans,
-                           IReadOnlyList<(int Start, int Length)> secretSpans) {
-            var ranges = listedSpans.Concat(secretSpans).OrderBy(span => span.Start).ThenByDescending(span => span.Length).ToArray();
-            var builder = new System.Text.StringBuilder(text.Length);
-            var copied = 0;
-            foreach (var span in ranges) {
-                if (span.Start < copied) {
-                    // A range that starts inside one already masked still covers text beyond it.
-                    copied = Math.Max(copied, span.Start + span.Length);
-                    continue;
-                }
-                builder.Append(text, copied, span.Start - copied).Append("[REDACTED]");
-                copied = span.Start + span.Length;
-            }
-            return builder.Append(text, copied, text.Length - copied).ToString();
-        }
-
-        // Every occurrence of every listed value. Spans may overlap each other, which Mask merges.
-        static List<(int Start, int Length)> Occurrences(string text, IReadOnlyList<string> needles) {
-            var spans = new List<(int Start, int Length)>();
-            foreach (var needle in needles) {
-                var at = 0;
-                while (at <= text.Length - needle.Length) {
-                    var found = text.IndexOf(needle, at, StringComparison.Ordinal);
-                    if (found < 0) break;
-                    spans.Add((found, needle.Length));
-                    at = found + needle.Length;
-                }
-            }
-            return spans;
-        }
-
-        bool IsThisSession(string value) =>
-            session is not null && SessionIds.Canonical(value) == SessionIds.Canonical(session);
-
-        static IEnumerable<string> Spellings(string value) {
-            if (!Guid.TryParse(value, out var guid)) return [value];
-            return SpellableSlots
-                .SelectMany(format => new[] { guid.ToString(format), guid.ToString(format).ToUpperInvariant() })
-                .Prepend(value);
         }
     }
 }
