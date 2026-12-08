@@ -54,6 +54,26 @@ public sealed class SecretPatterns {
      || Matches(LabeledSecretRegex, value, budget)
      || Matches(ConnectionStringPwdRegex, value, budget);
 
+    /// <summary>Where each pattern would replace something in this text, as ranges of the text given.</summary>
+    public IReadOnlyList<(int Start, int Length)> Spans(ReadOnlySpan<char> value, RedactionBudget budget) {
+        var spans = new List<(int Start, int Length)>();
+        Regex[] patterns = [
+            PemBlockRegex, AwsUniqueIdRegex, VendorTokenRegex, AuthHeaderRegex, UrlQuerySecretRegex, UrlUserinfoRegex,
+            JsonKeySecretRegex, EnvVarSecretRegex, YamlStyleSecretRegex, LabeledSecretRegex, ConnectionStringPwdRegex
+        ];
+        foreach (var regex in patterns) {
+            budget.Check();
+            if (regex == VendorTokenRegex) {
+                for (var at = 0; (at = NextVendorToken(value, at, budget, out var length)) >= 0; at += length)
+                    spans.Add((at, length));
+                continue;
+            }
+            if (!CanMatch(regex, value)) continue;
+            foreach (var match in regex.EnumerateMatches(value)) spans.Add((match.Index, match.Length));
+        }
+        return spans;
+    }
+
     public string RedactSecrets(string text, RedactionBudget budget) {
         text = Replace(PemBlockRegex, text, RedactedMarker, budget);
         text = Replace(AwsUniqueIdRegex, text, RedactedMarker, budget);

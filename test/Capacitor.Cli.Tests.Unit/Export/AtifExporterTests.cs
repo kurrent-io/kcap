@@ -184,6 +184,26 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task A_listed_phrase_masking_splits_is_still_removed_whole() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "claude", ["title"] = "token Foo Bar" });
+        TrajectoryExport.Redact(result, ["Foo Bar"]);
+        var title = result["extra"]!["kcap"]!["title"]!.GetValue<string>();
+        await Assert.That(title).DoesNotContain("Foo");
+        await Assert.That(title).DoesNotContain("Bar");
+    }
+
+    [Test]
+    public async Task A_listed_label_that_masking_consumes_leaves_no_credential_behind_it() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "claude", ["title"] = "PASSWORD=hunter2plain" });
+        TrajectoryExport.Redact(result, ["PASSWORD"]);
+        var title = result["extra"]!["kcap"]!["title"]!.GetValue<string>();
+        await Assert.That(title).DoesNotContain("hunter2plain");
+        await Assert.That(title).DoesNotContain("PASSWORD");
+    }
+
+    [Test]
     public async Task Listed_uppercase_guid_masks_the_dashed_session_id() {
         var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
             sessionId: "5eed0001000040008000000000000001");

@@ -57,16 +57,12 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         // Exporter-written keys that are only a location: their name stays, the recorded value still gets redacted.
         var written = new HashSet<(JsonObject, string)>();
         // A session id has several spellings and the file writes the dashed one, so a list made against any
-        // spelling of this session still hides it. Recorded data keeps the exact text the operator listed.
+        // spelling of this session still hides it. A property name keeps only the text the operator wrote,
+        // since a generated spelling could collide with a key that is already recorded.
         var session = root is JsonObject trajectory ? AtifExporter.Text(trajectory, "session_id") : null;
-        var supplied = values.SelectMany(value => IsThisSession(value) ? Spellings(value) : [value])
+        var listed = values.Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
+        var supplied = listed.SelectMany(value => IsThisSession(value) ? Spellings(value) : [value])
             .Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
-        // A listed value whose own credential fragment automatic masking replaces is still listed, in the
-        // form the masked text ends up holding. Both compete in one longest-first pass, so a listed title
-        // wins over its masked form's shorter parts; a property name only takes the exact listed values.
-        var maskedValues = supplied.Select(value => SecretRedactor.RedactValue(value, keyIsSecret: false)).OfType<string>().ToArray();
-        var replacements = supplied.Concat(maskedValues).Distinct(StringComparer.Ordinal)
-            .OrderByDescending(value => value.Length).ToArray();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false);
 
@@ -97,7 +93,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         }
 
         (string Original, string Key)[] RenameKeys(JsonObject obj) {
-            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) || written.Contains((obj, pair.Key)) ? pair.Key : Replace(pair.Key, supplied), pair.Value)).ToArray();
+            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) || written.Contains((obj, pair.Key)) ? pair.Key : Replace(pair.Key, listed), pair.Value)).ToArray();
             if (renamed.All(pair => pair.Key == pair.Original)) return [.. renamed.Select(pair => (pair.Original, pair.Key))];
             if (renamed.Select(pair => pair.Key).Distinct(StringComparer.Ordinal).Count() != renamed.Length)
                 throw new JsonException("Redaction made two recorded property names identical; the export was not written.");
@@ -106,14 +102,55 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             return [.. renamed.Select(pair => (pair.Original, pair.Key))];
         }
 
-        // Automatic masking decides on the recorded text, so a listed value that is a credential's label
-        // cannot hide the credential behind it. Whatever it leaves of a listed value is replaced next.
-        string RedactText(string text, bool secret) =>
-            Replace(SecretRedactor.RedactValue(text, secret) ?? text, replacements);
+        // Automatic masking decides on the recorded text, so a listed value that is a credential's own label
+        // cannot hide the credential behind it.
+        string RedactText(string text, bool secret) {
+            var masked = SecretRedactor.RedactValue(text, secret) ?? text;
+            if (masked == text || secret) return Replace(masked, supplied);
+            var covered = Occurrences(text, supplied);
+            if (covered.Count == 0) return masked;
+            // Masking changed text a listed value covers, so that value can no longer be matched whole.
+            // Both sets of ranges are masked over the recorded text instead, where they still line up.
+            if (covered.All(span => masked.Contains(text.AsSpan(span.Start, span.Length), StringComparison.Ordinal)))
+                return Replace(masked, supplied);
+            return Mask(text, covered, SecretRedactor.SecretSpans(text));
+        }
 
         static string Replace(string text, IReadOnlyList<string> values) {
             foreach (var value in values) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
             return text;
+        }
+
+        static string Mask(string text, IReadOnlyList<(int Start, int Length)> listedSpans,
+                           IReadOnlyList<(int Start, int Length)> secretSpans) {
+            var ranges = listedSpans.Concat(secretSpans).OrderBy(span => span.Start).ToArray();
+            var builder = new System.Text.StringBuilder(text.Length);
+            var copied = 0;
+            foreach (var span in ranges) {
+                if (span.Start < copied) continue;
+                builder.Append(text, copied, span.Start - copied).Append("[REDACTED]");
+                copied = span.Start + span.Length;
+            }
+            return builder.Append(text, copied, text.Length - copied).ToString();
+        }
+
+        // Each listed value's occurrences, longest value first, never overlapping one already taken.
+        static List<(int Start, int Length)> Occurrences(string text, IReadOnlyList<string> values) {
+            var spans = new List<(int Start, int Length)>();
+            foreach (var value in values) {
+                var at = 0;
+                while (at <= text.Length - value.Length) {
+                    var found = text.IndexOf(value, at, StringComparison.Ordinal);
+                    if (found < 0) break;
+                    if (spans.Any(span => found < span.Start + span.Length && found + value.Length > span.Start)) {
+                        at = found + 1;
+                        continue;
+                    }
+                    spans.Add((found, value.Length));
+                    at = found + value.Length;
+                }
+            }
+            return spans;
         }
 
         bool IsThisSession(string value) =>
