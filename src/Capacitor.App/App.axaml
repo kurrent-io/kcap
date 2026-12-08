@@ -25,13 +25,19 @@
                 </FocusAdornerTemplate>
             </Setter>
         </Style>
-        <Style Selector=":is(TopLevel):not(.modern) Button.kcapPrimary:not(.sendIdle),
+        <Style Selector=":is(TopLevel):not(.modern) Button.kcapPrimary,
                          :is(TopLevel):not(.modern) Button.kcapDangerFill">
+            <Setter Property="views:FocusOutline.Brush" Value="{DynamicResource KcapOnPrimaryBrush}" />
             <Setter Property="FocusAdorner">
                 <FocusAdornerTemplate>
-                    <Border BorderBrush="{DynamicResource KcapOnPrimaryBrush}" BorderThickness="1" CornerRadius="4" Margin="1" />
+                    <Border BorderBrush="{CompiledBinding (AdornerLayer.AdornedElement).(views:FocusOutline.Brush), RelativeSource={RelativeSource Self}}"
+                            BorderThickness="1" CornerRadius="4" Margin="1" />
                 </FocusAdornerTemplate>
             </Setter>
+        </Style>
+        <!-- Avalonia keeps the focus adorner instance while the button holds keyboard focus. -->
+        <Style Selector="Button.kcapPrimary.sendIdle">
+            <Setter Property="views:FocusOutline.Brush" Value="{DynamicResource KcapMutedBrush}" />
         </Style>
         <StyleInclude Source="avares://MarkView.Avalonia/Themes/MarkdownTheme.axaml" />
         <StyleInclude Source="avares://kcap-desktop/Views/MarkdownStyles.axaml" />

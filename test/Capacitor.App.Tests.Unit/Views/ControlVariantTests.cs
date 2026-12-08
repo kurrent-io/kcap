@@ -135,7 +135,7 @@ public class ControlVariantTests {
         var outline = (Border)Outline()!;
         await Assert.That(outline.Child).IsNull();
         await Assert.That(outline.BorderThickness).IsEqualTo(new Thickness(1));
-        await Assert.That(Contrast(Solid(outline.BorderBrush), rig.Canvas)).IsGreaterThanOrEqualTo(3);
+        await Assert.That(Contrast(Over(Solid(outline.BorderBrush), rig.Canvas), rig.Canvas)).IsGreaterThanOrEqualTo(3);
     });
 
     [Test]
@@ -152,9 +152,40 @@ public class ControlVariantTests {
             var outline = (Border)AdornerLayer.GetAdornerLayer(rig.Button)!.Children.Single(
                 child => ReferenceEquals(AdornerLayer.GetAdornedElement(child), rig.Button));
 
-            await Assert.That(Contrast(Solid(outline.BorderBrush), rig.Read().Background)).IsGreaterThanOrEqualTo(3);
+            double OutlineContrast(Color fill) => Contrast(Over(Solid(outline.BorderBrush), fill), fill);
+            await Assert.That(OutlineContrast(rig.Read().Background)).IsGreaterThanOrEqualTo(3);
             rig.Hover();
-            await Assert.That(Contrast(Solid(outline.BorderBrush), rig.Read().Background)).IsGreaterThanOrEqualTo(3);
+            await Assert.That(OutlineContrast(rig.Read().Background)).IsGreaterThanOrEqualTo(3);
+        } finally {
+            palette.TryApply(DesktopTheme.Light);
+        }
+    });
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task The_keyboard_outline_tracks_when_send_becomes_idle(bool light) => AvaloniaSession.RunOnUiAsync(async () => {
+        var app = Application.Current!;
+        var palette = new DesktopPalette(app);
+        try {
+            await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            using var rig = new Rig("kcapPrimary");
+            rig.TabFocus();
+            var outline = (Border)AdornerLayer.GetAdornerLayer(rig.Button)!.Children.Single(
+                child => ReferenceEquals(AdornerLayer.GetAdornedElement(child), rig.Button));
+            var filledInk = Solid(outline.BorderBrush);
+
+            rig.Button.Classes.Add("sendIdle");
+            rig.Pump();
+            await Assert.That(rig.Button.IsFocused).IsTrue();
+            foreach (var key in new[] { "KcapBorderBrush", "KcapBorderStrongBrush" }) {
+                var idleFill = Solid((IBrush)app.FindResource(key)!);
+                await Assert.That(Contrast(Over(Solid(outline.BorderBrush), idleFill), idleFill)).IsGreaterThanOrEqualTo(3);
+            }
+
+            rig.Button.Classes.Remove("sendIdle");
+            rig.Pump();
+            await Assert.That(Solid(outline.BorderBrush)).IsEqualTo(filledInk);
         } finally {
             palette.TryApply(DesktopTheme.Light);
         }
