@@ -717,10 +717,8 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
         : ctx.IsBorrowedSnapshot          ? AcpUnattendedInteractionPolicy.Fail
         : descriptor.UnattendedInteractionPolicy;
 
-    /// <summary>A private agent is handed no kcap server, as a --private local launch is not; the servers Grok
-    /// loads from the user's own config, kcap's among them, are the user's choice and still start.</summary>
     static IReadOnlyList<AcpMcpServerSpec> InteractiveMcpServers(AcpVendorDescriptor descriptor, RuntimeStartContext ctx) =>
-        descriptor.InjectsKcapMcpServers && !ctx.IsPrivate
+        descriptor.InjectsKcapMcpServers
             ? [.. AcpInteractiveKcapMcp.Build(ctx, descriptor.Vendor), .. ctx.McpServers ?? []]
             : ctx.McpServers ?? [];
 
