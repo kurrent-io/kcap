@@ -129,6 +129,7 @@ public class ClaudeLauncherAccountTests {
     [Arguments(WorkLocation.InPlace)]
     [Arguments(WorkLocation.BorrowedCwd)]
     public async Task Teardown_in_the_users_directory_keeps_its_project_symlink(WorkLocation work) {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         var directory  = Home.CreateDir("own");
         var target     = Home.CreateDir("elsewhere");
         var accountDir = Home.CreateDir("claude-work");

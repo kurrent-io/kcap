@@ -122,8 +122,11 @@ Ignored paths and excluded repos stay excluded whether or not the server answers
 
 Transcript records are secret-redacted before upload, with a 4 MiB UTF-8 limit
 per record and batch. Records that cannot be safely processed produce a warning
-and a numbered capture-loss marker; other records continue importing. Install
-server capture-loss support first so session details can show these warnings.
+and a numbered capture-loss marker; other records continue importing. A record
+whose redaction runs out of time instead stops its session's import before it:
+the session stays open, counts as failed, and the next import starts at that
+record. Install server capture-loss support first so session details can show
+these warnings.
 
 Targeted capture recovery:
   kcap import --session <id> --repair-capture --dry-run

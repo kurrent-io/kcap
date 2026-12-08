@@ -134,6 +134,26 @@ public class AgentOrchestratorClaudeDiscoveryTests {
         await Assert.That(Reported(server, "resumed")).DoesNotContain(SessionIds.Canonical(Foreign));
     }
 
+    const string Kcap = "0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d";
+
+    /// <summary>A restarted daemon keeps the kcap id its ledger holds: on the row it lists while the agent is down, and
+    /// on the agent its resume brings back.</summary>
+    [Test]
+    public async Task A_restarted_daemon_keeps_the_ledgers_kcap_id() {
+        var cwd = Tmp.CreateDir("repo");
+        await using var orch = Build(new ScriptedPtyProcess(), cwd);
+        Stage(cwd, Own);
+        orch.ResumeLedger!.Write(InPlaceEntry("down", cwd, Own) with {
+            State = ResumeState.Interrupted, ResumingAt = null, LastError = "too_old", KcapSessionId = Kcap });
+        orch.ResumeLedger!.Write(InPlaceEntry("resumed", cwd, Own) with { KcapSessionId = Kcap });
+
+        orch.LoadResumeLedger();
+        await Assert.That(orch.SnapshotAgentsForStatus().Single(r => r.Id == "down").KcapSessionId).IsEqualTo(Kcap);
+        await orch.ResumeOnBootAsync(CancellationToken.None);
+
+        await Assert.That(orch.GetAgentForTest("resumed")!.KcapSessionId).IsEqualTo(Kcap);
+    }
+
     /// <summary>An interrupted entry an older daemon wrote has no transcript path; boot finds it by the session,
     /// so the status row still names the transcript the chat opens.</summary>
     [Test]

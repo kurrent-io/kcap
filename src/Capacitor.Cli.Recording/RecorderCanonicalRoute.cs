@@ -5,12 +5,12 @@ namespace Capacitor.Cli.Recording;
 
 /// <summary>
 /// Whether a recorder's lines go out as canonical batches or raw. A canonical batch goes through a route that has
-/// projected every line before the cursor, raw as the agent wrote them, so it carries what one uninterrupted run would.
-/// Each connection asks its server, and a source that went raw on one gets a fresh route on the next.
+/// projected every line before the cursor, as the recorder's capture sent it, so it carries what one uninterrupted run
+/// would. Each connection asks its server, and a source that went raw on one gets a fresh route on the next.
 /// </summary>
 /// <remarks>Called from the recorder's first connect and from its drains and re-registrations, which take turns. Only
 /// the first connect can overlap a re-registration, so what a connect opened is installed only on that connection.</remarks>
-/// <param name="decide">The recorder's own capture, which a replay decides a large line with.</param>
+/// <param name="decide">The recorder's own capture, which a replay projects each line through.</param>
 internal sealed class RecorderCanonicalRoute(IRecorderTransport transport, RecordingSource source, TimeProvider time, Action<string> log, LineCaptureDecider decide) {
     readonly Lock _gate = new();
 
@@ -82,7 +82,7 @@ internal sealed class RecorderCanonicalRoute(IRecorderTransport transport, Recor
                         return false;
                     }
 
-                    missing = $"Redacting line {seen} to tell whether its capture kept it ran out of time";
+                    missing = $"Redacting line {seen} to replay it ran out of time";
                 } catch (CanonicalEncodingException ex) {
                     missing = $"Line {seen} could not be projected: {ex.InnerException?.Message}";
                 }

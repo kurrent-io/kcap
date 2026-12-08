@@ -181,6 +181,16 @@ running notes file that every PR edits.
   `Equals`, because the host only sends a section when it differs from the last one it sent. A user
   id on the wire carries whether it is the viewer: the host matches the viewer's aliases, so a
   client never has to.
+- **A session row's `id` is the session's kcap id, the same on every lane and across restarts.** A
+  launch mints it (the server for a launch it accepts, the daemon for one it starts with no id);
+  every other session's is a UUIDv5 of the id the server files it under, derived the same way by
+  `KcapSessionIds` here and `KcapSessionId` on the server, which pin the same literals. A resume
+  carries the session's id and never mints. A row that leaves one lane and reaches another comes
+  back under the same id, even when the two lanes report it apart, and two lanes listing one
+  session are one row.
+- **What a `kcap ide` client chooses or sets belongs to its connection.** Subscription ids and the
+  scope are per connection: a host that ever serves several keeps them per connection, and the wire
+  carries no connection handle.
 
 ## Tech stack
 
@@ -362,9 +372,18 @@ Description: **before writing it, open [.github/PULL_REQUEST_TEMPLATE.md](.githu
 - Status tokens: `KcapSuccess*` (green) and `KcapWarning*` (orange/yellow) only on badges, pills, and
   glyphs that mean outcome or attention. Never on keys, titles, vendor/model chips, or "you are here".
 - In-flight vs. selection: `KcapActivity*` is active execution (running session indicator, `InProgress`
-  plan task dot and count, busy indicators); `KcapPr*` is PR lifecycle; `KcapInfo*` / `KcapSelectionBrush` is selection and open state (selected
-  rail session, selected list row). Everything else uses `KcapTextBrush`, `KcapMutedBrush`,
-  `KcapFaintBrush`, and surface brushes.
+  plan task dot and count, busy indicators); `KcapPr*` is PR lifecycle; `KcapSelectionBrush` (grey fill) with
+  `KcapSelectionRimBrush` and `KcapTextBrush` ink is selection and open state everywhere (selected rail
+  session, list row, tab, segment, choice); `KcapInfo*` is for links and info, not selection, and
+  `KcapFindCurrentBrush` marks only the current find match. Everything else uses `KcapTextBrush`,
+  `KcapMutedBrush`, `KcapFaintBrush`, and surface brushes.
+- One palette for Classic and Modern: paint by role token, never by look. Panes: `KcapReadingPaneBrush`
+  (centre), `KcapSidePaneBrush` (rail, work context, settings sidebar) with `KcapSideHover/Pressed/
+  Field/Chip/Badge/RimBrush`, `KcapDeskBrush` and `KcapPaneRimBrush` (Modern's desk and island outlines).
+  Controls: `KcapCard/CardRim`, `KcapChip/ChipRim/ChipHover/ChipHoverRim/ChipPressed`,
+  `KcapSegmentTrack/SegmentThumb/SegmentThumbRim`, `KcapField/FieldHover`, `KcapComposer`,
+  `KcapInputRim`, `KcapControlHover/ControlPressed`, `KcapFocusRim`. Modern adds only glass materials,
+  shadows, geometry and weight on top; it does not redefine a colour.
 - Controls: `kcapPanel` flyouts, `kcapGhost` rows and icon buttons, `kcapChip` compact buttons,
   `kcapField` inputs. Fluent `MenuItem` chrome, default `Button` / `ToggleButton` presenters, and
   Fluent accent on a menu or toolbar are out — Fluent paints `PART_ContentPresenter` unless the

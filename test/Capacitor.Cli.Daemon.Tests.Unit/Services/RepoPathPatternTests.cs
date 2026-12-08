@@ -38,6 +38,7 @@ public class RepoPathPatternTests {
 
     [Test]
     public async Task A_symlink_out_of_the_allowed_tree_is_refused_and_one_into_it_is_not() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         var allowed = Tmp.CreateDir("allowed");
         var outside = Tmp.CreateDir("outside");
         var real    = allowed.CreateDir("proj");
@@ -159,6 +160,7 @@ public class RepoPathPatternTests {
 
     [Test]
     public async Task A_symlink_cycle_matches_nothing() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         var allowed = Tmp.CreateDir("allowed");
         Directory.CreateSymbolicLink(allowed.PathTo("a"), allowed.PathTo("b"));
         Directory.CreateSymbolicLink(allowed.PathTo("b"), allowed.PathTo("a"));

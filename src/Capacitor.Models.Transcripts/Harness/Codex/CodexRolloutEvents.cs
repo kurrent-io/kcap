@@ -94,18 +94,19 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
     }
 
     // A user message that is only Codex's injected `<environment_context>` is kept: the chat hides it,
-    // except when it is the receipt of a prompt the user typed in that shape.
+    // except when it is the receipt of a prompt the user typed in that shape. A message with no text is
+    // kept too: Codex ends a turn with an empty final answer that is the only member of its response's
+    // usage cluster, so skipping it loses that response's usage.
     static ProjectionResult Message(JsonElement payload, Record rec, CodexRolloutContext ctx) {
-        if (payload.Arr("content") is not { } blocks) return ProjectionResult.Empty;
-        var text = MessageText(blocks);
-        if (text.Length == 0) return ProjectionResult.Empty;
+        var text = payload.Arr("content") is { } blocks ? MessageText(blocks) : "";
 
         switch (payload.Str("role")) {
             case "user": {
-                var evt = new UserMessageReceived { Content = text, Timestamp = rec.Ts };
-                if (TurnFacts(payload) is { } facts)
+                var evt   = new UserMessageReceived { Content = text, Timestamp = rec.Ts };
+                var facts = TurnFacts(payload);
+                if (facts is not null)
                     evt.Extensions[CodexExtension.Slug] = CodexExtension.Pack(facts, CodexJsonContext.Default.CodexUserMessageExtension);
-                return ProjectionResult.Of([rec.Event(evt)]);
+                return ProjectionResult.Of([rec.Event(evt) with { VendorMetadata = Metadata(facts) }]);
             }
             case "assistant": {
                 var evt = new AssistantTextGenerated { Content = text, Timestamp = rec.Ts };
@@ -118,7 +119,6 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
         }
     }
 
-    // The server keeps the same two facts, read off the same block, in its event metadata.
     static CodexUserMessageExtension? TurnFacts(JsonElement payload) {
         if (payload.Obj("internal_chat_message_metadata_passthrough") is not { } pass) return null;
         var turnId = pass.Str("turn_id") is { Length: > 0 } id ? id : null;
@@ -126,6 +126,16 @@ public sealed class CodexRolloutEvents : ITranscriptProjection {
             ? array.EnumerateArray().Where(k => k.IsString).Select(k => k.GetString()!).ToList()
             : null;
         return turnId is null && kinds is null ? null : new CodexUserMessageExtension { TurnId = turnId, ContentItemKinds = kinds };
+    }
+
+    // The server's readers take the facts from metadata, the leaf's own classifier from the slug. An empty kinds list
+    // is an empty value: present, with no kinds.
+    static Dictionary<string, string>? Metadata(CodexUserMessageExtension? facts) {
+        if (facts is null) return null;
+        var metadata = new Dictionary<string, string>(StringComparer.Ordinal);
+        if (facts.TurnId is { } turnId) metadata[CodexMetadataKeys.TurnId] = turnId;
+        if (facts.ContentItemKinds is { } kinds) metadata[CodexMetadataKeys.ContentItemKinds] = string.Join(',', kinds);
+        return metadata;
     }
 
     static string MessageText(JsonElement blocks) {

@@ -45,19 +45,19 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
 
         if (answer.Vendor is { } vendor) {
             var prompt = !json && AnsiConsole.Profile.Capabilities.Interactive ? () => AskKey(vendor) : (Func<string?>?)null;
-            (key, var keyError) = IntelligenceKey.Resolve(vendor, Variable, prompt);
+            (key, var keyError) = IntelligenceKey.Resolve(vendor, Variable, prompt, onPremises: parsed.BaseUrl is not null);
 
-            if (key is null) return Report(json, Refused, keyError!);
+            if (keyError is not null) return Report(json, Refused, keyError);
         }
 
         var outcome = await IntelligenceSetupClient.ApplyAsync(
-            http.Loopback(), installation.ServerUrl, answer.Request(parsed.Model, key, parsed.ImportOutcomes), CancellationToken.None);
+            http.Loopback(), installation.ServerUrl, answer.Request(parsed.Model, key, parsed.ImportOutcomes, parsed.BaseUrl), CancellationToken.None);
 
         if (outcome is IntelligenceSetupOutcome.Applied { Response: var applied } && !Record(config, installation.Id, applied))
             Console.Error.WriteLine($"  ! {RecordNotSavedLine}");
 
         return outcome switch {
-            IntelligenceSetupOutcome.Applied { Response: var r } => Print(json, r),
+            IntelligenceSetupOutcome.Applied { Response: var r } => Print(json, r, parsed.BaseUrl),
             IntelligenceSetupOutcome.Refused { Error: var code } => Report(json, Refused, json ? code : IntelligenceRefusals.Describe(code)),
             IntelligenceSetupOutcome.Failed { Problem: var problem } => Report(json, Failed, $"Could not reach the local server: {problem}"),
             _ => Failed,
@@ -77,22 +77,24 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
     internal static string AskKey(IntelligenceVendor vendor) =>
         AnsiConsole.Prompt(new TextPrompt<string>($"{Markup.Escape(vendor.Label)} API key:").Secret().AllowEmpty());
 
-    static int Print(bool json, IntelligenceSetupResponse r) {
+    static int Print(bool json, IntelligenceSetupResponse r, string? baseUrl) {
         if (json) {
             Write(IntelligenceCliLine.From(r));
 
             return Applied;
         }
 
-        foreach (var line in Summary(r)) Console.Out.WriteLine($"  {line}");
+        foreach (var line in Summary(r, baseUrl)) Console.Out.WriteLine($"  {line}");
 
         return Applied;
     }
 
     /// <summary>What the server now does, in the words setup uses too.</summary>
-    internal static IEnumerable<string> Summary(IntelligenceSetupResponse r) {
+    /// <param name="baseUrl">The on-premises endpoint the answer named, or null for the provider's hosted API.</param>
+    internal static IEnumerable<string> Summary(IntelligenceSetupResponse r, string? baseUrl = null) {
         yield return r.Mode switch {
             IntelligenceModes.LocalAgent => $"Background intelligence: your local agent, {r.Harness}.",
+            IntelligenceModes.Provider when baseUrl is not null => $"Background intelligence: {r.Vendor}, at {baseUrl}.",
             IntelligenceModes.Provider   => $"Background intelligence: {r.Vendor}, with your API key.",
             _                            => $"Background intelligence: not set up. {LocalIntelligenceStep.Later}",
         };
@@ -124,7 +126,8 @@ sealed class LocalIntelligenceCommand(ICapacitorHttpClient http, LocalRoot root,
     internal static IEnumerable<string> Summary(IntelligenceSettings s) {
         yield return s.Mode switch {
             IntelligenceModes.LocalAgent => $"Background intelligence: your local agent, {s.Harness}.",
-            IntelligenceModes.Provider   => $"Background intelligence: {s.Vendor}{(s.Model is null ? "" : $" ({s.Model})")}, with your API key.",
+            IntelligenceModes.Provider   => $"Background intelligence: {s.Vendor}{(s.Model is null ? "" : $" ({s.Model})")}, "
+                                          + (s.BaseUrl is null ? "with your API key." : $"at {s.BaseUrl}."),
             IntelligenceModes.Custom     => "Background intelligence: set up in the server's web settings.",
             _                            => "Background intelligence: not set up.",
         };

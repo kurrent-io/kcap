@@ -5,9 +5,8 @@
     "subscription_id": "sub-1",
     "upserts": [
       {
-        "key": "server:fedcba9876543210fedcba9876543210",
+        "id": "0193a8c4-5e1d-7c2a-9b3f-4d6e8a1c2b3d",
         "origin": "server",
-        "id": "fedcba9876543210fedcba9876543210",
         "session_id": "fedcba9876543210fedcba9876543210",
         "kind": "session",
         "vendor": "codex",
@@ -26,7 +25,7 @@
       }
     ],
     "removes": [
-      "local:0123456789abcdef0123456789abcdef"
+      "0193a8e2-1b3c-7d4e-9f5a-6b7c8d9e0f1a"
     ]
   }
 }

@@ -196,8 +196,14 @@ public static partial class DaemonRunner {
         // Daemon settings from the active profile, with env overrides
         var profileDaemon = profiles.Resolution.Profile?.Daemon;
 
-        ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs);
-        config.AutoResume = profileDaemon?.AutoResume ?? true;
+        // Managed values come off the effective profile: the resolution's is null under --server-url or KCAP_URL.
+        var managedDaemon = profiles.Effective?.Daemon;
+        var managedKeys   = profiles.Effective?.ManagedKeys ?? ManagedProfileKeys.None;
+
+        if (maxAgentsFromArgs && managedKeys.Contains(MaxAgentsKey))
+            await Console.Error.WriteLineAsync(IgnoredForManaged("--max-agents", MaxAgentsKey));
+        ApplyProfileCapacity(config, profileDaemon, maxAgentsFromArgs, managedDaemon, managedKeys);
+        config.AutoResume = (managedKeys.Contains("daemon.auto_resume") ? managedDaemon : profileDaemon)?.AutoResume ?? true;
 
         if (!string.IsNullOrEmpty(profileDaemon?.ClaudePath))
             config.ClaudePath = profileDaemon.ClaudePath;
@@ -205,7 +211,9 @@ public static partial class DaemonRunner {
         if (!string.IsNullOrEmpty(profileDaemon?.CodexPath))
             config.CodexPath = profileDaemon.CodexPath;
 
-        if (Environment.GetEnvironmentVariable("KCAP_MAX_AGENTS") is { } maxAgents) {
+        if (Environment.GetEnvironmentVariable("KCAP_MAX_AGENTS") is not null && managedKeys.Contains(MaxAgentsKey)) {
+            await Console.Error.WriteLineAsync(IgnoredForManaged("KCAP_MAX_AGENTS", MaxAgentsKey));
+        } else if (Environment.GetEnvironmentVariable("KCAP_MAX_AGENTS") is { } maxAgents) {
             if (int.TryParse(maxAgents, out var n) && n >= 0)
                 config.MaxConcurrentAgents = n;
             else
@@ -214,6 +222,8 @@ public static partial class DaemonRunner {
 
         // Before the Codex resolution below, which probes whatever CodexPath ends up naming.
         BindVendorOverrides(config, harnesses.Select(h => h.Id), Environment.GetEnvironmentVariable);
+        foreach (var warning in ApplyManagedPaths(config, managedDaemon, managedKeys, Environment.GetEnvironmentVariable))
+            await Console.Error.WriteLineAsync(warning);
 
         if (Environment.GetEnvironmentVariable("KCAP_CODEX_APPSERVER_APPROVAL_TIMEOUT_SECONDS") is { Length: > 0 } envApprovalTimeout
          && int.TryParse(envApprovalTimeout, out var approvalTimeoutSeconds) && approvalTimeoutSeconds > 0)
@@ -1236,10 +1246,38 @@ public static partial class DaemonRunner {
     internal static bool ExpectationSatisfied(string? expected, string resolved) =>
         expected is null || (!string.IsNullOrEmpty(expected) && ServerIdentity.Matches(expected, resolved));
 
-    /// The profile's max_agents applies whenever --max-agents was not passed; the flag wins when it was.
-    internal static void ApplyProfileCapacity(DaemonConfig config, DaemonSettings? profileDaemon, bool maxAgentsFromArgs) {
-        if (maxAgentsFromArgs || profileDaemon?.MaxAgents is not { } max) return;
-        config.MaxConcurrentAgents = max;
+    const string MaxAgentsKey = "daemon.max_agents";
+
+    static string IgnoredForManaged(string source, string key) =>
+        $"Warning: ignoring {source}: your organization manages {key}";
+
+    /// The profile's max_agents applies whenever --max-agents was not passed; the flag wins when it was,
+    /// unless device management sets max_agents.
+    internal static void ApplyProfileCapacity(
+            DaemonConfig config, DaemonSettings? profileDaemon, bool maxAgentsFromArgs,
+            DaemonSettings? managedDaemon, ManagedProfileKeys managedKeys) {
+        var max = managedKeys.Contains(MaxAgentsKey) ? managedDaemon?.MaxAgents
+                : maxAgentsFromArgs                  ? null
+                                                     : profileDaemon?.MaxAgents;
+        if (max is { } n) config.MaxConcurrentAgents = n;
+    }
+
+    /// Puts a managed claude_path or codex_path back over the vendor's path variable, and says which
+    /// variables it overruled.
+    internal static List<string> ApplyManagedPaths(
+            DaemonConfig config, DaemonSettings? profileDaemon, ManagedProfileKeys managedKeys, Func<string, string?> read) {
+        var warnings = new List<string>();
+        foreach (var (vendor, key, path) in new[] {
+                     (HarnessId.Claude, "daemon.claude_path", profileDaemon?.ClaudePath),
+                     (HarnessId.Codex, "daemon.codex_path", profileDaemon?.CodexPath),
+                 }) {
+            if (!managedKeys.Contains(key) || string.IsNullOrEmpty(path)) continue;
+
+            if (read(vendor.PathEnvVar) is { Length: > 0 }) warnings.Add(IgnoredForManaged(vendor.PathEnvVar, key));
+            config.PathSlot(vendor).Write(path);
+        }
+
+        return warnings;
     }
 
     /// <summary>Parse a seconds-valued env var into a <see cref="TimeSpan"/>

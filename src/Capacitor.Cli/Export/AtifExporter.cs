@@ -117,7 +117,7 @@ internal static class AtifExporter {
                 if (total is not null && output is not null && total >= output) metrics["prompt_tokens"] = total - output;
                 if (output is not null) metrics["completion_tokens"] = output;
                 if (Count(usage, "cached_input_tokens") is { } cached) metrics["cached_tokens"] = cached;
-                metrics["extra"] = new JsonObject { ["kcap_usage"] = usage.DeepClone(), ["cache_creation_input_tokens"] = evt["cache_creation_tokens"]?.DeepClone() };
+                metrics["extra"] = new JsonObject { ["kcap_usage"] = UsageEcho(usage), ["cache_creation_input_tokens"] = evt["cache_creation_tokens"]?.DeepClone() };
                 step["metrics"] = metrics;
                 Copy(usage, step, "model", "model_name");
             }
@@ -138,6 +138,19 @@ internal static class AtifExporter {
             ["notes"] = "Canonical event boundaries are preserved; they are not guaranteed to be LLM inference boundaries. Unrecorded harness versions and repository snapshots are unknown. Non-conversation event counts are in extra.kcap. Deferred usage lacking event-id correlation is preserved in extra.kcap.unattributed_usage_backfills, outside step metrics.",
             ["extra"] = new JsonObject { ["kcap"] = kcap }
         };
+    }
+
+    /// The usage message's own count fields. proto3 JSON writes an int64 as a string, so echoed verbatim a
+    /// count is digit text under a name the export's secret redaction reads as a credential.
+    static readonly HashSet<string> UsageCountKeys = new(StringComparer.Ordinal) {
+        "input_tokens", "output_tokens", "total_tokens", "cached_input_tokens", "reasoning_tokens"
+    };
+
+    static JsonObject UsageEcho(JsonObject usage) {
+        var echo = new JsonObject();
+        foreach (var (name, value) in usage)
+            echo[name] = UsageCountKeys.Contains(name) && Count(usage, name) is { } count ? count : value?.DeepClone();
+        return echo;
     }
 
     internal static string? Text(JsonObject obj, string key) => obj[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;

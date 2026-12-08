@@ -33,6 +33,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     readonly BackgroundIntelligenceSettingsViewModel? _intelligence;
     AttachStatus _status = new(AttachState.Connecting, null, null);
     DaemonStatusDto? _snapshot;
+    const string ManagedByOrganization = "Your organization manages this setting.";
     int _savedCapacity;
     string _name;
     decimal? _capacity;
@@ -158,8 +159,14 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         await _autoResumeSaves.WaitAsync(CancellationToken.None);
         try {
             var value = Volatile.Read(ref _autoResume);
-            await _settings.SaveAutoResumeAsync(value, CancellationToken.None);
-            message = value == Volatile.Read(ref _autoResume) ? "Saved. The daemon reads this when it starts." : null;
+            if (_settings.Manages("daemon.auto_resume")) {
+                var managed = _settings.Load().AutoResume ?? true;
+                if (managed != value) this.RaiseAndSetIfChanged(ref _autoResume, managed, nameof(AutoResume));
+                message = ManagedByOrganization;
+            } else {
+                await _settings.SaveAutoResumeAsync(value, CancellationToken.None);
+                message = value == Volatile.Read(ref _autoResume) ? "Saved. The daemon reads this when it starts." : null;
+            }
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not save auto-resume: {ex.Message}");
             message = SettingsProfileStore.SaveFailureText(ex, "Could not save the setting. Try again.");
@@ -213,7 +220,10 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             }
         }
     }
+    /// The experimental features saved for this profile.
     public ExperimentalSettingsViewModel? Experimental { get; init; }
+    /// The desktop-only experimental features, saved once for the app.
+    public ExperimentalSettingsViewModel? AppExperimental { get; init; }
     public AboutSettingsViewModel? About { get; init; }
 
     /// What the OS calls the app that holds its notification switches.
@@ -407,6 +417,11 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         IsBusy = true;
         Message = null;
         try {
+            if (_settings.Manages("daemon.max_agents")) {
+                Capacity = _savedCapacity = _settings.Load().MaxAgents ?? DaemonSettings.DefaultMaxAgents;
+                Message  = ManagedByOrganization;
+                return;
+            }
             await _settings.SaveCapacityAsync(capacity, _lifetime.Token);
             _savedCapacity = capacity;
             if (_status.State != AttachState.Connected) {
@@ -416,8 +431,10 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             } else {
                 try {
                     var ack = await _ops.PutDaemonSettingsAsync(new DaemonSettingsPutDto(capacity), _lifetime.Token);
+                    if (ack is { Reason: DaemonSettingsReasons.Managed, MaxAgents: { } held }) Capacity = _savedCapacity = held;
                     Message = ack switch {
                         { Ok: true } when ack.MaxAgents == capacity => "Saved and applied to the running daemon.",
+                        { Reason: DaemonSettingsReasons.Managed } => ManagedByOrganization,
                         { Reason: DaemonSettingsReasons.InvalidMaxAgents } => "Saved, but the running daemon rejected this capacity. Choose another value and save again.",
                         _ => "Saved. The running daemon did not apply the capacity. Restart the daemon to apply it.",
                     };
@@ -585,6 +602,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         Privacy?.Dispose();
         Intelligence?.Dispose();
         Experimental?.Dispose();
+        AppExperimental?.Dispose();
         About?.Dispose();
         _lifetime.Dispose();
     }

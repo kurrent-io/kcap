@@ -75,8 +75,8 @@ public class ClaudeLineSignalsTests {
         await Assert.That(Read(line)).IsEqualTo(LineSignals.None);
 
     [Test]
-    public async Task Only_claude_has_a_reader() {
-        await Assert.That(TranscriptSignals.For("claude")).IsNotNull();
-        await Assert.That(TranscriptSignals.For("codex")).IsNull();
+    public async Task A_vendor_with_no_canonical_route_has_no_reader() {
+        await Assert.That(TranscriptSignals.For("claude")).IsSameReferenceAs(ClaudeLineSignals.Instance);
+        await Assert.That(TranscriptSignals.For("cursor")).IsNull();
     }
 }

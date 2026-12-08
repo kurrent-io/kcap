@@ -345,9 +345,9 @@ public class McpPassServerTests {
         await Assert.That(result["kcap_only"]?.GetValue<bool>()).IsEqualTo(kcapOnly ? true : null);
 
         if (status == HttpStatusCode.OK)
-            await Assert.That(message).IsEqualTo(kcapOnly ? "Sent. The recipient hasn't connected Slack, so they'll see this in kcap only." : "Sent.");
+            await Assert.That(message).IsEqualTo(kcapOnly ? "Sent. The recipient hasn't connected Slack or Teams, so they'll see this in kcap only." : "Sent.");
         else if (kcapOnly)
-            await Assert.That(message).EndsWith(" Once approved, the recipient will see it in kcap only, since they haven't connected Slack.");
+            await Assert.That(message).EndsWith(" Once approved, the recipient will see it in kcap only, since they haven't connected Slack or Teams.");
         else
             await Assert.That(message).DoesNotContain("kcap only");
     }
@@ -531,7 +531,7 @@ public class McpPassServerTests {
               "delivery": [
                 {"lane": "bell", "status": "delivered", "at": "2026-10-30T09:00:00+00:00", "reason": null, "session_id": null, "text": "Delivered"},
                 {"lane": "agent", "status": "delivered", "at": "2026-10-30T09:01:00+00:00", "reason": null, "session_id": "s-9", "text": "Delivered to session s-9"},
-                {"lane": "slack", "status": "skipped", "at": null, "reason": "slack_not_connected", "session_id": null, "text": "Skipped: they haven't connected Slack"}
+                {"lane": "slack", "status": "skipped", "at": null, "reason": "slack_not_connected", "session_id": null, "text": "Skipped: they haven't connected Slack or Teams"}
               ],
               """
             : "";
@@ -560,7 +560,7 @@ public class McpPassServerTests {
         await Assert.That(delivery[0]!["at"]!.GetValue<string>()).IsEqualTo(SentAt.ToString("O"));
         await Assert.That(delivery[1]!["session_id"]!.GetValue<string>()).IsEqualTo("s-9");
         await Assert.That(delivery[2]!["reason"]!.GetValue<string>()).IsEqualTo("slack_not_connected");
-        await Assert.That(delivery[2]!["text"]!.GetValue<string>()).IsEqualTo("Skipped: they haven't connected Slack");
+        await Assert.That(delivery[2]!["text"]!.GetValue<string>()).IsEqualTo("Skipped: they haven't connected Slack or Teams");
         await Assert.That(delivery[2]!.AsObject().ContainsKey("at")).IsFalse();
     }
 

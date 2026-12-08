@@ -22,6 +22,15 @@
             <Setter Property="views:StructuredTooltip.Model" Value="{Binding LinkTip}" />
             <Setter Property="ToolTip.ShowOnDisabled" Value="True" />
         </Style>
+        <!-- The work item's badge sits at the row's end beside its key; an item the server serves
+             without a key yet leads with the badge, so the row does not open on a blank gap. -->
+        <Style Selector="Border#StatePill">
+            <Setter Property="Grid.Column" Value="1" />
+        </Style>
+        <Style Selector="Border#StatePill.keyless">
+            <Setter Property="Grid.Column" Value="0" />
+            <Setter Property="HorizontalAlignment" Value="Left" />
+        </Style>
         <!-- Section titles are headings, so a screen reader can step through the pane by them. -->
         <Style Selector="TextBlock.eyebrow">
             <Setter Property="AutomationProperties.HeadingLevel" Value="2" />
@@ -132,7 +141,7 @@
             <Setter Property="CornerRadius" Value="12" />
         </Style>
         <Style Selector="Button.toggle:focus-visible Border.card">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         </Style>
         <Style Selector="Button.toggle:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.toggle:pressed /template/ ContentPresenter#PART_ContentPresenter">
@@ -145,10 +154,10 @@
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
         <Style Selector="Button.toggle.runRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         </Style>
         <Style Selector=":is(TopLevel).modern Button.toggle.runRow:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
             <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
         </Style>
         <!-- Header refresh: a square hit target, not a 13px orphan path. -->
@@ -164,14 +173,18 @@
         </Style>
         <Style Selector="Button.iconButton:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                          Button.iconButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
-        <Style Selector=":is(TopLevel).modernGlass Button.iconButton:pointerover /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
+        <Style Selector="Button.iconButton:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.copyValue:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.toggle.runRow:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
         </Style>
-        <Style Selector=":is(TopLevel).modernGlass Button.iconButton:pressed /template/ ContentPresenter#PART_ContentPresenter">
-            <Setter Property="Background" Value="{DynamicResource KcapModernGhostPressedBrush}" />
+        <Style Selector="Button.iconButton:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.copyValue:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.toggle.runRow:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
         </Style>
         <Style Selector="Button.iconButton:disabled /template/ ContentPresenter#PART_ContentPresenter">
             <Setter Property="Background" Value="Transparent" />
@@ -239,39 +252,9 @@
             </Panel>
         </DataTemplate>
         <!-- One template for the rows and the folded counts alike, so the two cannot drift apart. -->
-        <DataTemplate x:Key="PlanMark" x:DataType="client:PlanTaskState">
-            <Panel Width="12" Height="12">
-                <views:AppIcon Kind="Circle" Size="12"
-                               IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:PlanTaskState.Pending}}"
-                               Foreground="{StaticResource KcapFaintBrush}" />
-                <views:AppIcon Kind="Circle" Size="12"
-                               IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:PlanTaskState.InProgress}}"
-                               Foreground="{StaticResource KcapActivityBrush}" />
-                <Panel IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:PlanTaskState.Completed}}">
-                    <views:AppIcon Kind="CircleCheck" Size="12" Foreground="{StaticResource KcapSuccessBrush}" />
-                </Panel>
-                <Panel IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:PlanTaskState.Blocked}}">
-                    <views:AppIcon Kind="CirclePause" Size="12" Foreground="{StaticResource KcapWarningBrush}" />
-                </Panel>
-                <Panel IsVisible="{Binding Converter={x:Static ObjectConverters.Equal}, ConverterParameter={x:Static client:PlanTaskState.Skipped}}">
-                    <views:AppIcon Kind="CircleMinus" Size="12" Foreground="{StaticResource KcapBorderBrush}" />
-                </Panel>
-            </Panel>
-        </DataTemplate>
         <DataTemplate x:Key="PlanTaskItem" x:DataType="vm:PlanTaskRow">
             <Grid ColumnDefinitions="Auto,*" ColumnSpacing="9">
-                <!-- The pulse is the row's own: it stops when the session ends, and the
-                     ring stays so the task still reads as started. -->
-                <Panel Width="12" Height="16" VerticalAlignment="Top" Background="Transparent"
-                       ToolTip.Tip="{Binding StateLabel}" AutomationProperties.Name="{Binding StateLabel}"
-                       AutomationProperties.AccessibilityView="Content">
-                    <ContentControl Content="{Binding State}" ContentTemplate="{StaticResource PlanMark}" VerticalAlignment="Center" />
-                    <Ellipse Width="5" Height="5" Fill="{StaticResource KcapActivityBrush}"
-                             HorizontalAlignment="Center" VerticalAlignment="Center" UseLayoutRounding="False" IsVisible="{Binding IsStarted}" />
-                    <Border Classes="toolRunning" Width="5" Height="5" CornerRadius="2.5" Background="{StaticResource KcapActivityBrush}"
-                            HorizontalAlignment="Center" VerticalAlignment="Center" UseLayoutRounding="False"
-                            IsVisible="{Binding IsActive}" views:PulseClock.IsActive="{Binding IsActive}" />
-                </Panel>
+                <ContentControl Content="{Binding}" ContentTemplate="{StaticResource PlanRowMark}" VerticalAlignment="Top" />
                 <StackPanel Grid.Column="1" Spacing="2">
                     <TextBlock Text="{Binding Title}" Classes="planTask" Classes.settled="{Binding IsSettled}"
                                TextWrapping="Wrap" MaxLines="3" TextTrimming="CharacterEllipsis" views:TrimmedTextTooltip.ShowOnlyWhenTrimmed="True" ToolTip.Tip="{Binding Title}" />
@@ -341,7 +324,7 @@
         <DataTemplate x:Key="BookmarkRow" x:DataType="vm:ChatBookmark">
             <Grid Classes="markRow" ColumnDefinitions="Auto,*,Auto">
                 <Grid.ContextFlyout>
-                    <Flyout FlyoutPresenterClasses="kcapPanel" Opening="OnBookmarkMenuOpening">
+                    <Flyout FlyoutPresenterClasses="kcapPanel sidePaneFlyout" Opening="OnBookmarkMenuOpening">
                         <StackPanel Spacing="2" Margin="6" MinWidth="160">
                             <Button Classes="kcapGhost bookmarkAsk" Tag="{x:Static vm:ChatBookmarkAsk.StartSession}" Click="OnBookmarkAskClick"
                                     HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" FontSize="{StaticResource KcapFontSizeBody}" />
@@ -355,7 +338,7 @@
                     <views:AppIcon Kind="Bookmark" Size="14"
                                    Foreground="{Binding Color, Converter={x:Static views:BookmarkColorBrushConverter.Instance}}" />
                     <Button.Flyout>
-                        <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="kcapPanel" Opening="OnBookmarkColorsOpening">
+                        <Flyout Placement="BottomEdgeAlignedLeft" FlyoutPresenterClasses="kcapPanel sidePaneFlyout" Opening="OnBookmarkColorsOpening">
                             <UniformGrid Columns="4" Margin="4">
                                 <Button Classes="kcapGhost bookmarkSwatch" Tag="{x:Static vm:ChatBookmarkColor.Red}" Click="OnBookmarkColorClick"
                                         ToolTip.Tip="Red" AutomationProperties.Name="Red">
@@ -464,9 +447,10 @@
                         <StackPanel Spacing="8">
                             <Grid ColumnDefinitions="*,Auto" ColumnSpacing="8">
                                 <TextBlock x:Name="WorkContextKey" Text="{Binding Key}" FontSize="{StaticResource KcapFontSizeLarge}" FontWeight="SemiBold"
-                                           Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center"
+                                           Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
                                            IsVisible="{Binding Key, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
-                                <views:StatusBadge x:Name="StatePill" Grid.Column="1" Classes="inflight"
+                                <views:StatusBadge x:Name="StatePill" Classes="inflight"
+                                                   Classes.keyless="{Binding Key, Converter={x:Static StringConverters.IsNullOrEmpty}}"
                                                    Classes.success="{Binding IsShipped}" Classes.neutral="{Binding IsClosed}"
                                                    Text="{Binding StateLabel}"
                                                    IsVisible="{Binding StateLabel, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
@@ -1146,7 +1130,7 @@
                                         <Grid Classes="markRow" ColumnDefinitions="*,Auto" Margin="-6,0,0,0"
                                               IsVisible="{Binding Topic, Converter={x:Static ObjectConverters.IsNotNull}}">
                                             <Grid.ContextFlyout>
-                                                <Flyout FlyoutPresenterClasses="kcapPanel" Opening="OnTopicMenuOpening">
+                                                <Flyout FlyoutPresenterClasses="kcapPanel sidePaneFlyout" Opening="OnTopicMenuOpening">
                                                     <StackPanel Spacing="2" Margin="6" MinWidth="160">
                                                         <Button Classes="kcapGhost topicAsk" Click="OnTopicLooseEndsClick"
                                                                 HorizontalAlignment="Stretch" HorizontalContentAlignment="Left" Padding="10,6" FontSize="{StaticResource KcapFontSizeBody}" />

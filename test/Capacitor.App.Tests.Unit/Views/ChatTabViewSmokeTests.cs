@@ -39,7 +39,7 @@ namespace Capacitor.App.Tests.Unit.Views;
 /// ChatTabViewModel DataContext, so what is under test is exactly ChatTabView's list virtualization
 /// and follow-tail, not WorkspaceView's tab swap. Same session rules as every UI suite here —
 /// RunOnUiAsync plus [NotInParallel("AvaloniaSession")].
-public class ChatTabViewSmokeTests {
+public partial class ChatTabViewSmokeTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
     const string UserLine = """{"type":"user","message":{"role":"user","content":"hello"}}""";
@@ -137,14 +137,16 @@ public class ChatTabViewSmokeTests {
         /// first read starts before the workspace view exists.
         public Host(bool show = true, IObservable<string?>? sessionId = null, IObservable<Cli.Core.Accounts.AccountsSnapshotDto?>? accountReadings = null,
                 ChatFindMemory? findMemory = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, PendingWakeUps? wakeUps = null,
-                bool marks = true, ComposerPicker? picker = null) {
+                bool marks = true, ComposerPicker? picker = null,
+                ChatReadingPositions? readingPositions = null, ChatMarks? chatMarks = null) {
             Runs = new SessionRuns(Time);
             Terminal = new TerminalTabViewModel("a1", Daemon, Attach.Factory, () => new FakeTerminalSurface(), Time);
             Chat = new ChatTabViewModel(
                 "a1", Daemon, new TerminalChatInput(Terminal, "a1", Daemon, new ScriptedLocalControlOps(), _presence), new NoAttachmentUploader(), TranscriptChat.For("claude"), Opener, Time, Permissions, Runs,
                 sessionId: sessionId, localDaemonOnAppServer: Observable.Return(true),
                 accountReadings: accountReadings, usageClock: Observable.Return(StripReadings.Now), findMemory: findMemory,
-                handoffOutcome: handoffOutcome, wakeUps: wakeUps, chatMarks: marks ? new ChatMarks() : null) { Picker = picker };
+                handoffOutcome: handoffOutcome, wakeUps: wakeUps, chatMarks: marks ? chatMarks ?? new ChatMarks() : null,
+                readingPositions: readingPositions) { Picker = picker };
             View = new ChatTabView { DataContext = Chat };
             Window = new Window { Content = View, Width = 800, Height = 600 };
             if (!show) return;
@@ -688,7 +690,41 @@ public class ChatTabViewSmokeTests {
                 await Assert.That(openTerminal.Focus()).IsFalse();
                 var hint = host.View.FindControl<TextBlock>("EndedComposerHint")!;
                 await Assert.That(hint.IsEffectivelyVisible).IsTrue();
-                await Assert.That(hint.Text).IsEqualTo("This session has ended");
+                await Assert.That(AutomationProperties.GetName(hint)).IsEqualTo("This session has ended");
+            } finally { await host.CloseAsync(); }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_session_no_restart_resumed_says_why_in_the_composers_place_and_marks_it_interrupted() {
+        await RunOnUiAsync(async () => {
+            var host = new Host();
+            var path = Tmp.CreateFile("interrupted.jsonl", [UserLine]);
+            await host.AttachAsync(path);
+            var agent = Agent("a1", "claude", hasTerminal: true) with { TranscriptPath = path, Status = "Running" };
+            try {
+                host.Daemon.Agents.AddOrUpdate(agent);
+                host.Settle();
+                var card = host.View.FindControl<Border>("EndedComposerCard")!;
+                var mark = host.View.FindControl<Control>("EndedComposerInterruptedMark")!;
+                await Assert.That(card.IsEffectivelyVisible).IsFalse();
+
+                // An ended tab follows a later status, which is how it settles on an interruption here.
+                host.Daemon.Agents.AddOrUpdate(agent with { Status = "Completed" });
+                host.Settle();
+                await Assert.That(card.IsEffectivelyVisible).IsTrue();
+                await Assert.That(mark.IsEffectivelyVisible).IsFalse();
+
+                host.Daemon.Agents.AddOrUpdate(agent with { Status = "Interrupted", Interruption = "worktree_missing" });
+                host.Settle();
+
+                await Assert.That(host.View.FindControl<Border>("ComposerCard")!.IsEffectivelyVisible).IsFalse();
+                await Assert.That(card.IsEffectivelyVisible).IsTrue();
+                var hint = host.View.FindControl<TextBlock>("EndedComposerHint")!;
+                await Assert.That(AutomationProperties.GetName(hint)).StartsWith("Not resumed after a daemon restart.");
+                await Assert.That(AutomationProperties.GetName(hint)).Contains("Retry with kcap agent resume, or stop");
+                await Assert.That(mark.IsEffectivelyVisible).IsTrue();
             } finally { await host.CloseAsync(); }
         });
     }
@@ -752,6 +788,34 @@ public class ChatTabViewSmokeTests {
                 host.Daemon.Agents.AddOrUpdate(Agent("a1", "claude", hasTerminal: true) with { TranscriptPath = path });
                 host.Settle();
                 await Assert.That(strip.IsVisible).IsFalse();
+            } finally { await host.CloseAsync(); }
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_account_strip_leaves_with_the_composer_once_nothing_can_be_sent() {
+        await RunOnUiAsync(async () => {
+            var host = new Host();
+            var path = Tmp.CreateFile("account-ended.jsonl", [UserLine]);
+            await host.AttachAsync(path);
+            var agent = Agent("a1", "claude", hasTerminal: true) with {
+                TranscriptPath = path, Status = "Running", AccountDirectory = "/home/me/.claude-work", AccountId = "acc1", AccountLabel = "work",
+            };
+            try {
+                var strip = host.View.FindControl<Border>("AccountStrip")!;
+                host.Daemon.Agents.AddOrUpdate(agent);
+                await (host.Chat.PendingReadForTesting ?? Task.CompletedTask);
+                host.Settle();
+                await Assert.That(strip.IsEffectivelyVisible).IsTrue();
+
+                host.Daemon.Agents.AddOrUpdate(agent with { Status = "Completed" });
+                host.Settle();
+                host.Daemon.Agents.AddOrUpdate(agent with { Status = "Interrupted" });
+                host.Settle();
+
+                await Assert.That(host.View.FindControl<Border>("EndedComposerCard")!.IsEffectivelyVisible).IsTrue();
+                await Assert.That(strip.IsEffectivelyVisible).IsFalse();
             } finally { await host.CloseAsync(); }
         });
     }
@@ -1209,8 +1273,9 @@ public class ChatTabViewSmokeTests {
                 if (collapse) {
                     var summary = host.View.GetVisualDescendants().OfType<Button>()
                         .Single(b => b.Classes.Contains("thinkingSummary"));
+                    // A click in the transcript, the summary's included, clears its text range.
                     Click(host, summary);
-                    await Assert.That(markdown.HasSelection).IsTrue();
+                    await Assert.That(markdown.HasSelection).IsFalse();
                     await Assert.That(markdown.IsEffectivelyVisible).IsFalse();
                     Action<TimeSpan>? pendingFrame = null;
                     host.View.RequestSmoothFrame = (_, frame) => pendingFrame = frame;
@@ -3512,6 +3577,50 @@ public class ChatTabViewSmokeTests {
             }
         });
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Copying_a_whole_message_twice_emits_two_nonempty_live_receipts() =>
+        RunOnUiAsync(async () => {
+            var reading = new DesktopReadingResources(Application.Current!);
+            Host? host = null;
+            try {
+                reading.Apply(new DesktopAppearancePreferences());
+                host = new Host(show: false, marks: false);
+                var live = new TextBlock { Width = 1, Height = 1, Opacity = 0, IsHitTestVisible = false };
+                AutomationProperties.SetLiveSetting(live, AutomationLiveSetting.Polite);
+                var names = new NameScope();
+                names.Register(LiveAnnouncer.PoliteName, live);
+                NameScope.SetNameScope(host.Window, names);
+                host.Window.Content = null;
+                host.Window.Content = new Panel { Children = { host.View, live } };
+                var peer = ControlAutomationPeer.CreatePeerForElement(live);
+                var announcements = new List<string>();
+                peer.PropertyChanged += (_, e) => {
+                    if (e.Property == AutomationElementIdentifiers.NameProperty && peer.GetLiveSetting() == AutomationLiveSetting.Polite)
+                        announcements.Add(peer.GetName());
+                };
+                host.Show();
+                await host.LoadAsync(Tmp.CreateFile("copy-receipt.jsonl", [UserLine]));
+                var action = host.View.GetVisualDescendants().OfType<MessageCopyButton>().Single(c => c.IsEffectivelyVisible);
+                var button = action.FindControl<Button>("CopyButton")!;
+                var clipboard = host.Window.Clipboard!;
+                for (var repeat = 0; repeat < 2; repeat++) {
+                    await clipboard.SetTextAsync("clipboard sentinel");
+                    host.Window.MouseMove(PresentAndLocate(host, button));
+                    Click(host, button);
+                    await action.PendingCopyForTesting!;
+                    await Assert.That(await clipboard.TryGetTextAsync()).IsEqualTo("hello");
+                }
+                await Assert.That(announcements).IsEquivalentTo(["Copied", "Copied"], CollectionOrdering.Matching);
+            } finally {
+                try {
+                    if (host is not null) await host.CloseAsync();
+                } finally {
+                    AppearanceScope.ResetReading(reading);
+                }
+            }
+        });
+
     /// Pins the fold: settled calls become one summary line, live calls stay as rows, and a click
     /// on the summary reveals every call and hides them again.
     [Test]
@@ -4820,6 +4929,47 @@ public class ChatTabViewSmokeTests {
             var right = timer.TranslatePoint(new Point(timer.Bounds.Width, 0), banner)!.Value.X;
             await Assert.That(right).IsLessThanOrEqualTo(banner.Bounds.Width);
             await Assert.That(timer.Bounds.Width).IsGreaterThan(0);
+            await host.CloseAsync();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_agent_task_card_opens_from_the_keyboard_and_goes_once_wrapped_up() {
+        await RunOnUiAsync(async () => {
+            var host = new Host();
+            var path = Tmp.CreateFile("tasks.jsonl", [
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tl","name":"mcp__ccd_turn__update_plan","input":{"items":[{"content":"Read the logs","status":"in_progress"},{"content":"Report the cause","status":"pending"}]}}]}}""",
+                """{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tl","content":"Plan shown (2 steps)."}]}}""",
+            ]);
+            await host.LoadAsync(path);
+            var card = host.View.FindControl<Border>("AgentTasksCard")!;
+            var toggle = host.View.FindControl<Button>("AgentTasksToggle")!;
+            var scroll = host.View.FindControl<ScrollViewer>("AgentTasksScroll")!;
+            await Assert.That(card.IsEffectivelyVisible).IsTrue();
+            await Assert.That(VisibleTexts(card)).Contains("Tasks 0/2 · Read the logs");
+            await Assert.That(scroll.IsVisible).IsFalse();
+
+            toggle.Focus();
+            host.Settle();
+            host.Press(PhysicalKey.Enter);
+            host.Settle();
+            await Assert.That(VisibleTexts(scroll)).Contains("Report the cause");
+            await Assert.That(AutomationProperties.GetName(toggle)).IsEqualTo("Tasks, 0 of 2 done, current: Read the logs, expanded");
+            var states = scroll.GetVisualDescendants().OfType<Panel>().Select(p => AutomationProperties.GetName(p) ?? "").Where(n => n.Length > 0).ToList();
+            await Assert.That(states).IsEquivalentTo(new[] { "In progress", "Pending" }, CollectionOrdering.Matching);
+
+            toggle.Focus();
+            host.Settle();
+            host.Press(PhysicalKey.Tab);
+            host.Settle();
+            await Assert.That(scroll.IsFocused).IsTrue();
+            await Assert.That(AutomationProperties.GetName(scroll)).IsEqualTo("Agent tasks");
+
+            await host.AppendLinesAndTickAsync(path,
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tw","name":"mcp__ccd_turn__wrap_up","input":{"recap":"done"}}]}}""",
+                """{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tw","content":"Shown."}]}}""");
+            await Assert.That(card.IsVisible).IsFalse();
             await host.CloseAsync();
         });
     }

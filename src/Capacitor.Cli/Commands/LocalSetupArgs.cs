@@ -10,13 +10,14 @@ namespace Capacitor.Cli.Commands;
 sealed record LocalSetupArgs(
         bool Json, bool SingleUser, bool Yes, bool NoPrompt, string? EmbeddingModel = null, bool NoEmbeddings = false, bool WholeRun = false,
         bool BuiltinEmbeddings = false, IntelligenceAnswer? Intelligence = null, string? IntelligenceModel = null, bool? ImportOutcomes = null,
-        bool WindowsService = false) {
+        bool WindowsService = false, string? IntelligenceBaseUrl = null) {
     public const string EmbeddingModelFlag    = "--embedding-model";
     public const string NoEmbeddingsFlag      = "--no-embeddings";
     public const string BuiltinEmbeddingsFlag = "--builtin-embeddings";
     public const string WindowsServiceFlag    = "--windows-service";
     public const string IntelligenceFlag      = "--intelligence";
     public const string IntelligenceModelFlag = "--intelligence-model";
+    public const string IntelligenceBaseUrlFlag = "--intelligence-base-url";
 
     static readonly string[] Conflicting = [
         "--server-url", "--discover", "--org", "--slug", "--tier", "--invite-code", "--device", "--github", "--muse-assistant",
@@ -25,13 +26,13 @@ sealed record LocalSetupArgs(
     /// <summary>The flags whose next token is their value, which a bare name check must skip.</summary>
     static readonly string[] TakesValue = [
         "--plugin-scope", "--default-visibility", "--use-provider-api-key", "--daemon-name", "--skip-import-repo", "--skip-import-folder",
-        SetupSteering.Flag, EmbeddingModelFlag, IntelligenceFlag, IntelligenceModelFlag,
+        SetupSteering.Flag, EmbeddingModelFlag, IntelligenceFlag, IntelligenceModelFlag, IntelligenceBaseUrlFlag,
     ];
 
     public const string ImportOutcomesFlag   = "--import-outcomes";
     public const string NoImportOutcomesFlag = "--no-import-outcomes";
 
-    static readonly string[] ValueFlags = [EmbeddingModelFlag, IntelligenceFlag, IntelligenceModelFlag];
+    static readonly string[] ValueFlags = [EmbeddingModelFlag, IntelligenceFlag, IntelligenceModelFlag, IntelligenceBaseUrlFlag];
 
     static readonly string[] JsonAccepts = [
         "--local", "--json", "--single-user", "--yes", "--no-update-check", EmbeddingModelFlag, NoEmbeddingsFlag, BuiltinEmbeddingsFlag,
@@ -63,16 +64,20 @@ sealed record LocalSetupArgs(
         string? model = null;
         string? intelligence = null;
         string? intelligenceModel = null;
+        string? intelligenceBaseUrl = null;
 
         for (var i = 0; i < rest.Length; i++) {
-            if (rest[i] is IntelligenceFlag or IntelligenceModelFlag) {
-                if (i + 1 >= rest.Length || rest[i + 1].StartsWith('-'))
-                    return Refuse(rest[i] == IntelligenceFlag
-                        ? $"{IntelligenceFlag} needs who runs background intelligence: one of {string.Join(", ", IntelligenceAnswer.Tokens)}."
-                        : $"{IntelligenceModelFlag} needs a model name.");
+            if (rest[i] is IntelligenceFlag or IntelligenceModelFlag or IntelligenceBaseUrlFlag) {
+                if (i + 1 >= rest.Length || rest[i + 1].StartsWith('-') || (rest[i] == IntelligenceBaseUrlFlag && string.IsNullOrWhiteSpace(rest[i + 1])))
+                    return Refuse(rest[i] switch {
+                        IntelligenceFlag      => $"{IntelligenceFlag} needs who runs background intelligence: one of {string.Join(", ", IntelligenceAnswer.Tokens)}.",
+                        IntelligenceModelFlag => $"{IntelligenceModelFlag} needs a model name.",
+                        _                     => $"{IntelligenceBaseUrlFlag} needs the endpoint's URL, such as https://cohere.internal.",
+                    });
 
                 if (rest[i] == IntelligenceFlag) intelligence = rest[i + 1];
-                else intelligenceModel = rest[i + 1];
+                else if (rest[i] == IntelligenceModelFlag) intelligenceModel = rest[i + 1];
+                else intelligenceBaseUrl = rest[i + 1];
             }
 
             if (rest[i] == EmbeddingModelFlag) {
@@ -121,10 +126,14 @@ sealed record LocalSetupArgs(
         if (intelligenceModel is not null && answer?.Vendor is null)
             return Refuse($"{IntelligenceModelFlag} is for a provider named by {IntelligenceFlag}.");
 
+        if (intelligenceBaseUrl is not null && answer?.Vendor is not { OnPremises: true })
+            return Refuse($"{IntelligenceBaseUrlFlag} is for a provider named by {IntelligenceFlag} that runs on your own endpoint: "
+                        + $"{string.Join(", ", IntelligenceVendor.All.Where(v => v.OnPremises).Select(v => v.Id))}.");
+
         if (rest.Contains(ImportOutcomesFlag) && rest.Contains(NoImportOutcomesFlag))
             return Refuse($"{ImportOutcomesFlag} and {NoImportOutcomesFlag} contradict each other. Drop one of them.");
 
-        if (noPrompt && answer?.Vendor is { } vendor && string.IsNullOrWhiteSpace((variable ?? Environment.GetEnvironmentVariable)(vendor.KeyVariable)))
+        if (noPrompt && intelligenceBaseUrl is null && answer?.Vendor is { } vendor && string.IsNullOrWhiteSpace((variable ?? Environment.GetEnvironmentVariable)(vendor.KeyVariable)))
             return Refuse($"{IntelligenceFlag} {vendor.Id} needs the API key in {vendor.KeyVariable} when setup cannot ask for it.");
 
         bool? importOutcomes = rest.Contains(ImportOutcomesFlag) ? true : rest.Contains(NoImportOutcomesFlag) ? false : null;
@@ -134,7 +143,7 @@ sealed record LocalSetupArgs(
                         + $"--no-update-check, {EmbeddingModelFlag}, {NoEmbeddingsFlag}, {BuiltinEmbeddingsFlag} and {WindowsServiceFlag}. Add --no-prompt to run every step.");
 
         return (new(json, rest.Contains("--single-user"), rest.Contains("--yes"), json || noPrompt, model, noEmbeddings, json && noPrompt, builtin,
-            answer, intelligenceModel?.Trim(), importOutcomes, windowsService), null);
+            answer, intelligenceModel?.Trim(), importOutcomes, windowsService, intelligenceBaseUrl?.Trim()), null);
     }
 
     /// <summary>The <c>--flag=&lt;value&gt;</c> form of a flag taking a value, as two tokens.</summary>
@@ -148,7 +157,7 @@ sealed record LocalSetupArgs(
         for (var i = 0; i < rest.Length; i++) {
             yield return rest[i];
 
-            if (rest[i] is EmbeddingModelFlag or IntelligenceFlag or IntelligenceModelFlag) i++;
+            if (rest[i] is EmbeddingModelFlag or IntelligenceFlag or IntelligenceModelFlag or IntelligenceBaseUrlFlag) i++;
         }
     }
 

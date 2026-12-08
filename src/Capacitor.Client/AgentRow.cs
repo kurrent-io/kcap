@@ -63,6 +63,12 @@ public sealed record AgentRow(
         string? LaunchKind = null,
         // The daemon hosting or steering a remote row, or the one a listed session was recorded by; null on a local or pending row.
         string? DaemonName = null,
+        // The session's kcap id, the same on every lane; null until a daemon or the listing names it.
+        string? KcapSessionId = null,
+        // The kcap id of the session this one continues, from the listing.
+        string? ContinuesKcapSessionId = null,
+        // The session id as the listing spells it, which for an ACP session may be the server's token of SessionId.
+        string? ListedSessionId = null,
         // An attached agent whose mod stops its running turn when its owner interrupts it.
         bool ModInterrupts = false) {
 
@@ -96,7 +102,8 @@ public sealed record AgentRow(
         CheckoutKey: WorktreeKeyFor(dto), CheckoutLabel: "",
         AwaitingInput: dto.AwaitingInput, LiveSubagents: dto.LiveSubagents, UsageLimit: dto.UsageLimit,
         TerminalDialog: dto.TerminalDialog, Interruption: dto.Interruption,
-        AccountDirectory: dto.AccountDirectory, AccountId: dto.AccountId, AccountLabel: dto.AccountLabel);
+        AccountDirectory: dto.AccountDirectory, AccountId: dto.AccountId, AccountLabel: dto.AccountLabel,
+        KcapSessionId: dto.KcapSessionId);
 
     // Qualified: inside this record, CheckoutLabel names the string property.
     public static string WorktreeKeyFor(AgentStatusDto dto) =>
@@ -126,6 +133,7 @@ public sealed record AgentRow(
             AccountDirectory: dto.AccountDirectory, AccountId: dto.AccountId, AccountLabel: dto.AccountLabel,
             TerminalInput: dto.TerminalInput, ViewerRights: dto.ViewerRights,
             CreatedAtIsSessionStart: dto.SessionStartedAt is not null, LaunchKind: dto.LaunchKind, DaemonName: dto.DaemonName,
+            KcapSessionId: dto.KcapSessionId,
             ModInterrupts: attached && dto.ModInterrupts);
     }
 
@@ -150,8 +158,12 @@ public sealed record AgentRow(
             OwnerAvatarUrl: dto.Owner?.AvatarUrl,
             LastActivityAt: dto.LastActivityAt.UtcDateTime, EndedAt: dto.EndedAt?.UtcDateTime,
             IsStale: dto.Stale && !parked, IsTerminalSession: active && !parked && !hostedPresentation, AccessLevel: dto.AccessLevel,
-            ListedPullRequests: dto.PullRequests, Branch: dto.Branch, Recording: dto.Recording, DaemonName: dto.Recording?.DaemonName);
+            ListedPullRequests: dto.PullRequests, Branch: dto.Branch, Recording: dto.Recording, DaemonName: dto.Recording?.DaemonName,
+            KcapSessionId: ListedKcapSessionId(dto), ContinuesKcapSessionId: dto.ContinuesKcapSessionId, ListedSessionId: dto.SessionId);
     }
+
+    /// The listing's kcap id for its session; an older server lists none, and the id is then derived as the server would.
+    public static string? ListedKcapSessionId(RepoSessionDto dto) => dto.KcapSessionId ?? KcapSessionIds.Derive(dto.SessionId);
 
     /// The checkout a listing names for its session. The listing names only the cwd. A hosted agent's is its worktree,
     /// whose path names the checkout that owns it; any other cwd could be a linked worktree just the same, so it is not
@@ -180,7 +192,7 @@ public sealed record AgentRow(
         WorktreePath: null, WorkLocation: null, BorrowedFrom: null,
         MachineBadge: null, RepoGroupKey: repo.Key, RepoGroupLabel: repo.Label,
         CheckoutKey: PlatformPaths.Normalize(dto.RepoPath ?? ""), CheckoutLabel: "",
-        LaunchStage: dto.Stage);
+        LaunchStage: dto.Stage, KcapSessionId: dto.KcapSessionId);
 
     /// The app's own stand-in for a launch the server accepted before the daemon reports it.
     public static AgentRow Placeholder(

@@ -272,6 +272,7 @@ public class SessionTranscriptLocatorTests {
 
     [Test]
     public async Task Winner_through_a_symlinked_project_dir_survives_the_symlink_going_away() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var tmp = new TempDir();
         var real = tmp.CreateDir("projects", "-source").Path;
         var link = tmp.PathTo("projects", "-worktree");
@@ -373,6 +374,7 @@ public class SessionTranscriptLocatorTests {
 
     [Test]
     public async Task TryLocateSession_through_a_symlinked_project_dir_returns_the_resolved_path() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var tmp = new TempDir();
         var real = tmp.CreateDir("projects", "-source").Path;
         var link = tmp.PathTo("projects", "-worktree");
@@ -423,6 +425,7 @@ public class SessionTranscriptLocatorTests {
 
     [Test]
     public async Task TryLocateSession_treats_symlinked_project_directories_as_one_transcript() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var tmp = new TempDir();
         var source = tmp.CreateDir("projects", "-source");
         var own = source.CreateFile(Pinned + ".jsonl", TranscriptLine(Worktree) + "\n");

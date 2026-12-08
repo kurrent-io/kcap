@@ -279,23 +279,27 @@ public class TranscriptRecorderTests {
         await Assert.That(stopping).IsTrue();
     }
 
-    /// <summary>A watcher has one connection and no retry around it: it carries on, and the next reconnect tries again.</summary>
+    /// <summary>A watcher has no host to restart it, and nothing raises <c>Reconnected</c> again for the connection its
+    /// re-registration failed on: it carries on, and registers again before it sends.</summary>
     [Test]
-    public async Task A_bare_recorder_outlives_a_failed_re_registration() {
+    public async Task A_bare_recorder_registers_again_after_a_failed_re_registration() {
         var path = Tmp.CreateFile("t.jsonl", $"{Prompt}\n");
         using var recorder = new TranscriptRecorder(
             new RecordingSource(Sid, null, path, "claude", null), _transport, new NoStamps(), TimeProvider.System,
             new RecorderContext(new CapacitorServer("http://127.0.0.1:1", Config, Resolutions.None(Config)), _housekeeping, TimeProvider.System, _ => { }, () => { }));
         using var stop = new CancellationTokenSource();
         var run = recorder.RunAsync(stop.Token);
-        await Eventually(() => _transport.Connects == 1);
+        await LinesSent(1);
 
+        _transport.ResumeFrom      = 1;
         _transport.ConnectFailures = 1;
         await _transport.RaiseReconnectedAsync();
-        await _transport.RaiseReconnectedAsync();
+        await File.AppendAllTextAsync(path, $"{Reply}\n");
 
-        await Eventually(() => _transport.Connects == 2);
+        await LinesSent(2);
+        await Assert.That(_transport.Connects).IsEqualTo(2);
         await Assert.That(run.IsCompleted).IsFalse();
+        await Assert.That(SentLines).IsEqualTo("0,1");
 
         await stop.CancelAsync();
         await run.WithinDeadlineAsync("the run");
@@ -450,6 +454,48 @@ public class TranscriptRecorderTests {
         await Assert.That(SentLines).IsEqualTo("0,1,2,1,2");
     }
 
+    /// <summary>SignalR carries calls on a new connection before it raises <c>Reconnected</c>, so a drain can come first.
+    /// Sent then, a line would sit above the gap the rewind resends, and the server would drop the gap.</summary>
+    [Test]
+    public async Task A_line_written_before_the_reconnect_is_raised_waits_for_the_registration() {
+        var path = Tmp.CreateFile("t.jsonl", $"{Prompt}\n{Reply}\n");
+        using var recorder = Recorder(path);
+        using var stop     = new CancellationTokenSource();
+
+        var run = recorder.RunAsync(stop.Token);
+        await LinesSent(2);
+
+        _transport.ResumeFrom = 1;
+        _transport.Reconnect();
+        await File.AppendAllTextAsync(path, $"{Later}\n");
+        await LinesSent(4);
+        await stop.CancelAsync();
+        await run;
+
+        await Assert.That(_transport.Connects).IsEqualTo(2);
+        await Assert.That(SentLines).IsEqualTo("0,1,1,2");
+    }
+
+    /// <summary>The run loop can register on a new connection before its <c>Reconnected</c> arrives. Registering again
+    /// would have the server rehydrate the session for nothing.</summary>
+    [Test]
+    public async Task A_reconnect_the_loop_already_registered_on_registers_nothing_more() {
+        var path = Tmp.CreateFile("t.jsonl", $"{Prompt}\n");
+        using var recorder = Recorder(path);
+        using var stop     = new CancellationTokenSource();
+
+        var run = recorder.RunAsync(stop.Token);
+        await LinesSent(1);
+
+        _transport.Reconnect();
+        await Eventually(() => _transport.Connects == 2);
+        await _transport.RaiseReconnectedAsync(replaceConnection: false);
+        await stop.CancelAsync();
+        await run;
+
+        await Assert.That(_transport.ConnectAttempts).IsEqualTo(2);
+    }
+
     [Test]
     public async Task A_finished_recorder_stops_listening_to_its_transport() {
         var path = Tmp.CreateFile("t.jsonl", $"{Prompt}\n");
@@ -523,12 +569,37 @@ public class TranscriptRecorderTests {
         await Assert.That(_transport.CapabilityAsks).IsEqualTo(1);
     }
 
+    /// <summary>A collab subagent's rollout streams into its parent's session under its own agent id, on line-hash ids.</summary>
+    [Test]
+    public async Task A_codex_subagents_rollout_sends_canonical_batches_under_its_agent_id() {
+        const string agentId = "019a0000000070008000000000000002";
+        string[] rollout = [
+            """{"timestamp":"2026-11-16T08:00:00Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"brief"}]}}""",
+            """{"timestamp":"2026-11-16T08:00:01Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}""",
+        ];
+        var path = Tmp.CreateFile("rollout.jsonl", Jsonl(rollout));
+        _transport.SupportsCanonical = true;
+        using var recorder = Recorder(path, agentId: agentId, vendor: "codex");
+        using var stop     = new CancellationTokenSource();
+
+        var run = recorder.RunAsync(stop.Token);
+        await CanonicalLinesSent(_transport, 2);
+        await stop.CancelAsync();
+        await run;
+
+        var batch = _transport.CanonicalBatches.Single();
+        await Assert.That((batch.Vendor, batch.SessionId, batch.AgentId)).IsEqualTo(("codex", Sid, agentId));
+        await Assert.That(batch.Events.Select(e => e.EventId)).IsEquivalentTo(
+            [TranscriptIds.CodexRecord(rollout[0]), TranscriptIds.CodexRecord(rollout[1])], CollectionOrdering.Matching);
+        await Assert.That(_transport.Batches).IsEmpty();
+    }
+
     /// <summary>The server is not even asked: a vendor outside the canonical list sends what it always has.</summary>
     [Test]
-    public async Task A_codex_source_sends_raw_lines_whatever_the_server_supports() {
+    public async Task A_vendor_outside_the_canonical_list_sends_raw_lines_whatever_the_server_supports() {
         var path = Tmp.CreateFile("t.jsonl", Jsonl(Session[..2]));
         _transport.SupportsCanonical = true;
-        using var recorder = Recorder(path, agentId: "a1", vendor: "codex");
+        using var recorder = Recorder(path, agentId: "a1", vendor: "cursor");
         using var stop     = new CancellationTokenSource();
 
         var run = recorder.RunAsync(stop.Token);

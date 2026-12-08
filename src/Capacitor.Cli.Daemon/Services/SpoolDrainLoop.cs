@@ -111,8 +111,8 @@ internal sealed class SpoolDrainLoop {
                     onWhatsDoneRequested: _onWhatsDoneRequested is null ? null : (sid, _) => _onWhatsDoneRequested(sid),
                     onLifecycleOutcome: (route, body, outcome) => CopilotSpanClose.NoteOutcome(WatcherPaths.FromEnvironment(_configRoot), route, body, outcome),
                     holds: (route, body) => CopilotPendingEnd.HeldForWatcher(WatcherPaths.FromEnvironment(_configRoot), route, body, _time),
-                    // The redaction a recorder spools its tail with.
-                    decide: ReplayCapture.With(SecretRedactor.RedactLineWithOutcome),
+                    // The capture of the recorder that spooled the tail.
+                    decide: ReplayCapture.AsHeld(SecretRedactor.RedactLineWithOutcome, _time),
                     reportNeedsImport: sid => _logger.LogWarning(
                         "Part of a session's transcript was not sent; to send it, run: kcap import --session {SessionId}", sid));
 

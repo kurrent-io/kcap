@@ -60,6 +60,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     readonly PlanActivity? _planActivity;
     readonly PendingWakeUps? _wakeUps;
     readonly WakeUpActivity _wakeUpActivity = new();
+    readonly AgentTaskActivity _agentTaskActivity = new();
     SessionWakeUps? _shownWakeUps;
     string? _wakeUpFact;
     readonly Action<ToolCard>? _openCard;
@@ -160,6 +161,55 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     long? CurrentOffset => _lease?.Feed.CurrentOffset;
 
     public IAvaloniaReadOnlyList<ChatItemViewModel> Items => _items;
+
+    internal event Action? NavigatorHistoryChanged;
+    internal bool CanNavigateTranscript => CanUseTranscript;
+    internal bool HasEarlierTurns => _lease?.Feed is RemoteTranscriptFeed { HasOlder: true };
+    internal bool IsLoadingEarlierTurns => _lease?.Feed is RemoteTranscriptFeed { IsLoadingOlder: true };
+
+    ChatSelection? _selection;
+    object? _selectionFeed;
+    int _selectionAccess;
+    bool _hasSelectionFeed;
+    /// Text loaded under another account, or before a refusal, is neither copied nor navigated.
+    bool CanUseTranscript => _hasSelectionFeed && !_feedReleased && _lease is { } lease && (lease.Feed switch {
+        RemoteTranscriptFeed remote => remote.CanCopy(_selectionAccess) && remote.HasCurrentReadingAccount,
+        RemoteSubagentFeed child => child.CanCopy(_selectionAccess),
+        _ => true,
+    });
+
+    internal ChatSelection Selection => _selection ??= new(_items, () => CanUseTranscript ? _selectionFeed ??= new() : null);
+
+    internal ChatReadingPositions? ReadingPositions { get; }
+    internal string? ReadingFeedKey => _feedKey == _queueKey ? _feedKey : null;
+    internal string? ReadingSourceStamp { get; private set; }
+    internal bool ReadingPositionIsInvalid => _readingInvalidated;
+    internal bool ReadingFeedReady => _readingFeedReady && CanUseTranscript;
+    bool IsRemoteReadingFeed => _origin == AgentOrigin.Remote;
+    internal event Action? ReadingFeedChanging;
+    internal event Action? ReadingRowsReady;
+    internal event Action? ReadingPositionInvalidated;
+    bool _readingFeedReady;
+    bool _readingInvalidated;
+    string? _readingFeedSubject;
+
+    internal bool AllowsReadingSubject(string subject, bool admit = false) {
+        if (!IsRemoteReadingFeed) return true;
+        if (admit) _readingFeedSubject ??= subject;
+        return _readingFeedSubject is null || _readingFeedSubject == subject;
+    }
+
+    internal string ReadingScope(string subject, string feed) =>
+        ReadingPositions!.Key(subject, _origin, _origin == AgentOrigin.Local ? _agentId : feed, feed);
+
+    void ResetSelectionFeed(bool seeded = false, int? access = null) {
+        _hasSelectionFeed = seeded;
+        _selectionFeed = null;
+        _selectionAccess = access ?? -1;
+        _selection?.Clear();
+        NavigatorHistoryChanged?.Invoke();
+    }
+
     public ChatTopics Topics { get; }
     public ChatBookmarks Bookmarks { get; }
 
@@ -284,6 +334,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     /// The session's pending wake-ups above the composer; empty when the tab was given no store.
     public WakeUpsBannerViewModel WakeUps { get; }
+    public AgentTaskCardViewModel AgentTasks { get; } = new();
 
     void RefreshRuns() {
         Tasks.Refresh(BackgroundRows);
@@ -384,6 +435,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     const string InterruptedStatus = "Interrupted";
 
+    /// The card standing in for the composer marks a session no restart resumed the way its status
+    /// badge does, so the reason under the transcript reads as the same state.
+    public bool ComposerHintIsInterrupted => NotResumed;
+
     /// The empty-chat offer sits over the messages, so a chat with history has this one beside the
     /// activity row's warning instead.
     public bool ShowsActivityTerminalOffer => ShowTerminal is not null && LaunchPromptUnsent && !ShowsTerminalMenu;
@@ -399,6 +454,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         this.RaisePropertyChanged(nameof(EmptyState));
         this.RaisePropertyChanged(nameof(ShowsEmptyState));
         this.RaisePropertyChanged(nameof(ComposerHint));
+        this.RaisePropertyChanged(nameof(ComposerHintIsInterrupted));
         this.RaisePropertyChanged(nameof(ShowsComposerBand));
     }
 
@@ -964,6 +1020,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         RefreshAgentStatus();
     }
 
+    void ClearAgentTasks() {
+        _agentTaskActivity.Clear();
+        AgentTasks.Show([]);
+    }
+
     void NoteWakeUpCalls(IEnumerable<ChatProjectionResult> lines) {
         if (_wakeUpActivity.Apply(lines)) _wakeUps?.Refresh(_sessionId);
     }
@@ -1036,10 +1097,10 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     /// The dedup is per pane, not per feed: a projection failure that survives a transcript switch
     /// would otherwise be logged again by every feed the pane opens.
-    static Func<string, IChatTranscriptFeed> LocalFeed(string agentId, IChatTranscriptProjection projection, TimeProvider time, LocalTranscripts? transcripts) {
+    static Func<string, IChatTranscriptFeed> LocalFeed(string agentId, IChatTranscriptProjection projection, TimeProvider time, LocalTranscripts? transcripts, ChatReadingPositions? positions) {
         var logged = new ConcurrentDictionary<string, byte>(StringComparer.Ordinal);
         Action<string> log = reason => { if (logged.TryAdd(reason, 0)) Console.Error.WriteLine($"kcap: chat transcript: {reason}"); };
-        return path => transcripts?.Open(path, projection, agentId, time, log) ?? new LocalTranscriptFeed(path, projection, agentId, time, log);
+        return path => transcripts?.Open(path, projection, agentId, time, log, positions) ?? new LocalTranscriptFeed(path, projection, agentId, time, log, positions);
     }
 
     /// Test-only seam: the read in flight, or the last one started. A switch that loses the
@@ -1061,13 +1122,15 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, Action<string>? openLink = null,
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
-            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null)
+            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null,
+            ChatReadingPositions? readingPositions = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
-               input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts), opener, time, permissions,
+               input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts, readingPositions), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
-               findMemory: findMemory, models: models, wakeUps: wakeUps, chatMarks: chatMarks, promptImages: promptImages) { }
+               findMemory: findMemory, models: models, wakeUps: wakeUps, chatMarks: chatMarks, promptImages: promptImages,
+               readingPositions: readingPositions) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -1081,7 +1144,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             Action<string>? openLink = null, IObservable<AgentViewerAccess>? viewerAccess = null,
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
-            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null) {
+            ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null,
+            ChatReadingPositions? readingPositions = null) {
+        ReadingPositions = readingPositions;
         Topics = new(_items, chatMarks);
         _promptImages = promptImages ?? PromptImageFiles.Local;
         Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
@@ -1604,10 +1669,13 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _daemonWorkingSince = info.WorkingSince;
         if (!_feedReleased) _runs.SessionOver = info.Ended;
         if (_planActivity is not null) _planActivity.SessionOver = info.Ended;
+        AgentTasks.SessionOver = info.Ended;
         // A foreign row is the server's answer for one session. Moving to another — or to none,
         // where no snapshot can ever arrive to retire it — leaves nothing to keep it honest.
         if (info.FeedKey != _queueKey) {
+            if (info.FeedKey is null) ReadingFeedChanging?.Invoke();
             _queueKey = info.FeedKey;
+            if (_queueKey is not null && _queueKey == _feedKey) ReadingRowsReady?.Invoke();
             foreach (var foreign in _queuedMessages.Where(q => q.IsForeign).ToList()) _queuedMessages.Remove(foreign);
         }
         var switched = _openFeed is not null && info.FeedKey is { } key && key != _feedKey;
@@ -1768,6 +1836,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     void SwitchFeed(string key, Func<string, IChatTranscriptFeed> open) {
         // A released tab's runs belong to the monitor that took its feed; this tab reads nothing more.
         if (_feedReleased) return;
+        ReadingFeedChanging?.Invoke();
+        _readingFeedReady = _readingInvalidated = false;
+        ReadingSourceStamp = null;
+        _readingFeedSubject = null;
+        ResetSelectionFeed();
         Topics.Reset(key);
         Bookmarks.Reset(key);
         HasProgressiveDisclosureMarks = false;
@@ -1790,6 +1863,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _runs.Clear();
         _planActivity?.StartFeed(key);
         _wakeUpActivity.Clear();
+        ClearAgentTasks();
         _senders?.Clear();
         _observedReceipts.Clear();
         _unboundReceipts.Clear();
@@ -1797,6 +1871,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _settleEpoch++;
         var previous = _lease;
         _lease = new FeedLease(open(key), Interlocked.Increment(ref _generation), SignalFeedRead);
+        ReadingRowsReady?.Invoke();
         _runs.KeepsHistory = _lease.Feed is RemoteTranscriptFeed;
         HasSeed = false;
         previous?.Dispose();
@@ -2209,7 +2284,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 : await Task.Run(lease.Feed.ReadAppended).ConfigureAwait(false);
             if (read.Status != FeedStatus.Failed) Volatile.Write(ref _settledEpoch, settleEpoch);
             if (canSkipEmpty && read is { Status: FeedStatus.Ok, Lines.Count: 0, Runs.Count: 0, Older.Count: 0 }
-                && baselineVersion == Volatile.Read(ref _baselineVersion) && inputGeneration == Volatile.Read(ref _inputGeneration)) return;
+                && (read.CopyRevision is not { } access || access == Volatile.Read(ref _selectionAccess))
+                && (ReadingPositions is null
+                    || !ReadingAccessRevoked && !_readingInvalidated && (read.SourceStamp is null || read.SourceStamp == ReadingSourceStamp))
+                && baselineVersion == Volatile.Read(ref _baselineVersion) && inputGeneration == Volatile.Read(ref _inputGeneration)) {
+                if (NavigatorHistoryChanged is not null && lease.Feed is RemoteTranscriptFeed or RemoteSubagentFeed)
+                    await Dispatcher.UIThread.InvokeAsync(() => NotifyNavigatorHistory(lease));
+                return;
+            }
             await Dispatcher.UIThread.InvokeAsync(() => ApplyAsync(lease.Generation, read));
         } catch (Exception ex) {
             LogOnce($"read: {ex.Message}");
@@ -2221,11 +2303,18 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
     }
 
+    void NotifyNavigatorHistory(FeedLease lease) {
+        if (ReferenceEquals(lease, _lease)) NavigatorHistoryChanged?.Invoke();
+    }
+
     async Task ApplyAsync(int generation, FeedRead read) {
         // Projection may run in the background after Prepare enables Send. Those later sends
         // cannot acquire dispatches from the history this read is already replaying.
         var candidates = CaptureReceiptCandidates();
-        if (!Prepare(generation, read)) return;
+        if (!Prepare(generation, read)) {
+            NavigatorHistoryChanged?.Invoke();
+            return;
+        }
         // A Reset replaces the rows on screen, so its lines replace the count.
         _feedLines = (read.Status == FeedStatus.Reset ? 0 : _feedLines) + read.Lines.Count + read.Older.Count;
         if (read.Older.Count > 0) {
@@ -2236,6 +2325,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
         if (read.Lines.Count == 0) {
             Finish(read, cursor: null, candidates);
+            NavigatorHistoryChanged?.Invoke();
             return;
         }
         // Building every row shares the UI thread with the switch cover's timer, so a long
@@ -2248,6 +2338,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             cursor = ProjectLines(read, cursor, matchSends: true, _literalInputHistory);
         if (generation != Volatile.Read(ref _generation)) return;
         Finish(read, cursor, candidates);
+        NavigatorHistoryChanged?.Invoke();
     }
 
     // A queued send is matched as the lines are replayed. An open group or shell is already on
@@ -2261,8 +2352,21 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     bool Prepare(int generation, FeedRead read) {
         if (generation != Volatile.Read(ref _generation)) return false;
 
+        _selection?.CheckFeed();
+        if (ReadingPositions is not null && ReadingAccessRevoked) InvalidateReadingPosition();
         switch (read.Status) {
+            case FeedStatus.Ok when read.CopyRevision is { } access:
+                if (_selectionAccess == access) break;
+                ResetSelectionFeed(seeded: true, access);
+                if (_readingFeedReady) ReadingRowsReady?.Invoke();
+                break;
+            // A local file that went missing and came back whole admits the rows it kept as well as new ones.
+            case FeedStatus.Ok when _lease?.Feed is not (RemoteTranscriptFeed or RemoteSubagentFeed) && (read.Lines.Count > 0 || _items.Count > 0):
+                _hasSelectionFeed = true;
+                break;
             case FeedStatus.Missing:
+                InvalidateReadingPosition();
+                ResetSelectionFeed();
                 Phase = ChatTabPhase.Missing;
                 return false;
             case FeedStatus.Failed:
@@ -2279,6 +2383,15 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 }
                 return false;
             case FeedStatus.Reset:
+                if (_readingFeedReady) {
+                    if (IsRemoteReadingFeed) {
+                        ReadingFeedChanging?.Invoke();
+                        _readingFeedReady = false;
+                    } else InvalidateReadingPosition();
+                }
+                // The replay replaces every row, so the account it was read as may claim them.
+                _readingFeedSubject = null;
+                ResetSelectionFeed(seeded: true, read.CopyRevision);
                 HasSeed = true;
                 // Skip everything the new source replays: it may be history, not receipts. The feed
                 // names where that history ends — anything past it arrived after and can acknowledge.
@@ -2297,6 +2410,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 _runs.Clear();
                 _planActivity?.Clear();
                 _wakeUpActivity.Clear();
+                ClearAgentTasks();
                 _senders?.Clear();
                 _observedReceipts.Clear();
                 break;
@@ -2339,11 +2453,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 }
             }
             var message = 0;
+            var other = int.MinValue;
             foreach (var e in projected.Envelopes) {
                 switch (e.Kind) {
                     case AcpEventKind.UserMessage when e.ToolKind == ChatDisplayKind.Shell:
                         cursor.OpenGroup = null;
-                        cursor.OpenShell = new ShellCommandItem(e.Text ?? "", SenderOf(e, offset));
+                        cursor.OpenShell = new ShellCommandItem(e.Text ?? "", SenderOf(e, offset)) { SelectionKey = new(offset, other++) };
                         cursor.Fresh.Add(cursor.OpenShell);
                         break;
                     case AcpEventKind.UserMessage:
@@ -2369,7 +2484,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     case AcpEventKind.AssistantThinking when !string.IsNullOrWhiteSpace(e.Text):
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
-                        cursor.Fresh.Add(new AssistantThinkingItem(e.Text));
+                        cursor.Fresh.Add(new AssistantThinkingItem(e.Text) { SelectionKey = new(offset, other++) });
                         break;
                     case AcpEventKind.SystemNote when e.ToolKind == ChatDisplayKind.Shell && cursor.OpenShell is { HasOutput: false } shell:
                         cursor.OpenGroup = null;
@@ -2378,7 +2493,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                     case AcpEventKind.SystemNote when e.ToolKind == ChatDisplayKind.Shell:
                         cursor.OpenGroup = null;
                         cursor.OpenShell = null;
-                        cursor.Fresh.Add(new ShellCommandItem("") { Output = e.Text ?? "" });
+                        cursor.Fresh.Add(new ShellCommandItem("") { Output = e.Text ?? "", SelectionKey = new(offset, other++) });
                         break;
                     case AcpEventKind.SystemNote:
                         cursor.OpenGroup = null;
@@ -2391,7 +2506,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                             ChatDisplayKind.Interrupted      => SystemNoteItem.InterruptedLabel,
                             ChatDisplayKind.Trigger or ChatDisplayKind.PeerSession => e.ToolName is { Length: > 0 } trigger ? trigger : SystemNoteItem.NoteLabel,
                             _                                => SystemNoteItem.NoteLabel,
-                        }, e.ToolKind == ChatDisplayKind.PeerSession ? ToolCategoryIcons.AgentMessageIcon : null));
+                        }, e.ToolKind == ChatDisplayKind.PeerSession ? ToolCategoryIcons.AgentMessageIcon : null) { SelectionKey = new(offset, other++) });
                         break;
                     case AcpEventKind.ToolCall: {
                         cursor.OpenShell = null;
@@ -2415,7 +2530,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                             if (name == ClaudeElicitation.ToolName) NoteQuestionCall(cursor, id, e.ToolInputJson);
                         }
                         if (cursor.OpenGroup is null) {
-                            cursor.OpenGroup = new ToolGroupItem();
+                            cursor.OpenGroup = new ToolGroupItem { SelectionKey = new(offset, other++) };
                             cursor.Fresh.Add(cursor.OpenGroup);
                         }
                         cursor.OpenGroup.Add(item);
@@ -2483,6 +2598,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         var earlier = older.Restored.Append(new ChatProjectionResult(matched, [], [])).ToList();
         _planActivity?.Apply(earlier);
         NoteWakeUpCalls(earlier);
+        if (_agentTaskActivity.Prepend(earlier)) AgentTasks.Show(_agentTaskActivity.Items);
         _runs.Prepend(older.Restored);
         _history.ObserveEarlier([.. older.Restored.SelectMany(static projected => projected.SubmittedInputs).Select(AttachmentTrailer.Strip)]);
         // A shell command at the page's end owns the output row that opens the rows already shown.
@@ -2507,7 +2623,45 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         if (hasOlder && (older.Fresh.Count == 0 || !_ended || prefetch)) RequestOlder();
     }
 
+    bool ReadingAccessRevoked => _lease?.Feed switch {
+        RemoteTranscriptFeed remote => remote.ReadingAccessRevoked,
+        RemoteSubagentFeed child => child.ReadingAccessRevoked,
+        _ => false,
+    };
+
+    internal void InvalidateReadingPosition(string? deniedFeed = null) {
+        if (ReadingPositions is not { } positions) return;
+        if (deniedFeed is not null) {
+            _ = WithdrawReadingPositionAsync(positions, deniedFeed, expectedSubject: null);
+            if (deniedFeed != ReadingFeedKey) return;
+        }
+        _readingFeedReady = false;
+        if (_readingInvalidated) return;
+        _readingInvalidated = true;
+        ReadingPositionInvalidated?.Invoke();
+        if (deniedFeed is null && ReadingFeedKey is { } feed
+            && _lease?.Feed is not RemoteTranscriptFeed { HasCurrentReadingAccount: false })
+            _ = WithdrawReadingPositionAsync(positions, feed, _readingFeedSubject);
+    }
+
+    async Task WithdrawReadingPositionAsync(ChatReadingPositions positions, string feed, string? expectedSubject) {
+        var subject = await positions.Subjects.FirstOrDefaultAsync();
+        if (string.IsNullOrEmpty(subject) || expectedSubject is not null && subject != expectedSubject) return;
+        var key = ReadingScope(subject, feed);
+        // Queue the removal before any asynchronous load so a fast regrant can save a new position.
+        positions.Remember(key, null);
+        await positions.FlushAsync();
+    }
+
+    void PublishReadingRows() {
+        if (ReadingPositions is null || _readingFeedReady || !CanUseTranscript || ShowsNoTranscriptRows()) return;
+        _readingFeedReady = true;
+        _readingInvalidated = false;
+        ReadingRowsReady?.Invoke();
+    }
+
     void Finish(FeedRead read, LineCursor? cursor, ReceiptCandidates candidates) {
+        ReadingSourceStamp = read.SourceStamp ?? ReadingSourceStamp;
         if (cursor is not null) {
             _openGroup = cursor.OpenGroup;
             _openShell = cursor.OpenShell;
@@ -2525,6 +2679,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 foreach (var (id, result) in cursor.Orphans) _orphanResults[id] = result;
             _planActivity?.Apply(read.Lines.Select(line => line.Projection));
             NoteWakeUpCalls(read.Lines.Select(line => line.Projection));
+            if (_agentTaskActivity.Apply(read.Lines.Select(line => line.Projection))) AgentTasks.Show(_agentTaskActivity.Items);
             _runs.ApplyAll(cursor.Restored);
             foreach (var projected in cursor.Restored)
                 foreach (var text in projected.SubmittedInputs)
@@ -2552,6 +2707,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 RequestOlderUnasked();
             }
             Topics.Restore();
+            PublishReadingRows();
             return;
         }
         RefreshQueue();
@@ -2559,6 +2715,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         SyncPendingCardItems();
         RefreshActivityNote();
         Topics.Restore();
+        PublishReadingRows();
         if (read.Status == FeedStatus.Reset) RequestOlderUnasked();
     }
 
@@ -2796,12 +2953,16 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         if (_lease is not { Feed: LocalTranscriptFeed or LocalTranscripts.Reader } lease || _feedKey is not { } key) return null;
         if (Interlocked.CompareExchange(ref _readInFlight, 1, 0) != 0) return null;
         Interlocked.Increment(ref _generation);
+        ReadingFeedChanging?.Invoke();
         _feedReleased = true;
+        ResetSelectionFeed();
         _lease = null;
         return new TranscriptFeedHandoff(lease.Feed, key, _runs);
     }
 
     public Task TeardownAsync() {
+        ReadingFeedChanging?.Invoke();
+        ResetSelectionFeed();
         PreserveStash();
         Interlocked.Increment(ref _generation);
         var lease = _lease;
@@ -2823,10 +2984,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         Cards.Dispose();
         Tasks.Dispose();
         WakeUps.Dispose();
+        AgentTasks.Dispose();
         Tray.Clear();
         _rootSubject.Dispose();
         _intakeNotice.Dispose();
         _lifetime.Dispose();
-        return Task.CompletedTask;
+        return ReadingPositions?.FlushAsync() ?? Task.CompletedTask;
     }
 }

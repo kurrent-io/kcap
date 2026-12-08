@@ -251,17 +251,62 @@ public class SessionImporterResumeTests : IDisposable {
         await Assert.That(second.EndTimestamp).IsEqualTo(new DateTimeOffset(2026, 3, 15, 11, 0, 0, TimeSpan.Zero));
     }
 
+    /// <summary>No retry can deliver a subagent whose transcript is gone, so the resume names it and finishes the parent.</summary>
     [Test]
-    [Arguments(false)]
-    [Arguments(true)]
-    public async Task Missing_child_transcript_leaves_its_parent_reference_retryable(bool disappearsAfterStart) {
+    public async Task A_subagent_with_no_transcript_is_skipped_with_a_warning_and_the_parent_finishes() {
         RespondOk("/hooks/transcript");
         RespondOk("/hooks/subagent-start");
         RespondOk("/hooks/subagent-stop");
         var parent = await WriteSessionAsync();
-        var directory = Path.Combine(Path.ChangeExtension(parent, null), "subagents");
-        var child = Path.Combine(directory, $"agent-{Late}.jsonl");
-        if (!disappearsAfterStart) File.Delete(child);
+        File.Delete(Path.Combine(Path.ChangeExtension(parent, null), "subagents", $"agent-{Late}.jsonl"));
+        var warnings = new List<ImportWarning>();
+
+        using var client = new HttpClient();
+        var result = await SessionImporter.ImportSessionAsync(
+            client, _server.Url!, parent, "s1", new SessionMetadata(), encodedCwd: null, TimeProvider.System,
+            new OnProgress(progress => { if (progress is ImportWarning w) warnings.Add(w); }), startLine: 2, strict: true);
+
+        await Assert.That(result.CompleteLines).IsEqualTo(5);
+        await Assert.That(result.AgentIds).IsEmpty();
+        await Assert.That(ParentLines()).IsEquivalentTo([2, 3, 4]);
+        await Assert.That(Bodies("/hooks/subagent-start")).IsEmpty();
+        var skipped = (SubagentSkipped)warnings.Single();
+        await Assert.That(skipped.AgentId).IsEqualTo(Late);
+        await Assert.That(skipped.Message).Contains(Late);
+    }
+
+    /// <summary>A child file written after the subagents directory was listed is still delivered at its reference.</summary>
+    [Test]
+    public async Task A_subagent_transcript_written_after_discovery_is_delivered_not_skipped() {
+        RespondOk("/hooks/transcript");
+        RespondOk("/hooks/subagent-start");
+        RespondOk("/hooks/subagent-stop");
+        var parent = await WriteSessionAsync();
+        var child = Path.Combine(Path.ChangeExtension(parent, null), "subagents", $"agent-{Late}.jsonl");
+        var contents = await File.ReadAllTextAsync(child);
+        File.Delete(child);
+        var warnings = new List<ImportWarning>();
+
+        using var client = new HttpClient();
+        var result = await SessionImporter.ImportSessionAsync(
+            client, _server.Url!, parent, "s1", new SessionMetadata(), encodedCwd: null, TimeProvider.System,
+            new OnProgress(progress => {
+                if (progress is SubagentStarted { AgentId: Early }) File.WriteAllText(child, contents);
+                if (progress is ImportWarning w) warnings.Add(w);
+            }), startLine: 0, strict: true);
+
+        await Assert.That(result.AgentIds).IsEquivalentTo([Early, Late]);
+        await Assert.That(warnings).IsEmpty();
+    }
+
+    /// <summary>A transcript that vanishes mid-delivery fails this resume; the next one finds it missing and skips it.</summary>
+    [Test]
+    public async Task A_subagent_transcript_that_vanishes_during_delivery_is_retried_then_skipped() {
+        RespondOk("/hooks/transcript");
+        RespondOk("/hooks/subagent-start");
+        RespondOk("/hooks/subagent-stop");
+        var parent = await WriteSessionAsync();
+        var child = Path.Combine(Path.ChangeExtension(parent, null), "subagents", $"agent-{Late}.jsonl");
 
         using var client = new HttpClient();
         await Assert.ThrowsAsync<IOException>(async () => await SessionImporter.ImportSessionAsync(
@@ -270,24 +315,86 @@ public class SessionImporterResumeTests : IDisposable {
                 if (progress is SubagentStarted { AgentId: Late }) File.Delete(child);
             }), startLine: 2, strict: true));
 
-        await Assert.That(ParentLines()).IsEquivalentTo(disappearsAfterStart ? [2] : Array.Empty<int>());
+        await Assert.That(ParentLines()).IsEquivalentTo([2]);
         await Assert.That(Bodies("/hooks/subagent-stop")).IsEmpty();
 
         _server.ResetLogEntries();
-        await File.WriteAllTextAsync(child, "");
         var retry = await SessionImporter.ImportSessionAsync(
-            client, _server.Url!, parent, "s1", new SessionMetadata(), encodedCwd: null,
-            TimeProvider.System, startLine: disappearsAfterStart ? 3 : 2, strict: true);
-        await Assert.That(retry.AgentIds).IsEquivalentTo([Late]);
-        await Assert.That(ParentLines().Max()).IsEqualTo(4);
+            client, _server.Url!, parent, "s1", new SessionMetadata(), encodedCwd: null, TimeProvider.System, startLine: 3, strict: true);
+        await Assert.That(retry.CompleteLines).IsEqualTo(5);
+        await Assert.That(ParentLines()).IsEquivalentTo([3, 4]);
+    }
+
+    /// <summary>
+    /// The server answers a strict batch it could not store with a 500 naming the failed lines. The resume asks whether
+    /// to give up on that subagent: until it does, the parent stops short of it; once it does, the subagent is
+    /// stopped, named in a warning, and the parent finishes.
+    /// </summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_subagent_whose_lines_the_server_refuses_is_skipped_once_the_import_gives_up(bool giveUp) {
+        RefuseLateLines("""{"processed":0,"failed":1,"reactivated_after_terminal":false}""");
+        var parent = await WriteSessionAsync();
+        var asked = new List<string>();
+        var warnings = new List<ImportWarning>();
+
+        using var client = new HttpClient();
+        Task<ImportResult> Resume() => SessionImporter.ImportSessionAsync(
+            client, _server.Url!, parent, "s1", new SessionMetadata(), encodedCwd: null, TimeProvider.System,
+            new OnProgress(progress => { if (progress is ImportWarning w) warnings.Add(w); }), startLine: 2, strict: true,
+            giveUpOnRefusal: agentId => {
+                asked.Add(agentId);
+                return giveUp;
+            });
+
+        if (!giveUp) {
+            await Assert.ThrowsAsync<HttpRequestException>(Resume);
+            await Assert.That(ParentLines()).IsEquivalentTo([2]);
+            await Assert.That(Bodies("/hooks/subagent-stop")).IsEmpty();
+        } else {
+            var result = await Resume();
+            await Assert.That(result.CompleteLines).IsEqualTo(5);
+            await Assert.That(ParentLines()).IsEquivalentTo([2, 3, 4]);
+            await Assert.That(Bodies("/hooks/subagent-stop").Select(b => b["agent_id"]!.GetValue<string>())).IsEquivalentTo([Late]);
+            await Assert.That(((SubagentSkipped)warnings.Single()).AgentId).IsEqualTo(Late);
+        }
+
+        await Assert.That(asked).IsEquivalentTo([Late]);
+    }
+
+    /// <summary>A 500 that names no failed lines is the server failing, not refusing: it is never counted toward giving up.</summary>
+    [Test]
+    public async Task A_server_failure_on_a_subagent_batch_is_not_counted_as_a_refusal() {
+        RefuseLateLines("oops");
+        var parent = await WriteSessionAsync();
+        var asked = 0;
+
+        using var client = new HttpClient();
+        await Assert.ThrowsAsync<HttpRequestException>(async () => await SessionImporter.ImportSessionAsync(
+            client, _server.Url!, parent, "s1", new SessionMetadata(), encodedCwd: null, TimeProvider.System,
+            startLine: 2, strict: true, giveUpOnRefusal: _ => ++asked > 0));
+
+        await Assert.That(asked).IsEqualTo(0);
+        await Assert.That(ParentLines()).IsEquivalentTo([2]);
+    }
+
+    void RefuseLateLines(string body) {
+        _server.Given(Request.Create().WithPath("/hooks/transcript").UsingPost().WithBody(new JsonPartialMatcher($$"""{"agent_id":"{{Late}}"}""")))
+            .AtPriority(1)
+            .RespondWith(Response.Create().WithStatusCode(500).WithBody(body));
+        foreach (var path in new[] { "/hooks/transcript", "/hooks/subagent-start", "/hooks/subagent-stop" })
+            _server.Given(Request.Create().WithPath(path).UsingPost()).AtPriority(2).RespondWith(Response.Create().WithStatusCode(200));
     }
 
     sealed class OnProgress(Action<ImportProgress> action) : IProgress<ImportProgress> {
         public void Report(ImportProgress progress) => action(progress);
     }
 
+    /// <summary>Once the parent's last batch lands the server holds the whole parent, and the next import would not come
+    /// back for an agent that stopped at a line it could not redact in time.</summary>
     [Test]
-    public async Task New_import_delivers_trailing_agents_after_the_parent() {
+    public async Task New_import_delivers_trailing_agents_before_the_parents_last_batch() {
         RespondOk("/hooks/transcript");
         RespondOk("/hooks/subagent-start");
         RespondOk("/hooks/subagent-stop");
@@ -301,6 +408,6 @@ public class SessionImporterResumeTests : IDisposable {
 
         await Assert.That(result.AgentIds).IsEquivalentTo([Compact]);
         var posts = _server.LogEntries.Select(e => e.RequestMessage.Path).ToList();
-        await Assert.That(string.Join(" ", posts)).IsEqualTo("/hooks/transcript /hooks/subagent-start /hooks/transcript /hooks/subagent-stop");
+        await Assert.That(string.Join(" ", posts)).IsEqualTo("/hooks/subagent-start /hooks/transcript /hooks/subagent-stop /hooks/transcript");
     }
 }

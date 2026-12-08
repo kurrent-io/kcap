@@ -18,6 +18,7 @@ sealed class HubRecorderTransport : IRecorderTransport {
     readonly TimeProvider   _time;
     bool _startAttempted;
     bool _invoked;
+    string? _registeredOn;
 
     public HubRecorderTransport(HubConnection hub, string key, Action beat, Action<string> log, TimeProvider time) {
         _hub  = hub;
@@ -49,11 +50,25 @@ sealed class HubRecorderTransport : IRecorderTransport {
         ct.ThrowIfCancellationRequested();
         Volatile.Write(ref _invoked, true);
 
+        // Read before the call: should the connection change under it, the source reads as unregistered, never as
+        // registered on a connection the call did not go out on.
+        var connection = _hub.ConnectionId;
+
         // No token: given one, InvokeAsync completes the moment it fires, with the server's WatcherConnect still running.
-        return await _hub.InvokeAsync<int>("WatcherConnect", source.SessionId, source.AgentId, CancellationToken.None);
+        var resumeFrom = await _hub.InvokeAsync<int>("WatcherConnect", source.SessionId, source.AgentId, CancellationToken.None);
+        Volatile.Write(ref _registeredOn, connection);
+
+        return resumeFrom;
     }
 
+    // This connection carries its one source.
+    public bool IsRegistered(RecordingSource source) => Registered;
+
+    bool Registered => Volatile.Read(ref _registeredOn) is { } registered && registered == _hub.ConnectionId;
+
     public async Task<int> SendBatchAsync(TranscriptBatch batch, CancellationToken ct) {
+        RequireRegistration();
+
         if (batch.Vendor == "cursor") return (await _hub.InvokeAsync<TranscriptBatchAck>("SendTranscriptBatchAcked", batch, ct)).NextLineNumber;
 
         await _hub.InvokeAsync("SendTranscriptBatch2", batch, ct);
@@ -77,8 +92,15 @@ sealed class HubRecorderTransport : IRecorderTransport {
         }
     }
 
-    public Task<CanonicalSendResult> SendCanonicalBatchAsync(CanonicalTranscriptBatch batch, CancellationToken ct) =>
-        _hub.InvokeAsync<CanonicalSendResult>(CanonicalRoute.HubMethod, batch, ct);
+    public async Task<CanonicalSendResult> SendCanonicalBatchAsync(CanonicalTranscriptBatch batch, CancellationToken ct) {
+        RequireRegistration();
+
+        return await _hub.InvokeAsync<CanonicalSendResult>(CanonicalRoute.HubMethod, batch, ct);
+    }
+
+    void RequireRegistration() {
+        if (!Registered) throw new IOException("The source has not registered on this connection yet, so the batch was not sent.");
+    }
 
     public Task SendTitleAsync(string sessionId, string title, CancellationToken ct) =>
         _hub.InvokeAsync("SendTitle", sessionId, title, null, 0L, 0L, 0L, 0L, ct);

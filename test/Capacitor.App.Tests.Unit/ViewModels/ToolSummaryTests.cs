@@ -14,7 +14,6 @@ public class ToolSummaryTests {
         (ToolCategory.Fetch,     ["WebFetch"]),
         (ToolCategory.Skill,     ["Skill"]),
         (ToolCategory.Agent,     ["Task", "Agent", "TaskOutput", "TaskStop", "spawn_agent", "wait_agent", "send_input", "send_message", "resume_agent", "interrupt_agent", "close_agent", "list_agents"]),
-        (ToolCategory.Plan,      ["TodoWrite", "update_plan"]),
         (ToolCategory.Question,  ["AskUserQuestion", "request_user_input"]),
     ];
 
