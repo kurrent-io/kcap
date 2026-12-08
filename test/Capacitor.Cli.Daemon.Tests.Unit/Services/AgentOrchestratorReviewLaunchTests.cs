@@ -45,14 +45,17 @@ public class AgentOrchestratorReviewLaunchTests {
             _clones = new TempDir();
             Repo    = _upstream.Clone(_clones.PathTo("repo"));
             Repo.Do("remote", "set-url", "origin", "ssh://git@github.com/acme/widgets.git");
-            var transport = _clones.CreateExecutable("ssh", $"#!/bin/sh\nexec git-upload-pack '{_upstream.Path}'\n");
-            Repo.Config("core.sshCommand", transport);
+            // Run through sh rather than executed directly, which Windows cannot do with a script.
+            var transport = _clones.CreateFile("ssh.sh", $"exec git upload-pack '{Unix(_upstream.Path)}'\n");
+            Repo.Config("core.sshCommand", $"sh '{Unix(transport)}'");
             Server  = new CaptureServerConnection();
             Factory = new SpyHostedAgentRuntimeFactory("cursor");
             Orch    = AgentOrchestratorHarness.BuildOrchestrator(
                 Server, new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>(),
                 allowedRepoPath: Repo.Path, extraRuntimeFactories: [Factory]);
         }
+
+        static string Unix(string path) => path.Replace('\\', '/');
 
         readonly GitRepo _upstream;
         readonly TempDir _clones;
