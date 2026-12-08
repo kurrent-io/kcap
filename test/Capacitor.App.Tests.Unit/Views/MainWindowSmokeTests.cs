@@ -1266,6 +1266,10 @@ public class MainWindowSmokeTests {
                 var row  = RailRow(window, "Fix the flaky test");
                 var mark = row.GetVisualDescendants().OfType<Control>()
                     .Single(c => c.Name is "SessionSubagentsMark" or "SimplifiedSubagentsMark" && c.IsEffectivelyVisible);
+                // Hit testing reads the last rendered frame, which a headless window has only once a render tick ran.
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
                 var centre = mark.TranslatePoint(new Point(mark.Bounds.Width / 2, mark.Bounds.Height / 2), window)!.Value;
                 var hit    = window.InputHitTest(centre) as Visual;
                 var result = (
