@@ -174,14 +174,14 @@ public class AtifExporterTests {
 
     [Test]
     public async Task Masked_variants_of_a_listed_value_do_not_rename_recorded_keys() {
-        const string value = "password: hunter2plain";
+        const string value = "token: abc123def456";
         var result = Export("""
-            [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Tag","arguments":{"password: hunter2plain":"one","password: [REDACTED]":"two"}}]}}]
+            [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Tag","arguments":{"token: abc123def456":"one","token: [REDACTED]":"two"}}]}}]
             """);
         TrajectoryExport.Redact(result, [value]);
         var arguments = result["steps"]![0]!["tool_calls"]![0]!["arguments"]!;
         await Assert.That(arguments["[REDACTED]"]).IsNotNull();
-        await Assert.That(arguments["password: [REDACTED]"]).IsNotNull();
+        await Assert.That(arguments["token: [REDACTED]"]).IsNotNull();
     }
 
     [Test]
@@ -220,11 +220,11 @@ public class AtifExporterTests {
     [Test]
     public async Task A_listed_credential_label_still_hides_the_value_behind_it() {
         var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
-            new JsonObject { ["vendor"] = "claude", ["title"] = "PASSWORD=hunter2plain" });
-        TrajectoryExport.Redact(result, ["PASSWORD"]);
+            new JsonObject { ["vendor"] = "claude", ["title"] = "TOKEN=abc123def456" });
+        TrajectoryExport.Redact(result, ["TOKEN"]);
         var title = result["extra"]!["kcap"]!["title"]!.GetValue<string>();
-        await Assert.That(title).DoesNotContain("hunter2plain");
-        await Assert.That(title).DoesNotContain("PASSWORD");
+        await Assert.That(title).DoesNotContain("abc123def456");
+        await Assert.That(title).DoesNotContain("TOKEN");
     }
 
     [Test]

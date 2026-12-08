@@ -119,8 +119,8 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         static bool Overlaps((int Start, int Length) left, (int Start, int Length) right) =>
             left.Start < right.Start + right.Length && right.Start < left.Start + left.Length;
 
-        static string Replace(string text, IReadOnlyList<string> values) {
-            foreach (var value in values) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
+        static string Replace(string text, IReadOnlyList<string> needles) {
+            foreach (var needle in needles) text = text.Replace(needle, "[REDACTED]", StringComparison.Ordinal);
             return text;
         }
 
@@ -142,22 +142,22 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         }
 
         // Each listed value's occurrences, longest value first, never overlapping another value's.
-        static List<(int Start, int Length)> Occurrences(string text, IReadOnlyList<string> values) {
+        static List<(int Start, int Length)> Occurrences(string text, IReadOnlyList<string> needles) {
             var spans = new List<(int Start, int Length)>();
             var taken = new List<(int Start, int Length)>();
-            foreach (var value in values) {
+            foreach (var needle in needles) {
                 var own = new List<(int Start, int Length)>();
                 var at = 0;
-                while (at <= text.Length - value.Length) {
-                    var found = text.IndexOf(value, at, StringComparison.Ordinal);
+                while (at <= text.Length - needle.Length) {
+                    var found = text.IndexOf(needle, at, StringComparison.Ordinal);
                     if (found < 0) break;
-                    (int Start, int Length) span = (found, value.Length);
+                    (int Start, int Length) span = (found, needle.Length);
                     if (taken.Any(other => Overlaps(span, other))) {
                         at = found + 1;
                         continue;
                     }
                     own.Add(span);
-                    at = found + value.Length;
+                    at = found + needle.Length;
                 }
                 spans.AddRange(own);
                 taken.AddRange(own);
