@@ -126,7 +126,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
 
         static string Mask(string text, IReadOnlyList<(int Start, int Length)> listedSpans,
                            IReadOnlyList<(int Start, int Length)> secretSpans) {
-            var ranges = listedSpans.Concat(secretSpans).OrderBy(span => span.Start).ToArray();
+            var ranges = listedSpans.Concat(secretSpans).OrderBy(span => span.Start).ThenByDescending(span => span.Length).ToArray();
             var builder = new System.Text.StringBuilder(text.Length);
             var copied = 0;
             foreach (var span in ranges) {
@@ -141,26 +141,17 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             return builder.Append(text, copied, text.Length - copied).ToString();
         }
 
-        // Each listed value's occurrences, longest value first, never overlapping another value's.
+        // Every occurrence of every listed value. Spans may overlap each other, which Mask merges.
         static List<(int Start, int Length)> Occurrences(string text, IReadOnlyList<string> needles) {
             var spans = new List<(int Start, int Length)>();
-            var taken = new List<(int Start, int Length)>();
             foreach (var needle in needles) {
-                var own = new List<(int Start, int Length)>();
                 var at = 0;
                 while (at <= text.Length - needle.Length) {
                     var found = text.IndexOf(needle, at, StringComparison.Ordinal);
                     if (found < 0) break;
-                    (int Start, int Length) span = (found, needle.Length);
-                    if (taken.Any(other => Overlaps(span, other))) {
-                        at = found + 1;
-                        continue;
-                    }
-                    own.Add(span);
+                    spans.Add((found, needle.Length));
                     at = found + needle.Length;
                 }
-                spans.AddRange(own);
-                taken.AddRange(own);
             }
             return spans;
         }
