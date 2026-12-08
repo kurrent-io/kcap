@@ -11,7 +11,8 @@ Secret redaction runs again on export. --redact-values supplies a UTF-8 file con
 one exact customer-sensitive value per line; empty lines are ignored. This is literal,
 case-sensitive replacement in recorded values and property names, not automatic
 personal-data detection. Where several listed values could match at one position, the longest
-wins; neither what a replacement writes nor an automatic redaction marker is matched again.
+wins. Supplied values are matched against the recorded text before automatic secret redaction
+runs, so no pass matches what another wrote.
 A replacement that makes two property names identical fails the export. A replaced supplied
 value is marked [REDACTED-VALUE], which automatic secret redaction never writes, so the two
 stay distinguishable; the command prints how many occurrences it replaced.

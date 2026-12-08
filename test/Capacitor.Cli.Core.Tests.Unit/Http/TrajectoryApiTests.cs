@@ -71,6 +71,14 @@ public class TrajectoryApiTests : IDisposable {
     }
 
     [Test]
+    public async Task Not_found_message_keeps_a_recorded_agent_id_out_of_the_terminal() {
+        var failure = await Assert.That(async () => await Api().GetEventsAsync("s", "child\u001b[2J")).Throws<CapacitorApiException>();
+        await Assert.That(failure!.Status).IsEqualTo(404);
+        await Assert.That(failure.Message).DoesNotContain("\u001b");
+        await Assert.That(failure.Message).Contains("Subagent not found in session s: child[2J.");
+    }
+
+    [Test]
     public async Task Child_is_read_through_the_session_agent_events_route() {
         _server.Given(Request.Create().WithPath("/api/sessions/s/agents/child/events").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(200).WithBody("""{"last_event_number":0,"next_from":null,"events":[{"event_number":0}]}"""));

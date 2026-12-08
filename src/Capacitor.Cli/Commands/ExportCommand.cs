@@ -27,7 +27,7 @@ internal sealed class ExportCommand(ITrajectoryApi api) {
         }
         if (format is null) return Invalid();
         if (format != "atif") {
-            await Console.Error.WriteLineAsync($"Unsupported format '{format}'; kcap export writes only atif.");
+            await Console.Error.WriteLineAsync($"Unsupported format '{HttpClientExtensions.StripControlCharacters(format)}'; kcap export writes only atif.");
             return Invalid();
         }
         if (string.IsNullOrWhiteSpace(output) || scope is not ("tree" or "root")) return Invalid();

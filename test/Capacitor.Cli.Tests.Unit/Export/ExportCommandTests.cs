@@ -78,6 +78,16 @@ public class ExportCommandTests {
 
     [Test]
     [NotInParallel]
+    public async Task Unsupported_format_is_echoed_without_control_characters() {
+        using var errors = ConsoleOutput.StartErrorCapture();
+        var code = await new ExportCommand(new FakeApi()).Handle(["export", "s", "--format", "json\u001b[2J", "--output", "unused"]);
+        await Assert.That(code).IsEqualTo(1);
+        await Assert.That(errors.GetCapturedError()).DoesNotContain("\u001b");
+        await Assert.That(errors.GetCapturedError()).Contains("Unsupported format 'json[2J'");
+    }
+
+    [Test]
+    [NotInParallel]
     public async Task Reports_how_many_supplied_values_were_replaced() {
         using var temp = new TempDir();
         using var output = ConsoleOutput.StartCapture();

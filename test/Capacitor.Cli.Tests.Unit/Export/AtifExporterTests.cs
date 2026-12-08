@@ -349,5 +349,13 @@ public class AtifExporterTests {
             .IsEqualTo("[REDACTED]");
     }
 
+    [Test]
+    public async Task A_marker_spelling_in_the_recording_is_ordinary_text_to_the_supplied_values() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"[REDACTED] Alice Example"}}]""");
+        var replaced = TrajectoryExport.Redact(result, ["[REDACTED] Alice Example"]);
+        await Assert.That(replaced).IsEqualTo(1);
+        await Assert.That(result["steps"]![0]!["message"]!.GetValue<string>()).IsEqualTo("[REDACTED-VALUE]");
+    }
+
     static JsonObject Export(string events) => AtifExporter.Convert("session", new JsonObject { ["vendor"] = "claude" }, (JsonArray)JsonNode.Parse(events)!);
 }
