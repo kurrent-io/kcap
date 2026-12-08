@@ -18,24 +18,21 @@
     </Application.Resources>
     <Application.Styles>
         <FluentTheme />
+        <!-- The adorner outlives changes to the focused control's classes. -->
         <Style Selector="AdornerLayer">
             <Setter Property="DefaultFocusAdorner">
                 <FocusAdornerTemplate>
-                    <Border BorderBrush="{DynamicResource KcapFieldBorderBrush}" BorderThickness="1" CornerRadius="4" />
+                    <Border BorderBrush="{CompiledBinding (AdornerLayer.AdornedElement).(views:FocusOutline.Brush), RelativeSource={RelativeSource Self}, TargetNullValue={StaticResource KcapFieldBorderBrush}}"
+                            Margin="{CompiledBinding (AdornerLayer.AdornedElement).(views:FocusOutline.Inset), RelativeSource={RelativeSource Self}}"
+                            BorderThickness="1" CornerRadius="4" />
                 </FocusAdornerTemplate>
             </Setter>
         </Style>
         <Style Selector=":is(TopLevel):not(.modern) Button.kcapPrimary,
                          :is(TopLevel):not(.modern) Button.kcapDangerFill">
             <Setter Property="views:FocusOutline.Brush" Value="{DynamicResource KcapOnPrimaryBrush}" />
-            <Setter Property="FocusAdorner">
-                <FocusAdornerTemplate>
-                    <Border BorderBrush="{CompiledBinding (AdornerLayer.AdornedElement).(views:FocusOutline.Brush), RelativeSource={RelativeSource Self}}"
-                            BorderThickness="1" CornerRadius="4" Margin="1" />
-                </FocusAdornerTemplate>
-            </Setter>
+            <Setter Property="views:FocusOutline.Inset" Value="1" />
         </Style>
-        <!-- Avalonia keeps the focus adorner instance while the button holds keyboard focus. -->
         <Style Selector="Button.kcapPrimary.sendIdle">
             <Setter Property="views:FocusOutline.Brush" Value="{DynamicResource KcapMutedBrush}" />
         </Style>

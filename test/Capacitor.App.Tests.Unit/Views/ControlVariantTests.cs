@@ -164,6 +164,35 @@ public class ControlVariantTests {
     [Test]
     [Arguments(true)]
     [Arguments(false)]
+    public Task The_keyboard_outline_tracks_when_a_focused_chip_becomes_primary(bool light) => AvaloniaSession.RunOnUiAsync(async () => {
+        var palette = new DesktopPalette(Application.Current!);
+        try {
+            await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            using var rig = new Rig("kcapChip");
+            rig.TabFocus();
+            var outline = (Border)AdornerLayer.GetAdornerLayer(rig.Button)!.Children.Single(
+                child => ReferenceEquals(AdornerLayer.GetAdornedElement(child), rig.Button));
+            var chipInk = Solid(outline.BorderBrush);
+
+            rig.Button.Classes.Remove("kcapChip");
+            rig.Button.Classes.Add("kcapPrimary");
+            rig.Pump();
+            var fill = rig.Read().Background;
+            await Assert.That(rig.Button.IsFocused).IsTrue();
+            await Assert.That(Contrast(Over(Solid(outline.BorderBrush), fill), fill)).IsGreaterThanOrEqualTo(3);
+
+            rig.Button.Classes.Remove("kcapPrimary");
+            rig.Button.Classes.Add("kcapChip");
+            rig.Pump();
+            await Assert.That(Solid(outline.BorderBrush)).IsEqualTo(chipInk);
+        } finally {
+            palette.TryApply(DesktopTheme.Light);
+        }
+    });
+
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
     public Task The_keyboard_outline_tracks_when_send_becomes_idle(bool light) => AvaloniaSession.RunOnUiAsync(async () => {
         var app = Application.Current!;
         var palette = new DesktopPalette(app);
