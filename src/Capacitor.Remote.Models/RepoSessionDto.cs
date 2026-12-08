@@ -20,7 +20,7 @@ public sealed record RepoSessionDto {
     [JsonPropertyName("branch")]            public string? Branch { get; init; }
     [JsonPropertyName("cwd")]               public string? Cwd { get; init; }
     [JsonPropertyName("last_prompt")]       public string? LastPrompt { get; init; }
-    /// Null when the server does not send the field at all; Items is null when the server withheld them.
+    /// Null when the server does not send the field at all; Items is null where an older server withheld them.
     [JsonPropertyName("pull_requests")]     public RepoSessionPullRequests? PullRequests { get; init; }
     /// Where the session was recorded. Listed to the owner only; null from an older server, and for a
     /// session recorded before its CLI reported it.

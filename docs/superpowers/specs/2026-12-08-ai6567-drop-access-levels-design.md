@@ -34,7 +34,7 @@ never carries a level) already takes today:
 | `RemoteSessionViewModel.AccessNote` | "Shared with you at {level} access only · open it in web" | the generic `Denied` note |
 | `RemoteSessionViewModel.CanCopyTranscript` | not offered | offered |
 | `HandoffComposerViewModel.EvaluateAsync` | disabled, `NeedsFullAccess` | the hand-off context read decides; an unavailable read is `ContextUnavailable` |
-| `SessionMergeState` kept checkout | not attached to the row | attached |
+| `SessionMergeState` kept checkout | not attached to the row (nor to a pinned one) | attached, pinned rows included |
 | `SessionFactText.SessionSharing` | "{audience} · Activity" | "{audience}" |
 
 `NeedsFullAccess`, `FullAccess`, `AgentRow.AccessLevel`, the merge-source `Access` member and the snapshot's level go
@@ -46,8 +46,8 @@ with them.
 "withheld below full access". `RepoSessionPullRequests.Withheld` keeps its name and behaviour: a row without
 `pull_requests` is still not a listing of none.
 
-**D4. `kcap sessions` loses its ACCESS column**, and its `--json` output loses `access_level`. Every row would say
-`full`; nothing in this repo's skills or plugins reads the column or the field.
+**D4. `kcap sessions` loses its ACCESS column**: every row would say `full`. Its `--json` output and the MCP
+`list_repo_sessions` rows are the server's body, so they keep `access_level` until the server drops it.
 
 **D5. Out of scope.** `AgentViewerAccess.ViewOnlyReason` ("needs Full access from its owner") is about a hosted agent's
 privileges, which the server keeps. The Codex sandbox's "Full access" is unrelated. Specs under `docs/superpowers/`
@@ -58,8 +58,10 @@ stay as the record of their changes.
 The CLI's recommended version is capped at the tenant's server version, but a newer CLI can still meet a server from
 before the levels went. Against one, on a session shared below Full: the desktop offers a chat lease, Copy transcript
 and hand-off, and attaches a kept checkout, and the server refuses or blanks what it withholds; the sharing text loses
-its "· Activity". Nothing crashes: the fields it blanks are already nullable here. Accepted: it heals when the server
-updates, and only internal tenants ever stored a level below Full.
+its "· Activity". Nothing crashes: the fields it blanks are already nullable here. The refused lease reads "You no longer have access",
+an ended session re-reads its hand-off context every 30 s while open, and a level raised to Full shows only once the
+session is reopened. Accepted: it heals when the server updates, and only internal tenants ever stored a level below
+Full.
 
 ## Tests
 

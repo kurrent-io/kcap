@@ -749,18 +749,6 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    /// A shared server row acquires its chat lease like any other; the server's refusal, not the row, decides.
-    [Test]
-    public async Task A_shared_server_row_acquires_its_chat_lease() {
-        await RunOnUiAsync(async () => {
-            using var h = new Harness();
-            var vm = h.Build(Harness.ServerRow("s1"));
-
-            await WaitUntilAsync(() => h.Lane.ChatSubscribes.Contains("s1"), what: "the chat subscription");
-            await vm.TeardownAsync();
-        });
-    }
-
     [Test]
     public async Task A_refused_lease_on_a_server_row_shows_the_denied_note() {
         await RunOnUiAsync(async () => {
@@ -2043,6 +2031,25 @@ public class RemoteSessionViewModelTests {
             await Task.Delay(50);
             await Assert.That(handoff.Ops.Probes).Count().IsEqualTo(2);
             await Assert.That(handoff.Built).Count().IsEqualTo(1);
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// <summary>A pinned row carries no recording; once the listing brings it, the composer re-reads its source, which is
+    /// what offers Resume on the recording machine.</summary>
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_row_gaining_its_recording_refreshes_the_composer() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            using var handoff = new HandoffComposerFixture();
+            var vm = h.Build(Harness.ServerRow(), handoff: handoff.Build);
+            var composer = vm.Chat.Handoff!;
+            await WaitUntilAsync(() => composer.ProbedStart is not null, what: "the first probe");
+
+            h.Directory.Rows.AddOrUpdate(Harness.ServerRow() with { Recording = new() { MachineId = "m-1", ConfigDir = "/Users/me/.claude" } });
+
+            await WaitUntilAsync(() => handoff.Ops.Probes.Count == 2, what: "the probe after the recording arrived");
             await vm.TeardownAsync();
         });
     }

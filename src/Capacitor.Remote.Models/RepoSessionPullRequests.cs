@@ -2,7 +2,7 @@ using System.Text.Json.Serialization;
 
 namespace Capacitor.Remote.Models;
 
-/// The PR links a listing row carried. Items is null where the server withheld them.
+/// The PR links a listing row carried. Items is null where an older server withheld them.
 /// Equal by content, so an unchanged row re-read every few seconds is not a change.
 [JsonConverter(typeof(RepoSessionPullRequestsJsonConverter))]
 public sealed class RepoSessionPullRequests(IReadOnlyList<RepoSessionPullRequestDto>? items) : IEquatable<RepoSessionPullRequests> {

@@ -499,7 +499,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 .Filter(r => r.Key == row.Key)
                 .SelectMany(changes => changes.Where(c => c.Reason != ChangeReason.Remove).Select(c => c.Current))
                 .Where(r => r.IsEndedSession)
-                .DistinctUntilChanged(r => (r.RepoGroupKey, r.Branch, r.RepoPath, r.Vendor, r.Title))
+                .DistinctUntilChanged(r => (r.RepoGroupKey, r.Branch, r.RepoPath, r.WorktreePath, r.Vendor, r.Title, r.Recording))
                 .ObserveOn(RxSchedulers.MainThreadScheduler)
                 .Subscribe(r => _handoff?.UpdateSource(HandoffComposerViewModel.SourceOf(r)))
                 .DisposeWith(_disposables);

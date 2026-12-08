@@ -219,9 +219,9 @@ public class SessionsCommandRenderTests {
         foreach (var line in text.Split('\n')) await Assert.That(line.TrimEnd('\r').Length).IsLessThan(120);
     }
 
-    /// <summary>Every repository, dashed ids and long owners, repositories and branches: narrowing the cut columns
-    /// alone leaves a lead too wide for 80 to 120 columns, so spare columns go and, at 80, the title gets its own
-    /// line. The time is never cut.</summary>
+    /// <summary>Every repository, dashed ids and long owners, repositories and branches: at 120 columns narrowing the
+    /// cut columns is enough and the title keeps its floor; narrower, spare columns go too and, at 80, the title gets
+    /// its own line. The time is never cut.</summary>
     [Test]
     [Arguments(80)]
     [Arguments(100)]
@@ -244,7 +244,7 @@ public class SessionsCommandRenderTests {
             await Assert.That(lines[2]).StartsWith("  Investigate why");
             await Assert.That(lines[3]).StartsWith("0badf00d-0bad-f00d-0bad-f00d0badf00d ");
         } else {
-            await Assert.That(lines[1]).Contains("Investigate");
+            await Assert.That(lines[1]).Contains(width == 120 ? "Investigate…" : "Investigate why");
         }
     }
 
