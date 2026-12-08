@@ -9,7 +9,7 @@ namespace Capacitor.Cli.Harness.Codex;
 
 /// <summary>
 /// Discover + classify Codex rollouts under <c>~/.codex/sessions/</c>. Discovery
-/// wraps <see cref="CodexPaths.Discover(string, DateOnly?)"/> (honouring the
+/// wraps <see cref="CodexPaths.Discover(string, DateOnly?, Action{string, Exception}?)"/> (honouring the
 /// <c>--since</c> filter at directory-prune time) and applies <c>--cwd</c> /
 /// <c>--session</c> via the same helpers as <see cref="ClaudeImportSource"/>.
 /// Classification delegates to <see cref="TranscriptFileClassification.ClassifyAsync"/>

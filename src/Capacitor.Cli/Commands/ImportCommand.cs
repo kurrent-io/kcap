@@ -2050,6 +2050,23 @@ class ImportCommand(
             }),
             CancellationToken.None);
 
+        // Chains carry only New/Partial sessions, so a subagent a first import failed to deliver is retried here.
+        await ImportAlreadyLoadedSubagentsAsync(
+            httpClient, baseUrl,
+            classifications.Where(c => c.Status == ClassificationStatus.AlreadyLoaded
+                                    && (selectedIds is null || selectedIds.Contains(c.SessionId))
+                                    && !privacyBlocked.Contains(c.SessionId)),
+            new CallbackProgress(ev => {
+                if (ev is ImportWarning w) WarnSession(w.SessionId, w.Message);
+            }),
+            (sid, delivered) => display.Line(
+                $"  ↳ delivered {delivered} subagent{(delivered == 1 ? "" : "s")} of loaded session {SessionIds.Display(sid)}",
+                $"  [dim]↳[/] delivered {delivered} subagent{(delivered == 1 ? "" : "s")} of loaded session [cyan]{Markup.Escape(SessionIds.Display(sid))}[/]"),
+            (dir, reason) => display.Line(
+                $"! Codex subagents in {dir} could not be read: {reason}. A later import retries them.",
+                $"[yellow]![/] Codex subagents in {Markup.Escape(dir)} could not be read: {Markup.Escape(reason)}. A later import retries them."),
+            CancellationToken.None);
+
         // --- Routed-source import phase (every non-chain source) ---
         // Sessions without a FilePath are imported directly via the source's
         // ImportSessionAsync. They share the 4-worker concurrency budget with
@@ -4057,6 +4074,61 @@ class ImportCommand(
             codex,
             new ParallelOptions { MaxDegreeOfParallelism = ImportWorkerCount, CancellationToken = ct },
             async (session, token) => await PostCodexHarnessTitleAsync(httpClient, baseUrl, session, progress, token));
+    }
+
+    /// <summary>
+    /// Child-only pass over the Claude and Codex sessions the server already holds: each subagent is resumed past what
+    /// the server holds for it (see <see cref="SessionImporter.ImportChildrenAsync"/>). A subagent a mark says was
+    /// delivered in full costs no request, so after the first pass only subagents that changed are probed.
+    /// </summary>
+    internal async Task ImportAlreadyLoadedSubagentsAsync(
+            HttpClient                         httpClient,
+            string                             baseUrl,
+            IEnumerable<SessionClassification> sessions,
+            IProgress<ImportProgress>          progress,
+            Action<string, int>                onDelivered,
+            Action<string, string>             onUnreadable,
+            CancellationToken                  ct
+        ) {
+        var loaded = sessions
+            .Where(s => s.Status == ClassificationStatus.AlreadyLoaded
+                     && s.Vendor is HarnessId.Claude or HarnessId.Codex
+                     && !string.IsNullOrEmpty(s.FilePath))
+            .ToList();
+        if (loaded.Count == 0) return;
+
+        var ledger    = TranscriptImportLedger.Load(config);
+        var refusals  = SubagentRefusalLedger.Load(config);
+        var children  = new SubagentWatermarks(httpClient, baseUrl, time, ledger);
+        var canonical = new IngestCapability(httpClient, baseUrl, time);
+        var codex     = IndexCodexDescendants();
+
+        Dictionary<string, List<CodexSubagentDiscovery.SubagentRollout>> IndexCodexDescendants() {
+            var roots = loaded.Where(s => s.Vendor is HarnessId.Codex).Select(s => (s.FilePath, s.SessionId)).ToList();
+
+            // A directory that cannot be read is passed over: the subagents in the others still go, and a later run that can
+            // read it delivers the rest.
+            return roots.Count == 0
+                ? []
+                : CodexSubagentDiscovery.IndexDescendants(roots, (dir, e) => onUnreadable(dir, e.Message));
+        }
+
+        try {
+            await Parallel.ForEachAsync(
+                loaded,
+                new ParallelOptions { MaxDegreeOfParallelism = ImportWorkerCount, CancellationToken = ct },
+                async (session, token) => {
+                    var delivered = await SessionImporter.ImportChildrenAsync(
+                        httpClient, baseUrl, session.FilePath, session.SessionId, session.Meta, session.EncodedCwd, time, session.Vendor,
+                        canonical, children, agentId => refusals.Refused(baseUrl, session.SessionId, agentId),
+                        codex.GetValueOrDefault(session.SessionId), progress, token);
+                    if (delivered > 0) onDelivered(session.SessionId, delivered);
+                });
+            await ledger.ConfirmAsync(httpClient, time, ct);
+        } finally {
+            ledger.Save();
+            refusals.Save();
+        }
     }
 
     sealed class CallbackProgress(Action<ImportProgress> onReport) : IProgress<ImportProgress> {

@@ -53,6 +53,16 @@ internal sealed class TranscriptImportLedger {
         }
     }
 
+    /// <summary>Whether a mark says a subagent's delivery finished, stop included, with at least <paramref name="lines"/>
+    /// complete lines. Read without asking the server, so a pass over every subagent can pass over those it finished.</summary>
+    public bool CoversSubagent(string server, string sessionId, string agentId, int lines) {
+        lock (_gate) {
+            return _marks.TryGetValue(server, out var sessions)
+                && sessions.TryGetValue(Stream(sessionId, agentId), out var mark)
+                && mark is { Finished: true } && mark.Lines >= lines;
+        }
+    }
+
     static string Stream(string sessionId, string? agentId) => agentId is null ? sessionId : $"{sessionId}/{agentId}";
 
     public async Task<TranscriptImportMark?> MatchFileAsync(string server, string sessionId, int watermark, string path, CancellationToken ct) {
@@ -84,8 +94,9 @@ internal sealed class TranscriptImportLedger {
     /// <summary>Marks <paramref name="completeLines"/> as delivered at the server's current watermark. A watermark the
     /// server cannot answer yet is asked for again by <see cref="ConfirmAsync"/>.</summary>
     public async Task RecordAsync(
-            HttpClient httpClient, string baseUrl, string sessionId, int completeLines, CancellationToken ct, string? prefixSha256 = null, string? agentId = null) {
-        var delivered = new Delivered(baseUrl, sessionId, completeLines, prefixSha256, agentId);
+            HttpClient httpClient, string baseUrl, string sessionId, int completeLines, CancellationToken ct, string? prefixSha256 = null, string? agentId = null,
+            bool finished = false) {
+        var delivered = new Delivered(baseUrl, sessionId, completeLines, prefixSha256, agentId, finished);
         if (!await SettleAsync(httpClient, delivered, ct)) lock (_gate) _unconfirmed.Add(delivered);
     }
 
@@ -135,7 +146,7 @@ internal sealed class TranscriptImportLedger {
             if (resp.StatusCode == HttpStatusCode.NotFound || HttpClientExtensions.IsRetryableStatus(resp.StatusCode)) return false;
 
             if (resp.StatusCode == HttpStatusCode.NoContent) {
-                if (d.Lines > 0) Record(d.Server, d.SessionId, new TranscriptImportMark(d.Lines, NoLines, d.PrefixSha256), d.AgentId);
+                if (d.Lines > 0) Record(d.Server, d.SessionId, new TranscriptImportMark(d.Lines, NoLines, d.PrefixSha256, d.Finished), d.AgentId);
                 return true;
             }
 
@@ -143,7 +154,7 @@ internal sealed class TranscriptImportLedger {
 
             using var doc = JsonDocument.Parse(await resp.Content.ReadAsStringAsync(ct));
             if (doc.RootElement.Num("last_line_number") is { } watermark && d.Lines > watermark)
-                Record(d.Server, d.SessionId, new TranscriptImportMark(d.Lines, (int)watermark, d.PrefixSha256), d.AgentId);
+                Record(d.Server, d.SessionId, new TranscriptImportMark(d.Lines, (int)watermark, d.PrefixSha256, d.Finished), d.AgentId);
 
             return true;
         } catch (Exception e) when (e is HttpRequestException || e is OperationCanceledException && !ct.IsCancellationRequested) {
@@ -153,7 +164,7 @@ internal sealed class TranscriptImportLedger {
         }
     }
 
-    readonly record struct Delivered(string Server, string SessionId, int Lines, string? PrefixSha256, string? AgentId);
+    readonly record struct Delivered(string Server, string SessionId, int Lines, string? PrefixSha256, string? AgentId, bool Finished);
 
     /// <summary>Merges this run's marks into the file. Best effort: a mark that never lands costs only a
     /// resend on the next import.</summary>
