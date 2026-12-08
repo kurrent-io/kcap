@@ -237,11 +237,25 @@ internal sealed class LocalSetupArgsTests {
     [Arguments(new[] { "--intelligence", "claude", "--intelligence-model", "x" }, "--intelligence-model is for a provider")]
     [Arguments(new[] { "--intelligence", "claude", "--import-outcomes", "--no-import-outcomes" }, "contradict")]
     [Arguments(new[] { "--intelligence", "anthropic" }, "ANTHROPIC_API_KEY")]
+    [Arguments(new[] { "--intelligence", "openai", "--intelligence-base-url", "https://x.internal" }, "runs on your own endpoint: cohere")]
+    [Arguments(new[] { "--intelligence-base-url", "https://x.internal" }, "runs on your own endpoint: cohere")]
+    [Arguments(new[] { "--intelligence", "cohere", "--intelligence-base-url" }, "--intelligence-base-url needs the endpoint's URL")]
     public async Task Intelligence_flags_that_cannot_work_are_refused(string[] flags, string reason) {
         var (parsed, error) = LocalSetupArgs.Parse(["setup", "--local", "--no-prompt", .. flags], kcapUrlEnv: null, variable: _ => null);
 
         await Assert.That(parsed).IsNull();
         await Assert.That(error).Contains(reason);
+    }
+
+    /// <summary>An on-premises Cohere authenticates at its network boundary, so a run that cannot ask needs no key</summary>
+    [Test]
+    public async Task Cohere_on_its_own_endpoint_needs_no_key_where_setup_cannot_ask() {
+        var (parsed, error) = LocalSetupArgs.Parse(
+            ["setup", "--local", "--no-prompt", "--intelligence", "cohere", "--intelligence-base-url=https://cohere.internal"],
+            kcapUrlEnv: null, variable: _ => null);
+
+        await Assert.That(error).IsNull();
+        await Assert.That(parsed!.IntelligenceBaseUrl).IsEqualTo("https://cohere.internal");
     }
 
     [Test]

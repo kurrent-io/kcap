@@ -68,7 +68,7 @@
                         <TextBlock x:Name="IntelligenceWaitingText" Classes="kcapHint" TextWrapping="Wrap" Text="{Binding WaitingText}"
                                    IsVisible="{Binding WaitingText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
 
-                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="8"
+                        <Grid ColumnDefinitions="Auto,*" RowDefinitions="Auto,Auto,Auto,Auto,Auto" ColumnSpacing="12" RowSpacing="8"
                               IsVisible="{Binding ProviderSelected}">
                             <TextBlock Grid.Row="0" Classes="settingsFieldLabel" VerticalAlignment="Center" Text="Provider" />
                             <ComboBox x:Name="IntelligenceVendorPicker" Grid.Row="0" Grid.Column="1" Classes="kcapField" HorizontalAlignment="Stretch"
@@ -83,10 +83,17 @@
                             <TextBlock Grid.Row="1" Classes="settingsFieldLabel" VerticalAlignment="Center" Text="Model" />
                             <TextBox x:Name="IntelligenceModelBox" Grid.Row="1" Grid.Column="1" Classes="kcapField"
                                      Text="{Binding Model, Mode=TwoWay}" AutomationProperties.Name="Model" />
-                            <TextBlock Grid.Row="2" Classes="settingsFieldLabel" VerticalAlignment="Center" Text="API key" />
-                            <TextBox x:Name="IntelligenceKeyBox" Grid.Row="2" Grid.Column="1" Classes="kcapField" PasswordChar="•"
+                            <TextBlock Grid.Row="2" Classes="settingsFieldLabel" VerticalAlignment="Top" Margin="0,6,0,0" Text="Endpoint"
+                                       IsVisible="{Binding OffersBaseUrl}" />
+                            <StackPanel Grid.Row="2" Grid.Column="1" Spacing="4" IsVisible="{Binding OffersBaseUrl}">
+                                <TextBox x:Name="IntelligenceBaseUrlBox" Classes="kcapField" Text="{Binding BaseUrl, Mode=TwoWay}"
+                                         AutomationProperties.Name="Endpoint" />
+                                <TextBlock Classes="kcapHint" TextWrapping="Wrap" Text="{Binding BaseUrlHint}" />
+                            </StackPanel>
+                            <TextBlock Grid.Row="3" Classes="settingsFieldLabel" VerticalAlignment="Center" Text="API key" />
+                            <TextBox x:Name="IntelligenceKeyBox" Grid.Row="3" Grid.Column="1" Classes="kcapField" PasswordChar="•"
                                      Text="{Binding ApiKey, Mode=TwoWay}" AutomationProperties.Name="API key" />
-                            <TextBlock Grid.Row="3" Grid.Column="1" Classes="kcapHint" TextWrapping="Wrap" Text="{Binding KeyHint}" />
+                            <TextBlock Grid.Row="4" Grid.Column="1" Classes="kcapHint" TextWrapping="Wrap" Text="{Binding KeyHint}" />
                         </Grid>
 
                         <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12"

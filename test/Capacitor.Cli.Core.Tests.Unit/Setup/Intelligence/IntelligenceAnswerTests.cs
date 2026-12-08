@@ -48,6 +48,14 @@ public class IntelligenceAnswerTests {
         await Assert.That(IntelligenceAnswer.Parse("cohere")!.Request(" command-r ", "k", null).Model).IsEqualTo("command-r");
 
     [Test]
+    [Arguments("cohere", " https://cohere.internal ", "https://cohere.internal")]
+    [Arguments("cohere", " ", null)]
+    [Arguments("anthropic", "https://cohere.internal", null)]
+    [Arguments("claude", "https://cohere.internal", null)]
+    public async Task Only_a_vendor_that_runs_on_its_own_endpoint_sends_one(string token, string baseUrl, string? sent) =>
+        await Assert.That(IntelligenceAnswer.Parse(token)!.Request(null, null, null, baseUrl).BaseUrl).IsEqualTo(sent);
+
+    [Test]
     public async Task The_local_agent_and_none_send_neither_key_nor_model() {
         var local = IntelligenceAnswer.Parse("codex")!.Request("m", "k", true);
         var none  = IntelligenceAnswer.Parse("none")!.Request("m", "k", false);

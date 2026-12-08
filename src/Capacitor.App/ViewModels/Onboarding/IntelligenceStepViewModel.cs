@@ -28,7 +28,7 @@ public sealed class IntelligenceStepViewModel : ReactiveObject, IWizardStep, IIm
     readonly Func<IReadOnlyList<HarnessId>>              _ticked;
     readonly Func<CancellationToken, Task<string[]>>     _headless;
 
-    (IntelligenceAnswer Answer, string? Model, string? Key)? _sent;
+    (IntelligenceAnswer Answer, string? Model, string? Key, string? BaseUrl)? _sent;
     string[]?                         _headlessRead;
     string                            _offeredFor = "";
 
@@ -89,9 +89,12 @@ public sealed class IntelligenceStepViewModel : ReactiveObject, IWizardStep, IIm
         set {
             if (value == field) return;
             this.RaiseAndSetIfChanged(ref field, value);
-            Model  = value.DefaultModel;
-            ApiKey = "";
+            Model   = value.DefaultModel;
+            ApiKey  = "";
+            BaseUrl = "";
             this.RaisePropertyChanged(nameof(KeyHint));
+            this.RaisePropertyChanged(nameof(OffersBaseUrl));
+            this.RaisePropertyChanged(nameof(BaseUrlDetail));
         }
     } = IntelligenceVendor.Anthropic;
 
@@ -108,7 +111,28 @@ public sealed class IntelligenceStepViewModel : ReactiveObject, IWizardStep, IIm
         }
     } = "";
 
-    public string KeyHint => $"Your {SelectedVendor.Label} API key. The local server stores it and sends it only to {SelectedVendor.Label}.";
+    public bool OffersBaseUrl => SelectedVendor.OnPremises;
+
+    /// <summary>The vendor's own endpoint, blank for its hosted API; one there makes the key optional.</summary>
+    public string BaseUrl {
+        get;
+        set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(KeyHint));
+            this.RaisePropertyChanged(nameof(CanContinue));
+        }
+    } = "";
+
+    public static string BaseUrlHint(IntelligenceVendor vendor) =>
+        $"Leave blank for {vendor.Label}'s hosted API, or give your own {vendor.Label} endpoint, such as https://cohere.internal";
+
+    public string BaseUrlDetail => BaseUrlHint(SelectedVendor);
+
+    bool OnPremises => SelectedVendor.OnPremises && !string.IsNullOrWhiteSpace(BaseUrl);
+
+    public string KeyHint => OnPremises
+        ? $"Optional for your own endpoint. The local server stores it and sends it only to {BaseUrl.Trim()}."
+        : $"Your {SelectedVendor.Label} API key. The local server stores it and sends it only to {SelectedVendor.Label}.";
 
     public string? Error {
         get;
@@ -124,7 +148,7 @@ public sealed class IntelligenceStepViewModel : ReactiveObject, IWizardStep, IIm
         }
     }
 
-    public bool CanContinue => !Busy && !IsLoading && (!ProviderSelected || !string.IsNullOrWhiteSpace(ApiKey));
+    public bool CanContinue => !Busy && !IsLoading && (!ProviderSelected || OnPremises || !string.IsNullOrWhiteSpace(ApiKey));
 
     public Task OnEnterAsync(CancellationToken ct) {
         if (!_onLocalPath() || IsLoading) return Task.CompletedTask;
@@ -203,27 +227,28 @@ public sealed class IntelligenceStepViewModel : ReactiveObject, IWizardStep, IIm
         var answer = selected.IsLocalAgent ? IntelligenceAnswer.LocalAgent(selected.Token) : IntelligenceAnswer.Provider(SelectedVendor);
         var model  = answer.Vendor is { } vendor && Model.Trim() is { Length: > 0 } typed && typed != vendor.DefaultModel ? typed : null;
         var key    = answer.Vendor is null ? null : ApiKey.Trim();
+        var url    = answer.Vendor is { OnPremises: true } && BaseUrl.Trim() is { Length: > 0 } given ? given : null;
 
-        return await SendAsync(answer, model, key, null, ct).ConfigureAwait(true);
+        return await SendAsync(answer, model, key, url, null, ct).ConfigureAwait(true);
     }
 
     public async Task<IntelligenceSetupOutcome?> ApplyImportOutcomesAsync(bool importOutcomes, CancellationToken ct) {
         if (_sent is not { } sent) return null;
 
-        var outcome = await _cli.LocalIntelligenceAsync(sent.Answer, sent.Model, sent.Key, importOutcomes, ct).ConfigureAwait(false);
+        var outcome = await _cli.LocalIntelligenceAsync(sent.Answer, sent.Model, sent.Key, sent.BaseUrl, importOutcomes, ct).ConfigureAwait(false);
         if (outcome is IntelligenceSetupOutcome.Applied { Response: var applied }) _post(() => Applied = applied);
 
         return outcome;
     }
 
-    async Task<bool> SendAsync(IntelligenceAnswer answer, string? model, string? key, bool? importOutcomes, CancellationToken ct) {
+    async Task<bool> SendAsync(IntelligenceAnswer answer, string? model, string? key, string? baseUrl, bool? importOutcomes, CancellationToken ct) {
         Busy  = true;
         Error = null;
 
         try {
-            switch (await _cli.LocalIntelligenceAsync(answer, model, key, importOutcomes, ct).ConfigureAwait(true)) {
+            switch (await _cli.LocalIntelligenceAsync(answer, model, key, baseUrl, importOutcomes, ct).ConfigureAwait(true)) {
                 case IntelligenceSetupOutcome.Applied { Response: var applied }:
-                    _sent   = (answer, model, key);
+                    _sent   = (answer, model, key, baseUrl);
                     Applied = applied;
                     return true;
                 case IntelligenceSetupOutcome.Refused { Error: var code }:

@@ -34,6 +34,8 @@ public class LocalIntelligenceStepTests {
             return IntelligenceVendor.All.Single(v => v.Id == id);
         }
         public string Model(IntelligenceVendor vendor) => _choices.Dequeue();
+        public string? Endpoint { get; init; }
+        public string? BaseUrl(IntelligenceVendor vendor) => Endpoint;
         public string? Key(IntelligenceVendor vendor) => TypedKey;
 
         public bool ImportOutcomes() {
@@ -55,8 +57,9 @@ public class LocalIntelligenceStepTests {
         }
     }
 
-    static LocalSetupArgs Args(string? answer = null, string? model = null, bool? outcomes = null) =>
-        new(false, true, true, answer is not null, Intelligence: IntelligenceAnswer.Parse(answer), IntelligenceModel: model, ImportOutcomes: outcomes);
+    static LocalSetupArgs Args(string? answer = null, string? model = null, bool? outcomes = null, string? baseUrl = null) =>
+        new(false, true, true, answer is not null, Intelligence: IntelligenceAnswer.Parse(answer), IntelligenceModel: model, ImportOutcomes: outcomes,
+            IntelligenceBaseUrl: baseUrl);
 
     (LocalIntelligenceStep Step, List<string> Said) Step(Server server, IIntelligenceQuestions? questions, Func<string, string?>? env = null) {
         var said = new List<string>();
@@ -84,6 +87,22 @@ public class LocalIntelligenceStepTests {
 
         await Assert.That(server.Requests.Single()).IsEqualTo(
             new IntelligenceSetupRequest("provider", null, "anthropic", "claude-haiku-4-5", "sk-env"));
+    }
+
+    /// An on-premises Cohere authenticates at its network boundary, so setup asks no key for it
+    [Test]
+    public async Task Cohere_on_its_own_endpoint_is_posted_without_a_key() {
+        var flagged = new Server(new IntelligenceSetupOutcome.Applied(Took));
+        var asked   = new Server(new IntelligenceSetupOutcome.Applied(Took));
+
+        await Step(flagged, new Script()).Step.RunAsync(Args("cohere", baseUrl: "https://cohere.internal"));
+        await Step(asked, new Script(LocalIntelligenceStep.ProviderChoice, "cohere", "command-r") { Endpoint = "https://cohere.internal" })
+            .Step.RunAsync(Args());
+
+        await Assert.That(flagged.Requests.Single()).IsEqualTo(
+            new IntelligenceSetupRequest("provider", null, "cohere", null, null, BaseUrl: "https://cohere.internal"));
+        await Assert.That(asked.Requests.Single()).IsEqualTo(
+            new IntelligenceSetupRequest("provider", null, "cohere", "command-r", null, true, "https://cohere.internal"));
     }
 
     /// Setup's none is not now, so an unattended re-run keeps an earlier answer; kcap local intelligence none turns it off.

@@ -39,6 +39,10 @@ sealed class IntelligenceQuestions : IIntelligenceQuestions {
     public string Model(IntelligenceVendor vendor) =>
         AnsiConsole.Prompt(new TextPrompt<string>("Model:").DefaultValue(vendor.DefaultModel));
 
+    public string? BaseUrl(IntelligenceVendor vendor) =>
+        AnsiConsole.Prompt(new TextPrompt<string>($"Your own {Markup.Escape(vendor.Label)} endpoint (blank for the hosted API):").AllowEmpty())
+            .Trim() is { Length: > 0 } url ? url : null;
+
     public string? Key(IntelligenceVendor vendor) => LocalIntelligenceCommand.AskKey(vendor);
 
     public bool ImportOutcomes() =>

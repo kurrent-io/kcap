@@ -11,6 +11,8 @@ public static class IntelligenceRefusals {
             "unknown_harness" => "This server does not run background work on that agent yet.",
             "unknown_vendor"  => "This server does not know that provider.",
             "key_required"    => "The provider needs an API key.",
+            "base_url_unsupported" => "Only Cohere runs on an endpoint of your own.",
+            "invalid_base_url" => "The endpoint must be an http or https URL, without a user name, query or fragment.",
             "model_required"  => "The provider needs a model name.",
             "key_rejected"    => $"The provider refused the key: {detail}",
             "key_pinned_above_store" => $"The server's own environment configures {detail}, which setup cannot clear.",
