@@ -323,5 +323,22 @@ public class AtifExporterTests {
         await Assert.That(result["steps"]![1]!["tool_calls"]![0]!["arguments"]!["password"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
     }
 
+    [Test]
+    public async Task Supplied_value_matching_never_rescans_the_marker_it_emits() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Alice Example"}}]""");
+        var replaced = TrajectoryExport.Redact(result, ["Alice Example", "VALUE"]);
+        await Assert.That(replaced).IsEqualTo(1);
+        await Assert.That(result["steps"]![0]!["message"]!.GetValue<string>()).IsEqualTo("[REDACTED-VALUE]");
+    }
+
+    [Test]
+    public async Task Adjacent_and_overlapping_supplied_values_take_the_longest_match_once() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"abcabc abcd"}}]""");
+        var replaced = TrajectoryExport.Redact(result, ["abc", "bc", "abcd"]);
+        await Assert.That(replaced).IsEqualTo(3);
+        await Assert.That(result["steps"]![0]!["message"]!.GetValue<string>())
+            .IsEqualTo("[REDACTED-VALUE][REDACTED-VALUE] [REDACTED-VALUE]");
+    }
+
     static JsonObject Export(string events) => AtifExporter.Convert("session", new JsonObject { ["vendor"] = "claude" }, (JsonArray)JsonNode.Parse(events)!);
 }

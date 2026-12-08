@@ -37,7 +37,7 @@ internal sealed class ExportCommand(ITrajectoryApi api) {
         try {
             destination = Path.GetFullPath(output);
             if (File.Exists(destination)) throw new IOException($"{destination} already exists; choose a new file.");
-            var values = redactFile is null ? [] : (await File.ReadAllLinesAsync(redactFile)).Where(v => v.Length > 0).OrderByDescending(v => v.Length).ToArray();
+            var values = redactFile is null ? [] : (await File.ReadAllLinesAsync(redactFile)).ToArray();
             var trajectory = await new TrajectoryExport(api).ReadAsync(id, includeSubagents: scope == "tree");
             replaced = TrajectoryExport.Redact(trajectory, values);
             AtifIntegrity.Validate(trajectory);

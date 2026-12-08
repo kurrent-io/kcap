@@ -57,6 +57,8 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
     /// Replaces every occurrence of a supplied value and returns how many it replaced.
     internal static int Redact(JsonNode root, IReadOnlyList<string> values) {
         var replaced = 0;
+        // An empty value would match at every offset and never advance.
+        var supplied = values.Where(value => value.Length > 0).ToArray();
         var protocol = new HashSet<(JsonObject, string)>();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false);
@@ -99,21 +101,25 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         string RedactText(string text, bool secret) => Literal(SecretRedactor.RedactValue(text, secret) ?? text);
 
         string Literal(string text) {
-            // An empty value would match at every offset and never advance.
-            foreach (var value in values.Where(value => value.Length > 0)) {
-                var first = text.IndexOf(value, StringComparison.Ordinal);
-                if (first < 0) continue;
-                var builder = new StringBuilder(text.Length).Append(text, 0, first);
-                var start = first;
-                int hit;
-                while ((hit = text.IndexOf(value, start, StringComparison.Ordinal)) >= 0) {
-                    builder.Append(text, start, hit - start).Append(SuppliedValueMarker);
-                    start = hit + value.Length;
-                    replaced++;
+            if (supplied.Length == 0 || !supplied.Any(value => text.Contains(value, StringComparison.Ordinal))) return text;
+            // One pass over the recorded text, longest match at each position: what this pass writes is
+            // never scanned again, so a value spelling part of the marker cannot redact the marker.
+            var builder = new StringBuilder(text.Length);
+            var index = 0;
+            while (index < text.Length) {
+                var width = 0;
+                foreach (var value in supplied)
+                    if (value.Length > width && text.AsSpan(index).StartsWith(value, StringComparison.Ordinal))
+                        width = value.Length;
+                if (width == 0) {
+                    builder.Append(text[index++]);
+                    continue;
                 }
-                text = builder.Append(text, start, text.Length - start).ToString();
+                builder.Append(SuppliedValueMarker);
+                index += width;
+                replaced++;
             }
-            return text;
+            return builder.ToString();
         }
 
         return replaced;
