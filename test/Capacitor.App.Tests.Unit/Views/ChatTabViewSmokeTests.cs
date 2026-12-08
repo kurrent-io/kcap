@@ -4933,6 +4933,47 @@ public partial class ChatTabViewSmokeTests {
         });
     }
 
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_agent_task_card_opens_from_the_keyboard_and_goes_once_wrapped_up() {
+        await RunOnUiAsync(async () => {
+            var host = new Host();
+            var path = Tmp.CreateFile("tasks.jsonl", [
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tl","name":"mcp__ccd_turn__update_plan","input":{"items":[{"content":"Read the logs","status":"in_progress"},{"content":"Report the cause","status":"pending"}]}}]}}""",
+                """{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tl","content":"Plan shown (2 steps)."}]}}""",
+            ]);
+            await host.LoadAsync(path);
+            var card = host.View.FindControl<Border>("AgentTasksCard")!;
+            var toggle = host.View.FindControl<Button>("AgentTasksToggle")!;
+            var scroll = host.View.FindControl<ScrollViewer>("AgentTasksScroll")!;
+            await Assert.That(card.IsEffectivelyVisible).IsTrue();
+            await Assert.That(VisibleTexts(card)).Contains("Tasks 0/2 · Read the logs");
+            await Assert.That(scroll.IsVisible).IsFalse();
+
+            toggle.Focus();
+            host.Settle();
+            host.Press(PhysicalKey.Enter);
+            host.Settle();
+            await Assert.That(VisibleTexts(scroll)).Contains("Report the cause");
+            await Assert.That(AutomationProperties.GetName(toggle)).IsEqualTo("Tasks, 0 of 2 done, current: Read the logs, expanded");
+            var states = scroll.GetVisualDescendants().OfType<Panel>().Select(p => AutomationProperties.GetName(p) ?? "").Where(n => n.Length > 0).ToList();
+            await Assert.That(states).IsEquivalentTo(new[] { "In progress", "Pending" }, CollectionOrdering.Matching);
+
+            toggle.Focus();
+            host.Settle();
+            host.Press(PhysicalKey.Tab);
+            host.Settle();
+            await Assert.That(scroll.IsFocused).IsTrue();
+            await Assert.That(AutomationProperties.GetName(scroll)).IsEqualTo("Agent tasks");
+
+            await host.AppendLinesAndTickAsync(path,
+                """{"type":"assistant","message":{"content":[{"type":"tool_use","id":"tw","name":"mcp__ccd_turn__wrap_up","input":{"recap":"done"}}]}}""",
+                """{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"tw","content":"Shown."}]}}""");
+            await Assert.That(card.IsVisible).IsFalse();
+            await host.CloseAsync();
+        });
+    }
+
     /// The strip's toggle is a real button: the keyboard opens and folds the list, with no pointer involved.
     [Test]
     [NotInParallel("AvaloniaSession")]

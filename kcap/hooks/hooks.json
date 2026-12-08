@@ -86,7 +86,7 @@
         ]
       },
       {
-        "matcher": "TaskCreate|TaskUpdate|TodoWrite|Agent|mcp__.*kcap-plans__.*",
+        "matcher": "Agent|mcp__.*kcap-plans__.*",
         "hooks": [
           {
             "type": "command",

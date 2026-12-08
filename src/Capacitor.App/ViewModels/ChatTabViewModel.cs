@@ -60,6 +60,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     readonly PlanActivity? _planActivity;
     readonly PendingWakeUps? _wakeUps;
     readonly WakeUpActivity _wakeUpActivity = new();
+    readonly AgentTaskActivity _agentTaskActivity = new();
     SessionWakeUps? _shownWakeUps;
     string? _wakeUpFact;
     readonly Action<ToolCard>? _openCard;
@@ -333,6 +334,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
 
     /// The session's pending wake-ups above the composer; empty when the tab was given no store.
     public WakeUpsBannerViewModel WakeUps { get; }
+    public AgentTaskCardViewModel AgentTasks { get; } = new();
 
     void RefreshRuns() {
         Tasks.Refresh(BackgroundRows);
@@ -1007,6 +1009,11 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         RefreshAgentStatus();
     }
 
+    void ClearAgentTasks() {
+        _agentTaskActivity.Clear();
+        AgentTasks.Show([]);
+    }
+
     void NoteWakeUpCalls(IEnumerable<ChatProjectionResult> lines) {
         if (_wakeUpActivity.Apply(lines)) _wakeUps?.Refresh(_sessionId);
     }
@@ -1645,6 +1652,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _daemonWorkingSince = info.WorkingSince;
         if (!_feedReleased) _runs.SessionOver = info.Ended;
         if (_planActivity is not null) _planActivity.SessionOver = info.Ended;
+        AgentTasks.SessionOver = info.Ended;
         // A foreign row is the server's answer for one session. Moving to another — or to none,
         // where no snapshot can ever arrive to retire it — leaves nothing to keep it honest.
         if (info.FeedKey != _queueKey) {
@@ -1838,6 +1846,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         _runs.Clear();
         _planActivity?.StartFeed(key);
         _wakeUpActivity.Clear();
+        ClearAgentTasks();
         _senders?.Clear();
         _observedReceipts.Clear();
         _unboundReceipts.Clear();
@@ -2384,6 +2393,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 _runs.Clear();
                 _planActivity?.Clear();
                 _wakeUpActivity.Clear();
+                ClearAgentTasks();
                 _senders?.Clear();
                 _observedReceipts.Clear();
                 break;
@@ -2571,6 +2581,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         var earlier = older.Restored.Append(new ChatProjectionResult(matched, [], [])).ToList();
         _planActivity?.Apply(earlier);
         NoteWakeUpCalls(earlier);
+        if (_agentTaskActivity.Prepend(earlier)) AgentTasks.Show(_agentTaskActivity.Items);
         _runs.Prepend(older.Restored);
         _history.ObserveEarlier([.. older.Restored.SelectMany(static projected => projected.SubmittedInputs).Select(AttachmentTrailer.Strip)]);
         // A shell command at the page's end owns the output row that opens the rows already shown.
@@ -2651,6 +2662,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 foreach (var (id, result) in cursor.Orphans) _orphanResults[id] = result;
             _planActivity?.Apply(read.Lines.Select(line => line.Projection));
             NoteWakeUpCalls(read.Lines.Select(line => line.Projection));
+            if (_agentTaskActivity.Apply(read.Lines.Select(line => line.Projection))) AgentTasks.Show(_agentTaskActivity.Items);
             _runs.ApplyAll(cursor.Restored);
             foreach (var projected in cursor.Restored)
                 foreach (var text in projected.SubmittedInputs)
@@ -2955,6 +2967,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         Cards.Dispose();
         Tasks.Dispose();
         WakeUps.Dispose();
+        AgentTasks.Dispose();
         Tray.Clear();
         _rootSubject.Dispose();
         _intakeNotice.Dispose();

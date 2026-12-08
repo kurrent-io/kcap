@@ -171,6 +171,13 @@
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
             <Setter Property="BorderBrush" Value="Transparent" />
         </Style>
+        <Style Selector="TextBlock.agentTask">
+            <Setter Property="FontSize" Value="{StaticResource KcapFontSizeBody}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector="TextBlock.agentTask.settled">
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
         <!-- The banner is already the raised surface, so hover steps up one more. -->
         <Style Selector="Button.kcapGhost.tasksToggle">
             <Setter Property="Padding" Value="8,5" />
@@ -981,6 +988,54 @@
                                                        Foreground="{StaticResource KcapMutedBrush}" TextTrimming="CharacterEllipsis" VerticalAlignment="Center" />
                                             <TextBlock Grid.Column="2" Margin="4,0,0,0" Text="{Binding StateText}" FontSize="{StaticResource KcapFontSizeSmall}"
                                                        Foreground="{StaticResource KcapMutedBrush}" VerticalAlignment="Center" />
+                                        </Grid>
+                                    </DataTemplate>
+                                </ItemsControl.ItemTemplate>
+                            </ItemsControl>
+                        </ScrollViewer>
+                    </StackPanel>
+                </Border>
+                </Panel>
+                <!-- The agent's own task list, folded to the current task until opened. -->
+                <Panel>
+                <Panel Margin="0,0,0,8" IsVisible="{Binding AgentTasks.HasRows}" IsHitTestVisible="False">
+                    <views:BackdropBlur Kind="Card" CornerRadius="12" TintOpacity="0.82" />
+                </Panel>
+                <Border x:Name="AgentTasksCard" Classes="composerTrayCard" Margin="0,0,0,8" Padding="5,4"
+                        DataContext="{Binding AgentTasks}" x:DataType="vm:AgentTaskCardViewModel"
+                        IsVisible="{Binding HasRows}">
+                    <StackPanel>
+                        <Button x:Name="AgentTasksToggle" Classes="kcapGhost tasksToggle" Command="{Binding ToggleCommand}"
+                                AutomationProperties.Name="{Binding AccessibleName}">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="8">
+                                <ContentControl Content="{Binding Current}" ContentTemplate="{StaticResource PlanRowMark}" VerticalAlignment="Center" />
+                                <TextBlock Grid.Column="1" Text="{Binding HeaderText}" FontSize="{StaticResource KcapFontSizeBody}"
+                                           FontWeight="SemiBold" Foreground="{StaticResource KcapTextBrush}" VerticalAlignment="Center"
+                                           TextTrimming="CharacterEllipsis" />
+                                <Panel Grid.Column="2" Width="12" Height="12" VerticalAlignment="Center">
+                                    <views:AppIcon Kind="ChevronDown" Size="12" IsVisible="{Binding IsExpanded}"
+                                                   Foreground="{StaticResource KcapMutedBrush}" />
+                                    <views:AppIcon Kind="ChevronRight" Size="12" IsVisible="{Binding !IsExpanded}"
+                                                   Foreground="{StaticResource KcapMutedBrush}" />
+                                </Panel>
+                            </Grid>
+                        </Button>
+                        <ScrollViewer x:Name="AgentTasksScroll" MaxHeight="144" Margin="2,2,2,4" IsVisible="{Binding IsExpanded}"
+                                      Focusable="True" IsTabStop="True" AutomationProperties.Name="Agent tasks"
+                                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto">
+                            <ItemsControl x:Name="AgentTasksList" ItemsSource="{Binding Rows}">
+                                <ItemsControl.ItemsPanel>
+                                    <ItemsPanelTemplate>
+                                        <StackPanel Spacing="1" />
+                                    </ItemsPanelTemplate>
+                                </ItemsControl.ItemsPanel>
+                                <ItemsControl.ItemTemplate>
+                                    <DataTemplate x:DataType="vm:PlanTaskRow">
+                                        <Grid ColumnDefinitions="Auto,*" ColumnSpacing="8" Margin="6,3">
+                                            <ContentControl Content="{Binding}" ContentTemplate="{StaticResource PlanRowMark}" VerticalAlignment="Top" />
+                                            <TextBlock Grid.Column="1" Text="{Binding Title}" Classes="agentTask" Classes.settled="{Binding IsSettled}"
+                                                       TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis"
+                                                       views:TrimmedTextTooltip.ShowOnlyWhenTrimmed="True" ToolTip.Tip="{Binding Title}" />
                                         </Grid>
                                     </DataTemplate>
                                 </ItemsControl.ItemTemplate>
