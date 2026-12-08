@@ -62,6 +62,10 @@ public sealed class TranscriptRecorder(
     // leaves the cursor above lines the server never took, and the source still registered.
     bool _rewindOwed;
 
+    // The position a registration answered below the cursor while its rewind is owed, or -1. Written after the cursor
+    // moves, so a reader that sees -1 sees the rewound cursor.
+    int _owedRewindTo = -1;
+
     // A moved file keeps its lines, so the drain carries on from the line it had reached. A missing
     // file this recorder has never seen, at line 0, is one Claude has not written yet; the cursor
     // alone cannot tell, since it stays at 0 while lines are buffered below the threshold.
@@ -407,9 +411,13 @@ public sealed class TranscriptRecorder(
             // The cursor only moves past lines the server confirmed, and a failed send can leave the connection
             // up, so this runs whatever the connection state: a cheap no-op when nothing is undelivered. It is the
             // last chance to act before the process exits, and spooling keeps the tail for a later drain to replay.
+            // A rewind still owed leaves lines the server never took below the cursor. An import resumes after the
+            // server's highest line, so only the spool can carry them, ahead of the tail.
             FollowMovedTranscript();
-            var spooled = await SpoolUndeliveredTranscriptTailAsync(
-                _spool, State.LinesProcessed, State.Commits, CancellationToken.None,
+            var owedRewindTo = Volatile.Read(ref _owedRewindTo);
+            var spoolFrom    = owedRewindTo >= 0 ? Math.Min(owedRewindTo, State.LinesProcessed) : State.LinesProcessed;
+            var spooled      = await SpoolUndeliveredTranscriptTailAsync(
+                _spool, spoolFrom, State.Commits, CancellationToken.None,
                 ShutdownTailRedactionDeadline - time.GetElapsedTime(shutdownStarted), State.LineOffsets, State.LineMap);
 
             LeftLines |= spooled is not (null or TranscriptSpool.AppendResult.Appended);
@@ -1825,6 +1833,7 @@ public sealed class TranscriptRecorder(
 
             if (serverPosition < state.LinesProcessed) {
                 TryLog($"Server behind ({serverPosition} vs {state.LinesProcessed}), rewinding to resend gap");
+                Volatile.Write(ref _owedRewindTo, serverPosition);
 
                 if (!await ApplyReconnectRewindAsync(state, serverPosition, cursorGuard, ct)) return false;
 
@@ -1834,6 +1843,7 @@ public sealed class TranscriptRecorder(
                 (state.CopilotMoveMarkerSent, state.CopilotMoveLookups, state.CopilotMoveNextLookupAt) = (false, 0, default);
             }
 
+            Volatile.Write(ref _owedRewindTo, -1);
             Volatile.Write(ref _rewindOwed, false);
 
             return true;
