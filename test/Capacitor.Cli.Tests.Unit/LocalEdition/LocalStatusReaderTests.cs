@@ -151,6 +151,14 @@ public class LocalStatusReaderTests {
         await Assert.That(text).DoesNotContain("Ollama");
     }
 
+    [Test]
+    public async Task The_search_field_names_a_recorded_cohere_choice() {
+        Running();
+        LocalEmbeddingFile.Write(Root, LocalEmbeddingSetting.Cohere);
+
+        await Assert.That(Text(await Read())).Contains("Search: by meaning through the Cohere connection while it answers, and by keyword");
+    }
+
     const string Meaning = "Search: by meaning with the built-in model, and by keyword";
 
     const string OllamaLine = "Search: by meaning through Ollama with mxbai-embed-large while it answers, and by keyword";

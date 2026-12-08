@@ -135,6 +135,29 @@ internal sealed class LocalSetupArgsTests {
         var (builtin, builtinError) = LocalSetupArgs.Parse(["setup", "--local", "--json", "--builtin-embeddings"], kcapUrlEnv: null);
         await Assert.That(builtinError).IsNull();
         await Assert.That(builtin!.Embeddings).IsEqualTo(new LocalEmbeddingAnswer.Builtin());
+
+        var (cohere, cohereError) = LocalSetupArgs.Parse(["setup", "--local", "--json", "--cohere-embeddings"], kcapUrlEnv: null);
+        await Assert.That(cohereError).IsNull();
+        await Assert.That(cohere!.Embeddings).IsEqualTo(new LocalEmbeddingAnswer.Cohere());
+    }
+
+    /// <summary>Cohere embeds through the Cohere connection, so it is refused beside an answer that sets up another one.</summary>
+    [Test]
+    [Arguments("cohere", null)]
+    [Arguments("openai", "needs --intelligence cohere, not openai")]
+    [Arguments("claude", "needs --intelligence cohere, not claude")]
+    [Arguments("none", "needs --intelligence cohere, not none")]
+    public async Task Cohere_embeddings_go_only_with_a_cohere_intelligence_answer(string intelligence, string? refusal) {
+        var (parsed, error) = LocalSetupArgs.Parse(
+            ["setup", "--local", "--cohere-embeddings", "--intelligence", intelligence], kcapUrlEnv: null, variable: _ => "key");
+
+        if (refusal is null) {
+            await Assert.That(error).IsNull();
+            await Assert.That(parsed!.Embeddings).IsEqualTo(new LocalEmbeddingAnswer.Cohere());
+        } else {
+            await Assert.That(parsed).IsNull();
+            await Assert.That(error).Contains(refusal);
+        }
     }
 
     [Test]
@@ -177,6 +200,8 @@ internal sealed class LocalSetupArgsTests {
     [Arguments("--no-embeddings", "--embedding-model", "mxbai-embed-large")]
     [Arguments("--builtin-embeddings", "--embedding-model", "mxbai-embed-large")]
     [Arguments("--builtin-embeddings", "--no-embeddings")]
+    [Arguments("--cohere-embeddings", "--builtin-embeddings")]
+    [Arguments("--cohere-embeddings", "--embedding-model", "mxbai-embed-large")]
     public async Task Two_embedding_answers_contradict_each_other(params string[] flags) {
         var (parsed, error) = LocalSetupArgs.Parse(["setup", "--local", .. flags], kcapUrlEnv: null);
 

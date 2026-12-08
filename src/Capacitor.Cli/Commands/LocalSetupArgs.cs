@@ -10,10 +10,11 @@ namespace Capacitor.Cli.Commands;
 sealed record LocalSetupArgs(
         bool Json, bool SingleUser, bool Yes, bool NoPrompt, string? EmbeddingModel = null, bool NoEmbeddings = false, bool WholeRun = false,
         bool BuiltinEmbeddings = false, IntelligenceAnswer? Intelligence = null, string? IntelligenceModel = null, bool? ImportOutcomes = null,
-        bool WindowsService = false, string? IntelligenceBaseUrl = null) {
+        bool WindowsService = false, string? IntelligenceBaseUrl = null, bool CohereEmbeddings = false) {
     public const string EmbeddingModelFlag    = "--embedding-model";
     public const string NoEmbeddingsFlag      = "--no-embeddings";
     public const string BuiltinEmbeddingsFlag = "--builtin-embeddings";
+    public const string CohereEmbeddingsFlag  = "--cohere-embeddings";
     public const string WindowsServiceFlag    = "--windows-service";
     public const string IntelligenceFlag      = "--intelligence";
     public const string IntelligenceModelFlag = "--intelligence-model";
@@ -36,13 +37,14 @@ sealed record LocalSetupArgs(
 
     static readonly string[] JsonAccepts = [
         "--local", "--json", "--single-user", "--yes", "--no-update-check", EmbeddingModelFlag, NoEmbeddingsFlag, BuiltinEmbeddingsFlag,
-        WindowsServiceFlag,
+        CohereEmbeddingsFlag, WindowsServiceFlag,
     ];
 
     /// <summary>The embedding answer the flags give; <see cref="LocalEmbeddingAnswer.Default"/> when they give none.</summary>
     public LocalEmbeddingAnswer Embeddings =>
         NoEmbeddings ? new LocalEmbeddingAnswer.Skip()
       : BuiltinEmbeddings ? new LocalEmbeddingAnswer.Builtin()
+      : CohereEmbeddings ? new LocalEmbeddingAnswer.Cohere()
       : EmbeddingModel is { } model ? new LocalEmbeddingAnswer.Ollama(model)
       : new LocalEmbeddingAnswer.Default();
 
@@ -98,9 +100,11 @@ sealed record LocalSetupArgs(
 
         var noEmbeddings = rest.Contains(NoEmbeddingsFlag);
         var builtin      = rest.Contains(BuiltinEmbeddingsFlag);
+        var cohere       = rest.Contains(CohereEmbeddingsFlag);
 
         var given = new List<string>();
         if (builtin) given.Add(BuiltinEmbeddingsFlag);
+        if (cohere) given.Add(CohereEmbeddingsFlag);
         if (noEmbeddings) given.Add(NoEmbeddingsFlag);
         if (model is not null) given.Add(EmbeddingModelFlag);
 
@@ -123,6 +127,9 @@ sealed record LocalSetupArgs(
         if (intelligence is not null && (answer = IntelligenceAnswer.Parse(intelligence)) is null)
             return Refuse($"'{intelligence}' is not an answer for {IntelligenceFlag}; use one of {string.Join(", ", IntelligenceAnswer.Tokens)}.");
 
+        if (cohere && answer is not null && answer.Vendor != IntelligenceVendor.Cohere)
+            return Refuse($"{CohereEmbeddingsFlag} embeds through the Cohere connection, so it needs {IntelligenceFlag} {IntelligenceVendor.Cohere.Id}, not {answer.Token}.");
+
         if (intelligenceModel is not null && answer?.Vendor is null)
             return Refuse($"{IntelligenceModelFlag} is for a provider named by {IntelligenceFlag}.");
 
@@ -140,10 +147,10 @@ sealed record LocalSetupArgs(
 
         if (json && !noPrompt && Flags(rest).FirstOrDefault(a => !JsonAccepts.Contains(a)) is { } extra)
             return Refuse($"{extra} cannot be used with --local --json, which runs only the install and accepts only --single-user, --yes, "
-                        + $"--no-update-check, {EmbeddingModelFlag}, {NoEmbeddingsFlag}, {BuiltinEmbeddingsFlag} and {WindowsServiceFlag}. Add --no-prompt to run every step.");
+                        + $"--no-update-check, {EmbeddingModelFlag}, {NoEmbeddingsFlag}, {BuiltinEmbeddingsFlag}, {CohereEmbeddingsFlag} and {WindowsServiceFlag}. Add --no-prompt to run every step.");
 
         return (new(json, rest.Contains("--single-user"), rest.Contains("--yes"), json || noPrompt, model, noEmbeddings, json && noPrompt, builtin,
-            answer, intelligenceModel?.Trim(), importOutcomes, windowsService, intelligenceBaseUrl?.Trim()), null);
+            answer, intelligenceModel?.Trim(), importOutcomes, windowsService, intelligenceBaseUrl?.Trim(), cohere), null);
     }
 
     /// <summary>The <c>--flag=&lt;value&gt;</c> form of a flag taking a value, as two tokens.</summary>

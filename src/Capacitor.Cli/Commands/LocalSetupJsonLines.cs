@@ -39,6 +39,7 @@ static class LocalSetupJsonLines {
         LocalInstallEvent.EmbeddingBuiltinDownloading d => new() { Event = "embeddings_builtin_downloading", Bytes = d.Bytes },
         LocalInstallEvent.EmbeddingBuiltinProgress p    => new() { Event = "embeddings_builtin_progress", Received = p.Received, Bytes = p.Bytes },
         LocalInstallEvent.EmbeddingBuiltinConfigured c  => new() { Event = "embeddings_configured", Provider = "builtin", ReplacedModel = c.Replaced },
+        LocalInstallEvent.EmbeddingCohereConfigured c   => new() { Event = "embeddings_configured", Provider = "cohere", ReplacedModel = c.Replaced },
         LocalInstallEvent.EmbeddingBuiltinRemoved r     => new() { Event = "embeddings_builtin_removed", Path = r.Directory, Bytes = r.Freed, BytesLeft = r.Left, Message = r.Message },
         LocalInstallEvent.WindowsServiceDeclined      => new() { Event = "windows_service_declined" },
         LocalInstallEvent.WindowsServiceUnavailable u => new() { Event = "windows_service_unavailable", Message = u.Message },
