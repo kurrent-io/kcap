@@ -2313,12 +2313,10 @@ public class ChatTabViewSmokeTests {
     /// A Working status is not proof of a turn: an idle PTY prompt reports AwaitingInput false
     /// until a Stop lands. The button stays, so the shortcut's own gate is what keeps Escape off it.
     [Test]
-    [Arguments(false, null, 0)]
-    [Arguments(false, false, 0)]
-    [Arguments(true, false, 1)]
+    [Arguments(null)]
+    [Arguments(false)]
     [NotInParallel("AvaloniaSession")]
-    public async Task Escape_does_not_reach_a_prompt_without_a_confirmed_foreground_turn(
-            bool? awaitingInput, bool? turnAttested, int liveSubagents) {
+    public async Task Escape_does_not_reach_a_prompt_without_a_confirmed_foreground_turn(bool? turnAttested) {
         await RunOnUiAsync(async () => {
             var host = new Host();
             try {
@@ -2327,8 +2325,7 @@ public class ChatTabViewSmokeTests {
                 var ancestorSawEscape = false;
                 host.Window.KeyDown += (_, e) => ancestorSawEscape |= e.Key == Key.Escape;
                 host.Daemon.Agents.AddOrUpdate(Agent("a1", "claude", hasTerminal: true) with {
-                    TranscriptPath = path, Status = "Running", AwaitingInput = awaitingInput, TurnAttested = turnAttested,
-                    LiveSubagents = liveSubagents,
+                    TranscriptPath = path, Status = "Running", AwaitingInput = false, TurnAttested = turnAttested,
                 });
                 host.Settle();
                 await Assert.That(host.Chat.ShowsInterrupt).IsTrue();
@@ -2342,7 +2339,6 @@ public class ChatTabViewSmokeTests {
                 // An attested turn may be interrupted; the same shortcut goes inert as soon as it ends.
                 host.Daemon.Agents.AddOrUpdate(Agent("a1", "claude", hasTerminal: true) with {
                     TranscriptPath = path, Status = "Running", AwaitingInput = false, TurnAttested = true,
-                    LiveSubagents = liveSubagents,
                 });
                 host.Settle();
                 await Assert.That(host.View.FindControl<Button>("InterruptButton")!.Content).IsEqualTo("Interrupt (Esc)");
@@ -2351,7 +2347,6 @@ public class ChatTabViewSmokeTests {
                 await Assert.That(client.SentInput[0]).IsEquivalentTo(new byte[] { 0x1b });
                 host.Daemon.Agents.AddOrUpdate(Agent("a1", "claude", hasTerminal: true) with {
                     TranscriptPath = path, Status = "Running", AwaitingInput = true, TurnAttested = false,
-                    LiveSubagents = liveSubagents,
                 });
                 host.Settle();
                 host.Press(PhysicalKey.Escape);

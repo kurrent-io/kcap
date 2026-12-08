@@ -6,7 +6,6 @@ using Avalonia;
 using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
-using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
@@ -1255,23 +1254,25 @@ public class MainWindowSmokeTests {
         });
     }
 
-    /// A parent that stopped to wait for the user while its subagents run keeps the pulsing dot
-    /// visible beside the attention badge — the one state the pulse exists to show.
+    /// A parent that stopped to wait for the user while its subagents run is Idle: nothing pulses,
+    /// and a mark beside the status names the subagents still running.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Rail_dot_stays_visible_beside_the_wait_badge_while_subagents_run() {
+    public async Task Rail_row_of_a_waiting_parent_names_its_running_subagents_without_a_pulse() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (visible, pulses) = await AvaloniaSession.DispatchAsync(() => {
+            var (pulses, marks) = await AvaloniaSession.DispatchAsync(() => {
                 var (_, window) = RailWindow(awaitingInput: true, liveSubagents: 2);
                 var row = RailRow(window, "Fix the flaky test");
-                var dot = row.GetVisualDescendants().OfType<Ellipse>().First();
-                var result = (dot.IsVisible, row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible));
+                var result = (
+                    row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible),
+                    row.GetVisualDescendants().OfType<AppIcon>().Where(icon => icon.IsEffectivelyVisible)
+                        .Select(icon => AutomationProperties.GetName(icon) ?? "").Where(name => name.Contains("subagent")).ToList());
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
                 return result;
             });
-            await Assert.That(visible).IsTrue();
-            await Assert.That(pulses).IsTrue();
+            await Assert.That(pulses).IsFalse();
+            await Assert.That(marks).IsEquivalentTo(["2 subagents running"]);
         });
     }
 

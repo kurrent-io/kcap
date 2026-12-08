@@ -697,6 +697,27 @@ public partial class ChatTabViewModelTests {
         });
     }
 
+    /// Background subagents leave the agent's own prompt open: a row sent there can go now, and an
+    /// unechoed one gets its second Enter.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task A_send_while_only_subagents_run_reads_idle_and_is_resubmitted_unechoed() {
+        await RunOnUiAsync(async () => {
+            var input = new ScriptedInput { CanResubmitValue = true };
+            var h = new Harness(TranscriptChat.For("claude"), input: input);
+            var path = Tmp.CreateFile("t.jsonl", [AssistantLine]);
+            await h.PushAsync(Dto(path) with { AwaitingInput = true, LiveSubagents = 2 });
+            await SendAsync(h, input, "look");
+            var queued = h.Chat.QueuedMessages.Single();
+            await Assert.That(queued.CanSendNow).IsTrue();
+            await Assert.That(queued.PickupNote).IsEqualTo(QueuedChatMessage.IdlePickupNote);
+
+            await TickForAsync(h, ChatTabViewModel.PickupWait);
+            await Assert.That(input.Resubmits).IsEqualTo(1);
+            await h.TeardownAsync();
+        });
+    }
+
     /// A subagent still running when the agent's own prompt waits does not make a send there a
     /// mid-turn one: the agent's next attested turn is the send's.
     [Test]
