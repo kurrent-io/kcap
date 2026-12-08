@@ -505,8 +505,14 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     async Task RestoreLeftAsync(IReadOnlyList<RecordedSource> left, bool records, Func<Task<RecordingScope>> currentScope, CancellationToken ct) {
         var scope = await currentScope();
 
+        // One verdict per checkout, since each can ask git: a session's subagents share its directory.
+        var verdicts = records
+            ? left.GroupBy(source => source.Cwd ?? "", StringComparer.Ordinal)
+                .ToDictionary(checkout => checkout.Key, checkout => scope.Verdict(checkout.First().Cwd), StringComparer.Ordinal)
+            : null;
+
         await Task.WhenAll(left.Select(async source => {
-            if (records && await scope.Verdict(source.Cwd) == CaptureVerdict.InScope) await RestoreOneAsync(source, ct);
+            if (verdicts is not null && await verdicts[source.Cwd ?? ""] == CaptureVerdict.InScope) await RestoreOneAsync(source, ct);
             else await LetGoAsync(source, scope, ct);
         }));
     }
