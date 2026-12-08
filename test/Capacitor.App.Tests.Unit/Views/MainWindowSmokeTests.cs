@@ -1255,24 +1255,30 @@ public class MainWindowSmokeTests {
     }
 
     /// A parent that stopped to wait for the user while its subagents run is Idle: nothing pulses,
-    /// and a mark beside the status names the subagents still running.
+    /// and a mark beside the status names the subagents still running, to a screen reader and to the
+    /// pointer over it rather than the row under it.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task Rail_row_of_a_waiting_parent_names_its_running_subagents_without_a_pulse() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (pulses, marks) = await AvaloniaSession.DispatchAsync(() => {
+            var (pulses, name, tip) = await AvaloniaSession.DispatchAsync(() => {
                 var (_, window) = RailWindow(awaitingInput: true, liveSubagents: 2);
-                var row = RailRow(window, "Fix the flaky test");
+                var row  = RailRow(window, "Fix the flaky test");
+                var mark = row.GetVisualDescendants().OfType<Control>()
+                    .Single(c => c.Name is "SessionSubagentsMark" or "SimplifiedSubagentsMark" && c.IsEffectivelyVisible);
+                var centre = mark.TranslatePoint(new Point(mark.Bounds.Width / 2, mark.Bounds.Height / 2), window)!.Value;
+                var hit    = window.InputHitTest(centre) as Visual;
                 var result = (
                     row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible),
-                    row.GetVisualDescendants().OfType<AppIcon>().Where(icon => icon.IsEffectivelyVisible)
-                        .Select(icon => AutomationProperties.GetName(icon) ?? "").Where(name => name.Contains("subagent")).ToList());
+                    AutomationProperties.GetName(mark),
+                    hit?.GetSelfAndVisualAncestors().OfType<Control>().Select(ToolTip.GetTip).FirstOrDefault(t => t is not null) as string);
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
                 return result;
             });
             await Assert.That(pulses).IsFalse();
-            await Assert.That(marks).IsEquivalentTo(["2 subagents running"]);
+            await Assert.That(name).IsEqualTo("2 subagents running");
+            await Assert.That(tip).IsEqualTo("2 subagents running");
         });
     }
 

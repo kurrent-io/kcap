@@ -1445,15 +1445,18 @@
                                                                         <views:AgentStatusMark DataContext="{Binding Status}" MaxWidth="160" ToolTip.Tip="{x:Null}"
                                                                                                Margin="0,0,6,0" VerticalAlignment="Center" />
                                                                         <!-- A pending wake-up: muted, since it is neither an outcome nor running work. -->
-                                                                        <views:AppIcon x:Name="SessionWakeUpBell" Kind="Bell" Size="12" Foreground="{StaticResource KcapMutedBrush}"
-                                                                                       Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasWakeUp}"
-                                                                                       ToolTip.Tip="{Binding WakeUpTip}" AutomationProperties.Name="{Binding WakeUpTip}" />
-                                                                        <views:AppIcon x:Name="SessionCommandsMark" Kind="Cog" Size="12" Foreground="{StaticResource KcapActivityBrush}"
-                                                                                       Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasRunningCommands}"
-                                                                                       ToolTip.Tip="{Binding RunningCommandsTip}" AutomationProperties.Name="{Binding RunningCommandsTip}" />
-                                                                        <views:AppIcon x:Name="SessionSubagentsMark" Kind="Bot" Size="12" Foreground="{StaticResource KcapActivityBrush}"
-                                                                                       Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasRunningSubagents}"
-                                                                                       ToolTip.Tip="{Binding RunningSubagentsTip}" AutomationProperties.Name="{Binding RunningSubagentsTip}" />
+                                                                        <Panel x:Name="SessionWakeUpBell" Background="Transparent" Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasWakeUp}"
+                                                                               ToolTip.Tip="{Binding WakeUpTip}" AutomationProperties.Name="{Binding WakeUpTip}">
+                                                                            <views:AppIcon Kind="Bell" Size="12" Foreground="{StaticResource KcapMutedBrush}" />
+                                                                        </Panel>
+                                                                        <Panel x:Name="SessionCommandsMark" Background="Transparent" Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasRunningCommands}"
+                                                                               ToolTip.Tip="{Binding RunningCommandsTip}" AutomationProperties.Name="{Binding RunningCommandsTip}">
+                                                                            <views:AppIcon Kind="Cog" Size="12" Foreground="{StaticResource KcapActivityBrush}" />
+                                                                        </Panel>
+                                                                        <Panel x:Name="SessionSubagentsMark" Background="Transparent" Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasRunningSubagents}"
+                                                                               ToolTip.Tip="{Binding RunningSubagentsTip}" AutomationProperties.Name="{Binding RunningSubagentsTip}">
+                                                                            <views:AppIcon Kind="Bot" Size="12" Foreground="{StaticResource KcapActivityBrush}" />
+                                                                        </Panel>
                                                                         <Border x:Name="SessionMachineBadge" Classes="railChip" IsVisible="{Binding MachineBadge, Converter={x:Static ObjectConverters.IsNotNull}}"
                                                                                 MaxWidth="140" Margin="0,0,6,0"
                                                                                 ToolTip.Tip="{Binding MachineTooltip}" AutomationProperties.Name="{Binding MachineTooltip}">
@@ -1535,15 +1538,18 @@
                                                                                                        Margin="0,0,6,0"
                                                                                                        IsVisible="{Binding $parent[Button].((vm:RailSessionViewModel)DataContext).ShowsActiveStatus}"
                                                                                                        VerticalAlignment="Center" />
-                                                                                <views:AppIcon x:Name="SimplifiedWakeUpBell" Grid.Column="1" Kind="Bell" Size="12" Foreground="{StaticResource KcapMutedBrush}"
-                                                                                               Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasWakeUp}"
-                                                                                               ToolTip.Tip="{Binding WakeUpTip}" AutomationProperties.Name="{Binding WakeUpTip}" />
-                                                                                <views:AppIcon x:Name="SimplifiedCommandsMark" Grid.Column="2" Kind="Cog" Size="12" Foreground="{StaticResource KcapActivityBrush}"
-                                                                                               Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasRunningCommands}"
-                                                                                               ToolTip.Tip="{Binding RunningCommandsTip}" AutomationProperties.Name="{Binding RunningCommandsTip}" />
-                                                                                <views:AppIcon x:Name="SimplifiedSubagentsMark" Grid.Column="3" Kind="Bot" Size="12" Foreground="{StaticResource KcapActivityBrush}"
-                                                                                               Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasRunningSubagents}"
-                                                                                               ToolTip.Tip="{Binding RunningSubagentsTip}" AutomationProperties.Name="{Binding RunningSubagentsTip}" />
+                                                                                <Panel x:Name="SimplifiedWakeUpBell" Grid.Column="1" Background="Transparent" Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasWakeUp}"
+                                                                                       ToolTip.Tip="{Binding WakeUpTip}" AutomationProperties.Name="{Binding WakeUpTip}">
+                                                                                    <views:AppIcon Kind="Bell" Size="12" Foreground="{StaticResource KcapMutedBrush}" />
+                                                                                </Panel>
+                                                                                <Panel x:Name="SimplifiedCommandsMark" Grid.Column="2" Background="Transparent" Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasRunningCommands}"
+                                                                                       ToolTip.Tip="{Binding RunningCommandsTip}" AutomationProperties.Name="{Binding RunningCommandsTip}">
+                                                                                    <views:AppIcon Kind="Cog" Size="12" Foreground="{StaticResource KcapActivityBrush}" />
+                                                                                </Panel>
+                                                                                <Panel x:Name="SimplifiedSubagentsMark" Grid.Column="3" Background="Transparent" Margin="0,0,6,0" VerticalAlignment="Center" IsVisible="{Binding HasRunningSubagents}"
+                                                                                       ToolTip.Tip="{Binding RunningSubagentsTip}" AutomationProperties.Name="{Binding RunningSubagentsTip}">
+                                                                                    <views:AppIcon Kind="Bot" Size="12" Foreground="{StaticResource KcapActivityBrush}" />
+                                                                                </Panel>
                                                                                 <TextBlock Grid.Column="4" Text="{Binding CompactSubtleMeta}" Classes="railMeta"
                                                                                            IsVisible="{Binding CompactSubtleMeta, Converter={x:Static StringConverters.IsNotNullOrEmpty}}"
                                                                                            TextTrimming="CharacterEllipsis" Foreground="{StaticResource KcapMutedBrush}"
