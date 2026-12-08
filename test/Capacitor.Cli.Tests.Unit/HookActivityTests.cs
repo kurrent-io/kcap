@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core;
 using Microsoft.Extensions.Time.Testing;
 
@@ -10,7 +11,7 @@ public class HookActivityTests {
 
     [Test]
     public async Task An_agent_that_never_ran_a_hook_has_no_last_event() {
-        var activity = new HookActivity(new ConfigRoot(Tmp.Path), new FakeTimeProvider(Start));
+        var activity = new HookActivity(new ConfigRoot(Tmp.Path, ManagedSource.None), new FakeTimeProvider(Start));
 
         await Assert.That(activity.LastEvent("claude")).IsNull();
     }
@@ -20,7 +21,7 @@ public class HookActivityTests {
     [Test]
     public async Task Stamps_inside_a_minute_keep_the_first_time_and_later_ones_move_it() {
         var time     = new FakeTimeProvider(Start);
-        var activity = new HookActivity(new ConfigRoot(Tmp.Path), time);
+        var activity = new HookActivity(new ConfigRoot(Tmp.Path, ManagedSource.None), time);
 
         activity.Stamp("codex");
         time.Advance(TimeSpan.FromSeconds(30));
@@ -39,7 +40,7 @@ public class HookActivityTests {
     [Test]
     public async Task A_stamp_that_cannot_be_written_does_not_throw() {
         var blocker  = Tmp.CreateFile("hook-activity", "");
-        var activity = new HookActivity(new ConfigRoot(Path.GetDirectoryName(blocker)!), new FakeTimeProvider(Start));
+        var activity = new HookActivity(new ConfigRoot(Path.GetDirectoryName(blocker)!, ManagedSource.None), new FakeTimeProvider(Start));
 
         activity.Stamp("claude");
 

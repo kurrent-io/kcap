@@ -14,6 +14,7 @@
     <ItemGroup>
         <ProjectReference Include="..\Capacitor.Cli.Core\Capacitor.Cli.Core.csproj" />
         <ProjectReference Include="..\Capacitor.Cli.Recording\Capacitor.Cli.Recording.csproj" />
+        <ProjectReference Include="..\Capacitor.Cli.Sqlite\Capacitor.Cli.Sqlite.csproj" />
         <ProjectReference Include="..\Capacitor.Remote.Models\Capacitor.Remote.Models.csproj" />
     </ItemGroup>
     <ItemGroup>

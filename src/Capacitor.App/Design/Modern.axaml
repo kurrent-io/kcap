@@ -13,36 +13,11 @@
                         <GradientStop Offset="0" Color="#28FFFFFF" />
                         <GradientStop Offset="1" Color="#10FFFFFF" />
                     </LinearGradientBrush>
-                    <LinearGradientBrush x:Key="KcapModernCardBrush" StartPoint="0%,0%" EndPoint="0%,100%">
-                        <GradientStop Offset="0" Color="#F8FFFFFF" />
-                        <GradientStop Offset="1" Color="#EFF6F4F9" />
-                    </LinearGradientBrush>
-                    <SolidColorBrush x:Key="KcapModernIslandRimBrush" Color="#DBD5E4" />
-                    <SolidColorBrush x:Key="KcapModernGlassRimBrush" Color="#D6CFE0" />
-                    <SolidColorBrush x:Key="KcapModernInputRimBrush" Color="#898196" />
-                    <SolidColorBrush x:Key="KcapModernFocusBorderBrush" Color="#484154" />
-                    <SolidColorBrush x:Key="KcapModernGlassHoverRimBrush" Color="#9E96AC" />
                     <LinearGradientBrush x:Key="KcapModernWarningGlassBrush" StartPoint="0%,0%" EndPoint="0%,100%">
                         <GradientStop Offset="0" Color="#CCFBF2DC" />
                         <GradientStop Offset="1" Color="#B8FBF2DC" />
                     </LinearGradientBrush>
-                    <SolidColorBrush x:Key="KcapModernDeskBrush" Color="#F3F1F6" />
-                    <SolidColorBrush x:Key="KcapModernRailCutoutBrush" Color="#FFFFFF" />
                     <SolidColorBrush x:Key="KcapModernBackdropScrimBrush" Color="#E6FAF9FB" />
-                    <SolidColorBrush x:Key="KcapModernSelectionBrush" Color="#E6E3EC" />
-                    <SolidColorBrush x:Key="KcapModernSelectionBorderBrush" Color="#CBC5D6" />
-                    <SolidColorBrush x:Key="KcapModernSegmentTrackBrush" Color="#EEEBF3" />
-                    <SolidColorBrush x:Key="KcapModernSegmentThumbBrush" Color="#FFFFFF" />
-                    <SolidColorBrush x:Key="KcapModernSegmentThumbBorderBrush" Color="#D2CCE0" />
-                    <SolidColorBrush x:Key="KcapModernChipRestBrush" Color="#F3F1F6" />
-                    <SolidColorBrush x:Key="KcapModernChipBorderBrush" Color="#CBC4D6" />
-                    <SolidColorBrush x:Key="KcapModernChipHoverBrush" Color="#E6E1EE" />
-                    <SolidColorBrush x:Key="KcapModernChipHoverBorderBrush" Color="#9990A8" />
-                    <SolidColorBrush x:Key="KcapModernChipPressedBrush" Color="#DDD7E7" />
-                    <SolidColorBrush x:Key="KcapModernGhostHoverBrush" Color="#EAE5F0" />
-                    <SolidColorBrush x:Key="KcapModernGhostPressedBrush" Color="#E0DAE9" />
-                    <SolidColorBrush x:Key="KcapModernInputWellBrush" Color="#F3F1F6" />
-                    <SolidColorBrush x:Key="KcapModernInputWellHoverBrush" Color="#ECE7F3" />
                     <BoxShadows x:Key="KcapModernIslandShadow">0 2 6 -1 #14171320, 0 12 28 -6 #20171320</BoxShadows>
                     <BoxShadows x:Key="KcapModernCardShadow">0 1 3 0 #0F171320, 0 6 18 -6 #16171320</BoxShadows>
                     <BoxShadows x:Key="KcapModernCardHoverShadow">0 3 8 -1 #18171320, 0 12 24 -6 #1F171320</BoxShadows>
@@ -58,38 +33,16 @@
                     <BoxShadows x:Key="KcapModernSelectionShadow">0 1 3 0 #16171320</BoxShadows>
                     <BoxShadows x:Key="KcapModernUserBubbleShadow">inset 0 0 0 1 #CCE3DFE8, 0 2 6 -2 #14171320</BoxShadows>
                     <BoxShadows x:Key="KcapModernToastShadow">0 12 32 -6 #28171320, 0 3 8 -2 #18171320</BoxShadows>
-                    <DropShadowEffect x:Key="KcapModernPrimaryGlow" BlurRadius="14" OffsetX="0" OffsetY="3" Color="#406D1E40" />
+                    <BoxShadows x:Key="KcapModernPrimaryGlow">0 3 14 0 #406D1E40</BoxShadows>
                 </ResourceDictionary>
                 <ResourceDictionary x:Key="Dark">
                     <SolidColorBrush x:Key="KcapModernGlassGlazeBrush" Color="#00000000" />
                     <SolidColorBrush x:Key="KcapModernElevatedGlassBrush" Color="#182A2C30" />
-                    <SolidColorBrush x:Key="KcapModernCardBrush" Color="#FF292A2E" />
-                    <SolidColorBrush x:Key="KcapModernIslandRimBrush" Color="#303236" />
-                    <SolidColorBrush x:Key="KcapModernGlassRimBrush" Color="#383A40" />
-                    <SolidColorBrush x:Key="KcapModernInputRimBrush" Color="#6A6D75" />
-                    <SolidColorBrush x:Key="KcapModernFocusBorderBrush" Color="#9A9DA6" />
-                    <SolidColorBrush x:Key="KcapModernGlassHoverRimBrush" Color="#686B75" />
                     <LinearGradientBrush x:Key="KcapModernWarningGlassBrush" StartPoint="0%,0%" EndPoint="0%,100%">
                         <GradientStop Offset="0" Color="#E6342C20" />
                         <GradientStop Offset="1" Color="#D92E271C" />
                     </LinearGradientBrush>
-                    <SolidColorBrush x:Key="KcapModernDeskBrush" Color="#161719" />
-                    <SolidColorBrush x:Key="KcapModernRailCutoutBrush" Color="#202123" />
                     <SolidColorBrush x:Key="KcapModernBackdropScrimBrush" Color="#EB17181B" />
-                    <SolidColorBrush x:Key="KcapModernSelectionBrush" Color="#34363C" />
-                    <SolidColorBrush x:Key="KcapModernSelectionBorderBrush" Color="#4B4E57" />
-                    <SolidColorBrush x:Key="KcapModernSegmentTrackBrush" Color="#1B1C1F" />
-                    <SolidColorBrush x:Key="KcapModernSegmentThumbBrush" Color="#33353C" />
-                    <SolidColorBrush x:Key="KcapModernSegmentThumbBorderBrush" Color="#4C4F59" />
-                    <SolidColorBrush x:Key="KcapModernChipRestBrush" Color="#2B2D31" />
-                    <SolidColorBrush x:Key="KcapModernChipBorderBrush" Color="#484B53" />
-                    <SolidColorBrush x:Key="KcapModernChipHoverBrush" Color="#3C3F47" />
-                    <SolidColorBrush x:Key="KcapModernChipHoverBorderBrush" Color="#727684" />
-                    <SolidColorBrush x:Key="KcapModernChipPressedBrush" Color="#33363D" />
-                    <SolidColorBrush x:Key="KcapModernGhostHoverBrush" Color="#33363E" />
-                    <SolidColorBrush x:Key="KcapModernGhostPressedBrush" Color="#2B2E35" />
-                    <SolidColorBrush x:Key="KcapModernInputWellBrush" Color="#191A1D" />
-                    <SolidColorBrush x:Key="KcapModernInputWellHoverBrush" Color="#222429" />
                     <BoxShadows x:Key="KcapModernIslandShadow">0 1 2 0 #A0000000, 0 12 28 -4 #BD000000</BoxShadows>
                     <BoxShadows x:Key="KcapModernCardShadow">0 2 6 -1 #6B000000, 0 10 22 -6 #88000000</BoxShadows>
                     <BoxShadows x:Key="KcapModernCardHoverShadow">0 4 12 -1 #78000000, 0 14 28 -8 #96000000</BoxShadows>
@@ -105,7 +58,7 @@
                     <BoxShadows x:Key="KcapModernSelectionShadow">0 1 3 0 #55000000</BoxShadows>
                     <BoxShadows x:Key="KcapModernUserBubbleShadow">inset 0 1 0 0 #14FFFFFF, 0 4 12 -4 #66000000</BoxShadows>
                     <BoxShadows x:Key="KcapModernToastShadow">0 16 36 -6 #99000000, 0 4 10 -2 #70000000</BoxShadows>
-                    <DropShadowEffect x:Key="KcapModernPrimaryGlow" BlurRadius="14" OffsetX="0" OffsetY="2" Color="#2ED6D6D1" />
+                    <BoxShadows x:Key="KcapModernPrimaryGlow">0 2 14 0 #2ED6D6D1</BoxShadows>
                 </ResourceDictionary>
             </ResourceDictionary.ThemeDictionaries>
         </ResourceDictionary>
@@ -127,32 +80,43 @@
     <!-- Recessed window desk and cutout rings matching the underlying surface. -->
     <Style Selector=":is(TopLevel).modern:is(Window).mainShellWindow,
                      :is(TopLevel).modern:is(Window).settingsShellWindow">
-        <Setter Property="Background" Value="{StaticResource KcapCanvasBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapDeskBrush}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass:is(Window).mainShellWindow,
-                     :is(TopLevel).modernGlass:is(Window).settingsShellWindow">
-        <Setter Property="Background" Value="{DynamicResource KcapModernDeskBrush}" />
+    <!-- Cutout rings take the colour behind them: the reading pane in Classic, the desk in Modern. Styles, not
+         local values, so the Modern override can win. -->
+    <Style Selector="Ellipse.railAttentionCutout">
+        <Setter Property="Stroke" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass Ellipse.railAttentionCutout">
-        <Setter Property="Stroke" Value="{DynamicResource KcapModernDeskBrush}" />
+    <Style Selector="Border.railAttentionCutout">
+        <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass Border.railAttentionCutout,
+    <Style Selector=":is(TopLevel).modern Ellipse.railAttentionCutout">
+        <Setter Property="Stroke" Value="{StaticResource KcapDeskBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.railAttentionCutout,
                      :is(TopLevel).modernGlass Border#SwitchCover">
-        <Setter Property="Background" Value="{DynamicResource KcapModernDeskBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapDeskBrush}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass Border.railInboxBadge">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernRailCutoutBrush}" />
+    <!-- Centre-pane views paint the reading pane in Classic; Modern clears it below so the workspace island shows
+         through. Set here rather than on the views, since a local value would outrank the Modern style. -->
+    <Style Selector="views|SubagentPaneView, views|PullRequestReader, views|ArtefactsView,
+                     views|DocumentReader, views|PageViewer">
+        <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern views|WorkspaceView,
                      :is(TopLevel).modern views|RemoteSessionView,
-                     :is(TopLevel).modern views|SubagentPaneView">
+                     :is(TopLevel).modern views|SubagentPaneView,
+                     :is(TopLevel).modern views|PullRequestReader,
+                     :is(TopLevel).modern views|ArtefactsView,
+                     :is(TopLevel).modern views|DocumentReader,
+                     :is(TopLevel).modern views|PageViewer">
         <Setter Property="Background" Value="Transparent" />
     </Style>
     <Style Selector=":is(TopLevel).modern Grid#SessionsSurface">
         <Setter Property="Margin" Value="5,0,5,0" />
     </Style>
     <Style Selector="Border.switchCover">
-        <Setter Property="Background" Value="{StaticResource KcapCanvasBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.switchCover">
         <Setter Property="Background" Value="Transparent" />
@@ -174,26 +138,23 @@
         <Setter Property="Margin" Value="5,34,5,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapSidePaneBrush}" />
         <Setter Property="ClipToBounds" Value="True" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.railChrome,
                      :is(TopLevel).modernGlass Border.workContextChrome">
-        <Setter Property="Background" Value="{DynamicResource KcapModernRailCutoutBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernIslandRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.railFooter">
         <Setter Property="BorderThickness" Value="0" />
     </Style>
 
-    <!-- Simplified session rail in Modern mode: soft live-count pill and crisp hover chevron. -->
-    <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Button.railRepoHeader:pointerover views|AppIcon.chevron">
+    <Style Selector="views|SessionRailView.simplified Button.railRepoHeader:pointerover views|AppIcon.chevron">
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Border.railLiveCountBadge">
-        <Setter Property="Background" Value="{DynamicResource KcapModernSegmentTrackBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapSideFieldBrush}" />
         <Setter Property="CornerRadius" Value="999" />
         <Setter Property="Padding" Value="6,1" />
     </Style>
@@ -203,13 +164,11 @@
         <Setter Property="Margin" Value="5,34,5,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.workspaceIslandShadow,
                      :is(TopLevel).modernGlass Border.launcherIslandShadow">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernIslandRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.workspaceIsland,
@@ -225,13 +184,11 @@
         <Setter Property="Margin" Value="10,34,5,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapSidePaneBrush}" />
         <Setter Property="ClipToBounds" Value="True" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass TabControl.settingsSidebar /template/ Border#PART_SidebarBorder">
-        <Setter Property="Background" Value="{DynamicResource KcapModernRailCutoutBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernIslandRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar /template/ Grid#PART_SidebarInner">
@@ -241,11 +198,10 @@
         <Setter Property="Margin" Value="5,34,10,10" />
         <Setter Property="CornerRadius" Value="16" />
         <Setter Property="BorderThickness" Value="1" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapPaneRimBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass TabControl.settingsSidebar /template/ Border#PART_ContentIslandShadow">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernIslandRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernIslandShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar /template/ Border#PART_ContentIsland">
@@ -284,6 +240,14 @@
         <Setter Property="Height" Value="48" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
+    <!-- The work-details grabber sits centred in the gap between the chat and inspector islands. -->
+    <Style Selector=":is(TopLevel).modern GridSplitter.contextSplitter">
+        <Setter Property="Width" Value="12" />
+        <Setter Property="Margin" Value="-6,0,0,0" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern GridSplitter.contextSplitter /template/ Border#SplitterLine">
+        <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
     <Style Selector=":is(TopLevel).modern GridSplitter.sidebarSplitter:pointerover /template/ Border#SplitterLine,
                      :is(TopLevel).modern GridSplitter.sidebarSplitter:focus-visible /template/ Border#SplitterLine">
         <Setter Property="Background" Value="{StaticResource KcapMutedBrush}" />
@@ -297,17 +261,8 @@
     </Style>
 
     <!-- Grayscale selection + SemiBold active hierarchy across Rail, Settings, Pickers, and Appearance tiles. -->
-    <Style Selector=":is(TopLevel).modern Button#RailNewSessionButton:pointerover TextBlock#RailNewSessionShortcut">
+    <Style Selector="Button#RailNewSessionButton:pointerover TextBlock#RailNewSessionShortcut">
         <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass Button.kcapField.kcapLauncher /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernInputWellBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernInputRimBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass Button.kcapField.kcapLauncher:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     :is(TopLevel).modernGlass Button.kcapField.kcapLauncher:pressed /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernInputWellHoverBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernChipHoverBorderBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.railSession">
         <Setter Property="CornerRadius" Value="8" />
@@ -322,72 +277,31 @@
         <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabItem.settingsNav:selected">
-        <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSelectionBorderBrush}" />
-        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
-    <Style Selector=":is(TopLevel).modern TabItem.settingsNav:selected:focus-visible">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+    <Style Selector="TabItem.settingsNav:selected:focus-visible">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabItem.kcapSettingsTab /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabItem.kcapSettingsTab:selected /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
-        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern TabItem.kcapSettingsTab:selected /template/ Border#PART_SelectedPipe">
-        <Setter Property="Background" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern Button.settingsProfileCard.selected /template/ ContentPresenter#PART_ContentPresenter,
-                     :is(TopLevel).modern Button.settingsProfileCard.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     :is(TopLevel).modern Button.settingsProfileCard.selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSelectionBorderBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Button.settingsProfileCard.selected TextBlock.profileManageLabel">
-        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
-    <Style Selector=":is(TopLevel).modern ListBox.appearancePicker ListBoxItem:selected Border.appearanceFrame">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
+    <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge">
+        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern ListBox.appearancePicker Border.appearanceBetaBadge">
-        <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
         <Setter Property="CornerRadius" Value="5" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern ListBox.appearancePicker Border.appearanceBetaBadge TextBlock">
-        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:selected /template/ Ellipse#Ring">
-        <Setter Property="Stroke" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:selected /template/ Ellipse#Dot">
-        <Setter Property="Fill" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern ListBox.settingsChoices ListBoxItem:focus-visible /template/ Border#FocusRing">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern ToggleSwitch.kcapSwitch:checked /template/ Border#SwitchTrack">
-        <Setter Property="Background" Value="{StaticResource KcapTextBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern ToggleSwitch.kcapSwitch:checked /template/ Border#SwitchThumb">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern ToggleSwitch.kcapSwitch:checked:focus-visible /template/ Border#SwitchTrack">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapSurfaceBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass TabItem.settingsNav:not(:selected):pointerover">
-        <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
     </Style>
 
     <!-- Borderless scroll-under headers (iOS progressive backblur) with opaque fallback when glass is off. -->
     <Style Selector=":is(TopLevel).modern Border.workspaceHeader,
                      :is(TopLevel).modern Border.subagentHeader">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
         <Setter Property="BorderThickness" Value="0,0,0,1" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
     </Style>
@@ -397,7 +311,7 @@
         <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar /template/ Border#PART_CompactHeader">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass TabControl.settingsSidebar /template/ Border#PART_CompactHeader">
         <Setter Property="Background" Value="Transparent" />
@@ -413,16 +327,16 @@
     <!-- Concentric segmented controls (10-DIP outer -> 7-DIP inner in rail; 999 capsule on Workspace/Chat header) with grayscale active pill. -->
     <Style Selector=":is(TopLevel).modern Border.kcapSegment">
         <Setter Property="CornerRadius" Value="10" />
-        <Setter Property="Background" Value="{DynamicResource KcapModernSegmentTrackBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassRimBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapSegmentTrackBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="views:SegmentPill.Enabled" Value="True" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.kcapSegment.workspaceSegment">
         <Setter Property="CornerRadius" Value="999" />
     </Style>
     <Style Selector="Border.kcapSegmentThumb">
-        <Setter Property="Background" Value="{DynamicResource KcapModernSegmentThumbBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernSegmentThumbBorderBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapSegmentThumbBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapSegmentThumbRimBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.kcapSegmentThumb">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernSelectionShadow}" />
@@ -442,12 +356,6 @@
     <Style Selector=":is(TopLevel).modern Button.kcapSegmentItem.active">
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Button.kcapSegmentItem.active /template/ ContentPresenter#PART_ContentPresenter,
-                     :is(TopLevel).modern Button.kcapSegmentItem.active:pointerover /template/ ContentPresenter#PART_ContentPresenter,
-                     :is(TopLevel).modern Button.kcapSegmentItem.active:pressed /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernSegmentThumbBrush}" />
-        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
-    </Style>
     <Style Selector=":is(TopLevel).modern Border.kcapSegment.pillReady Button.kcapSegmentItem.active /template/ ContentPresenter#PART_ContentPresenter,
                      :is(TopLevel).modern Border.kcapSegment.pillReady Button.kcapSegmentItem.active:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                      :is(TopLevel).modern Border.kcapSegment.pillReady Button.kcapSegmentItem.active:pressed /template/ ContentPresenter#PART_ContentPresenter">
@@ -456,34 +364,42 @@
     </Style>
 
     <!-- Floating Composer & Launcher Goal Card: 16-DIP outer (8-DIP inner controls) + atmospheric composer glow. -->
-    <Style Selector=":is(TopLevel).modern Border.composerBand">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-        <Setter Property="BorderThickness" Value="0,1,0,0" />
-    </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.composerBand">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.composerCard">
         <Setter Property="CornerRadius" Value="16" />
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapFieldBorderBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.composerCard">
         <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernInputRimBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerShadow}" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Border.composerCard:not(.dragOver):focus-within">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+    <!-- Input cards share their rims in both looks: hover strengthens it, focus outranks hover. -->
+    <Style Selector="Border.composerCard:not(.dragOver):pointerover,
+                     Border.launcherGoalCard:not(.dragOver):pointerover">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapChipHoverRimBrush}" />
+    </Style>
+    <Style Selector="Border.composerCard:not(.dragOver):focus-within,
+                     Border.launcherGoalCard:not(.dragOver):focus-within">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.composerCard:not(.dragOver):pointerover">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernChipHoverBorderBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernLauncherHoverGlowShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.composerCard:not(.dragOver):focus-within">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerFocusShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.endedComposerCard">
+        <Setter Property="CornerRadius" Value="16" />
+        <Setter Property="Padding" Value="16,12" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border.endedComposerCard">
+        <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.readOnlyComposerBanner">
         <Setter Property="CornerRadius" Value="12" />
@@ -498,7 +414,7 @@
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.composerTrayCard">
         <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassRimBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardShadow}" />
     </Style>
 
@@ -506,23 +422,17 @@
                      :is(TopLevel).modern Border.goalNudgeRing">
         <Setter Property="CornerRadius" Value="16" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Border.launcherGoalCard">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapFieldBorderBrush}" />
-    </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.launcherGoalCard">
         <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernInputRimBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernLauncherGlowShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.launcherGoalCard:not(.dragOver):pointerover">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernChipHoverBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapChipHoverRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernLauncherHoverGlowShadow}" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Border.launcherGoalCard:not(.dragOver):focus-within">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
-    </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.launcherGoalCard:not(.dragOver):focus-within">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerFocusShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.attachTarget.dragOver">
@@ -558,16 +468,19 @@
                      :is(TopLevel).modernGlass Border.settingsCard,
                      :is(TopLevel).modernGlass Border.chatPromptCard,
                      :is(TopLevel).modernGlass Border.notice">
-        <Setter Property="Background" Value="{DynamicResource KcapModernCardBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardShadow}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass views|WorkContextView Button.toggle:pointerover Border.card">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassHoverRimBrush}" />
+    <Style Selector="views|WorkContextView Button.toggle:not(:disabled):pointerover Border.card">
+        <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass views|WorkContextView Button.toggle:not(:disabled):pointerover Border.card">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardHoverShadow}" />
     </Style>
+    <Style Selector="views|WorkContextView Button.toggle:not(:disabled):pressed Border.card">
+        <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
+    </Style>
     <Style Selector=":is(TopLevel).modern views|WorkContextView Button.toggle:focus-visible Border.card">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
     </Style>
     <Style Selector=":is(TopLevel).modern views|ChatMessageRow Border.userMessageBody">
@@ -577,20 +490,61 @@
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernUserBubbleShadow}" />
     </Style>
 
-    <!-- Floating Find bar (12-DIP outer -> 8-DIP inner buttons), Search modal (14-DIP outer -> 8-DIP inner tabs), and Opaque Popups (12-DIP outer -> 8-DIP inner rows). -->
-    <Style Selector=":is(TopLevel).modern Border.findBar">
+    <!-- Floating Find bar (12-DIP outer -> 8-DIP inner buttons), turn navigator capsule & cards, Search modal (14-DIP outer -> 8-DIP inner tabs), and Opaque Popups (12-DIP outer -> 8-DIP inner rows). -->
+    <Style Selector=":is(TopLevel).modern Border.turnGutter">
+        <Setter Property="CornerRadius" Value="14" />
+    </Style>
+    <!-- The track and pill draw the capsule, so it carries no rim of its own. -->
+    <Style Selector=":is(TopLevel).modern Border.turnGutter, :is(TopLevel).modern Border.turnGutter:pointerover">
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border.turnGutter">
+        <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.turnGutter.keyboardFocus">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.findBar,
+                     :is(TopLevel).modern Border.turnCard">
         <Setter Property="CornerRadius" Value="12" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Border.findBar:focus-within">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList > ListBoxItem">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <!-- The list's edge fade separates it from the header and footer. -->
+    <Style Selector=":is(TopLevel).modern Border.turnOutlineHeader">
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList ScrollBar:vertical">
+        <Setter Property="Margin" Value="0,4,1,4" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList /template/ ScrollViewer#PART_ScrollViewer">
+        <Setter Property="views:ScrollEdgeFade.FadeLength" Value="14" />
+    </Style>
+    <Style Selector="Border.findBar:focus-within">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.findBar">
         <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernInputRimBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border.turnCard">
+        <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardHoverShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border.turnCard.turnOutline">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.findBar:focus-within">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldFocusShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border#SearchBackground">
@@ -599,86 +553,54 @@
     <Style Selector=":is(TopLevel).modern Border.searchModalCard">
         <Setter Property="CornerRadius" Value="14" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Border.searchModalCard:focus-within">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+    <Style Selector="Border.searchModalCard:focus-within">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.searchModalCard">
         <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernInputRimBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.searchModalCard:focus-within">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerFocusShadow}" />
     </Style>
 
     <Style Selector=":is(TopLevel).modern FlyoutPresenter.kcapPanel,
                      :is(TopLevel).modern MenuFlyoutPresenter.kcapPanel">
         <Setter Property="CornerRadius" Value="12" />
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapGhost">
         <Setter Property="CornerRadius" Value="8" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass FlyoutPresenter.kcapPanel,
-                     :is(TopLevel).modernGlass MenuFlyoutPresenter.kcapPanel">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassRimBrush}" />
-    </Style>
     <Style Selector=":is(TopLevel).modern ComboBox.kcapField /template/ Border#PopupBorder">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
         <Setter Property="CornerRadius" Value="12" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass ComboBox.kcapField /template/ Border#PopupBorder">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassRimBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern ComboBox.kcapField ComboBoxItem /template/ ContentPresenter">
         <Setter Property="CornerRadius" Value="8" />
     </Style>
+    <Style Selector="ComboBox.kcapField ComboBoxItem:selected /template/ ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+    </Style>
     <Style Selector=":is(TopLevel).modern ComboBox.kcapField ComboBoxItem:selected /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
         <Setter Property="FontWeight" Value="SemiBold" />
     </Style>
     <Style Selector=":is(TopLevel).modern ToolTip">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderStrongBrush}" />
         <Setter Property="CornerRadius" Value="8" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass ToolTip">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassRimBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern NotificationCard">
         <Setter Property="CornerRadius" Value="12" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass NotificationCard /template/ Border">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernGlassRimBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernToastShadow}" />
     </Style>
 
     <!-- Controls, inputs & border-following focus rings: 10-DIP standalone controls, uniform 8-DIP icon buttons everywhere. -->
-    <Style Selector=":is(TopLevel).modernGlass Button.kcapChip:not(:disabled):not(.selected) /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernChipRestBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernChipBorderBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass Button.kcapChip:not(:disabled):not(.selected):pointerover /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernChipHoverBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernChipHoverBorderBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass Button.kcapChip:not(:disabled):not(.selected):pressed /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernChipPressedBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernChipBorderBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass Button.kcapGhost:not(:disabled):not(.toastClose):pointerover /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass Button.kcapGhost:not(:disabled):not(.toastClose):pressed /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernGhostPressedBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass ComboBox.kcapField ComboBoxItem:pointerover /template/ ContentPresenter,
-                     :is(TopLevel).modernGlass ComboBox.kcapField ComboBoxItem:selected:pointerover /template/ ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
+    <!-- A selected item keeps its selection fill under the pointer, so the selection never disappears. -->
+    <Style Selector="ComboBox.kcapField ComboBoxItem:not(:selected):pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Button.kcapPrimary,
                      :is(TopLevel).modern Button.kcapChip,
@@ -698,22 +620,18 @@
                      :is(TopLevel).modern ComboBox.kcapField /template/ Border#Background">
         <Setter Property="CornerRadius" Value="10" />
     </Style>
-    <Style Selector=":is(TopLevel).modern TextBox.kcapField:focus /template/ Border#PART_BorderElement,
-                     :is(TopLevel).modern ComboBox.kcapField:focus /template/ Border#Background,
-                     :is(TopLevel).modern ComboBox.kcapField:focus-visible /template/ Border#Background">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern NumericUpDown.kcapField:focus-within">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
-    </Style>
     <Style Selector=":is(TopLevel).modern Button:not(.acpOption),
                      :is(TopLevel).modern ToggleButton,
                      :is(TopLevel).modern TabItem.settingsNav">
         <Setter Property="FocusAdorner" Value="{x:Null}" />
     </Style>
+    <!-- A BoxShadow, not an Effect: an Effect renders the button's text in an offscreen layer, which shifts the glyphs on hover. Declared before the focus rings so they win. -->
+    <Style Selector=":is(TopLevel).modernGlass Button.kcapPrimary:not(:disabled):not(.sendIdle):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernPrimaryGlow}" />
+    </Style>
     <Style Selector=":is(TopLevel).modern Button:not(.toggle):not(.kcapPrimary):not(.kcapDangerFill):focus-visible /template/ ContentPresenter#PART_ContentPresenter,
                      :is(TopLevel).modern ToggleButton:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Button.kcapPrimary:focus-visible /template/ ContentPresenter#PART_ContentPresenter,
@@ -722,12 +640,9 @@
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFilledFocusRing}" />
     </Style>
     <Style Selector=":is(TopLevel).modern FlyoutPresenter.kcapPanel Button.kcapGhost:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
-        <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
-        <Setter Property="BorderBrush" Value="{DynamicResource KcapModernFocusBorderBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFlyoutFocusRing}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass Button.kcapPrimary:not(:disabled):not(.sendIdle):pointerover">
-        <Setter Property="Effect" Value="{DynamicResource KcapModernPrimaryGlow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass TextBox.kcapField /template/ Border#PART_BorderElement,
                      :is(TopLevel).modernGlass ComboBox.kcapField /template/ Border#Background">
@@ -736,6 +651,76 @@
     <Style Selector=":is(TopLevel).modernGlass TextBox.kcapField:focus /template/ Border#PART_BorderElement,
                      :is(TopLevel).modernGlass ComboBox.kcapField:focus /template/ Border#Background">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFieldFocusShadow}" />
+    </Style>
+
+    <!-- Grey status badges would melt into the tinted side panes; coloured ones already carry their own fill. -->
+    <Style Selector="views|SessionRailView Border.kcapBadge.inflight:not(.success):not(.neutral),
+                     views|SessionRailView Border.kcapBadge.neutral,
+                     views|WorkContextView Border.kcapBadge.inflight:not(.success):not(.neutral),
+                     views|WorkContextView Border.kcapBadge.neutral">
+        <Setter Property="Background" Value="{StaticResource KcapSideBadgeBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+    </Style>
+    <!-- Side-pane controls share state fills across the pane, cards and flyouts. -->
+    <Style Selector="views|SessionRailView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
+                     views|WorkContextView Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter,
+                     FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):not(.narrowed):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSideChipBrush}" />
+    </Style>
+    <Style Selector="views|SessionRailView Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
+                     views|WorkContextView Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
+                     FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter,
+                     views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:focus-visible) /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
+    </Style>
+    <Style Selector="views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):not(:pointerover):not(:pressed) /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSideFieldBrush}" />
+    </Style>
+    <Style Selector="views|SessionRailView Button.sectionHeader.expandable:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     views|SessionRailView Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     views|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     views|WorkContextView Button.sectionHeader.expandable:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     views|WorkContextView Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     views|WorkContextView Button.kcapChip:not(.narrowed):not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     FlyoutPresenter.sidePaneFlyout Button.kcapGhost:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                     views|WorkContextView Button.prStatusRow:not(:disabled):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
+    </Style>
+    <Style Selector="views|SessionRailView Button.sectionHeader.expandable:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     views|SessionRailView Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     views|SessionRailView Button.kcapChip:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     views|SessionRailView Button.kcapField.kcapLauncher:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     views|WorkContextView Button.sectionHeader.expandable:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     views|WorkContextView Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     views|WorkContextView Button.kcapChip:not(.narrowed):not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     FlyoutPresenter.sidePaneFlyout Button.kcapGhost:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     FlyoutPresenter.sidePaneFlyout Button.kcapChip:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter,
+                     views|WorkContextView Button.prStatusRow:not(:disabled):pressed /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
+    </Style>
+    <Style Selector="views|WorkContextView ComboBox.prSelectorTip:not(:disabled):not(:pointerover):not(:pressed) /template/ Border#Background">
+        <Setter Property="Background" Value="{StaticResource KcapSideFieldBrush}" />
+    </Style>
+    <Style Selector="views|WorkContextView ComboBox.prSelectorTip:not(:disabled):pointerover /template/ Border#Background">
+        <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
+    </Style>
+    <Style Selector="views|WorkContextView ComboBox.prSelectorTip:not(:disabled):pressed /template/ Border#Background">
+        <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
+    </Style>
+    <Style Selector="views|WorkContextView ComboBox.prSelectorTip:not(:disabled):not(:focus) /template/ Border#Background">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapSideRimBrush}" />
+    </Style>
+    <Style Selector="ComboBox.prSelectorTip ComboBoxItem:selected /template/ ContentPresenter,
+                     ComboBox.prSelectorTip ComboBoxItem:selected:pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+    </Style>
+    <Style Selector="ComboBox.prSelectorTip ComboBoxItem:not(:selected):pointerover /template/ ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
+    </Style>
+    <Style Selector="ComboBox.prSelectorTip ComboBoxItem:pressed /template/ ContentPresenter">
+        <Setter Property="Background" Value="{StaticResource KcapSidePressedBrush}" />
     </Style>
 
     <!-- Fluid motion: active only when Modern is selected AND ReducedMotion is off. -->
@@ -781,6 +766,8 @@
     <Style Selector=":is(TopLevel).modernMotion views|WorkContextView Border.card,
                      :is(TopLevel).modernMotion Border.settingsCard,
                      :is(TopLevel).modernMotion Border.findBar,
+                     :is(TopLevel).modernMotion Border.turnGutter,
+                     :is(TopLevel).modernMotion Border.turnOutline,
                      :is(TopLevel).modernMotion Border.searchModalCard,
                      :is(TopLevel).modernMotion TextBox.kcapField /template/ Border#PART_BorderElement,
                      :is(TopLevel).modernMotion ComboBox.kcapField /template/ Border#Background">
@@ -793,6 +780,7 @@
         </Setter>
     </Style>
     <Style Selector=":is(TopLevel).modernMotion Border.findBar,
+                     :is(TopLevel).modernMotion Border.turnOutline,
                      :is(TopLevel).modernMotion Border.searchModalCard">
         <Setter Property="views:SurfaceReveal.SlideY" Value="-6" />
     </Style>

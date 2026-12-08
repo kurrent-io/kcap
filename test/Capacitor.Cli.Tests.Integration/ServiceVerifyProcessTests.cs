@@ -60,7 +60,7 @@ public class ServiceVerifyProcessTests {
         using var tmp = new TempDir();
         var (home, daemons, config) = NewIsolatedEnv(tmp);
 
-        var psi = KcapProcess.StartInfo(new DaemonStore(daemons), new ConfigRoot(config), "daemon", "service", "start", "--name", "ptest", "--verify");
+        var psi = KcapProcess.StartInfo(new DaemonStore(daemons), new ConfigRoot(config, ManagedSource.None), "daemon", "service", "start", "--name", "ptest", "--verify");
         psi.WorkingDirectory = home;
         psi.Environment["HOME"] = home;
         psi.Environment[DaemonServiceCommands.StartVerifyForwardBudgetEnvVar] = ForwardBudgetMs;

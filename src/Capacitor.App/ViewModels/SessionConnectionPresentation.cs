@@ -10,7 +10,11 @@ public sealed record SessionConnectionPresentation(string Title, string Detail, 
     public bool RepairsCause { get; init; }
     public bool HasDetail => Detail.Length > 0;
     public bool HasAction => Action is not null;
-    public bool ShowsAlert => !IsBusy && !IsPlain;
+    /// A session a daemon restart stopped and did not resume carries the pause mark its status badge
+    /// wears everywhere else, not the generic alert.
+    public bool IsInterrupted { get; init; }
+    public bool ShowsAlert => !IsBusy && !IsPlain && !IsInterrupted;
+    public bool ShowsInterrupted => !IsBusy && !IsPlain && IsInterrupted;
     public static SessionConnectionPresentation Starting(string detail, ICommand? terminal = null) =>
         new("Starting session…", detail, true, "Open Terminal", terminal);
     public static readonly SessionConnectionPresentation ConnectingToTerminal = new("Connecting to the terminal…", "", true);

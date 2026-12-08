@@ -32,4 +32,8 @@ public sealed record RepoSessionDto {
     /// server does not send it.
     [JsonPropertyName("parked")]            public bool Parked { get; init; }
     [JsonPropertyName("repo")]              public RepoSessionRepositoryDto? Repo { get; init; }
+    /// The session's kcap id, the same on every lane. Absent from an older server.
+    [JsonPropertyName("kcap_session_id")]   public string? KcapSessionId { get; init; }
+    /// The kcap id of the session this one continues; absent when there is none, or the viewer may not see it.
+    [JsonPropertyName("continues_kcap_session_id")] public string? ContinuesKcapSessionId { get; init; }
 }

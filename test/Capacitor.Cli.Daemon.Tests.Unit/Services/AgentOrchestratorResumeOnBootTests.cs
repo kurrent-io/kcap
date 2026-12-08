@@ -6,6 +6,7 @@ using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Handoff;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
+using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
 using Microsoft.Extensions.Logging.Abstractions;
@@ -35,6 +36,7 @@ public class AgentOrchestratorResumeOnBootTests {
         public bool ResumesIdle { get; init; }
         public bool ResumesIdleWithoutPrompt(string? runtimeTransport) => ResumesIdle;
         public volatile bool LostWork;
+        public bool RuntimeLostWork { get; init; }
         int _lostWorkScans;
         public int LostWorkScans => Volatile.Read(ref _lostWorkScans);
 
@@ -53,6 +55,8 @@ public class AgentOrchestratorResumeOnBootTests {
         public string? ResumeToken { get; init; }
         public bool ReopensSession { get; init; }
         public FakeAcpRuntime? LastAcpRuntime { get; private set; }
+        public ConcurrentQueue<string> Released { get; } = new();
+        public void ReleaseResumeState(string agentId) => Released.Enqueue(agentId);
         public int? ExitImmediatelyWith { get; init; }
         public int InFlight => Volatile.Read(ref _inFlight);
         public int MaxInFlight => Volatile.Read(ref _maxInFlight);
@@ -75,7 +79,7 @@ public class AgentOrchestratorResumeOnBootTests {
 
                 if (PtyStyle)
                     return new HostedRuntimeStart(new FakeHostedAgentRuntime(Vendor, emitsTerminalOutput: true) {
-                        IgnoresTerminate = Unkillable, ExitsOnDispose = ExitsOnDispose,
+                        IgnoresTerminate = Unkillable, ExitsOnDispose = ExitsOnDispose, LostWorkAtResume = RuntimeLostWork,
                         // A pid no real process can have, so cleanup's own liveness check never reaches one.
                         Pid = Unkillable ? int.MaxValue : 0, StartIdentity = Unkillable ? "test-identity" : null,
                     },
@@ -417,6 +421,7 @@ public class AgentOrchestratorResumeOnBootTests {
     [Arguments("disallowed")]
     [Arguments("intact")]
     public async Task An_in_place_directory_is_authorized_again_before_its_restart_resume(string change) {
+        Skip.When(OperatingSystem.IsWindows() && change == "replaced", "symlinks need a privilege on Windows");
         // Allowed as resolved, the form the entry records: a Mac's temp root is a symlink into /private.
         var allowed = ResolvedDirectory("own");
         var f = Build(new ResumableFactory { PtyStyle = true }, c => c.AllowedRepoPaths = [.. c.AllowedRepoPaths, allowed]);
@@ -650,10 +655,12 @@ public class AgentOrchestratorResumeOnBootTests {
     }
 
     /// <summary>The vendor records the work a restart cut off but starts no turn on it, and only it knows about
-    /// background shells, so the nudge goes out after all.</summary>
+    /// background shells, so the nudge goes out after all, whether its record or its resumed runtime reports it.</summary>
     [Test]
-    public async Task A_silent_resume_sends_the_nudge_when_the_vendor_reports_lost_work() {
-        var f = Build(new ResumableFactory { PtyStyle = true, ResumesIdle = true, LostWork = true });
+    [Arguments(true, false)]
+    [Arguments(false, true)]
+    public async Task A_silent_resume_sends_the_nudge_when_the_vendor_reports_lost_work(bool fromRecord, bool fromRuntime) {
+        var f = Build(new ResumableFactory { PtyStyle = true, ResumesIdle = true, LostWork = fromRecord, RuntimeLostWork = fromRuntime });
         await using var _ = f.Orch;
         var entry = Entry(f, "resume-lost", awaitingInput: true);
 
@@ -779,6 +786,7 @@ public class AgentOrchestratorResumeOnBootTests {
         var f = Build();
         await using var _ = f.Orch;
         var entry = Entry(f, "resume-1");
+        f.Orch.ResumeLedger!.Write(entry with { TranscriptPath = "/transcripts/resume-1.jsonl" });
         await File.WriteAllBytesAsync(f.Orch.ResumeLedger!.RingPath("resume-1"), "earlier output"u8.ToArray());
 
         f.Orch.LoadResumeLedger();
@@ -803,6 +811,8 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(after.Launch.Prompt).IsEqualTo("build the thing");
         await Assert.That(after.DaemonInstanceId).IsEqualTo("instance-now");
         await Assert.That(after.StartedAt?.UtcDateTime).IsEqualTo(agent!.CreatedAt);
+        await Assert.That(agent.TranscriptPath).IsNull();
+        await Assert.That(after.TranscriptPath).IsEqualTo("/transcripts/resume-1.jsonl");
         await Assert.That(agent.ResumePending).IsFalse();
 
         var buffered = System.Text.Encoding.UTF8.GetString(agent.OutputBuffer.Snapshot());
@@ -1435,7 +1445,7 @@ public class AgentOrchestratorResumeOnBootTests {
     /// <summary>A stop of an entry with nothing in flight removes what a normal stop removes; the entry's
     /// worktree is standalone so the removal needs no git checkout.</summary>
     [Test]
-    public async Task A_server_stop_of_a_waiting_candidate_removes_its_worktree_and_attachments() {
+    public async Task A_server_stop_of_a_waiting_candidate_removes_its_worktree_attachments_and_vendor_state() {
         var factory = new ResumableFactory { Gate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously) };
         var f = Build(factory, c => c.ResumeConcurrency = 1);
         await using var _ = f.Orch;
@@ -1453,6 +1463,7 @@ public class AgentOrchestratorResumeOnBootTests {
 
         await Assert.That(Directory.Exists(waiting.Launch.WorktreePath)).IsFalse();
         await Assert.That(Directory.Exists(f.Orch.AttachmentStore.DirectoryFor(waiting.AgentId))).IsFalse();
+        await Assert.That(factory.Released).IsEquivalentTo([waiting.AgentId]);
 
         factory.Gate.SetResult();
         await WaitHarness.WaitBoundedAsync(lane, "the resume lane");
@@ -1592,14 +1603,16 @@ public class AgentOrchestratorResumeOnBootTests {
     }
 
     /// <summary>The desktop app has no other view of an agent without a process: the status payload lists
-    /// each ledger-only entry once, with its launch's identity and, when interrupted, the reason.</summary>
+    /// each ledger-only entry once, with its launch's identity, its transcript and, when interrupted, the reason.</summary>
     [Test]
     public async Task The_status_snapshot_lists_resuming_and_interrupted_entries_with_the_reason() {
         var f = Build();
         await using var _ = f.Orch;
         Entry(f, "resume-1");
         var gone = Entry(f, "gone-1", state: ResumeState.Interrupted);
-        f.Orch.ResumeLedger!.Write(gone with { LastError = "too_old", HasTerminal = false, TranscriptFormat = TranscriptFormats.Envelopes });
+        f.Orch.ResumeLedger!.Write(gone with {
+            LastError = "too_old", HasTerminal = false, TranscriptFormat = TranscriptFormats.Envelopes, TranscriptPath = "/transcripts/gone-1.jsonl"
+        });
 
         f.Orch.LoadResumeLedger();
         var rows = f.Orch.SnapshotAgentsForStatus().ToDictionary(r => r.Id);
@@ -1617,6 +1630,7 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(rows["gone-1"].Kind).IsEqualTo("agent");
         await Assert.That(rows["gone-1"].HasTerminal).IsFalse();
         await Assert.That(rows["gone-1"].TranscriptFormat).IsEqualTo(TranscriptFormats.Envelopes);
+        await Assert.That(rows["gone-1"].TranscriptPath).IsEqualTo("/transcripts/gone-1.jsonl");
     }
 
     /// <summary>A borrowed launch's row names its checkout as the live agent's does, so the rail keeps it in place.</summary>
@@ -1731,6 +1745,31 @@ public class AgentOrchestratorResumeOnBootTests {
         await Assert.That(f.Orch.ResumeLedger!.TryRead("reopen-1")!.State).IsEqualTo(ResumeState.Running);
     }
 
+    /// <summary>A reopened agent the server refuses on a reconnect before it accepted the session's first event keeps
+    /// running with nothing recorded, so its held first turn goes out rather than waiting for an acceptance that
+    /// cannot come.</summary>
+    [Test]
+    public async Task A_reopened_agent_refused_on_reconnect_releases_its_first_turn() {
+        var server = new CaptureServerConnection {
+            AcpEventsAckOverride = batch => batch.Length == 0 ? new AcpBatchAck(41, 41) : new AcpBatchAck(batch[^1].Seq, batch[^1].Seq)
+        };
+        var f = Build(new ResumableFactory { ReopensSession = true }, c => c.ResumeReadinessWindow = TimeSpan.FromSeconds(3), server: server);
+        await using var _ = f.Orch;
+        Entry(f, "refused-1");
+
+        f.Orch.LoadResumeLedger();
+        var lane = f.Orch.ResumeOnBootAsync(CancellationToken.None);
+        await WaitHarness.PollUntilAsync(() => f.Orch.GetAgentForTest("refused-1")?.AcpForwarder is not null);
+        var runtime = f.Factory.LastAcpRuntime!;
+        await Assert.That(runtime.ReleaseFirstTurnCalls).IsEqualTo(0);
+
+        server.RegistrationResponse = _ => new AgentRegisteredResponse(false, "superseded");
+        await f.Orch.ReRegisterAgentsAsync();
+
+        await WaitHarness.PollUntilAsync(() => runtime.ReleaseFirstTurnCalls == 1);
+        await WaitHarness.WaitBoundedAsync(lane, "the resume lane");
+    }
+
     /// <summary>A server that takes nothing the reopened session says — a rejected cursor, a terminal
     /// binding dropping its first event, or no answer inside the readiness window — fails the native resume
     /// before its first turn is sent, so kcap continue cannot repeat anything it did.</summary>
@@ -1843,9 +1882,10 @@ public class AgentOrchestratorResumeOnBootTests {
     }
 
     /// <summary>The boot sweep runs before any ledgered agent publishes, so the ledger alone has to keep
-    /// the attachment directories a resumed vendor session still refers to.</summary>
+    /// the attachment directories a resumed vendor session still refers to, a continuation's predecessor's
+    /// included. Vendor resume state is reopened only by the agent itself, so a predecessor's goes.</summary>
     [Test]
-    public async Task The_attachment_sweep_keeps_ledgered_agents_and_removes_unknown_ones() {
+    public async Task The_boot_sweep_keeps_ledgered_agents_stores_and_removes_unknown_ones() {
         var f = Build();
         await using var _ = f.Orch;
         Entry(f, "attach-1");
@@ -1855,14 +1895,18 @@ public class AgentOrchestratorResumeOnBootTests {
         var candidate   = Directory.CreateDirectory(f.Orch.AttachmentStore.DirectoryFor("attach-1")).FullName;
         var interrupted = Directory.CreateDirectory(f.Orch.AttachmentStore.DirectoryFor("attach-2")).FullName;
         var unknown     = Directory.CreateDirectory(f.Orch.AttachmentStore.DirectoryFor("unknown-1")).FullName;
+        var stateDir    = f.Config.Store.StateDirectory(f.Config.Name);
+        var homes       = new[] { "attach-0", "attach-1", "attach-2", "unknown-1" }
+            .ToDictionary(id => id, id => AntigravityReviewerHome.CreateAt(stateDir, AntigravityAgentHome.PathFor(stateDir, id), [], false, reuse: false));
 
         f.Orch.LoadResumeLedger();
-        f.Orch.AttachmentStore.SweepOrphans(f.Orch.IsLiveAttachmentStem, NullLogger.Instance);
+        DaemonRunner.SweepOrphanedAgentStores(f.Orch, stateDir, NullLogger.Instance);
 
         await Assert.That(Directory.Exists(candidate)).IsTrue();
         await Assert.That(Directory.Exists(interrupted)).IsTrue();
         await Assert.That(Directory.Exists(inheritedDir)).IsTrue();
         await Assert.That(Directory.Exists(unknown)).IsFalse();
+        await Assert.That(homes.Where(h => Directory.Exists(h.Value)).Select(h => h.Key)).IsEquivalentTo(["attach-1", "attach-2"]);
     }
 
     [Test]

@@ -34,6 +34,7 @@ public class ServerRecorderTransportTests {
         hub.BatchHold = line => line == 3 ? release.Task : null;
 
         await transport.ConnectAsync(A, CancellationToken.None).WithinDeadlineAsync("the connect");
+        await transport.ConnectAsync(B, CancellationToken.None).WithinDeadlineAsync("the other connect");
 
         var stuck = transport.SendBatchAsync(Batch(SessionA, 3), CancellationToken.None);
         await hub.WaitForAsync(h => h.Calls.Contains("batch 3"), "the batch to reach the server");
@@ -266,6 +267,34 @@ public class ServerRecorderTransportTests {
         await Assert.That(hub.Bearers).IsEquivalentTo(["Bearer first", "Bearer second"]);
     }
 
+    /// <summary>The connection is up before <c>Reconnected</c> reaches a recorder, and the server takes a batch from a
+    /// connection that never registered its source. Let out then, a batch lands above the gap the rewind resends, and the
+    /// server drops the gap.</summary>
+    [Test]
+    public async Task A_batch_waits_for_its_source_to_register_on_a_new_connection() {
+        await using var hub       = await RecordingHubHost.StartAsync();
+        await using var transport = Transport(hub);
+        var             back      = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.Reconnected += () => {
+            back.TrySetResult();
+
+            return Task.CompletedTask;
+        };
+
+        await transport.ConnectAsync(A, CancellationToken.None).WithinDeadlineAsync("the connect");
+        transport.Restart();
+        await back.Task.WithinDeadlineAsync("the connection to come back");
+
+        await Assert.That(async () => await transport.SendBatchAsync(Batch(SessionA, 3), CancellationToken.None)).Throws<IOException>();
+        await Assert.That(async () => await transport.SendCanonicalBatchAsync(Canonical(3), CancellationToken.None)).Throws<IOException>();
+
+        await transport.ConnectAsync(A, CancellationToken.None).WithinDeadlineAsync("the registration on the new connection");
+        await transport.SendBatchAsync(Batch(SessionA, 3), CancellationToken.None).WithinDeadlineAsync("the batch");
+
+        await Assert.That(hub.Calls.Count(call => call == "batch 3")).IsEqualTo(1);
+        await Assert.That(hub.Calls).DoesNotContain("canonical 3");
+    }
+
     /// <summary>Every source on the connection shares one answer, so a daemon recording many asks its server once. A new
     /// connection can reach a server that answers otherwise, so it asks again.</summary>
     [Test]
@@ -296,16 +325,19 @@ public class ServerRecorderTransportTests {
         await Assert.That(hub.Calls.Count(call => call == "capabilities")).IsEqualTo(2);
     }
 
+    static CanonicalTranscriptBatch Canonical(int line) =>
+        CanonicalRoute.For("claude", SessionA, null, serverSupports: true)!.Encode(new TranscriptBatch {
+            SessionId   = SessionA,
+            Vendor      = "claude",
+            Lines       = ["""{"type":"user","uuid":"30000000-0000-4000-8000-000000000001","timestamp":"2026-11-16T08:00:00Z","message":{"role":"user","content":"hi"}}"""],
+            LineNumbers = [line],
+        }, null, DateTimeOffset.UtcNow);
+
     [Test]
     public async Task A_canonical_batch_comes_back_with_the_servers_answer() {
         await using var hub       = await RecordingHubHost.StartAsync();
         await using var transport = Transport(hub);
-        var batch = CanonicalRoute.For("claude", SessionA, null, serverSupports: true)!.Encode(new TranscriptBatch {
-            SessionId   = SessionA,
-            Vendor      = "claude",
-            Lines       = ["""{"type":"user","uuid":"30000000-0000-4000-8000-000000000001","timestamp":"2026-11-16T08:00:00Z","message":{"role":"user","content":"hi"}}"""],
-            LineNumbers = [3],
-        }, null, DateTimeOffset.UtcNow);
+        var             batch     = Canonical(3);
 
         await transport.ConnectAsync(A, CancellationToken.None).WithinDeadlineAsync("the connect");
 

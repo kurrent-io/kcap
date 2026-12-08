@@ -10,7 +10,8 @@ the two restarts it; the move waits until it is ready again and says how long it
 #endif
 #if unix
 The server runs as a per-user service that starts at login: a launchd LaunchAgent on macOS, a systemd user
-unit on Linux.
+unit on Linux. Either one stops when you log out. On Linux, `loginctl enable-linger` keeps your user units,
+this one included, running while you are not logged in.
 #endif
 
 Subcommands:
@@ -40,7 +41,7 @@ Subcommands:
                             installation's root, so the next `kcap setup --local` installs it without
                             downloading. Installs nothing; the cache is emptied once an install uses it.
       --json                One JSON object per line on stdout, for the desktop app.
-  intelligence <answer> [--model <model>] [--import-outcomes | --no-import-outcomes] [--json]
+  intelligence <answer> [--model <model>] [--base-url <url>] [--import-outcomes | --no-import-outcomes] [--json]
                             Choose who runs the server's background model calls: titles, outcomes, evals.
                             <answer> is claude, codex, pi or opencode (your own agent, run by this machine's daemon),
                             anthropic, openai, openrouter or cohere (a provider, with your API key), or none.
@@ -48,6 +49,9 @@ Subcommands:
                             OPENROUTER_API_KEY, COHERE_API_KEY) or asked for, never taken from the command
                             line; the server tries it once before storing anything.
       --model <model>       A provider's model. Without it the server's default runs (gpt-6-luna for OpenAI).
+      --base-url <url>      With cohere: your own Cohere endpoint, such as https://cohere.internal, instead of
+                            the hosted API. The key is then optional: COHERE_API_KEY is sent when set, and
+                            nothing is asked for. The server tries the endpoint once before storing anything.
       --import-outcomes     Imported sessions also get a summary of what each achieved, at the server's daily
                             pace for background work on imports. --no-import-outcomes turns that off.
       --json                One JSON object on stdout, for the desktop app.
@@ -58,6 +62,7 @@ Subcommands:
   intelligence status [--json]
                             Show who runs background intelligence, what it runs, whether imported sessions get
                             outcomes and the daily limit, and which of them the server's service environment sets.
+                            A Cohere on your own endpoint is shown with it.
   uninstall [--purge] [--force] [--yes] [--quick]
                             Stop every kcap daemon and watcher and the local server, then remove the
                             server's service and binaries. Its data and identity are kept, so

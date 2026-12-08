@@ -93,13 +93,15 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
     /// How far down from the content pane's top a header pads to clear the window controls; zero while
     /// the rail shows.
     public double RailClearanceTop => Panes.RailCollapsed
-        ? RailClearance.Top(_scale, Math.Max(_captionTop / _scale, Classes.Contains(DesktopModernChrome.ModernClass) ? 34 : 0))
+        ? RailClearance.Top(_scale, IsModern, Math.Max(_captionTop / _scale, IsModern ? RailClearance.ModernIslandTop : 0))
         : 0;
+
+    bool IsModern => Classes.Contains(DesktopModernChrome.ModernClass);
 
     public event EventHandler? RailClearanceChanged;
 
     void ApplyRailClearance() {
-        var origin = RailClearance.ButtonOrigin(_scale);
+        var origin = RailClearance.ButtonOrigin(IsModern, _scale);
         WindowControls.Margin = new Thickness(origin.X, origin.Y, 0, 0);
         // The launcher's header has nothing at its leading edge, so only what follows it moves down.
         LauncherHeader.MinHeight = Math.Max(0, RailClearanceTop - LauncherPane.Margin.Top);
@@ -365,6 +367,11 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
         }
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.F3), Command = new UnlessTerminalFocused(this, next) });
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.F3, KeyModifiers.Shift), Command = new UnlessTerminalFocused(this, previous) });
+        // The turn navigator's outline: ⌘⇧O, or Ctrl+Shift+O unless a terminal has focus.
+        var outline = ReactiveCommand.Create(() => FindTarget()?.OpenTurnOutline());
+        KeyBindings.Add(ShortcutLabels.UsesCommandKey
+            ? new KeyBinding { Gesture = new KeyGesture(Key.O, KeyModifiers.Meta | KeyModifiers.Shift), Command = outline }
+            : new KeyBinding { Gesture = new KeyGesture(Key.O, KeyModifiers.Control | KeyModifiers.Shift), Command = new UnlessTerminalFocused(this, outline) });
     }
 
     /// The chat holding focus, else the first one showing: a subagent pane opens beside its parent's.

@@ -309,8 +309,8 @@ internal sealed class AgentHookPoster(
                         return stands;
                     },
                     (route, body) => CopilotPendingEnd.HeldForWatcher(WatcherPaths.FromEnvironment(config), route, body, time),
-                    // The redaction a watcher spools its tail with.
-                    ReplayCapture.With(SecretRedactor.RedactLineWithOutcome),
+                    // The capture of the watcher that spooled the tail.
+                    ReplayCapture.AsHeld(SecretRedactor.RedactLineWithOutcome, time),
                     reportNeedsImport: id => Stderr.WriteLine(NeedsImportHint(id)));
 
             }

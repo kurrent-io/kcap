@@ -127,4 +127,49 @@ public class ProfileRemovalTests {
         await Assert.That(result.Detail!).Contains(Path.Combine(TokensDir, "gone.json"));
         await Assert.That(ConfigMutator.LoadPure(ConfigPath).Profiles.ContainsKey("gone")).IsFalse();
     }
+
+    [Test]
+    public async Task A_profile_managed_settings_declare_is_refused_and_keeps_its_sign_in() {
+        await Seed();
+        Config.Manage("""{"profiles":{"gone":{"server_url":"https://gone.example"}}}""");
+        var store = AuthFixtures.NewTokenStore(Config.Root);
+        await store.SaveAsync("gone", Tokens("g"));
+
+        var result = await ProfileRemoval.RemoveAsync(Config.Root, store, "gone");
+
+        await Assert.That(result.Outcome).IsEqualTo(ProfileRemovalOutcome.Managed);
+        await Assert.That(ConfigMutator.LoadPure(ConfigPath).Profiles.ContainsKey("gone")).IsTrue();
+        await Assert.That(File.Exists(Path.Combine(TokensDir, "gone.json"))).IsTrue();
+    }
+
+    [Test]
+    public async Task A_profile_managed_settings_declare_without_values_is_refused_too() {
+        await Seed();
+        Config.Manage("""{"profiles":{"gone":{}}}""");
+        var store = AuthFixtures.NewTokenStore(Config.Root);
+        await store.SaveAsync("gone", Tokens("g"));
+
+        var result = await ProfileRemoval.RemoveAsync(Config.Root, store, "gone");
+
+        await Assert.That(result.Outcome).IsEqualTo(ProfileRemovalOutcome.Managed);
+        await Assert.That(File.Exists(Path.Combine(TokensDir, "gone.json"))).IsTrue();
+    }
+
+    /// A managed-only case-alias is a profile that stays listed, so on a case-folding filesystem it keeps the file.
+    [Test]
+    public async Task A_managed_case_alias_keeps_the_token_file_where_the_filesystem_folds_case() {
+        await ConfigMutator.MutateAsync(Config.Root, c => c with {
+            ActiveProfile = "default",
+            Profiles = new Dictionary<string, Profile> { ["default"] = new(), ["acme"] = new() { ServerUrl = "https://acme.example" } }
+        });
+        Config.Manage("""{"profiles":{"Acme":{"server_url":"https://acme.example"}}}""");
+        var store = AuthFixtures.NewTokenStore(Config.Root);
+        await store.SaveAsync("acme", Tokens("a"));
+        var foldsCase = File.Exists(Path.Combine(TokensDir, "ACME.json"));
+
+        var result = await ProfileRemoval.RemoveAsync(Config.Root, store, "acme");
+
+        await Assert.That(result.Outcome).IsEqualTo(ProfileRemovalOutcome.Removed);
+        await Assert.That(File.Exists(Path.Combine(TokensDir, "acme.json"))).IsEqualTo(foldsCase);
+    }
 }

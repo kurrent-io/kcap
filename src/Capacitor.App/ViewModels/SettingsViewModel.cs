@@ -19,6 +19,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     readonly Func<string, CancellationToken, Task<bool>> _targetRunning;
     readonly Func<MutationRequest, CancellationToken, Task<MutationOutcome>> _runMutation;
     readonly Func<CancellationToken, Task<MutationOutcome?>>? _moveToWindowsService;
+    readonly Func<bool>? _localServerInstalled;
     readonly Func<LifecyclePrompt, CancellationToken, Task<bool>> _confirm;
     readonly Func<CancellationToken, Task<bool>> _relaunch;
     readonly bool _canRenameOnPlatform;
@@ -32,6 +33,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     readonly BackgroundIntelligenceSettingsViewModel? _intelligence;
     AttachStatus _status = new(AttachState.Connecting, null, null);
     DaemonStatusDto? _snapshot;
+    const string ManagedByOrganization = "Your organization manages this setting.";
     int _savedCapacity;
     string _name;
     decimal? _capacity;
@@ -58,7 +60,8 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             IDesktopNotificationAccess? notificationAccess = null, ProfilesSettingsViewModel? profiles = null,
             Func<CancellationToken, Task<MutationOutcome?>>? moveToWindowsService = null,
             Func<CancellationToken, Task<ServiceSnapshot?>>? serviceStatus = null,
-            HarnessesSettingsViewModel? harnesses = null, CaptureSettingsViewModel? capture = null) {
+            HarnessesSettingsViewModel? harnesses = null, CaptureSettingsViewModel? capture = null,
+            Func<bool>? localServerInstalled = null) {
         Capture = capture ?? new CaptureSettingsViewModel(settings, appLifetime);
         Harnesses = harnesses;
         _settings = settings;
@@ -67,6 +70,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         _targetRunning = targetRunning;
         _runMutation = runMutation;
         _moveToWindowsService = moveToWindowsService;
+        _localServerInstalled = localServerInstalled;
         _confirm = confirm;
         _relaunch = relaunch;
         _canRenameOnPlatform = canRenameOnPlatform;
@@ -155,8 +159,14 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         await _autoResumeSaves.WaitAsync(CancellationToken.None);
         try {
             var value = Volatile.Read(ref _autoResume);
-            await _settings.SaveAutoResumeAsync(value, CancellationToken.None);
-            message = value == Volatile.Read(ref _autoResume) ? "Saved. The daemon reads this when it starts." : null;
+            if (_settings.Manages("daemon.auto_resume")) {
+                var managed = _settings.Load().AutoResume ?? true;
+                if (managed != value) this.RaiseAndSetIfChanged(ref _autoResume, managed, nameof(AutoResume));
+                message = ManagedByOrganization;
+            } else {
+                await _settings.SaveAutoResumeAsync(value, CancellationToken.None);
+                message = value == Volatile.Read(ref _autoResume) ? "Saved. The daemon reads this when it starts." : null;
+            }
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not save auto-resume: {ex.Message}");
             message = SettingsProfileStore.SaveFailureText(ex, "Could not save the setting. Try again.");
@@ -210,7 +220,10 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             }
         }
     }
+    /// The experimental features saved for this profile.
     public ExperimentalSettingsViewModel? Experimental { get; init; }
+    /// The desktop-only experimental features, saved once for the app.
+    public ExperimentalSettingsViewModel? AppExperimental { get; init; }
     public AboutSettingsViewModel? About { get; init; }
 
     /// What the OS calls the app that holds its notification switches.
@@ -343,6 +356,17 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         private set => this.RaiseAndSetIfChanged(ref field, value);
     }
 
+    public const string LocalServerRestartTitle = "Restarting the local server…";
+
+    public const string LocalServerRestartDetail =
+        "The local server is moving to the Windows service and restarts, so it is unavailable for about a minute. Approve the administrator prompt if Windows asks, then please wait.";
+
+    /// True while the move runs with a local server installed, which the move restarts.
+    public bool LocalServerRestarting {
+        get;
+        private set => this.RaiseAndSetIfChanged(ref field, value);
+    }
+
     async Task LoadWindowsServiceOfferAsync(Func<CancellationToken, Task<ServiceSnapshot?>> serviceStatus) {
         ServiceSnapshot? snap;
         try {
@@ -364,7 +388,9 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             var resumes = _status.Capabilities?.Contains(DaemonLifecycleController.ResumeCapability) == true;
             var disclosure = DaemonLifecycleController.WindowsServiceDisclosure(_snapshot?.Daemon.ActiveAgents ?? 0, resumes);
             if (!await _confirm(new LifecyclePrompt(LifecyclePrompt.KindWindowsService, null, null, false, disclosure), _lifetime.Token)) return;
+            var restartsLocalServer = _localServerInstalled is { } installed && await Task.Run(installed, _lifetime.Token);
             WindowsServiceMessage = "Waiting for administrator approval…";
+            LocalServerRestarting = restartsLocalServer;
             var outcome = await _moveToWindowsService!(_lifetime.Token);
             WindowsServiceMessage = outcome switch {
                 MutationOutcome.Succeeded or MutationOutcome.SucceededAfterTimeout => "The daemon now runs under the kcap Windows service.",
@@ -379,7 +405,10 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not install the Windows service: {ex.Message}");
             WindowsServiceMessage = "Could not install the Windows service. Try again.";
-        } finally { IsBusy = false; }
+        } finally {
+            LocalServerRestarting = false;
+            IsBusy = false;
+        }
     }
 
     async Task SaveAsync() {
@@ -388,6 +417,11 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         IsBusy = true;
         Message = null;
         try {
+            if (_settings.Manages("daemon.max_agents")) {
+                Capacity = _savedCapacity = _settings.Load().MaxAgents ?? DaemonSettings.DefaultMaxAgents;
+                Message  = ManagedByOrganization;
+                return;
+            }
             await _settings.SaveCapacityAsync(capacity, _lifetime.Token);
             _savedCapacity = capacity;
             if (_status.State != AttachState.Connected) {
@@ -397,8 +431,10 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             } else {
                 try {
                     var ack = await _ops.PutDaemonSettingsAsync(new DaemonSettingsPutDto(capacity), _lifetime.Token);
+                    if (ack is { Reason: DaemonSettingsReasons.Managed, MaxAgents: { } held }) Capacity = _savedCapacity = held;
                     Message = ack switch {
                         { Ok: true } when ack.MaxAgents == capacity => "Saved and applied to the running daemon.",
+                        { Reason: DaemonSettingsReasons.Managed } => ManagedByOrganization,
                         { Reason: DaemonSettingsReasons.InvalidMaxAgents } => "Saved, but the running daemon rejected this capacity. Choose another value and save again.",
                         _ => "Saved. The running daemon did not apply the capacity. Restart the daemon to apply it.",
                     };
@@ -566,6 +602,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         Privacy?.Dispose();
         Intelligence?.Dispose();
         Experimental?.Dispose();
+        AppExperimental?.Dispose();
         About?.Dispose();
         _lifetime.Dispose();
     }

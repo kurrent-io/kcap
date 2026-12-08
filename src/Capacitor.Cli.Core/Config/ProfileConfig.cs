@@ -53,6 +53,11 @@ public record ProfileConfig {
     /// no entry for.</summary>
     [JsonIgnore]
     public Profile? Active => Profiles.GetValueOrDefault(ActiveName);
+
+    /// <summary>The managed settings already laid over this config — <see cref="ManagedSettings.None"/>
+    /// for one read straight from the user's file.</summary>
+    [JsonIgnore]
+    public ManagedSettings Managed { get; init; } = ManagedSettings.None;
 }
 
 public record CwdRemap {
@@ -64,6 +69,11 @@ public record CwdRemap {
 }
 
 public record Profile {
+    /// <summary>The keys of this profile device management sets — empty for a profile read straight
+    /// from the user's file.</summary>
+    [JsonIgnore]
+    public ManagedProfileKeys ManagedKeys { get; init; } = ManagedProfileKeys.None;
+
     [JsonPropertyName("server_url")]
     public string? ServerUrl { get; init; }
 
@@ -144,13 +154,28 @@ public record Profile {
     /// in the spawn environment for headless agent CLIs (title generation,
     /// summaries, judges). Default <c>false</c> scrubs them so subscription
     /// auth (claude.ai / ChatGPT account) is used instead.
-    /// Override at runtime with <c>KCAP_USE_PROVIDER_API_KEY=1</c>.
+    /// Override at runtime with <c>KCAP_USE_PROVIDER_API_KEY=1</c>, unless device management sets it.
     /// </summary>
     [JsonPropertyName("use_provider_api_key")]
     public bool UseProviderApiKey { get; init; }
 
     [JsonPropertyName("update_check")]
     public bool UpdateCheck { get; init; } = true;
+
+    /// <summary>Whether usage data is shared — read only from managed settings. The user's own choice
+    /// is machine-wide in <c>telemetry.json</c>, so switching profiles can never re-enable it.</summary>
+    [JsonPropertyName("telemetry")]
+    public bool? Telemetry { get; init; }
+
+    /// <summary>Whether setup installs the global git hook that records commits. Null means yes;
+    /// false means setup leaves it out and removes one it finds.</summary>
+    [JsonPropertyName("git_hook")]
+    public bool? GitHook { get; init; }
+
+    /// <summary>Whether setup imports this machine's past sessions. Null means setup asks; true imports
+    /// them without asking; false never imports them.</summary>
+    [JsonPropertyName("import_past_sessions")]
+    public bool? ImportPastSessions { get; init; }
 
     [JsonPropertyName("update_channel")]
     public string UpdateChannel { get; init; } = "latest";

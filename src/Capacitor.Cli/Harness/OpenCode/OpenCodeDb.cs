@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using Capacitor.Cli.Commands;
+using Capacitor.Cli.Sqlite;
 using Capacitor.Models.Transcripts.Harness.OpenCode;
 using Microsoft.Data.Sqlite;
 
@@ -19,9 +19,8 @@ internal sealed record OpenCodeSessionRow(
     long?   TimeUpdated);
 
 /// <summary>
-/// Read-only reader over OpenCode's SQLite db (<c>~/.local/share/opencode/opencode.db</c>).
-/// Lives in the CLI project (not Core) so the Microsoft.Data.Sqlite native bundle
-/// never reaches the AOT-published daemon. Opened read-only, WAL-tolerant.
+/// Read-only reader over OpenCode's SQLite db (<c>~/.local/share/opencode/opencode.db</c>), for import only.
+/// Opened read-only, so a live writer's WAL is read rather than refused.
 ///
 /// <para>Reconstructs the live plugin's lines from both schemas one db can hold. A v1 message
 /// (<c>session</c>, <c>message</c>, <c>part</c>) is its <c>{info,parts}</c> line, with each row's key
@@ -34,9 +33,7 @@ internal sealed record OpenCodeSessionRow(
 internal sealed class OpenCodeDb : IDisposable {
     readonly SqliteConnection _conn;
 
-    // Install the on-demand native-SQLite resolver before SqliteConnection's static ctor
-    // runs its first e_sqlite3 P/Invoke. A static ctor on this type is guaranteed to run
-    // before the instance ctor body references SqliteConnection below.
+    // Runs before the instance ctor's first SqliteConnection, and so before the bundle's first e_sqlite3 P/Invoke.
     static OpenCodeDb() => SqliteNativeResolver.Register();
 
     readonly bool _v1;

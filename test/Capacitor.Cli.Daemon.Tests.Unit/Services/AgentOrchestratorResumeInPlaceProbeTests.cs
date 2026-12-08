@@ -96,6 +96,7 @@ public class AgentOrchestratorResumeInPlaceProbeTests {
 
     [Test]
     public async Task A_store_whose_link_was_retargeted_is_refused() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         var target = Tmp.CreateDir("claude-target");
         var link   = Tmp.PathTo("claude-link");
         Directory.CreateSymbolicLink(link, target);

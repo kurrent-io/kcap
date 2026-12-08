@@ -7,9 +7,11 @@ using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
+using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Resume;
 using Capacitor.Cli.Daemon.Harness.Claude;
+using Capacitor.Cli.Daemon.Harness.Cursor;
 using Microsoft.Extensions.Logging;
 
 namespace Capacitor.Cli.Daemon.Services;
@@ -83,7 +85,7 @@ internal partial class AgentOrchestrator {
             .OrderBy(p => p.CreatedAt)
             .ThenBy(p => p.Id, StringComparer.Ordinal)
             .Select(p => new PendingLaunchDto(
-                p.Id, p.Vendor ?? "", p.RepoPath, p.Title, p.CreatedAt, p.ActivityClock.LaunchStage, KindText(p.Kind)))];
+                p.Id, p.Vendor ?? "", p.RepoPath, p.Title, p.CreatedAt, p.ActivityClock.LaunchStage, KindText(p.Kind), p.KcapSessionId))];
 
     /// <summary>Whether any agent is running or starting, as one observation: an admitted launch still before its
     /// runtime starts (consent, worktree, attachments), a pending one, or a published one. A launch is admitted before
@@ -198,7 +200,8 @@ internal partial class AgentOrchestrator {
                 AccountDirectory: a.Account?.Directory, AccountId: a.Account?.AccountId, AccountLabel: CurrentAccountLabel(a.Account?.AccountId, a.Account?.Label),
                 TurnAttested: a is { Status: "Running", ActivityClock.TurnAttested: true },
                 IsPrivate: a.IsPrivate,
-                LaunchPromptUnconfirmed: a is { Status: "Running", Runtime.LaunchPromptUnconfirmed: true }))];
+                LaunchPromptUnconfirmed: a is { Status: "Running", Runtime.LaunchPromptUnconfirmed: true },
+                KcapSessionId: a.KcapSessionId))];
 
     /// The checkout is resolved as the live agent's is, so a row keeps its rail group across the handoff.
     AgentStatusDto LedgerStatusRow(ResumeLedgerEntry entry, string status) {
@@ -215,8 +218,10 @@ internal partial class AgentOrchestrator {
             SessionId: entry.SessionId,
             Branch: string.IsNullOrWhiteSpace(worktree.Branch) ? null : worktree.Branch,
             TranscriptFormat: entry.TranscriptFormat,
+            TranscriptPath: entry.TranscriptPath,
             Interruption: entry.State == ResumeState.Interrupted ? entry.LastError : null,
-            AccountDirectory: entry.Launch.AccountDirectory, AccountId: entry.Launch.AccountId, AccountLabel: CurrentAccountLabel(entry.Launch.AccountId, entry.Launch.AccountLabel));
+            AccountDirectory: entry.Launch.AccountDirectory, AccountId: entry.Launch.AccountId, AccountLabel: CurrentAccountLabel(entry.Launch.AccountId, entry.Launch.AccountLabel),
+            KcapSessionId: entry.KcapSessionId);
     }
 
     /// <summary>
@@ -842,9 +847,10 @@ internal partial class AgentOrchestrator {
             .Any(directory => directory is not null && PathComparison.Equal(CanonicalPath.Resolve(directory), project));
 
     /// <summary>A terminal session's hook handing over a source. Refused unless the hook resolved this daemon's own
-    /// profile, server and directories, the session's Claude process is running, and the transcript is that session's
-    /// under the Claude projects the hook resolved, which are this daemon's own or a registered account's. The hook then
-    /// starts a watcher, as it does for any source the daemon won't take.</summary>
+    /// profile, server and directories, the session's agent process is running, and the transcript is that session's:
+    /// a Claude one under the Claude projects the hook resolved, which are this daemon's own or a registered account's, and
+    /// a Cursor one under this daemon's own Cursor projects. The hook then starts a watcher, as it does for any source the
+    /// daemon won't take.</summary>
     public async Task HandleLocalRecordTerminalSourceAsync(string payload, Stream stream, CancellationToken ct) {
         RecordTerminalSourceDto? source = null;
 
@@ -866,16 +872,18 @@ internal partial class AgentOrchestrator {
     // The record's types say nothing of what came over the socket: a field sent as null arrives as null.
     static bool IsComplete(RecordTerminalSourceDto source) =>
         source.ProcessId > 1
-     && new[] { source.SessionId, source.TranscriptPath, source.Vendor, source.Profile, source.ServerUrl, source.ConfigDir, source.WatcherDir, source.ClaudeHome, source.ProcessToken }
-            .All(field => !string.IsNullOrEmpty(field));
+     && new[] { source.SessionId, source.TranscriptPath, source.Vendor, source.Profile, source.ServerUrl, source.ConfigDir, source.WatcherDir, source.ProcessToken }
+            .All(field => !string.IsNullOrEmpty(field))
+     && (!IsClaude(source.Vendor) || !string.IsNullOrEmpty(source.ClaudeHome));
 
     // There is no agent to tie the source to. The socket is the user's own, so whoever asks could start a watcher on any
     // file; what is checked here is that this daemon records what that hook's watcher would have, to the same server, under
-    // the same claims and disable markers, and reads the session's transcript where Claude keeps it, with its links followed.
+    // the same claims and disable markers, and reads the session's transcript where its vendor keeps it, with its links followed.
     async Task<string> RecordTerminalSourceAsync(RecordTerminalSourceDto source, CancellationToken ct) {
-        if (_recorder is not { } recorder || !IsClaude(source.Vendor) || SessionIds.Canonical(source.SessionId) is not { } session) return RecordingIpc.Refused;
+        if (_recorder is not { } recorder || TerminalVendor(source) is not { } vendor || SessionIds.Canonical(source.SessionId) is not { } session)
+            return RecordingIpc.Refused;
 
-        var handed = new RecordedSource(null, session, SessionIds.Canonical(source.SubagentId), source.TranscriptPath, "claude", source.Cwd, source.SkipTitle);
+        var handed = new RecordedSource(null, session, SessionIds.Canonical(source.SubagentId), source.TranscriptPath, vendor, source.Cwd, source.SkipTitle);
 
         // Ahead of what this daemon holds: a hook on another profile goes to another server, which a recorder here never reaches.
         if (TerminalRefusal(source) is { } refusal) return RefuseTerminal(handed.Key, refusal);
@@ -888,14 +896,27 @@ internal partial class AgentOrchestrator {
         if (recorder.Undecided) return RecordingIpc.NotYet;
         if (!recorder.Enabled) return RecordingIpc.Refused;
 
-        if (HandedTranscript.Locate(source.TranscriptPath, session, source.SubagentId, new ClaudePaths(_config.Home, source.ClaudeHome).Projects) is not { } transcript)
-            return RefuseTerminal(handed.Key, "it is not a transcript of that session under the Claude projects the hook resolved");
+        if (TerminalTranscript(source, vendor, session) is not { } transcript)
+            return RefuseTerminal(handed.Key, vendor == "claude"
+                ? "it is not a transcript of that session under the Claude projects the hook resolved"
+                : "it is not a transcript of that session under this daemon's Cursor projects");
 
         var process = new ProcessIncarnation(source.ProcessId, source.ProcessToken);
-        if (recorder.HasExited(process)) return RefuseTerminal(handed.Key, "its Claude process has exited");
+        if (recorder.HasExited(process)) return RefuseTerminal(handed.Key, "its agent process has exited");
 
-        return await recorder.TryRecordAsync(handed with { TranscriptPath = transcript.Path, Process = process }, ct) ? RecordingIpc.Recording : RecordingIpc.Refused;
+        return await recorder.TryRecordAsync(handed with { TranscriptPath = transcript, Process = process }, ct) ? RecordingIpc.Recording : RecordingIpc.Refused;
     }
+
+    // A Cursor subagent's transcript names nothing of its parent, so its source stays with a watcher.
+    static string? TerminalVendor(RecordTerminalSourceDto source) =>
+        IsClaude(source.Vendor) ? "claude"
+      : string.Equals(source.Vendor, "cursor", StringComparison.OrdinalIgnoreCase) && source.SubagentId is null ? "cursor"
+      : null;
+
+    string? TerminalTranscript(RecordTerminalSourceDto source, string vendor, string session) =>
+        vendor == "claude"
+            ? HandedTranscript.Locate(source.TranscriptPath, session, source.SubagentId, new ClaudePaths(_config.Home, source.ClaudeHome).Projects)?.Path
+            : CursorHandedTranscript.Locate(source.TranscriptPath, session, _harnesses.Of<CursorHarness>().Paths.ProjectsDir);
 
     string? TerminalRefusal(RecordTerminalSourceDto source) {
         if (source.Profile != _config.ProfileNameOrNull) return $"the hook runs under profile {source.Profile}, and this daemon serves {_config.ProfileNameOrNull}";
@@ -907,7 +928,11 @@ internal partial class AgentOrchestrator {
 
         if (!SameDirectory(source.WatcherDir, WatcherPaths.FromEnvironment(_config.ConfigRoot).Directory)) return "the hook keeps its claims in another directory";
 
-        return ClaudeHomes().Any(home => SameDirectory(source.ClaudeHome, home)) ? null : "the hook reads a Claude directory that is neither this daemon's nor a registered account's";
+        if (!IsClaude(source.Vendor)) return null;
+
+        return source.ClaudeHome is { } claudeHome && ClaudeHomes().Any(home => SameDirectory(claudeHome, home))
+            ? null
+            : "the hook reads a Claude directory that is neither this daemon's nor a registered account's";
     }
 
     // Where this daemon would read a Claude transcript itself: its own Claude directory and each registered account's.

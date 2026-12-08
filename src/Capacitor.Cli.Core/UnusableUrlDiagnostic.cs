@@ -12,6 +12,9 @@ public enum UrlSource {
 
     /// <summary>A profile's <c>server_url</c>, however that profile was selected.</summary>
     Profile,
+
+    /// <summary>A profile's <c>server_url</c> set by device management, which outranks every other input.</summary>
+    Managed,
 }
 
 /// <summary>
@@ -57,6 +60,8 @@ public static class UnusableUrlDiagnostic {
                                       "Pass --server-url https://<host>."),
             UrlSource.Environment => (ProfileOverrides.UrlVar,
                                       $"Set {ProfileOverrides.UrlVar} to https://<host>, or unset it to use the configured profile."),
+            UrlSource.Managed     => ("managed server_url",
+                                      "Ask your administrator to correct server_url in kcap's managed settings."),
             _                     => ("server_url",
                                       "Run: kcap config set server_url https://<host>"),
         };

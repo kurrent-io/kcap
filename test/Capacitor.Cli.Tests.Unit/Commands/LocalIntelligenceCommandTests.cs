@@ -80,6 +80,33 @@ public class LocalIntelligenceCommandTests {
         await Assert.That(server.LogEntries.Single().RequestMessage.Body).Contains("\"api_key\":\"co-key\"");
     }
 
+    /// <summary>An on-premises Cohere authenticates at its network boundary: no key is asked for, and none is sent unless
+    /// its variable holds one</summary>
+    [Test]
+    [Arguments(null, "\"api_key\":null")]
+    [Arguments("co-key", "\"api_key\":\"co-key\"")]
+    public async Task Cohere_on_its_own_endpoint_posts_it_with_an_optional_key(string? key, string sentKey) {
+        using var server = Serve(200, Applied);
+        using var _ = ConsoleOutput.StartCapture();
+
+        var exit = await Command(server.Url, name => name == "COHERE_API_KEY" ? key : null)
+            .HandleAsync(["local", "intelligence", "cohere", "--base-url", "https://cohere.internal", "--json"]);
+
+        await Assert.That(exit).IsEqualTo(0);
+        var body = server.LogEntries.Single().RequestMessage.Body;
+        await Assert.That(body).Contains("\"base_url\":\"https://cohere.internal\"");
+        await Assert.That(body).Contains(sentKey);
+    }
+
+    [Test]
+    public async Task Status_names_cohere_s_own_endpoint() {
+        var settings = new Capacitor.Cli.Core.Setup.Intelligence.IntelligenceSettings(
+            "provider", null, "cohere", "command-r", true, false, 300, false, ["titles"], "https://cohere.internal");
+
+        await Assert.That(LocalIntelligenceCommand.Summary(settings).First())
+            .IsEqualTo("Background intelligence: cohere (command-r), at https://cohere.internal.");
+    }
+
     [Test]
     public async Task A_provider_without_its_key_under_json_is_refused_before_any_request() {
         using var server = Serve(200, Applied);

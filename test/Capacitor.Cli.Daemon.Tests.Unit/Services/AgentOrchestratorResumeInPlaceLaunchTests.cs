@@ -33,6 +33,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         public int?   ExitWith           { get; init; }
         public TimeSpan StartDelay       { get; init; }
         public bool     Unkillable       { get; init; }
+        public Task?    TerminateHold    { get; init; }
 
         public RuntimeStartContext? Context    { get; private set; }
         public FakeAcpRuntime?      AcpRuntime { get; private set; }
@@ -55,7 +56,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
             }
 
             PtyRuntime = new FakeHostedAgentRuntime(Vendor, emitsTerminalOutput: true) {
-                ExitCode = ExitWith ?? 0, IgnoresTerminate = Unkillable,
+                ExitCode = ExitWith ?? 0, IgnoresTerminate = Unkillable, TerminateHold = TerminateHold,
                 // A pid no real process can have, so cleanup's own liveness check never reaches one.
                 Pid = Unkillable ? int.MaxValue : 0, StartIdentity = Unkillable ? "test-identity" : null,
             };
@@ -242,6 +243,24 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
         await Assert.That(File.Exists(Path.Combine(f.Checkout, "work.txt"))).IsTrue();
     }
 
+    /// <summary>The retired runtime's exit is handled before the kill returns, so the exit path judges a process that
+    /// died moments after it started. The resume has already claimed the failure, so its reason is the only one sent.</summary>
+    [Test]
+    public async Task A_retired_agent_whose_exit_is_handled_first_is_reported_once() {
+        var unregistered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var factory      = new LoadableFactory("claude") { StartDelay = TimeSpan.FromMilliseconds(400), TerminateHold = unregistered.Task };
+        var server = new CaptureServerConnection {
+            RenewHandoff        = (_, _) => Task.FromResult(factory.Starts == 0),
+            OnAgentUnregistered = () => unregistered.TrySetResult(),
+        };
+        await using var f = new Fixture(Tmp, factory, server, readiness: TimeSpan.FromSeconds(5));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+
+        await Assert.That(unregistered.Task.IsCompleted).IsTrue();
+        await Assert.That(f.Failures()).IsEquivalentTo([$"{ResumeInPlaceRefusals.Failed}: source_lease_lost"]);
+    }
+
     /// <summary>A lease lost while the readiness window runs, after the agent started, still fails the resume.</summary>
     [Test]
     public async Task A_lease_lost_during_readiness_retires_the_agent() {
@@ -284,6 +303,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
     /// recorded under a symlink to it, whatever the default.</summary>
     [Test]
     public async Task Consent_judges_where_a_symlinked_directory_resolves() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         var link   = Tmp.PathTo("link");
         var policy = Tmp.CreateDir("consent");
         var store  = new LaunchConsentStore(policy, Microsoft.Extensions.Logging.Abstractions.NullLogger.Instance, TimeProvider.System);
@@ -459,6 +479,7 @@ public class AgentOrchestratorResumeInPlaceLaunchTests {
     /// symlink the session recorded, which could have been retargeted meanwhile.</summary>
     [Test]
     public async Task A_symlinked_directory_runs_where_it_resolves() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         await using var f = new Fixture(Tmp, new LoadableFactory("claude"));
         var link = Tmp.PathTo("link");
         Directory.CreateSymbolicLink(link, f.Checkout);

@@ -28,6 +28,9 @@ sealed class CaptureServerConnection : ServerConnection {
     internal override string?                               CurrentConnectionId => ConnectionIdForTest;
     readonly List<(string AgentId, string Reason)> _launchFailedCalls = [];
 
+    /// <summary>The details each <see cref="LaunchFailedAsync"/> carried, in call order.</summary>
+    public List<(string AgentId, string? Details)> LaunchFailedDetails { get; } = [];
+
     /// <summary>A snapshot: the orchestrator reports a failed launch from its own tasks, so a test
     /// reading this while an agent is still winding down must not enumerate a list being appended.</summary>
     public IReadOnlyList<(string AgentId, string Reason)> LaunchFailedCalls {
@@ -147,8 +150,8 @@ sealed class CaptureServerConnection : ServerConnection {
         return EndHandoff?.Invoke(token) ?? Task.CompletedTask;
     }
 
-    public override async Task LaunchFailedAsync(string agentId, string reason) {
-        lock (_launchFailedCalls) _launchFailedCalls.Add((agentId, reason));
+    public override async Task LaunchFailedAsync(string agentId, string reason, string? details = null) {
+        lock (_launchFailedCalls) { _launchFailedCalls.Add((agentId, reason)); LaunchFailedDetails.Add((agentId, details)); }
         LaunchFailedEntered?.TrySetResult();
 
         if (LaunchFailedGate is { } gate) await gate.Task.ConfigureAwait(false);
@@ -214,6 +217,7 @@ sealed class CaptureServerConnection : ServerConnection {
 
     /// <summary>The start title echoed on each registration, in call order.</summary>
     public List<(string AgentId, AgentStartTitle? Title)> AgentRegisteredTitles { get; } = [];
+    public List<(string AgentId, string? KcapSessionId)> AgentRegisteredKcapSessionIds { get; } = [];
 
     /// <summary>The agent each registration says it continues, in call order.</summary>
     public List<(string AgentId, string? ContinuesAgentId)> AgentRegisteredContinues { get; } = [];
@@ -229,12 +233,13 @@ sealed class CaptureServerConnection : ServerConnection {
         string? sandboxPolicy = null, string? approvalPolicy = null, string? permissionPreset = null,
         string? runtimeTransport = null, string? vendor = null, AgentStartTitle? title = null, string? continuesAgentId = null,
         string? accountDirectory = null, string? accountId = null, string? accountLabel = null,
-        string? resumedSessionId = null, bool resumeFirstAnnounce = false) {
+        string? resumedSessionId = null, bool resumeFirstAnnounce = false, string? kcapSessionId = null) {
         AgentRegisteredCallCount++;
         lock (AgentRegisteredRepoPaths) AgentRegisteredRepoPaths.Add((agentId, repoPath));
         lock (AgentRegisteredContinues) AgentRegisteredContinues.Add((agentId, continuesAgentId));
         lock (AgentRegisteredResumes) AgentRegisteredResumes.Add((agentId, resumedSessionId, resumeFirstAnnounce));
         lock (AgentRegisteredTitles) AgentRegisteredTitles.Add((agentId, title));
+        lock (AgentRegisteredKcapSessionIds) AgentRegisteredKcapSessionIds.Add((agentId, kcapSessionId));
         lock (AcpCallOrder) AcpCallOrder.Add($"register:{agentId}");
         lock (AgentRegisteredCalls) AgentRegisteredCalls.Add((agentId, model));
         lock (AgentRegisteredPostures) AgentRegisteredPostures.Add((agentId, sandboxPolicy, approvalPolicy));

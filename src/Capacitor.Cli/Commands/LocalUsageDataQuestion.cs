@@ -20,7 +20,7 @@ static class LocalUsageDataQuestion {
     /// <summary>No choice saved and nothing else deciding: an environment variable, a dev build or CI. A choice that
     /// cannot be read is not asked again: it may be an opt-out.</summary>
     public static bool Due(ConfigRoot config, TelemetryHost host) =>
-        Due(TelemetryState.TryRead(config), TelemetrySettings.Resolve(null, host, UnsavedConsent.Withhold));
+        Due(TelemetryState.TryRead(config), TelemetrySettings.Resolve(config, null, host, UnsavedConsent.Withhold));
 
     internal static bool Due(TelemetryStateFile? saved, TelemetryDecision unsaved) =>
         saved is { Enabled: null } && unsaved.Reason == TelemetrySettings.LocalReason;

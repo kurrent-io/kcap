@@ -38,22 +38,25 @@ sealed record MuseHookConnection(string? ConfigDir, string? ServerUrl, string? P
     }
 
     public ConfigRoot ConfigRootOr(Func<ConfigRoot> fromEnvironment) =>
-        ConfigDir is { } dir ? new ConfigRoot(dir) : fromEnvironment();
+        ConfigDir is { } dir ? new ConfigRoot(dir, ManagedSource.System) : fromEnvironment();
 
     public ProfileOverrides Apply(ProfileOverrides fromEnvironment) =>
         fromEnvironment with { Url = ServerUrl ?? fromEnvironment.Url, Profile = Profile ?? fromEnvironment.Profile };
 
     /// <summary>A URL outranks a profile and drops its credential. When the marker pins both, the URL stays
-    /// the destination and the profile still supplies the credential.</summary>
+    /// the destination and the profile still supplies the credential. A profile device management selects
+    /// is never swapped for the marker's.</summary>
     public ProfileContext Bind(ProfileContext resolved) =>
-        Profile is { } name && ServerUrl is not null && resolved.Snapshot.Profiles.TryGetValue(name, out var profile)
+        Profile is { } name && ServerUrl is not null && resolved.Snapshot.Managed.ActiveProfile is null
+     && resolved.Snapshot.Profiles.TryGetValue(name, out var profile)
             ? new(resolved.Resolution with { ProfileName = name, Profile = profile }, resolved.Snapshot)
             : resolved;
 
     /// <summary>Set when the marker's profile is gone: the credential would fall back to the active
-    /// profile's and record the session under another user, so the hook must not post or spool.</summary>
+    /// profile's and record the session under another user, so the hook must not post or spool. A profile device
+    /// management selects is the one used either way, so the marker's does not matter then.</summary>
     public string? MissingProfileWarning(ProfileContext resolved) =>
-        Profile is { } name && !resolved.Snapshot.Profiles.ContainsKey(name)
+        Profile is { } name && resolved.Snapshot.Managed.ActiveProfile is null && !resolved.Snapshot.Profiles.ContainsKey(name)
             ? $"[kcap] muse hook skipped: profile '{name}', which this session was started under, no longer exists."
             : null;
 

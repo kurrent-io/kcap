@@ -4,10 +4,10 @@ using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Cursor;
 using Capacitor.Cli.Core.Harness.Titles;
 using Capacitor.Cli.Core.Http;
-using Capacitor.Cli.Harness.Antigravity;
-using Capacitor.Cli.Harness.Cursor;
 using Capacitor.Cli.Harness.Grok;
 using Capacitor.Cli.Recording;
+using Capacitor.Cli.Sqlite;
+using Capacitor.Cli.Sqlite.Harness.Antigravity;
 
 namespace Capacitor.Cli.Commands;
 
@@ -38,11 +38,8 @@ sealed class WatchRecorderHost(
     public Task<bool> FinishGrokChildAsync(string sessionId, string parentTranscript, string childSessionId, string? agentType) =>
         new GrokSubagentTeardown(profiles, http, watchers, time).FinishAsync(sessionId, parentTranscript, childSessionId, agentType);
 
-    public IHarnessTitleStore? OpenSqliteTitleStore(string vendor, string transcriptPath) => vendor switch {
-        "antigravity" => AntigravitySummaryTitle.ForTranscript(transcriptPath),
-        "cursor"      => CursorComposerTitle.ForTranscript(harnesses.Of<CursorHarness>().Paths, transcriptPath),
-        _             => null,
-    };
+    public IHarnessTitleStore? OpenSqliteTitleStore(string vendor, string transcriptPath) =>
+        SqliteTitleStores.For(vendor, transcriptPath, harnesses.Of<CursorHarness>().Paths);
 
     public IReadOnlyList<(long Idx, string Line)> ReadAntigravityUsage(string dbPath, long afterIdx, string? createdAt) =>
         AntigravityGenMetadataDb.ReadUsageLines(dbPath, afterIdx, createdAt);

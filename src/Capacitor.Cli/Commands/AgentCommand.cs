@@ -372,8 +372,17 @@ internal sealed class AgentCommand(
         }
 
         // Each confirmed id is sent on its own: an empty StopV2 id would expand to the daemon's
-        // current set, including agents started after the confirmation.
-        var results = await Task.WhenAll(targets.Select(id => SendStopAsync(sock, id, name, force, missingIsStopped: all, steered)));
+        // current set, including agents started after the confirmation. The stops run at once, and
+        // the console's writers need not be thread-safe, so each stop's lines are written under one lock.
+        var gate = new Lock();
+        var results = await Task.WhenAll(targets.Select(async id => {
+            var (code, lines) = await SendStopAsync(sock, id, name, force, missingIsStopped: all, steered);
+            lock (gate) {
+                foreach (var (line, error) in lines) (error ? console.Error : console.Out).WriteLine(line);
+            }
+
+            return code;
+        }));
 
         return results.Any(code => code != 0) ? 1 : 0;
     }
@@ -397,9 +406,11 @@ internal sealed class AgentCommand(
         })];
     }
 
+    /// <summary>Sends one stop and returns the lines that report it, each flagged when it goes to stderr. It
+    /// writes nothing itself: several run at once.</summary>
     /// <param name="steered">Ids of attached sessions, which the daemon steers but doesn't host: stopping one
     /// disconnects steering and leaves its process alone, so it never reads as stopped.</param>
-    async Task<int> SendStopAsync(
+    static async Task<(int Code, IReadOnlyList<(string Line, bool Error)> Lines)> SendStopAsync(
             string sock, string agentId, string daemonName, bool force, bool missingIsStopped, IReadOnlySet<string> steered) {
         try {
             using var socket = new Socket(AddressFamily.Unix, SocketType.Stream, ProtocolType.Unspecified);
@@ -412,41 +423,29 @@ internal sealed class AgentCommand(
             switch (resp?.Type) {
                 case FrameType.StopAck:
                     var outcomes = ReadStopAck(resp.Text, agentId, missingIsStopped);
-                    if (outcomes.Count == 0) { console.Out.WriteLine("No agents."); return 0; }
+                    if (outcomes.Count == 0) return (0, [("No agents.", false)]);
 
-                    foreach (var (id, outcome) in outcomes) {
-                        var (line, error) = StopLine(outcome, id, steered.Contains(id));
-                        (error ? console.Error : console.Out).WriteLine(line);
-                    }
+                    var lines = outcomes.Select(o => StopLine(o.Outcome, o.Id, steered.Contains(o.Id))).ToList();
 
                     var skipped = outcomes.Count(o => o.Outcome == StopAckOutcome.Skipped && !steered.Contains(o.Id));
                     if (skipped > 0)
-                        console.Out.WriteLine($"{skipped} review agent(s) left running — pass --force to stop them.");
+                        lines.Add(($"{skipped} review agent(s) left running — pass --force to stop them.", false));
 
-                    return outcomes.Any(o => o.Outcome.IsFailure()) ? 1 : 0;
+                    return (outcomes.Any(o => o.Outcome.IsFailure()) ? 1 : 0, lines);
                 case FrameType.Error:
-                    await console.Error.WriteLineAsync($"kcap: {resp.Text}");
-
-                    return 1;
+                    return (1, [($"kcap: {resp.Text}", true)]);
                 case null:
                     // An older daemon can't decode frame type 10 (StopV2): it faults before its
                     // frame switch and closes without replying, so we see a clean EOF. `--force`
                     // here is the restart flag, not the stop flag — this daemon is guaranteed
                     // busy since the stop it never understood never ran, so `restart` needs its
                     // own override to proceed.
-                    await console.Error.WriteLineAsync(
-                        $"kcap: this daemon is too old for `agent stop` — restart it with `kcap daemon restart --force --name {daemonName}`");
-
-                    return 1;
+                    return (1, [($"kcap: this daemon is too old for `agent stop` — restart it with `kcap daemon restart --force --name {daemonName}`", true)]);
                 default:
-                    await console.Error.WriteLineAsync($"kcap: unexpected daemon response to stop ({resp.Type})");
-
-                    return 1;
+                    return (1, [($"kcap: unexpected daemon response to stop ({resp.Type})", true)]);
             }
         } catch (Exception ex) when (ex is SocketException or IOException) {
-            await console.Error.WriteLineAsync($"kcap: cannot reach daemon: {ex.Message}");
-
-            return 1;
+            return (1, [($"kcap: cannot reach daemon: {ex.Message}", true)]);
         }
     }
 

@@ -33,7 +33,7 @@ public interface IRecorderHost {
     Task<bool> FinishGrokChildAsync(string sessionId, string parentTranscript, string childSessionId, string? agentType);
 
     /// <summary>The store for a vendor that keeps a session's title in a SQLite database. This assembly can't read
-    /// one itself: the AOT daemon references it, and SQLite's native bundle must never reach that binary.</summary>
+    /// one itself: the daemon references it, and only its host knows which SQLite engine that binary may load.</summary>
     IHarnessTitleStore? OpenSqliteTitleStore(string vendor, string transcriptPath);
 
     /// <summary>Usage rows of an Antigravity conversation database after row <paramref name="afterIdx"/>.</summary>

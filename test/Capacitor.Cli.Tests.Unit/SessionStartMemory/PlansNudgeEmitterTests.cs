@@ -17,7 +17,7 @@ public class PlansNudgeEmitterTests {
     }
 
     [Test]
-    public async Task Build_is_two_sentences_naming_the_four_tools_and_the_session_id() {
+    public async Task Build_says_what_a_plan_is_for_and_names_the_tools_and_the_session_id() {
         var nudge = PlansNudgeEmitter.Build("s1")!;
 
         await Assert.That(nudge).StartsWith("## Plans\n");
@@ -27,9 +27,9 @@ public class PlansNudgeEmitterTests {
         await Assert.That(nudge).Contains("get_plan");
         await Assert.That(nudge).Contains("`s1`");
 
-        var body = nudge["## Plans\n".Length..];
-        await Assert.That(body.Split(". ").Length).IsEqualTo(2);
-        await Assert.That(body).EndsWith(".");
+        await Assert.That(nudge).Contains("A kcap plan is for mid- to long-horizon work");
+        await Assert.That(nudge).Contains("Don't record the short list of what you're doing in the next few minutes.");
+        await Assert.That(nudge).EndsWith(".");
     }
 
     static string CodexConfigWithPlans(TempDir tmp) =>

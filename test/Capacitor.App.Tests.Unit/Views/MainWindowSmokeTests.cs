@@ -2594,6 +2594,68 @@ public class MainWindowSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public Task Modern_glass_keeps_the_turn_navigator_between_the_header_and_the_composer() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var tmp = new TempDir();
+        var transcript = tmp.CreateFile("session.jsonl", Enumerable.Range(0, 30).SelectMany(i => new[] {
+            $$$"""{"type":"user","message":{"role":"user","content":"question {{{i}}}"}}""",
+            $$$"""{"type":"assistant","message":{"content":[{"type":"text","text":"answer {{{i}}}"}]}}""",
+        }).ToArray());
+        using var appearance = new AppearanceScope();
+        FakeDaemonClientService? service = null;
+        using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
+        service = host.Service;
+        var resources = Application.Current!.Resources;
+        try {
+            const string id = "0123456789abcdef0123456789abcdef";
+            host.Vm.OpenSession(id);
+            service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id) with {
+                TranscriptPath = transcript,
+            });
+            var workspace = (WorkspaceViewModel)host.Vm.CurrentWorkspace!;
+            await (workspace.Chat.PendingReadForTesting ?? Task.CompletedTask);
+            appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern);
+            AppearanceScope.Pump(host.Window);
+            resources[ChatTabView.TurnNavigatorResource] = true;
+            host.Settle();
+
+            var view = host.Window.GetVisualDescendants().OfType<WorkspaceView>().Single();
+            var header = view.FindControl<Border>("SessionHeader")!;
+            var chat = view.FindControl<ChatTabView>("ChatHost")!;
+            var composerBand = chat.FindControl<Border>("ComposerBand")!;
+            // The transcript's rows arrive from a background read, and the navigator shows once they do.
+            await WorkspaceFixtures.WaitUntilAsync(() => {
+                host.Settle();
+                return chat.GetVisualDescendants().OfType<ChatTurnNavigator>().Any(n => n.IsVisible);
+            }, what: "the turn navigator over the loaded transcript");
+            var navigator = chat.GetVisualDescendants().OfType<ChatTurnNavigator>().Single();
+            await Assert.That(host.Window.Classes.Contains(DesktopModernChrome.GlassClass)).IsTrue();
+
+            var gutter = navigator.FindControl<Border>("GutterChrome")!;
+            var headerBottom = header.TranslatePoint(new Point(0, header.Bounds.Height), host.Window)!.Value.Y;
+            var composerTop = composerBand.TranslatePoint(default, host.Window)!.Value.Y;
+            await Assert.That(gutter.TranslatePoint(default, host.Window)!.Value.Y).IsGreaterThanOrEqualTo(headerBottom - 0.5);
+            await Assert.That(gutter.TranslatePoint(new Point(0, gutter.Bounds.Height), host.Window)!.Value.Y)
+                .IsLessThanOrEqualTo(composerTop + 0.5);
+
+            // The window shortcut opens the outline from the composer, and Escape returns there.
+            var composer = chat.FindControl<TextBox>("ComposerInput")!;
+            composer.Focus();
+            var outline = navigator.FindControl<ListBox>("TurnList")!;
+            host.Window.KeyPressQwerty(PhysicalKey.O, (ShortcutLabels.UsesCommandKey ? RawInputModifiers.Meta : RawInputModifiers.Control)
+                | RawInputModifiers.Shift);
+            host.Settle();
+            await Assert.That(outline.IsKeyboardFocusWithin).IsTrue();
+            host.Window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            host.Settle();
+            await Assert.That(outline.IsEffectivelyVisible).IsFalse();
+            await Assert.That(composer.IsFocused).IsTrue();
+        } finally {
+            resources.Remove(ChatTabView.TurnNavigatorResource);
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public Task Modern_workspace_floats_sidebars_and_scrolls_transcript_under_header_and_composer_without_obscuring_ends() => AvaloniaSession.RunOnUiAsync(async () => {
         using var tmp = new TempDir();
         var transcript = tmp.CreateFile("session.jsonl", Enumerable.Range(0, 30).SelectMany(i => new[] {

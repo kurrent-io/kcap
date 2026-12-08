@@ -87,9 +87,9 @@ public class IdeProtocolFixtureTests {
             .Single(r => r!["origin"]!.GetValue<string>() == "pending")!;
         var launch = new PendingLaunchDto(
             "0f1e2d3c4b5a69788796a5b4c3d2e1f0", "codex", "/home/dev/src/app", "Update the docs",
-            new DateTime(2026, 1, 2, 5, 14, 5, DateTimeKind.Utc), Stage: "spawning");
+            new DateTime(2026, 1, 2, 5, 14, 5, DateTimeKind.Utc), Stage: "spawning", KcapSessionId: "0193a8e7-2c4d-7e5f-8a6b-7c8d9e0f1a2b");
 
-        var row = SessionRowMapping.From(AgentRow.FromPending(launch, new RepoIdentity("repo:acme/app", "acme/app")));
+        var row = SessionRowMapping.From(AgentRow.FromPending(launch, new RepoIdentity("repo:acme/app", "acme/app")), "machine-dev-laptop", "dev-laptop", new HashSet<string>());
 
         await Assert.That(JsonSerializer.SerializeToNode(row, IdeJsonContext.Default.SessionRow)!.ToJsonString()).IsEqualTo(fixture.ToJsonString());
     }
@@ -144,6 +144,10 @@ public class IdeProtocolFixtureTests {
             State         = new WorkItemStateDto { Kind = "in_flight" },
             Links = [
                 new WorkItemLinkDto {
+                    Kind = "issue", Provider = "tracker", Value = "APP-412", ShortKey = "APP-412", Url = "https://issues.example.com/APP-412",
+                    Title = "Retry uploads that time out", LinkClass = "link", IsSeed = true,
+                },
+                new WorkItemLinkDto {
                     Kind = "issue", Provider = "tracker", Value = "APP-388", ShortKey = "APP-388", Url = "https://issues.example.com/APP-388",
                     Title = "Large uploads fail silently", LinkClass = "link",
                 },
@@ -166,6 +170,7 @@ public class IdeProtocolFixtureTests {
         var topology = new WorkItemTopologyDto {
             PartOf    = new WorkItemRefDto { WorkItemId = "wi_parent", Title = "Reliable uploads" },
             BlockedBy = [new WorkItemRefDto { WorkItemId = "wi_blocker", Title = "Expose the upload queue depth" }],
+            Blocks    = [new WorkItemRefDto { WorkItemId = "wi_rollout", Title = "Roll out resumable uploads" }],
         };
         var read = new WorkContextRead(
             WorkContextReadKind.Ready, [primary, new SessionWorkItemAssignmentDto { WorkItemId = "wi_part_report", Label = "Report the last failure" }],
@@ -175,11 +180,13 @@ public class IdeProtocolFixtureTests {
         var plans = new SessionPlansRead(SessionPlansReadKind.Ready, [
             new SessionPlanDto {
                 PlanId = "plan-retry", IsCurrent = true,
+                Documents = [new PlanDocumentDto { DocumentKey = "doc-retry-design", Kind = "design", Path = "docs/retry-uploads-design.md" }],
                 Tasks = [
                     new PlanLedgerTaskDto { TaskId = "t1", Ordinal = 0, Title = "Write the failing retry test", Status = "completed" },
                     new PlanLedgerTaskDto { TaskId = "t2", Ordinal = 1, Title = "Add the retry policy", Note = "Backoff starts at one second", Status = "in_progress" },
                     new PlanLedgerTaskDto { TaskId = "t3", Ordinal = 2, Title = "Drop the old retry flag", Status = "skipped" },
                     new PlanLedgerTaskDto { TaskId = "t4", Ordinal = 3, Title = "Document the retry limits", Status = "pending" },
+                    new PlanLedgerTaskDto { Ordinal = 4, Title = "Measure the retry rate", Status = "parked" },
                 ],
             },
         ]);

@@ -9,6 +9,7 @@ using Avalonia.Input;
 using Avalonia.VisualTree;
 using Avalonia.Input.Platform;
 using Avalonia.Interactivity;
+using Capacitor.App.Services;
 using MarkView.Avalonia;
 using MarkView.Avalonia.Rendering;
 
@@ -219,6 +220,17 @@ static class MarkViewSelection {
         return (text, occurrence);
     }
 
+    /// Each block's laid-out text, with what each embedded control in it copies as, by its offset in that text.
+    internal static IEnumerable<(TextBlock Block, string Text, int Marker, IReadOnlyDictionary<int, string> Embedded)> SelectionBlocks(
+            MarkdownViewer viewer) {
+        if (LayerOf(viewer) is not { } layer) yield break;
+        foreach (var entry in Entries(layer)) {
+            var plain = PlainText(entry);
+            var embedded = EmbeddedIn(entry).ToDictionary(e => e.Key, e => e.Value is GitHubLinkChip chip ? chip.Url : "");
+            yield return (TextBlockOf(entry), plain, MarkerLength(entry, plain), embedded);
+        }
+    }
+
     static string Unmarked(object entry) {
         var plain = PlainText(entry);
         return Readable(plain, EmbeddedIn(entry), MarkerLength(entry, plain), plain.Length);
@@ -226,10 +238,10 @@ static class MarkViewSelection {
 
     static string Words(string text) => string.Join(' ', text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries));
 
-    public static async Task CopyAsync(MarkdownViewer viewer) {
+    public static async Task CopyAsync(MarkdownViewer viewer, Func<bool> allowed) {
         var text = SelectedText(viewer);
         if (text.Length == 0 || TopLevel.GetTopLevel(viewer)?.Clipboard is not { } clipboard) return;
-        await clipboard.SetTextAsync(text);
+        await MarkdownClipboard.InOrder(() => allowed() ? clipboard.SetTextAsync(text) : Task.CompletedTask);
     }
 
     static void OnPressed(MarkdownViewer viewer, PointerPressedEventArgs e) {

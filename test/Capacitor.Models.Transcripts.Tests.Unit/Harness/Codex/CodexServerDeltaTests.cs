@@ -85,22 +85,29 @@ public class CodexServerDeltaTests {
     public async Task A_destructive_find_or_a_line_broken_command_is_never_a_search(string name, string arguments) =>
         await Assert.That(KindOf(name, arguments)).IsEqualTo(AcpToolKind.Execute);
 
-    static UserMessageReceived User(string passthrough) {
+    static CanonicalEvent UserEvent(string passthrough) {
         var payload = $$"""{"type":"message","role":"user","content":[{"type":"input_text","text":"<environment_context> is what I mean by context"}]{{passthrough}}}""";
-        return (UserMessageReceived)P(Env("response_item", payload), Projection.CreateContext("sess", null)).Events.Single().Payload;
+        return P(Env("response_item", payload), Projection.CreateContext("sess", null)).Events.Single();
     }
 
-    /// <summary>The server keeps these in event metadata; the leaf carries them on the message, where the
-    /// classifier reads them.</summary>
+    static UserMessageReceived User(string passthrough) => (UserMessageReceived)UserEvent(passthrough).Payload;
+
+    /// <summary>The leaf carries them on the message, where the classifier reads them, and as the event metadata the
+    /// server's readers take them from.</summary>
     [Test]
     public async Task A_user_message_carries_its_turn_and_content_item_kinds() {
-        var message = User(""","internal_chat_message_metadata_passthrough":{"turn_id":"019a0000-0000-7000-8000-000000000001","create_time":1792548601.2,"content_item_kinds":["user.text","user.image"]}""");
+        const string passthrough = ""","internal_chat_message_metadata_passthrough":{"turn_id":"019a0000-0000-7000-8000-000000000001","create_time":1792548601.2,"content_item_kinds":["user.text","user.image"]}""";
+        var message = User(passthrough);
 
         var codex = SchemaExtensions.Slug(message, CodexExtension.Slug)!;
         await Assert.That(codex.Fields["turn_id"].StringValue).IsEqualTo("019a0000-0000-7000-8000-000000000001");
         await Assert.That(codex.Fields.ContainsKey("create_time")).IsFalse();
         await Assert.That(UserMessageOrigin.Of(message)!.ContentItemKinds).IsEquivalentTo(["user.text", "user.image"]);
         await Assert.That(UserMessageClassifier.Classify(message, "codex").Kind).IsEqualTo(UserMessageKind.Person);
+        await Assert.That(UserEvent(passthrough).VendorMetadata).IsEquivalentTo(new Dictionary<string, string> {
+            [CodexMetadataKeys.TurnId]           = "019a0000-0000-7000-8000-000000000001",
+            [CodexMetadataKeys.ContentItemKinds] = "user.text,user.image",
+        });
     }
 
     [Test]
@@ -109,6 +116,7 @@ public class CodexServerDeltaTests {
 
         await Assert.That(SchemaExtensions.Slug(message, CodexExtension.Slug)).IsNull();
         await Assert.That(UserMessageOrigin.Of(message)).IsNull();
+        await Assert.That(UserEvent("").VendorMetadata).IsNull();
     }
 
     /// <summary>An empty kinds list is kept as written, and proves nothing: the text decides.</summary>
@@ -119,5 +127,7 @@ public class CodexServerDeltaTests {
         await Assert.That(UserMessageOrigin.Of(message)!.ContentItemKinds).IsEmpty();
         await Assert.That(SchemaExtensions.Slug(message, CodexExtension.Slug)!.Fields.ContainsKey("turn_id")).IsFalse();
         await Assert.That(UserMessageClassifier.Classify(message, "codex").Kind).IsNotEqualTo(UserMessageKind.Person);
+        await Assert.That(UserEvent(""","internal_chat_message_metadata_passthrough":{"content_item_kinds":[]}""").VendorMetadata)
+            .IsEquivalentTo(new Dictionary<string, string> { [CodexMetadataKeys.ContentItemKinds] = "" });
     }
 }

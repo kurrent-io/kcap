@@ -60,14 +60,10 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
     readonly TimeSpan      _readyDeadline;
     readonly TimeSpan      _stopGrace;
     readonly Action?       _onDisposed;
-    readonly TranscriptJournal? _journal;
 
     readonly Channel<AcpEventEnvelope> _transcript;
 
-    /// <summary>Guards <see cref="Write"/>'s TryWrite + journal Record as one unit — Pi's channel has
-    /// two writers (the pump, and a send-time <c>user_message</c>), so without this a Record could
-    /// interleave in an order that disagrees with the channel's own FIFO write order.</summary>
-    readonly Lock _writeLock = new();
+    readonly TranscriptWriter _writer;
 
     /// <summary>Cancelled by <see cref="TerminateAsync"/>/<see cref="DisposeAsync"/>; the pump's
     /// read token and every command write rides it.
@@ -183,7 +179,8 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
             Action?       onDisposed    = null,
             TranscriptJournal? journal  = null,
             PiReviewerGuards? reviewerGuards = null,
-            Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null) {
+            Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? requestInteraction = null,
+            bool          reopened      = false) {
         _process        = process;
         _logger         = logger;
         _agentId        = agentId;
@@ -193,7 +190,6 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
         _readyDeadline  = readyDeadline ?? DefaultReadyDeadline;   // never absent — rule (a)
         _stopGrace      = stopGrace ?? DefaultStopGrace;
         _onDisposed     = onDisposed;
-        _journal        = journal;
         _guards         = reviewerGuards;
         _requestInteraction = requestInteraction;
         _ownerToken     = _ownerCts.Token;
@@ -204,6 +200,14 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
         _transcript = Channel.CreateBounded<AcpEventEnvelope>(
             new BoundedChannelOptions(DefaultTranscriptCapacity)
                 { SingleReader = true, SingleWriter = false, FullMode = BoundedChannelFullMode.DropOldest });
+        _writer = new TranscriptWriter(_transcript.Writer, journal, _logger, "Pi");
+
+        if (reopened) {
+            _firstTurnRelease = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+
+            // The server already holds the session; this note is the event whose acceptance proves it records it again.
+            EmitLocalEnvelope(new AcpEventEnvelope(Kind: AcpEventKind.SystemNote, Text: "Session reopened after a kcap daemon restart."));
+        }
 
         _gate    = new ReapVerdictGate(() => Volatile.Read(ref _firstRoundSettled) == 0, logger);
         _ceiling = reviewerGuards is null
@@ -243,6 +247,16 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
     public ChannelReader<AcpEventEnvelope> Envelopes => _transcript.Reader;
 
     public void ServerBindSettled(bool bound) => _bindSettled.TrySetResult(bound);
+
+    /// <summary>A session reopened for a restart resume: no message reaches Pi before <see cref="ReleaseFirstTurn"/>,
+    /// and the held ones go out in the order they were sent.</summary>
+    public bool Reopened => _firstTurnRelease is not null;
+
+    public void ReleaseFirstTurn() => _firstTurnRelease?.TrySetResult();
+
+    readonly TaskCompletionSource? _firstTurnRelease;
+    readonly Lock                  _heldLock  = new();
+    Task                           _heldSends = Task.CompletedTask;
 
     /// <summary>Rule (a). A factory MUST await this after constructing the runtime and BEFORE
     /// returning control to the orchestrator. Faults — never hangs — on every path that cannot
@@ -604,16 +618,54 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
 
     // ---- Input ----
 
-    public Task SendUserInputAsync(string text) => SendAsync(text, dispatchId: null);
+    public Task SendUserInputAsync(string text) => SendAsync(text, dispatchId: null).Admitted;
 
     public async Task<Task> SendDispatchedInputAsync(string text, Guid dispatchId) {
-        await SendAsync(text, dispatchId).ConfigureAwait(false);
+        var (admitted, written) = SendAsync(text, dispatchId);
+        await admitted.ConfigureAwait(false);
 
-        return Task.CompletedTask;
+        return written;
+    }
+
+    /// <summary>A message sent while a reopened session is held is admitted at once and queued behind the release;
+    /// its write completes when it reaches Pi, and faults if the runtime ends first.</summary>
+    (Task Admitted, Task Written) SendAsync(string text, Guid? dispatchId) {
+        if (_firstTurnRelease is { } release) {
+            lock (_heldLock) {
+                if (!release.Task.IsCompleted || !_heldSends.IsCompleted) {
+                    var written = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+                    // A caller that took only the admission never awaits the write.
+                    _ = written.Task.ContinueWith(static t => _ = t.Exception, CancellationToken.None,
+                        TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously, TaskScheduler.Default);
+                    _heldSends = SendHeldAsync(_heldSends, release.Task, text, dispatchId, written);
+
+                    return (Task.CompletedTask, written.Task);
+                }
+            }
+        }
+
+        var sent = SendNowAsync(text, dispatchId);
+
+        return (sent, sent);
+    }
+
+    async Task SendHeldAsync(Task before, Task release, string text, Guid? dispatchId, TaskCompletionSource written) {
+        try {
+            await before.ConfigureAwait(false);
+
+            if (await Task.WhenAny(release, _terminalTcs.Task).ConfigureAwait(false) != release)
+                throw new InvalidOperationException("Pi runtime stopped before this input was delivered.");
+
+            await SendNowAsync(text, dispatchId).ConfigureAwait(false);
+            written.TrySetResult();
+        } catch (Exception ex) {
+            written.TrySetException(ex);
+            _logger.LogDebug(ex, "Pi: a message held for the reopened session was not sent (agentId={AgentId}).", _agentId);
+        }
     }
 
     // Pi's echo of a prompt it was sent is dropped, so the envelope emitted here is the one that carries the dispatch.
-    async Task SendAsync(string text, Guid? dispatchId) {
+    async Task SendNowAsync(string text, Guid? dispatchId) {
         if (_guards is not null && text.AsSpan().TrimStart().StartsWith("/")) {
             StartReap("pi_reviewer_prompt_is_command");
             throw new InvalidOperationException(
@@ -687,7 +739,7 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
         }
     }
 
-    public Task SendUserInputAndWaitForWriteAsync(string text) => SendUserInputAsync(text);
+    public Task SendUserInputAndWaitForWriteAsync(string text) => SendAsync(text, dispatchId: null).Written;
 
     /// <summary>Pi has no key surface — the ONE mapping that means anything is escape, which is
     /// Pi's <c>abort</c> (interrupt the current turn). Everything else is logged and dropped
@@ -861,27 +913,13 @@ internal sealed class PiRpcHostedAgentRuntime : IHostedAgentRuntime, IAcpTranscr
 
     /// <summary>An envelope the AGENT produced — advances the activity clock, which is what makes
     /// this runtime's output the liveness signal a supervisor reads.</summary>
-    void EmitAgentEnvelope(AcpEventEnvelope env) => Write(env, agentActivity: true);
+    void EmitAgentEnvelope(AcpEventEnvelope env) => _writer.Write(env, ActivityClock);
 
     /// <summary>An envelope this daemon authored: the send-time user echo and the rejected-prompt
     /// note. Reaches the transcript identically but does NOT advance the clock — neither is
     /// evidence the agent produced anything, and counting a user's retries against a wedged agent
     /// as activity is exactly how an agent becomes un-reapable.</summary>
-    void EmitLocalEnvelope(AcpEventEnvelope env) => Write(env, agentActivity: false);
-
-    void Write(AcpEventEnvelope env, bool agentActivity) {
-        // Advance BEFORE the channel write: a reader can wake the instant TryWrite makes the item
-        // visible, on another thread, so the reverse order is a race a fast reader wins.
-        if (agentActivity) ActivityClock?.Advance();
-
-        lock (_writeLock) {
-            if (_transcript.Writer.TryWrite(env)) { _journal?.Record(env); return; }
-        }
-
-        // Debug, not Warning: an envelope arriving after the channel closed is the ORDINARY shape
-        // of teardown (the pump is draining Pi's last lines while terminal is entered).
-        _logger.LogDebug("Pi: dropped a transcript envelope — the channel is already completed.");
-    }
+    void EmitLocalEnvelope(AcpEventEnvelope env) => _writer.Write(env, activity: null);
 
     /// <summary>Rule (b): parks on the single constructor-owned <see cref="_terminalTcs"/> and
     /// yields no bytes ever. Its ENDING is what drives the orchestrator's finalize.</summary>

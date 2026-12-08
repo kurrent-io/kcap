@@ -198,6 +198,11 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         daemon.Snapshots.Subscribe(s => _snapshot = s).DisposeWith(_disposables);
         var connected = laneStatus.Select(s => s.State == ServerLaneState.Connected);
         connected.Subscribe(c => _signedIn = _serverConnected = c).DisposeWith(_disposables);
+        connected
+            .DistinctUntilChanged()
+            .ObserveOn(RxSchedulers.MainThreadScheduler)
+            .Subscribe(c => IsServerConnected = c)
+            .DisposeWith(_disposables);
         laneStatus.Subscribe(s => {
             _signedOut = s.State == ServerLaneState.SignedOut;
             _laneEpoch = s.Epoch;
@@ -252,8 +257,8 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
                 (start, fromOrigin, reason, launching, resuming) => (start is not null || fromOrigin) && reason is null && !launching && !resuming)
             .CombineLatest(_choices.WhenAnyValue(x => x.AccountPending), (ready, pending) => ready && !pending);
         StartCommand = ReactiveCommand.CreateFromTask(StartAsync, canStart);
-        var canResume = this.WhenAnyValue(x => x.ResumeOffered, x => x.IsLaunching, x => x.IsResuming,
-            (offered, launching, resuming) => offered && !launching && !resuming);
+        var canResume = this.WhenAnyValue(x => x.ResumeOffered, x => x.IsServerConnected, x => x.IsLaunching, x => x.IsResuming,
+            (offered, connected, launching, resuming) => offered && connected && !launching && !resuming);
         ResumeCommand = ReactiveCommand.CreateFromTask(ResumeAsync, canResume);
         OpenStripCommand  = ReactiveCommand.Create(OpenStrip);
         CloseStripCommand = ReactiveCommand.Create(CloseStrip);
@@ -303,13 +308,23 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     public ReactiveCommand<Unit, Unit> OpenStripCommand { get; }
     public ReactiveCommand<Unit, Unit> CloseStripCommand { get; }
 
-    /// Every check passed, so a click would resume: Resume is never shown to fail as the normal path.
+    /// Every check passed at the last answer, so a click would resume: Resume is never shown to fail as the normal path.
     public bool ResumeOffered {
         get;
         private set {
             if (field == value) return;
             this.RaiseAndSetIfChanged(ref field, value);
             RaiseStrip();
+        }
+    }
+
+    /// A lapse of the server lane keeps the last Resume answer, shown but unusable until the lane is back.
+    public bool IsServerConnected {
+        get;
+        private set {
+            if (field == value) return;
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(StripNotice));
         }
     }
 
@@ -341,13 +356,20 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         this.RaisePropertyChanged(nameof(Placeholder));
     }
 
-    /// Why the hand-off cannot start, once its settings are open; Resume's own checks are never shown.
-    public string? StripNotice => IsStripOpen ? DisabledReason : null;
+    /// Why the hand-off cannot start, once its settings are open, or why Resume cannot run while the server is out of
+    /// reach; Resume's own checks are never shown.
+    public string? StripNotice => IsStripOpen || !IsServerConnected ? DisabledReason : null;
     public bool StartVisible => IsStripOpen && DisabledReason is null;
 
     public string Placeholder => ResumeVisible
-        ? "What should this session do next? Resume carries on here; Hand off starts a new session."
+        ? "What should this session do next?"
         : "What should the new session do next?";
+
+    public static KcapTip ResumeTip { get; } =
+        new("Resume", Details: [new("Carry on in this session. Your message becomes its next prompt.")]);
+
+    public static KcapTip HandOffTip { get; } = new("Hand off", Details: [new(
+        "Start a new session in a fresh worktree that picks up this one's context. You pick its agent, model and permissions before it starts.")]);
 
     /// A resume was accepted and is being judged; the view turns live on success, the draft comes back on failure.
     public bool IsResuming {
@@ -485,7 +507,8 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
         try {
             offered = await ResumeOfferedAsync(cts.Token);
             if (_disposed || cts.IsCancellationRequested || !ReferenceEquals(cts, _evaluation)) return;
-            ResumeOffered = offered == true;
+            // No answer, such as a server out of reach, keeps the last one rather than opening the hand-off strip.
+            if (offered is { } answer) ResumeOffered = answer;
             result = await EvaluateAsync(cts.Token);
         } catch (OperationCanceledException) when (cts.IsCancellationRequested) {
             return;
@@ -653,7 +676,8 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
                 Status: "ended", Cwd: { Length: > 0 } cwd, Vendor: { Length: > 0 } vendor,
                 Recording: { MachineId: { Length: > 0 } machine, ConfigDir: { Length: > 0 } store } recording,
             }) return false;
-        if (_localMachineId?.Invoke() != machine || !_serverConnected) return false;
+        if (_localMachineId?.Invoke() != machine) return false;
+        if (!_serverConnected) return null;
         if (await FeaturesAsync(ct) is not { } features) return null;
         if (!features.Contains(ResumeInPlaceWire.Capability)) return false;
         if (_attach is not { } attach || !HasResume(attach)) return false;

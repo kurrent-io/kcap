@@ -151,6 +151,25 @@ public class ServiceVerifyActivateTests {
         await Assert.That(_migrated).IsEquivalentTo(["previous"]);
     }
 
+    /// <summary>The recheck under the lock sees the same managed overlay viability did, so a target profile
+    /// that exists only in managed settings activates rather than reading as stale.</summary>
+    [Test, NotInParallel]
+    public async Task A_target_only_managed_settings_define_activates() {
+        ConfigMutator.Mutate(Config.Root, _ => new ProfileConfig {
+            ActiveProfile = "previous",
+            Profiles = new() { ["previous"] = new Profile { ServerUrl = PreviousServer, Daemon = new DaemonSettings { Name = OldId } } },
+        });
+        Config.Manage("{\"profiles\":{\"target\":{\"server_url\":\"" + TargetServer + "\",\"daemon\":{\"name\":\"" + NewId + "\"}}}}");
+        using var output = ConsoleOutput.StartCapture();
+        var manager = Manager();
+        var spec = Spec();
+
+        var exit = await Sut(manager).InstallVerifiedAsync(spec, replace: true, ExpectedVersion, activation: Activation(spec));
+
+        await Assert.That(exit).IsEqualTo(VerifyExit.Ok);
+        await Assert.That(Active()).IsEqualTo("target");
+    }
+
     [Test]
     public async Task A_cross_id_switch_retires_the_previous_profiles_unit_named_by_retire_profile() {
         SeedConfig();

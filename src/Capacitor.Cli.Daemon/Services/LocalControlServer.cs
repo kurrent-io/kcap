@@ -23,10 +23,10 @@ internal sealed partial class LocalControlServer(
         var listener = _socket.Bind();
         LogListening(_socket.Path);
 
-        // Taken over from the starting listener on the same socket, so a client never meets a refused connect.
-        if (starting is not null) await starting.HandOverAsync(DispatchAsync);
-
         try {
+            // Taken over from the starting listener on the same socket, so a client never meets a refused connect.
+            if (starting is not null) await starting.HandOverAsync(DispatchAsync, ct);
+
             while (!ct.IsCancellationRequested) {
                 var conn = await listener.AcceptAsync(ct);
                 _ = HandleConnectionAsync(conn, ct); // fire-and-forget; handler owns its lifetime

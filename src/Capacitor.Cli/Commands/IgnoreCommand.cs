@@ -13,7 +13,8 @@ public sealed class IgnoreCommand(ConfigRoot root, ProfileContext profiles, User
     internal static readonly ProfilePathList List = new(
         "ignore", "ignored", "Ignoring",
         p => p.ExcludedPaths ?? [],
-        (p, v) => p with { ExcludedPaths = v });
+        (p, v) => p with { ExcludedPaths = v },
+        "excluded_paths");
 
     public Task<int> HandleAsync(string[] args) => new PathListEditor(root, profiles, home, List).HandleAsync(args);
 

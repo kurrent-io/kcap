@@ -1,6 +1,7 @@
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Media;
+using Capacitor.App.Services;
 
 namespace Capacitor.App;
 
@@ -24,6 +25,7 @@ internal sealed class DesktopReadingResources(Application application) {
         if (layout == _layout) return;
         _layout = layout;
         var resources = application.Resources;
+        DesktopScrollbarPreference.Apply(resources);
         Set(resources, "KcapChatCardPadding", compact ? new Thickness(11, 8) : null);
         Set(resources, "KcapSystemCardPadding", compact ? new Thickness(10, 5) : null);
         Set(resources, "KcapActionPadding", compact ? new Thickness(13, 6) : null);

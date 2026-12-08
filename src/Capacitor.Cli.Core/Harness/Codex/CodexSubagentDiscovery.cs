@@ -240,6 +240,62 @@ public static class CodexSubagentDiscovery {
     }
 
     /// <summary>
+    /// Every transitive descendant of each root in <paramref name="roots"/>, keyed by the root's dashless id, from one
+    /// read of each sessions tree's headers. <see cref="EnumerateDescendantRollouts"/> scans the tree once per parent,
+    /// which a pass over every loaded session cannot afford. A tree is read from the earliest root's day, as the
+    /// per-parent scan reads from its parent's. A root with no descendants is absent.
+    /// </summary>
+    /// <param name="onUnreadable">Told of each directory that could not be read; the index goes on without it.</param>
+    public static Dictionary<string, List<SubagentRollout>> IndexDescendants(
+            IEnumerable<(string TranscriptPath, string DashlessId)> roots, Action<string, Exception>? onUnreadable = null) {
+        var byRoot   = new Dictionary<string, List<SubagentRollout>>(StringComparer.Ordinal);
+        var rootList = roots.ToList();
+        // Keyed by tree too: a root reaches only the children its own tree holds, as a per-parent scan does.
+        var byParent = new Dictionary<(string Tree, string Parent), List<SubagentRollout>>();
+
+        var trees = rootList
+            .Select(r => (Tree: SessionsRootFor(r.TranscriptPath), Day: DayDirDate(r.TranscriptPath)))
+            .Where(r => r.Tree is not null)
+            .GroupBy(r => r.Tree!, StringComparer.Ordinal)
+            .Select(g => (Tree: g.Key, Since: g.Any(r => r.Day is null) ? null : g.Min(r => r.Day)));
+
+        foreach (var (tree, since) in trees) {
+            foreach (var (childId, filePath, _) in CodexPaths.Discover(tree, since, onUnreadable ?? (static (_, _) => { }))) {
+                var (outcome, meta) = ReadHeader(filePath);
+                if (outcome != RolloutHeader.Subagent || meta.ParentThreadIdDashless is not { } parent) continue;
+
+                if (!byParent.TryGetValue((tree, parent), out var children)) byParent[(tree, parent)] = children = [];
+                children.Add(new SubagentRollout(filePath, meta.IdDashless ?? childId, meta.AgentPath, meta.AgentNickname));
+            }
+        }
+
+        foreach (var (rootPath, rootId) in rootList) {
+            if (SessionsRootFor(rootPath) is not { } rootTree) continue;
+
+            var results  = new List<SubagentRollout>();
+            var visited  = new HashSet<string>(StringComparer.Ordinal) { rootId };
+            var frontier = new Queue<(string Id, int Depth)>();
+            frontier.Enqueue((rootId, 0));
+
+            while (frontier.Count > 0) {
+                var (id, depth) = frontier.Dequeue();
+                if (depth >= MaxDescendantDepth || !byParent.TryGetValue((rootTree, id), out var children)) continue;
+
+                foreach (var sub in children.OrderBy(c => c.FilePath, StringComparer.Ordinal)) {
+                    if (!visited.Add(sub.ChildDashlessId)) continue;
+
+                    results.Add(sub);
+                    frontier.Enqueue((sub.ChildDashlessId, depth + 1));
+                }
+            }
+
+            if (results.Count > 0) byRoot[rootId] = results;
+        }
+
+        return byRoot;
+    }
+
+    /// <summary>
     /// Display/type label for a subagent: the last segment of its <c>agent_path</c>
     /// (<c>/root/spec_quality</c> → <c>spec_quality</c>), else its nickname, else
     /// <c>"subagent"</c> — the same fallback family Gemini/OpenCode use.

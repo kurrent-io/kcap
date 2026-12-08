@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core.Config;
 using System.Diagnostics;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core;
@@ -90,7 +91,7 @@ public class AppStderrLogTests {
 
     [Test]
     public async Task The_clis_shared_logs_folder_does_not_stop_the_app_logging() {
-        var config = new ConfigRoot(Tmp.PathTo("config"));
+        var config = new ConfigRoot(Tmp.PathTo("config"), ManagedSource.None);
         var cliLogs = config.Path("logs");
         Directory.CreateDirectory(cliLogs);
         if (!OperatingSystem.IsWindows())

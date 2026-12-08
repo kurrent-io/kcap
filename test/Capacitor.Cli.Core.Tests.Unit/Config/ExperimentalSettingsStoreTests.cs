@@ -76,12 +76,87 @@ public class ExperimentalSettingsStoreTests {
 
         var read = Store.Load("default");
         var set = await Store.SetAsync("default", "codex-app-server", true, CancellationToken.None);
+        var setAppWide = await Store.SetAsync("default", "chat-marks", true, CancellationToken.None);
+        var adopted = await Store.AdoptAppWideAsync("default", CancellationToken.None);
 
+        await Assert.That(setAppWide).IsFalse();
+        await Assert.That(adopted).IsFalse();
         await Assert.That(read.Readable).IsFalse();
         await Assert.That(read.Problem).IsNotNull();
         await Assert.That(read.IsEnabled("codex-app-server")).IsFalse();
         await Assert.That(set).IsFalse();
         await Assert.That(await File.ReadAllBytesAsync(FilePath)).IsEquivalentTo(before);
+    }
+
+    [Test]
+    public async Task A_desktop_only_feature_saved_from_one_profile_applies_to_every_profile() {
+        await Store.SetAsync("work", "chat-marks", true, CancellationToken.None);
+
+        await Assert.That(Store.Load("work").IsEnabled("chat-marks")).IsTrue();
+        await Assert.That(Store.Load("home").IsEnabled("chat-marks")).IsTrue();
+        await Assert.That(Store.Load("home").IsSet("chat-marks")).IsTrue();
+    }
+
+    [Test]
+    public async Task A_profile_feature_stays_per_profile_beside_app_wide_ones() {
+        await Store.SetAsync("work", "chat-marks", true, CancellationToken.None);
+        await Store.SetAsync("work", "codex-app-server", false, CancellationToken.None);
+
+        await Assert.That(Store.Load("work").IsSet("codex-app-server")).IsTrue();
+        await Assert.That(Store.Load("home").IsSet("codex-app-server")).IsFalse();
+    }
+
+    /// <summary>Files from before desktop-only features were app-wide keep reading as they did.</summary>
+    [Test]
+    public async Task Before_the_app_section_exists_desktop_only_features_read_from_the_profile() {
+        await File.WriteAllTextAsync(FilePath, """{"work":{"chat-marks":true},"home":{"chat-marks":false}}""");
+
+        await Assert.That(Store.Load("work").IsEnabled("chat-marks")).IsTrue();
+        await Assert.That(Store.Load("home").IsEnabled("chat-marks")).IsFalse();
+        await Assert.That(Store.Load("work").AppWide).IsFalse();
+
+        await Store.AdoptAppWideAsync("work", CancellationToken.None);
+
+        await Assert.That(Store.Load("home").AppWide).IsTrue();
+    }
+
+    [Test]
+    public async Task The_first_app_wide_save_keeps_the_profiles_other_desktop_only_switches() {
+        await File.WriteAllTextAsync(FilePath, """{"work":{"chat-marks":true,"codex-app-server":false}}""");
+
+        await Store.SetAsync("work", "in-app-pages", true, CancellationToken.None);
+
+        var home = Store.Load("home");
+        await Assert.That(home.IsEnabled("chat-marks")).IsTrue();
+        await Assert.That(home.IsEnabled("in-app-pages")).IsTrue();
+        await Assert.That(home.IsSet("codex-app-server")).IsFalse();
+    }
+
+    [Test]
+    public async Task Adopting_takes_the_opened_profiles_switches_for_every_profile() {
+        await File.WriteAllTextAsync(FilePath, """{"work":{"chat-marks":true},"home":{"chat-marks":false,"simplified-sidebar":true}}""");
+
+        await Assert.That(await Store.AdoptAppWideAsync("work", CancellationToken.None)).IsTrue();
+
+        var home = Store.Load("home");
+        await Assert.That(home.IsEnabled("chat-marks")).IsTrue();
+        await Assert.That(home.IsSet("simplified-sidebar")).IsFalse();
+    }
+
+    [Test]
+    public async Task Adopting_again_keeps_the_app_wide_switches() {
+        await File.WriteAllTextAsync(FilePath, """{"/app":{"chat-marks":true},"home":{"chat-marks":false}}""");
+
+        await Store.AdoptAppWideAsync("home", CancellationToken.None);
+
+        await Assert.That(Store.Load("home").IsEnabled("chat-marks")).IsTrue();
+    }
+
+    [Test]
+    public async Task Adopting_with_nothing_saved_creates_no_file() {
+        await Assert.That(await Store.AdoptAppWideAsync("work", CancellationToken.None)).IsTrue();
+
+        await Assert.That(File.Exists(FilePath)).IsFalse();
     }
 
     [Test]

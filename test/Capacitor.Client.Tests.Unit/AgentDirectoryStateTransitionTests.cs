@@ -48,7 +48,7 @@ public class AgentDirectoryStateTransitionTests {
         var sessions = new FakeServerSessionsService();
         var time = new FakeTimeProvider();
         var directory = new AgentDirectory(local, remote, new FakeServerLane(), new RepoIdentityResolver(_ => null), path => path,
-            "machine", Server, time, sessions);
+            () => "machine", Server, time, sessions);
         Connect(local);
         remote.CurrentSubject.OnNext(true);
         sessions.ViewerIdsSubject.OnNext(new HashSet<string> { "me" });

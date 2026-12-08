@@ -110,20 +110,20 @@ public class RemapCommandTests {
         using (var capture = ConsoleOutput.StartErrorCapture()) {
             // What an unquoted '~/dev/repo/worktrees/*' looks like once the shell
             // has expanded it — the '*' is already gone by the time we see it.
-            exit = await new RemapCommand(new(tmp.Path))
+            exit = await new RemapCommand(new(tmp.Path, ManagedSource.None))
                 .HandleAsync(["remap", "/dev/repo/worktrees/ai-1", "/dev/repo/worktrees/ai-2", "/dev/repo"]);
 
             await Assert.That(capture.GetCapturedError()).Contains("takes exactly two paths");
         }
 
         await Assert.That(exit).IsEqualTo(1);
-        await Assert.That((await AppConfig.LoadProfileConfig(new(tmp.Path))).CwdRemap ?? []).IsEmpty();
+        await Assert.That((await AppConfig.LoadProfileConfig(new(tmp.Path, ManagedSource.None))).CwdRemap ?? []).IsEmpty();
     }
 
     [Test, NotInParallel]
     public async Task Remove_refuses_extra_arguments_rather_than_dropping_the_first() {
         using var tmp  = new TempDir();
-        var       root = new ConfigRoot(tmp.Path);
+        var       root = new ConfigRoot(tmp.Path, ManagedSource.None);
 
         await new RemapCommand(root).HandleAsync(["remap", "/dev/repo/worktrees/ai-1", "/dev/repo"]);
 
@@ -146,7 +146,7 @@ public class RemapCommandTests {
         int       exit;
 
         using (var capture = ConsoleOutput.StartErrorCapture()) {
-            exit = await new RemapCommand(new(tmp.Path)).HandleAsync(["remap", "/dev/repo", "/dev/*"]);
+            exit = await new RemapCommand(new(tmp.Path, ManagedSource.None)).HandleAsync(["remap", "/dev/repo", "/dev/*"]);
 
             await Assert.That(capture.GetCapturedError()).Contains("the to path is literal");
         }
@@ -159,7 +159,7 @@ public class RemapCommandTests {
         // A hand-edited config can hold a pattern no import can use; the CLI is
         // the way back out, so removal must not apply the wildcard grammar.
         using var tmp  = new TempDir();
-        var       root = new ConfigRoot(tmp.Path);
+        var       root = new ConfigRoot(tmp.Path, ManagedSource.None);
 
         tmp.CreateFile(
             Path.GetFileName(AppConfig.GetConfigPath(root)),
@@ -174,7 +174,7 @@ public class RemapCommandTests {
     [Test, NotInParallel]
     public async Task List_shows_a_stored_pattern_verbatim() {
         using var tmp  = new TempDir();
-        var       root = new ConfigRoot(tmp.Path);
+        var       root = new ConfigRoot(tmp.Path, ManagedSource.None);
 
         await new RemapCommand(root).HandleAsync(["remap", "~/dev/repo/worktrees/*", "~/dev/repo"]);
 

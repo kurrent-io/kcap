@@ -8,10 +8,13 @@ namespace Capacitor.Cli.Commands;
 /// <param name="ImportOutcomes">Null leaves the server's choice as it is.</param>
 /// <param name="DailyLimit">Only without an answer: an answer and a limit take two requests, and a second that failed
 /// would leave the first applied.</param>
+/// <param name="BaseUrl">Only with a vendor that runs on the user's own endpoint.</param>
 sealed record LocalIntelligenceArgs(
-        IntelligenceAnswer? Answer, string? Model, bool? ImportOutcomes, bool Json, bool Status = false, int? DailyLimit = null) {
+        IntelligenceAnswer? Answer, string? Model, bool? ImportOutcomes, bool Json, bool Status = false, int? DailyLimit = null,
+        string? BaseUrl = null) {
     public const string StatusWord            = "status";
     public const string ModelFlag             = "--model";
+    public const string BaseUrlFlag           = "--base-url";
     public const string DailyLimitFlag        = "--daily-limit";
     public const string ImportOutcomesFlag    = "--import-outcomes";
     public const string NoImportOutcomesFlag  = "--no-import-outcomes";
@@ -24,6 +27,7 @@ sealed record LocalIntelligenceArgs(
         string? token = null;
         string? model = null;
         string? limit = null;
+        string? url   = null;
         var     extra = false;
 
         for (var i = 0; i < rest.Length; i++) {
@@ -34,6 +38,11 @@ sealed record LocalIntelligenceArgs(
             } else if (arg == ModelFlag) {
                 if (i + 1 >= rest.Length || rest[i + 1].StartsWith('-')) return Refuse($"{ModelFlag} needs a model name.");
                 model = rest[++i];
+            } else if (arg.StartsWith(BaseUrlFlag + "=", StringComparison.Ordinal)) {
+                url = arg[(BaseUrlFlag.Length + 1)..];
+            } else if (arg == BaseUrlFlag) {
+                if (i + 1 >= rest.Length || rest[i + 1].StartsWith('-')) return Refuse(BaseUrlNeeded);
+                url = rest[++i];
             } else if (arg.StartsWith(DailyLimitFlag + "=", StringComparison.Ordinal)) {
                 limit = arg[(DailyLimitFlag.Length + 1)..];
             } else if (arg == DailyLimitFlag) {
@@ -62,13 +71,13 @@ sealed record LocalIntelligenceArgs(
         var   json     = rest.Contains(JsonFlag);
 
         if (token == StatusWord) {
-            if (extra || model is not null || outcomes is not null || dailyLimit is not null)
+            if (extra || model is not null || url is not null || outcomes is not null || dailyLimit is not null)
                 return Refuse($"kcap local intelligence {StatusWord} takes only {JsonFlag}.");
 
             return (new(null, null, null, json, Status: true), null);
         }
 
-        if (token is null && model is null && (outcomes is not null || dailyLimit is not null))
+        if (token is null && model is null && url is null && (outcomes is not null || dailyLimit is not null))
             return (new(null, null, outcomes, json, DailyLimit: dailyLimit), null);
 
         if (token is null)
@@ -85,12 +94,19 @@ sealed record LocalIntelligenceArgs(
 
         if (model is not null && answer.Vendor is null) return Refuse($"{ModelFlag} is for a provider; {answer.Token} chooses its own model.");
         if (model is not null && string.IsNullOrWhiteSpace(model)) return Refuse($"{ModelFlag} needs a model name.");
+        if (url is not null && answer.Vendor is not { OnPremises: true })
+            return Refuse($"{BaseUrlFlag} is for a provider that runs on your own endpoint: {OnPremisesTokens}.");
+        if (url is not null && string.IsNullOrWhiteSpace(url)) return Refuse(BaseUrlNeeded);
 
         if (dailyLimit is not null)
             return Refuse($"{DailyLimitFlag} goes on its own: run kcap local intelligence {answer.Token}, then kcap local intelligence {DailyLimitFlag} {dailyLimit}.");
 
-        return (new(answer, model?.Trim(), outcomes, json), null);
+        return (new(answer, model?.Trim(), outcomes, json, BaseUrl: url?.Trim()), null);
     }
+
+    const string BaseUrlNeeded = $"{BaseUrlFlag} needs the endpoint's URL, such as https://cohere.internal.";
+
+    static string OnPremisesTokens => string.Join(", ", IntelligenceVendor.All.Where(v => v.OnPremises).Select(v => v.Id));
 
     const string DailyLimitRange = $"{DailyLimitFlag} takes a whole number from {IntelligenceSettings.DailyLimitRange}.";
 

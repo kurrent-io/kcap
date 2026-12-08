@@ -120,6 +120,21 @@ public class ClaudeHookToolSettledRelayTests {
         await Assert.That(body["tool_input"]).IsNull();
     }
 
+    /// Claude raises no permission prompt for a mod's own tool call, so its completion has none to retire, and
+    /// matched by name and input it would withdraw the agent's own prompt for an identical call.
+    [Test]
+    [Arguments("PostToolUse")]
+    [Arguments("PostToolUseFailure")]
+    public async Task A_mods_own_finished_tool_relays_nothing(string eventName) {
+        using var bridge = Bridge();
+
+        var (exit, serverPosts) = await RunAsync(HostedOn(bridge), eventName, extraFields: ",\"tool_use_id\":\"toolu_plugin_c02b96932e0f4defa76e141759bdb56c\"");
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(serverPosts).IsEqualTo(0);
+        await Assert.That(bridge.LogEntries.Count).IsEqualTo(0);
+    }
+
     /// A tool that ran without its id cannot be named; the turn's end still retires its prompt.
     [Test]
     public async Task A_finished_tool_without_an_id_relays_nothing() {

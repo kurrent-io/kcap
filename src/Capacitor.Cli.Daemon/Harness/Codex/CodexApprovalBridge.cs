@@ -18,7 +18,8 @@ namespace Capacitor.Cli.Daemon.Harness.Codex;
 /// does not use this bridge.</para>
 /// </summary>
 internal sealed class CodexApprovalBridge {
-    readonly Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>> _requestInteraction;
+    // Takes the request, the caller's token and the bridge's own deadline, so a wait the deadline ends is told apart.
+    readonly Func<AcpInteractionRequest, CancellationToken, CancellationToken, Task<AcpInteractionDecision>> _requestInteraction;
     readonly string   _agentId;
     readonly ILogger  _logger;
     readonly TimeSpan _timeout;
@@ -49,7 +50,7 @@ internal sealed class CodexApprovalBridge {
     static readonly TimeSpan MaxTimeout = TimeSpan.FromHours(1);
 
     public CodexApprovalBridge(
-            Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>> requestInteraction,
+            Func<AcpInteractionRequest, CancellationToken, CancellationToken, Task<AcpInteractionDecision>> requestInteraction,
             string agentId, ILogger logger, TimeSpan timeout, TimeProvider time, CodexHostedPolicySeam? policy = null) {
         _policy             = policy;
         _requestInteraction = requestInteraction;
@@ -111,7 +112,7 @@ internal sealed class CodexApprovalBridge {
             AcpInteractionDecision decision;
             Interlocked.Increment(ref _awaitingPerson);
             try {
-                decision = await _requestInteraction(interaction, timeoutCts.Token).ConfigureAwait(false);
+                decision = await _requestInteraction(interaction, timeoutCts.Token, cap.Token).ConfigureAwait(false);
             } finally {
                 Interlocked.Decrement(ref _awaitingPerson);
             }

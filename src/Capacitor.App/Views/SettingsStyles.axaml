@@ -16,8 +16,8 @@
                 <Grid ColumnDefinitions="208,*">
                     <!-- The window's buttons sit over the top of the sidebar, so it starts below them. The
                          TabControl's Tag is the sidebar header: the profile the grouped pages edit. -->
-                    <Border Name="PART_SidebarBorder" Background="{StaticResource KcapSurfaceBrush}"
-                            BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="0,0,1,0">
+                    <Border Name="PART_SidebarBorder" Background="{StaticResource KcapSidePaneBrush}"
+                            BorderBrush="{StaticResource KcapPaneRimBrush}" BorderThickness="0,0,1,0">
                         <Grid Name="PART_SidebarInner" RowDefinitions="Auto,*" Margin="0,44,0,0">
                             <ContentPresenter Content="{TemplateBinding Tag}" Margin="10,0,10,6" />
                             <ScrollViewer Name="PART_SidebarScroll" Grid.Row="1" VerticalScrollBarVisibility="Auto"
@@ -88,16 +88,22 @@
             </ControlTemplate>
         </Setter>
     </Style>
+    <!-- The sidebar is a side pane: the rail's hover, grey selection and rim, in Classic and Modern. -->
     <Style Selector="TabItem.settingsNav:pointerover">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapSideHoverBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="TabItem.settingsNav:selected">
         <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-        <Setter Property="Foreground" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
+    <!-- Focus adds a 2px inner ring, so it stays distinct from the 1px selection rim in every palette. -->
     <Style Selector="TabItem.settingsNav:focus-visible">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+    </Style>
+    <Style Selector="TabItem.settingsNav:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFlyoutFocusRing}" />
     </Style>
     <!-- A group caption in the sidebar: a disabled, unfocusable item, so arrow keys pass over it. -->
     <Style Selector="TabItem.settingsNavHeader">
@@ -127,10 +133,10 @@
                      Button.settingsProfileCard.selected:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                      Button.settingsProfileCard.selected:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
     </Style>
     <Style Selector="Button.settingsProfileCard.selected TextBlock.profileManageLabel">
-        <Setter Property="Foreground" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
 
     <Style Selector="views|SettingsPage.settingsPage">
@@ -157,8 +163,8 @@
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="Border.settingsCard">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BorderThickness" Value="1" />
         <Setter Property="CornerRadius" Value="8" />
         <Setter Property="ClipToBounds" Value="True" />
@@ -266,7 +272,7 @@
                             <Panel Width="16" Height="16" VerticalAlignment="Top" Margin="0,1,0,0">
                                 <Ellipse Name="Ring" Width="16" Height="16" StrokeThickness="1.5"
                                          Stroke="{StaticResource KcapFieldBorderBrush}" Fill="Transparent" />
-                                <Ellipse Name="Dot" Width="8" Height="8" Fill="{StaticResource KcapInfoBrush}" IsVisible="False" />
+                                <Ellipse Name="Dot" Width="8" Height="8" Fill="{StaticResource KcapTextBrush}" IsVisible="False" />
                             </Panel>
                             <ContentPresenter Grid.Column="1" Name="OptionContent" Content="{TemplateBinding Content}"
                                               ContentTemplate="{TemplateBinding ContentTemplate}"
@@ -302,19 +308,19 @@
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass ListBox.settingsChoices ListBoxItem:pointerover">
-        <Setter Property="Background" Value="{DynamicResource KcapModernGhostHoverBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:pointerover /template/ Ellipse#Ring">
         <Setter Property="Stroke" Value="{StaticResource KcapMutedBrush}" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:selected /template/ Ellipse#Ring">
-        <Setter Property="Stroke" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="Stroke" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:selected /template/ Ellipse#Dot">
         <Setter Property="IsVisible" Value="True" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:focus-visible /template/ Border#FocusRing">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector="ListBox.settingsChoices ListBoxItem:disabled">
         <Setter Property="Opacity" Value="0.5" />
@@ -443,10 +449,10 @@
     </Style>
     <Style Selector="TabControl.settingsSidebar TextBox.kcapField:focus /template/ Border#PART_BorderElement,
                      TabControl.settingsSidebar ComboBox.kcapField:focus /template/ Border#Background">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector="TabControl.settingsSidebar NumericUpDown.kcapField:focus-within">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
     </Style>
     <Style Selector="TabControl.settingsSidebar TextBox.settingsList">
         <Setter Property="AcceptsReturn" Value="True" />
@@ -462,7 +468,7 @@
         <Setter Property="CornerRadius" Value="6" />
     </Style>
     <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption:pointerover">
-        <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
     </Style>
     <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption:checked">
         <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
@@ -471,16 +477,16 @@
         <Setter Property="Stroke" Value="{StaticResource KcapFieldBorderBrush}" />
     </Style>
     <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption:checked /template/ Ellipse#Ring">
-        <Setter Property="Stroke" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="Stroke" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="TabControl.settingsSidebar RadioButton.onboardingOption /template/ Ellipse#Dot">
-        <Setter Property="Fill" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="Fill" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption">
         <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked">
-        <Setter Property="Background" Value="{DynamicResource KcapModernSelectionBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
     </Style>
     <Style Selector=":is(TopLevel).modern TabControl.settingsSidebar RadioButton.onboardingOption:checked /template/ Ellipse#Ring">
         <Setter Property="Stroke" Value="{StaticResource KcapTextBrush}" />
@@ -523,13 +529,13 @@
         <Setter Property="Padding" Value="6,1" />
         <Setter Property="CornerRadius" Value="999" />
         <Setter Property="VerticalAlignment" Value="Center" />
-        <Setter Property="Background" Value="{StaticResource KcapInfoDimBrush}" />
+        <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
     </Style>
     <Style Selector="ListBox.appearancePicker Border.appearanceBetaBadge TextBlock">
         <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="LineHeight" Value="14" />
-        <Setter Property="Foreground" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
     <Style Selector="ListBox#LookAndFeelPicker ListBoxItem:nth-child(2)">
@@ -539,7 +545,7 @@
         <Setter Property="BorderBrush" Value="{StaticResource KcapChoiceBorderBrush}" />
     </Style>
     <Style Selector="ListBox.appearancePicker ListBoxItem:selected Border.appearanceFrame">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapInfoBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapTextBrush}" />
     </Style>
     <Style Selector="ListBox.appearancePicker ListBoxItem:selected TextBlock.appearanceCaption">
         <Setter Property="FontWeight" Value="SemiBold" />

@@ -8,16 +8,15 @@ namespace Capacitor.App.ViewModels;
 /// `kcap config set telemetry` writes, so the app and the CLI share it; an environment variable outranks
 /// it, a dev build or a CI run sends nothing, and the tab says which.
 public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
-    internal const string TakesEffectOnRelaunch = "Usage data starts again the next time the app opens.";
-    internal const string CouldNotSave          = "Could not save this choice.";
-    internal const string DevBuildOff           =
-        "This is a development build of kcap, so it sends no usage data. Set KCAP_TELEMETRY=1 where kcap starts to send it.";
-    internal const string CiOff                 =
-        "kcap is running in CI, so it sends no usage data. Set KCAP_TELEMETRY=1 where kcap starts to send it.";
-    internal const string DevBuildEnvOnly       =
-        "KCAP_TELEMETRY is set where kcap was started, so it decides this. This is a development build of kcap, so without it no usage data is sent.";
-    internal const string CiEnvOnly             =
-        "KCAP_TELEMETRY is set where kcap was started, so it decides this. kcap is running in CI, so without it no usage data is sent.";
+    /// The switch's own label says what it is, so this skips straight to what is and isn't sent.
+    internal const string Summary =
+        "Helps us see which features get used and where setup gets stuck. Never includes your prompts, transcripts or "
+      + "file names. Linked to your workspace and whoever created it, so it isn't anonymous.";
+    internal const string TakesEffectOnRelaunch = "Starts the next time you open the app.";
+    internal const string CouldNotSave          = "Couldn't save. Usage data stays off.";
+    internal const string ManagedByOrganization = "Managed by your organization.";
+    /// In a dev build or CI run, unsetting the variable locks the switch off rather than handing the choice here.
+    internal const string DevOrCiEnvOnly        = "Controlled by KCAP_TELEMETRY.";
 
     readonly CliTelemetry    _telemetry;
     readonly ConfigRoot      _config;
@@ -32,26 +31,26 @@ public sealed class PrivacySettingsViewModel : ReactiveObject, IDisposable {
 
         // A choice that cannot be read sends nothing, so the switch shows it off; no choice reads as the edition says.
         var decision = TelemetrySettings.Resolve(
-            TelemetryState.TryRead(config) is { } saved ? saved.Enabled : false, telemetry.Host, telemetry.Unsaved);
+            config, TelemetryState.TryRead(config) is { } saved ? saved.Enabled : false, telemetry.Host, telemetry.Unsaved);
         _send      = decision.Enabled;
+        // Only kcap's own developers and CI runs meet a dev build or CI lock, so the switch stays off without a note.
+        CanChange  = decision.Reason is not (TelemetrySettings.DevBuildReason or TelemetrySettings.CiReason);
         Overridden = decision.Reason switch {
-            // Unset in a dev build or CI run, the switch stays locked off, so it is the only way to send.
-            "KCAP_TELEMETRY" when telemetry.Host.DevBuild => DevBuildEnvOnly,
-            "KCAP_TELEMETRY" when telemetry.Host.Ci       => CiEnvOnly,
+            "KCAP_TELEMETRY" when telemetry.Host.DevBuild || telemetry.Host.Ci => DevOrCiEnvOnly,
             "KCAP_TELEMETRY" or "DO_NOT_TRACK" =>
-                $"{decision.Reason} is set where kcap was started, so it decides this. Unset it and relaunch kcap to choose here.",
-            TelemetrySettings.DevBuildReason => DevBuildOff,
-            TelemetrySettings.CiReason       => CiOff,
-            _                                => null,
+                $"Controlled by {decision.Reason}. Remove it and reopen kcap to choose here.",
+            TelemetrySettings.ManagedReason => ManagedByOrganization,
+            _                               => null,
         };
+        CanChange &= Overridden is null;
     }
 
-    public string Description => UsageDataNotice.Text;
+    public string Description => Summary;
 
-    /// Why the switch cannot change anything, or null when it can.
+    /// Why the switch cannot change anything, or null when it can or when a dev build or CI run locks it.
     public string? Overridden { get; }
 
-    public bool CanChange => Overridden is null;
+    public bool CanChange { get; }
 
     public string? Hint {
         get;

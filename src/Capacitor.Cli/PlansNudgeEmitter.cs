@@ -3,8 +3,8 @@ using Capacitor.Cli.Core.Harness;
 namespace Capacitor.Cli;
 
 /// <summary>
-/// The SessionStart "plans" nudge: two sentences telling the agent to declare the plan document and
-/// task list it works from through the kcap-plans MCP tools. Like the work-items nudge it is a pure
+/// The SessionStart "plans" nudge: it tells the agent to declare the plan document and task list it
+/// works from through the kcap-plans MCP tools, and what a plan is for. Like the work-items nudge it is a pure
 /// function of the session id, composed at the output layer after the lease-gated fragments are
 /// decided, and gated on the server being materialized in the invoking harness's config.
 /// </summary>
@@ -41,6 +41,8 @@ static class PlansNudgeEmitter {
             "Plans and tasks are declared through the kcap-plans MCP tools: when you write or are handed a " +
             "plan, spec or design document, declare it with `declare_plan_document`, and again after each change to it; " +
             "when a plan has discrete steps, declare them with `set_plan_tasks` and record every status change with `update_plan_task`. " +
-            $"After compaction `get_plan` returns the list, and if a tool cannot resolve the session, pass `session_id` (`{id}`) explicitly.";
+            $"After compaction `get_plan` returns the list, and if a tool cannot resolve the session, pass `session_id` (`{id}`) explicitly. " +
+            "A kcap plan is for mid- to long-horizon work: a spec or plan whose tasks take hours or span sessions. " +
+            "Don't record the short list of what you're doing in the next few minutes.";
     }
 }

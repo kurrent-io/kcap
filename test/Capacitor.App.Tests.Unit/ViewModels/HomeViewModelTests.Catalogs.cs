@@ -67,6 +67,32 @@ public partial class HomeViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task An_effort_the_selected_model_does_not_take_is_dropped() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            var daemon = new FakeDaemonClientService();
+            Connect(daemon);
+            using var vm = new HomeViewModel(daemon, new AppStateStore(Tmp.PathTo("app-state.json")), new RecordingLaunchClient(),
+                Known(), TimeProvider.System);
+            daemon.SnapshotsSubject.OnNext(FakeDaemonClientService.Snap(vendorModels: new(StringComparer.Ordinal) {
+                ["claude"] = [new("some", "Some", ["low", "high"]), new("none", "None", []), new("unsaid", "Unsaid")] }));
+
+            vm.SelectedEffort = "max";
+            vm.SelectedModel  = "unsaid";
+            await Assert.That(vm.SelectedEffort).IsEqualTo("max");
+
+            vm.SelectedModel = "some";
+            await Assert.That(vm.SelectedEffort).IsNull();
+
+            vm.SelectedEffort = "high";
+            await Assert.That(vm.SelectedEffort).IsEqualTo("high");
+
+            vm.SelectedModel = "none";
+            await Assert.That(vm.SelectedEffort).IsNull();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task Before_any_local_snapshot_the_server_catalog_alone_populates_the_view() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
             var daemon = new FakeDaemonClientService();

@@ -23,7 +23,7 @@ internal sealed class SeqCaptureServerConnection() : ServerConnection(
     public            List<CommandAck>                      Acks          { get; } = [];
     public            List<(string AgentId, string Reason)> LaunchFaileds { get; } = [];
 
-    public override Task LaunchFailedAsync(string             agentId, string reason) { lock (LaunchFaileds) LaunchFaileds.Add((agentId, reason)); return Task.CompletedTask; }
+    public override Task LaunchFailedAsync(string             agentId, string reason, string? details = null) { lock (LaunchFaileds) LaunchFaileds.Add((agentId, reason)); return Task.CompletedTask; }
     public override Task CommandRejectedAsync(CommandRejected rej) { lock (Rejects) Rejects.Add(rej); return Task.CompletedTask; }
     public override Task CommandAckAsync(CommandAck           ack)           { lock (Acks)    Acks.Add(ack);    return Task.CompletedTask; }
 
@@ -32,5 +32,5 @@ internal sealed class SeqCaptureServerConnection() : ServerConnection(
         string? sandboxPolicy = null, string? approvalPolicy = null, string? permissionPreset = null,
         string? runtimeTransport = null, string? vendor = null, AgentStartTitle? title = null, string? continuesAgentId = null,
         string? accountDirectory = null, string? accountId = null, string? accountLabel = null,
-        string? resumedSessionId = null, bool resumeFirstAnnounce = false) => Task.FromResult(AgentRegisteredResponse.Accepted);
+        string? resumedSessionId = null, bool resumeFirstAnnounce = false, string? kcapSessionId = null) => Task.FromResult(AgentRegisteredResponse.Accepted);
 }

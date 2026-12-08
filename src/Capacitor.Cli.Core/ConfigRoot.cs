@@ -11,7 +11,7 @@ namespace Capacitor.Cli.Core;
 /// <para>Unrelated to <see cref="DaemonStore"/> despite the shared <c>~/.config/kcap</c> prefix —
 /// that one is a fixed location and deliberately ignores <c>KCAP_CONFIG_DIR</c>.</para>
 /// </summary>
-public sealed class ConfigRoot(string directory) {
+public sealed class ConfigRoot(string directory, Config.ManagedSource managed) {
     /// <summary>Read only by <see cref="FromEnvironment"/>, at a process entry point. A transport for
     /// handing a directory to a child, not a source of truth — consulting it downstream would restore
     /// the process-global fallback this type exists to remove.</summary>
@@ -19,6 +19,9 @@ public sealed class ConfigRoot(string directory) {
 
     /// <summary>The configuration directory itself. Not guaranteed to exist.</summary>
     public string Directory { get; } = directory;
+
+    /// <summary>Where device management keeps the settings it owns, which win over this directory's.</summary>
+    public Config.ManagedSource Managed { get; } = managed;
 
     /// <summary>
     /// The path to a file or subdirectory under the root. No segments returns <see cref="Directory"/>.
@@ -39,7 +42,7 @@ public sealed class ConfigRoot(string directory) {
     /// <summary>The context for this process. Call once, in <c>Main</c> or the composition root.</summary>
     public static ConfigRoot FromEnvironment() {
         if (Environment.GetEnvironmentVariable(ConfigDirEnvVar) is { Length: > 0 } configured)
-            return new(configured);
+            return new(configured, Config.ManagedSource.System);
 
         return UnderHome(UserHome.FromEnvironment().Path);
     }
@@ -48,5 +51,5 @@ public sealed class ConfigRoot(string directory) {
     /// layout, so a spawner rewriting a child's <c>HOME</c> can name the same directory the child
     /// would have derived.</summary>
     public static ConfigRoot UnderHome(string home) =>
-        new(System.IO.Path.Combine(home, ".config", "kcap"));
+        new(System.IO.Path.Combine(home, ".config", "kcap"), Config.ManagedSource.System);
 }

@@ -1,3 +1,5 @@
+using System.Runtime.InteropServices;
+
 namespace Capacitor.Cli.Core.LocalEdition;
 
 /// <summary>
@@ -15,15 +17,25 @@ public static class LocalClientFloor {
     public static bool Admits(string? version) => PrereleaseSemver.Compare(version, NewestRefused) > 0;
 
     /// <summary>The newest release with no local edition for Windows. A copy up to it keeps to the local rules, so the
-    /// server admits its hooks, but its <c>kcap local</c> says the edition runs on macOS only, so on Windows a kcap
-    /// that comes first on PATH must be newer.</summary>
+    /// server admits its hooks, but its <c>kcap local</c> refuses the platform, so on Windows a kcap that comes first
+    /// on PATH must be newer.</summary>
     public const string NewestRefusedOnWindows = "1.4.0";
 
-    /// <summary>The floor for a kcap on a machine, by <see cref="AdmitsOn"/>.</summary>
-    public static string NewestRefusedOn(bool windows) => windows ? NewestRefusedOnWindows : NewestRefused;
+    /// <summary>The newest release with no local edition for Linux, refused there for the same reason as
+    /// <see cref="NewestRefusedOnWindows"/>.</summary>
+    public const string NewestRefusedOnLinux = "1.4.2-beta.7";
 
-    /// <summary>Whether a kcap on a machine can run the local edition there: <see cref="Admits"/>, and on Windows newer
-    /// than <see cref="NewestRefusedOnWindows"/>.</summary>
-    public static bool AdmitsOn(bool windows, string? version) =>
-        Admits(version) && (!windows || PrereleaseSemver.Compare(version, NewestRefusedOnWindows) > 0);
+    /// <summary>The floor for a kcap on a machine, by <see cref="AdmitsOn"/>.</summary>
+    public static string NewestRefusedOn(OSPlatform os) =>
+        os == OSPlatform.Windows ? NewestRefusedOnWindows
+        : os == OSPlatform.Linux ? NewestRefusedOnLinux
+        : NewestRefused;
+
+    /// <summary>Whether a kcap on a machine can run the local edition there: <see cref="Admits"/>, and newer than the
+    /// last release that had no local edition for that platform.</summary>
+    public static bool AdmitsOn(OSPlatform os, string? version) =>
+        Admits(version) && PrereleaseSemver.Compare(version, NewestRefusedOn(os)) > 0;
+
+    public static OSPlatform CurrentOs =>
+        OperatingSystem.IsWindows() ? OSPlatform.Windows : OperatingSystem.IsLinux() ? OSPlatform.Linux : OSPlatform.OSX;
 }

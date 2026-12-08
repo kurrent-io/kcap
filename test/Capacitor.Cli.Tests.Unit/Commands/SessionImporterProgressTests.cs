@@ -1,10 +1,14 @@
+using System.Runtime.CompilerServices;
 using System.Text.Json;
 using Capacitor.Cli.Recording;
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Recording.Capture;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Transcripts;
+using Capacitor.Cli.Tests.Unit.Capture;
+using TUnit.Assertions.Enums;
 using WireMock.RequestBuilders;
 using WireMock.ResponseBuilders;
 using WireMock.Server;
@@ -232,6 +236,72 @@ public class SessionImporterProgressTests : IDisposable {
 
         // The progress denominator counts what will actually be posted.
         await Assert.That(SessionImporter.CountSendableLines(path)).IsEqualTo(3);
+    }
+
+    /// <summary>The server would keep a marker sent under the held line's number however a later import redacts the line,
+    /// so the send ends there and says where the next one starts.</summary>
+    [Test]
+    public async Task SendTranscriptBatches_sends_the_lines_before_one_it_cannot_redact_in_time_and_stops_there() {
+        _server.Given(Request.Create().WithPath("/hooks/transcript").UsingPost()).RespondWith(Response.Create().WithStatusCode(200));
+        using var tmp = TempDir.WithPathTo("transcript.jsonl", out var path);
+        await File.WriteAllLinesAsync(path, [ClaudeLine(0), ClaudeLine(1), ClaudeLine(2)]);
+        var events   = new List<ImportProgress>();
+        var complete = new StrongBox<int>();
+
+        using var client = new HttpClient();
+        await Assert.That(async () => await SessionImporter.SendTranscriptBatches(
+                client, _server.Url!, "s1", path, agentId: "a1", startLine: 0, TimeProvider.System,
+                progress: new SyncProgress<ImportProgress>(events.Add), completeLines: complete, redactionClock: RecordingBudgetStall.After(ClaudeLine(0))))
+            .Throws<CaptureLineHeldException>();
+
+        await Assert.That(complete.Value).IsEqualTo(1);
+        await Assert.That(events.OfType<CaptureLineHeld>().Single()).IsEqualTo(new CaptureLineHeld("s1", "a1", 1));
+        await Assert.That(events.OfType<CaptureLineLost>()).IsEmpty();
+        await Assert.That(_server.LogEntries.Single().RequestMessage.Body).Contains("\"line_numbers\":[0]");
+    }
+
+    [Test]
+    public async Task An_import_sends_the_lines_before_one_it_cannot_redact_in_time_and_resumes_there() {
+        _server.Given(Request.Create().WithPath("/hooks/transcript").UsingPost()).RespondWith(Response.Create().WithStatusCode(200));
+        using var tmp = TempDir.WithPathTo("transcript.jsonl", out var path);
+        await File.WriteAllLinesAsync(path, [ClaudeLine(0), ClaudeLine(1), ClaudeLine(2)]);
+        var events = new List<ImportProgress>();
+
+        using var client = new HttpClient();
+        var result = await SessionImporter.ImportSessionAsync(
+            client, _server.Url!, path, "s1", new SessionMetadata { Cwd = "/x" }, encodedCwd: null, TimeProvider.System,
+            new SyncProgress<ImportProgress>(events.Add), redactionClock: RecordingBudgetStall.After(ClaudeLine(0)));
+
+        await Assert.That(result.Held).IsTrue();
+        await Assert.That(result.CompleteLines).IsEqualTo(1);
+        await Assert.That(events.OfType<CaptureLineHeld>().Single()).IsEqualTo(new CaptureLineHeld("s1", null, 1));
+        await Assert.That(_server.LogEntries.Single().RequestMessage.Body).Contains("\"line_numbers\":[0]");
+    }
+
+    /// <summary>An agent goes out ahead of the parent line that refers to it, so a line of the agent's held there stops the
+    /// parent before that line, where the next import starts and sends the agent again.</summary>
+    [Test]
+    public async Task An_import_stopped_inside_a_subagent_resumes_at_the_parent_line_that_refers_to_it() {
+        foreach (var route in new[] { "/hooks/transcript", "/hooks/subagent-start", "/hooks/subagent-stop" })
+            _server.Given(Request.Create().WithPath(route).UsingPost()).RespondWith(Response.Create().WithStatusCode(200));
+        var agentId = Guid.NewGuid().ToString("N");
+        using var tmp = new TempDir();
+        var sessionName = Guid.NewGuid().ToString("N");
+        var sessionPath = tmp.PathTo($"{sessionName}.jsonl");
+        string[] parent = [ClaudeLine(0), $$$"""{"type":"progress","data":{"type":"agent_progress","agentId":"{{{agentId}}}"}}""", ClaudeLine(2)];
+        await File.WriteAllLinesAsync(sessionPath, parent);
+        await File.WriteAllLinesAsync(tmp.CreateDir(sessionName, "subagents").PathTo($"agent-{agentId}.jsonl"), [ClaudeLine(10), ClaudeLine(11)]);
+
+        using var client = new HttpClient();
+        var result = await SessionImporter.ImportSessionAsync(
+            client, _server.Url!, sessionPath, "s1", new SessionMetadata { Cwd = "/x" }, encodedCwd: null, TimeProvider.System,
+            redactionClock: RecordingBudgetStall.After(parent[0], ClaudeLine(10)));
+
+        await Assert.That(result.Held).IsTrue();
+        await Assert.That(result.CompleteLines).IsEqualTo(1);
+        await Assert.That(_server.LogEntries.Where(e => e.RequestMessage.Path == "/hooks/transcript").Select(e => e.RequestMessage.Body!.Contains(agentId)))
+            .IsEquivalentTo([false, true], CollectionOrdering.Matching);
+        await Assert.That(_server.LogEntries.Any(e => e.RequestMessage.Path == "/hooks/subagent-stop")).IsFalse();
     }
 
     [Test]
@@ -497,21 +567,220 @@ public class SessionImporterProgressTests : IDisposable {
         await Assert.That(events.OfType<BatchDropped>().Count()).IsEqualTo(1);
     }
 
-    [Test]
-    public async Task A_codex_import_sends_raw_lines_only() {
-        ServeCanonical();
+    static readonly string[] Rollout = [
+        """{"timestamp":"2026-05-07T15:50:21.989Z","type":"session_meta","payload":{"id":"0199a000-0000-7000-8000-000000000001","cwd":"/x"}}""",
+        """{"timestamp":"2026-05-07T15:50:22.989Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"go"}]}}""",
+    ];
 
+    async Task ImportRolloutAsync() {
         using var tmp = TempDir.WithPathTo("rollout.jsonl", out var path);
-        await File.WriteAllLinesAsync(path, [
-            """{"timestamp":"2026-05-07T15:50:21.989Z","type":"session_meta","payload":{}}""",
-            """{"timestamp":"2026-05-07T15:50:22.989Z","type":"response_item","payload":{"type":"message","role":"user","content":[]}}""",
-        ]);
+        await File.WriteAllLinesAsync(path, Rollout);
 
         using var client = new HttpClient();
         await SessionImporter.ImportSessionAsync(
             client, _server.Url!, path, sessionId: "s1", new SessionMetadata { Cwd = "/x" }, encodedCwd: null,
             TimeProvider.System, vendor: HarnessId.Codex, canonical: new IngestCapability(client, _server.Url!, TimeProvider.System));
+    }
 
-        await Assert.That(TranscriptPosts()).IsEquivalentTo(["/hooks/transcript"]);
+    [Test]
+    public async Task A_codex_import_sends_canonical_batches_under_line_hash_ids() {
+        ServeCanonical();
+
+        await ImportRolloutAsync();
+
+        await Assert.That(TranscriptPosts()).IsEquivalentTo([CanonicalRoute.HttpPath]);
+        var sent = JsonElement.Parse(_server.LogEntries.Single(e => e.RequestMessage.Path == CanonicalRoute.HttpPath).RequestMessage.Body!);
+        await Assert.That(sent.GetProperty("vendor").GetString()).IsEqualTo("codex");
+        await Assert.That(sent.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("event_id").GetGuid())).IsEquivalentTo(
+            [TranscriptIds.CodexRecord(Rollout[0]), TranscriptIds.CodexRecord(Rollout[1])], CollectionOrdering.Matching);
+    }
+
+    const string ParentId = "0199a000-0000-7000-8000-000000000001";
+    const string ChildId  = "0199a000-0000-7000-8000-000000000003";
+
+    static readonly string[] Child = [
+        $$$"""{"timestamp":"2026-05-07T15:51:00.000Z","type":"session_meta","payload":{"id":"{{{ChildId}}}","parent_thread_id":"{{{ParentId}}}","thread_source":"subagent","agent_path":"/root/helper","cwd":"/x"}}""",
+        """{"timestamp":"2026-05-07T15:51:01.000Z","type":"response_item","payload":{"type":"message","role":"user","content":[{"type":"input_text","text":"help"}]}}""",
+        """{"timestamp":"2026-05-07T15:51:02.000Z","type":"response_item","payload":{"type":"message","role":"assistant","content":[{"type":"output_text","text":"done"}]}}""",
+        """{"timestamp":"2026-05-07T15:51:03.000Z","type":"event_msg","payload":{"type":"token_count","info":{"last_token_usage":{"input_tokens":100,"cached_input_tokens":40,"output_tokens":7,"reasoning_output_tokens":3},"model_context_window":258400}}}""",
+    ];
+
+    /// <returns>The one canonical batch the import sent for the child.</returns>
+    async Task<JsonElement> ImportWithChildAsync() => (await ImportWithChildBatchesAsync()).Single();
+
+    async Task<ImportResult> ImportParentAndChildAsync(
+            TranscriptImportLedger? ledger = null, TimeProvider? redactionClock = null, string[]? parentLines = null, int startLine = 0,
+            string[]? childLines = null, bool strict = false) {
+        using var tmp = new TempDir();
+        var day    = tmp.CreateDir("2026", "05", "07");
+        var parent = day.PathTo($"rollout-2026-05-07T15-50-21-{ParentId}.jsonl");
+        await File.WriteAllLinesAsync(parent, parentLines ?? Rollout);
+        await File.WriteAllLinesAsync(day.PathTo($"rollout-2026-05-07T15-51-00-{ChildId}.jsonl"), childLines ?? Child);
+
+        using var client = new HttpClient();
+
+        return await SessionImporter.ImportSessionAsync(
+            client, _server.Url!, parent, SessionIds.Canonical(ParentId)!, new SessionMetadata { Cwd = "/x" }, encodedCwd: null,
+            TimeProvider.System, vendor: HarnessId.Codex, canonical: new IngestCapability(client, _server.Url!, TimeProvider.System),
+            startLine: startLine, ledger: ledger, redactionClock: redactionClock, strict: strict);
+    }
+
+    /// <returns>Every canonical batch the imports so far sent for the child.</returns>
+    async Task<JsonElement[]> ImportWithChildBatchesAsync(TranscriptImportLedger? ledger = null, string[]? childLines = null) {
+        await ImportParentAndChildAsync(ledger, childLines: childLines);
+        await Assert.That(TranscriptPosts().Distinct()).IsEquivalentTo([CanonicalRoute.HttpPath]);
+
+        return CanonicalBatches(agent: true);
+    }
+
+    JsonElement[] CanonicalBatches(bool agent) => [
+        .. _server.LogEntries.Where(e => e.RequestMessage.Path == CanonicalRoute.HttpPath)
+            .Select(e => JsonElement.Parse(e.RequestMessage.Body!))
+            .Where(b => (b.TryGetProperty("agent_id", out var a) && a.ValueKind == JsonValueKind.String) == agent),
+    ];
+
+    /// <summary>A collab child's rollout goes canonical as its parent's does, filed under the parent's session and the
+    /// child's dashless id.</summary>
+    [Test]
+    public async Task A_codex_import_sends_its_subagents_rollout_canonical() {
+        ServeCanonical();
+
+        var sent = await ImportWithChildAsync();
+
+        await Assert.That(sent.GetProperty("session_id").GetString()).IsEqualTo(SessionIds.Canonical(ParentId));
+        await Assert.That(sent.GetProperty("agent_id").GetString()).IsEqualTo(SessionIds.Canonical(ChildId));
+        await Assert.That(sent.GetProperty("events").EnumerateArray().Select(e => e.GetProperty("event_id").GetGuid()).Take(2))
+            .IsEquivalentTo([TranscriptIds.CodexRecord(Child[1]), TranscriptIds.CodexRecord(Child[2])], CollectionOrdering.Matching);
+    }
+
+    /// <summary>Serves <paramref name="line"/> as the child's watermark, or no content for <see cref="TranscriptImportLedger.NoLines"/>.</summary>
+    void ServeChildWatermark(int line) =>
+        _server.Given(Request.Create().WithPath($"/api/sessions/{SessionIds.Canonical(ParentId)}/last-line")
+                .WithParam("agentId", SessionIds.Canonical(ChildId)!).UsingGet())
+            .RespondWith(line == TranscriptImportLedger.NoLines
+                ? Response.Create().WithStatusCode(204)
+                : Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json").WithBody($$"""{"last_line_number":{{line}}}"""));
+
+    /// <summary>The server holds the child's first three lines, its last message among them. A child its last import marked
+    /// delivered there resumes after them, and the usage on its next line restates nothing for the message, which its
+    /// delivery may have stamped already. The watermark alone does not move an unmarked child, which starts over.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_codex_import_resumes_a_subagent_only_at_the_mark_its_last_import_left(bool marked) {
+        ServeCanonical();
+        ServeChildWatermark(2);
+        using var config = new TempDir();
+        var root = new ConfigRoot(config.Path, ManagedSource.None);
+        if (marked) {
+            var earlier = TranscriptImportLedger.Load(root);
+            earlier.Record(_server.Url!, SessionIds.Canonical(ParentId)!, new TranscriptImportMark(3, 2, null), SessionIds.Canonical(ChildId));
+            earlier.Save();
+        }
+
+        var sent = (await ImportWithChildBatchesAsync(TranscriptImportLedger.Load(root))).Single();
+
+        CanonicalBatchEvent[] expected = marked ? [] : CanonicalRoute.For("codex", SessionIds.Canonical(ParentId)!, SessionIds.Canonical(ChildId), true)!
+            .Encode(new() { SessionId = "s", Lines = Child, LineNumbers = [.. Enumerable.Range(0, Child.Length)] }, null, DateTimeOffset.UnixEpoch).Events;
+
+        await Assert.That(sent.GetProperty("lines").GetArrayLength()).IsEqualTo(marked ? 1 : Child.Length);
+        await Assert.That(sent.GetProperty("events").GetRawText())
+            .IsEqualTo(JsonSerializer.Serialize(expected, CapacitorJsonContext.Default.CanonicalBatchEventArray));
+    }
+
+    /// <summary>The child's last message closes one batch and its usage opens the next. A live watcher that delivered the
+    /// two together stamped the usage on the message, so the server's watermark is the message's line. Sent whole again,
+    /// the child restates no usage for the message; nor does it when the server answers no line, since the child's mark
+    /// says what it held.</summary>
+    [Test]
+    [Arguments(true)]
+    [Arguments(false)]
+    public async Task A_codex_subagent_sent_whole_again_restates_no_usage_for_a_message_the_server_held(bool answered) {
+        ServeCanonical();
+        using var config = new TempDir();
+        var root = new ConfigRoot(config.Path, ManagedSource.None);
+        if (answered) ServeChildWatermark(CodexBatchBoundary.MessageLine);
+        else MarkChild(root, CodexBatchBoundary.MessageLine);
+
+        var sent = await ImportWithChildBatchesAsync(TranscriptImportLedger.Load(root), CodexBatchBoundary.Rollout(Child[..2]));
+
+        await Assert.That(sent.Select(b => b.GetProperty("lines").GetArrayLength())).IsEquivalentTo([100, 1], CollectionOrdering.Matching);
+        await Assert.That(sent[1].GetProperty("events").GetArrayLength()).IsEqualTo(0);
+    }
+
+    /// <summary>A server that answers a lower watermark than the child's mark recorded, or a stream without a line, as after
+    /// a restore, holds only that: the message this import stored past it gets its usage from the next batch as a backfill.</summary>
+    [Test]
+    [Arguments(50)]
+    [Arguments(TranscriptImportLedger.NoLines)]
+    public async Task A_codex_subagent_backfills_a_message_stored_past_a_lower_watermark_than_its_mark(int watermark) {
+        ServeCanonical();
+        using var config = new TempDir();
+        var root = new ConfigRoot(config.Path, ManagedSource.None);
+        ServeChildWatermark(watermark);
+        MarkChild(root, CodexBatchBoundary.MessageLine);
+
+        var sent = await ImportWithChildBatchesAsync(TranscriptImportLedger.Load(root), CodexBatchBoundary.Rollout(Child[..2]));
+
+        await Assert.That(sent[1].GetProperty("events").EnumerateArray().Select(e => e.GetProperty("type").GetString()!))
+            .IsEquivalentTo([CanonicalEventTypes.CodexUsageBackfilled], CollectionOrdering.Matching);
+    }
+
+    /// <summary>A child whose watermark the server fails to read is not started, so no start hook is left without its stop.
+    /// The import holds the parent before its last batch, strict or not: once that batch lands, the next import would take
+    /// the session for loaded and never come back for the child.</summary>
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_codex_subagent_whose_watermark_read_fails_holds_the_parent_before_the_child_starts(bool strict) {
+        ServeCanonical();
+        _server.Given(Request.Create().WithPath($"/api/sessions/{SessionIds.Canonical(ParentId)}/last-line")
+                .WithParam("agentId", SessionIds.Canonical(ChildId)!).UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(503));
+        using var config = new TempDir();
+
+        var result = await ImportParentAndChildAsync(TranscriptImportLedger.Load(new ConfigRoot(config.Path, ManagedSource.None)), strict: strict);
+
+        await Assert.That(result.Hold).IsEqualTo(ImportHold.AgentWatermark);
+        await Assert.That(result.CompleteLines).IsEqualTo(0);
+        await Assert.That(_server.LogEntries.Count(e => e.RequestMessage.Path == "/hooks/subagent-start")).IsEqualTo(0);
+        await Assert.That(TranscriptPosts()).IsEmpty();
+    }
+
+    void MarkChild(ConfigRoot root, int watermark) {
+        var earlier = TranscriptImportLedger.Load(root);
+        earlier.Record(_server.Url!, SessionIds.Canonical(ParentId)!, new TranscriptImportMark(watermark + 1, watermark, null), SessionIds.Canonical(ChildId));
+        earlier.Save();
+    }
+
+    /// <summary>A resumed parent whose only lines left are blank, with a child stopped at a line it cannot redact in time:
+    /// the next import starts the parent where this one did, so it comes back for the child.</summary>
+    [Test]
+    public async Task A_codex_import_stopped_inside_a_subagent_after_a_blank_parent_tail_resumes_the_parent_there() {
+        ServeCanonical();
+
+        var result = await ImportParentAndChildAsync(
+            redactionClock: RecordingBudgetStall.After([.. Child[..2]]), parentLines: [.. Rollout, ""], startLine: Rollout.Length);
+
+        await Assert.That(result.Held).IsTrue();
+        await Assert.That(result.CompleteLines).IsEqualTo(Rollout.Length);
+    }
+
+    /// <summary>A server that takes canonical batches but not Codex's refuses the first, and the rollout goes raw.</summary>
+    [Test]
+    public async Task A_codex_import_goes_raw_when_the_server_refuses_codex_batches() {
+        _server.Given(Request.Create().WithPath("/api/ingest/capabilities").UsingGet())
+            .RespondWith(Response.Create().WithStatusCode(200).WithHeader("Content-Type", "application/json")
+                .WithBody("""{"canonical_format":1,"canonical_vendors":["claude","opencode"]}"""));
+        _server.Given(Request.Create().WithPath(CanonicalRoute.HttpPath).UsingPost())
+            .RespondWith(Response.Create().WithStatusCode(422).WithHeader("Content-Type", "application/json")
+                .WithBody("""{"error":"canonical_unsupported","reason":"vendor"}"""));
+        _server.Given(Request.Create().WithPath("/hooks/transcript").UsingPost()).RespondWith(Response.Create().WithStatusCode(200));
+
+        await ImportRolloutAsync();
+
+        await Assert.That(string.Join(" ", TranscriptPosts())).IsEqualTo($"{CanonicalRoute.HttpPath} /hooks/transcript");
+        var raw = JsonElement.Parse(_server.LogEntries.Single(e => e.RequestMessage.Path == "/hooks/transcript").RequestMessage.Body!);
+        await Assert.That(raw.GetProperty("lines").EnumerateArray().Select(l => l.GetString()!)).IsEquivalentTo(Rollout, CollectionOrdering.Matching);
     }
 }

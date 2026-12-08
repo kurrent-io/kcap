@@ -23,9 +23,9 @@ public class ImportForegroundSplitTests {
 
     static FinalCounts Final(
             int loaded = 0, int resumed = 0, int alreadyLoaded = 0, int tooShort = 0, int excluded = 0,
-            int probeError = 0, int errored = 0, int deferred = 0) =>
+            int probeError = 0, int errored = 0, int deferred = 0, int active = 0) =>
         new(loaded, resumed, alreadyLoaded, tooShort, excluded, probeError, errored, 0, 0, 0, 0, 0,
-            RanBackground: false, RequestedSummaries: false, Deferred: deferred);
+            RanBackground: false, RequestedSummaries: false, Deferred: deferred, Active: active);
 
     [Test]
     public async Task The_cap_leaves_every_eligible_session_it_does_not_run_and_nothing_else() {
@@ -152,5 +152,20 @@ public class ImportForegroundSplitTests {
 
         await Assert.That(output).Contains("[claude]");
         await Assert.That(output).Contains("  Queued              2");
+    }
+    /// <summary>A session still being written settles as skipped on the closing line the desktop app parses, and no
+    /// re-run is offered for it.</summary>
+    [Test]
+    public async Task The_done_grid_counts_a_session_still_being_written_as_skipped_not_failed() {
+        var terminal = new TestImportTerminal();
+
+        terminal.Display().WriteDoneGrid(Final(resumed: 2, active: 1));
+
+        var output = terminal.Plain.ToString();
+        var lines  = output.Split('\n').Select(l => l.Trim()).ToList();
+
+        await Assert.That(lines).Contains("2 imported · 1 skipped · 0 failed");
+        await Assert.That(lines).Contains("Still active        1");
+        await Assert.That(output).DoesNotContain("Re-run");
     }
 }
