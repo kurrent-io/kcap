@@ -644,7 +644,7 @@ public class TrayViewModelTests {
         });
     }
 
-    /// The tray's list is an agent list too: an attached agent reads as the terminal session it is, and its stop as a
+    /// The tray's list is an agent list too: an attached agent reads as the steered session it is, and its stop as a
     /// disconnect, while a hosted agent beside it reads as before.
     [Test]
     [NotInParallel("AvaloniaSession")]
@@ -660,7 +660,7 @@ public class TrayViewModelTests {
             ]));
 
             var entries = vm.MenuModel.Agents;
-            await Assert.That(entries[0].Label).IsEqualTo("Terminal session");
+            await Assert.That(entries[0].Label).IsEqualTo("Steered session");
             await Assert.That(entries[0].StopLabel).IsEqualTo("Disconnect steering");
             await Assert.That(entries[1].Label).IsEqualTo("agent · claude · kcap-cli");
             await Assert.That(entries[1].StopLabel).IsEqualTo("Stop");
@@ -695,7 +695,7 @@ public class TrayViewModelTests {
 
             await Assert.That(directory.Rows.Lookup("remote:mod-1").HasValue).IsTrue();
             await Assert.That(vm.MenuModel.RunningCount).IsEqualTo(1);
-            await Assert.That(vm.MenuModel.Agents.Select(e => (e.Label, e.Origin))).IsEquivalentTo([("Terminal session", AgentOrigin.Local)]);
+            await Assert.That(vm.MenuModel.Agents.Select(e => (e.Label, e.Origin))).IsEquivalentTo([("Steered session", AgentOrigin.Local)]);
             await Assert.That(vm.MenuModel.Header).DoesNotContain("remote session");
         });
     }
@@ -725,7 +725,7 @@ public class TrayViewModelTests {
 
             var entries = seen!.Value.AttentionEntries!.OrderBy(e => e.Id, StringComparer.Ordinal).ToList();
             await Assert.That(entries.Select(e => (e.Label, e.StopLabel))).IsEquivalentTo(
-                [("fix docs · on work-mac", "Stop"), ("fix tests · Terminal session", "Disconnect steering")], CollectionOrdering.Matching);
+                [("fix docs · on work-mac", "Stop"), ("fix tests · Steered session", "Disconnect steering")], CollectionOrdering.Matching);
         });
     }
 

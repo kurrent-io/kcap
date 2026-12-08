@@ -2350,7 +2350,7 @@ public class RemoteSessionViewModelTests {
             var attached = h.Build(AttachedRow());
 
             await Assert.That(attached.StopLabel).IsEqualTo("Disconnect steering");
-            await Assert.That(attached.RepoLabelText).IsEqualTo("Terminal session");
+            await Assert.That(attached.RepoLabelText).IsEqualTo("Steered session");
             await Assert.That(attached.ShowsTerminalTab).IsFalse();
             await attached.StopCommand.Execute();
             await WaitUntilAsync(async () => (await h.Actions.StopsInFlight.FirstAsync()).Count == 0, what: "the stop settled");
@@ -2381,7 +2381,7 @@ public class RemoteSessionViewModelTests {
             await WaitUntilAsync(() => vm.Chat.Cards.HasPendingCards, what: "the card");
 
             var card = (PermissionCardViewModel)vm.Chat.PendingCards.Single();
-            await Assert.That(card.WaitingOn).IsEqualTo("Waiting for approval at the terminal");
+            await Assert.That(card.WaitingOn).IsEqualTo("Waiting for approval in the session");
             await Assert.That(card.CanAnswer).IsFalse();
             await Assert.That(card.OffersAnswers).IsFalse();
             await Assert.That(await card.AllowCommand.CanExecute.FirstAsync()).IsFalse();
@@ -2392,8 +2392,8 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    /// A permission record nothing resolved can outlive its prompt at the terminal, and a message is held until the turn
-    /// ends anyway, so a wait at the terminal shows beside a composer that still sends.
+    /// A permission record nothing resolved can outlive its prompt in the session, and a message is held until the turn
+    /// ends anyway, so a wait in the session shows beside a composer that still sends.
     [Test]
     public async Task A_wait_at_the_terminal_leaves_the_composer_open() {
         await RunOnUiAsync(async () => {
@@ -2411,7 +2411,7 @@ public class RemoteSessionViewModelTests {
             vm.Chat.ComposerText = "carry on";
 
             await Assert.That(vm.Chat.PendingCards.Select(c => c.WaitingOn ?? ""))
-                .IsEquivalentTo(["Waiting for approval at the terminal", "Waiting for an answer at the terminal"]);
+                .IsEquivalentTo(["Waiting for approval in the session", "Waiting for an answer in the session"]);
             await Assert.That(vm.Chat.ShowsComposer).IsTrue();
             await Assert.That(await vm.Chat.SendCommand.CanExecute.FirstAsync()).IsTrue();
             await vm.TeardownAsync();
@@ -2438,7 +2438,7 @@ public class RemoteSessionViewModelTests {
             var question = vm.Chat.PendingCards.OfType<QuestionCardViewModel>().Single();
             var acp = vm.Chat.PendingCards.OfType<AcpQuestionCardViewModel>().Single();
             foreach (var card in new PendingCardViewModel[] { question, acp }) {
-                await Assert.That(card.WaitingOn).IsEqualTo("Waiting for an answer at the terminal");
+                await Assert.That(card.WaitingOn).IsEqualTo("Waiting for an answer in the session");
                 await Assert.That(card.CanAnswer).IsFalse();
                 await Assert.That(card.OffersAnswers).IsFalse();
             }

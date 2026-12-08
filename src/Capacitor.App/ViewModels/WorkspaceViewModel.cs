@@ -227,7 +227,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     public ReactiveCommand<Unit, Unit> StopCommand { get; }
 
     readonly ObservableAsPropertyHelper<string> _stopLabel;
-    /// Stopping an attached agent removes the steering and leaves its session running in the terminal.
+    /// Stopping an attached agent removes the steering and leaves its session running.
     public string StopLabel => _stopLabel.Value;
 
     readonly CompositeDisposable _disposables = new();
@@ -545,7 +545,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             // ever arrives must never default to a kind that skips the confirm-then-force seam.
             var row   = _startingRow;
             var kind  = dto?.Kind ?? row?.Kind ?? UnresolvedKind;
-            var label = dto?.Kind == AgentActionService.AttachedKind ? AttachedAgentCopy.TerminalSession
+            var label = dto?.Kind == AgentActionService.AttachedKind ? AttachedAgentCopy.SteeredSession
                       : dto is not null ? $"{dto.Kind} · {dto.Vendor} · {RepoLabel.Leaf(dto.RepoPath)}"
                       : row is not null ? $"{row.Kind} · {row.Vendor} · {RepoLabel.Leaf(row.RepoPath)}"
                       : agentId;
@@ -575,7 +575,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
     /// `repo / checkout`, with the marker for a borrowed reviewer; the repository alone from an
     /// older daemon.
     internal static string CheckoutLabelFor(AgentStatusDto? dto) {
-        if (dto?.Kind == AgentActionService.AttachedKind) return AttachedAgentCopy.TerminalSession;
+        if (dto?.Kind == AgentActionService.AttachedKind) return AttachedAgentCopy.SteeredSession;
         var repo = RepoLabel.Leaf(dto?.RepoPath);
         if (dto is null || CheckoutLabel.CheckoutPathFor(dto) is not { } checkout) return repo;
 
