@@ -1,6 +1,7 @@
 using System.Net.Sockets;
 using System.Runtime.Versioning;
 using System.Text;
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Claude;
@@ -33,6 +34,7 @@ public class SteeringPermissionRouteTests {
         public FakeServerConnection Server { get; } = new(respond: null);
         public PermissionPromptBroker Broker { get; } = new();
         public ModAttachments Attachments { get; }
+        public LocalPermissionBridge Bridge { get; }
         readonly SteeringEndpoint _endpoint;
         readonly string _socket;
 
@@ -44,10 +46,10 @@ public class SteeringPermissionRouteTests {
                 Ended         = agentId => Broker.WithdrawAttachment(agentId),
                 InterruptHeld = agentId => Broker.Interrupt(agentId) > 0,
             };
-            var bridge = new LocalPermissionBridge(Server, NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance,
+            Bridge = new LocalPermissionBridge(Server, NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance,
                 TimeProvider.System, Broker, new PermissionDecisionLog(tmp.Path, NullLogger.Instance));
             _socket   = daemons.Store.SteeringSocketPath("t");
-            _endpoint = new SteeringEndpoint(_socket, new SteeringRoutes(Attachments, bridge).Table(), TimeProvider.System, NullLogger.Instance);
+            _endpoint = new SteeringEndpoint(_socket, new SteeringRoutes(Attachments, Bridge).Table(), TimeProvider.System, NullLogger.Instance);
             _endpoint.TryBind(out _);
         }
 
@@ -84,6 +86,10 @@ public class SteeringPermissionRouteTests {
     Rig NewRig(bool? remoteApprovals = true) => new(Daemons, Tmp, remoteApprovals);
 
     static Task<PermissionDecision> Never(CancellationToken ct) => new TaskCompletionSource<PermissionDecision>().Task.WaitAsync(ct);
+
+    /// <summary>A hook's stamp, in whole milliseconds rounded up: truncated, it can read as earlier than a prompt held in
+    /// the same millisecond.</summary>
+    static long SentNow() => DateTimeOffset.UtcNow.ToUnixTimeMilliseconds() + 1;
 
     [Test]
     public async Task A_remote_allow_answers_the_hook() {
@@ -152,9 +158,8 @@ public class SteeringPermissionRouteTests {
 
         using var hook = await rig.SendAsync(Prompt, cts.Token);
         await rig.WaitHeldAsync();
-        var sentAt = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
         using var settled = await rig.SendAsync(
-            $$$"""{"session_id":"{{{Canonical}}}","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"},"sent_at":{{{sentAt}}}}""",
+            $$$"""{"session_id":"{{{Canonical}}}","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"},"sent_at":{{{SentNow()}}}}""",
             cts.Token, "/settled");
 
         await Assert.That(await AnswerOf(settled, cts.Token)).IsEqualTo(("200", "{}"));
@@ -179,6 +184,7 @@ public class SteeringPermissionRouteTests {
 
         await Assert.That(await AnswerOf(settled, cts.Token)).IsEqualTo(("200", "{}"));
         await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", """{"taken":true}"""));
+        await WaitUntil(() => rig.Bridge.ServerLegsInFlightForTest == 0, "the server leg finishes");
         await Assert.That(rig.Server.TerminalAnswers).IsEmpty();
         await Assert.That(rig.Server.Responds).IsEmpty();
     }
@@ -261,6 +267,46 @@ public class SteeringPermissionRouteTests {
         using var hook = await rig.SendAsync(Prompt, cts.Token);
 
         await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", HandedBack));
+    }
+
+    /// <summary>The terminal may run a prompt handed back to it, so that call's notice is its own and leaves an identical
+    /// prompt held after it waiting.</summary>
+    [Test]
+    public async Task A_handed_back_prompts_finished_call_leaves_an_identical_held_prompt_waiting() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        var begun = 0;
+        rig.Server.BeginScript = (_, _) => Interlocked.Increment(ref begun) == 1 ? throw new InvalidOperationException("boom") : Task.FromResult("srv-2");
+        rig.Server.AwaitScript = (_, ct) => Never(ct);
+        await rig.AttachAsync();
+
+        using (var first = await rig.SendAsync(Prompt, cts.Token))
+            await Assert.That(await AnswerOf(first, cts.Token)).IsEqualTo(("200", HandedBack));
+        using var second = await rig.SendAsync(Prompt, cts.Token);
+        await rig.WaitHeldAsync();
+        using var settled = await rig.SendAsync(
+            $$$"""{"session_id":"{{{Canonical}}}","tool_use_id":"toolu_1","tool_name":"Bash","tool_input":{"command":"ls"},"sent_at":{{{SentNow()}}}}""",
+            cts.Token, "/settled");
+
+        await Assert.That(await AnswerOf(settled, cts.Token)).IsEqualTo(("200", "{}"));
+        await Assert.That(rig.Broker.PendingSnapshot().Count).IsEqualTo(1);
+        await Assert.That(rig.Server.TerminalAnswers).IsEmpty();
+    }
+
+    /// <summary>An attachment that ends between the route's check and the prompt's registration leaves the prompt nothing
+    /// to withdraw it, so it goes back to the terminal without reaching the server.</summary>
+    [Test]
+    public async Task A_prompt_registered_after_its_attachment_ended_is_handed_back() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+        await using var rig = NewRig();
+        rig.Server.AwaitScript = (_, ct) => Never(ct);
+
+        var answer = await rig.Bridge.HoldSteeredAsync(AgentId, Canonical, JsonNode.Parse(Prompt)!, () => false, CancellationToken.None, CancellationToken.None)
+            .WaitAsync(cts.Token);
+
+        await Assert.That(answer).IsEqualTo((false, (string?)null));
+        await Assert.That(rig.Server.Calls).IsEmpty();
+        await Assert.That(rig.Broker.PendingSnapshot()).IsEmpty();
     }
 
     /// <summary>Held prompts keep their connections, so past the cap the mods' polls would find none.</summary>

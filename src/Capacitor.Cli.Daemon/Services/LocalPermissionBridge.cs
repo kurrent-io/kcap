@@ -902,8 +902,8 @@ internal sealed partial class LocalPermissionBridge(
     /// or the terminal does. <c>Taken</c> false hands the prompt back to the terminal alone; a null <c>Output</c> leaves
     /// it there, with nothing for the hook to print.</summary>
     /// <param name="node">The hook's request, in the hosted bridge's shape.</param>
-    /// <param name="stillAttached">Read once the hook has gone: false means the attachment ended first, so the terminal
-    /// answered nothing.</param>
+    /// <param name="stillAttached">False once the attachment has ended: read as the prompt is registered, and again once
+    /// the hook has gone, when false means the terminal answered nothing.</param>
     /// <param name="hookGone">Cancelled when the hook's connection closes.</param>
     internal async Task<(bool Taken, string? Output)> HoldSteeredAsync(
             string agentId, string sessionId, JsonNode node, Func<bool> stillAttached, CancellationToken hookGone, CancellationToken stopping) {
@@ -915,7 +915,9 @@ internal sealed partial class LocalPermissionBridge(
         if (pending is null) return (false, null);
 
         var settlementTask = _broker.Register(pending, SubagentIdOf(node));
-        _ = RunServerLegAsync(pending, toolName, toolInput, suggestions, settlementTask, stopping, steered: true);
+        // An attachment that ended before the prompt was registered withdrew nothing of it.
+        if (stillAttached()) _ = RunServerLegAsync(pending, toolName, toolInput, suggestions, settlementTask, stopping, steered: true);
+        else _broker.TrySettle(pending.RequestId, PermissionSettlements.DenyDecision, PermissionSettlements.Withdrawn, PermissionSettlements.SourceNoUi);
 
         PermissionSettlement settlement;
         using (var waiting = CancellationTokenSource.CreateLinkedTokenSource(hookGone, stopping)) {
@@ -967,7 +969,7 @@ internal sealed partial class LocalPermissionBridge(
             } catch (Exception ex) {
                 LogServerLegBeginFailed(logger, ex, pending.RequestId);
                 _broker.TrySettleIfNoSubscriber(pending.RequestId, PermissionSettlements.DenyDecision,
-                    steered ? PermissionSettlements.Withdrawn : PermissionSettlements.Deny, PermissionSettlements.SourceNoUi, owesCall: !steered);
+                    steered ? PermissionSettlements.Withdrawn : PermissionSettlements.Deny, PermissionSettlements.SourceNoUi);
                 return;
             }
 
