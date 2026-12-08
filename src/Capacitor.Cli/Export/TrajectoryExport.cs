@@ -1,3 +1,4 @@
+using System.Buffers;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
@@ -57,8 +58,8 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
     /// Replaces every occurrence of a supplied value and returns how many it replaced.
     internal static int Redact(JsonNode root, IReadOnlyList<string> values) {
         var replaced = 0;
-        // An empty value would match at every offset and never advance.
-        var supplied = values.Where(value => value.Length > 0).ToArray();
+        // An empty value would match at every offset and never advance; a repeated one adds no coverage.
+        var supplied = values.Where(value => value.Length > 0).Distinct(StringComparer.Ordinal).ToArray();
         var protocol = new HashSet<(JsonObject, string)>();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false);
@@ -100,7 +101,8 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
 
         // Automatic secret redaction sees the text as recorded: masking a supplied value over a
         // credential's label ("password") first would hide what its pattern keys on. Its output is then
-        // read for supplied values, and nothing this pass writes is ever scanned again.
+        // read for supplied values, which a secret-named field skips because automatic redaction masks
+        // that value whole; a listed value spelling part of a marker relabels it, and it stays masked.
         string RedactText(string text, bool secret) {
             var automatic = SecretRedactor.RedactValue(text, secret);
             if (secret) return automatic ?? text;
@@ -109,27 +111,29 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
 
         string Literal(string text) {
             if (supplied.Length == 0 || !supplied.Any(value => text.Contains(value, StringComparison.Ordinal))) return text;
-            // Every occurrence of every listed value, merged where they overlap: taking one winner per
-            // position would leave the rest of an occurrence that started inside it readable, and the
-            // union masks no character that no listed value covered.
-            var spans = new List<(int Start, int End)>();
-            foreach (var value in supplied)
-                for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + 1, StringComparison.Ordinal))
-                    spans.Add((at, at + value.Length));
-            spans.Sort(static (left, right) => left.Start != right.Start ? left.Start.CompareTo(right.Start) : right.End.CompareTo(left.End));
-            var masked = new List<(int Start, int End)>();
-            foreach (var span in spans) {
-                if (masked.Count > 0 && span.Start < masked[^1].End) masked[^1] = (masked[^1].Start, Math.Max(masked[^1].End, span.End));
-                else masked.Add(span);
+            // Coverage of the text itself, so a listed value is never published in part because another
+            // one overlapped it, and the bookkeeping cannot outgrow the string being redacted.
+            var covered = ArrayPool<byte>.Shared.Rent(text.Length);
+            try {
+                covered.AsSpan(0, text.Length).Clear();
+                foreach (var value in supplied)
+                    for (var at = text.IndexOf(value, StringComparison.Ordinal); at >= 0; at = text.IndexOf(value, at + 1, StringComparison.Ordinal))
+                        covered.AsSpan(at, value.Length).Fill(1);
+                var builder = new StringBuilder(text.Length);
+                var index = 0;
+                while (index < text.Length) {
+                    if (covered[index] == 0) {
+                        builder.Append(text[index++]);
+                        continue;
+                    }
+                    while (index < text.Length && covered[index] != 0) index++;
+                    builder.Append(SuppliedValueMarker);
+                    replaced++;
+                }
+                return builder.ToString();
+            } finally {
+                ArrayPool<byte>.Shared.Return(covered);
             }
-            var builder = new StringBuilder(text.Length);
-            var cursor = 0;
-            foreach (var (start, end) in masked) {
-                builder.Append(text, cursor, start - cursor).Append(SuppliedValueMarker);
-                cursor = end;
-                replaced++;
-            }
-            return builder.Append(text, cursor, text.Length - cursor).ToString();
         }
 
         return replaced;
