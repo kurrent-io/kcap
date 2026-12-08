@@ -1,4 +1,5 @@
 using Avalonia.Controls;
+using Avalonia.Input;
 using Capacitor.App.Services;
 
 namespace Capacitor.App.Views;
@@ -15,12 +16,17 @@ public static class ContextPaneSizing {
 
         void Apply() {
             var collapsed = panes is not null && (panes.ContextCollapsed || fit.HidesPane);
+            var focusShow = collapsed && (pane.IsKeyboardFocusWithin || splitter.IsFocused);
+            var focusHide = !collapsed && showButton.IsFocused;
             column.MinWidth = panes is null ? PaneLayout.ContextMinWidth : 0;
             column.Width = new GridLength(collapsed ? 0 : panes?.ContextWidth ?? PaneLayout.ContextMinWidth);
             pane.IsVisible = !collapsed;
             splitter.IsVisible = !collapsed;
             showButton.IsVisible = collapsed;
             content.HideButton.IsVisible = panes is not null;
+            // Hiding a focused control drops focus, so hand it to the control that stays visible.
+            if (focusShow && showButton.IsEffectivelyVisible) showButton.Focus(NavigationMethod.Tab);
+            if (focusHide) content.HideButton.Focus(NavigationMethod.Tab);
         }
 
         void OnChanged(object? sender, EventArgs e) => Apply();
