@@ -24,12 +24,13 @@ public class AgentOrchestratorReviewLaunchTests {
     }
 
     [Test]
-    public async Task A_review_launch_keeps_a_prompt_the_server_sent() {
+    public async Task A_prompt_the_server_sent_follows_the_review_task() {
         await using var f = new Fixture();
 
         await f.Orch.HandleLaunchAgentForTest(Review(f.Repo.Path, "Focus on the retry loop."));
 
-        await Assert.That(f.Factory.LastContext!.Prompt).IsEqualTo("Focus on the retry loop.");
+        await Assert.That(f.Factory.LastContext!.Prompt)
+            .IsEqualTo($"{ReviewLaunchBuilder.TaskPrompt("acme", "widgets", 7)}\n\nFocus on the retry loop.");
     }
 
     static LaunchAgentCommand Review(string repoPath, string? prompt) =>

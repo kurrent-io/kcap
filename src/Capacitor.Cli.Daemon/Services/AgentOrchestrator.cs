@@ -3091,8 +3091,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 }
 
                 // The task goes in as the first message whatever the runtime: an agent given its
-                // instructions any other way sits at an empty prompt until someone types.
-                if (string.IsNullOrEmpty(prompt)) prompt = ReviewLaunchBuilder.TaskPrompt(review.Owner, review.Repo, review.PrNumber);
+                // instructions any other way sits at an empty prompt until someone types. A prompt
+                // the server sent narrows the review, so it follows the task rather than replacing it.
+                var task = ReviewLaunchBuilder.TaskPrompt(review.Owner, review.Repo, review.PrNumber);
+                prompt = string.IsNullOrEmpty(prompt) ? task : $"{task}\n\n{prompt}";
             }
 
             // "auto" means let the CLI decide — don't pass --effort at all
