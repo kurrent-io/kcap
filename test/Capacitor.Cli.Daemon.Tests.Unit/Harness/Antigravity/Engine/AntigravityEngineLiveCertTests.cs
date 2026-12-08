@@ -365,6 +365,7 @@ public partial class AntigravityEngineLiveCertTests {
                 DaemonEpoch                             = "live-" + Guid.NewGuid().ToString("N")[..8],
                 Binaries                                = BinaryProbe.FromEnvironment(),
                 Store                                   = _daemons.Store,
+                ConfigRoot                              = ConfigRoot.UnderHome(_tmp.PathTo("operator")),
                 Home                                    = UserHome.FromEnvironment()
             };
         }

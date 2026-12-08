@@ -17,8 +17,8 @@ Subcommands:
   service <action>        Manage the OS service (launchd/systemd/Scheduled Task)
   shim <action>           Manage the command-line tool (kcap on your terminal PATH)
   consent <verb>          Manage the launch-consent policy (see "Consent" below)
-  steering <on|off>       Turn steering of this profile's terminal Claude Code
-                          sessions on or off (see "Steering" below)
+  steering <on|off>       Turn steering of this profile's Claude Code sessions
+                          on or off (see "Steering" below)
   steering-socket         Print the daemon's steering socket, or nothing
 
 Options for start:
@@ -291,8 +291,8 @@ Consent:
 
 Steering:
   Steering lets you send messages from the kcap web and mobile apps into
-  Claude Code sessions running in your own terminal, through the
-  kcap-steering Claude Code plugin, which talks to the daemon. It is off by
+  Claude Code sessions running in your own terminal or in the Claude desktop
+  app, through the kcap-steering Claude Code plugin, which talks to the daemon. It is off by
   default; `kcap setup` asks whether to turn it on once kcap's Claude Code
   plugin is installed and the daemon service is up. The switch belongs to one
   daemon, so each profile has its own, and turning it on for one profile
@@ -324,8 +324,8 @@ Steering:
   plugin by hand with `claude plugin install kcap-steering@kcap`, or fix the
   cause and run `steering on` again.
 
-  If a message from the web or mobile app keeps waiting while the terminal
-  sits idle, type at the terminal, or run /clear: the plugin hands a message
+  If a message from the web or mobile app keeps waiting while the session
+  sits idle, type in the session, or run /clear: the plugin hands a message
   over only between turns, and it can miss the end of one. /clear starts a
   new conversation and drops the waiting message, so send it again
   afterwards.

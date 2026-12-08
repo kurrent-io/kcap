@@ -4,7 +4,7 @@ using Capacitor.Cli.Daemon.Services;
 namespace Capacitor.Cli.Daemon.Harness.Claude;
 
 /// <summary>
-/// A terminal Claude session steered through the kcap-steering mod. The daemon started no process and holds no
+/// A Claude Code session steered through the kcap-steering mod. The daemon started no process and holds no
 /// terminal, so this offers no output, keys, raw input or resize, and stopping it touches nothing in the process: no
 /// signal, no write. What it carries is the dispatches the server pushed for it, held in memory until the server
 /// confirms a handover to the mod, each with the connection it came on, since nothing pushed on another connection may

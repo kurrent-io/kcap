@@ -1177,7 +1177,7 @@ public sealed class DaemonCommands(
         console.Error.WriteLine("  doctor [--clean]           Diagnose lock-file state, optionally clean stale entries");
         console.Error.WriteLine("  service <action>           Manage the OS service (launchd/systemd/Scheduled Task)");
         console.Error.WriteLine("  consent <verb>             Manage the launch-consent policy (run `kcap daemon consent` for verbs)");
-        console.Error.WriteLine("  steering <on|off>          Let the web and mobile apps steer this profile's terminal Claude Code sessions (off by default;");
+        console.Error.WriteLine("  steering <on|off>          Let the web and mobile apps steer this profile's Claude Code sessions (off by default;");
         console.Error.WriteLine("                             the first `on` installs the kcap-steering Claude Code plugin)");
         console.Error.WriteLine("  steering-socket            Print the daemon's steering socket, or nothing when steering is off");
         console.Error.WriteLine();

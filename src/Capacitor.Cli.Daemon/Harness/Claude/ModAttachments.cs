@@ -9,7 +9,7 @@ using Microsoft.Extensions.Logging;
 namespace Capacitor.Cli.Daemon.Harness.Claude;
 
 /// <summary>
-/// The terminal Claude sessions this daemon steers through the kcap-steering mod, each an attached agent the server
+/// The Claude Code sessions this daemon steers through the kcap-steering mod, each an attached agent the server
 /// registered with no launch, under an id derived from its session alone. The server decides every handover and keeps
 /// every barrier: this asks it, and passes a held dispatch to the mod only once it says so. Nothing here waits on the
 /// mod, so a server push is held and returns at once.
@@ -1229,7 +1229,7 @@ internal sealed partial class ModAttachments : IAsyncDisposable {
     [LoggerMessage(Level = LogLevel.Warning, Message = "Attached agent {AgentId} could not be unregistered: {Why}; a later sweep tries again")]
     partial void LogUnregisterFailed(string agentId, string why);
 
-    [LoggerMessage(Level = LogLevel.Warning, Message = "The server takes no attached agents, so no terminal session is steered through it")]
+    [LoggerMessage(Level = LogLevel.Warning, Message = "The server takes no attached agents, so no Claude Code session is steered through it")]
     partial void LogSteeringUnsupported();
 
     [LoggerMessage(Level = LogLevel.Warning, Message = "{Count} attached agent(s) had not registered again within {Seconds}s; the registration goes on without them")]

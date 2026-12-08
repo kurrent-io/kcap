@@ -133,6 +133,7 @@ declare module 'claude-code' {
     'prompt.submit': { input: PromptSubmitInput; result: PromptSubmitResult }
     'classic.SessionStart': { input: ClassicSessionStartInput; result: ClassicResult }
     'session.id': { input: Record<never, never>; result: ValueOrDeny<string> }
+    'env.get': { input: { name: string }; result: ValueOrDeny<string | undefined> }
     'store.get': { input: { key: string }; result: ValueOrDeny<unknown> }
     'store.set': { input: { key: string; value: unknown }; result: ValueOrDeny<void> }
     'store.delete': { input: { key: string }; result: ValueOrDeny<void> }
@@ -163,6 +164,7 @@ declare module 'claude-code' {
     prompt: { submit: (input: { text: string; asUser?: true }) => Promise<PromptSubmitResult> }
     session: { id: () => Promise<string> }
     turn: { abort: (input: { turnId: string }) => Promise<void> }
+    env: { get: (name: string) => Promise<string | undefined> }
   }
 
   export type Next<N extends EventName> = {

@@ -164,7 +164,11 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
 
         var injected = ctx.IsReviewFlow
             ? AntigravityHostedAgentRuntimeFactory.BuildReviewFlowMcp(ctx)
-            : ctx.McpServers ?? [];
+            : AntigravityHostedKcap.McpServers(ctx);
+
+        // A reviewer without its channel can never report, and a caller's server is what the caller launched for;
+        // kcap's own servers are not worth failing a launch over.
+        var awaited = ctx.IsReviewFlow ? injected : ctx.McpServers ?? [];
 
         LogLaunching(ctx.AgentId, ctx.Worktree.Path, ctx.IsReviewFlow, engine.BinaryPath, engine.AppVersion);
 
@@ -182,11 +186,11 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
             WriteSettings(home, ctx.IsReviewFlow, allowRules);
 
             var (port, csrf) = (FreeLoopbackPort(), NewCsrf());
-            proc = _startProcess(engine, home, port, csrf, EnvironmentFor(ctx, home));
+            proc = _startProcess(engine, home, port, csrf, EnvironmentFor(config, ctx, home));
             var client = _clientFor(port, csrf);
 
             await LanguageServerStartup.WaitReadyAsync(
-                proc, engine.AppVersion, client, injected.Select(s => s.Name).ToList(), time,
+                proc, engine.AppVersion, client, awaited.Select(s => s.Name).ToList(), time,
                 TimeSpan.FromSeconds(Math.Max(1, config.AntigravityReviewerLaunchTimeoutSeconds)), ct).ConfigureAwait(false);
 
             var (modelId, model) = await ResolveModelAsync(proc, client, ctx, engine.AppVersion, ct).ConfigureAwait(false);
@@ -343,11 +347,11 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
     }
 
     /// <summary>The <c>agy</c> turn environment minus its CLI-only switches, as an overlay on the daemon's own.</summary>
-    static IDictionary<string, string?> EnvironmentFor(RuntimeStartContext ctx, string home) {
+    static IDictionary<string, string?> EnvironmentFor(DaemonConfig config, RuntimeStartContext ctx, string home) {
         var env = new ProcessStartInfo().Environment;
 
         AntigravityHostedAgentRuntimeFactory.RedirectUserDirectories(env, home, windowsHost: false);
-        env[ConfigRoot.ConfigDirEnvVar] = ConfigRoot.UnderHome(home).Directory;
+        AntigravityHostedKcap.ApplyRoots(env, config, ctx.IsReviewFlow, home);
         env.Remove("GEMINI_CLI_HOME");
 
         if (!string.IsNullOrEmpty(ctx.ServerUrl)) env[ProfileOverrides.UrlVar] = ctx.ServerUrl;

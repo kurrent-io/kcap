@@ -49,6 +49,7 @@ function world(on: On, options: { socket?: string; alive?: Record<string, string
     pid: PID,
     socket: options.socket ?? SOCKET,
     session: SESSION,
+    entrypoint: 'cli' as string | undefined,
     down: false,
     storeFails: false,
     /** The main loop's running turn, as the engine knows it: `$.turn.abort` takes no other. */
@@ -143,6 +144,7 @@ function world(on: On, options: { socket?: string; alive?: Record<string, string
     return { value: undefined }
   })
 
+  on('env.get', (_, e) => ({ value: e.name === 'CLAUDE_CODE_ENTRYPOINT' ? w.entrypoint : undefined }))
   on('session.id', () => ({ value: w.session }))
   on('session.start', (_, e) => ({ cwd: e.cwd }))
   on('session.end', (_, e) => ({ sessionId: e.sessionId }))
@@ -305,6 +307,7 @@ test('It_stays_inert_with_no_socket', async ($, on) => {
 
 test('A_headless_run_never_attaches', async ($, on) => {
   const w = world(on)
+  w.entrypoint = 'sdk-cli'
   w.handovers.push({ dispatchId: FIRST, text: 'never' })
 
   await $.session.start({ cwd: '/work', surface: null, isInteractive: false })
@@ -315,6 +318,20 @@ test('A_headless_run_never_attaches', async ($, on) => {
   expect(w.routes()).toEqual([])
   expect(w.submits).toEqual([])
   expect([...w.store.keys()]).toEqual([])
+})
+
+// Claude Desktop hosts its Code tab's sessions through the SDK, so they start non-interactive like a `claude -p` run.
+test('A_claude_desktop_session_is_steered', async ($, on) => {
+  const w = world(on)
+  w.entrypoint = 'claude-desktop'
+  w.handovers.push({ dispatchId: FIRST, text: 'from the phone' })
+
+  await $.session.start({ cwd: '/work', surface: null, isInteractive: false })
+  await w.clock.settle()
+  await w.clock.advance(1000)
+
+  expect(w.sent('/attach')).toEqual([{ sessionId: SESSION, processKey: KEY, controls: CONTROLS }])
+  expect(w.submits).toEqual([{ text: 'from the phone', origin: own }])
 })
 
 test('It_asks_for_a_dispatch_only_when_no_turn_is_running', async ($, on) => {
