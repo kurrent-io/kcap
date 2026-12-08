@@ -1,6 +1,7 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Export;
+using Capacitor.Cli.Recording;
 
 namespace Capacitor.Cli.Tests.Unit.Export;
 
@@ -194,7 +195,30 @@ public class AtifExporterTests {
     }
 
     [Test]
-    public async Task A_listed_label_that_masking_consumes_leaves_no_credential_behind_it() {
+    public async Task A_listed_value_over_a_masked_credential_leaves_neither_behind() {
+        const string title = "ghp_012345678901234567890123456789012345 Bar";
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "claude", ["title"] = title });
+        // The fixture must hold a fragment automatic masking changes, or the overlap path this test pins never runs.
+        await Assert.That(SecretRedactor.RedactValue(title, keyIsSecret: false)).IsNotEqualTo(title);
+        TrajectoryExport.Redact(result, ["2345678901234567890123456789012345 Bar"]);
+        var maskedTitle = result["extra"]!["kcap"]!["title"]!.GetValue<string>();
+        await Assert.That(maskedTitle).DoesNotContain("Bar");
+        await Assert.That(maskedTitle).DoesNotContain("ghp_");
+    }
+
+    [Test]
+    public async Task A_listed_value_repeated_beside_a_masked_credential_is_masked_at_every_occurrence() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "claude", ["title"] = "ghp_012345678901234567890123456789012345Bar and Bar" });
+        TrajectoryExport.Redact(result, ["Bar"]);
+        var maskedTitle = result["extra"]!["kcap"]!["title"]!.GetValue<string>();
+        await Assert.That(maskedTitle).DoesNotContain("Bar");
+        await Assert.That(maskedTitle).DoesNotContain("ghp_");
+    }
+
+    [Test]
+    public async Task A_listed_credential_label_still_hides_the_value_behind_it() {
         var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
             new JsonObject { ["vendor"] = "claude", ["title"] = "PASSWORD=hunter2plain" });
         TrajectoryExport.Redact(result, ["PASSWORD"]);

@@ -103,18 +103,21 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         }
 
         // Automatic masking decides on the recorded text, so a listed value that is a credential's own label
-        // cannot hide the credential behind it.
+        // cannot hide the credential behind it. Where a listed value and a credential cover overlapping
+        // text, neither survives a replacement of its own, so both ranges are masked over the recorded text.
         string RedactText(string text, bool secret) {
             var masked = SecretRedactor.RedactValue(text, secret) ?? text;
             if (masked == text || secret) return Replace(masked, supplied);
-            var covered = Occurrences(text, supplied);
-            if (covered.Count == 0) return masked;
-            // Masking changed text a listed value covers, so that value can no longer be matched whole.
-            // Both sets of ranges are masked over the recorded text instead, where they still line up.
-            if (covered.All(span => masked.Contains(text.AsSpan(span.Start, span.Length), StringComparison.Ordinal)))
+            var listedSpans = Occurrences(text, supplied);
+            if (listedSpans.Count == 0) return masked;
+            var secretSpans = SecretRedactor.SecretSpans(text);
+            if (!listedSpans.Any(listed => secretSpans.Any(secretSpan => Overlaps(listed, secretSpan))))
                 return Replace(masked, supplied);
-            return Mask(text, covered, SecretRedactor.SecretSpans(text));
+            return Mask(text, listedSpans, secretSpans);
         }
+
+        static bool Overlaps((int Start, int Length) left, (int Start, int Length) right) =>
+            left.Start < right.Start + right.Length && right.Start < left.Start + left.Length;
 
         static string Replace(string text, IReadOnlyList<string> values) {
             foreach (var value in values) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
@@ -127,28 +130,37 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             var builder = new System.Text.StringBuilder(text.Length);
             var copied = 0;
             foreach (var span in ranges) {
-                if (span.Start < copied) continue;
+                if (span.Start < copied) {
+                    // A range that starts inside one already masked still covers text beyond it.
+                    copied = Math.Max(copied, span.Start + span.Length);
+                    continue;
+                }
                 builder.Append(text, copied, span.Start - copied).Append("[REDACTED]");
                 copied = span.Start + span.Length;
             }
             return builder.Append(text, copied, text.Length - copied).ToString();
         }
 
-        // Each listed value's occurrences, longest value first, never overlapping one already taken.
+        // Each listed value's occurrences, longest value first, never overlapping another value's.
         static List<(int Start, int Length)> Occurrences(string text, IReadOnlyList<string> values) {
             var spans = new List<(int Start, int Length)>();
+            var taken = new List<(int Start, int Length)>();
             foreach (var value in values) {
+                var own = new List<(int Start, int Length)>();
                 var at = 0;
                 while (at <= text.Length - value.Length) {
                     var found = text.IndexOf(value, at, StringComparison.Ordinal);
                     if (found < 0) break;
-                    if (spans.Any(span => found < span.Start + span.Length && found + value.Length > span.Start)) {
+                    (int Start, int Length) span = (found, value.Length);
+                    if (taken.Any(other => Overlaps(span, other))) {
                         at = found + 1;
                         continue;
                     }
-                    spans.Add((found, value.Length));
+                    own.Add(span);
                     at = found + value.Length;
                 }
+                spans.AddRange(own);
+                taken.AddRange(own);
             }
             return spans;
         }
