@@ -98,12 +98,12 @@ public class AntigravityEngineLaunchTests {
 
     static RuntimeStartContext Ctx(
             bool isReviewFlow = false, string? model = null, string? effort = null, string? resume = null,
-            IReadOnlyList<AcpMcpServerSpec>? mcpServers = null) => new(
+            IReadOnlyList<AcpMcpServerSpec>? mcpServers = null, bool isReview = false) => new(
         AgentId: "agent-1", Vendor: "antigravity", SourceRepoPath: "/repo",
         Worktree: new WorktreeInfo(Path: "/abs/wt", Branch: "b", SourceRepo: "/repo"),
         Prompt: "do the work",
         Model: model, Effort: effort, Tools: null,
-        IsReview: false, IsReviewFlow: isReviewFlow, Review: null,
+        IsReview: isReview, IsReviewFlow: isReviewFlow, Review: isReview ? new ReviewLaunchInfo("acme", "widgets", 42) : null,
         Cols: 80, Rows: 24,
         ServerUrl: "http://kcap.test", DaemonBridgeUrl: null, CapacitorPath: "/usr/local/bin/kcap",
         DaemonId: "daemon-1", DaemonEpoch: "epoch-1",
@@ -165,6 +165,16 @@ public class AntigravityEngineLaunchTests {
 
         var ex = await Assert.ThrowsAsync<AppEngineLaunchException>(() => Launch(rig, Config(),
             Ctx(mcpServers: [new AcpMcpServerSpec("caller-supplied", "/bin/echo", ["hi"], null)])));
+
+        await Assert.That(ex!.Message).Contains("did not list every MCP server");
+    }
+
+    /// <summary>A PR review has nothing to review with until its kcap-review loads.</summary>
+    [Test]
+    public async Task A_pr_review_waits_for_its_kcap_review() {
+        await using var rig = new Rig();
+
+        var ex = await Assert.ThrowsAsync<AppEngineLaunchException>(() => Launch(rig, Config(), Ctx(isReview: true)));
 
         await Assert.That(ex!.Message).Contains("did not list every MCP server");
     }
