@@ -228,6 +228,16 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task Masking_the_session_leaves_a_child_trajectory_id_its_own() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            sessionId: "5eed0001-0000-4000-8000-000000000001", agentId: "child");
+        TrajectoryExport.Redact(result, ["5eed0001000040008000000000000001"]);
+        var trajectory = result["trajectory_id"]!.GetValue<string>();
+        await Assert.That(trajectory).DoesNotContain("5eed0001");
+        await Assert.That(trajectory).Contains("child");
+    }
+
+    [Test]
     public async Task A_session_spelling_does_not_rewrite_a_tool_call_id() {
         var result = Export("""
             [{"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[

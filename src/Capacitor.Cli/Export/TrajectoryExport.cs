@@ -52,9 +52,11 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
 
     static readonly string[] SpellableSlots = ["N", "D", "B", "P", "X"];
 
-    /// Values that name a tool call. A reference masked into another call's id breaks the file, so these
-    /// take the operator's exact text where the session and trajectory ids may take any spelling.
-    static readonly HashSet<string> CallReferenceKeys = new(StringComparer.Ordinal) { "tool_call_id", "source_call_id" };
+    /// Values that name a tool call or a child stream. A reference masked into another id breaks the file,
+    /// so these take the operator's exact text where the session and trajectory ids may take any spelling.
+    static readonly HashSet<string> OpaqueIdKeys = new(StringComparer.Ordinal) {
+        "tool_call_id", "source_call_id", "excluded_subagent_ids"
+    };
 
     internal static void Redact(JsonNode root, IReadOnlyList<string> values) {
         var protocol = new HashSet<(JsonObject, string)>();
@@ -69,8 +71,14 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         var listed = values.Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
         var supplied = listed.SelectMany(value => IsThisSession(value) ? Spellings(value) : [value])
             .Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
+        // A child trajectory id is the session id, a colon, then an id this build never interprets: only
+        // the session part takes the spellings, so two siblings stay two ids.
+        var sessionOnly = listed.Where(IsThisSession).SelectMany(Spellings)
+            .Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
+        var sessionPrefixes = sessionOnly.Select(value => value + ":").OrderByDescending(value => value.Length)
+            .Concat(sessionOnly).ToArray();
         if (root is JsonObject top) KeepProtocol(top);
-        RedactNode(root, false);
+        RedactNode(root, false, supplied);
 
         void KeepProtocol(JsonObject trajectory) {
             protocol.Add((trajectory, "schema_version"));
@@ -81,20 +89,22 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
                 foreach (var child in children.OfType<JsonObject>()) KeepProtocol(child);
         }
 
-        void RedactNode(JsonNode current, bool inSecret) {
+        void RedactNode(JsonNode current, bool inSecret, IReadOnlyList<string> needles) {
             if (current is JsonObject obj) {
                 // Secrecy is judged on the recorded name, before a literal replacement can hide it.
                 foreach (var (original, key) in RenameKeys(obj)) {
                     if (protocol.Contains((obj, key))) continue;
                     var secret = inSecret || SecretRedactor.IsSecretKey(original);
-                    var needles = CallReferenceKeys.Contains(original) ? listed : supplied;
-                    if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = RedactText(text, secret, needles);
-                    else if (obj[key] is { } child) RedactNode(child, secret);
+                    var keyed = OpaqueIdKeys.Contains(original) ? listed
+                        : original == "trajectory_id" ? sessionPrefixes
+                        : supplied;
+                    if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = RedactText(text, secret, keyed);
+                    else if (obj[key] is { } child) RedactNode(child, secret, keyed);
                 }
             } else if (current is JsonArray array) {
                 for (var i = 0; i < array.Count; i++) {
-                    if (array[i] is JsonValue value && value.TryGetValue<string>(out var text)) array[i] = RedactText(text, inSecret, supplied);
-                    else if (array[i] is { } child) RedactNode(child, inSecret);
+                    if (array[i] is JsonValue value && value.TryGetValue<string>(out var text)) array[i] = RedactText(text, inSecret, needles);
+                    else if (array[i] is { } child) RedactNode(child, inSecret, needles);
                 }
             }
         }
