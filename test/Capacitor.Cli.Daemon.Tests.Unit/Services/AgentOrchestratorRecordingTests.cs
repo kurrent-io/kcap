@@ -7,6 +7,7 @@ using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Pty;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
+using Capacitor.Cli.Recording;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -125,7 +126,7 @@ public class AgentOrchestratorRecordingTests {
         public string LaunchedSession => SessionIds.Canonical(Factory.Context!.PinnedSessionId)!;
 
         /// <summary>The launched session's own transcript, as the recorder keys it.</summary>
-        public Capacitor.Cli.Recording.RecordingSource LaunchedSource =>
+        public RecordingSource LaunchedSource =>
             new(LaunchedSession, null, TranscriptOf(LaunchedSession, null), "claude", Factory.Context!.Worktree.Path);
 
         public string[] InputLogFiles {
@@ -351,7 +352,7 @@ public class AgentOrchestratorRecordingTests {
 
         var session = SessionIds.Canonical(f.Factory.Context!.PinnedSessionId)!;
         var logs    = Path.Combine(f.Config.Store.StateDirectory(f.Config.Name), "input-logs");
-        var source  = new Capacitor.Cli.Recording.RecordingSource(session, null, f.TranscriptOf(session, null), "claude", f.Factory.Context.Worktree.Path);
+        var source  = new RecordingSource(session, null, f.TranscriptOf(session, null), "claude", f.Factory.Context.Worktree.Path);
 
         await Assert.That(f.Factory.Context.InputLog is not null).IsEqualTo(recording);
         await Assert.That(Directory.Exists(logs) && Directory.GetFiles(logs).Length > 0).IsEqualTo(recording);

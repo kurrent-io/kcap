@@ -103,7 +103,7 @@ public class HookCaptureGateTests {
         using var repo = Checkout("git@github.com:acme/widgets.git");
         await RepositoryDetection.DetectRepositoryAsync(
             new GitProviderRouter(), Config.Root, repo.Path, TimeProvider.System, detectPullRequest: false,
-            run: (_, arguments, _, _) => Task.FromResult<string?>(arguments switch {
+            run: (_, arguments, _, _) => Task.FromResult(arguments switch {
                 "remote get-url origin" => "git@github.com:acme/old-name.git",
                 "branch --show-current" => "main",
                 _                       => null,
