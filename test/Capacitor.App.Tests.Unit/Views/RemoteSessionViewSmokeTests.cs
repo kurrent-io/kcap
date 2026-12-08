@@ -380,7 +380,7 @@ public class RemoteSessionViewSmokeTests {
     // ── the ended session's hand-off composer ──────────────────────────────────────────────────
 
     static AgentRow EndedServerRow() => AgentRow.FromServer(new RepoSessionDto {
-        SessionId = "s1", Status = "ended", AccessLevel = "full", Vendor = "claude", Title = "Widgets",
+        SessionId = "s1", Status = "ended", Vendor = "claude", Title = "Widgets",
         Owner = new() { UserId = "u1", DisplayName = "Alexey" }, Branch = "feature/x",
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch.AddHours(1),
         EndedAt = DateTimeOffset.UnixEpoch.AddHours(1),
@@ -390,7 +390,7 @@ public class RemoteSessionViewSmokeTests {
     const string Machine = "machine-1";
 
     static AgentRow ResumableServerRow(string? cwd = null) => AgentRow.FromServer(new RepoSessionDto {
-        SessionId = "s1", Status = "ended", AccessLevel = "full", Vendor = "claude", Title = "Widgets",
+        SessionId = "s1", Status = "ended", Vendor = "claude", Title = "Widgets",
         Owner = new() { UserId = "u1", DisplayName = "Alexey" }, Branch = "feature/x", Cwd = cwd ?? HandoffComposerFixture.Checkout,
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch.AddHours(1),
         EndedAt = DateTimeOffset.UnixEpoch.AddHours(1),

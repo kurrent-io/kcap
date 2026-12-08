@@ -7,9 +7,7 @@ Usage: kcap sessions [--active | --ended | --all] [--repo <owner/name|hash|all>]
 Lists the sessions you are allowed to see. Without a period: running ones
 first, ordered by last activity. With --since or --until: the sessions
 worked on in that period, newest start first, running and ended alike.
-Below full access a row shows no branch, cwd, prompt or paths. ACCESS is
-what you may read of a session (overview, activity or full), not who else
-can see it. On a terminal the title is cut to the window's width.
+On a terminal the title is cut to the window's width.
 
 Options:
   --active                Running sessions only (default without a period)
@@ -20,7 +18,7 @@ Options:
                           (default: the current checkout's origin)
   --mine                  Only your own sessions
   --touching <path>       Only sessions with an Edit/Write attempt whose path contains <path>
-                          (full-access rows only; shell-applied edits leave no evidence)
+                          (shell-applied edits leave no evidence)
   --since <when>          Sessions that ended, or while open were last active, at or after <when>
   --until <when>          Sessions that started before <when>
   --cursor <value>        The next page of a period listing. Takes the value the previous

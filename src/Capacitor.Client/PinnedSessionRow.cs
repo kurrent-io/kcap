@@ -3,7 +3,6 @@ using Capacitor.Remote.Models;
 namespace Capacitor.Client;
 
 public static class PinnedSessionRow {
-    /// An empty access level is unknown: the read-only workspace acquires its lease and the server decides.
     public static RepoSessionDto From(ActivitySessionDto summary, PinPresentation presentation) {
         var repo = summary.Repositories?.FirstOrDefault(r => r.IsPrimary) ?? summary.Repositories?.FirstOrDefault();
         return new() {
@@ -13,7 +12,6 @@ public static class PinnedSessionRow {
             Vendor = summary.Vendor,
             Cwd = summary.Cwd,
             Status = summary.Status,
-            AccessLevel = "",
             StartedAt = summary.StartedAt,
             EndedAt = summary.EndedAt,
             // The server writes a title, classification or recap after a session ends, advancing LastEventAt.

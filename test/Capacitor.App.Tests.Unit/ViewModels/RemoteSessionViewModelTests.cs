@@ -49,7 +49,7 @@ public class RemoteSessionViewModelTests {
         /// A row the server lists with no daemon behind it: ended, or live in a terminal.
         public static AgentRow ServerRow(string sessionId = "s1", string status = "ended", bool parked = false, bool hosted = false) =>
             AgentRow.FromServer(new Capacitor.Remote.Models.RepoSessionDto {
-                SessionId = sessionId, Status = status, AccessLevel = "full", Vendor = "claude", Title = "Desktop app RAM growth",
+                SessionId = sessionId, Status = status, Vendor = "claude", Title = "Desktop app RAM growth",
                 Owner = new() { UserId = "u1", DisplayName = "Alexey" },
                 StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch.AddHours(1),
                 EndedAt = status == "ended" ? DateTimeOffset.UnixEpoch.AddHours(1) : null,
@@ -280,11 +280,11 @@ public class RemoteSessionViewModelTests {
     }
 
     [Test]
-    public async Task A_server_only_session_below_full_access_keeps_its_branch_unknown() {
+    public async Task A_server_only_session_without_a_branch_shows_it_unknown() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             h.WorkSource.Default = WorkContextRead.Of(WorkContextReadKind.Ready) with { Summary = new SessionSummaryDto { SessionId = "s1" } };
-            var vm = h.Build(Harness.ServerRow() with { AccessLevel = "overview", Branch = null });
+            var vm = h.Build(Harness.ServerRow() with { Branch = null });
             try {
                 await WaitUntilAsync(() => vm.WorkContext.Phase == WorkContextPhase.NoWorkItem, what: "summary read");
                 await Assert.That(vm.WorkContext.Branch).IsEqualTo("—");
@@ -749,33 +749,27 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    /// The listing shares a teammate's session at the level the server grants; below full there is no
-    /// chat to subscribe to, and the note says so instead of reporting a lost access.
+    /// A shared server row acquires its chat lease like any other; the server's refusal, not the row, decides.
     [Test]
-    public async Task A_shared_server_row_below_full_access_opens_without_a_chat_lease() {
+    public async Task A_shared_server_row_acquires_its_chat_lease() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
-            var vm = h.Build(Harness.ServerRow("s1") with { AccessLevel = "overview" });
+            var vm = h.Build(Harness.ServerRow("s1"));
 
-            await Task.Delay(100);
-            await Assert.That(vm.Access).IsEqualTo(RemoteSessionAccess.Denied);
-            await Assert.That(vm.AccessNote).Contains("overview");
-            await Assert.That(h.Lane.ChatSubscribes).DoesNotContain("s1");
+            await WaitUntilAsync(() => h.Lane.ChatSubscribes.Contains("s1"), what: "the chat subscription");
             await vm.TeardownAsync();
         });
     }
 
-    /// Below full access the chat pane, and the composer in it, is hidden, so the note carries the reason.
     [Test]
-    [NotInParallel("AvaloniaSession")]
-    public async Task An_ended_row_below_full_access_says_why_it_cannot_be_handed_off() {
+    public async Task A_refused_lease_on_a_server_row_shows_the_denied_note() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
-            using var handoff = new HandoffComposerFixture();
-            var vm = h.Build(Harness.ServerRow("s1") with { AccessLevel = "overview" }, handoff: handoff.Build);
+            h.Lane.AccessWatchHandler = _ => Task.FromResult(HubCallOutcome.Denied("Session not visible to caller"));
+            var vm = h.Build(Harness.ServerRow("s1"));
 
-            await Assert.That(vm.AccessNote).IsEqualTo(
-                "Shared with you at overview access only · open it in web · You need full access to this session to hand it off");
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Denied, what: "the refusal");
+            await Assert.That(vm.AccessNote).IsEqualTo("You no longer have access to this session");
             await vm.TeardownAsync();
         });
     }
@@ -2026,31 +2020,28 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    /// A later level reaches the same composer, so what the user typed survives the re-check.
+    /// A later revision of the source reaches the same composer, so what the user typed survives the re-check.
     [Test]
     [NotInParallel("AvaloniaSession")]
     public async Task An_ended_row_revision_refreshes_the_composer_without_rebuilding_it() {
         await RunOnUiAsync(async () => {
             using var h = new Harness();
             using var handoff = new HandoffComposerFixture();
-            var vm = h.Build(Harness.ServerRow() with { AccessLevel = "overview" }, handoff: handoff.Build);
+            var vm = h.Build(Harness.ServerRow(), handoff: handoff.Build);
             var composer = vm.Chat.Handoff!;
-            await WaitUntilAsync(() => composer.DisabledReason is not null, what: "the first check");
-            await Assert.That(composer.DisabledReason).IsEqualTo(HandoffComposerViewModel.NeedsFullAccess);
-            await Assert.That(handoff.Ops.Probes).IsEmpty();
+            await WaitUntilAsync(() => composer.ProbedStart is not null, what: "the first probe");
+            await Assert.That(handoff.Ops.Probes).Count().IsEqualTo(1);
             composer.Text = "keep going";
 
-            h.Directory.Rows.AddOrUpdate(Harness.ServerRow());
+            h.Directory.Rows.AddOrUpdate(Harness.ServerRow() with { Title = "Renamed" });
 
-            await WaitUntilAsync(() => composer.ProbedStart is not null, what: "the probe after the listing's level");
-            await Assert.That(composer.DisabledReason).IsNull();
-            await Assert.That(handoff.Ops.Probes).Count().IsEqualTo(1);
+            await WaitUntilAsync(() => handoff.Ops.Probes.Count == 2, what: "the probe after the revision");
             await Assert.That(composer.Text).IsEqualTo("keep going");
             await Assert.That(vm.Chat.Handoff).IsSameReferenceAs(composer);
 
-            h.Directory.Rows.AddOrUpdate(Harness.ServerRow() with { LastActivityAt = DateTime.UnixEpoch.AddHours(2) });
+            h.Directory.Rows.AddOrUpdate(Harness.ServerRow() with { Title = "Renamed", LastActivityAt = DateTime.UnixEpoch.AddHours(2) });
             await Task.Delay(50);
-            await Assert.That(handoff.Ops.Probes).Count().IsEqualTo(1);
+            await Assert.That(handoff.Ops.Probes).Count().IsEqualTo(2);
             await Assert.That(handoff.Built).Count().IsEqualTo(1);
             await vm.TeardownAsync();
         });

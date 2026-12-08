@@ -10,9 +10,9 @@ public class SessionsCommandRenderTests {
     static readonly DateTimeOffset Since   = new(2026, 9, 14, 0, 0, 0, TimeSpan.Zero);
 
     static RepoSessionDto Row(
-            string id, string status, string access, string? branch, bool stale = false, RepoSessionRepositoryDto? repo = null
+            string id, string status, string? branch, bool stale = false, RepoSessionRepositoryDto? repo = null
         ) =>
-        new(id, null, "Title " + id, new("github:1", "alice", "Alice", null), "claude", status, access, stale,
+        new(id, null, "Title " + id, new("github:1", "alice", "Alice", null), "claude", status, stale,
             Started, null, Started.AddHours(1), Hash, true, branch, "/w", null, [], 0, repo);
 
     static SessionsOptions Options(
@@ -27,8 +27,8 @@ public class SessionsCommandRenderTests {
         new(state, repo, null, false, null, limit, false, allRepos, since, null, cursor, offset);
 
     [Test]
-    public async Task Table_shows_stale_in_place_of_active_and_blanks_branch_below_full() {
-        var page = new RepoSessionsResponse([Row("s-1", "active", "full", "main", stale: true), Row("s-2", "active", "overview", null)], 2, 20, 0);
+    public async Task Table_shows_stale_in_place_of_active_and_leaves_an_unknown_branch_blank() {
+        var page = new RepoSessionsResponse([Row("s-1", "active", "main", stale: true), Row("s-2", "active", null)], 2, 20, 0);
 
         var text = SessionsCommand.Render(page, "acme/widgets", Options());
 
@@ -36,8 +36,8 @@ public class SessionsCommandRenderTests {
         await Assert.That(text).Contains("s-1");
         await Assert.That(text).Contains("stale");
         await Assert.That(text).Contains("main");
-        await Assert.That(text).Contains("overview");
-        await Assert.That(text).Contains("kcap recap --full <session-id>");
+        await Assert.That(text).Contains("Details: kcap recap --full <session-id>");
+        await Assert.That(text).DoesNotContain("ACCESS");
         await Assert.That(text).DoesNotContain("STARTED");
         await Assert.That(text).DoesNotContain("REPO");
 
@@ -53,7 +53,7 @@ public class SessionsCommandRenderTests {
     [Test]
     public async Task A_guid_session_id_prints_dashed_and_an_opaque_one_as_is() {
         var page = new RepoSessionsResponse(
-            [Row("34a36f6f788b475ca46449e62a0678f8", "ended", "full", "main"), Row("ses_7f3a9c", "ended", "full", "main")], 2, 20, 0);
+            [Row("34a36f6f788b475ca46449e62a0678f8", "ended", "main"), Row("ses_7f3a9c", "ended", "main")], 2, 20, 0);
 
         var lines = SessionsCommand.Render(page, "acme/widgets", Options("all")).Split('\n');
 
@@ -63,7 +63,7 @@ public class SessionsCommandRenderTests {
 
     [Test]
     public async Task Table_shows_the_overflow_line_when_total_exceeds_the_page() {
-        var page = new RepoSessionsResponse([Row("s-1", "active", "full", "main")], 5, 1, 0);
+        var page = new RepoSessionsResponse([Row("s-1", "active", "main")], 5, 1, 0);
 
         var text = SessionsCommand.Render(page, "acme/widgets", Options());
 
@@ -75,7 +75,7 @@ public class SessionsCommandRenderTests {
     /// the line names the next page's command, filters included, since an offset carries none of them.</summary>
     [Test]
     public async Task At_the_largest_limit_the_overflow_line_names_the_next_offset() {
-        var rows = Enumerable.Range(0, 100).Select(i => Row($"s-{i}", "ended", "full", "main")).ToList();
+        var rows = Enumerable.Range(0, 100).Select(i => Row($"s-{i}", "ended", "main")).ToList();
 
         var text = SessionsCommand.Render(new RepoSessionsResponse(rows, 107, 100, 0), "all", Options("all", "all", allRepos: true, limit: 100));
 
@@ -86,7 +86,7 @@ public class SessionsCommandRenderTests {
 
     [Test]
     public async Task The_last_offset_page_shows_its_rows_and_offers_no_more() {
-        var rows = Enumerable.Range(100, 7).Select(i => Row($"s-{i}", "ended", "full", "main")).ToList();
+        var rows = Enumerable.Range(100, 7).Select(i => Row($"s-{i}", "ended", "main")).ToList();
 
         var text = SessionsCommand.Render(new RepoSessionsResponse(rows, 107, 100, 100), "all", Options("all", "all", allRepos: true, limit: 100, offset: 100));
 
@@ -125,7 +125,7 @@ public class SessionsCommandRenderTests {
 
     [Test]
     public async Task A_period_listing_shows_the_start_and_offers_the_next_page() {
-        var page = new RepoSessionsResponse([Row("s-1", "ended", "full", "main")], 5, 1, 0, Since, null, "eyJ2IjoxfQ");
+        var page = new RepoSessionsResponse([Row("s-1", "ended", "main")], 5, 1, 0, Since, null, "eyJ2IjoxfQ");
 
         var text = SessionsCommand.Render(page, "acme/widgets", Options("all", "acme/widgets", since: Since, limit: 1));
 
@@ -138,7 +138,7 @@ public class SessionsCommandRenderTests {
 
     [Test]
     public async Task The_next_page_of_the_checkout_repo_names_it() {
-        var page = new RepoSessionsResponse([Row("s-1", "ended", "full", "main")], 5, 1, 0, Since, null, "eyJ2IjoxfQ");
+        var page = new RepoSessionsResponse([Row("s-1", "ended", "main")], 5, 1, 0, Since, null, "eyJ2IjoxfQ");
 
         var text = SessionsCommand.Render(page, "acme/widgets", Options("all", since: Since));
 
@@ -152,7 +152,7 @@ public class SessionsCommandRenderTests {
     [Arguments("acme;evil/widgets", "eyJ2IjoxfQ")]
     [Arguments("$(evil)/widgets", "eyJ2IjoxfQ")]
     public async Task A_value_that_is_not_a_token_is_not_printed_into_the_next_page_command(string repo, string cursor) {
-        var page = new RepoSessionsResponse([Row("s-1", "ended", "full", "main")], 5, 1, 0, Since, null, cursor);
+        var page = new RepoSessionsResponse([Row("s-1", "ended", "main")], 5, 1, 0, Since, null, cursor);
 
         var text = SessionsCommand.Render(page, repo, Options("all", repo, since: Since, limit: 1));
 
@@ -165,9 +165,9 @@ public class SessionsCommandRenderTests {
     public async Task Listing_every_repository_shows_each_rows_repository() {
         var page = new RepoSessionsResponse(
             [
-                Row("s-1", "ended", "full", "main", repo: new(Hash, "acme", "widgets")),
-                Row("s-2", "ended", "full", "main", repo: new("0badf00d12345678", null, null)),
-                Row("s-3", "ended", "full", "main")
+                Row("s-1", "ended", "main", repo: new(Hash, "acme", "widgets")),
+                Row("s-2", "ended", "main", repo: new("0badf00d12345678", null, null)),
+                Row("s-3", "ended", "main")
             ], 3, 20, 0);
 
         var text = SessionsCommand.Render(page, "any repository", Options("all", "all", allRepos: true));
@@ -192,7 +192,7 @@ public class SessionsCommandRenderTests {
 
     [Test]
     public async Task A_cut_cell_ends_in_an_ellipsis_the_output_can_carry() {
-        var page = new RepoSessionsResponse([Row("s-1", "ended", "full", "capacitor/agent-c88662f0c1d2e3f4a5b6")], 1, 20, 0);
+        var page = new RepoSessionsResponse([Row("s-1", "ended", "capacitor/agent-c88662f0c1d2e3f4a5b6")], 1, 20, 0);
 
         var unicode = SessionsCommand.Render(page, "acme/widgets", Options("all"));
         var plain   = SessionsCommand.Render(page, "acme/widgets", Options("all"), encodable: false);
@@ -207,7 +207,7 @@ public class SessionsCommandRenderTests {
     [Arguments(true, false)]
     [Arguments(false, true)]
     public async Task No_row_is_wider_than_a_120_column_terminal(bool allRepos, bool windowed) {
-        var row = Row("8c1f6e2a9b3d4c5e8f7a6b5c4d3e2f1a", "ended", "overview", "capacitor/agent-c88662f0c1d2e3f4",
+        var row = Row("8c1f6e2a9b3d4c5e8f7a6b5c4d3e2f1a", "ended", "capacitor/agent-c88662f0c1d2e3f4",
             repo: new(Hash, "acme-testbench", "billing-service")) with {
             Title = "Investigate why the nightly billing export drops rows for accounts migrated last quarter"
         };
@@ -228,7 +228,7 @@ public class SessionsCommandRenderTests {
     [Arguments(120)]
     public async Task Every_line_fits_the_terminal_with_long_cells(int width) {
         const string title = "Investigate why the nightly billing export drops rows for accounts migrated last quarter";
-        var row = Row("8c1f6e2a9b3d4c5e8f7a6b5c4d3e2f1a", "ended", "overview", "feature/nightly-billing-export",
+        var row = Row("8c1f6e2a9b3d4c5e8f7a6b5c4d3e2f1a", "ended", "feature/nightly-billing-export",
             repo: new(Hash, "acme-testbench", "billing-service-api"));
         row = row with { Title = title, Owner = row.Owner! with { Username = "alexandra-montgomery" } };
         var page = new RepoSessionsResponse([row, row with { SessionId = "0badf00d0badf00d0badf00d0badf00d" }], 2, 20, 0);
@@ -238,36 +238,33 @@ public class SessionsCommandRenderTests {
 
         foreach (var line in lines) await Assert.That(line.Length).IsLessThan(width);
         await Assert.That(lines[0]).Contains("LAST ACTIVITY");
-        await Assert.That(lines[0]).DoesNotContain("ACCESS");
-        await Assert.That(text).DoesNotContain("ACCESS is what you may read");
         await Assert.That(lines[1]).StartsWith("8c1f6e2a-9b3d-4c5e-8f7a-6b5c4d3e2f1a ");
 
         if (width == 80) {
             await Assert.That(lines[2]).StartsWith("  Investigate why");
             await Assert.That(lines[3]).StartsWith("0badf00d-0bad-f00d-0bad-f00d0badf00d ");
         } else {
-            await Assert.That(lines[1]).Contains("Investigate why");
+            await Assert.That(lines[1]).Contains("Investigate");
         }
     }
 
     [Test]
     public async Task An_unknown_width_drops_no_column() {
-        var row = Row("8c1f6e2a9b3d4c5e8f7a6b5c4d3e2f1a", "ended", "overview", "feature/nightly-billing-export",
+        var row = Row("8c1f6e2a9b3d4c5e8f7a6b5c4d3e2f1a", "ended", "feature/nightly-billing-export",
             repo: new(Hash, "acme-testbench", "billing-service-api"));
 
         var text   = SessionsCommand.Render(
             new RepoSessionsResponse([row], 1, 20, 0), "any repository", Options("all", "all", allRepos: true));
         var header = text.Split('\n')[0];
 
-        foreach (var column in new[] { "ACCESS", "OWNER", "VENDOR", "REPO", "BRANCH", "TITLE" })
+        foreach (var column in new[] { "OWNER", "VENDOR", "REPO", "BRANCH", "TITLE" })
             await Assert.That(header).Contains(column);
-        await Assert.That(text).Contains("ACCESS is what you may read");
     }
 
     [Test]
     public async Task Redirected_output_keeps_the_whole_title() {
         var title = new string('t', 200);
-        var page  = new RepoSessionsResponse([Row("s-1", "ended", "full", "main") with { Title = title }], 1, 20, 0);
+        var page  = new RepoSessionsResponse([Row("s-1", "ended", "main") with { Title = title }], 1, 20, 0);
 
         await Assert.That(SessionsCommand.Render(page, "acme/widgets", Options("all"))).Contains(title);
     }

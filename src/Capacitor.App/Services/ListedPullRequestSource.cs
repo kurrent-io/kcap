@@ -15,7 +15,7 @@ public sealed class ListedPullRequestSource : IPullRequestSource {
 
     public ListedPullRequestSource(IPullRequestSource server, IAgentDirectory directory) {
         _server = server;
-        // A withheld list (below full access) is not a listing of none: the server decides that session.
+        // A withheld list is not a listing of none: the server decides that session.
         // The subscription ends when the directory disposes its rows.
         directory.Rows.Connect().ToCollection().Subscribe(rows => _listed = rows
             .Where(r => r is { SessionId.Length: > 0, ListedPullRequests.Items: not null })

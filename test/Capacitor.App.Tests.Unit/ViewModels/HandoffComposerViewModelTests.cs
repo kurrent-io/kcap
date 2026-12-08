@@ -68,7 +68,7 @@ public class HandoffComposerViewModelTests {
             Lane.OnNext(new ServerLaneStatus(ServerLaneState.SignedOut, Epoch: epoch + 1));
         }
         public RepoSessionDto Session = new() {
-            SessionId = SessionId, Status = "ended", AccessLevel = "full", Vendor = "codex", Cwd = Checkout, Title = "Fix the widgets",
+            SessionId = SessionId, Status = "ended", Vendor = "codex", Cwd = Checkout, Title = "Fix the widgets",
             Branch = "feature/x", StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
         };
         readonly List<HandoffComposerViewModel> _built = [];
@@ -181,47 +181,15 @@ public class HandoffComposerViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Below_full_access_is_disabled_with_the_reason() => Run(async rig => {
-        rig.Session = rig.Session with { AccessLevel = "activity" };
+    [Arguments(ServerReadOutcome.Failed)]
+    [Arguments(ServerReadOutcome.Unavailable)]
+    public Task An_unreadable_context_disables_hand_off_as_unavailable(ServerReadOutcome outcome) => Run(async rig => {
+        rig.Sessions.HandoffContextOutcome = outcome;
         var vm = await rig.ReadyAsync();
 
-        await Assert.That(vm.DisabledReason).IsEqualTo("You need full access to this session to hand it off");
+        await Assert.That(vm.DisabledReason).IsEqualTo(HandoffComposerViewModel.ContextUnavailable);
         await Assert.That(rig.Ops.Probes).IsEmpty();
         await Assert.That(await vm.StartCommand.CanExecute.FirstAsync()).IsFalse();
-    });
-
-    /// A pinned row carries no access level until a listing holds it; the context read decides.
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task An_unknown_access_level_reaches_a_probed_start() => Run(async rig => {
-        rig.Session = rig.Session with { AccessLevel = "" };
-        var vm = await rig.ReadyAsync();
-
-        await Assert.That(vm.DisabledReason).IsNull();
-        await Assert.That(vm.ProbedStart).IsEqualTo(AttachedStart);
-        await Assert.That(await vm.StartCommand.CanExecute.FirstAsync()).IsTrue();
-    });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task An_unknown_access_level_the_server_hides_needs_full_access() => Run(async rig => {
-        rig.Session = rig.Session with { AccessLevel = "" };
-        rig.Sessions.HandoffContextOutcome = ServerReadOutcome.Unavailable;
-        var vm = await rig.ReadyAsync();
-
-        await Assert.That(vm.DisabledReason).IsEqualTo("You need full access to this session to hand it off");
-        await Assert.That(rig.Ops.Probes).IsEmpty();
-    });
-
-    [Test]
-    [NotInParallel("AvaloniaSession")]
-    public Task A_failed_context_read_is_unavailable_whatever_the_access_level() => Run(async rig => {
-        rig.Sessions.HandoffContextOutcome = ServerReadOutcome.Failed;
-        rig.Session = rig.Session with { AccessLevel = "" };
-        await Assert.That((await rig.ReadyAsync()).DisabledReason).IsEqualTo("Couldn't load this session's details from your kcap server");
-        rig.Session = rig.Session with { AccessLevel = "full" };
-        rig.Sessions.HandoffContextOutcome = ServerReadOutcome.Unavailable;
-        await Assert.That((await rig.ReadyAsync()).DisabledReason).IsEqualTo("Couldn't load this session's details from your kcap server");
     });
 
     [Test]
@@ -267,14 +235,11 @@ public class HandoffComposerViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task The_reasons_are_checked_access_then_server_then_daemon_then_checkout() => Run(async rig => {
-        rig.Session = rig.Session with { AccessLevel = "overview" };
+    public Task The_reasons_are_checked_server_then_daemon_then_checkout() => Run(async rig => {
         rig.Launch.Features = FrozenSet<string>.Empty;
         rig.Daemon.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, ["input/2"]));
         rig.Origins.Clear();
 
-        await Assert.That((await rig.ReadyAsync()).DisabledReason).IsEqualTo("You need full access to this session to hand it off");
-        rig.Session = rig.Session with { AccessLevel = "full" };
         await Assert.That((await rig.ReadyAsync()).DisabledReason).IsEqualTo("Your kcap server doesn't support hand-off yet");
         rig.Launch.Features = FrozenSet.Create("handoff/1");
         await Assert.That((await rig.ReadyAsync()).DisabledReason).IsEqualTo("Your local kcap daemon doesn't support hand-off yet. Update kcap to use it.");

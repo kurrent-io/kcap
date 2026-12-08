@@ -10,7 +10,7 @@ public class RepoSessionDtoJsonTests {
         const string json = """
             {"items":[{"session_id":"d0ac235c09644610a297b7671e40e1a8","slug":null,"title":"Desktop app RAM growth",
               "owner":{"user_id":"user_01","username":"alexey","display_name":"Alexey Zimarev","avatar_url":null},
-              "vendor":"claude","status":"ended","access_level":"full","stale":false,
+              "vendor":"claude","status":"ended","stale":false,
               "started_at":"2026-10-22T13:04:24.445109+00:00","ended_at":"2026-10-22T16:56:41.708815+00:00",
               "last_activity_at":"2026-10-22T16:56:41.708815+00:00","primary_repo_hash":"830e1690b97dd8c0","is_primary":true,
               "branch":"fix/terminal-replay-loh","cwd":"/Users/alexey/dev/kcap-cli","last_prompt":"(2) is done",
@@ -33,7 +33,7 @@ public class RepoSessionDtoJsonTests {
     [Test]
     public async Task Recording_identity_deserializes_and_reads_null_when_absent() {
         static RepoSessionDto Row(string field) => JsonSerializer.Deserialize($$"""
-            {"items":[{"session_id":"s1","status":"ended","access_level":"full","started_at":"2026-10-22T13:04:24Z",
+            {"items":[{"session_id":"s1","status":"ended","started_at":"2026-10-22T13:04:24Z",
               "last_activity_at":"2026-10-22T16:56:41Z"{{field}}}],"total":1}
             """, RemoteModelsJsonContext.Default.RepoSessionsResponseDto)!.Items.Single();
 
@@ -50,7 +50,7 @@ public class RepoSessionDtoJsonTests {
     [Test]
     public async Task Pull_requests_tell_absent_from_withheld_from_empty() {
         static RepoSessionDto Row(string field) => JsonSerializer.Deserialize($$"""
-            {"items":[{"session_id":"s1","status":"ended","access_level":"full","started_at":"2026-10-22T13:04:24Z",
+            {"items":[{"session_id":"s1","status":"ended","started_at":"2026-10-22T13:04:24Z",
               "last_activity_at":"2026-10-22T16:56:41Z"{{field}}}],"total":1}
             """, RemoteModelsJsonContext.Default.RepoSessionsResponseDto)!.Items.Single();
 
