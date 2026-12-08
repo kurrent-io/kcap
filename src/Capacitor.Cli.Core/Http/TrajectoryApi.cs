@@ -14,7 +14,7 @@ internal sealed class TrajectoryApi(ICapacitorHttpClient http, CapacitorServer s
             : $"/api/sessions/{Uri.EscapeDataString(sessionId)}/agents/{Uri.EscapeDataString(agentId)}/events";
         var notFound = agentId is null
             ? SessionNotFound(sessionId)
-            : $"Subagent not found in session {SessionIds.Display(sessionId)}: {HttpClientExtensions.StripControlCharacters(agentId)}.";
+            : $"Subagent not found in session {Display(sessionId)}: {HttpClientExtensions.StripControlCharacters(agentId)}.";
         var events = new JsonArray();
         var from = 0;
         long? tail = null;
@@ -56,6 +56,8 @@ internal sealed class TrajectoryApi(ICapacitorHttpClient http, CapacitorServer s
 
     // An identifier carrying a control character is not that identifier: it came from a command line or
     // a recorded agent id, and printing it raw lets it drive the terminal that reads the diagnostic.
+    static string Display(string sessionId) => HttpClientExtensions.StripControlCharacters(SessionIds.Display(sessionId));
+
     static string SessionNotFound(string sessionId) =>
-        $"Session not found: {HttpClientExtensions.StripControlCharacters(SessionIds.Display(sessionId))}. It may not be visible to this account.";
+        $"Session not found: {Display(sessionId)}. It may not be visible to this account.";
 }

@@ -98,17 +98,20 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             return [.. renamed.Select(pair => (pair.Original, pair.Key))];
         }
 
-        // Supplied values first, automatic secret redaction second: neither pass can then match what
-        // the other wrote, and a marker-shaped string in the recording is ordinary text to this one.
+        // Automatic secret redaction sees the text as recorded: masking a supplied value over a
+        // credential's label ("password") first would hide what its pattern keys on. Its output is then
+        // read for supplied values, and nothing this pass writes is ever scanned again.
         string RedactText(string text, bool secret) {
-            var supplied = Literal(text);
-            return SecretRedactor.RedactValue(supplied, secret) ?? supplied;
+            var automatic = SecretRedactor.RedactValue(text, secret);
+            if (secret) return automatic ?? text;
+            return Literal(automatic ?? text);
         }
 
         string Literal(string text) {
             if (supplied.Length == 0 || !supplied.Any(value => text.Contains(value, StringComparison.Ordinal))) return text;
             // One pass over the recorded text, longest match at each position: what this pass writes is
-            // never scanned again, so a value spelling part of the marker cannot redact the marker.
+            // never scanned again. A value spelling part of an automatic marker can relabel it, and that
+            // span is masked either way — keeping the label is not worth leaving a listed value behind.
             var builder = new StringBuilder(text.Length);
             var index = 0;
             while (index < text.Length) {

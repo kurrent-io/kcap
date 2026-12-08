@@ -357,5 +357,23 @@ public class AtifExporterTests {
         await Assert.That(result["steps"]![0]!["message"]!.GetValue<string>()).IsEqualTo("[REDACTED-VALUE]");
     }
 
+    [Test]
+    public async Task Supplied_values_cannot_hide_a_label_automatic_redaction_needs() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"password: hunter2plain"}}]""");
+        var replaced = TrajectoryExport.Redact(result, ["password"]);
+        var message = result["steps"]![0]!["message"]!.GetValue<string>();
+        await Assert.That(message.Contains("hunter2plain", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(message).IsEqualTo("[REDACTED-VALUE]: [REDACTED]");
+        await Assert.That(replaced).IsEqualTo(1);
+    }
+
+    [Test]
+    public async Task A_listed_value_spelled_inside_an_automatic_marker_relabels_it_without_unmasking() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"password: hunter2plain"}}]""");
+        var replaced = TrajectoryExport.Redact(result, ["REDACTED"]);
+        await Assert.That(result["steps"]![0]!["message"]!.GetValue<string>()).IsEqualTo("password: [[REDACTED-VALUE]]");
+        await Assert.That(replaced).IsEqualTo(1);
+    }
+
     static JsonObject Export(string events) => AtifExporter.Convert("session", new JsonObject { ["vendor"] = "claude" }, (JsonArray)JsonNode.Parse(events)!);
 }
