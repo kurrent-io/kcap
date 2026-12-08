@@ -108,6 +108,11 @@ internal sealed partial class LocalPermissionBridge(
     internal Action<string, bool>? InputWaitHandler { get; set; }
 
     /// Assigned by the orchestrator like <see cref="AttributeHandler"/>: receives the attributed
+    /// agent id when a subagent's hook, which names the subagent, reports a tool call or prompt.
+    /// Null = relays are acknowledged and dropped.
+    internal Action<string>? SubagentWorkHandler { get; set; }
+
+    /// Assigned by the orchestrator like <see cref="AttributeHandler"/>: receives the attributed
     /// agent id when its hook reports the session started. Null = relays are acknowledged and dropped.
     internal Action<string>? SessionStartHandler { get; set; }
 
@@ -1160,12 +1165,14 @@ internal sealed partial class LocalPermissionBridge(
             return;
         }
 
-        // An older Codex hook also relays a child's verdict, naming the child in subagent_id. It is no turn of the
-        // agent's, and a background child must not make a waiting agent read busy.
-        var attributed = Str(node, "subagent_id") is { Length: > 0 }
-            ? null
-            : AttributeHandler?.Invoke(new PermissionAttribution(Str(node, "agent_id"), sessionId, Str(node, "cwd")));
-        if (attributed is { } agent) InputWaitHandler?.Invoke(agent.AgentId, waiting.Value);
+        // A Codex child's hooks name it in subagent_id. They are no turn of the agent's: a background child must not make a
+        // waiting agent read busy, and its stop is not the agent's turn end.
+        var child      = Str(node, "subagent_id") is { Length: > 0 };
+        var attributed = AttributeHandler?.Invoke(new PermissionAttribution(Str(node, "agent_id"), sessionId, Str(node, "cwd")));
+        if (attributed is { } agent) {
+            if (!child) InputWaitHandler?.Invoke(agent.AgentId, waiting.Value);
+            else if (!waiting.Value) SubagentWorkHandler?.Invoke(agent.AgentId);
+        }
 
         Close(context, 204);
     }

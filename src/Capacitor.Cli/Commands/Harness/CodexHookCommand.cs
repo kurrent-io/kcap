@@ -247,11 +247,11 @@ sealed class CodexHookCommand(
         // state, not recording.
         await NotifyToolSettledAsync(node, eventName);
 
-        // A child's hooks share the parent's session and agent but are no turn of the parent's: a background child must not
-        // make a waiting parent read busy.
-        if (SubagentIdOf(node) is null
-         && eventName switch { "Stop" => true, "UserPromptSubmit" or "PreToolUse" => false, _ => (bool?) null } is { } waiting)
-            await DaemonBridgeRelay.NotifyInputWaitAsync(hosted, "codex", TryGetString(node, "session_id"), TryGetString(node, "cwd"), waiting, clock.Budget(Ceiling));
+        // A child's hooks share the parent's session and agent, so they go named as the child's: the daemon holds a restart
+        // off the parent while the child works, without reading the parent as busy.
+        if (eventName switch { "Stop" => true, "UserPromptSubmit" or "PreToolUse" => false, _ => (bool?) null } is { } waiting)
+            await DaemonBridgeRelay.NotifyInputWaitAsync(hosted, "codex", TryGetString(node, "session_id"), TryGetString(node, "cwd"), waiting, clock.Budget(Ceiling),
+                subagentId: SubagentIdOf(node));
 
         // After `kcap disable`, no POST and no watcher restart: the next Stop would otherwise re-send
         // a session whose data was just deleted server-side.

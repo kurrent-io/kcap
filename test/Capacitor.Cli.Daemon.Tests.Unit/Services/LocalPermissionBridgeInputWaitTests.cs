@@ -13,11 +13,13 @@ public class LocalPermissionBridgeInputWaitTests {
         LocalPermissionBridge Bridge { get; }
         HttpClient Client { get; } = new() { Timeout = TimeSpan.FromSeconds(30) };
         public List<(string AgentId, bool Waiting)> Seen { get; } = [];
+        public List<string> SubagentWork { get; } = [];
 
         public Harness(string? attributeTo = "agent-1") {
             Bridge = new LocalPermissionBridge(new FakeServerConnection(respond: null), NullLogger<LocalPermissionBridge>.Instance, EphemeralLoopbackPortSource.Instance, TimeProvider.System) {
                 AttributeHandler = attributeTo is null ? _ => null : _ => new AttributedAgent(attributeTo),
                 InputWaitHandler = (id, waiting) => Seen.Add((id, waiting)),
+                SubagentWorkHandler = SubagentWork.Add,
             };
         }
 
@@ -53,16 +55,19 @@ public class LocalPermissionBridgeInputWaitTests {
         await Assert.That(h.Seen.Single()).IsEqualTo(("agent-1", false));
     }
 
-    /// An older Codex hook relays a child's verdict too, naming the child: it is no turn of the agent's, so it never
-    /// reaches the agent's wait.
+    /// A child's hook names the child. Its tool call is the child working, not the agent starting a turn, and its stop is
+    /// not the agent's turn end, so neither reaches the agent's wait.
     [Test, NotInParallel(nameof(LocalPermissionBridgeInputWaitTests))]
-    public async Task A_childs_relay_is_acknowledged_and_dropped() {
+    public async Task A_childs_relay_reports_the_child_working_and_never_the_agents_wait() {
         await using var h = new Harness();
         await h.StartAsync();
 
-        var response = await h.PostAsync(new { session_id = Session, agent_id = "agent-1", waiting = false, subagent_id = "child-1" }, vendor: "codex");
+        var working = await h.PostAsync(new { session_id = Session, agent_id = "agent-1", waiting = false, subagent_id = "child-1" }, vendor: "codex");
+        var stopped = await h.PostAsync(new { session_id = Session, agent_id = "agent-1", waiting = true, subagent_id = "child-1" }, vendor: "codex");
 
-        await Assert.That(response.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(working.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(stopped.StatusCode).IsEqualTo(HttpStatusCode.NoContent);
+        await Assert.That(h.SubagentWork).IsEquivalentTo(["agent-1"]);
         await Assert.That(h.Seen).IsEmpty();
     }
 

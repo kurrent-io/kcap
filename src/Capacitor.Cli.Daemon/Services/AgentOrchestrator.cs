@@ -1035,6 +1035,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         _server.FindRepoForRemoteHandler      =  HandleFindRepoForRemote;
         _permissionBridge.AttributeHandler    =  HandleAttributePermission;
         _permissionBridge.InputWaitHandler    =  HandleInputWait;
+        _permissionBridge.SubagentWorkHandler =  HandleSubagentWork;
         _permissionBridge.SessionStartHandler =  HandleSessionStart;
         _permissionBridge.ToolSettledHandler  =  HandleToolSettled;
         _permissionBridge.SubagentHandler     =  HandleSubagent;
@@ -1311,6 +1312,12 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         var unconfirmed = agent.Runtime.LaunchPromptUnconfirmed;
         agent.Runtime.NoteTurnRelayed();
         if (unconfirmed) _statusNotifier.Pulse();
+    }
+
+    /// The bridge's attributed notice that a subagent the daemon cannot count, a Codex child, is working. An id the
+    /// daemon does not hold is dropped.
+    void HandleSubagentWork(string agentId) {
+        if (_agents.TryGetValue(agentId, out var agent)) agent.ActivityClock.NoteUncountedSubagentWork();
     }
 
     /// The bridge's attributed notice that a hosted agent's session started. An id the daemon does

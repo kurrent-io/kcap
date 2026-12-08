@@ -201,7 +201,8 @@ internal partial class AgentOrchestrator {
                 TurnAttested: a is { Status: "Running", ActivityClock.TurnAttested: true },
                 IsPrivate: a.IsPrivate,
                 LaunchPromptUnconfirmed: a is { Status: "Running", Runtime.LaunchPromptUnconfirmed: true },
-                KcapSessionId: a.KcapSessionId))];
+                KcapSessionId: a.KcapSessionId,
+                NothingInFlight: a is { Status: "Running", ActivityClock.NothingInFlight: true }))];
 
     /// The checkout is resolved as the live agent's is, so a row keeps its rail group across the handoff.
     AgentStatusDto LedgerStatusRow(ResumeLedgerEntry entry, string status) {

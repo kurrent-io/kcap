@@ -21,6 +21,29 @@ public class AgentOrchestratorInputWaitTests {
         await Assert.That(agent.ActivityClock.AwaitingInput).IsFalse();
     }
 
+    /// A Codex child's work holds a restart off its waiting parent, on the daemon's own gate and in the status row the app
+    /// reads, without reading the parent busy, until the parent's own turn ends.
+    [Test]
+    public async Task A_childs_work_holds_a_restart_off_a_waiting_agent_until_its_own_turn_ends() {
+        await using var orch  = AgentOrchestratorHarness.BuildOrchestrator(new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>());
+        var             agent = orch.SeedAgentForTest("relay-child", pty: new RecordingPtyProcess());
+        var             relay = orch.PermissionBridgeForTest.InputWaitHandler!;
+        relay(agent.Id, true);
+
+        orch.PermissionBridgeForTest.SubagentWorkHandler!(agent.Id);
+
+        var held = orch.SnapshotAgentsForStatus().Single(a => a.Id == agent.Id);
+        await Assert.That(held.AwaitingInput).IsTrue();
+        await Assert.That(held.TurnAttested).IsFalse();
+        await Assert.That(held.NothingInFlight).IsFalse();
+        await Assert.That(orch.InteractiveAgentsAtTurnBoundary).IsFalse();
+
+        relay(agent.Id, false);
+        relay(agent.Id, true);
+        await Assert.That(orch.SnapshotAgentsForStatus().Single(a => a.Id == agent.Id).NothingInFlight).IsTrue();
+        await Assert.That(orch.InteractiveAgentsAtTurnBoundary).IsTrue();
+    }
+
     /// Only a submitted prompt starts a turn, so the relayed verdict is what confirms the launch
     /// prompt reached the agent.
     [Test]
