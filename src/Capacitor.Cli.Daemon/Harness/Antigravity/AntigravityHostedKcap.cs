@@ -7,10 +7,10 @@ namespace Capacitor.Cli.Daemon.Harness.Antigravity;
 
 /// <summary>What an Antigravity agent reaches of kcap from inside its per-launch home, on either route.</summary>
 internal static class AntigravityHostedKcap {
-    /// <summary>A hosted agent gets kcap's own servers ahead of the caller's; a private one, or a launch with no kcap to
-    /// run them, only the caller's.</summary>
+    /// <summary>A hosted agent gets kcap's own servers ahead of the caller's, private or not: privacy governs what is
+    /// recorded and registered, not which tools the agent has. A launch with no kcap to run them gets only the caller's.</summary>
     internal static IReadOnlyList<AcpMcpServerSpec> McpServers(RuntimeStartContext ctx) =>
-        ctx.IsPrivate || string.IsNullOrWhiteSpace(ctx.CapacitorPath)
+        string.IsNullOrWhiteSpace(ctx.CapacitorPath)
             ? ctx.McpServers ?? []
             : [.. AcpInteractiveKcapMcp.Build(ctx, HarnessId.Antigravity.VendorId), .. ctx.McpServers ?? []];
 

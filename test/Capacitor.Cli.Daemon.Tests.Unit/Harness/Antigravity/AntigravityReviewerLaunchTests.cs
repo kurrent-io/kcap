@@ -1267,8 +1267,9 @@ public class AntigravityReviewerLaunchTests {
         await Assert.That(config).DoesNotContain("kcap-flow-result");
     }
 
+    /// <summary>Privacy governs recording and registration, not the agent's tools.</summary>
     [Test]
-    public async Task A_private_launch_offers_only_the_mcp_servers_it_was_given() {
+    public async Task A_private_launch_offers_kcaps_servers_too() {
         var spy = new SpyTurnSource();
 
         var start = await Factory(EnabledConfig(), spy.SpawnAsync)
@@ -1282,7 +1283,7 @@ public class AntigravityReviewerLaunchTests {
         var config = await McpConfigOf(spy);
 
         await Assert.That(config).Contains("\"caller-supplied\"");
-        await Assert.That(config).DoesNotContain("kcap-sessions");
+        await Assert.That(config).Contains("\"kcap-sessions\"");
     }
 
     /// <summary>
