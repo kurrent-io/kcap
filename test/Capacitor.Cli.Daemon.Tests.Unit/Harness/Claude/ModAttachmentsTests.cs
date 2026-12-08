@@ -191,6 +191,45 @@ public class ModAttachmentsTests {
         await Assert.That(attachments.HoldsAs(agentId, Key)).IsTrue();
     }
 
+    /// <summary>A registration's answer holds only for the connection it was asked on: one that comes back after that
+    /// connection was lost lets nobody answer the session's prompts remotely.</summary>
+    [Test]
+    public async Task A_registration_answered_after_its_connection_was_lost_allows_no_remote_answers() {
+        var server = new CaptureServerConnection();
+        server.AttachedRegistrationAnswer = _ => {
+            server.RaiseConnectionLost();
+
+            return new AgentRegisteredResponse(true, RemoteApprovals: true);
+        };
+        await using var attachments = Attachments(server);
+        var canonical = SessionIds.Canonical(Session)!;
+        var agentId   = await AttachAsync(attachments);
+
+        await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+
+        await attachments.ReRegisterAsync();
+        await Assert.That(attachments.SteeredBy(canonical)).IsNull();
+        await Assert.That(attachments.HoldsAs(agentId, Key)).IsTrue();
+    }
+
+    /// <summary>A registration that does not let the owner answer remotely withdraws what the session's hooks hold; one
+    /// that does withdraws nothing.</summary>
+    [Test]
+    public async Task A_registration_without_remote_answers_withdraws_the_held_prompts() {
+        var server = new CaptureServerConnection { AttachedRegistrationAnswer = _ => new AgentRegisteredResponse(true, RemoteApprovals: true) };
+        var ended  = new List<string>();
+        await using var attachments = Attachments(server);
+        attachments.Ended = ended.Add;
+        var agentId = await AttachAsync(attachments);
+
+        await attachments.ReRegisterAsync();
+        await Assert.That(ended).IsEmpty();
+
+        server.AttachedRegistrationAnswer = _ => AgentRegisteredResponse.Accepted;
+        await attachments.ReRegisterAsync();
+        await Assert.That(ended).IsEquivalentTo([agentId]);
+    }
+
     /// <summary>The controls the mod declared go on every announcement of its agent, a restarted daemon's included; an
     /// older mod declares none.</summary>
     [Test]

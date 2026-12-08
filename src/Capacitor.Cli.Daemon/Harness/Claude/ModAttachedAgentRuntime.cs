@@ -25,6 +25,10 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
     /// <summary>Whether the server, on its latest registration, let the owner answer the prompts held for this agent.</summary>
     public bool RemoteApprovals { get; set; }
 
+    /// <summary>What the latest registration answered of <see cref="RemoteApprovals"/>, kept across a lost connection:
+    /// the prompts held under it wait to learn whether the next registration says the same.</summary>
+    public bool Granted { get; set; }
+
     public string AgentId => Attachment.AgentId;
 
     public string ProcessKey => Attachment.ProcessKey;

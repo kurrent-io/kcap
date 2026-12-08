@@ -189,6 +189,25 @@ public class SteeringPermissionRouteTests {
         await Assert.That(rig.Server.Responds).IsEmpty();
     }
 
+    /// <summary>A registration that no longer lets the owner answer remotely leaves a held prompt to its terminal, and
+    /// its card is cancelled.</summary>
+    [Test]
+    public async Task A_registration_without_remote_answers_leaves_a_held_prompt_with_the_terminal() {
+        using var cts = new CancellationTokenSource(TimeSpan.FromSeconds(20));
+        await using var rig = NewRig();
+        rig.Server.AwaitScript = (_, ct) => Never(ct);
+        await rig.AttachAsync();
+
+        using var hook = await rig.SendAsync(Prompt, cts.Token);
+        await rig.WaitHeldAsync();
+        rig.Hub.AttachedRegistrationAnswer = _ => AgentRegisteredResponse.Accepted;
+        await rig.Attachments.ReRegisterAsync();
+
+        await Assert.That(await AnswerOf(hook, cts.Token)).IsEqualTo(("200", """{"taken":true}"""));
+        await WaitUntil(() => rig.Server.Responds.Count == 1, "the card is resolved");
+        await Assert.That(rig.Server.Responds[0].Decision.Behavior).IsEqualTo(ServerConnection.AbandonedInteractionOutcome);
+    }
+
     const string Interrupted =
         """{"taken":true,"output":{"hookSpecificOutput":{"hookEventName":"PermissionRequest","decision":{"behavior":"deny","message":"Interrupted in kcap","interrupt":true}}}}""";
 
