@@ -30,7 +30,8 @@ public sealed record HostedAgent(string? AgentId, bool IsRendered, DaemonBridge 
     /// the daemon for a policy decision before Codex's reviewer takes the request.</summary>
     public const string CodexAutoReviewVar = "KCAP_CODEX_AUTO_REVIEW";
 
-    /// <summary>Set to "1" on a headless agent kcap itself runs, so its hooks answer the vendor but record nothing.</summary>
+    /// <summary>Set to "1" on a headless agent kcap itself runs, so its hooks answer the vendor but record nothing
+    /// and the kcap it runs prints no setup notice.</summary>
     public const string SkipVar = "KCAP_SKIP";
 
     /// <summary>The agent kcap's MCP servers ask the hosting daemon about, for the session they act for.

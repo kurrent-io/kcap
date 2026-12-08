@@ -41,6 +41,7 @@ public class DaemonRunnerAntigravityFloorTests {
             AntigravityPath                      = "agy",
             AntigravityUnattendedReviewerEnabled = true,
             Store                                = Daemons.Store,
+            ConfigRoot                           = ConfigRoot.UnderHome(Tmp.PathTo("operator")),
             Binaries                             = TestBinaries.None,
             Name                                 = "test-daemon"
         };

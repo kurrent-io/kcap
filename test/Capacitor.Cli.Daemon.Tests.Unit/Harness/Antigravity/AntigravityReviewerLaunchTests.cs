@@ -29,6 +29,9 @@ public class AntigravityReviewerLaunchTests {
 
     [TempDaemonPaths] public required TempDaemonStore Daemons { get; init; }
 
+    /// <summary>The operator's own config root, which a hosted agent reads and a reviewer must not.</summary>
+    static readonly ConfigRoot OperatorConfig = ConfigRoot.UnderHome("/tmp/kcap-antigravity-operator");
+
     /// <summary>The minimum this daemon has on record — the same value the seeded record and the
     /// version seam default to, so the "meets it exactly" case is the baseline every other arm moves
     /// away from.</summary>
@@ -45,7 +48,8 @@ public class AntigravityReviewerLaunchTests {
             AntigravityUnattendedReviewerEnabled = true,
             Name                                 = "test-daemon",
             DaemonEpoch                          = "epoch-1",
-            Store                                = Daemons.Store
+            Store                                = Daemons.Store,
+            ConfigRoot                           = OperatorConfig
         };
 
         if (minimum is not null)
@@ -77,7 +81,7 @@ public class AntigravityReviewerLaunchTests {
             string[]? mcpAllowlist = null, IReadOnlyList<AcpMcpServerSpec>? mcpServers = null,
             bool isReview = false, bool? brokeredResultDelivery = null,
             string? effort = null,
-            string? flowResultCapabilityUrl = CapabilityUrl, string? resume = null) => new(
+            string? flowResultCapabilityUrl = CapabilityUrl, string? resume = null, bool isPrivate = false) => new(
         AgentId: "agent-1", Vendor: "antigravity", SourceRepoPath: "/repo",
         Worktree: new WorktreeInfo(Path: "/abs/wt", Branch: "b", SourceRepo: "/repo"),
         Prompt: "review this",
@@ -92,7 +96,8 @@ public class AntigravityReviewerLaunchTests {
         RequiresBrokeredResultDelivery: brokeredResultDelivery ?? isReviewFlow,
         FlowResultCapabilityUrl: flowResultCapabilityUrl,
         ActivityClock: clock,
-        ResumeSessionId: resume);
+        ResumeSessionId: resume,
+        IsPrivate: isPrivate);
 
     /// <summary>Shape-accurate stand-in for the reviewer grant's own URL (loopback + 32 hex chars),
     /// so nothing here passes on a value the bridge would never mint.</summary>
@@ -243,6 +248,18 @@ public class AntigravityReviewerLaunchTests {
         // otherwise have agy's own kcap read the real profile through inheritance.
         await Assert.That(psi.Environment[ConfigRoot.ConfigDirEnvVar])
             .IsEqualTo(Path.Combine(HomePath, ".config", "kcap"));
+    }
+
+    /// <summary>A hosted agent keeps the isolated HOME but reads the operator's kcap config and daemons, so the kcap it
+    /// runs is signed in and finds the daemon, and a repository's kcap hook stands down instead of recording it twice.</summary>
+    [Test]
+    public async Task A_hosted_turn_child_reads_the_operators_kcap_config_and_daemons() {
+        var psi = BuildPsi(EnabledConfig(), isReviewFlow: false);
+
+        await Assert.That(psi.Environment["HOME"]).IsEqualTo(HomePath);
+        await Assert.That(psi.Environment[ConfigRoot.ConfigDirEnvVar]).IsEqualTo(OperatorConfig.Directory);
+        await Assert.That(psi.Environment[DaemonStore.DaemonsDirEnvVar]).IsEqualTo(Daemons.Store.Directory);
+        await Assert.That(psi.Environment[HostedAgent.SkipVar]).IsEqualTo("1");
     }
 
     /// <summary>
@@ -1133,14 +1150,22 @@ public class AntigravityReviewerLaunchTests {
 
         await Assert.That(ex!.Message).StartsWith("antigravity_reviewer_mcp_allowlist_rejected");
 
-        // The same allowlist on a hosted launch is simply not its concern — and is never materialized.
+        // The same allowlist on a hosted launch is simply not its concern: it gets what any hosted launch gets.
         var start = await factory
             .StartAsync(Ctx(isReviewFlow: false, mcpAllowlist: ["kcap-flows"]), CancellationToken.None)
             .WaitAsync(HangGuard);
 
-        await using var runtime = start.Runtime;
+        string withAllowlist;
+        await using (start.Runtime) withAllowlist = await McpConfigOf(spy);
 
-        await Assert.That(await McpConfigOf(spy)).DoesNotContain("kcap-flows");
+        var plain      = new SpyTurnSource();
+        var plainStart = await Factory(EnabledConfig(), plain.SpawnAsync)
+            .StartAsync(Ctx(isReviewFlow: false), CancellationToken.None)
+            .WaitAsync(HangGuard);
+
+        await using var runtime = plainStart.Runtime;
+
+        await Assert.That(withAllowlist).IsEqualTo(await McpConfigOf(plain));
     }
 
     /// <summary>An auto-approvable allowlist entry reaches the reviewer's surface alongside the result
@@ -1220,13 +1245,10 @@ public class AntigravityReviewerLaunchTests {
         await Assert.That(spy.Spawns[0].ArgumentList).Contains("--dangerously-skip-permissions");
     }
 
-    /// <summary>The hosted arm forwards <c>ctx.McpServers</c> verbatim, mirroring
-    /// <c>AcpHostedAgentRuntimeFactory</c>'s hosted arm. <b>No production caller populates that field
-    /// today</b>, so this pins a contract rather than a live path — the point being that a hosted agy
-    /// launch ends up with nothing DELIBERATELY (nothing is offered) rather than by a drop this
-    /// change introduced.</summary>
+    /// <summary>A hosted launch's mcp_config.json is its whole MCP surface, so kcap's own servers go in it beside the
+    /// caller's, as on the ACP route; the reviewer's result channel does not.</summary>
     [Test]
-    public async Task A_hosted_launch_forwards_the_mcp_servers_it_was_given() {
+    public async Task A_hosted_launch_offers_kcaps_servers_and_the_ones_it_was_given() {
         var spy = new SpyTurnSource();
 
         var start = await Factory(EnabledConfig(), spy.SpawnAsync)
@@ -1240,7 +1262,28 @@ public class AntigravityReviewerLaunchTests {
         var config = await McpConfigOf(spy);
 
         await Assert.That(config).Contains("\"caller-supplied\"");
+        await Assert.That(config).Contains("\"kcap-sessions\"");
+        await Assert.That(config).Contains("\"kcap-workitems\"");
         await Assert.That(config).DoesNotContain("kcap-flow-result");
+    }
+
+    /// <summary>Privacy governs recording and registration, not the agent's tools.</summary>
+    [Test]
+    public async Task A_private_launch_offers_kcaps_servers_too() {
+        var spy = new SpyTurnSource();
+
+        var start = await Factory(EnabledConfig(), spy.SpawnAsync)
+            .StartAsync(Ctx(isReviewFlow: false, isPrivate: true,
+                            mcpServers: [new AcpMcpServerSpec("caller-supplied", "/bin/echo", ["hi"], null)]),
+                        CancellationToken.None)
+            .WaitAsync(HangGuard);
+
+        await using var runtime = start.Runtime;
+
+        var config = await McpConfigOf(spy);
+
+        await Assert.That(config).Contains("\"caller-supplied\"");
+        await Assert.That(config).Contains("\"kcap-sessions\"");
     }
 
     /// <summary>
