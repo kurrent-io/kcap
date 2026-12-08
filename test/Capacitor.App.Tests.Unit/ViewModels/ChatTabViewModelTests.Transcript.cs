@@ -270,6 +270,28 @@ public partial class ChatTabViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public async Task Rows_kept_while_the_file_was_missing_can_be_copied_again_once_it_returns() {
+        await RunOnUiAsync(async () => {
+            var h = Claude();
+            var path = Tmp.CreateFile("returns.jsonl", [UserLine, AssistantLine]);
+            await h.PushAsync(Dto(path));
+            await Assert.That(h.Chat.CanNavigateTranscript).IsTrue();
+            var saved = File.ReadAllBytes(path);
+
+            File.Delete(path);
+            await h.TickAsync();
+            await Assert.That(h.Chat.CanNavigateTranscript).IsFalse();
+
+            File.WriteAllBytes(path, saved);
+            await h.TickAsync();
+            await Assert.That(h.Chat.Items).Count().IsEqualTo(2);
+            await Assert.That(h.Chat.CanNavigateTranscript).IsTrue();
+            await h.TeardownAsync();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public async Task Consecutive_calls_across_reads_share_a_group_and_any_prose_closes_it() {
         await RunOnUiAsync(async () => {
             var h = Claude();

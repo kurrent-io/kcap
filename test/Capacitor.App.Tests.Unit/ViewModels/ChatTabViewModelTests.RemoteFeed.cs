@@ -525,6 +525,31 @@ public partial class ChatTabViewModelTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public Task A_refused_read_before_the_first_rows_keeps_the_saved_reading_position() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Establishing);
+        using var session = new BehaviorSubject<ChatSessionInfo>(Session("s1"));
+        var lane = new FakeServerLane { TailHandler = (_, _) => new Microsoft.AspNetCore.SignalR.HubException("not authorized") };
+        var time = new FakeTimeProvider();
+        var feed = new RemoteTranscriptFeed("s1", "gemini", access,
+            FakeSessionEvents.Paged(_ => Task.FromResult(new SessionDetailFetch(new SessionDetailDto { LastEventNumber = 0 }))), lane, time, _ => { });
+        var positions = new ChatReadingPositions(new AppStateStore(Tmp.PathTo("state.json")), "profile", Observable.Return<string?>("reader"));
+        var chat = new ChatTabViewModel("a1", AgentOrigin.Remote, session, Observable.Return<string[]?>(null),
+            new AcceptingChatInput(), new NoAttachmentUploader(), _ => feed, new RecordingOpener(), time,
+            new FakePermissionService(), new SessionRuns(time), readingPositions: positions);
+        try {
+            access.OnNext(SessionAccessState.Established);
+            await WaitUntilAsync(() => chat.Phase == ChatTabPhase.Failed, what: "refusal before the first rows");
+            await Assert.That(chat.ReadingPositionIsInvalid).IsFalse();
+
+            // A refusal of the stream itself is a refusal of the reader, which withdraws the position.
+            lane.TailHandler = (_, _) => new Microsoft.AspNetCore.SignalR.HubException(WireTokens.StreamNotAuthorized);
+            access.OnNext(SessionAccessState.Established);
+            await WaitUntilAsync(() => chat.ReadingPositionIsInvalid, what: "the stream refusal to withdraw the position");
+        } finally { await chat.TeardownAsync(); }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public Task Remote_arrivals_drain_without_advancing_the_poll_clock_and_idle_ticks_do_not_read() => RunOnUiAsync(async () => {
         using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Establishing);
         using var session = new BehaviorSubject<ChatSessionInfo>(Session("s1"));

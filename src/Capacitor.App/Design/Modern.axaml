@@ -240,6 +240,14 @@
         <Setter Property="Height" Value="48" />
         <Setter Property="VerticalAlignment" Value="Center" />
     </Style>
+    <!-- The work-details grabber sits centred in the gap between the chat and inspector islands. -->
+    <Style Selector=":is(TopLevel).modern GridSplitter.contextSplitter">
+        <Setter Property="Width" Value="12" />
+        <Setter Property="Margin" Value="-6,0,0,0" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern GridSplitter.contextSplitter /template/ Border#SplitterLine">
+        <Setter Property="HorizontalAlignment" Value="Center" />
+    </Style>
     <Style Selector=":is(TopLevel).modern GridSplitter.sidebarSplitter:pointerover /template/ Border#SplitterLine,
                      :is(TopLevel).modern GridSplitter.sidebarSplitter:focus-visible /template/ Border#SplitterLine">
         <Setter Property="Background" Value="{StaticResource KcapMutedBrush}" />
@@ -482,9 +490,42 @@
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernUserBubbleShadow}" />
     </Style>
 
-    <!-- Floating Find bar (12-DIP outer -> 8-DIP inner buttons), Search modal (14-DIP outer -> 8-DIP inner tabs), and Opaque Popups (12-DIP outer -> 8-DIP inner rows). -->
-    <Style Selector=":is(TopLevel).modern Border.findBar">
+    <!-- Floating Find bar (12-DIP outer -> 8-DIP inner buttons), turn navigator capsule & cards, Search modal (14-DIP outer -> 8-DIP inner tabs), and Opaque Popups (12-DIP outer -> 8-DIP inner rows). -->
+    <Style Selector=":is(TopLevel).modern Border.turnGutter">
+        <Setter Property="CornerRadius" Value="14" />
+    </Style>
+    <!-- The track and pill draw the capsule, so it carries no rim of its own. -->
+    <Style Selector=":is(TopLevel).modern Border.turnGutter, :is(TopLevel).modern Border.turnGutter:pointerover">
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border.turnGutter">
+        <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.turnGutter.keyboardFocus">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="BorderBrush" Value="Transparent" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.findBar,
+                     :is(TopLevel).modern Border.turnCard">
         <Setter Property="CornerRadius" Value="12" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList > ListBoxItem">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <!-- The list's edge fade separates it from the header and footer. -->
+    <Style Selector=":is(TopLevel).modern Border.turnOutlineHeader">
+        <Setter Property="BorderThickness" Value="0" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList ScrollBar:vertical">
+        <Setter Property="Margin" Value="0,4,1,4" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern ListBox.turnOutlineList /template/ ScrollViewer#PART_ScrollViewer">
+        <Setter Property="views:ScrollEdgeFade.FadeLength" Value="14" />
     </Style>
     <Style Selector="Border.findBar:focus-within">
         <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
@@ -492,6 +533,14 @@
     <Style Selector=":is(TopLevel).modernGlass Border.findBar">
         <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border.turnCard">
+        <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardHoverShadow}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modernGlass Border.turnCard.turnOutline">
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.findBar:focus-within">
@@ -717,6 +766,8 @@
     <Style Selector=":is(TopLevel).modernMotion views|WorkContextView Border.card,
                      :is(TopLevel).modernMotion Border.settingsCard,
                      :is(TopLevel).modernMotion Border.findBar,
+                     :is(TopLevel).modernMotion Border.turnGutter,
+                     :is(TopLevel).modernMotion Border.turnOutline,
                      :is(TopLevel).modernMotion Border.searchModalCard,
                      :is(TopLevel).modernMotion TextBox.kcapField /template/ Border#PART_BorderElement,
                      :is(TopLevel).modernMotion ComboBox.kcapField /template/ Border#Background">
@@ -729,6 +780,7 @@
         </Setter>
     </Style>
     <Style Selector=":is(TopLevel).modernMotion Border.findBar,
+                     :is(TopLevel).modernMotion Border.turnOutline,
                      :is(TopLevel).modernMotion Border.searchModalCard">
         <Setter Property="views:SurfaceReveal.SlideY" Value="-6" />
     </Style>

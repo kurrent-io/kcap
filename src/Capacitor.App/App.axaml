@@ -225,6 +225,61 @@
             <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
         </Style>
+        <Style Selector="Border.turnGutter">
+            <Setter Property="Background" Value="{StaticResource KcapCardBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector="Border.turnGutter:pointerover">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
+        </Style>
+        <Style Selector="Button.turnLatest">
+            <Setter Property="CornerRadius" Value="11" />
+        </Style>
+        <Style Selector="Button.turnLatest /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="CornerRadius" Value="11" />
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector="Button.turnLatest:pointerover /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.turnLatest:pressed /template/ ContentPresenter#PART_ContentPresenter,
+                         Button.turnLatest:focus-visible /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector="Border.turnGutter.keyboardFocus">
+            <Setter Property="BoxShadow" Value="{DynamicResource KcapModernFocusRing}" />
+        </Style>
+        <Style Selector="Border.turnCard">
+            <Setter Property="Background" Value="{StaticResource KcapSurfaceBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="8" />
+        </Style>
+        <Style Selector="ListBox.turnOutlineList > ListBoxItem">
+            <Setter Property="Padding" Value="4,5,10,5" />
+            <Setter Property="MinHeight" Value="{StaticResource KcapMinTargetSize}" />
+            <Setter Property="Margin" Value="4,0" />
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="FocusAdorner" Value="{x:Null}" />
+        </Style>
+        <Style Selector="ListBox.turnOutlineList > ListBoxItem /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="CornerRadius" Value="6" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+        </Style>
+        <Style Selector="ListBox.turnOutlineList > ListBoxItem:not(:selected):pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapControlHoverBrush}" />
+        </Style>
+        <Style Selector="ListBox.turnOutlineList > ListBoxItem:selected /template/ ContentPresenter#PART_ContentPresenter,
+                         ListBox.turnOutlineList > ListBoxItem:selected:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapSelectionBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapSelectionRimBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector="Border.turnOutlineHeader">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
+            <Setter Property="BorderThickness" Value="0,0,0,1" />
+        </Style>
         <Style Selector="Border.composerBand">
             <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />

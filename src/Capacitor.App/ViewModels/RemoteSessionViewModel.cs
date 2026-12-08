@@ -56,6 +56,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     bool _hadSession;
     AgentRow _row;
     readonly BehaviorSubject<AgentRow> _rows;
+    readonly RemoteTranscriptCache? _transcripts;
     readonly HeldMessagesViewModel? _held;
     readonly BehaviorSubject<string> _titles;
     string? _viewerSubject;
@@ -221,6 +222,11 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         get;
         private set {
             this.RaiseAndSetIfChanged(ref field, value);
+            if (value == RemoteSessionAccess.Denied) {
+                Chat?.InvalidateReadingPosition(_sessionIds.Value);
+                if (Subagent?.Chat is { ReadingFeedKey: { } subagentFeed } child)
+                    child.InvalidateReadingPosition(subagentFeed);
+            }
             this.RaisePropertyChanged(nameof(AccessNote));
             RaiseTabProjections();
         }
@@ -334,7 +340,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             Func<bool>? inAppPages = null, Func<Task>? retryConnection = null, LocalServerRecoveryViewModel? localServer = null,
             IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null,
-            PromptImageFiles? promptImages = null) {
+            PromptImageFiles? promptImages = null, ChatReadingPositions? readingPositions = null) {
         _drafts = drafts;
         _localMachine = localMachine;
         _handoffFactory = handoff;
@@ -349,6 +355,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             localServer.WhenAnyValue(x => x.ServerDown, x => x.IsStarting, x => x.StartOffered)
                 .ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(_ => RaiseConnectionNotice()).DisposeWith(_disposables);
         _permissions = permissions;
+        _transcripts = transcripts;
         _readSubagent = readSubagent;
         _row = row;
         _rows = new BehaviorSubject<AgentRow>(row);
@@ -424,14 +431,15 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             : new HeldMessagesViewModel(row.Id, heldMessages, lane.HeldMessagesChanged, HeldViewer(lane.Status, _rows));
         Chat = new ChatTabViewModel(
             row.Id, AgentOrigin.Remote, _session, Observable.Return<string[]?>(null), input, uploader ?? new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, row.Vendor, _accessStates, readEvents, lane, time, Log, cache: transcripts),
+            key => new RemoteTranscriptFeed(key, row.Vendor, _accessStates, readEvents, lane, time, Log, cache: transcripts,
+                canCopySession: () => CanCopyTranscript(key)),
             // A session-only chat has no agent here to answer for it: no session, no cards, no send.
             opener, time, permissions, runs, missingNote: MissingNote, sessionId: IsSessionOnly ? Observable.Return<string?>(null) : _sessionIds,
             serverQueue: Observable.Switch(_sessionIds
                 .Select(sid => sid is null
                     ? Observable.Empty<IReadOnlyList<QueuedInputItem>>()
                     : lane.PendingInputChanged.Where(u => u.SessionId == sid).Select(u => u.Items))),
-            planActivity: planActivity, openCard: OpenCard, drafts: drafts, models: models, chatMarks: chatMarks, senders: senders, promptImages: promptImages,
+            planActivity: planActivity, openCard: OpenCard, drafts: drafts, models: models, chatMarks: chatMarks, senders: senders, promptImages: promptImages, readingPositions: readingPositions,
             accountReadings: row.MachineBadge is { } daemon ? readings?.Remote(daemon) : null, usageClock: readings?.Clock,
             signInCompleted: signInCompleted,
             handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(_sessionIds.DistinctUntilChanged()
@@ -747,6 +755,10 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         _accessStates.OnNext(SessionAccessState.Unavailable);
     }
 
+    bool CanCopyTranscript(string sessionId) =>
+        _sessionIds.Value == sessionId && Access != RemoteSessionAccess.Denied
+            && (_row.Origin != AgentOrigin.Server || _row.AccessLevel is null or "" or "full");
+
     static void Log(string note) => Console.Error.WriteLine($"kcap: remote chat: {note}");
 
     public void HandDraftTo(AgentOrigin origin) {
@@ -766,8 +778,9 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         // The chat opens its feed while the pane is still being built; until then the row it opened on answers.
         pane = new SubagentPaneViewModel(
             _runs, row, Title, AgentOrigin.Remote, AgentId, vendor, $"{sessionId}/{subagentId}",
-            _ => new RemoteSubagentFeed(sessionId, subagentId, vendor, read, () => pane?.IsRunning ?? row.IsRunning, _time, Log),
-            _opener, _time, _permissions, CloseSubagent);
+            _ => new RemoteSubagentFeed(sessionId, subagentId, vendor, read, () => pane?.IsRunning ?? row.IsRunning, _time, Log,
+                _accessStates, () => CanCopyTranscript(sessionId), _transcripts is { } cache ? () => cache.Stamp(sessionId).Generation : null),
+            _opener, _time, _permissions, CloseSubagent, Chat?.ReadingPositions);
         ReplaceSubagent(pane);
         ActiveTab = RemoteTab.Chat;
     }

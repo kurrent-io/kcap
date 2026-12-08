@@ -47,13 +47,15 @@ internal sealed class DesktopPalette(Application application) {
 
     static Color ContrastColor(object key, Color color, ResourceDictionary palette) => key switch {
         "KcapMutedBrush" or "KcapFaintBrush" or "KcapPlaceholderBrush"
+            or "KcapNavigatorMarkBrush" or "KcapNavigatorViewportBrush"
             => Between(color, (Color)palette["KcapTextBrush"]!),
         "ProgressiveDisclosureDetailFadeBrush"
             => Between((Color)palette["KcapMutedBrush"]!, (Color)palette["KcapTextBrush"]!),
         "ProgressiveDisclosureFootnoteFadeBrush"
             => Between((Color)palette["KcapFaintBrush"]!, (Color)palette["KcapTextBrush"]!),
         "KcapBorderBrush" or "KcapBorderStrongBrush" or "KcapPaneRimBrush" or "KcapCardRimBrush" or "KcapChipRimBrush"
-            or "KcapSegmentThumbRimBrush" => Between(color, (Color)palette["KcapFieldBorderBrush"]!),
+            or "KcapSegmentThumbRimBrush" or "KcapNavigatorTrackBrush"
+            => Between(color, (Color)palette["KcapFieldBorderBrush"]!),
         // Selection stays a step short of focus, so a focused selected item still shows focus.
         "KcapSelectionRimBrush" => Between(color, (Color)palette["KcapTextBrush"]!),
         "KcapChoiceBorderBrush" or "KcapFieldBorderBrush" or "KcapTopicRailBrush"

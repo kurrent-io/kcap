@@ -39,7 +39,7 @@ namespace Capacitor.App.Tests.Unit.Views;
 /// ChatTabViewModel DataContext, so what is under test is exactly ChatTabView's list virtualization
 /// and follow-tail, not WorkspaceView's tab swap. Same session rules as every UI suite here —
 /// RunOnUiAsync plus [NotInParallel("AvaloniaSession")].
-public class ChatTabViewSmokeTests {
+public partial class ChatTabViewSmokeTests {
     [TempDir] public required TempDir Tmp { get; init; }
 
     const string UserLine = """{"type":"user","message":{"role":"user","content":"hello"}}""";
@@ -137,14 +137,16 @@ public class ChatTabViewSmokeTests {
         /// first read starts before the workspace view exists.
         public Host(bool show = true, IObservable<string?>? sessionId = null, IObservable<Cli.Core.Accounts.AccountsSnapshotDto?>? accountReadings = null,
                 ChatFindMemory? findMemory = null, IObservable<HandoffOutcomeViewModel?>? handoffOutcome = null, PendingWakeUps? wakeUps = null,
-                bool marks = true, ComposerPicker? picker = null) {
+                bool marks = true, ComposerPicker? picker = null,
+                ChatReadingPositions? readingPositions = null, ChatMarks? chatMarks = null) {
             Runs = new SessionRuns(Time);
             Terminal = new TerminalTabViewModel("a1", Daemon, Attach.Factory, () => new FakeTerminalSurface(), Time);
             Chat = new ChatTabViewModel(
                 "a1", Daemon, new TerminalChatInput(Terminal, "a1", Daemon, new ScriptedLocalControlOps(), _presence), new NoAttachmentUploader(), TranscriptChat.For("claude"), Opener, Time, Permissions, Runs,
                 sessionId: sessionId, localDaemonOnAppServer: Observable.Return(true),
                 accountReadings: accountReadings, usageClock: Observable.Return(StripReadings.Now), findMemory: findMemory,
-                handoffOutcome: handoffOutcome, wakeUps: wakeUps, chatMarks: marks ? new ChatMarks() : null) { Picker = picker };
+                handoffOutcome: handoffOutcome, wakeUps: wakeUps, chatMarks: marks ? chatMarks ?? new ChatMarks() : null,
+                readingPositions: readingPositions) { Picker = picker };
             View = new ChatTabView { DataContext = Chat };
             Window = new Window { Content = View, Width = 800, Height = 600 };
             if (!show) return;
@@ -1271,8 +1273,9 @@ public class ChatTabViewSmokeTests {
                 if (collapse) {
                     var summary = host.View.GetVisualDescendants().OfType<Button>()
                         .Single(b => b.Classes.Contains("thinkingSummary"));
+                    // A click in the transcript, the summary's included, clears its text range.
                     Click(host, summary);
-                    await Assert.That(markdown.HasSelection).IsTrue();
+                    await Assert.That(markdown.HasSelection).IsFalse();
                     await Assert.That(markdown.IsEffectivelyVisible).IsFalse();
                     Action<TimeSpan>? pendingFrame = null;
                     host.View.RequestSmoothFrame = (_, frame) => pendingFrame = frame;
@@ -3571,6 +3574,50 @@ public class ChatTabViewSmokeTests {
             } finally {
                 await host.CloseAsync();
                 AppearanceScope.ResetReading(reading);
+            }
+        });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Copying_a_whole_message_twice_emits_two_nonempty_live_receipts() =>
+        RunOnUiAsync(async () => {
+            var reading = new DesktopReadingResources(Application.Current!);
+            Host? host = null;
+            try {
+                reading.Apply(new DesktopAppearancePreferences());
+                host = new Host(show: false, marks: false);
+                var live = new TextBlock { Width = 1, Height = 1, Opacity = 0, IsHitTestVisible = false };
+                AutomationProperties.SetLiveSetting(live, AutomationLiveSetting.Polite);
+                var names = new NameScope();
+                names.Register(LiveAnnouncer.PoliteName, live);
+                NameScope.SetNameScope(host.Window, names);
+                host.Window.Content = null;
+                host.Window.Content = new Panel { Children = { host.View, live } };
+                var peer = ControlAutomationPeer.CreatePeerForElement(live);
+                var announcements = new List<string>();
+                peer.PropertyChanged += (_, e) => {
+                    if (e.Property == AutomationElementIdentifiers.NameProperty && peer.GetLiveSetting() == AutomationLiveSetting.Polite)
+                        announcements.Add(peer.GetName());
+                };
+                host.Show();
+                await host.LoadAsync(Tmp.CreateFile("copy-receipt.jsonl", [UserLine]));
+                var action = host.View.GetVisualDescendants().OfType<MessageCopyButton>().Single(c => c.IsEffectivelyVisible);
+                var button = action.FindControl<Button>("CopyButton")!;
+                var clipboard = host.Window.Clipboard!;
+                for (var repeat = 0; repeat < 2; repeat++) {
+                    await clipboard.SetTextAsync("clipboard sentinel");
+                    host.Window.MouseMove(PresentAndLocate(host, button));
+                    Click(host, button);
+                    await action.PendingCopyForTesting!;
+                    await Assert.That(await clipboard.TryGetTextAsync()).IsEqualTo("hello");
+                }
+                await Assert.That(announcements).IsEquivalentTo(["Copied", "Copied"], CollectionOrdering.Matching);
+            } finally {
+                try {
+                    if (host is not null) await host.CloseAsync();
+                } finally {
+                    AppearanceScope.ResetReading(reading);
+                }
             }
         });
 

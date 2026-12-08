@@ -23,7 +23,7 @@ internal sealed class MermaidFallback : StackPanel {
         _open.Classes.Add("kcapChip");
         _open.Classes.Add("markdown-mermaid-open");
         _open.Classes.Add("markdown-mermaid-action");
-        var copy = CodeBlockActionRenderer.CopyButton(source, "Copy source");
+        var copy = CodeBlockActionRenderer.CopyButton(source, "Copy source", view.CopyGuard);
         copy.Classes.Remove("markdown-code-action");
         copy.Classes.Add("kcapChip");
         copy.Classes.Add("markdown-mermaid-copy");

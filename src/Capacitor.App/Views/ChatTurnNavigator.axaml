@@ -1,0 +1,94 @@
+<UserControl xmlns="https://github.com/avaloniaui"
+             xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+             xmlns:views="using:Capacitor.App.Views"
+             x:Class="Capacitor.App.Views.ChatTurnNavigator">
+    <Grid>
+        <Border x:Name="GutterChrome" Classes="turnGutter" Width="28" Margin="0,8,8,8" HorizontalAlignment="Right">
+            <Panel>
+                <views:BackdropBlur Kind="Card" CornerRadius="13" TintOpacity="0.78" />
+                <Grid RowDefinitions="*,Auto">
+                    <views:ChatTurnMap x:Name="TurnMap" ClipToBounds="True"
+                                       TrackBrush="{StaticResource KcapNavigatorTrackBrush}"
+                                       MarkBrush="{StaticResource KcapNavigatorMarkBrush}"
+                                       ViewportFillBrush="{StaticResource KcapNavigatorViewportFillBrush}"
+                                       ViewportBrush="{StaticResource KcapNavigatorViewportBrush}"
+                                       ActiveMarkBrush="{StaticResource KcapTextBrush}"
+                                       AutomationProperties.AccessibilityView="Raw" />
+                    <!-- The slot keeps its height while the button hides, so the map never rescales under the reader. -->
+                    <Panel Grid.Row="1" Height="26">
+                        <Button x:Name="LatestButton" Classes="kcapGhost turnLatest" IsVisible="False"
+                                Width="22" Height="22" MinWidth="22" MinHeight="22" Padding="0" Margin="0,0,0,3"
+                                HorizontalAlignment="Center" VerticalAlignment="Center"
+                                HorizontalContentAlignment="Center" VerticalContentAlignment="Center"
+                                ToolTip.Tip="Jump to latest" AutomationProperties.Name="Jump to latest">
+                            <views:AppIcon Kind="ArrowDown" Size="12" />
+                        </Button>
+                    </Panel>
+                </Grid>
+                <views:ChatTurnOutlineToggle x:Name="OutlineToggle" />
+            </Panel>
+        </Border>
+        <!-- Names the turn under the pointer before a click on the map jumps to it. -->
+        <Border x:Name="TurnPeek" Classes="turnCard" IsVisible="False" IsHitTestVisible="False" MaxWidth="300" MinWidth="160"
+                HorizontalAlignment="Right" VerticalAlignment="Top"
+                AutomationProperties.AccessibilityView="Raw">
+            <Panel>
+                <views:BackdropBlur Kind="Card" CornerRadius="11" TintOpacity="0.84" />
+                <StackPanel Spacing="3" Margin="11,8">
+                    <Grid ColumnDefinitions="*,Auto" ColumnSpacing="12">
+                        <TextBlock x:Name="PeekTitle" FontSize="{StaticResource KcapFontSizeBody}" FontWeight="SemiBold"
+                                   Foreground="{StaticResource KcapTextBrush}" TextTrimming="CharacterEllipsis" />
+                        <TextBlock x:Name="PeekTime" Grid.Column="1" VerticalAlignment="Center"
+                                   FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" />
+                    </Grid>
+                    <TextBlock x:Name="PeekDetail" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
+                               TextWrapping="Wrap" MaxLines="2" TextTrimming="CharacterEllipsis" />
+                </StackPanel>
+            </Panel>
+        </Border>
+        <Border x:Name="TurnOutline" Classes="turnCard turnOutline" IsVisible="False" Width="340"
+                HorizontalAlignment="Right" VerticalAlignment="Top">
+            <Panel>
+                <views:BackdropBlur Kind="Card" CornerRadius="11" TintOpacity="0.84" />
+                <Border CornerRadius="11" ClipToBounds="True">
+                    <Grid RowDefinitions="Auto,*">
+                        <Border Classes="turnOutlineHeader" Padding="8,4">
+                            <Grid ColumnDefinitions="Auto,*,Auto" ColumnSpacing="4">
+                                <views:AppIcon Kind="Search" Size="14" Margin="4,0,2,0" Foreground="{StaticResource KcapMutedBrush}" />
+                                <TextBox x:Name="OutlineFilter" Grid.Column="1" Classes="kcapEmbedded" VerticalAlignment="Center"
+                                         PlaceholderText="Filter turns"
+                                         AutomationProperties.Name="Filter turns"
+                                         AutomationProperties.HelpText="Type to filter the turns. Up and Down choose a turn, Enter jumps to it, and Escape clears the filter, then closes the outline." />
+                                <TextBlock x:Name="HistoryStatus" Grid.Column="2" MaxWidth="150" Margin="4,0"
+                                           VerticalAlignment="Center" TextTrimming="CharacterEllipsis"
+                                           ToolTip.Tip="{Binding $self.Text}"
+                                           FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}" />
+                            </Grid>
+                        </Border>
+                        <views:ChatTurnList x:Name="TurnList" Classes="turnOutlineList" Grid.Row="1" Padding="0,3"
+                                 Background="Transparent" BorderThickness="0" Focusable="True"
+                                 ScrollViewer.HorizontalScrollBarVisibility="Disabled"
+                                 AutomationProperties.Name="Turns"
+                                 AutomationProperties.HelpText="Up and Down move between turns, Enter jumps to one, typing filters them, and Escape closes the outline.">
+                            <ListBox.ItemTemplate>
+                                <DataTemplate x:DataType="views:ChatTurnOutlineEntry">
+                                    <Grid ColumnDefinitions="24,*,Auto" ColumnSpacing="8">
+                                        <TextBlock Text="{Binding Number}" HorizontalAlignment="Right" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
+                                                   FontFeatures="+tnum" />
+                                        <TextBlock Grid.Column="1" Text="{Binding Summary}" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource KcapFontSizeBody}" Foreground="{StaticResource KcapTextBrush}"
+                                                   TextTrimming="CharacterEllipsis" MaxLines="1" />
+                                        <TextBlock Grid.Column="2" Text="{Binding When}" VerticalAlignment="Center"
+                                                   FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapMutedBrush}"
+                                                   FontFeatures="+tnum" />
+                                    </Grid>
+                                </DataTemplate>
+                            </ListBox.ItemTemplate>
+                        </views:ChatTurnList>
+                    </Grid>
+                </Border>
+            </Panel>
+        </Border>
+    </Grid>
+</UserControl>

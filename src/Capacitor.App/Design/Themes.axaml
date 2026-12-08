@@ -67,6 +67,12 @@
         <Color x:Key="KcapSelectionBrush">#E4E0EB</Color>
         <Color x:Key="KcapFindCurrentBrush">#E5EDFC</Color>
         <Color x:Key="KcapTextSelectionBrush">#BFD1F2</Color>
+        <!-- Washed over the text it selects at KcapTranscriptSelectionOpacity, so it is saturated to show through. -->
+        <Color x:Key="KcapTranscriptSelectionBrush">#315AA3</Color>
+        <Color x:Key="KcapNavigatorTrackBrush">#E5E1ED</Color>
+        <Color x:Key="KcapNavigatorViewportFillBrush">#ECE8F4</Color>
+        <Color x:Key="KcapNavigatorMarkBrush">#7B7488</Color>
+        <Color x:Key="KcapNavigatorViewportBrush">#5B546A</Color>
         <Color x:Key="KcapTopicRailBrush">#383041</Color>
         <Color x:Key="KcapTopicBrush">#625C70</Color>
         <Color x:Key="KcapBookmarkRedBrush">#A62B40</Color>
@@ -151,6 +157,11 @@
         <Color x:Key="KcapSelectionBrush">#373940</Color>
         <Color x:Key="KcapFindCurrentBrush">#304151</Color>
         <Color x:Key="KcapTextSelectionBrush">#314D71</Color>
+        <Color x:Key="KcapTranscriptSelectionBrush">#97C3F2</Color>
+        <Color x:Key="KcapNavigatorTrackBrush">#33353C</Color>
+        <Color x:Key="KcapNavigatorViewportFillBrush">#353840</Color>
+        <Color x:Key="KcapNavigatorMarkBrush">#9EA2AD</Color>
+        <Color x:Key="KcapNavigatorViewportBrush">#C0C3CC</Color>
         <Color x:Key="KcapTopicRailBrush">#BDBEBD</Color>
         <Color x:Key="KcapTopicBrush">#BDBEBD</Color>
         <Color x:Key="KcapBookmarkRedBrush">#E2A8A8</Color>
