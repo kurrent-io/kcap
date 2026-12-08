@@ -39,7 +39,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
     /// Keys the exporter writes. They keep their names so the file stays ATIF; every other key is recorded data.
     static readonly HashSet<string> StructuralKeys = new(StringComparer.Ordinal) {
         "schema_version", "session_id", "trajectory_id", "agent", "name", "version", "model_name", "steps", "final_metrics",
-        "total_steps", "notes", "extra", "kcap", "step_id", "source", "message", "timestamp", "reasoning_content",
+        "total_steps", "notes", "extra", "kcap", "step_id", "source", "message", "timestamp", "reasoning_content", "title",
         "tool_calls", "tool_call_id", "function_name", "arguments", "observation", "results", "source_call_id", "content",
         "metrics", "prompt_tokens", "completion_tokens", "cached_tokens", "kcap_usage", "cache_creation_input_tokens",
         "context_management", "event_type", "event_number", "extensions", "encrypted_reasoning_omitted", "repo", "owner",

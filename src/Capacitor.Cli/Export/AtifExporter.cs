@@ -1,6 +1,8 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness;
 
 namespace Capacitor.Cli.Export;
 
@@ -8,7 +10,10 @@ internal static class AtifExporter {
     public static JsonObject Convert(string sessionId, JsonObject metadata, JsonArray events, string? agentId = null) {
         var steps = new JsonArray();
         var calls = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
-        var kcap = new JsonObject { ["session_id"] = sessionId };
+        // The spelling a user passes back in; an opaque vendor id is not a GUID and stays as recorded.
+        var session = SessionIds.Display(sessionId);
+        var kcap = new JsonObject { ["session_id"] = session };
+        if (Text(metadata, "title") is { Length: > 0 } title) kcap["title"] = title;
         var repo = new JsonObject();
         Copy(metadata, repo, "repo_owner", "owner");
         Copy(metadata, repo, "repo_name", "name");
@@ -24,6 +29,9 @@ internal static class AtifExporter {
             var evt = node as JsonObject ?? throw new JsonException("Invalid event.");
             var type = Text(evt, "event_type") ?? throw new JsonException("Missing event type.");
             var body = (evt["payload"] ?? evt["data"]) as JsonObject ?? throw new JsonException($"Missing payload for {type}.");
+            if (type == "SessionStarted" && body["extensions"]?["claude_code"] is JsonObject claude) {
+                harnessVersion ??= Text(claude, "version");
+            }
             if (type == "SessionStarted" && body["extensions"]?["codex"] is JsonObject codex) {
                 harnessVersion ??= Text(codex, "cli_version");
                 if (codex["git"] is JsonObject git && repo["start_sha"] is null) {
@@ -50,7 +58,8 @@ internal static class AtifExporter {
                 var result = new JsonObject {
                     ["source_call_id"] = id,
                     ["content"] = Text(body, "result") ?? "",
-                    ["extra"] = new JsonObject { ["kcap"] = body.DeepClone() }
+                    // ATIF already carries the call id and result text; the record adds only what has no field there.
+                    ["extra"] = new JsonObject { ["kcap"] = Rest(body, "call_id", "result") }
                 };
                 if (AtifAction.Status(evt, body) is { } status) {
                     result["extra"]!["kcap"]!["status"] = status;
@@ -102,7 +111,7 @@ internal static class AtifExporter {
                         ["tool_call_id"] = id,
                         ["function_name"] = Text(call, "tool_name") ?? throw new JsonException("Missing tool name."),
                         ["arguments"] = call["arguments"]?.DeepClone() ?? new JsonObject(),
-                        ["extra"] = new JsonObject { ["kcap"] = call.DeepClone() }
+                        ["extra"] = new JsonObject { ["kcap"] = Rest(call, "call_id", "tool_name", "arguments") }
                     });
                     if (mapped[^1]!["arguments"] is not JsonObject) throw new JsonException("Tool arguments must be an object.");
                     if (AtifAction.ForCall(call) is { } action) mapped[^1]!["extra"]!["kcap"]!["action"] = action;
@@ -128,11 +137,11 @@ internal static class AtifExporter {
         foreach (var (type, count) in omitted) omittedNode[type] = count;
         kcap["omitted_event_types"] = omittedNode;
         kcap["repository_snapshot_available"] = repo["start_sha"] is not null;
-        var agent = new JsonObject { ["name"] = Text(metadata, "vendor") ?? "unknown", ["version"] = harnessVersion ?? "unknown" };
+        var agent = new JsonObject { ["name"] = AgentName(metadata), ["version"] = harnessVersion ?? "unknown" };
         Copy(metadata, agent, "model", "model_name");
         return new JsonObject {
-            ["schema_version"] = "ATIF-v1.7", ["session_id"] = sessionId,
-            ["trajectory_id"] = agentId is null ? sessionId : $"{sessionId}:{agentId}",
+            ["schema_version"] = "ATIF-v1.7", ["session_id"] = session,
+            ["trajectory_id"] = agentId is null ? session : $"{session}:{agentId}",
             ["agent"] = agent, ["steps"] = steps,
             ["final_metrics"] = new JsonObject { ["total_steps"] = steps.Count },
             ["notes"] = "Canonical event boundaries are preserved; they are not guaranteed to be LLM inference boundaries. Unrecorded harness versions and repository snapshots are unknown. Non-conversation event counts are in extra.kcap. Deferred usage lacking event-id correlation is preserved in extra.kcap.unattributed_usage_backfills, outside step metrics.",
@@ -151,6 +160,20 @@ internal static class AtifExporter {
         foreach (var (name, value) in usage)
             echo[name] = UsageCountKeys.Contains(name) && Count(usage, name) is { } count ? count : value?.DeepClone();
         return echo;
+    }
+
+    /// The harness's own name, for a vendor id the server recorded. An id this build does not know is
+    /// written as recorded, since there is no better name for it.
+    static string AgentName(JsonObject metadata) => Text(metadata, "vendor") switch {
+        null => "unknown",
+        { } vendor => HarnessNames.From(vendor) is { } id ? HarnessRegistry.LabelOf(id) : vendor,
+    };
+
+    /// The recorded object without the keys the ATIF fields beside it already carry.
+    static JsonObject Rest(JsonObject recorded, params string[] written) {
+        var copy = (JsonObject)recorded.DeepClone();
+        foreach (var key in written) copy.Remove(key);
+        return copy;
     }
 
     internal static string? Text(JsonObject obj, string key) => obj[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;
