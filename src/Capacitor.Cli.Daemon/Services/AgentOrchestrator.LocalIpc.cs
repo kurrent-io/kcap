@@ -148,6 +148,27 @@ internal partial class AgentOrchestrator {
         return FrameCodec.WriteAsync(stream, LocalFrame.AgentCommandsReply(json), ct);
     }
 
+    /// <summary>Streams the message the agent is writing until its runtime ends or the client hangs up. An
+    /// agent this daemon does not host, or whose runtime sees no message before it is finished, ends at once.</summary>
+    public async Task HandleLocalLiveReplyWatchAsync(string agentId, Stream stream, CancellationToken ct) {
+        if (!_agents.TryGetValue(agentId, out var agent) || agent.Runtime.LiveReplies is not { } replies) return;
+
+        using var cts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        // Without this a client that hung up would hold its watch until the agent's next piece.
+        _ = Task.Run(async () => {
+            try { while (await FrameCodec.ReadAsync(stream, cts.Token) is not null) { } }
+            catch { /* ignored */ }
+            try { await cts.CancelAsync(); } catch (ObjectDisposedException) { }
+        }, cts.Token);
+
+        try {
+            await foreach (var reply in replies.WatchAsync(cts.Token))
+                await FrameCodec.WriteAsync(stream, FrameCodec.LiveReplyFrame(reply), cts.Token);
+        } catch (Exception ex) when (ex is OperationCanceledException or IOException or System.Net.Sockets.SocketException) {
+            // the client hung up, or the daemon is stopping
+        }
+    }
+
     /// <summary>The agent's session once the server holds it. A transcript's session is held only once its
     /// bind succeeded: answering it before, or after a failed bind, would have the caller keep an id the
     /// server refuses for good.</summary>

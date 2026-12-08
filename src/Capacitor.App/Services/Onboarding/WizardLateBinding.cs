@@ -52,6 +52,9 @@ public sealed class LateBoundLocalControlOps(Func<ILocalControlOps> bind) : ILoc
 
     public Task<IReadOnlyList<HostedAgentCommand>> ListCommandsAsync(string agentId, CancellationToken ct) =>
         bind().ListCommandsAsync(agentId, ct);
+
+    public IAsyncEnumerable<LiveReply> WatchReplyAsync(string agentId, CancellationToken ct) =>
+        bind().WatchReplyAsync(agentId, ct);
 }
 
 /// <summary>

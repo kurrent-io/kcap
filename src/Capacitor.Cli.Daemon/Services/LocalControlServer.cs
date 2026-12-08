@@ -104,7 +104,8 @@ internal sealed partial class LocalControlServer(
                 case FrameType.FinishSource: await orchestrator.HandleLocalFinishSourceAsync(first.Text, stream, ct); break;
                 case FrameType.DisableSession: await orchestrator.HandleLocalDisableSessionAsync(first.Text, stream, ct); break;
                 case FrameType.SteeringSet: await steering.HandleSetAsync(first.Text, stream, ct); break;
-                default: await FrameCodec.WriteAsync(stream, LocalFrame.Error($"expected Spawn/Attach/AttachWithRuntime/List/Stop/StopV2/Restart/ConsentSubscribe/ConsentResolve/ConsentRulesGet/ConsentRulesPut/ConsentSubscribeV2/ConsentResolveV2/ConsentRulesPutV2/PermissionSubscribe/PermissionResolve/Hello/StatusSubscribe/SendText/SendTextWithAttachments/DaemonSettingsPut/AdmissionFenceAcquire/Shutdown/AgentResume/AgentSession/AccountsSubscribe/SessionRename/HandoffProbe/HandoffOutcomeQuery/ResumeProbe/RecordSource/RecordTerminalSource/FinishSource/DisableSession/SteeringSet/AgentCommands, got {first.Type}"), ct); break;
+                case FrameType.LiveReplyWatch: await orchestrator.HandleLocalLiveReplyWatchAsync(first.Text, stream, ct); break;
+                default: await FrameCodec.WriteAsync(stream, LocalFrame.Error($"expected Spawn/Attach/AttachWithRuntime/List/Stop/StopV2/Restart/ConsentSubscribe/ConsentResolve/ConsentRulesGet/ConsentRulesPut/ConsentSubscribeV2/ConsentResolveV2/ConsentRulesPutV2/PermissionSubscribe/PermissionResolve/Hello/StatusSubscribe/SendText/SendTextWithAttachments/DaemonSettingsPut/AdmissionFenceAcquire/Shutdown/AgentResume/AgentSession/AccountsSubscribe/SessionRename/HandoffProbe/HandoffOutcomeQuery/ResumeProbe/RecordSource/RecordTerminalSource/FinishSource/DisableSession/SteeringSet/AgentCommands/LiveReplyWatch, got {first.Type}"), ct); break;
             }
         } catch (Exception ex) when (ex is not OperationCanceledException) {
             LogConnectionError(ex);
