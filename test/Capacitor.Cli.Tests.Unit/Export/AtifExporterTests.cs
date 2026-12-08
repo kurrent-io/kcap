@@ -46,6 +46,25 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task Recorded_int64_counts_survive_redaction_as_numbers() {
+        // proto3 JSON writes an int64 as a string, so a recorded count has a digit-only value under
+        // a name the secret-key vocabulary reads as a credential.
+        var result = Export("""
+            [{"event_type":"AssistantTextGenerated","payload":{"content":"Answer"},
+              "usage":{"input_tokens":"10","output_tokens":"20","total_tokens":"30","cached_input_tokens":"4","reasoning_tokens":"5","model":"m"}}]
+            """);
+        TrajectoryExport.Redact(result, []);
+        var metrics = result["steps"]![0]!["metrics"]!;
+        await Assert.That(result.ToJsonString().Contains("[REDACTED]", StringComparison.Ordinal)).IsFalse();
+        await Assert.That(metrics["prompt_tokens"]!.GetValue<long>()).IsEqualTo(10);
+        await Assert.That(metrics["completion_tokens"]!.GetValue<long>()).IsEqualTo(20);
+        await Assert.That(metrics["cached_tokens"]!.GetValue<long>()).IsEqualTo(4);
+        await Assert.That(metrics["extra"]!["kcap_usage"]!["input_tokens"]!.GetValue<long>()).IsEqualTo(10);
+        await Assert.That(metrics["extra"]!["kcap_usage"]!["reasoning_tokens"]!.GetValue<long>()).IsEqualTo(5);
+        await Assert.That(metrics["extra"]!["kcap_usage"]!["model"]!.GetValue<string>()).IsEqualTo("m");
+    }
+
+    [Test]
     public async Task Missing_tool_call_fails_instead_of_losing_output() {
         await Assert.That(() => Export("""[{"event_type":"ToolResultReceived","payload":{"call_id":"missing","result":"important"}}]"""))
             .Throws<JsonException>();
