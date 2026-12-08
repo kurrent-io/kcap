@@ -251,6 +251,15 @@ internal sealed class LocalSetupArgsTests {
 
     /// <summary>An on-premises Cohere authenticates at its network boundary, so a run that cannot ask needs no key</summary>
     [Test]
+    public async Task A_blank_model_leaves_the_provider_default() {
+        var (parsed, error) = LocalSetupArgs.Parse(
+            ["setup", "--local", "--no-prompt", "--intelligence", "openai", "--intelligence-model", ""], kcapUrlEnv: null, variable: _ => "sk");
+
+        await Assert.That(error).IsNull();
+        await Assert.That(parsed).IsNotNull();
+    }
+
+    [Test]
     public async Task Cohere_on_its_own_endpoint_needs_no_key_where_setup_cannot_ask() {
         var (parsed, error) = LocalSetupArgs.Parse(
             ["setup", "--local", "--no-prompt", "--intelligence", "cohere", "--intelligence-base-url=https://cohere.internal"],

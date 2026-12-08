@@ -68,7 +68,7 @@ sealed record LocalSetupArgs(
 
         for (var i = 0; i < rest.Length; i++) {
             if (rest[i] is IntelligenceFlag or IntelligenceModelFlag or IntelligenceBaseUrlFlag) {
-                if (i + 1 >= rest.Length || rest[i + 1].StartsWith('-') || string.IsNullOrWhiteSpace(rest[i + 1]))
+                if (i + 1 >= rest.Length || rest[i + 1].StartsWith('-') || (rest[i] == IntelligenceBaseUrlFlag && string.IsNullOrWhiteSpace(rest[i + 1])))
                     return Refuse(rest[i] switch {
                         IntelligenceFlag      => $"{IntelligenceFlag} needs who runs background intelligence: one of {string.Join(", ", IntelligenceAnswer.Tokens)}.",
                         IntelligenceModelFlag => $"{IntelligenceModelFlag} needs a model name.",
