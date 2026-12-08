@@ -11,6 +11,7 @@ using Capacitor.Cli.Core.Accounts;
 using Capacitor.Cli.Core.Accounts.Readings;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Auth;
+using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.Harness;
@@ -3088,6 +3089,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
                     return new CommandOutcome(CommandOutcomeKind.LaunchRejected, agentId, RejectReason: CommandRejectedReason.Semantic);
                 }
+
+                // The task goes in as the first message whatever the runtime: an agent given its
+                // instructions any other way sits at an empty prompt until someone types.
+                if (string.IsNullOrEmpty(prompt)) prompt = ReviewLaunchBuilder.TaskPrompt(review.Owner, review.Repo, review.PrNumber);
             }
 
             // "auto" means let the CLI decide — don't pass --effort at all
