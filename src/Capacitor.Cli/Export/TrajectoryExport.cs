@@ -52,12 +52,6 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
 
     static readonly string[] SpellableSlots = ["N", "D", "B", "P", "X"];
 
-    /// Values that name a tool call or a child stream. A reference masked into another id breaks the file,
-    /// so these take the operator's exact text where the session and trajectory ids may take any spelling.
-    static readonly HashSet<string> OpaqueIdKeys = new(StringComparer.Ordinal) {
-        "tool_call_id", "source_call_id", "excluded_subagent_ids"
-    };
-
     internal static void Redact(JsonNode root, IReadOnlyList<string> values) {
         var protocol = new HashSet<(JsonObject, string)>();
         // Exporter-written keys that are only a location: their name stays, the recorded value still gets redacted.
@@ -96,13 +90,17 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
                 foreach (var (original, key) in RenameKeys(obj)) {
                     if (protocol.Contains((obj, key))) continue;
                     var secret = inSecret || SecretRedactor.IsSecretKey(original);
-                    // Only a trajectory root carries the exporter's identity fields; a recorded argument of
-                    // the same name is customer text and takes the operator's values as written.
-                    var keyed = OpaqueIdKeys.Contains(original) ? listed
-                        : original == "trajectory_id" && obj["steps"] is not null ? trajectoryNeedles
-                        : supplied;
-                    if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = RedactText(text, secret, keyed);
-                    else if (obj[key] is { } child) RedactNode(child, secret, keyed);
+                    // A recorded argument can carry one of these names too, and there it is customer text:
+                    // only the exporter's own reference fields take the narrower identity rules.
+                    var exported = original switch {
+                        "tool_call_id" when obj["function_name"] is not null => listed,
+                        "source_call_id" when obj["content"] is not null => listed,
+                        "excluded_subagent_ids" when obj["export_scope"] is not null => listed,
+                        "trajectory_id" when obj["steps"] is not null => trajectoryNeedles,
+                        _ => supplied
+                    };
+                    if (obj[key] is JsonValue value && value.TryGetValue<string>(out var text)) obj[key] = RedactText(text, secret, exported);
+                    else if (obj[key] is { } child) RedactNode(child, secret, exported);
                 }
             } else if (current is JsonArray array) {
                 for (var i = 0; i < array.Count; i++) {
