@@ -4,6 +4,7 @@ using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
 using Avalonia.Controls.Presenters;
@@ -1272,9 +1273,10 @@ public class MainWindowSmokeTests {
                 AvaloniaHeadlessPlatform.ForceRenderTimerTick();
                 var centre = mark.TranslatePoint(new Point(mark.Bounds.Width / 2, mark.Bounds.Height / 2), window)!.Value;
                 var hit    = window.InputHitTest(centre) as Visual;
+                var peer   = ControlAutomationPeer.CreatePeerForElement(mark);
                 var result = (
                     row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible),
-                    AutomationProperties.GetName(mark),
+                    peer.IsControlElement() && peer.IsContentElement() ? peer.GetName() : null,
                     hit?.GetSelfAndVisualAncestors().OfType<Control>().Select(ToolTip.GetTip).FirstOrDefault(t => t is not null) as string);
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
