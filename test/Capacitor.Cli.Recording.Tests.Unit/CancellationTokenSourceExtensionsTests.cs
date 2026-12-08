@@ -14,6 +14,22 @@ public class CancellationTokenSourceExtensionsTests {
         cancel(source);
     }
 
+    [MethodImpl(MethodImplOptions.NoInlining)]
+    static (WeakReference Task, Exception? Fault) ObserveACancelOfADisposedSource() {
+        var source = new CancellationTokenSource();
+        source.Dispose();
+        var task = source.CancelAsync();
+
+        return (new WeakReference(task), task.Exception?.InnerException);
+    }
+
+    static void Collect() {
+        for (var i = 0; i < 3; i++) {
+            GC.Collect();
+            GC.WaitForPendingFinalizers();
+        }
+    }
+
     static IReadOnlyList<Exception> UnobservedAfter(Action<CancellationTokenSource> cancel) {
         var unobserved = new ConcurrentQueue<Exception>();
 
@@ -28,11 +44,7 @@ public class CancellationTokenSourceExtensionsTests {
 
         try {
             CancelADisposedSource(cancel);
-
-            for (var i = 0; i < 3; i++) {
-                GC.Collect();
-                GC.WaitForPendingFinalizers();
-            }
+            Collect();
         } finally {
             TaskScheduler.UnobservedTaskException -= Note;
         }
@@ -40,10 +52,17 @@ public class CancellationTokenSourceExtensionsTests {
         return [..unobserved];
     }
 
-    /// <summary>The fault the helper exists for. Without it, the test below would pass whatever the helper did.</summary>
+    /// <summary>The fault the helper exists for, in a task the collection finalizes: without both, the test below would
+    /// pass whatever the helper did. The fault is observed here, since the test host reports every unobserved one in
+    /// the run, whatever handler marks it observed.</summary>
     [Test]
-    public async Task A_plain_cancel_of_a_disposed_source_leaves_a_fault_nobody_observes() =>
-        await Assert.That(UnobservedAfter(source => _ = source.CancelAsync())).IsNotEmpty();
+    public async Task A_cancel_of_a_disposed_source_faults_a_task_the_collection_finalizes() {
+        var (task, fault) = ObserveACancelOfADisposedSource();
+        Collect();
+
+        await Assert.That(fault).IsTypeOf<ObjectDisposedException>();
+        await Assert.That(task.IsAlive).IsFalse();
+    }
 
     [Test]
     public async Task Cancelling_a_disposed_source_off_the_thread_leaves_no_fault_behind() =>
