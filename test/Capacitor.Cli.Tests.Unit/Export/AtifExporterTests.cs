@@ -135,6 +135,32 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task Listed_undashed_session_id_masks_the_dashed_one_in_the_file() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            sessionId: "5eed0001000040008000000000000001");
+        TrajectoryExport.Redact(result, ["5eed0001000040008000000000000001"]);
+        await Assert.That(result["session_id"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
+        await Assert.That(result["trajectory_id"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
+    }
+
+    [Test]
+    public async Task Listed_title_carrying_a_credential_is_replaced_whole() {
+        const string title = "Rotate the ghp_012345678901234567890123456789012345 key";
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "claude", ["title"] = title });
+        TrajectoryExport.Redact(result, [title]);
+        await Assert.That(result["extra"]!["kcap"]!["title"]!.GetValue<string>()).IsEqualTo("[REDACTED]");
+    }
+
+    [Test]
+    public async Task Unlisted_credential_in_a_title_is_still_masked_automatically() {
+        var result = Export("""[{"event_type":"UserMessageReceived","payload":{"content":"Task"}}]""",
+            new JsonObject { ["vendor"] = "claude", ["title"] = "Rotate the ghp_012345678901234567890123456789012345 key" });
+        TrajectoryExport.Redact(result, []);
+        await Assert.That(result["extra"]!["kcap"]!["title"]!.GetValue<string>()).IsEqualTo("Rotate the [REDACTED] key");
+    }
+
+    [Test]
     public async Task Tool_call_and_result_are_recorded_once_beside_their_atif_fields() {
         var result = Export("""
             [

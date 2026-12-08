@@ -53,6 +53,9 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         var protocol = new HashSet<(JsonObject, string)>();
         // Exporter-written keys that are only a location: their name stays, the recorded value still gets redacted.
         var written = new HashSet<(JsonObject, string)>();
+        // A GUID has two spellings, and an operator may list either: the file masks both, so a list made
+        // against one spelling still hides the other.
+        var supplied = values.SelectMany(Spellings).Distinct(StringComparer.Ordinal).OrderByDescending(value => value.Length).ToArray();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false);
 
@@ -92,11 +95,20 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
             return [.. renamed.Select(pair => (pair.Original, pair.Key))];
         }
 
-        string RedactText(string text, bool secret) => Literal(SecretRedactor.RedactValue(text, secret) ?? text);
+        // A listed value is replaced before automatic masking, so a listed title that also carries a
+        // credential loses the whole listed value rather than only the credential inside it.
+        string RedactText(string text, bool secret) {
+            var replaced = Literal(text);
+            return SecretRedactor.RedactValue(replaced, secret) ?? replaced;
+        }
 
         string Literal(string text) {
-            foreach (var value in values) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
+            foreach (var value in supplied) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
             return text;
         }
+
+        static IEnumerable<string> Spellings(string value) => Guid.TryParse(value, out var guid)
+            ? new[] { guid.ToString("N"), guid.ToString("D") }
+            : new[] { value };
     }
 }

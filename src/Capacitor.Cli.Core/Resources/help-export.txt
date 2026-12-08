@@ -10,7 +10,10 @@ Secret redaction runs again on export. --redact-values supplies a UTF-8 file con
 one exact customer-sensitive value per line; empty lines are ignored. This is literal,
 case-sensitive replacement in recorded values and property names, not automatic
 personal-data detection. A replacement that makes two property names identical fails
-the export.
+the export. A listed value is replaced before automatic secret masking, so listing a
+title that also carries a credential removes the whole title. A listed session id
+masks either GUID spelling, so the dashed id in the file is hidden by an undashed one
+in the list.
 
 Unknown harness versions and repository starting snapshots are not inferred. Non-chat
 event counts are recorded in extra.kcap. Missing tool calls or unreadable child streams
