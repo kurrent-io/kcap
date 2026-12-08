@@ -74,6 +74,9 @@ public static class UserMessageClassifier {
                 return Continue(null);
         }
 
+        // An extension wrote it, whatever its words look like.
+        if (origin?.PiCustomType is not null) return Continue(HarnessLabel(clean));
+
         if (!human && IsTrigger(clean, out var trigger)) return new(UserMessageKind.Trigger, trigger);
 
         byText = !human;

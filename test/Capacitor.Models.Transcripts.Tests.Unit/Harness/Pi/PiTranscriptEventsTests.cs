@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.CompilerServices;
 using Capacitor.Models.Transcripts.Harness.Pi;
+using Capacitor.Models.Transcripts.UserMessages;
 using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema.Events;
 using TUnit.Assertions.Enums;
@@ -232,6 +233,34 @@ public class PiTranscriptEventsTests {
         await Assert.That(Field(result, "command").StringValue).IsEqualTo("ls -la");
         await Assert.That(SchemaExtensions.Slug(e[0].Payload, PiExtension.Slug)).IsNull();
     }
+
+    /// <summary>What a Pi extension sends with <c>pi.sendMessage</c> is on the user channel, as Pi hands it to the
+    /// model, but is not the person's: it opens no turn, and its custom type names the extension's message.</summary>
+    [Test]
+    [Arguments("\"[Answered by Mini]\\nRequest: list the files\"", "[Answered by Mini]\nRequest: list the files")]
+    [Arguments("""[{"type":"text","text":"[Answered by Mini]"},{"type":"image","data":"BLOB"},{"type":"text","text":"Request: list the files"}]""", "[Answered by Mini]\nRequest: list the files")]
+    public async Task An_extension_message_is_a_user_message_that_is_not_the_persons(string content, string expected) {
+        var e = E($$$"""{"type":"message","id":"c3d4e5f6","parentId":"b2c3d4e5","timestamp":"2026-06-12T10:00:09.000Z","message":{"role":"custom","customType":"router-mini","content":{{{content}}},"display":true,"details":{"steps":2},"timestamp":1765224524000}}""");
+
+        var message = (UserMessageReceived)e.Single().Payload;
+        await Assert.That(message.Content).IsEqualTo(expected);
+        await Assert.That(e[0].EventId).IsEqualTo(TranscriptIds.PiEntry(Session, "c3d4e5f6", "custom"));
+        await Assert.That(Field(message, PiExtension.CustomType).StringValue).IsEqualTo("router-mini");
+        await Assert.That(Field(message, "display").BoolValue).IsTrue();
+        await Assert.That(Field(message, "details").StructValue.Fields["steps"].NumberValue).IsEqualTo(2);
+        await Assert.That(Meta(e[0], PiTreeKeys.ParentId)).IsEqualTo("b2c3d4e5");
+
+        var cls = UserMessageClassifier.Classify(message, "pi");
+        await Assert.That(cls.Kind).IsEqualTo(UserMessageKind.Continuation);
+        await Assert.That(cls.OpensTurn).IsFalse();
+    }
+
+    [Test]
+    [Arguments("""{"role":"custom","customType":"router-mini","content":""}""")]
+    [Arguments("""{"role":"custom","customType":"router-mini","content":[{"type":"image","data":"BLOB"}]}""")]
+    [Arguments("""{"role":"custom","customType":"","content":"x"}""")]
+    public async Task An_extension_message_with_no_text_or_no_type_emits_nothing(string message) =>
+        await Assert.That(E($$"""{"type":"message","id":"a1b2c3d4","timestamp":"2026-06-12T10:00:01.000Z","message":{{message}}}""")).IsEmpty();
 
     [Test]
     public async Task A_compaction_is_the_entry_itself_as_replacement_history() {

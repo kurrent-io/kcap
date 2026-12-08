@@ -1,4 +1,5 @@
 using Capacitor.Models.Transcripts.Harness.Claude;
+using Capacitor.Models.Transcripts.Harness.Pi;
 using Capacitor.Models.Transcripts.UserMessages;
 using Google.Protobuf.WellKnownTypes;
 using Kurrent.Agent.Schema.Events;
@@ -294,6 +295,23 @@ public class UserMessageClassifierTests {
         await Assert.That(UserMessageOrigin.Of(message)).IsEqualTo(new UserMessageOrigin { IsMeta = true, Kind = "peer", IsHandback = true });
         await Assert.That(UserMessageOrigin.Of(new UserMessageReceived { Content = "x" })).IsNull();
         await Assert.That(UserMessageClassifier.Classify(message).Label).IsEqualTo("Subagent reported back");
+    }
+
+    /// A Pi extension's message is the harness carrying on even when its words are what a person types.
+    [Test]
+    [Arguments("[Answered by Mini, a read-only helper (repo, 2 steps).]\nRequest: list the files")]
+    [Arguments("/exit")]
+    [Arguments("<bash-input>git status --short</bash-input>")]
+    public async Task A_pi_extension_message_never_opens_a_turn(string text) =>
+        await Assert.That(KindOf(text, new() { PiCustomType = "router-mini" }, vendor: "pi")).IsEqualTo(UserMessageKind.Continuation);
+
+    [Test]
+    public async Task The_origin_is_read_from_the_pi_extension() {
+        var message = new UserMessageReceived { Content = "Request: list the files" };
+        message.Extensions[PiExtension.Slug] = PiExtension.Custom("router-mini", display: true, details: null);
+
+        await Assert.That(UserMessageOrigin.Of(message)).IsEqualTo(new UserMessageOrigin { PiCustomType = "router-mini" });
+        await Assert.That(UserMessageClassifier.Classify(message, "pi").Kind).IsEqualTo(UserMessageKind.Continuation);
     }
 
     [Test]
