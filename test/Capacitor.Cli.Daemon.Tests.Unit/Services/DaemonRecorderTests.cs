@@ -1664,6 +1664,35 @@ public class DaemonRecorderTests {
         await Assert.That(List.Load().Single().AgentId).IsEqualTo("agent-2");
     }
 
+    /// <summary>The drain stamps its last rows from the session's log and deletes it as it settles. A launch left to its
+    /// hook meanwhile opens none: starting that log over would send those rows unstamped, and the settle would delete
+    /// the launch's.</summary>
+    [Test]
+    public async Task A_launch_behind_its_sessions_own_drain_leaves_the_drains_input_log_alone() {
+        await using var recorder = NewRecorder();
+        var source   = Source(Transcript(Prompt, Reply));
+        var resumed  = source with { AgentId = "agent-2" };
+        var dispatch = Guid.NewGuid();
+        var release  = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Transport.OnDrainComplete = _ => release.Task;
+        await recorder.ClaimAsync(source, CancellationToken.None);
+        var log = recorder.InputLogForNewProcess(source);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(dispatch, "agent-1"), "run the tests"));
+        recorder.StartForAgent(source);
+
+        var finishing = recorder.FinishAgentAsync("agent-1", TimeSpan.FromSeconds(30));
+
+        await Assert.That(await recorder.InputLogForUnclaimedLaunchAsync(resumed, CancellationToken.None).WithinDeadlineAsync("the launch's log")).IsNull();
+        await Assert.That(log.Match(2, "line 2", "run the tests")).IsEqualTo(new LineStamp(2, dispatch, "agent-1", IsLocal: false));
+
+        release.TrySetResult();
+        await finishing.WithinDeadlineAsync("the finish");
+        await WaitHarness.PollUntilAsync(() => List.Load().Count == 0);
+
+        await Assert.That(await recorder.InputLogForUnclaimedLaunchAsync(resumed, CancellationToken.None).WithinDeadlineAsync("the next launch's log")).IsNotNull();
+        await Assert.That(File.Exists(InputLogPath())).IsTrue();
+    }
+
     /// <summary>A hook arriving between an exit and the end of that exit's drain would be told the source is held, and
     /// have nothing recording it a moment later.</summary>
     [Test]

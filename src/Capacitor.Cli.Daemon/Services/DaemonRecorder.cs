@@ -209,14 +209,7 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     /// on its way out, whose next hook hands it over. A caller with a true answer follows with
     /// <see cref="StartForAgent"/>, or <see cref="ReleaseClaim"/> if the agent never ran.</summary>
     public async Task<bool> ClaimAsync(RecordedSource source, CancellationToken ct) {
-        using var bound  = new CancellationTokenSource(ClaimWait, _time);
-        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
-
-        IDisposable gate;
-
-        try {
-            gate = await _keys.EnterAsync(source.Key, either.Token);
-        } catch (OperationCanceledException) when (!ct.IsCancellationRequested) {
+        if (await EnterForLaunchAsync(source.Key, ct) is not { } gate) {
             LogClaimGaveUp(source.Key);
 
             return false;
@@ -224,6 +217,18 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
 
         using (gate) {
             return _sources.TryGetValue(source.Key, out var held) ? !IsLeaving(held) : await TakeAsync(source, ct) is not null;
+        }
+    }
+
+    // A restore can hold a key's gate for a minute, and a launch doesn't wait that out. Null once the bound passes.
+    async Task<IDisposable?> EnterForLaunchAsync(string key, CancellationToken ct) {
+        using var bound  = new CancellationTokenSource(ClaimWait, _time);
+        using var either = CancellationTokenSource.CreateLinkedTokenSource(ct, bound.Token);
+
+        try {
+            return await _keys.EnterAsync(key, either.Token);
+        } catch (OperationCanceledException) when (!ct.IsCancellationRequested) {
+            return null;
         }
     }
 
@@ -260,16 +265,22 @@ internal sealed partial class DaemonRecorder : IAsyncDisposable {
     }
 
     /// <summary>The input log of a launch this daemon left to its hook, so a session the hook hands over is stamped too.
-    /// Null for a session a person disabled, which is never taken. The agent's exit deletes a log no hook's hand-over
-    /// took.</summary>
-    public InputLog? InputLogForUnclaimedLaunch(RecordedSource source) {
+    /// Null for a session a person disabled, which is never taken, and for one this daemon still records, such as a
+    /// resumed session whose last process is still draining: that source stamps its last rows from the log, and deletes
+    /// it as it settles. The agent's exit deletes a log no hook's hand-over took.</summary>
+    public async Task<InputLog?> InputLogForUnclaimedLaunchAsync(RecordedSource source, CancellationToken ct) {
         if (source.AgentId is not { } agentId || IsDisabled(source)) return null;
+        if (await EnterForLaunchAsync(source.Key, ct) is not { } gate) return null;
 
-        var log = _inputLogs.Open(source.Key);
-        log.ResetForNewProcess(CompleteLines(source.TranscriptPath), claimed: false);
-        _unclaimedLogs[source.Key] = agentId;
+        using (gate) {
+            if (_sources.ContainsKey(source.Key)) return null;
 
-        return log;
+            var log = _inputLogs.Open(source.Key);
+            log.ResetForNewProcess(CompleteLines(source.TranscriptPath), claimed: false);
+            _unclaimedLogs[source.Key] = agentId;
+
+            return log;
+        }
     }
 
     /// <summary>Lets go of what a launch that never ran took: its claim, or the log it opened without one.</summary>

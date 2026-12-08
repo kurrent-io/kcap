@@ -3848,7 +3848,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         if (verdict == CaptureVerdict.InScope && await recorder.ClaimAsync(source, _shutdownCts.Token))
             return new LaunchRecording(source, Claimed: true, recorder.InputLogForNewProcess(source));
 
-        return recorder.InputLogForUnclaimedLaunch(source) is { } log ? new LaunchRecording(source, Claimed: false, log) : null;
+        return await recorder.InputLogForUnclaimedLaunchAsync(source, _shutdownCts.Token) is { } log ? new LaunchRecording(source, Claimed: false, log) : null;
     }
 
     /// <summary>What the capture scope leaves this daemon to do. A claim would keep a session the hook's gate refuses from
