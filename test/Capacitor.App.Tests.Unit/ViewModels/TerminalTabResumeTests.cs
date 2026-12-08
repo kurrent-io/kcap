@@ -777,4 +777,13 @@ public class TerminalTabResumeTests {
         await Assert.That(TerminalNotices.InterruptedDetail("InvalidOperationException: native loader failed\n   at Kcap.Start()"))
             .IsEqualTo("The daemon restarted without resuming this session. Retry it with `kcap agent resume`, or stop it to discard it.");
     }
+
+    [Test]
+    public async Task The_not_resumed_notice_wears_the_interrupted_mark_rather_than_the_alert() {
+        var notice = TerminalNotices.NotResumed(null);
+
+        await Assert.That(notice.ShowsInterrupted).IsTrue();
+        await Assert.That(notice.ShowsAlert).IsFalse();
+        await Assert.That(new SessionConnectionPresentation("Session not found", "", false).ShowsInterrupted).IsFalse();
+    }
 }

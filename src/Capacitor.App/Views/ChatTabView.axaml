@@ -1151,17 +1151,29 @@
                     <TextBlock Text="{Binding ReadOnlyNotice, StringFormat='Read-only: {0}'}"
                                Foreground="{StaticResource KcapWarningBrush}" TextWrapping="Wrap" />
                 </Border>
-                <TextBlock x:Name="EndedComposerHint" AutomationProperties.AutomationId="EndedComposerHint" Grid.Row="5" Margin="14,0"
-                           Text="{Binding ComposerHint}" FontSize="{StaticResource KcapFontSizeSmall}" Foreground="{StaticResource KcapFaintBrush}"
-                           TextWrapping="Wrap">
-                    <TextBlock.IsVisible>
+                <!-- Why nothing can be sent takes the composer's place and shape, so the band keeps its
+                     footprint instead of shrinking to a stray line under the transcript. -->
+                <Panel x:Name="EndedComposerSlot" Grid.Row="5">
+                    <Panel.IsVisible>
                         <MultiBinding Converter="{x:Static BoolConverters.And}">
                             <Binding Path="!ShowsComposer" />
                             <Binding Path="!IsReadOnlyParticipant" />
                             <Binding Path="Handoff" Converter="{x:Static ObjectConverters.IsNull}" />
+                            <Binding Path="ComposerHint" Converter="{x:Static StringConverters.IsNotNullOrEmpty}" />
                         </MultiBinding>
-                    </TextBlock.IsVisible>
-                </TextBlock>
+                    </Panel.IsVisible>
+                    <views:BackdropBlur Kind="Card" CornerRadius="16" TintOpacity="0.82" IsHitTestVisible="False" />
+                    <Border x:Name="EndedComposerCard" Classes="endedComposerCard">
+                        <!-- The gap is the icon's margin, so an ended session's plain hint starts at the padding. -->
+                        <Grid ColumnDefinitions="Auto,*">
+                            <views:AppIcon x:Name="EndedComposerInterruptedMark" Kind="CirclePause" Size="14" Margin="0,2,9,0" VerticalAlignment="Top"
+                                           Foreground="{StaticResource KcapWarningBrush}" IsVisible="{Binding ComposerHintIsInterrupted}" />
+                            <TextBlock x:Name="EndedComposerHint" AutomationProperties.AutomationId="EndedComposerHint" Grid.Column="1"
+                                       views:InlineCodeText.Text="{Binding ComposerHint}" FontSize="{StaticResource KcapFontSizeBody}" LineHeight="20"
+                                       Foreground="{StaticResource KcapMutedBrush}" TextWrapping="Wrap" />
+                        </Grid>
+                    </Border>
+                </Panel>
                 <Panel Grid.Row="5" IsVisible="{Binding Handoff, Converter={x:Static ObjectConverters.IsNotNull}}">
                     <views:HandoffComposerView x:Name="HandoffComposer" DataContext="{Binding Handoff}" />
                 </Panel>
@@ -1272,7 +1284,14 @@
                     </StackPanel>
                 </Border>
 
-                <Border x:Name="AccountStrip" Grid.Row="6" Margin="0,6,0,0" IsVisible="{Binding ShowsAccountStrip}">
+                <!-- The account and its quota describe the next message, so the strip leaves with the composer. -->
+                <Border x:Name="AccountStrip" Grid.Row="6" Margin="0,6,0,0">
+                    <Border.IsVisible>
+                        <MultiBinding Converter="{x:Static BoolConverters.And}">
+                            <Binding Path="ShowsAccountStrip" />
+                            <Binding Path="ShowsComposer" />
+                        </MultiBinding>
+                    </Border.IsVisible>
                     <Grid ColumnDefinitions="Auto,Auto,*" ColumnSpacing="8">
                         <ContentControl VerticalAlignment="Center"
                                         Content="{Binding AccountVendor, Converter={x:Static views:VendorGlyphConverter.Instance}, ConverterParameter=12}" />
