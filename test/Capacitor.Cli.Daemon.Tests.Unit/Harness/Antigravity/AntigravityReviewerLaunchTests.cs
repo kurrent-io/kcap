@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Text.Json.Nodes;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.LocalIpc;
@@ -1077,35 +1078,24 @@ public class AntigravityReviewerLaunchTests {
         await Assert.That(factory.SupportsBorrowedReviewFlow).IsFalse();
     }
 
-    /// <summary>
-    /// <b>The THIRD launch shape is refused, not silently degraded.</b> Everything hosted here keys off
-    /// <c>!ctx.IsReviewFlow</c>, which is true for <c>LaunchKind.Default</c> AND
-    /// <c>LaunchKind.Review</c> — so a PR-review launch would otherwise take the hosted arm and run
-    /// with <c>--dangerously-skip-permissions</c>, an EMPTY MCP surface (no <c>kcap mcp review</c>
-    /// tools) and no review system prompt: only <c>PtyHostedAgentRuntimeFactory</c> builds
-    /// <c>LauncherContext.ReviewLaunch</c>, so nothing on this path can supply them. A PR-review agent
-    /// with none of its review tools and no error is worse than no PR-review agent.
-    ///
-    /// <para>Refused BEFORE the containment ladder deliberately: no amount of installing, affirming or
-    /// consenting can make this shape work, so the operator should read that rather than "install
-    /// agy". The shipped UI cannot request it today (the server's
-    /// <c>AgentStoreDataService.RequestLaunchReviewAgentAsync</c> hard-codes Claude, and
-    /// <c>ReviewPrDialog</c> has no vendor picker) — but the hub's <c>RequestLaunchAgent</c> takes
-    /// <c>vendor</c> and <c>kind</c> as independent client-supplied arguments and rejects only
-    /// Codex+Review, so this is a wire-reachable shape, not merely a latent one.</para>
-    /// </summary>
+    /// <summary>A PR review is a hosted launch whose <c>kcap-review</c> is bound to the PR, in place of the unbound
+    /// one every hosted launch gets.</summary>
     [Test]
-    public async Task A_pr_review_launch_is_refused_rather_than_taking_the_hosted_arm() {
+    public async Task A_pr_review_launch_takes_the_hosted_arm_with_kcap_review_bound_to_its_pr() {
         var spy = new SpyTurnSource();
 
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() =>
-            Factory(EnabledConfig(), spy.SpawnAsync)
-                .StartAsync(Ctx(isReviewFlow: false, isReview: true), CancellationToken.None));
+        var start = await Factory(EnabledConfig(), spy.SpawnAsync)
+            .StartAsync(Ctx(isReviewFlow: false, isReview: true), CancellationToken.None)
+            .WaitAsync(HangGuard);
 
-        await Assert.That(ex!.Message).StartsWith("antigravity_pr_review_unsupported");
+        await using var runtime = start.Runtime;
 
-        // Refused, not merely reported: nothing was spawned.
-        await Assert.That(spy.Spawns.Count).IsEqualTo(0);
+        var servers = JsonNode.Parse(await McpConfigOf(spy))!["mcpServers"]!.AsObject();
+        var args    = servers["kcap-review"]!["args"]!.AsArray().Select(a => a!.GetValue<string>()).ToArray();
+
+        await Assert.That(args).IsEquivalentTo(["mcp", "review", "--owner", "owner", "--repo", "repo", "--pr", "42"]);
+        await Assert.That(servers.Count(s => s.Key.StartsWith("kcap-review"))).IsEqualTo(1);
+        await Assert.That(spy.Spawns[0].ArgumentList).Contains("--dangerously-skip-permissions");
     }
 
     /// <summary>The negative control for the refusal above: an ordinary hosted launch shares its

@@ -160,7 +160,7 @@ public class MuseHostedAgentRuntimeFactoryTests {
         await Assert.That(factory.SupportsBorrowedReviewFlow).IsTrue();
         await Assert.That(factory.BorrowedReviewContainment).IsEqualTo("independent-snapshot");
         await Assert.That(factory.BorrowedReviewRequiresIndependentSnapshot).IsTrue();
-        await Assert.That(factory.SupportsPrReview).IsFalse();
+        await Assert.That(factory.SupportsPrReview).IsTrue();
         await Assert.That(factory.SupportsModelSelection).IsTrue();
         await Assert.That(await factory.ProbeModelsAsync(CancellationToken.None)).IsNull();
         await Assert.That(factory.CatalogFingerprintPaths).IsEquivalentTo(new[] {
@@ -183,11 +183,14 @@ public class MuseHostedAgentRuntimeFactoryTests {
         await Assert.That(factory.CatalogFingerprintPaths).Contains(file);
     }
 
+    /// <summary>A PR review is an interactive launch: the person watching answers its approvals.</summary>
     [Test]
-    public async Task Interactive_plan_asks_me_on_request_and_no_mcp() {
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task Interactive_plan_asks_me_on_request_and_no_mcp(bool isReview) {
         var rig = NewRig();
 
-        var start = await StartAsync(rig, Ctx(model: "muse-spark-1.3"));
+        var start = await StartAsync(rig, Ctx(model: "muse-spark-1.3", isReview: isReview));
         await using var _ = start.Runtime;
 
         var session = Params(await rig.Host.WaitForWriteAsync("session/start"));
@@ -549,16 +552,6 @@ public class MuseHostedAgentRuntimeFactoryTests {
         await start.Runtime.DisposeAsync().AsTask().WaitAsync(HangGuard);
 
         await Assert.That(rig.Relays.Count).IsEqualTo(2);
-    }
-
-    [Test]
-    public async Task Pr_review_is_refused() {
-        var rig = NewRig();
-
-        var ex = await Assert.ThrowsAsync<InvalidOperationException>(() => rig.Factory.StartAsync(Ctx(isReview: true), CancellationToken.None));
-
-        await Assert.That(ex!.Message).StartsWith("muse_pr_review_unsupported");
-        await Assert.That(rig.Spawned).IsEmpty();
     }
 
     [Test]

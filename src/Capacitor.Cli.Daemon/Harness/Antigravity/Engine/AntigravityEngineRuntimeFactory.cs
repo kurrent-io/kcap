@@ -69,6 +69,9 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
     /// <summary>The app's version: the engine has no version flag, and run with one it starts serving.</summary>
     public string? AdvertisedCliVersion(Func<string, string?> probeCli) => findEngine()?.AppVersion;
 
+    /// <summary>A hosted PR review runs as an interactive launch, with <c>kcap-review</c> bound to its PR.</summary>
+    public bool SupportsPrReview => true;
+
     public bool SupportsUnattended => DescribeUnattendedSupport().Supported;
 
     public bool ReviewFlowRedirectsHome => true;
@@ -141,12 +144,6 @@ internal sealed partial class AntigravityEngineRuntimeFactory(
     }
 
     public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
-        if (ctx.IsReview)
-            throw new InvalidOperationException(
-                "antigravity_pr_review_unsupported: this runtime hosts interactive agents and "
-              + "review-flow reviewers only. A PR review needs the `kcap mcp review` tool surface and "
-              + "review prompt, which only the PTY launchers build — launch the PR review with Claude.");
-
         if (ctx.IsReviewFlow && DescribeUnattendedSupport().WithheldReason is { } withheld)
             throw new InvalidOperationException(withheld);
 

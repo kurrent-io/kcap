@@ -112,7 +112,9 @@ internal sealed partial class MuseHostedAgentRuntimeFactory : IHostedAgentRuntim
 
     public bool BorrowedReviewRequiresIndependentSnapshot => true;
 
-    public bool SupportsPrReview => false;
+    /// <summary>A hosted PR review runs as an interactive launch, with the <c>kcap-review</c> server kcap
+    /// registers for this harness and the task as its first message.</summary>
+    public bool SupportsPrReview => true;
 
     public bool SupportsModelSelection => true;
 
@@ -164,11 +166,6 @@ internal sealed partial class MuseHostedAgentRuntimeFactory : IHostedAgentRuntim
     }
 
     public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
-        if (ctx.IsReview)
-            throw new InvalidOperationException(
-                "muse_pr_review_unsupported: this runtime hosts interactive agents and review-flow reviewers only. "
-              + "A PR review needs the `kcap mcp review` tool surface, which only the PTY launchers build.");
-
         if (ctx.IsReviewFlow && ReviewerRefusal() is { } refusal)
             throw new InvalidOperationException(refusal);
 

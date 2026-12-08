@@ -30,7 +30,7 @@ internal interface IAgyTurnDiagnostics {
 /// <see cref="AntigravityHostedAgentRuntime"/>.
 /// <para>The two shapes differ only in <c>--dangerously-skip-permissions</c> (hosted) and the home's
 /// settings and injected MCP surface (review). Both run under an isolated <c>HOME</c>: under the operator's home the hook
-/// lane would capture the session a second time. A PR review (<c>ctx.IsReview</c>) is refused.</para>
+/// lane would capture the session a second time. A PR review is a hosted launch whose <c>kcap-review</c> is bound to its PR.</para>
 /// <para><see cref="StartAsync"/> does not return until turn 1's <c>init</c> has resolved the
 /// conversation id, because the orchestrator reads <c>transcript.AcpSessionId</c> as soon as a launch
 /// returns and would otherwise bind the transcript to <c>""</c> forever.</para>
@@ -95,6 +95,9 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
                 retry: () => requestCatalogRefresh?.Invoke(Vendor));
 
     public IReadOnlyList<string> CatalogFingerprintPaths => modelList?.FingerprintPaths ?? [];
+
+    /// <summary>A hosted PR review runs as an interactive launch, with <c>kcap-review</c> bound to its PR.</summary>
+    public bool SupportsPrReview => true;
 
     public bool SupportsUnattended => DescribeUnattendedSupport().Supported;
 
@@ -185,21 +188,6 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         new(ReviewerStateDir(config), DaemonRunner.AntigravityVendor);
 
     public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
-        // A THIRD launch shape. Everything hosted below keys off !ctx.IsReviewFlow, which is true for
-        // LaunchKind.Default AND LaunchKind.Review — so without this a PR-review launch takes the
-        // hosted arm and runs with --dangerously-skip-permissions, an EMPTY MCP surface and no review
-        // system prompt, because only PtyHostedAgentRuntimeFactory builds LauncherContext.ReviewLaunch
-        // (the `kcap mcp review` config and that prompt). A PR-review agent silently missing every
-        // review tool is worse than none; refuse it.
-        //
-        // FIRST, ahead of the containment ladder: no install, affirmation or consent can make this
-        // shape work, so an operator should read that rather than a remedy that would not help.
-        if (ctx.IsReview)
-            throw new InvalidOperationException(
-                "antigravity_pr_review_unsupported: this runtime hosts interactive agents and "
-              + "review-flow reviewers only. A PR review needs the `kcap mcp review` tool surface and "
-              + "review prompt, which only the PTY launchers build — launch the PR review with Claude.");
-
         // ONE ladder, told which shape of launch it is judging. Every arm but consent applies to both
         // — they protect the per-launch isolated home below, which a hosted launch relies on exactly
         // as a review does. Defence in depth for a review (the orchestrator's unattended gate runs

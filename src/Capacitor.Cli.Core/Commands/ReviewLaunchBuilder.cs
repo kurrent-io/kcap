@@ -24,6 +24,12 @@ public static class ReviewLaunchBuilder {
     public static string TaskPrompt(string owner, string repo, int prNumber) =>
         Render("prompt-review-task.txt", owner, repo, prNumber);
 
+    /// <summary><c>kcap mcp review</c> bound to one PR.</summary>
+    public static ReviewMcpServer McpServer(string cliPath, string baseUrl, string owner, string repo, int prNumber) =>
+        new(Command: cliPath,
+            Args: ["mcp", "review", "--owner", owner, "--repo", repo, "--pr", prNumber.ToString(CultureInfo.InvariantCulture)],
+            Env: new Dictionary<string, string> { [ProfileOverrides.UrlVar] = baseUrl });
+
     static string Render(string resource, string owner, string repo, int prNumber) =>
         EmbeddedResources.Load(resource)
             .Replace("{prNumber}", prNumber.ToString(CultureInfo.InvariantCulture))
@@ -37,10 +43,7 @@ public static class ReviewLaunchBuilder {
         // inside the caller's try/finally so a throw never leaks a path-less file.
         var systemPrompt = Render("prompt-review.txt", owner, repo, prNumber);
 
-        var mcp = new ReviewMcpServer(
-            Command: cliPath,
-            Args: ["mcp", "review", "--owner", owner, "--repo", repo, "--pr", prNumber.ToString(CultureInfo.InvariantCulture)],
-            Env: new Dictionary<string, string> { [ProfileOverrides.UrlVar] = baseUrl });
+        var mcp = McpServer(cliPath, baseUrl, owner, repo, prNumber);
 
         string? configPath = null;
 

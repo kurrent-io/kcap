@@ -85,6 +85,10 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
     /// unlike a vendor whose model-selection hook is unverified.</summary>
     public bool SupportsModelSelection => true;
 
+    /// <summary>A hosted PR review runs as an interactive launch, with the <c>kcap-review</c> server kcap
+    /// registers for this harness and the task as its first message.</summary>
+    public bool SupportsPrReview => true;
+
     public bool SupportsRestartResume(string? runtimeTransport) => true;
 
     public IReadOnlyList<string> CatalogFingerprintPaths =>
@@ -133,15 +137,6 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
     }
 
     public async Task<HostedRuntimeStart> StartAsync(RuntimeStartContext ctx, CancellationToken ct) {
-        // FIRST, ahead of every other refusal: no install or config makes a PR review work here — this
-        // runtime hosts interactive agents and review-flow reviewers only, and a PR review needs the
-        // `kcap mcp review` tool surface only the PTY launchers build.
-        if (ctx.IsReview)
-            throw new InvalidOperationException(
-                "pi_pr_review_unsupported: this runtime hosts interactive agents and review-flow "
-              + "reviewers only. A PR review needs the `kcap mcp review` tool surface and review prompt, "
-              + "which only the PTY launchers build — launch the PR review with Claude.");
-
         // One ladder, read by advertisement and this launch alike, so the two cannot disagree.
         // Consulted for the reviewer shape only — an interactive launch never asks about consent or the
         // version floor. Defence in depth: the orchestrator's unattended gate runs first, but an
