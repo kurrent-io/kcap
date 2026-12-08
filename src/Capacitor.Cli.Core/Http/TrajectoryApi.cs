@@ -1,3 +1,4 @@
+using System.Net;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 
@@ -5,18 +6,21 @@ namespace Capacitor.Cli.Core.Http;
 
 internal sealed class TrajectoryApi(ICapacitorHttpClient http, CapacitorServer server, TimeProvider time) : ITrajectoryApi {
     public Task<JsonObject> GetSessionAsync(string sessionId, CancellationToken ct = default) =>
-        ReadAsync($"/api/sessions/{Uri.EscapeDataString(sessionId)}/summary", ct);
+        ReadAsync($"/api/sessions/{Uri.EscapeDataString(sessionId)}/summary", SessionNotFound(sessionId), ct);
 
     public async Task<JsonArray> GetEventsAsync(string sessionId, string? agentId = null, CancellationToken ct = default) {
         var path = agentId is null
             ? $"/api/sessions/{Uri.EscapeDataString(sessionId)}/events"
             : $"/api/sessions/{Uri.EscapeDataString(sessionId)}/agents/{Uri.EscapeDataString(agentId)}/events";
+        var notFound = agentId is null
+            ? SessionNotFound(sessionId)
+            : $"Subagent not found in session {SessionIds.Display(sessionId)}: {agentId}.";
         var events = new JsonArray();
         var from = 0;
         long? tail = null;
         long previous = -1;
         while (true) {
-            var page = await ReadAsync($"{path}?from={from}&limit=500", ct);
+            var page = await ReadAsync($"{path}?from={from}&limit=500", notFound, ct);
             tail ??= page["last_event_number"]?.GetValue<long>()
                 ?? throw new JsonException("Event page has no tail revision.");
             if (page["events"] is not JsonArray batch) throw new JsonException("Event page has no events.");
@@ -36,14 +40,20 @@ internal sealed class TrajectoryApi(ICapacitorHttpClient http, CapacitorServer s
         }
     }
 
-    async Task<JsonObject> ReadAsync(string path, CancellationToken ct) {
+    async Task<JsonObject> ReadAsync(string path, string notFound, CancellationToken ct) {
         using var response = await CapacitorApiRequests.SendAsync(http, server,
             (client, token) => client.GetWithRetryAsync(server.Url + path, time, ct: token), ct);
         if (!response.IsSuccessStatusCode) {
+            // A session or agent stream the caller may not see, and one that is not there, are one answer
+            // on the wire. Naming the internal path would say less than that and leak the route.
+            if (response.StatusCode == HttpStatusCode.NotFound) throw new CapacitorApiException(404, notFound);
             var failure = await CapacitorApiRequests.FailureAsync(response);
             throw new CapacitorApiException((int)response.StatusCode, $"Could not read {path.Split('?')[0]}: {failure.Message}");
         }
         return JsonNode.Parse(await response.Content.ReadAsStringAsync(ct)) as JsonObject
             ?? throw new JsonException("Expected a JSON object from the trajectory API.");
     }
+
+    static string SessionNotFound(string sessionId) =>
+        $"Session not found: {SessionIds.Display(sessionId)}. It may not be visible to this account.";
 }

@@ -34,12 +34,16 @@ public class ExportCommandTests {
     }
 
     [Test]
-    public async Task Existing_file_is_preserved_without_contacting_server() {
+    [NotInParallel]
+    public async Task Existing_file_is_named_in_the_refusal_and_preserved_without_contacting_server() {
         using var temp = new TempDir();
+        using var errors = ConsoleOutput.StartErrorCapture();
         var destination = temp.CreateFile("existing.json", "original");
         var api = new FakeApi();
         var code = await new ExportCommand(api).Handle(["export", "s", "--format", "atif", "--output", destination]);
         await Assert.That(code).IsEqualTo(1);
+        await Assert.That(errors.GetCapturedError()).Contains(destination);
+        await Assert.That(errors.GetCapturedError()).Contains("already exists");
         await Assert.That(await File.ReadAllTextAsync(destination)).IsEqualTo("original");
         await Assert.That(api.Reads).IsEqualTo(0);
     }
@@ -60,6 +64,39 @@ public class ExportCommandTests {
         var code = await new ExportCommand(api).Handle(["export", "s", "--format", "harbor-task", "--output", "unused"]);
         await Assert.That(code).IsEqualTo(1);
         await Assert.That(api.Reads).IsEqualTo(0);
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task Unsupported_format_names_atif_as_the_only_one() {
+        using var errors = ConsoleOutput.StartErrorCapture();
+        var code = await new ExportCommand(new FakeApi()).Handle(["export", "s", "--format", "json", "--output", "unused"]);
+        await Assert.That(code).IsEqualTo(1);
+        await Assert.That(errors.GetCapturedError()).Contains("'json'");
+        await Assert.That(errors.GetCapturedError()).Contains("writes only atif");
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task Reports_how_many_supplied_values_were_replaced() {
+        using var temp = new TempDir();
+        using var output = ConsoleOutput.StartCapture();
+        var values = temp.CreateFile("values.txt", "Alice Example\n");
+        var code = await new ExportCommand(new FakeApi())
+            .Handle(["export", "s", "--format", "atif", "--output", temp.PathTo("trajectory.json"), "--redact-values", values]);
+        await Assert.That(code).IsEqualTo(0);
+        await Assert.That(output.GetCapturedOutput()).Contains("replaced 1 occurrence");
+    }
+
+    [Test]
+    [NotInParallel]
+    public async Task Successful_export_without_a_value_list_reports_no_replacement_count() {
+        using var temp = new TempDir();
+        using var output = ConsoleOutput.StartCapture();
+        var code = await new ExportCommand(new FakeApi())
+            .Handle(["export", "s", "--format", "atif", "--output", temp.PathTo("trajectory.json")]);
+        await Assert.That(code).IsEqualTo(0);
+        await Assert.That(output.GetCapturedOutput()).DoesNotContain("replaced");
     }
 
     sealed class FakeApi : ITrajectoryApi {

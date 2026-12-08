@@ -1,3 +1,4 @@
+using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Http;
@@ -49,7 +50,13 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         "shape", "drive", "segments"
     };
 
-    internal static void Redact(JsonNode root, IReadOnlyList<string> values) {
+    /// Deliberately not the `[REDACTED]` marker automatic secret redaction writes: replacing a supplied
+    /// value is a different act, and a reader must be able to tell them apart.
+    internal const string SuppliedValueMarker = "[REDACTED-VALUE]";
+
+    /// Replaces every occurrence of a supplied value and returns how many it replaced.
+    internal static int Redact(JsonNode root, IReadOnlyList<string> values) {
+        var replaced = 0;
         var protocol = new HashSet<(JsonObject, string)>();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false);
@@ -92,8 +99,23 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         string RedactText(string text, bool secret) => Literal(SecretRedactor.RedactValue(text, secret) ?? text);
 
         string Literal(string text) {
-            foreach (var value in values) text = text.Replace(value, "[REDACTED]", StringComparison.Ordinal);
+            // An empty value would match at every offset and never advance.
+            foreach (var value in values.Where(value => value.Length > 0)) {
+                var first = text.IndexOf(value, StringComparison.Ordinal);
+                if (first < 0) continue;
+                var builder = new StringBuilder(text.Length).Append(text, 0, first);
+                var start = first;
+                int hit;
+                while ((hit = text.IndexOf(value, start, StringComparison.Ordinal)) >= 0) {
+                    builder.Append(text, start, hit - start).Append(SuppliedValueMarker);
+                    start = hit + value.Length;
+                    replaced++;
+                }
+                text = builder.Append(text, start, text.Length - start).ToString();
+            }
             return text;
         }
+
+        return replaced;
     }
 }

@@ -25,15 +25,21 @@ internal sealed class ExportCommand(ITrajectoryApi api) {
                 default: return Invalid();
             }
         }
-        if (format != "atif" || string.IsNullOrWhiteSpace(output) || scope is not ("tree" or "root")) return Invalid();
+        if (format is null) return Invalid();
+        if (format != "atif") {
+            await Console.Error.WriteLineAsync($"Unsupported format '{format}'; kcap export writes only atif.");
+            return Invalid();
+        }
+        if (string.IsNullOrWhiteSpace(output) || scope is not ("tree" or "root")) return Invalid();
         string? temporary = null;
+        var replaced = 0;
         string destination;
         try {
             destination = Path.GetFullPath(output);
-            if (File.Exists(destination)) throw new IOException("Output already exists; choose a new file.");
+            if (File.Exists(destination)) throw new IOException($"{destination} already exists; choose a new file.");
             var values = redactFile is null ? [] : (await File.ReadAllLinesAsync(redactFile)).Where(v => v.Length > 0).OrderByDescending(v => v.Length).ToArray();
             var trajectory = await new TrajectoryExport(api).ReadAsync(id, includeSubagents: scope == "tree");
-            TrajectoryExport.Redact(trajectory, values);
+            replaced = TrajectoryExport.Redact(trajectory, values);
             AtifIntegrity.Validate(trajectory);
             temporary = Path.Combine(Path.GetDirectoryName(destination)!, $".kcap-export-{Guid.NewGuid():N}.tmp");
             var options = new FileStreamOptions { Mode = FileMode.CreateNew, Access = FileAccess.Write, Share = FileShare.None };
@@ -51,8 +57,11 @@ internal sealed class ExportCommand(ITrajectoryApi api) {
             if (temporary is not null) File.Delete(temporary);
         }
         // The file is published; a closed stdout must not turn that into a reported failure.
+        var report = redactFile is null
+            ? ""
+            : $" (replaced {replaced} {(replaced == 1 ? "occurrence" : "occurrences")} of the supplied values)";
         try {
-            await Console.Out.WriteLineAsync($"Exported ATIF-v1.7 to {destination}");
+            await Console.Out.WriteLineAsync($"Exported ATIF-v1.7 to {destination}{report}");
         } catch (IOException) { }
         return 0;
     }
