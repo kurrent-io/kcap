@@ -349,6 +349,20 @@ public class AtifExporterTests {
     }
 
     [Test]
+    public async Task A_recorded_property_named_like_the_parent_link_is_still_redacted() {
+        var result = Export("""
+            [
+              {"event_type":"AssistantToolCallsGenerated","payload":{"tool_calls":[{"call_id":"a","tool_name":"Spawn","arguments":{"parent_session_id":"p1"}}]}}
+            ]
+            """);
+        TrajectoryExport.Redact(result, ["parent_session_id"]);
+
+        var arguments = result["steps"]![0]!["tool_calls"]![0]!["arguments"]!;
+        await Assert.That(arguments["parent_session_id"]).IsNull();
+        await Assert.That(arguments["[REDACTED]"]!.GetValue<string>()).IsEqualTo("p1");
+    }
+
+    [Test]
     [Arguments("""{"pi":{"cwd":"/w","version":3,"parent_session":null}}""")]
     [Arguments("""{"pi":{"parent_session":"/home/me/notes.jsonl"}}""")]
     [Arguments("""{"claude_code":{"parent_session":"/x/2026_01a25745-8c9e-7206-ae4a-440927aaf096.jsonl"}}""")]

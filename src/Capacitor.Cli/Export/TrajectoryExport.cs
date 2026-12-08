@@ -44,18 +44,25 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         "metrics", "prompt_tokens", "completion_tokens", "cached_tokens", "kcap_usage", "cache_creation_input_tokens",
         "context_management", "event_type", "event_number", "extensions", "encrypted_reasoning_omitted", "repo", "owner",
         "branch", "start_sha", "url", "start_branch", "start_source", "pr", "number", "omitted_event_types",
-        "repository_snapshot_available", "unattributed_usage_backfills", "export_scope", "excluded_subagent_ids", "parent_session_id",
+        "repository_snapshot_available", "unattributed_usage_backfills", "export_scope", "excluded_subagent_ids",
         "subagent_trajectories", "action", "status", "is_error", "exit_code", "kind", "command", "paths", "cwd", "text",
         "shape", "drive", "segments"
     };
 
+    /// Keys the exporter writes under a trajectory's <c>extra.kcap</c> only. They keep their names there and nowhere
+    /// else, because recorded data can carry the same names.
+    static readonly string[] GeneratedKcapKeys = ["parent_session_id"];
+
     internal static void Redact(JsonNode root, IReadOnlyList<string> values) {
         var protocol = new HashSet<(JsonObject, string)>();
+        var named    = new HashSet<(JsonObject, string)>();
         if (root is JsonObject top) KeepProtocol(top);
         RedactNode(root, false);
 
         void KeepProtocol(JsonObject trajectory) {
             protocol.Add((trajectory, "schema_version"));
+            if (trajectory["extra"]?["kcap"] is JsonObject kcap)
+                foreach (var key in GeneratedKcapKeys) named.Add((kcap, key));
             if (trajectory["steps"] is JsonArray steps)
                 foreach (var step in steps.OfType<JsonObject>()) protocol.Add((step, "source"));
             if (trajectory["subagent_trajectories"] is JsonArray children)
@@ -80,7 +87,7 @@ internal sealed class TrajectoryExport(ITrajectoryApi api) {
         }
 
         (string Original, string Key)[] RenameKeys(JsonObject obj) {
-            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) ? pair.Key : Literal(pair.Key), pair.Value)).ToArray();
+            var renamed = obj.Select(pair => (Original: pair.Key, Key: StructuralKeys.Contains(pair.Key) || named.Contains((obj, pair.Key)) ? pair.Key : Literal(pair.Key), pair.Value)).ToArray();
             if (renamed.All(pair => pair.Key == pair.Original)) return [.. renamed.Select(pair => (pair.Original, pair.Key))];
             if (renamed.Select(pair => pair.Key).Distinct(StringComparer.Ordinal).Count() != renamed.Length)
                 throw new JsonException("Redaction made two recorded property names identical; the export was not written.");
