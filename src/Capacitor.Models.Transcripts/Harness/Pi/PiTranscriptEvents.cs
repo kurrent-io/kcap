@@ -49,6 +49,7 @@ public sealed class PiTranscriptEvents : ITranscriptProjection {
                 "message"        => Message(root, entry),
                 "compaction"     => [Compaction(root, entry)],
                 "branch_summary" => BranchSummary(root, entry),
+                "custom_message" => CustomMessage(root, entry),
                 _                => [],
             };
 
@@ -99,6 +100,21 @@ public sealed class PiTranscriptEvents : ITranscriptProjection {
         return [entry.Event(text, entry.Id("branch_summary"))];
     }
 
+    // ── extension messages ──────────────────────────────────────────────────────────────────────
+
+    /// What a Pi extension sends with <c>pi.sendMessage</c>. Pi hands it to the model as the user's, so it is recorded
+    /// on the user channel; its <c>customType</c> on the <c>pi</c> slug is what tells the classifier it is not the
+    /// person's.
+    static IReadOnlyList<CanonicalEvent> CustomMessage(JsonElement root, PiLineEntry entry) {
+        if (root.Str("customType") is not { Length: > 0 } customType) return [];
+        if (ContentText(root.Prop("content")) is not { Length: > 0 } text) return [];
+
+        var received = new UserMessageReceived { Content = text, Timestamp = Timestamp.FromDateTimeOffset(entry.At) };
+        received.Extensions[PiExtension.Slug] = PiExtension.Custom(customType, root.Bool("display"), Present(root.Prop("details")));
+
+        return [entry.Event(received, entry.Id("custom_message"))];
+    }
+
     // ── messages ────────────────────────────────────────────────────────────────────────────────
 
     static IReadOnlyList<CanonicalEvent> Message(JsonElement root, PiLineEntry entry) {
@@ -109,21 +125,8 @@ public sealed class PiTranscriptEvents : ITranscriptProjection {
             "assistant"     => Assistant(message, entry),
             "toolResult"    => ToolResult(message, entry),
             "bashExecution" => BashExecution(message, entry),
-            "custom"        => Custom(message, entry),
             _               => [],
         };
-    }
-
-    /// Recorded on the user channel, where Pi puts it for the model; its <c>customType</c> on the <c>pi</c> slug is
-    /// what tells the classifier it is not the person's.
-    static IReadOnlyList<CanonicalEvent> Custom(JsonElement message, PiLineEntry entry) {
-        if (message.Str("customType") is not { Length: > 0 } customType) return [];
-        if (ContentText(message.Prop("content")) is not { Length: > 0 } text) return [];
-
-        var received = new UserMessageReceived { Content = text, Timestamp = Timestamp.FromDateTimeOffset(entry.At) };
-        received.Extensions[PiExtension.Slug] = PiExtension.Custom(customType, message.Bool("display"), Present(message.Prop("details")));
-
-        return [entry.Event(received, entry.Id("custom"))];
     }
 
     static IReadOnlyList<CanonicalEvent> User(JsonElement message, PiLineEntry entry) {

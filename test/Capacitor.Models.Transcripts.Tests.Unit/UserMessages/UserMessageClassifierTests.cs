@@ -1,4 +1,5 @@
 using Capacitor.Models.Transcripts.Harness.Claude;
+using Capacitor.Models.Transcripts.Harness.Kiro;
 using Capacitor.Models.Transcripts.Harness.Pi;
 using Capacitor.Models.Transcripts.UserMessages;
 using Google.Protobuf.WellKnownTypes;
@@ -304,6 +305,15 @@ public class UserMessageClassifierTests {
     [Arguments("<bash-input>git status --short</bash-input>")]
     public async Task A_pi_extension_message_never_opens_a_turn(string text) =>
         await Assert.That(KindOf(text, new() { PiCustomType = "router-mini" }, vendor: "pi")).IsEqualTo(UserMessageKind.Continuation);
+
+    /// Text shaped like a Kiro Crew prompt cut off before its request is the person's from any other origin.
+    [Test]
+    public async Task A_pi_extension_message_shaped_like_a_cut_off_crew_prompt_never_opens_a_turn() {
+        var text = "[AGENT SYSTEM PROMPT]" + new string('x', KiroCrewPromptEnvelope.RecordedLimit);
+
+        await Assert.That(KindOf(text, new() { PiCustomType = "router-mini" }, vendor: "pi")).IsEqualTo(UserMessageKind.Continuation);
+        await Assert.That(KindOf(text)).IsEqualTo(UserMessageKind.Person);
+    }
 
     [Test]
     public async Task The_origin_is_read_from_the_pi_extension() {

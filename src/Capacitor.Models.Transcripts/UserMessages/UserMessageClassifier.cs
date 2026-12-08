@@ -36,6 +36,9 @@ public static class UserMessageClassifier {
     public static UserMessageClass Classify(string text, UserMessageOrigin? origin, string? vendor, ScheduledPrompts? scheduled, out bool byText) {
         byText = false;
 
+        // A Pi extension wrote it, whatever its words look like, an envelope's included.
+        if (origin?.PiCustomType is not null) return Continue(HarnessLabel(SystemInstructionParser.Parse(text).CleanText.Trim()));
+
         // Kiro Crew wraps every prompt in its own context; the request inside decides.
         if (KiroCrewPromptEnvelope.IsCutOff(text)) return new(UserMessageKind.Person, CrewRequestCutOff);
         // So does Cursor, in a session recorded before its envelope was unwrapped at ingest. What the harness
@@ -73,9 +76,6 @@ public static class UserMessageClassifier {
             case "coordinator" or "auto-continuation":
                 return Continue(null);
         }
-
-        // An extension wrote it, whatever its words look like.
-        if (origin?.PiCustomType is not null) return Continue(HarnessLabel(clean));
 
         if (!human && IsTrigger(clean, out var trigger)) return new(UserMessageKind.Trigger, trigger);
 
