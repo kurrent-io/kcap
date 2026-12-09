@@ -362,7 +362,7 @@ internal static class WizardComposition {
             claims,
             options.ResolveConsentFlipIdentity, options.Surface, options.Probe.TerminalPathAsync, options.Time,
             machineName,
-            ct => PickDaemonNameAsync(options.ConfiguredDaemonName?.Invoke(), options.HeldDaemonNames, ct));
+            ct => PickDaemonNameAsync(options.ConfiguredDaemonName?.Invoke(), options.HeldDaemonNames, ct, (name, c) => DaemonPresentAsync(cli, name, c)));
 
         // Not a question: the daemon is part of setup, and enabled the moment there is an identity to enable.
         signIn.WhenAnyValue(x => x.Satisfied)
@@ -478,20 +478,26 @@ internal static class WizardComposition {
             : null;
     }
 
-    /// The configured name, or this machine's, moved to the first free numbered variant when another
-    /// machine already holds it. Null when the configured name can stay.
+    /// The configured name, or the one setup offers a profile without one, moved to the first free
+    /// numbered variant when another machine already holds it. Null when the configured name can stay.
     internal static async Task<string?> PickDaemonNameAsync(
             string? configured,
             Func<CancellationToken, Task<IReadOnlyDictionary<string, DaemonNameHolding>>>? heldDaemonNames,
-            CancellationToken ct) {
+            CancellationToken ct,
+            Func<string, CancellationToken, Task<bool>>? daemonPresent = null) {
         var held = heldDaemonNames is null
             ? FrozenDictionary<string, DaemonNameHolding>.Empty
             : await heldDaemonNames(ct).ConfigureAwait(true);
         var name = DaemonNameHolder.FirstFree(
-            string.IsNullOrWhiteSpace(configured) ? DaemonNameHolder.MachineDefault() : configured, held);
+            string.IsNullOrWhiteSpace(configured) ? await DaemonNameHolder.SetupDefaultAsync(daemonPresent, ct).ConfigureAwait(true) : configured,
+            held);
 
         return name == configured ? null : name;
     }
+
+    /// An unknown status counts as absent, which leaves the offer at this machine's name.
+    internal static async Task<bool> DaemonPresentAsync(IKcapCli cli, string daemonName, CancellationToken ct) =>
+        await cli.ServiceStatusAsync(daemonName, ct).ConfigureAwait(true) is { UnitPresent: true } or { DaemonPid: not null };
 
     internal const string UnnamedMachine = "this machine";
 

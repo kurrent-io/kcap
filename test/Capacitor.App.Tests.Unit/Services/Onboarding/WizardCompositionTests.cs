@@ -292,6 +292,29 @@ public class WizardDaemonNamePickTests {
 
         await Assert.That(picked).IsEqualTo($"{machine}-1");
     }
+
+    /// <summary>A profile that saves no name, beside a daemon already installed under the runtime default,
+    /// keeps that daemon's name rather than installing a second one under the machine's.</summary>
+    [Test]
+    public async Task Without_a_configured_name_a_daemon_already_under_the_default_keeps_its_name() {
+        var runtime = DaemonStore.Sanitize(DaemonNameResolver.Default());
+
+        var picked = await WizardComposition.PickDaemonNameAsync(
+            null, heldDaemonNames: null, CancellationToken.None, (name, _) => Task.FromResult(name == runtime));
+
+        await Assert.That(picked).IsEqualTo(runtime);
+    }
+
+    [Test]
+    public async Task A_configured_name_is_kept_without_asking_what_runs_here() {
+        var asked = false;
+
+        var picked = await WizardComposition.PickDaemonNameAsync(
+            "studio", heldDaemonNames: null, CancellationToken.None, (_, _) => { asked = true; return Task.FromResult(true); });
+
+        await Assert.That(picked).IsNull();
+        await Assert.That(asked).IsFalse();
+    }
 }
 
 /// The Paste arm is the one the re-auth dialog runs, and it is the only arm that can carry a

@@ -580,6 +580,26 @@ sealed class SetupCommand(
         init;
     }
 
+    /// <summary>Null in production, which asks this machine's service manager and daemon store; set by a test.</summary>
+    internal Func<string, CancellationToken, Task<bool>>? DaemonPresent { get; init; }
+
+    /// <summary>A probe that cannot run counts as absent, which leaves the offer at this machine's name.</summary>
+    bool ServiceUnitPresent(string daemonName) {
+        try {
+            return Services.ServiceManagerFactory.ForCurrentOs(config, home, time).Query(daemonName).UnitPresent;
+        } catch (Exception) {
+            return false;
+        }
+    }
+
+    static bool DaemonRunning(string daemonName) {
+        try {
+            return Services.DaemonPidProbe.ValidatedPid(DaemonStore.FromEnvironment(), daemonName) is not null;
+        } catch (Exception) {
+            return false;
+        }
+    }
+
     /// <summary>Whether the edition choice offers the local edition on this machine.</summary>
     internal bool LocalEditionAvailable { get; init; } = LocalPlatform.Current().SupportsLocalEdition;
 
@@ -1403,7 +1423,8 @@ sealed class SetupCommand(
         // The profile's own name comes before the machine's so a re-run never renames a daemon in use.
         var offeredName   = DaemonNameHolder.FirstFree(
             requestedName ?? (string.IsNullOrEmpty(envName) ? null : envName)
-                          ?? selected?.Daemon?.Name ?? DaemonNameHolder.MachineDefault(),
+                          ?? selected?.Daemon?.Name ?? await DaemonNameHolder.SetupDefaultAsync(
+                              DaemonPresent ?? ((name, _) => Task.FromResult(ServiceUnitPresent(name) || DaemonRunning(name))), CancellationToken.None),
             held);
         string daemonName;
 
