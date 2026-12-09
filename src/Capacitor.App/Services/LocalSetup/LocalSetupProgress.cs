@@ -15,6 +15,16 @@ public sealed class LocalSetupProgress(LocalEmbeddingChoice? embeddings = null) 
 
     public LocalEmbeddingProgress Embeddings { get; } = new(embeddings);
 
+    /// <summary>
+    /// The download the page can already account for, so a run the prefetch started reads as in progress from
+    /// the first paint rather than as four rows waiting. Null when it has announced nothing yet, which is still
+    /// a download in flight.
+    /// </summary>
+    public void AnnounceDownload(LocalSetupLine? downloading) {
+        if (downloading is null) Download.State = RowState.Running;
+        else Apply(downloading);
+    }
+
     public double? DownloadFraction {
         get;
         private set => this.RaiseAndSetIfChanged(ref field, value);

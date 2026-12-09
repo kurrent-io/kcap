@@ -62,6 +62,8 @@ public sealed class LocalInstallController(
         Embeddings     = embeddings;
         WindowsService = windowsService;
         var progress = new LocalSetupProgress(embeddings);
+        // Started before this run: the download it is doing is this page's first state, not four waiting rows.
+        if (prefetch is { Started: true } announcing) progress.AnnounceDownload(announcing.AnnouncedDownload);
         var interrupt = new CancellationTokenSource();
         _interrupt = interrupt;
         _exited    = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);

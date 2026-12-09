@@ -303,6 +303,38 @@ public class LocalBundlePrefetchTests {
         await Assert.That(outcome).IsTypeOf<LocalInstallOutcome.Installed>();
     }
 
+    /// A fetch that finished before the run started leaves its download on the page: the run then starts from the
+    /// work the page already did rather than from four waiting rows.
+    [Test]
+    public async Task A_fetch_that_finished_before_the_run_still_shows_its_download() {
+        var prefetchCli = new FakeKcapCli {
+            LocalFetchBehavior = async (onLine, _) => {
+                onLine(new StreamedLine(ProcessStreamKind.Stdout, """{"v":1,"event":"downloading","url":"u","bytes":200}"""));
+                onLine(new StreamedLine(ProcessStreamKind.Stdout, """{"v":1,"event":"download_progress","received":50,"bytes":200}"""));
+                onLine(new StreamedLine(ProcessStreamKind.Stdout, """{"v":1,"event":"fetched","version":"1.0.0","path":"/c"}"""));
+                return new StreamingResult(0, false, []);
+            },
+        };
+        var prefetch = new LocalBundlePrefetch(() => prefetchCli, CancellationToken.None);
+        var held     = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var setup    = new FakeKcapCli { SetupLocalBehavior = async (_, _, _) => { await held.Task; return new StreamingResult(0, false, []); } };
+        var controller = new LocalInstallController(
+            () => setup, LocalSetupScript.NoSetup(Config), () => false, action => action(),
+            TelemetryProbe.Live("setup", Config.Root).Funnel, prefetch);
+        var settled = new TaskCompletionSource<LocalInstallOutcome>(TaskCreationOptions.RunContinuationsAsynchronously);
+        controller.Settled += outcome => settled.TrySetResult(outcome);
+
+        prefetch.Start();
+        await prefetch.Completion.WaitAsync(Wait);
+        await controller.StartAsync(LocalEmbeddingChoice.KeywordOnly, CancellationToken.None);
+        var seeded = (controller.Progress.Download.State, controller.Progress.DownloadFraction);
+
+        held.SetResult();
+        await settled.Task.WaitAsync(Wait);
+
+        await Assert.That(seeded).IsEqualTo((RowState.Running, (double?)0.25));
+    }
+
     /// Install pressed while the fetch still runs waits it out; a fetch that then finds no bundle settles the run without
     /// setup, which on Windows could otherwise reach the service's administrator prompt first. Elsewhere setup runs and
     /// reports the missing bundle itself.

@@ -16,6 +16,7 @@ public sealed class LocalBundlePrefetch(Func<IKcapCli> cli, CancellationToken li
     CancellationTokenSource? _interrupt;
     bool _started;
     volatile bool _notPublished;
+    LocalSetupLine? _announcedDownload;
 
     /// Each stdout line the fetch prints, raised on the thread that read it.
     public event Action<LocalSetupLine>? Line;
@@ -33,6 +34,10 @@ public sealed class LocalBundlePrefetch(Func<IKcapCli> cli, CancellationToken li
 
     /// The fetch found no bundle published for this version. A network failure or an interrupted fetch never sets it.
     public bool NotPublished => _notPublished;
+
+    /// The download the fetch last announced, so an install starting after it keeps showing that download
+    /// instead of four waiting rows. Null until it prints one.
+    public LocalSetupLine? AnnouncedDownload => Volatile.Read(ref _announcedDownload);
 
     /// Completes once the fetch has exited, however it ended; never faults.
     public Task Completion { get; private set; } = Task.CompletedTask;
@@ -62,6 +67,7 @@ public sealed class LocalBundlePrefetch(Func<IKcapCli> cli, CancellationToken li
                 if (line.Kind != ProcessStreamKind.Stdout || LocalSetupLine.Parse(line.Text) is not { } parsed) return;
 
                 if (parsed.Event == "failed" && parsed.Root.Str("code") == LocalInstallFailureCode.BundleNotPublished.Wire()) notPublished = true;
+                if (parsed.Event is "downloading" or "download_progress") Volatile.Write(ref _announcedDownload, parsed);
                 Line?.Invoke(parsed);
             }, interrupt).ConfigureAwait(false);
             if (result.ExitCode != 0 && !interrupt.IsCancellationRequested)
