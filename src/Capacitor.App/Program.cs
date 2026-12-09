@@ -62,6 +62,9 @@ internal static class Program
             };
         }
 
+        if (InheritedAgentEnvironment.RemoveFromProcess() is { Count: > 0 } dropped)
+            Console.Error.WriteLine($"kcap app: ignoring variables inherited from an agent session: {string.Join(", ", dropped)}");
+
         if (OperatingSystem.IsMacOS())
             WedgedForkReaper.Start(new LibprocChildProcessProbe(), TimeProvider.System, message => {
                 Console.Error.WriteLine(message);

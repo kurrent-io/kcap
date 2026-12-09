@@ -1540,7 +1540,7 @@ public partial class App : Application {
         _menuBar?.SetFeedbackAction(openFeedback is null ? null : category => openFeedback(category, null));
 
         var readingPositions = _chatReadingPositions =
-            profiles?.Resolution is { ProfileName: { Length: > 0 } readingProfile, ServerUrl: { Length: > 0 } readingServer }
+            profiles is { Name: { Length: > 0 } readingProfile, Resolution.ServerUrl: { Length: > 0 } readingServer }
                 ? new ChatReadingPositions(_appState, RailPreferencesStore.ProfileKey(ServerIdentity.Canonicalize(readingServer) ?? readingServer, readingProfile),
                     ChatReadingPositions.Readers(profiles.Resolution.SendsNoBearer, readingSubject))
                 : null;
@@ -1558,13 +1558,13 @@ public partial class App : Application {
         var pageLinks = new PageLinkRouter(() => profiles?.Resolution.ServerUrl);
         var webView = new WebViewAvailability();
         // Desktop-only switches used to be saved per profile; the profile the app opened on sets them for all.
-        if (profiles?.Resolution.ProfileName is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
-        WatchDesktopExperiment(ExperimentalFeatures.ChatTurnNavigator, profiles?.Resolution.ProfileName, ChatTabView.TurnNavigatorResource);
-        var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.InAppPages);
-        var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.LauncherNextWork);
-        var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
+        if (profiles?.Name is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
+        WatchDesktopExperiment(ExperimentalFeatures.ChatTurnNavigator, profiles?.Name, ChatTabView.TurnNavigatorResource);
+        var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Name, ExperimentalFeatures.InAppPages);
+        var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Name, ExperimentalFeatures.LauncherNextWork);
+        var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Name, ExperimentalFeatures.SimplifiedSidebar);
         var drafts = new ComposerDrafts();
-        var chatMarksOn = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.ChatMarks);
+        var chatMarksOn = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Name, ExperimentalFeatures.ChatMarks);
         _chatMarksFiles = new ChatMarksFiles(_config.Path("chat-marks"));
         var chatMarks = new ChatMarks(_chatMarksFiles);
         // Off, a chat shows no topic or bookmark controls and its saved marks stay on disk unread.
@@ -1663,7 +1663,7 @@ public partial class App : Application {
                 _shutdown.Token, activity, launch, _time, lifecycle.StartActionAsync,
                 lifecycleStatus, _navigation, _workspaceTeardown.Track, BuildWorkspace,
                 // The tenant slug the rail footer shows — profiles are named after it at sign-in.
-                tenantName: profiles?.Resolution?.ProfileName, agentsWithPending: agentsWithPending,
+                tenantName: profiles?.Name, agentsWithPending: agentsWithPending,
                 agentsAwaitingAnswer: permissions.AgentsAwaitingAnswer, agentsRunningWork: commands.Running,
                 requestSignIn: requestSignIn,
                 lifecycleAttention: lifecycleAttention, identityReport: lifecycle.IdentityReport,
@@ -1811,7 +1811,7 @@ public partial class App : Application {
                 RxSchedulers.MainThreadScheduler);
         }
 
-        Func<SettingsTab, bool>? openSettingsOn = profiles?.Resolution is { ProfileName: { Length: > 0 } profileName, ServerUrl: { Length: > 0 } serverUrl }
+        Func<SettingsTab, bool>? openSettingsOn = profiles is { Name: { Length: > 0 } profileName, Resolution.ServerUrl: { Length: > 0 } serverUrl }
             ? page => OpenSettings(desktop, new SettingsProfileStore(_config, profileName, serverUrl), service, ops, lane, notifier,
                 lifecycle.PhaseClosed, lifecycle.InstallWindowsServiceAsync, lifecycleCli.ServiceStatusAsync, lifecycleCli.ServiceStatusAsync,
                 page, serverLane.Status)
