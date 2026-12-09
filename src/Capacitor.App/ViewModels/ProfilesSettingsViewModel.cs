@@ -110,6 +110,7 @@ public sealed class ProfilesSettingsViewModel : ReactiveObject, IDisposable {
         if (row.Status is not (ProfileCredentialStatus.SignedIn or ProfileCredentialStatus.NoSignInNeeded))
             return $"Sign in to {row.Name} before switching to it.";
         if (s.ProfileOverridden) return "KCAP_PROFILE is set, so a relaunch would ignore the switch. Remove it and restart kcap to switch here.";
+        if (s.UrlOverridden) return "KCAP_URL is set, so a relaunch would ignore the switch. Remove it and restart kcap to switch here.";
         if (!s.PlatformSupported) return "Switching profiles is not available on this platform.";
         if (Switched || s.RestartRequired()) return "Restart this app before switching again.";
         if (!s.StartupSettled.IsCompletedSuccessfully) return "Waiting for daemon startup to finish…";

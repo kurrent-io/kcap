@@ -1663,7 +1663,7 @@ public partial class App : Application {
                 _shutdown.Token, activity, launch, _time, lifecycle.StartActionAsync,
                 lifecycleStatus, _navigation, _workspaceTeardown.Track, BuildWorkspace,
                 // The tenant slug the rail footer shows — profiles are named after it at sign-in.
-                tenantName: profiles?.Name, agentsWithPending: agentsWithPending,
+                tenantName: ProfileOnResolvedServer(profiles), agentsWithPending: agentsWithPending,
                 agentsAwaitingAnswer: permissions.AgentsAwaitingAnswer, agentsRunningWork: commands.Running,
                 requestSignIn: requestSignIn,
                 lifecycleAttention: lifecycleAttention, identityReport: lifecycle.IdentityReport,
@@ -1811,7 +1811,7 @@ public partial class App : Application {
                 RxSchedulers.MainThreadScheduler);
         }
 
-        Func<SettingsTab, bool>? openSettingsOn = profiles is { Name: { Length: > 0 } profileName, Resolution.ServerUrl: { Length: > 0 } serverUrl }
+        Func<SettingsTab, bool>? openSettingsOn = (ProfileOnResolvedServer(profiles), profiles?.Resolution.ServerUrl) is ({ Length: > 0 } profileName, { Length: > 0 } serverUrl)
             ? page => OpenSettings(desktop, new SettingsProfileStore(_config, profileName, serverUrl), service, ops, lane, notifier,
                 lifecycle.PhaseClosed, lifecycle.InstallWindowsServiceAsync, lifecycleCli.ServiceStatusAsync, lifecycleCli.ServiceStatusAsync,
                 page, serverLane.Status)
@@ -2107,6 +2107,7 @@ public partial class App : Application {
                     async (name, ct) => (await LocalControlProbe.ProbeAsync(_daemonStore, name, _time, OneShotProbeTimeout, ct)).Reachable,
                     namedServiceStatus, lane.CanRetireAsync, () => lane.RestartRequired,
                     ProfileOverridden: Environment.GetEnvironmentVariable(ProfileOverrides.ProfileVar) is { Length: > 0 },
+                    UrlOverridden: _serverEnv.Url is not null,
                     PlatformSupported: AttachedIdentity.SupportsVerifiedReplace));
 
             vm = new SettingsViewModel(settings, service, ops,
@@ -3189,6 +3190,14 @@ public partial class App : Application {
     // Delegates to the ONE shared validator: must agree with OnboardingGate on what counts as a
     // valid server_url (e.g. both reject file://), or a gate-incomplete machine could still pass
     // this precondition into the normal daemon graph.
+    /// <summary>The profile on the server this app talks to: the one the resolver selected, or under a URL override
+    /// the profile the user is on when it names that same server. Null when the override points elsewhere, since
+    /// that profile's settings and name belong to another server.</summary>
+    internal static string? ProfileOnResolvedServer(ProfileContext? profiles) =>
+        profiles?.Resolution.ProfileName is { Length: > 0 } selected ? selected
+        : profiles?.Effective is { } effective && ServerIdentity.Matches(effective.ServerUrl, profiles.Resolution.ServerUrl) ? profiles.Name
+        : null;
+
     internal static string? ValidProfileName(ResolvedProfile? profile) =>
         OnboardingGate.ValidServerUrl(profile?.ServerUrl)
             ? profile!.ProfileName

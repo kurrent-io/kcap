@@ -9,6 +9,7 @@ namespace Capacitor.App.ViewModels;
 /// <param name="CanActivate">Whether the CLI the lane would run names every flag the request emits.</param>
 /// <param name="RestartRequired">The lane refuses further mutations until the app restarts.</param>
 /// <param name="ProfileOverridden">KCAP_PROFILE is set, and would outrank the selection on relaunch.</param>
+/// <param name="UrlOverridden">KCAP_URL is set, and would outrank the selection on relaunch.</param>
 public sealed record ProfileSwitchServices(
     string BoundDaemonName,
     Func<MutationRequest, CancellationToken, Task<MutationOutcome>> RunMutation,
@@ -20,4 +21,5 @@ public sealed record ProfileSwitchServices(
     Func<MutationRequest, CancellationToken, Task<bool>> CanActivate,
     Func<bool> RestartRequired,
     bool ProfileOverridden,
+    bool UrlOverridden,
     bool PlatformSupported);
