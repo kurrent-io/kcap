@@ -170,6 +170,10 @@ internal sealed class DaemonLock : IDisposable {
             try { DaemonVersionMarker.Write(store, daemonName, version); } catch { /* best-effort */ }
         }
 
+        // Holding the name proves the predecessor is gone, so a queued restart has fired; the marker would
+        // otherwise report one pending against this daemon for its whole startup.
+        DaemonRestartMarker.Delete(store, daemonName);
+
         return new DaemonLock(stream, lockPath, pidPath, versionPath, store.RecordingMarkerPath(daemonName), instanceId, priorUnclean, priorPid, priorInstanceId, priorLockIndeterminate);
     }
 

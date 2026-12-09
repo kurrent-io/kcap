@@ -218,7 +218,7 @@ public class ScriptUpdaterTests {
         var (ok, output, _) = await Install(f, "1.5.0");
 
         await Assert.That(ok).IsTrue();
-        await Assert.That(output).Contains("Removed 1 unused kcap version.");
+        await Assert.That(output).Contains("Removed unused kcap 0.9.0.");
         await Assert.That(Directory.EnumerateDirectories(f.Layout.Versions).Select(p => Path.GetFileName(p)).ToArray())
             .IsEquivalentTo(["1.0.0", "1.5.0"]);
     }
@@ -235,7 +235,7 @@ public class ScriptUpdaterTests {
 
         var pruned = updater.PruneVersions(layout, keep: [layout.VersionDir("1.3.0-beta.1"), layout.VersionDir("1.2.0"), null], TextWriter.Null);
 
-        await Assert.That(pruned).IsEqualTo(2);
+        await Assert.That(pruned.Count).IsEqualTo(2);
         await Assert.That(Directory.EnumerateDirectories(layout.Versions).Select(p => Path.GetFileName(p)).ToArray())
             .IsEquivalentTo(["0.9.0", "1.1.0", "1.2.0", "1.3.0-beta.1", ".update-12-def", ".staging-34", "notes"]);
         await Assert.That(File.Exists(unrelated)).IsTrue();
@@ -253,7 +253,7 @@ public class ScriptUpdaterTests {
 
         var pruned = updater.PruneVersions(layout, keep: [layout.VersionDir("1.1.0")], TextWriter.Null);
 
-        await Assert.That(pruned).IsEqualTo(0);
+        await Assert.That(pruned.Count).IsEqualTo(0);
         foreach (var file in unrelated) await Assert.That(File.Exists(file)).IsTrue();
     }
 
@@ -270,7 +270,7 @@ public class ScriptUpdaterTests {
 
         var pruned = updater.PruneVersions(layout, keep: [layout.VersionDir("1.1.0")], TextWriter.Null);
 
-        await Assert.That(pruned).IsEqualTo(1);
+        await Assert.That(pruned.Count).IsEqualTo(1);
         await Assert.That(Directory.Exists(tmp.PathTo("elsewhere/versions/0.8.0"))).IsFalse();
         foreach (var file in unrelated) await Assert.That(File.Exists(file)).IsTrue();
     }
@@ -297,7 +297,7 @@ public class ScriptUpdaterTests {
 
         var pruned = updater.PruneVersions(layout, keep: [layout.VersionDir("1.0.0")], TextWriter.Null);
 
-        await Assert.That(pruned).IsEqualTo(0);
+        await Assert.That(pruned.Count).IsEqualTo(0);
         await Assert.That(File.Exists(foreign)).IsTrue();
     }
 
@@ -314,7 +314,7 @@ public class ScriptUpdaterTests {
 
         var pruned = updater.PruneVersions(layout, keep: [], TextWriter.Null);
 
-        await Assert.That(pruned).IsEqualTo(1);
+        await Assert.That(pruned.Count).IsEqualTo(1);
         await Assert.That(Directory.Exists(layout.VersionDir("0.9.0"))).IsFalse();
         await Assert.That(File.Exists(outside)).IsTrue();
     }
@@ -330,7 +330,7 @@ public class ScriptUpdaterTests {
         var updater = new ScriptUpdater(null!) { InUse = _ => false };
         var stderr  = new StringWriter();
 
-        int first;
+        IReadOnlyList<string> first;
         try {
             File.SetUnixFileMode(layout.VersionDir("0.9.0"), UnixFileMode.UserRead | UnixFileMode.UserExecute);
             first = updater.PruneVersions(layout, keep: [], stderr);
@@ -339,12 +339,12 @@ public class ScriptUpdaterTests {
                 File.SetUnixFileMode(dir, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
         }
 
-        await Assert.That(first).IsEqualTo(0);
+        await Assert.That(first.Count).IsEqualTo(0);
         await Assert.That(stderr.ToString()).Contains("0.9.0").And.Contains("next update");
 
         var second = updater.PruneVersions(layout, keep: [], TextWriter.Null);
 
-        await Assert.That(second).IsEqualTo(1);
+        await Assert.That(second.Count).IsEqualTo(1);
         await Assert.That(Directory.EnumerateFileSystemEntries(layout.Versions).ToArray()).IsEmpty();
     }
 
@@ -359,7 +359,40 @@ public class ScriptUpdaterTests {
 
         var pruned = updater.PruneVersions(layout, keep: [], TextWriter.Null);
 
-        await Assert.That(pruned).IsEqualTo(1);
+        await Assert.That(pruned.Count).IsEqualTo(1);
+        await Assert.That(Directory.EnumerateFileSystemEntries(layout.Versions).ToArray()).IsEmpty();
+    }
+
+    /// <summary>A pruned entry is named by the version it held rather than by the directory kcap moved it to, and
+    /// each version once, in order.</summary>
+    [Test]
+    public async Task Pruning_names_each_version_it_removed_once() {
+        using var tmp = new TempDir();
+        tmp.CreateFile("root/versions/0.9.0/bin/kcap");
+        tmp.CreateFile($"root/versions/.replaced-1.0.0-{Guid.NewGuid():N}/bin/kcap");
+        tmp.CreateFile($"root/versions/.replaced-1.0.0-{Guid.NewGuid():N}/bin/kcap");
+        tmp.CreateFile($"root/versions/.pruning-1.1.0-{Guid.NewGuid():N}/bin/kcap");
+        var layout  = new ScriptInstallLayout(tmp.PathTo("root"));
+        var updater = new ScriptUpdater(null!) { InUse = _ => false };
+
+        var pruned = updater.PruneVersions(layout, keep: [], TextWriter.Null);
+
+        await Assert.That(string.Join(", ", pruned)).IsEqualTo("0.9.0, 1.0.0, 1.1.0");
+        await Assert.That(Directory.EnumerateFileSystemEntries(layout.Versions).ToArray()).IsEmpty();
+    }
+
+    /// <summary>A moved-aside directory whose name carries no release version is pruned without being named: there
+    /// is no version a user would know it by.</summary>
+    [Test]
+    public async Task A_pruned_entry_carrying_no_version_is_not_named() {
+        using var tmp = new TempDir();
+        tmp.CreateFile($"root/versions/.replaced-notes-{Guid.NewGuid():N}/bin/kcap");
+        var layout  = new ScriptInstallLayout(tmp.PathTo("root"));
+        var updater = new ScriptUpdater(null!) { InUse = _ => false };
+
+        var pruned = updater.PruneVersions(layout, keep: [], TextWriter.Null);
+
+        await Assert.That(pruned).IsEmpty();
         await Assert.That(Directory.EnumerateFileSystemEntries(layout.Versions).ToArray()).IsEmpty();
     }
 
@@ -375,7 +408,7 @@ public class ScriptUpdaterTests {
 
         var pruned = updater.PruneVersions(layout, keep: [], TextWriter.Null);
 
-        await Assert.That(pruned).IsEqualTo(0);
+        await Assert.That(pruned.Count).IsEqualTo(0);
         foreach (var file in files) await Assert.That(File.Exists(file)).IsTrue();
     }
 
@@ -393,7 +426,7 @@ public class ScriptUpdaterTests {
 
         var pruned = updater.PruneVersions(layout, keep: [], TextWriter.Null);
 
-        await Assert.That(pruned).IsEqualTo(0);
+        await Assert.That(pruned.Count).IsEqualTo(0);
         await Assert.That(new DirectoryInfo(link).LinkTarget).IsNotNull();
         await Assert.That(File.Exists(outside)).IsTrue();
     }
@@ -410,7 +443,7 @@ public class ScriptUpdaterTests {
 
         var pruned = updater.PruneVersions(layout, keep: [layout.VersionDir("1.0.0"), layout.VersionDir("1.1.0")], TextWriter.Null);
 
-        await Assert.That(pruned).IsEqualTo(1);
+        await Assert.That(pruned.Count).IsEqualTo(1);
         await Assert.That(Directory.EnumerateDirectories(layout.Versions).Select(p => Path.GetFileName(p)).ToArray())
             .IsEquivalentTo(["1.0.0", "1.1.0"]);
     }

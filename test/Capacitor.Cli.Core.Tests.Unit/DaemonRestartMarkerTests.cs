@@ -25,6 +25,32 @@ public class DaemonRestartMarkerTests {
         await Assert.That(new DaemonRestartMarker("v1", "when-idle", when).Describe()).Contains("once no agents are left");
     }
 
+    /// <summary>A line states its reason, the running version and the queue time once each: appending the raw reason
+    /// code after a sentence that already carries it reads as two reasons.</summary>
+    [Test]
+    public async Task A_line_states_its_reason_and_the_queued_time_once() {
+        var when   = new DateTimeOffset(2026, 12, 8, 12, 19, 0, TimeSpan.Zero);
+        var queued = when.LocalDateTime.ToString("yyyy-MM-dd HH:mm");
+
+        foreach (var reason in new[] { "self-detected", "turn-boundary", "when-idle", "requested" }) {
+            var line = new DaemonRestartMarker("1.4.2", reason, when).Describe();
+
+            await Assert.That(Occurrences(line, "1.4.2")).IsEqualTo(1);
+            await Assert.That(Occurrences(line, queued)).IsEqualTo(1);
+            await Assert.That(line).DoesNotContain($", {reason})");
+        }
+
+        await Assert.That(Occurrences(new DaemonRestartMarker("1.4.2", "requested", when).Describe(), "requested")).IsEqualTo(1);
+    }
+
+    static int Occurrences(string text, string word) {
+        var count = 0;
+        for (var i = text.IndexOf(word, StringComparison.Ordinal); i >= 0; i = text.IndexOf(word, i + word.Length, StringComparison.Ordinal))
+            count++;
+
+        return count;
+    }
+
     /// <summary>A bare request, or a reason this build does not know, claims neither wait: a bare restart that is
     /// pending waits for a retry or a manual restart, not for agents.</summary>
     [Test]

@@ -61,14 +61,15 @@ public sealed record DaemonRestartMarker(string RunningVersion, string Reason, D
         try { File.Delete(store.RestartPendingPath(daemonName)); } catch { /* best-effort */ }
     }
 
-    /// <summary>One-line status text for <c>kcap daemon status</c>.</summary>
+    /// <summary>One-line status text for <c>kcap daemon status</c>. The sentence carries the reason, so the raw
+    /// <see cref="Reason"/> code is not appended after it: those two read as separate reasons.</summary>
     public string Describe() =>
-        $"restart pending: running {RunningVersion}, "
+        $"restart pending: running {RunningVersion}; "
       + Reason switch {
-            SelfDetected => "newer binary detected on disk",
-            TurnBoundary => "restart requested at the next turn boundary",
-            WhenIdle     => "restart requested once no agents are left",
-            _            => "restart requested",
+            SelfDetected => "a newer binary detected on disk, so it restarts at the next turn boundary",
+            TurnBoundary => "restarts at the next turn boundary",
+            WhenIdle     => "restarts once no agents are left",
+            _            => "a restart was requested",
         }
-      + $" (queued {QueuedAt.LocalDateTime:yyyy-MM-dd HH:mm}, {Reason})";
+      + $" (queued {QueuedAt.LocalDateTime:yyyy-MM-dd HH:mm})";
 }
