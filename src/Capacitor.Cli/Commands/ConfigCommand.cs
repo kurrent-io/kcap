@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Telemetry;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using Capacitor.Cli.Core;
 using ProfileConfigJsonContextIndented = Capacitor.Cli.Core.Config.ProfileConfigJsonContextIndented;
 

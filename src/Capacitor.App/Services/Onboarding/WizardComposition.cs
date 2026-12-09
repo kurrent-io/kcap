@@ -3,7 +3,7 @@ using System.Reactive;
 using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Capacitor.Cli.Core.Telemetry;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using Capacitor.App.Services.LocalSetup;
 using Capacitor.App.Services.Mutation;
 using Capacitor.App.ViewModels;
@@ -430,7 +430,7 @@ internal static class WizardComposition {
             if (options.ResolveIdentity() is not { } id) return;
 
             _ = DesktopTelemetryLogin.RetargetAsync(
-                options.Bridges.Telemetry, options.TokenStore, id.Profile, id.Server, TelemetryEditions.For(id.Server, LocalEndpoints.Read(root)));
+                options.Bridges.Telemetry, options.TokenStore, id.Profile, id.Server, ServerEditions.For(id.Server, LocalEndpoints.Read(root)));
         });
         // Someone coming back from kcap.ai's sign-up already has a workspace; everyone else chooses first.
         var startAt = options.ResumeWebSignUp && !signedInAtStart && !OnLocalPath() && !Installed()
@@ -449,7 +449,7 @@ internal static class WizardComposition {
         installStep.OtherEditionRequested += () => wizard.TryGoTo(WizardStepId.Edition);
         var funnel = WizardFunnel.Attach(wizard, options.Bridges.Telemetry.Funnel,
             daemon.WhenAnyValue(x => x.Satisfied, x => x.Busy, x => x.Row, (satisfied, busy, row) => new WizardDaemonState(satisfied, busy, row)),
-            () => (Connected() ? TelemetryEditions.For(options.ResolveIdentity()?.Server, LocalEndpoints.Read(root)) : TelemetryEdition.None,
+            () => (Connected() ? ServerEditions.For(options.ResolveIdentity()?.Server, LocalEndpoints.Read(root)) : TelemetryEdition.None,
                    harnesses.Rows.Count(r => r is { Record: true, Succeeded: true })));
         wizard.CloseRequested += signIn.EndSignUpWait;
         // The controller outlives this graph: a later wizard over it must not drive this one's enabler.

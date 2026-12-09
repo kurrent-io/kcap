@@ -12,7 +12,7 @@ using Capacitor.App.Services.Notifications;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Http;
 using TUnit.Assertions.Enums;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.Tests.Unit.Services;
 

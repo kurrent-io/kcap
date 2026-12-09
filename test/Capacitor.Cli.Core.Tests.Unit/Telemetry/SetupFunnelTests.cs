@@ -1,7 +1,7 @@
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Telemetry;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using Microsoft.Extensions.Time.Testing;
 using NSubstitute;
 using TUnit.Assertions.Enums;

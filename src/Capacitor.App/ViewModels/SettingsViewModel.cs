@@ -8,7 +8,7 @@ using Capacitor.App.Services.Notifications;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.LocalIpc;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;

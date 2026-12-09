@@ -12,7 +12,7 @@ using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Grok;
 using Capacitor.Cli.Core.Telemetry;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using Capacitor.Cli.Harness.Claude;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
@@ -232,7 +232,7 @@ var baseUrl  = profiles.Resolution.ServerUrl;
 var telemetryStartup = TelemetryStartup.FromEnvironment(command, baseUrl, endpoints.SignupUrl) with {
     Unsaved  = CommandUsageData.For(command, args, config, localRoot, Capacitor.Cli.LocalEdition.LocalPlatform.Current().SupportsLocalEdition),
     Endpoint = HostsSettings.EffectiveTelemetry(profiles.Effective?.Hosts),
-    Edition  = TelemetryEditions.For(baseUrl, localEndpoints),
+    Edition  = ServerEditions.For(baseUrl, localEndpoints),
 };
 
 // Composition root. Every context resolved above is registered once here; the dispatch switch below

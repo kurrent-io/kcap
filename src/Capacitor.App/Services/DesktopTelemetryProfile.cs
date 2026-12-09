@@ -1,7 +1,8 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.LocalEdition;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.Services;
 
@@ -27,7 +28,7 @@ internal sealed record DesktopTelemetryProfile(string? ServerUrl, string? Profil
                 serverUrl,
                 context.Name,
                 HostsSettings.EffectiveTelemetry(context.Effective?.Hosts),
-                TelemetryEditions.For(serverUrl, endpoints));
+                ServerEditions.For(serverUrl, endpoints));
         } catch {
             return Default;
         }

@@ -2,7 +2,7 @@ using System.Text.Json;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Telemetry;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.Tests.Unit.Services;
 

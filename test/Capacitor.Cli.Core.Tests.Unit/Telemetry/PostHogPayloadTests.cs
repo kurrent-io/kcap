@@ -1,7 +1,7 @@
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Telemetry;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
@@ -150,5 +150,17 @@ public class PostHogPayloadTests {
 
         await Assert.That(e.Properties.Select(p => p.Key)).IsEquivalentTo(["source", "tool"]);
         await Assert.That(e.Properties["tool"]!.GetValue<string>()).IsEqualTo("/Users/jane");
+    }
+
+    /// <summary>The picker's choice and the server's edition are separate properties, and both reach the payload.</summary>
+    [Test]
+    public async Task The_chosen_edition_travels_beside_the_servers_edition() {
+        var chosen = new TelemetryEvent("setup_edition_chosen",
+            new JsonObject { ["edition_choice"] = "local", ["edition"] = "cloud" }, DateTimeOffset.UnixEpoch);
+
+        var sent = JsonNode.Parse(PostHogPayload.Build([chosen], "phc_test", "device-1", TelemetryCatalog.Current)!)!["batch"]![0]!["properties"]!;
+
+        await Assert.That(sent["edition_choice"]!.GetValue<string>()).IsEqualTo("local");
+        await Assert.That(sent["edition"]!.GetValue<string>()).IsEqualTo("cloud");
     }
 }

@@ -18,6 +18,7 @@ Every event may carry these.
 | `logged_in` | bool | `true`, `false` | Whether the client holds a token for its server. |
 | `is_ci` | bool | `true`, `false` | Whether the client runs in CI. |
 | `is_headless` | bool | `true`, `false` | Whether the client runs without a display. |
+| `install_id` | id | matches `^[0-9a-f]{32}$` | A stable random id per machine and config directory; never reset. |
 | `org` | id | matches `^[a-z0-9][a-z0-9-]{0,62}$` | The tenant slug of a *.kcap.ai server, also sent as the organization group. |
 | `join_id` | id | matches `^[0-9a-f]{32}$` | The key that joins a setup or login run to its browser visit. |
 | `site_variant` | enum | `legacy`, `redesign`, `other` | The website variant the browser visit saw. |

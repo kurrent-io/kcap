@@ -25,7 +25,7 @@ using Capacitor.Cli.Core.Mcp;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Core.Setup.Intelligence;
 using Capacitor.Cli.Core.Telemetry;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using Capacitor.Cli.Core.Toml;
 using Capacitor.Cli.Harness.Antigravity;
 using Capacitor.Cli.Harness.Claude;
@@ -994,7 +994,7 @@ sealed class SetupCommand(
         }
 
         _json?.Completed(serverUrl: serverUrl, provider: provider);
-        _edition = TelemetryEditions.For(serverUrl, LocalEndpoints.Read(localRoot));
+        _edition = ServerEditions.For(serverUrl, LocalEndpoints.Read(localRoot));
 
         await Console.Out.WriteLineAsync();
 

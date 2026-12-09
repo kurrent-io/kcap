@@ -1,7 +1,7 @@
 using System.Reactive;
 using Avalonia.Collections;
 using Capacitor.App.Services;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;

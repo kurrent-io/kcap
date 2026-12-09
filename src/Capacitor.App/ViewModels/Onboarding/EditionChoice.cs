@@ -1,4 +1,4 @@
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.ViewModels.Onboarding;
 
