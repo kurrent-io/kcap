@@ -337,10 +337,9 @@ internal sealed class EngineStepTranslator(string? model, string? cwd = null, IL
                 if (Obj(generator, "chatModel") is not { } chat || Obj(chat, "usage") is not { } usage) continue;
                 if (Str(usage, "responseId") is not { Length: > 0 } responseId || !_usageSeen.Add(responseId)) continue;
 
-                envelopes.Add(new AcpEventEnvelope(
-                    Kind: AcpEventKind.Usage,
-                    Model: model,
-                    ContextUsedTokens: Count(usage, "inputTokens")));
+                envelopes.AddRange(AntigravityUsage.Envelopes(
+                    model, Count(usage, "inputTokens"), Count(usage, "cacheReadTokens"),
+                    Count(usage, "outputTokens"), Count(usage, "thinkingOutputTokens")));
             } catch (InvalidOperationException ex) {
                 ReportShape("generatorMetadatas", ex);
             }
