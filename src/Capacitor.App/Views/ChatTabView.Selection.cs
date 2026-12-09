@@ -125,7 +125,7 @@ public partial class ChatTabView {
         var restoreFocus = (!floating && JumpToLatest.IsFocused) || (!show && navigatorLatest?.IsFocused == true);
         if (restoreFocus) {
             ChatItems.Focusable = true;
-            ChatItems.Focus(NavigationMethod.Tab);
+            ChatItems.Focus(InputModality.Method());
         }
         JumpToLatest.IsVisible = floating;
         _turnNavigator?.Latest.SetCurrentValue(IsVisibleProperty, show && navigatorLatest is not null);
@@ -135,7 +135,7 @@ public partial class ChatTabView {
     void OnJumpToLatest(object? sender, RoutedEventArgs e) {
         if (_range is null) return;
         ChatItems.Focusable = true;
-        ChatItems.Focus(NavigationMethod.Tab);
+        ChatItems.Focus(InputModality.Method());
         ResumeFollowing();
         RestoreLatestActionAfterLayout();
     }
@@ -149,12 +149,13 @@ public partial class ChatTabView {
 
     void FocusReadingAction(int preferredIndex) {
         if (_scroll is not { } scroll) return;
+        var (method, rowMethod) = (InputModality.Method(), InputModality.Method(NavigationMethod.Directional));
         var viewport = new Rect(scroll.Viewport);
         var visible = ChatItems.GetRealizedContainers()
             .Where(row => ChatSelectionOverlay.BoundsIn(row, scroll) is { } bounds && bounds.Intersects(viewport))
             .OrderBy(row => Math.Abs(ChatItems.IndexFromContainer(row) - preferredIndex));
         foreach (var row in visible) {
-            if (ChatTranscriptKeyboard.FocusFirst(row) is null) continue;
+            if (ChatTranscriptKeyboard.FocusFirst(row, rowMethod) is null) continue;
             ChatItems.Focusable = false;
             return;
         }
@@ -163,10 +164,10 @@ public partial class ChatTabView {
             return;
         }
         ChatItems.Focusable = true;
-        ChatItems.Focus(NavigationMethod.Tab);
+        ChatItems.Focus(method);
 
-        static bool TryFocus(Control control) =>
-            control.IsEffectivelyVisible && control.IsEffectivelyEnabled && control.Focus(NavigationMethod.Tab);
+        bool TryFocus(Control control) =>
+            control.IsEffectivelyVisible && control.IsEffectivelyEnabled && control.Focus(method);
     }
 
     void OnTranscriptPress(object? sender, PointerPressedEventArgs e) {

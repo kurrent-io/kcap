@@ -346,7 +346,7 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         OutlineToggle.IsTabStop = false;
         UpdateOutline(rebuild: true);
         PlaceOutline(anchor ?? PillCentre());
-        TurnList.Focus(NavigationMethod.Tab);
+        TurnList.Focus(InputModality.Method());
         Select(ReadingIndex());
     }
 
@@ -482,8 +482,8 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         TurnList.ScrollIntoView(index);
         if (!focus) return;
         TurnList.UpdateLayout();
-        if (TurnList.ContainerFromIndex(index) is not Control item || !item.Focus(NavigationMethod.Directional))
-            TurnList.Focus(NavigationMethod.Tab);
+        if (TurnList.ContainerFromIndex(index) is not Control item || !item.Focus(InputModality.Method(NavigationMethod.Directional)))
+            TurnList.Focus(InputModality.Method());
     }
 
     void OnOutlineKey(object? sender, KeyEventArgs e) {
@@ -552,8 +552,8 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         _returnFocus = null;
         TurnOutline.IsVisible = false;
         if (restoreFocus && !(returnFocus is Visual { IsEffectivelyVisible: true } visual && visual.IsAttachedToVisualTree()
-                && returnFocus.Focus(NavigationMethod.Tab)))
-            OutlineToggle.Focus(NavigationMethod.Tab);
+                && returnFocus.Focus(InputModality.Method())))
+            OutlineToggle.Focus(InputModality.Method());
         _view?.LiftNavigator(false);
         ReleaseMap();
         OutlineFilter.Text = "";
