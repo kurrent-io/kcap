@@ -4,6 +4,7 @@ using Avalonia.Threading;
 using Capacitor.App.Services;
 using Capacitor.App.Views;
 using TUnit.Assertions.Enums;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.Tests.Unit.Services;
 
@@ -29,8 +30,8 @@ public class MainWindowCoordinatorTests {
             ShowInstead = () => raised++,
         };
 
-        coordinator.ShowMainWindow();
-        App.MainWindowAction(coordinator)?.Invoke();
+        coordinator.ShowMainWindow(AppOpenEntry.Other);
+        App.MainWindowAction(coordinator, AppOpenEntry.Other)?.Invoke();
 
         await Assert.That(raised).IsEqualTo(2);
         await Assert.That(coordinator.Window).IsNull();
@@ -50,7 +51,7 @@ public class MainWindowCoordinatorTests {
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
                 window.WindowState = WindowState.Normal;
-                coordinator.ShowMainWindow();
+                coordinator.ShowMainWindow(AppOpenEntry.Other);
                 Dispatcher.UIThread.RunJobs();
                 seen.Add(window.WindowState);
             }
@@ -72,7 +73,7 @@ public class MainWindowCoordinatorTests {
             window.WindowState = WindowState.Minimized;
             window.Close();
             Dispatcher.UIThread.RunJobs();
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             Dispatcher.UIThread.RunJobs();
             var result = window.WindowState;
             Quit(coordinator);
@@ -94,7 +95,7 @@ public class MainWindowCoordinatorTests {
             window.Position = new PixelPoint(5000, 5000);
             window.Close();
             Dispatcher.UIThread.RunJobs();
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             Dispatcher.UIThread.RunJobs();
             var result = (window.Position, window.Width, window.WindowState);
             Quit(coordinator);
@@ -121,10 +122,10 @@ public class MainWindowCoordinatorTests {
                 },
                 parkWorkspace: _ => calls.Add("park"),
                 restoreWorkspace: _ => calls.Add("restore"));
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             coordinator.Window!.Close();
             Dispatcher.UIThread.RunJobs();
-            coordinator.ShowMainWindow(window => calls.Add(window.IsVisible ? "navigate shown" : "navigate hidden"));
+            coordinator.ShowMainWindow(AppOpenEntry.Other, window => calls.Add(window.IsVisible ? "navigate shown" : "navigate hidden"));
             Dispatcher.UIThread.RunJobs();
             Quit(coordinator);
             return calls;
@@ -146,11 +147,11 @@ public class MainWindowCoordinatorTests {
                     return window;
                 },
                 onHidden: () => hidden++, onShown: () => shown++);
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             coordinator.Window!.Close();
             Dispatcher.UIThread.RunJobs();
             var closed = (hidden, coordinator.Window?.IsVisible);
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             Dispatcher.UIThread.RunJobs();
             var reshown = shown;
             Quit(coordinator);
@@ -162,13 +163,56 @@ public class MainWindowCoordinatorTests {
         await Assert.That(afterQuit).IsEqualTo(1);
     }
 
-    static MainWindowCoordinator Shown() {
+    /// The factory shows the window it builds, as the app's does, so the first show is counted though the window is visible.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task The_first_show_sends_a_cold_start_and_a_return_from_the_tray_a_warm_one() {
+        using var probe = new UsageProbe();
+        await AvaloniaSession.DispatchAsync(() => {
+            var coordinator = Shown(probe.Usage, AppOpenEntry.Launch);
+            coordinator.Window!.Close();
+            Dispatcher.UIThread.RunJobs();
+            coordinator.ShowMainWindow(AppOpenEntry.Tray);
+            Quit(coordinator);
+        });
+
+        await Assert.That(probe.Values("app_opened", "entry")).IsEquivalentTo(["launch", "tray"], CollectionOrdering.Matching);
+        await Assert.That(probe.Values("app_opened", "is_cold_start")).IsEquivalentTo(["true", "false"], CollectionOrdering.Matching);
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Showing_a_visible_window_sends_nothing() {
+        using var probe = new UsageProbe();
+        await AvaloniaSession.DispatchAsync(() => {
+            var coordinator = Shown(probe.Usage, AppOpenEntry.Launch);
+            coordinator.ShowMainWindow(AppOpenEntry.Dock);
+            Quit(coordinator);
+        });
+
+        await Assert.That(probe.Values("app_opened", "entry")).IsEquivalentTo(["launch"]);
+    }
+
+    /// A held launch shows its update progress instead of the window, which is no open.
+    [Test]
+    public async Task A_held_launch_sends_nothing() {
+        using var probe = new UsageProbe();
+        var coordinator = new MainWindowCoordinator(() => throw new InvalidOperationException("built the main window"), usage: probe.Usage) {
+            ShowInstead = () => { },
+        };
+
+        coordinator.ShowMainWindow(AppOpenEntry.Tray);
+
+        await Assert.That(probe.Sent("app_opened")).IsEmpty();
+    }
+
+    static MainWindowCoordinator Shown(DesktopUsage? usage = null, AppOpenEntry entry = AppOpenEntry.Other) {
         var coordinator = new MainWindowCoordinator(() => {
             var window = new MainWindow();
             window.Show();
             return window;
-        });
-        coordinator.ShowMainWindow();
+        }, usage: usage);
+        coordinator.ShowMainWindow(entry);
         return coordinator;
     }
 

@@ -18,6 +18,7 @@
     <Project Path="src\Capacitor.Cli\Capacitor.Cli.csproj" />
     <Project Path="src\Capacitor.Models.Transcripts\Capacitor.Models.Transcripts.csproj" />
     <Project Path="src\Capacitor.Remote.Models\Capacitor.Remote.Models.csproj" />
+    <Project Path="src\Capacitor.Telemetry.Catalog\Capacitor.Telemetry.Catalog.csproj" />
   </Folder>
   <Folder Name="/test/">
     <File Path="test\Directory.Build.props" />
@@ -36,5 +37,6 @@
     <Project Path="test\Capacitor.Cli.Tests.Unit.NativeTestHost\Capacitor.Cli.Tests.Unit.NativeTestHost.csproj" />
     <Project Path="test\Capacitor.Models.Transcripts.Tests.Unit\Capacitor.Models.Transcripts.Tests.Unit.csproj" />
     <Project Path="test\Capacitor.SourceGuards.Tests.Unit\Capacitor.SourceGuards.Tests.Unit.csproj" />
+    <Project Path="test\Capacitor.Telemetry.Catalog.Tests.Unit\Capacitor.Telemetry.Catalog.Tests.Unit.csproj" />
   </Folder>
 </Solution>

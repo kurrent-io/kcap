@@ -1,0 +1,18 @@
+namespace Capacitor.Client;
+
+/// One session status. Earlier values outrank later ones: a row resolves to exactly one of these.
+public enum AgentStatusKind {
+    Failed,
+    DaemonDown,
+    Answer,
+    NeedsYou,
+    Interrupted,
+    Starting,
+    Resuming,
+    Working,
+    Idle,
+    Parked,
+    Stale,
+    Done,
+    Other,
+}

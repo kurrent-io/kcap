@@ -59,4 +59,14 @@ public static class BoundedWait {
 
     static TimeoutException Stalled(string step) =>
         new($"Stalled waiting for {step}: not done within {DeadlineSeconds}s.");
+
+    /// <summary>Polls until <paramref name="condition"/> holds, failing past <see cref="Deadline"/>.</summary>
+    /// <param name="step">What the test was waiting for, as it should read in the failure.</param>
+    public static async Task UntilAsync(Func<bool> condition, string step) {
+        var deadline = DateTime.UtcNow + Deadline;
+        while (!condition()) {
+            if (DateTime.UtcNow > deadline) throw new TimeoutException($"Timed out waiting for: {step}");
+            await Task.Delay(10);
+        }
+    }
 }

@@ -1,5 +1,6 @@
 using DynamicData;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Telemetry.Catalog;
 using System.Collections.Frozen;
 using System.ComponentModel;
 using System.Diagnostics;
@@ -107,6 +108,8 @@ public partial class App : Application {
     /// <c>KCAP_APP_SPAWN_NO_TELEMETRY</c>, so a desktop step is never also counted as a CLI one.
     readonly CliTelemetry _telemetry;
 
+    readonly DesktopUsage _usage;
+
     /// The one-time disclosure, shared by the wizard and the main window so acknowledging it in one
     /// hides it in both.
     readonly UsageDataNotice _usageNotice;
@@ -153,12 +156,16 @@ public partial class App : Application {
             else platformAbout();
         });
         // A live facade creates the device id and the spool under the config root being removed.
+        var telemetryProfile = DesktopTelemetryProfile.Resolve(_config, _serverEnv, _localRoot);
         _telemetry   = CliTelemetry.Start(
             DesktopTelemetry(_uninstallMode, _endpoints.SignupUrl,
-                UsageDataEdition.ForDesktop(_config, _localRoot, LocalEditionSupported)),
+                UsageDataEdition.ForDesktop(_config, _localRoot, LocalEditionSupported), telemetryProfile),
             _config, _time);
         _usageNotice = new UsageDataNotice(_telemetry, _config);
+        _usage       = new DesktopUsage(_telemetry);
         _foreignHttp = new ServiceCollection().AddAppForeignHttp(_config, _serverEnv).BuildValidated();
+        if (_telemetry.Enabled || _telemetry.Paused)
+            _telemetry.AddSharedProperty("logged_in", TelemetryLoggedInAsync(telemetryProfile).GetAwaiter().GetResult());
 #pragma warning disable RS0030 // the one store the ban points every other site at
         _appState = new AppStateStore(_config.Path("app-state.json"));
 #pragma warning restore RS0030
@@ -173,8 +180,13 @@ public partial class App : Application {
     }
 
     internal static TelemetryStartup DesktopTelemetry(
-            UninstallMode? uninstall, string signupUrl, UnsavedConsent unsaved = UnsavedConsent.Share) =>
-        TelemetryStartup.ForDesktopApp(serverUrl: null, signupUrl, unsaved) with { Suppressed = uninstall is not null };
+            UninstallMode? uninstall, string signupUrl, UnsavedConsent unsaved = UnsavedConsent.Share,
+            DesktopTelemetryProfile? profile = null) {
+        profile ??= DesktopTelemetryProfile.Default;
+
+        return TelemetryStartup.ForDesktopApp(profile.ServerUrl, signupUrl, unsaved, profile.Endpoint, profile.Edition)
+            with { Suppressed = uninstall is not null };
+    }
 
     /// The authenticated lanes. They cannot join <see cref="_foreignHttp"/>: their handlers need a
     /// resolved server, and the app starts before a profile has named one. Process-lifetime for the
@@ -390,6 +402,7 @@ public partial class App : Application {
         ProgressiveDisclosureViewModel.Shared.Restore(_progressiveDisclosure, _appState);
         LineSelection.Install();
         ToolTipFocusGate.Install();
+        InputModality.Install();
         FullOpacityPlaceholder.Install();
         PlatformTextRendering.Install(Program.Host.TextRendering);
         ReducedMotion.Install();
@@ -400,12 +413,13 @@ public partial class App : Application {
     }
 
     public override void OnFrameworkInitializationCompleted() {
+        ClientAgent.Process = ClientAgent.Desktop;
         if (ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop) {
             // Closing the main window hides it; only an explicit quit ends the process.
             desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
             desktop.ShutdownRequested += OnShutdownRequested;
             var windowLifecycle = new DesktopWindowLifecycle(this.TryGetFeature<IActivatableLifetime>(),
-                () => _shutdownStarted ? null : MainWindowAction(_coordinator), AppKitDock.SetVisible);
+                () => _shutdownStarted ? null : MainWindowAction(_coordinator, AppOpenEntry.Dock), AppKitDock.SetVisible);
             _windowLifecycle = windowLifecycle;
             desktop.Exit += (_, _) => { windowLifecycle.Dispose(); Program.Host.Dispose(); };
             // The install, update and uninstall paths below can open dialogs: they open in the user's scheme.
@@ -414,7 +428,7 @@ public partial class App : Application {
                 // A copy started to uninstall is already asking or removing; a second question would start a second removal.
                 if (_shutdownStarted || _uninstalling || _uninstallRun is not null || _uninstallMode is not null) return;
                 if (_requestUninstall is { } request) {
-                    MainWindowAction(_coordinator)?.Invoke();
+                    MainWindowAction(_coordinator, AppOpenEntry.Other)?.Invoke();
                     request();
                 } else {
                     _ = UninstallBeforeMainAppAsync(desktop);
@@ -427,7 +441,7 @@ public partial class App : Application {
                     return;
                 }
                 if (_shutdownStarted) return;
-                if (MainWindowAction(_coordinator) is { } showMain) {
+                if (MainWindowAction(_coordinator, AppOpenEntry.SecondLaunch) is { } showMain) {
                     showMain();
                     return;
                 }
@@ -442,7 +456,7 @@ public partial class App : Application {
             } else {
                 ReceiveAppLinks(desktop);
                 // Install the menu before startup can show a window.
-                _menuBar = new AppMenuBar(new ShellUrlOpener(), () => desktop.Windows, () => MainWindowAction(_coordinator));
+                _menuBar = new AppMenuBar(new ShellUrlOpener(), () => desktop.Windows, () => MainWindowAction(_coordinator, AppOpenEntry.Menu));
                 _menuBar.Install();
                 _ = StartAsync(desktop);
             }
@@ -481,8 +495,8 @@ public partial class App : Application {
 
     // A failed startup latches the coordinator but keeps it, and a quit latches it too: showing a
     // window from either would run the window factory over a graph that is being torn down.
-    internal static Action? MainWindowAction(MainWindowCoordinator? coordinator) =>
-        coordinator is { QuitInProgress: false } c ? c.ShowMainWindow : null;
+    internal static Action? MainWindowAction(MainWindowCoordinator? coordinator, AppOpenEntry entry) =>
+        coordinator is { QuitInProgress: false } c ? () => c.ShowMainWindow(entry) : null;
 
     // This continuation is the ONLY path to a visible window: OnFrameworkInitializationCompleted
     // fires it fire-and-forget and returns immediately, so an exception escaping here would
@@ -763,7 +777,7 @@ public partial class App : Application {
             LifecycleLog.Write("update_finished", ("operation", transition.Id), ("settled", vm.IsSettled ? "true" : "false"),
                 ("steps", string.Join("; ", vm.Steps.Select(row => $"{row.Step.Title}: {row.Step.State}"))),
                 ("seconds", (_time.GetUtcNow() - _startedAt).TotalSeconds.ToString("0.0", CultureInfo.InvariantCulture)));
-            if (!_shutdownStarted) _coordinator?.ShowMainWindow();
+            if (!_shutdownStarted) _coordinator?.ShowMainWindow(AppOpenEntry.UpdateFinished);
             window.Close();
             // Opened early, it keeps following the steps for the launcher until they settle.
             if (vm.IsSettled) Settled();
@@ -1211,10 +1225,10 @@ public partial class App : Application {
             }
             contrastWatch.Disposable = !highContrast ? systemChanges.Subscribe(_ => ApplyContrast()) : null;
             ApplyContrast();
-        });
+        }, _usage);
         var zoomWatch = _uiScale.Changes.ObserveOn(RxSchedulers.MainThreadScheduler).Subscribe(reading.SetZoom);
         _colorScheme = new DesktopColorSchemeSettings(_appState, _openingDesktopColorScheme,
-            palette.TryApply, () => system.IsDark, systemChanges);
+            palette.TryApply, () => system.IsDark, systemChanges, _usage);
         _desktopAppearance = appearance;
         _appearanceSubscription = new CompositeDisposable(system, modernChrome, contrastWatch, zoomWatch);
     }
@@ -1592,7 +1606,8 @@ public partial class App : Application {
             appSubject: appSubject, notifier: notifier, serverLane: serverLane.Status, workContextLayout: workContextLayout,
             handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
             pickers: pickers,
-            inAppPages: () => inAppPages.IsOn, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), readingPositions: readingPositions);
+            inAppPages: () => inAppPages.IsOn, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), readingPositions: readingPositions,
+            usage: _usage);
         // The origin lookup below and this call are two reads of a cache the directory's own
         // background recompute mutates, so the row can be gone by the time this runs: no row, no
         // host, and the click opens nothing.
@@ -1607,7 +1622,8 @@ public partial class App : Application {
                     serverSessions: sessions, workContextLayout: workContextLayout, localMachine: localMachine, handoffOutcomes: handoffOutcomes,
                     heldMessages: heldMessages, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
-                    uploader: uploader, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions)
+                    uploader: uploader, models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions,
+                    usage: _usage)
                 : null;
         // One for the app's life: a failed hand-off's draft outlives the composer that sent it.
         var handoffDrafts = new HandoffDrafts(serverLane.LaunchFailures, directory, _time);
@@ -1645,7 +1661,8 @@ public partial class App : Application {
                     workContextLayout: workContextLayout, handoff: BuildHandoff, localMachine: localMachine,
                     handoffOutcomes: handoffOutcomes, pageContent: planArtifacts, pageLinks: pageLinks, webView: webView,
                     inAppPages: () => inAppPages.IsOn, retryConnection: () => serverLane.RestartAsync(), localServer: localServer,
-                    models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions)
+                    models: sessionModels, wakeUps: pendingWakeUps, chatMarks: ChatMarksIfOn(), promptImages: promptImages, readingPositions: readingPositions,
+                    usage: _usage)
                 : null;
 
         // Windows hides the main window to the notification area on close, where nothing else says kcap is still there.
@@ -1654,7 +1671,7 @@ public partial class App : Application {
                 // Only Allowed: an access that cannot tell may have no toast to show, and the tooltip is never lost.
                 async () => _notificationSink is not null && _notificationAccess is { } access
                     && await access.GetAsync() == DesktopNotificationAccess.Allowed,
-                notification => _notificationSink?.Show(notification, _ => _coordinator?.ShowMainWindow()))
+                notification => _notificationSink?.Show(notification, _ => _coordinator?.ShowMainWindow(AppOpenEntry.Notification)))
             : null;
         var chatWarmup = _chatWarmup = new ChatViewWarmup(permissions, opener, _time, ChatViewWarmup.EnabledByEnvironment);
         _coordinator = new MainWindowCoordinator(
@@ -1700,7 +1717,8 @@ public partial class App : Application {
                 inbox: string.IsNullOrEmpty(profiles?.Resolution.ServerUrl) ? null : new InboxApi(sessionHttp, profiles),
                 inboxSignInCompleted: serverClients.SignInCompleted,
                 nextWorkSwitchMayChange: _experimentalSaved.Merge(
-                    Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)))))),
+                    Window.IsActiveProperty.Changed.Where(change => change.NewValue.GetValueOrDefault()).Select(_ => Unit.Default)),
+                usage: _usage)))),
             releaseWorkspace: window => (window.DataContext as MainWindowViewModel)?.CloseWorkspace(),
             parkWorkspace: window => (window.DataContext as MainWindowViewModel)?.ParkWorkspace(),
             restoreWorkspace: window => (window.DataContext as MainWindowViewModel)?.RestoreParkedWorkspace(),
@@ -1708,7 +1726,8 @@ public partial class App : Application {
             onShown: () => {
                 _closeToTrayHint?.OnShown();
                 if (!_holdingMainWindow && _coordinator?.Window is { } shown) chatWarmup.Shown(shown);
-            });
+            },
+            usage: _usage);
         // A shutdown that started before this continuation resumed already ran its first
         // pass against a null coordinator, so a window built now must never be
         // close-protected (BeginShutdownPass's rule 1 is the general defense; this is the
@@ -1723,7 +1742,7 @@ public partial class App : Application {
             // A setup window adopted as the main window is already on screen; it waits for the hand-over too.
             _coordinator.Window?.Hide();
         } else {
-            _coordinator.ShowMainWindow();
+            _coordinator.ShowMainWindow(AppOpenEntry.Launch);
             _updateHandedOver.TrySetResult();
         }
         desktop.MainWindow = _coordinator.Window;
@@ -1739,7 +1758,7 @@ public partial class App : Application {
         bool OpenInMainWindow(Func<MainWindowViewModel, bool> open) {
             if (_shutdownStarted || _coordinator is not { } shownBy) return false;
             var opened = false;
-            shownBy.ShowMainWindow(window => opened = window.DataContext is MainWindowViewModel main && open(main));
+            shownBy.ShowMainWindow(AppOpenEntry.Other, window => opened = window.DataContext is MainWindowViewModel main && open(main));
             return opened;
         }
         _ = OpenAppLinksAsync(new AppLinkRouter(opener, () => profiles?.Resolution.ServerUrl,
@@ -1804,7 +1823,8 @@ public partial class App : Application {
                 () => _shutdownStarted || desktop.Windows.Any(window => window.IsActive), _viewedAgent,
                 row => {
                     if (_shutdownStarted) return;
-                    _coordinator.ShowMainWindow(window => (window.DataContext as MainWindowViewModel)?.OpenSession(row.Id, row.Origin));
+                    _coordinator.ShowMainWindow(AppOpenEntry.Notification,
+                        window => (window.DataContext as MainWindowViewModel)?.OpenSession(row.Id, row.Origin, AgentEntry.Notification));
                 }, notifier, RxSchedulers.MainThreadScheduler);
             _notificationSessions = new NotificationSessionSubscriptions(
                 directory.SessionAgents, sessionAccess.Acquire,
@@ -1839,7 +1859,7 @@ public partial class App : Application {
         // LAST, deliberately: anything above throwing lands in the catch with no
         // tray icon ever created, leaving the error window as the only surface.
         _trayVm = new TrayViewModel(
-            shownService, _pause, actions, consent, openMainWindow: _coordinator.ShowMainWindow,
+            shownService, _pause, actions, consent, openMainWindow: () => _coordinator.ShowMainWindow(AppOpenEntry.Tray),
             quit: () => desktop.TryShutdown(), openReviewPrompts: _promptCoordinator.ShowPromptWindow,
             lifecycleAttention: lifecycleAttention, shimOfferable: shimOffer.Offerable,
             installShim: shimOffer.RunManualInstallAsync, permissions: permissions,
@@ -1853,7 +1873,8 @@ public partial class App : Application {
             openLaunchApprovals: launchApprovals.Show,
             toolTipHint: _closeToTrayHint is { } hint
                 ? Observable.FromEvent<string?>(h => hint.TrayHintChanged += h, h => hint.TrayHintChanged -= h).StartWith(hint.TrayHint)
-                : null);
+                : null,
+            usage: _usage);
         _tray = new TrayIconManager(this, _trayVm);
         StartupMarks.Mark("tray_created", ("executable", Environment.ProcessPath));
     }
@@ -1998,7 +2019,7 @@ public partial class App : Application {
     BackgroundIntelligenceSettingsViewModel NewIntelligenceSettings(
             SettingsProfileStore settings, string daemonName, LocalUpgradeController upgrade, LocalSearchController search) {
         var (cli, probe, _) = SettingsCli(settings, daemonName);
-        return new BackgroundIntelligenceSettingsViewModel(cli, ct => ReadHeadlessHarnessesAsync(probe, daemonName, ct), upgrade, search);
+        return new BackgroundIntelligenceSettingsViewModel(cli, ct => ReadHeadlessHarnessesAsync(probe, daemonName, ct), upgrade, search, _usage);
     }
 
     /// The agents a daemon of this name advertises for headless prompts, else what this machine can run.
@@ -2024,7 +2045,7 @@ public partial class App : Application {
                 _settingsImports.Add(run);
                 (_coordinator?.Window?.DataContext as MainWindowViewModel)?.ShowHistoryImport(run);
             },
-            post: action => Dispatcher.UIThread.Post(action),
+            post: action => Dispatcher.UIThread.Post(action), usage: _usage,
             grokBotFound: () => Capacitor.Cli.Core.Harness.GrokBot.GrokBotDesktopPaths.HasChatStore(_userHome),
             ensureTerminalCommand: shimInstaller is null ? null : async ct => {
                 // An inconclusive probe never offers an install, as in setup.
@@ -2120,15 +2141,16 @@ public partial class App : Application {
                 harnesses: CreateHarnessesSettings(settings, service.DaemonName),
                 capture: new CaptureSettingsViewModel(settings, _shutdown.Token,
                     isLocal: IsLocalServer(settings.ServerUrl, _localRoot),
-                    visibilityOptions: ct => ReadSettingsVisibilityOptionsAsync(settings, ct)),
-                localServerInstalled: () => LocalEndpoints.Read(_localRoot).Active is not null) {
+                    visibilityOptions: ct => ReadSettingsVisibilityOptionsAsync(settings, ct), usage: _usage),
+                localServerInstalled: () => LocalEndpoints.Read(_localRoot).Active is not null,
+                usage: _usage) {
                 Accounts = _accounts is { } accounts
                     ? new AccountsSettingsViewModel(accounts, lane.RunAsync, service.DaemonName, settings.ProfileName,
                         discover: () => AccountDiscovery.Find(
                             _userHome, AccountStore.Beside(_daemonStore).TryLoad() ?? new AccountRegistry(), Environment.GetEnvironmentVariable),
                         pickDirectory: PickAccountDirectoryAsync, daemonStatus: service.Status, usageClock: _usageClock, appLifetime: _shutdown.Token)
                     : null,
-                Appearance = new AppearanceSettingsViewModel(_uiScale, _colorScheme, _desktopAppearance),
+                Appearance = new AppearanceSettingsViewModel(_uiScale, _colorScheme, _desktopAppearance, _usage),
                 Privacy    = new PrivacySettingsViewModel(_telemetry, _config, _usageNotice),
                 Search     = _localStack?.Search,
                 Intelligence = _localUpgrade is { } upgrade && _localSearch is { } search
@@ -2136,14 +2158,14 @@ public partial class App : Application {
                     : null,
                 Experimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
                     ExperimentalFeatures.All.Where(f => !ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
-                    saved: () => _experimentalSaved.OnNext(Unit.Default)),
+                    saved: () => _experimentalSaved.OnNext(Unit.Default), usage: _usage),
                 AppExperimental = new ExperimentalSettingsViewModel(new ExperimentalSettingsStore(_config), settings.ProfileName, service,
                     ExperimentalFeatures.All.Where(f => ExperimentalSettingsStore.IsAppWide(f.Id)).ToList(),
-                    saved: () => _experimentalSaved.OnNext(Unit.Default)),
+                    saved: () => _experimentalSaved.OnNext(Unit.Default), usage: _usage),
                 About = new AboutSettingsViewModel(service, SettingsCli(settings, service.DaemonName).Cli.VersionAsync, _localStack,
                     _updates?.MenuItem, _updates is not null ? RunUpdateMenuActionAsync : null,
                     followsBetas: () => _updater.AllowsPrerelease, setBetaUpdates: SetBetaUpdatesAsync, updateSettings: UpdateSettings,
-                    appLifetime: _shutdown.Token),
+                    appLifetime: _shutdown.Token, usage: _usage),
             };
         } catch (Exception ex) {
             Console.Error.WriteLine($"kcap: could not open settings: {ex.Message}");
@@ -2298,8 +2320,15 @@ public partial class App : Application {
     async Task RefreshAfterReauthAsync() {
         _home?.NotifySignInCompleted();
         _serverClients?.NotifySignInCompleted();
+        // Resolved afresh: the wizard may have created the profile since launch.
+        if (_telemetry.Enabled || _telemetry.Paused)
+            _telemetry.AddSharedProperty("logged_in",
+                await TelemetryLoggedInAsync(DesktopTelemetryProfile.Resolve(_config, _serverEnv, _localRoot)).ConfigureAwait(true));
         if (_service is not null) await _service.RestartLoopAsync().ConfigureAwait(true);
     }
+
+    Task<bool> TelemetryLoggedInAsync(DesktopTelemetryProfile profile) =>
+        DesktopTelemetryLogin.LoggedInAsync(_foreignHttp.GetRequiredService<TokenStore>(), profile.ProfileName);
 
     /// Fire-and-forget from the dialog's Closed handler — nothing may block the UI close. The
     /// quiesce is what stops a still-running attempt from committing after the window is gone.
@@ -2726,7 +2755,7 @@ public partial class App : Application {
             IInboxApi? inbox = null,
             IObservable<Unit>? inboxSignInCompleted = null,
             IObservable<SessionModelCatalog>? sessionModels = null,
-            IObservable<Unit>? nextWorkSwitchMayChange = null) {
+            IObservable<Unit>? nextWorkSwitchMayChange = null, DesktopUsage? usage = null) {
         // Notifier is set on the WINDOW (the toast overlay), not the ViewModel — the toast
         // is a View-level concern (WindowNotificationManager lives on MainWindow) independent of
         // the VM's WhenActivated-scoped projections.
@@ -2826,11 +2855,11 @@ public partial class App : Application {
             stop: (agentId, label, kind, origin) => actions.RequestStop(agentId, label, kind, origin),
             notifier: notifier, refresh: sessions is null ? null : sessions.ReconcileAsync, shutdown: shutdownToken);
         var rail = new SessionRailViewModel(
-            resolvedDirectory, openLocalSession: agentId => vm?.OpenSession(agentId, AgentOrigin.Local),
-            openRemoteSession: agentId => vm?.OpenSession(agentId, AgentOrigin.Remote), time: time, agentsWithPending: agentsWithPending,
+            resolvedDirectory, openLocalSession: agentId => vm?.OpenSession(agentId, AgentOrigin.Local, AgentEntry.Rail),
+            openRemoteSession: agentId => vm?.OpenSession(agentId, AgentOrigin.Remote, AgentEntry.Rail), time: time, agentsWithPending: agentsWithPending,
             agentsAwaitingAnswer: agentsAwaitingAnswer, agentsRunningWork: agentsRunningWork,
             pullRequests: pullRequestSummaries, openPullRequest: (agentId, origin, subject) => vm?.OpenSessionPullRequest(agentId, origin, subject),
-            openServerSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server),
+            openServerSession: sessionId => vm?.OpenSession(sessionId, AgentOrigin.Server, AgentEntry.Rail),
             sessions: sessions, preferences: initialRail, persistPreferences: persistRail,
             scopeLocked: localServer?.IsLocalServer == true, shownRows: railShown, sessionActions: railActions,
             models: sessionModels, wakeUps: wakeUps, bindUserPreferences: bindRailUser, notifier: notifier);
@@ -2841,7 +2870,8 @@ public partial class App : Application {
                 sessions.Identity.ObserveOn(RxSchedulers.MainThreadScheduler),
                 (lane?.SessionAccessChanged ?? Observable.Never<string>()).ObserveOn(RxSchedulers.MainThreadScheduler),
                 time, RxSchedulers.MainThreadScheduler, open, sidebar: () => rail.Groups.SelectMany(group => group.Sessions),
-                openSidebar: row => vm?.OpenSession(row.Id, row.IsServer ? AgentOrigin.Server : row.IsRemote ? AgentOrigin.Remote : AgentOrigin.Local) == true,
+                openSidebar: row => vm?.OpenSession(row.Id, row.IsServer ? AgentOrigin.Server : row.IsRemote ? AgentOrigin.Remote : AgentOrigin.Local,
+                    AgentEntry.Search) == true,
                 viewerUserId: sessions.ViewerUserId.ObserveOn(RxSchedulers.MainThreadScheduler));
         InboxSettingsWindow? inboxSettings = null;
         InboxBellViewModel? inboxBell = null;
@@ -2874,7 +2904,7 @@ public partial class App : Application {
             openFeedback: openFeedback is null ? null : category => openFeedback(category, null), opener: new ShellUrlOpener(), requestSignIn: requestSignIn,
             settingsAction: settingsAction, requestSetup: requestSetup, historyImport: historyImport,
             backgroundPriority: backgroundPriority, reloadState: reloadState, isReloading: isReloading, reloadDaemon: reloadDaemon, openLaunchApprovals: openLaunchApprovals,
-            movingToWindowsService: movingToWindowsService) {
+            movingToWindowsService: movingToWindowsService, usage: usage) {
             LocalStack = localStack,
             Web = web,
             Inbox = inboxBell,
@@ -3184,7 +3214,7 @@ public partial class App : Application {
 
     static readonly TimeSpan WizardVisibilityOptionsTimeout = TimeSpan.FromSeconds(10);
 
-    static string? ReportedCliVersion => typeof(CapacitorVersion).Assembly.GetName().Version?.ToString();
+    static string? ReportedCliVersion => CliSetupReport.ReportedVersion();
 
     // Delegates to the ONE shared validator: must agree with OnboardingGate on what counts as a
     // valid server_url (e.g. both reject file://), or a gate-incomplete machine could still pass

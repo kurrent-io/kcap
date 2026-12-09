@@ -48,7 +48,7 @@ internal sealed class LocalFrameChatInput : ChatInput {
         Raise();
     }
 
-    /// Only the server can send to a terminal session the daemon steers: the daemon's own SendText has no such agent.
+    /// Only the server can send to a session the daemon steers: the daemon's own SendText has no such agent.
     public override SendAvailability Availability =>
         _presence.SessionEnded ? SendAvailability.Ended
         : _presence.Dto?.Kind == AgentActionService.AttachedKind ? SendAvailability.ReadOnly

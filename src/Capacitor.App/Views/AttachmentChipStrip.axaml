@@ -6,26 +6,28 @@
     <ItemsControl x:Name="ChipItems">
         <ItemsControl.ItemsPanel>
             <ItemsPanelTemplate>
-                <WrapPanel Orientation="Horizontal" />
+                <WrapPanel Orientation="Horizontal" ItemSpacing="6" LineSpacing="6" />
             </ItemsPanelTemplate>
         </ItemsControl.ItemsPanel>
         <ItemsControl.ItemTemplate>
             <DataTemplate x:DataType="vm:StagedAttachmentViewModel">
-                <Border Margin="0,0,6,4" Padding="5,4" CornerRadius="8"
+                <Border Classes="composerSubCard" Padding="4"
                         Background="{StaticResource KcapSurfaceRaisedBrush}"
                         BorderBrush="{StaticResource KcapBorderBrush}" BorderThickness="1"
                         ToolTip.Tip="{Binding FileName}">
                     <StackPanel Orientation="Horizontal" Spacing="7">
-                        <Panel Width="32" Height="32" VerticalAlignment="Center">
-                            <Border Background="{StaticResource KcapSurfaceBrush}" CornerRadius="5"
-                                    IsVisible="{Binding Thumbnail, Converter={x:Static ObjectConverters.IsNull}}">
-                                <TextBlock Text="{Binding Glyph}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="SemiBold"
-                                           Foreground="{StaticResource KcapMutedBrush}"
-                                           HorizontalAlignment="Center" VerticalAlignment="Center" />
-                            </Border>
-                            <Image Source="{Binding Thumbnail}" Width="32" Height="32" Stretch="UniformToFill"
-                                   IsVisible="{Binding Thumbnail, Converter={x:Static ObjectConverters.IsNotNull}}" />
-                        </Panel>
+                        <Border Width="32" Height="32" CornerRadius="4" ClipToBounds="True" VerticalAlignment="Center">
+                            <Panel Width="32" Height="32">
+                                <Border Background="{StaticResource KcapSurfaceBrush}" CornerRadius="4"
+                                        IsVisible="{Binding Thumbnail, Converter={x:Static ObjectConverters.IsNull}}">
+                                    <TextBlock Text="{Binding Glyph}" FontSize="{StaticResource KcapFontSizeCaption}" FontWeight="SemiBold"
+                                               Foreground="{StaticResource KcapMutedBrush}"
+                                               HorizontalAlignment="Center" VerticalAlignment="Center" />
+                                </Border>
+                                <Image Source="{Binding Thumbnail}" Width="32" Height="32" Stretch="UniformToFill"
+                                       IsVisible="{Binding Thumbnail, Converter={x:Static ObjectConverters.IsNotNull}}" />
+                            </Panel>
+                        </Border>
                         <StackPanel VerticalAlignment="Center" Spacing="1">
                             <TextBlock x:Name="ChipName" Text="{Binding FileName}" FontSize="{StaticResource KcapFontSizeSmall}" MaxWidth="170"
                                        TextTrimming="CharacterEllipsis" Foreground="{StaticResource KcapTextBrush}" />
@@ -33,8 +35,8 @@
                                        Foreground="{StaticResource KcapFaintBrush}" />
                         </StackPanel>
                         <Button Classes="kcapGhost kcapIcon" x:Name="ChipRemove" Command="{Binding RemoveCommand}" AutomationProperties.Name="Remove attachment"
-                                ToolTip.Tip="Remove" Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" Padding="0" FontSize="{StaticResource KcapFontSizeCaption}"
-                                CornerRadius="5" VerticalAlignment="Center"
+                                ToolTip.Tip="Remove" Width="{StaticResource KcapMinTargetSize}" Height="{StaticResource KcapMinTargetSize}" MinWidth="{StaticResource KcapMinTargetSize}" MinHeight="{StaticResource KcapMinTargetSize}" Padding="0" FontSize="{StaticResource KcapFontSizeCaption}"
+                                CornerRadius="4" VerticalAlignment="Center"
                                 HorizontalContentAlignment="Center" VerticalContentAlignment="Center" BorderThickness="0">
                             <views:AppIcon Kind="X" Size="14" />
                         </Button>

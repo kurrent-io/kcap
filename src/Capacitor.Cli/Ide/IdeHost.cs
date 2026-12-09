@@ -11,19 +11,21 @@ namespace Capacitor.Cli.Ide;
 
 /// <summary>
 /// Serves the session services to one client: each subscription gets a snapshot of the rows under its git roots,
-/// then batched changes to those rows only. A session is one row, under its kcap id, whichever lanes list it. Every
+/// then batched changes to those rows only. A session is one row, under its kcap id, whichever lanes list it; an agent is
+/// one row under its agent id, on a stream of its own, since a session can have more than one. Every
 /// notification leaves through one queue, in the order it was decided under the lock, so a subscription's snapshot
 /// always goes out before its changes.
 /// </summary>
 internal sealed class IdeHost : IDisposable {
     const int ProtocolVersion = 1;
-    static readonly string[] Capabilities = ["sessions/1", "context/1"];
+    static readonly string[] Capabilities = ["sessions/1", "context/1", "agents/1"];
     static readonly TimeSpan BatchWindow = TimeSpan.FromMilliseconds(100);
 
     readonly IDaemonClientService _daemon;
     readonly IServerLane _lane;
     readonly IServerSessionsService _sessions;
     readonly IAgentDirectory _directory;
+    readonly IObservable<IReadOnlyDictionary<string, SessionWakeUps>> _wakeUpFeed;
     readonly RepoIdentityResolver _repoIdentity;
     readonly Func<string, string> _resolveMainRoot;
     readonly string? _localMachineId;
@@ -33,22 +35,26 @@ internal sealed class IdeHost : IDisposable {
     readonly ITimer _batch;
     readonly Lock _lock = new();
     readonly Dictionary<string, AgentRow> _rows = new(StringComparer.Ordinal);
-    readonly Dictionary<string, IdeSubscription> _subscriptions = new(StringComparer.Ordinal);
+    readonly Dictionary<string, IdeSubscription<SessionRow>> _subscriptions = new(StringComparer.Ordinal);
+    readonly Dictionary<string, IdeSubscription<JsonNode>> _agentSubscriptions = new(StringComparer.Ordinal);
     readonly IdeOutbox _outbox;
     readonly CompositeDisposable _feeds = new();
     IdeRpcLoop? _loop;
     ConnectionChanged? _connection;
     IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
+    IReadOnlyDictionary<string, SessionWakeUps> _wakeUps = FrozenDictionary<string, SessionWakeUps>.Empty;
     bool _initialized, _announcing, _batchArmed, _changed, _disposed;
 
     public IdeHost(
             IDaemonClientService daemon, IServerLane lane, IServerSessionsService sessions, IAgentDirectory directory,
-            RepoIdentityResolver repoIdentity, Func<string, string> resolveMainRoot, string? localMachineId, string? serverUrl,
-            Func<Task> reconnect, TimeProvider time, string cliVersion) {
+            IObservable<IReadOnlyDictionary<string, SessionWakeUps>> wakeUps, RepoIdentityResolver repoIdentity,
+            Func<string, string> resolveMainRoot, string? localMachineId, string? serverUrl, Func<Task> reconnect, TimeProvider time,
+            string cliVersion) {
         _daemon = daemon;
         _lane = lane;
         _sessions = sessions;
         _directory = directory;
+        _wakeUpFeed = wakeUps;
         _repoIdentity = repoIdentity;
         _resolveMainRoot = resolveMainRoot;
         _localMachineId = localMachineId;
@@ -74,9 +80,12 @@ internal sealed class IdeHost : IDisposable {
         loop.Handle("sessions/unsubscribe", UnsubscribeAsync);
         loop.HandleThen("sessions/set_scope", SetScope);
         loop.HandleThen("connection/retry", Retry);
+        loop.HandleThen("agents/subscribe", SubscribeAgents);
+        loop.Handle("agents/unsubscribe", UnsubscribeAgentsAsync);
 
         _feeds.Add(_directory.Rows.Connect().Subscribe(OnRows));
         _feeds.Add(_sessions.ViewerIds.Subscribe(OnViewerIds));
+        _feeds.Add(_wakeUpFeed.Subscribe(OnWakeUps));
         _feeds.Add(_daemon.Status
             .CombineLatest(_lane.Status, (daemon, lane) => ConnectionMapping.From(daemon, _daemon.DaemonName, lane, _serverUrl))
             .Subscribe(OnConnection));
@@ -88,6 +97,7 @@ internal sealed class IdeHost : IDisposable {
 
             _disposed = true;
             _subscriptions.Clear();
+            _agentSubscriptions.Clear();
             _batch.Dispose();
             _outbox.Dispose();
         }
@@ -120,6 +130,19 @@ internal sealed class IdeHost : IDisposable {
     }
 
     Task<IdeReply> Subscribe(JsonObject? parameters, CancellationToken ct) {
+        var subscription = ReadSubscription<SessionRow>(parameters);
+
+        return Task.FromResult(new IdeReply(null, () => StartAsync(subscription)));
+    }
+
+    Task<IdeReply> SubscribeAgents(JsonObject? parameters, CancellationToken ct) {
+        var subscription = ReadSubscription<JsonNode>(parameters);
+
+        return Task.FromResult(new IdeReply(null, () => StartAgentsAsync(subscription)));
+    }
+
+    /// <summary>Resolving the roots reads git metadata, so it runs on the request loop, outside the lock the row feed takes.</summary>
+    IdeSubscription<TRow> ReadSubscription<TRow>(JsonObject? parameters) {
         RequireInitialized();
         var request = Read(parameters, IdeJsonContext.Default.SubscribeParams);
         if (string.IsNullOrEmpty(request.SubscriptionId) || request.GitRoots is null || request.GitRoots.Any(root => root is null))
@@ -129,15 +152,12 @@ internal sealed class IdeHost : IDisposable {
         if (request.GitRoots.Any(root => !string.IsNullOrWhiteSpace(root) && !Path.IsPathFullyQualified(root)))
             throw InvalidParams("git_roots must be absolute paths");
 
-        // Resolving the roots reads git metadata, so it stays outside the lock the row feed takes.
-        var subscription = new IdeSubscription(request.SubscriptionId, ProjectScope.For(request.GitRoots, _repoIdentity, _resolveMainRoot, _localMachineId));
-
-        return Task.FromResult(new IdeReply(null, () => StartAsync(subscription)));
+        return new(request.SubscriptionId, ProjectScope.For(request.GitRoots, _repoIdentity, _resolveMainRoot, _localMachineId));
     }
 
     /// <summary>The snapshot and the registration are one step under the lock, so every row change lands either in
     /// the snapshot or in a later batch.</summary>
-    Task StartAsync(IdeSubscription subscription) {
+    Task StartAsync(IdeSubscription<SessionRow> subscription) {
         lock (_lock) {
             if (_disposed) return Task.CompletedTask;
 
@@ -152,12 +172,32 @@ internal sealed class IdeHost : IDisposable {
         return _outbox.DrainAsync();
     }
 
-    async Task<JsonNode?> UnsubscribeAsync(JsonObject? parameters, CancellationToken ct) {
+    /// <inheritdoc cref="StartAsync"/>
+    Task StartAgentsAsync(IdeSubscription<JsonNode> subscription) {
+        lock (_lock) {
+            if (_disposed) return Task.CompletedTask;
+
+            var agents = ShownAgents(subscription);
+            foreach (var (agent, node) in agents) subscription.Sent[agent.Id] = node;
+
+            _agentSubscriptions[subscription.Id] = subscription;
+            Send("agents/snapshot", new AgentsSnapshot(subscription.Id, [.. agents.Select(shown => shown.Agent)]),
+                IdeJsonContext.Default.AgentsSnapshot, () => Holds(_agentSubscriptions, subscription));
+        }
+
+        return _outbox.DrainAsync();
+    }
+
+    Task<JsonNode?> UnsubscribeAsync(JsonObject? parameters, CancellationToken ct) => UnsubscribeAsync(parameters, _subscriptions);
+
+    Task<JsonNode?> UnsubscribeAgentsAsync(JsonObject? parameters, CancellationToken ct) => UnsubscribeAsync(parameters, _agentSubscriptions);
+
+    async Task<JsonNode?> UnsubscribeAsync<TRow>(JsonObject? parameters, Dictionary<string, IdeSubscription<TRow>> subscriptions) {
         RequireInitialized();
         var request = Read(parameters, IdeJsonContext.Default.UnsubscribeParams);
         if (string.IsNullOrEmpty(request.SubscriptionId)) throw InvalidParams("subscription_id is required");
 
-        lock (_lock) _subscriptions.Remove(request.SubscriptionId);
+        lock (_lock) subscriptions.Remove(request.SubscriptionId);
 
         // Whatever of it is still queued is dropped or written before this reply.
         await _outbox.DrainAsync();
@@ -204,7 +244,7 @@ internal sealed class IdeHost : IDisposable {
                 else _rows[change.Key] = change.Current;
             }
 
-            _changed |= _subscriptions.Count > 0;
+            _changed |= Subscribed;
 
             Arm();
         }
@@ -217,10 +257,22 @@ internal sealed class IdeHost : IDisposable {
             if (_disposed) return;
 
             _viewerIds = ids;
-            _changed |= _subscriptions.Count > 0;
+            _changed |= Subscribed;
             Arm();
         }
     }
+
+    void OnWakeUps(IReadOnlyDictionary<string, SessionWakeUps> wakeUps) {
+        lock (_lock) {
+            if (_disposed) return;
+
+            _wakeUps = wakeUps;
+            _changed |= _agentSubscriptions.Count > 0;
+            Arm();
+        }
+    }
+
+    bool Subscribed => _subscriptions.Count > 0 || _agentSubscriptions.Count > 0;
 
     void Arm() {
         if (!_changed || _batchArmed) return;
@@ -251,6 +303,24 @@ internal sealed class IdeHost : IDisposable {
                     Send("sessions/changed", new SessionsChanged(subscription.Id, [.. upserts], [.. removes]), IdeJsonContext.Default.SessionsChanged, subscription);
             }
 
+            foreach (var subscription in _agentSubscriptions.Values) {
+                List<AgentEntry> upserts = [];
+                var shown = ShownAgents(subscription).ToDictionary(shown => shown.Agent.Id, StringComparer.Ordinal);
+                foreach (var (agent, node) in shown.Values) {
+                    if (subscription.Sent.TryGetValue(agent.Id, out var sent) && JsonNode.DeepEquals(sent, node)) continue;
+
+                    subscription.Sent[agent.Id] = node;
+                    upserts.Add(agent);
+                }
+
+                List<string> removes = [.. subscription.Sent.Keys.Where(id => !shown.ContainsKey(id))];
+                foreach (var id in removes) subscription.Sent.Remove(id);
+
+                if (upserts.Count > 0 || removes.Count > 0)
+                    Send("agents/changed", new AgentsChanged(subscription.Id, [.. upserts], [.. removes]), IdeJsonContext.Default.AgentsChanged,
+                        () => Holds(_agentSubscriptions, subscription));
+            }
+
             _changed = false;
         }
     }
@@ -258,7 +328,7 @@ internal sealed class IdeHost : IDisposable {
     /// <summary>The rows the subscription shows, one per id. Two rows claim one session when a resumed agent's
     /// predecessor is still listed or a twin is unproven: a live agent wins over an ended one, then this machine's
     /// over another's, then the most recently active.</summary>
-    List<SessionRow> Shown(IdeSubscription subscription) =>
+    List<SessionRow> Shown(IdeSubscription<SessionRow> subscription) =>
         [.. _rows.Values
             .Where(subscription.Scope.Matches)
             .Select(row => SessionRowMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds))
@@ -271,6 +341,22 @@ internal sealed class IdeHost : IDisposable {
                 .First())
             .OrderBy(row => row.CreatedAt)
             .ThenBy(row => row.Id, StringComparer.Ordinal)];
+
+    /// <summary>The agents the subscription shows, one per id, each with the JSON it is sent as, so an unchanged agent is
+    /// not sent again. An unproven twin lists one agent on two lanes: the claim is settled as a session's is.</summary>
+    List<(AgentEntry Agent, JsonNode Node)> ShownAgents(IdeSubscription<JsonNode> subscription) =>
+        [.. _rows.Values
+            .Where(row => AgentEntryMapping.IsAgent(row) && subscription.Scope.Matches(row))
+            .Select(row => AgentEntryMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds, _wakeUps))
+            .GroupBy(agent => agent.Id, StringComparer.Ordinal)
+            .Select(claims => claims
+                .OrderBy(agent => Liveness(agent.Status))
+                .ThenBy(agent => Lane(agent.Origin))
+                .ThenByDescending(agent => agent.LastActivityAt ?? agent.CreatedAt)
+                .First())
+            .OrderBy(agent => agent.CreatedAt)
+            .ThenBy(agent => agent.Id, StringComparer.Ordinal)
+            .Select(agent => (agent, JsonSerializer.SerializeToNode(agent, IdeJsonContext.Default.AgentEntry)!))];
 
     static int Liveness(string status) => status switch {
         "starting" or "running" or "idle" or "resuming" => 0,
@@ -296,11 +382,14 @@ internal sealed class IdeHost : IDisposable {
 
     /// <summary>Call under the lock, so messages queue in the order they were decided. A message for a subscription
     /// is dropped if that subscription has ended or been replaced by the time it would be written.</summary>
-    void Send<T>(string method, T message, JsonTypeInfo<T> type, IdeSubscription? owner = null) =>
-        _outbox.Send(method, JsonSerializer.SerializeToNode(message, type)!, owner is null ? null : () => Holds(owner));
+    void Send<T>(string method, T message, JsonTypeInfo<T> type, IdeSubscription<SessionRow> owner) =>
+        Send(method, message, type, () => Holds(_subscriptions, owner));
 
-    bool Holds(IdeSubscription subscription) {
-        lock (_lock) return _subscriptions.TryGetValue(subscription.Id, out var current) && current == subscription;
+    void Send<T>(string method, T message, JsonTypeInfo<T> type, Func<bool>? live = null) =>
+        _outbox.Send(method, JsonSerializer.SerializeToNode(message, type)!, live);
+
+    bool Holds<TRow>(Dictionary<string, IdeSubscription<TRow>> subscriptions, IdeSubscription<TRow> subscription) {
+        lock (_lock) return subscriptions.TryGetValue(subscription.Id, out var current) && current == subscription;
     }
 
     void RequireInitialized() {

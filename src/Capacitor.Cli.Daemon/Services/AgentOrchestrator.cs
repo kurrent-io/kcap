@@ -26,6 +26,7 @@ using Capacitor.Cli.Daemon.Harness.Codex;
 using Capacitor.Cli.Daemon.Harness.Muse;
 using Capacitor.Models.Transcripts.Harness.Claude;
 using Capacitor.Cli.Core.Setup;
+using Capacitor.Cli.Recording;
 using Microsoft.Extensions.Hosting;
 using Microsoft.Extensions.Logging;
 
@@ -1035,6 +1036,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         _server.FindRepoForRemoteHandler      =  HandleFindRepoForRemote;
         _permissionBridge.AttributeHandler    =  HandleAttributePermission;
         _permissionBridge.InputWaitHandler    =  HandleInputWait;
+        _permissionBridge.SubagentWorkHandler =  HandleSubagentWork;
         _permissionBridge.SessionStartHandler =  HandleSessionStart;
         _permissionBridge.ToolSettledHandler  =  HandleToolSettled;
         _permissionBridge.SubagentHandler     =  HandleSubagent;
@@ -1302,19 +1304,21 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     /// The bridge's attributed turn-boundary verdict for a PTY-hosted agent, whose runtime cannot
     /// attest its own turns. Lands on the live agent's clock; an id the daemon does not hold
-    /// (torn down since the hook fired) is dropped. Either verdict of the agent's own proves a prompt reached it. A child's
-    /// verdict moves the wait alone, as a hint the agent is busy: it is no turn of the agent's, so it confirms no prompt and
-    /// clears no soft session end. It does not track the child: Codex children have no liveness relay.
-    void HandleInputWait(string agentId, bool waiting, bool fromSubagent) {
+    /// (torn down since the hook fired) is dropped. Either verdict proves a prompt reached it.
+    void HandleInputWait(string agentId, bool waiting) {
         if (!_agents.TryGetValue(agentId, out var agent)) return;
 
-        agent.ActivityClock.SetAwaitingInput(waiting, attestsTurn: !fromSubagent);
-
-        if (fromSubagent) return;
+        agent.ActivityClock.SetAwaitingInput(waiting);
 
         var unconfirmed = agent.Runtime.LaunchPromptUnconfirmed;
         agent.Runtime.NoteTurnRelayed();
         if (unconfirmed) _statusNotifier.Pulse();
+    }
+
+    /// The bridge's attributed notice that a subagent the daemon cannot count, a Codex child, is working. An id the
+    /// daemon does not hold is dropped.
+    void HandleSubagentWork(string agentId) {
+        if (_agents.TryGetValue(agentId, out var agent)) agent.ActivityClock.NoteUncountedSubagentWork();
     }
 
     /// The bridge's attributed notice that a hosted agent's session started. An id the daemon does
@@ -3007,8 +3011,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         // through CleanupAgentAsync for the WRONG agent and leave this launch's own journal parked.
         var published = false;
 
-        // Hoisted so the finally below can let go of a claim no agent ever ran under.
-        RecordedSource? recording = null;
+        // Hoisted so the finally below can let go of what a launch no agent ever ran under took.
+        LaunchRecording? recording = null;
 
         // Created here, ahead of the reviewer-token mint and the AgentInstance that will own it, so the
         // SAME instance reaches the permission-bridge grant, the ACP runtime and the AgentInstance —
@@ -3408,8 +3412,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
             // The process's first hook can run before anything after the start has, so the claim comes first.
             var knownSession = pinnedSessionId ?? cmd.ResumeSessionId ?? resume?.Entry.VendorSession;
-            recording = await ClaimRecordingAsync(agentId, cmd.Vendor, knownSession, isPrivate, worktree, account, skipTitle: knownSession != pinnedSessionId);
-            if (recording is not null) runtimeCtx = runtimeCtx with { InputLog = _recorder!.InputLogForNewProcess(recording) };
+            recording = await RecordLaunchAsync(agentId, cmd.Vendor, knownSession, isPrivate, worktree, account, skipTitle: knownSession != pinnedSessionId);
+            if (recording is not null) runtimeCtx = runtimeCtx with { InputLog = recording.InputLog };
 
             // Make this launch describable for the duration of the handshake below: the AgentInstance
             // does not exist until StartAsync returns, so without this the out-of-cycle report each
@@ -3567,7 +3571,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 return new CommandOutcome(CommandOutcomeKind.LaunchFailedCleaned, agentId);
             }
             published = true;
-            if (recording is not null) _recorder!.StartForAgent(recording);
+            if (recording is { Claimed: true }) _recorder!.StartForAgent(recording.Source);
             onPublished?.Invoke(agent);
             _ = WatchLaunchPromptAsync(agent);
             storeLease?.Keep();
@@ -3817,7 +3821,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         } finally {
             capacity?.Dispose();
 
-            if (recording is not null && !published) _recorder!.ReleaseClaim(recording);
+            if (recording is not null && !published) _recorder!.ReleaseLaunch(recording);
 
             if (storeLease is not null) {
                 // Never drop a directory a LIVE incarnation under this id owns: a relaunch that fails
@@ -3839,23 +3843,30 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     /// <summary>Whether this daemon answers a hook's hand-over.</summary>
     internal bool RecordingIsOn => _recorder?.IsOn == true;
 
-    /// <summary>Claims a Claude session whose id is known ahead of its process. Null when this daemon won't record it, and
-    /// the launch goes on as it always has: its hook hands over the session once there is an id, or starts a watcher.</summary>
-    async Task<RecordedSource?> ClaimRecordingAsync(
+    /// <summary>Records a Claude session whose id is known ahead of its process. One the capture scope puts in scope is
+    /// claimed. One it leaves to the hook gets an input log and nothing else, and is recorded once the hook hands it over.
+    /// Null when this daemon won't record it, and the launch goes on as it always has: its hook hands over the session
+    /// once there is an id, or starts a watcher.</summary>
+    async Task<LaunchRecording?> RecordLaunchAsync(
             string agentId, string vendor, string? session, bool isPrivate, WorktreeInfo worktree, ResolvedAccount? account, bool skipTitle) {
         if (isPrivate || _recorder is not { Enabled: true } recorder || !IsClaude(vendor) || SessionIds.Canonical(session) is not { } canonical) return null;
-        if ((await RecordingScopeAsync()).LeftToHooks) return null;
+
+        var verdict = await (await RecordingScopeAsync()).Verdict(worktree.Path);
+        if (verdict == CaptureVerdict.OutOfScope) return null;
 
         var transcript = Path.Combine(ClaudePathsFor(account).ProjectDir(worktree.Path), $"{(Guid.TryParse(canonical, out var id) ? id.ToString("D") : canonical)}.jsonl");
         var source     = new RecordedSource(agentId, canonical, null, transcript, "claude", worktree.Path, skipTitle);
 
-        return await recorder.ClaimAsync(source, _shutdownCts.Token) ? source : null;
+        if (verdict == CaptureVerdict.InScope && await recorder.ClaimAsync(source, _shutdownCts.Token))
+            return new LaunchRecording(source, Claimed: true, recorder.InputLogForNewProcess(source));
+
+        return await recorder.InputLogForUnclaimedLaunchAsync(source, _shutdownCts.Token) is { } log ? new LaunchRecording(source, Claimed: false, log) : null;
     }
 
-    /// <summary>What the capture scope leaves this daemon to do. A hook's gate reads more than a launch knows, and a claim
-    /// would keep a session it refuses from staying off the server, so with a scope configured a session is recorded only
-    /// once its hook hands it over. Two profiles count: the daemon's own, which a service unit pins, and the active one,
-    /// which is what a hosted hook reads, because <c>KCAP_URL</c> in its environment selects no profile.</summary>
+    /// <summary>What the capture scope leaves this daemon to do. A claim would keep a session the hook's gate refuses from
+    /// staying off the server, so only a session the scope settles in scope is taken ahead of its hook. Two profiles
+    /// count: the daemon's own, which a service unit pins, and the active one, which is what a hosted hook reads, because
+    /// <c>KCAP_URL</c> in its environment selects no profile.</summary>
     async Task<RecordingScope> RecordingScopeAsync() {
         var (outcome, snapshot) = await AppConfig.TryLoadProfileConfig(_config.ConfigRoot);
 
@@ -3866,8 +3877,10 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         if (!AgentCaptureScope.Configured(own) && !AgentCaptureScope.Configured(active)) return RecordingScope.Open;
 
+        var run = RepositoryDetection.DefaultRunner(_time);
+
         return new RecordingScope(
-            LeftToHooks: true,
+            Verdict: cwd => HookCaptureGate.VerdictAsync(cwd, own, active, _config.Home, _config.ConfigRoot, run, _time),
             MayImport: cwd => !AgentCaptureScope.IsOutOfScope(cwd, own, _config.Home, _config.ConfigRoot, _config.ServerUrl)
                            && !AgentCaptureScope.IsOutOfScope(cwd, active, _config.Home, _config.ConfigRoot, _config.ServerUrl));
     }

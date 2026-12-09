@@ -81,7 +81,7 @@ public class AntigravityReviewerLaunchTests {
             string[]? mcpAllowlist = null, IReadOnlyList<AcpMcpServerSpec>? mcpServers = null,
             bool isReview = false, bool? brokeredResultDelivery = null,
             string? effort = null,
-            string? flowResultCapabilityUrl = CapabilityUrl, string? resume = null, bool isPrivate = false) => new(
+            string? flowResultCapabilityUrl = CapabilityUrl, string? resume = null) => new(
         AgentId: "agent-1", Vendor: "antigravity", SourceRepoPath: "/repo",
         Worktree: new WorktreeInfo(Path: "/abs/wt", Branch: "b", SourceRepo: "/repo"),
         Prompt: "review this",
@@ -96,8 +96,7 @@ public class AntigravityReviewerLaunchTests {
         RequiresBrokeredResultDelivery: brokeredResultDelivery ?? isReviewFlow,
         FlowResultCapabilityUrl: flowResultCapabilityUrl,
         ActivityClock: clock,
-        ResumeSessionId: resume,
-        IsPrivate: isPrivate);
+        ResumeSessionId: resume);
 
     /// <summary>Shape-accurate stand-in for the reviewer grant's own URL (loopback + 32 hex chars),
     /// so nothing here passes on a value the bridge would never mint.</summary>
@@ -1265,25 +1264,6 @@ public class AntigravityReviewerLaunchTests {
         await Assert.That(config).Contains("\"kcap-sessions\"");
         await Assert.That(config).Contains("\"kcap-workitems\"");
         await Assert.That(config).DoesNotContain("kcap-flow-result");
-    }
-
-    /// <summary>Privacy governs recording and registration, not the agent's tools.</summary>
-    [Test]
-    public async Task A_private_launch_offers_kcaps_servers_too() {
-        var spy = new SpyTurnSource();
-
-        var start = await Factory(EnabledConfig(), spy.SpawnAsync)
-            .StartAsync(Ctx(isReviewFlow: false, isPrivate: true,
-                            mcpServers: [new AcpMcpServerSpec("caller-supplied", "/bin/echo", ["hi"], null)]),
-                        CancellationToken.None)
-            .WaitAsync(HangGuard);
-
-        await using var runtime = start.Runtime;
-
-        var config = await McpConfigOf(spy);
-
-        await Assert.That(config).Contains("\"caller-supplied\"");
-        await Assert.That(config).Contains("\"kcap-sessions\"");
     }
 
     /// <summary>

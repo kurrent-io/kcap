@@ -511,6 +511,68 @@ public partial class ChatTabViewSmokeTests {
 
     [Test]
     [NotInParallel("AvaloniaSession")]
+    public Task A_navigator_jump_shows_the_focus_ring_after_a_key_press_and_not_after_a_click() => RunOnUiAsync(async () => {
+        var host = new Host(marks: false);
+        try {
+            ReducedMotion.OverrideForTesting(true);
+            TurnPreview(true);
+            var lines = Enumerable.Range(1, 40).SelectMany(i => new[] { UserLine.Replace("hello", $"Prompt {i}"), AssistantLinkLine });
+            var path = Tmp.CreateFile("focus-ring.jsonl", string.Join('\n', lines) + "\n");
+            await host.LoadAsync(path);
+            var navigator = Navigator(host.View);
+            var list = TurnOutline(navigator);
+            var latest = navigator.Latest;
+            Control Focused() => (Control)host.Window.FocusManager!.GetFocusedElement()!;
+            bool Ringed() => Focused().Classes.Contains(":focus-visible");
+            bool InRow(ChatItemViewModel row) =>
+                host.View.NavigatorTranscript.ContainerFromItem(row) is { } container && container.IsVisualAncestorOf(Focused());
+
+            // Clicked: the pill opens the outline, an entry jumps to its turn, and the capsule jumps to the latest output.
+            var map = navigator.FindControl<ChatTurnMap>("TurnMap")!;
+            PresentAndLocate(host, map);
+            var pill = map.Viewport()!.Value;
+            var onPill = map.TranslatePoint(new Point(map.Bounds.Width / 2, pill.Top + pill.Height / 2), host.Window)!.Value;
+            host.Window.MouseDown(onPill, MouseButton.Left);
+            host.Window.MouseUp(onPill, MouseButton.Left);
+            host.Settle();
+            await Assert.That(list.IsKeyboardFocusWithin).IsTrue();
+            await Assert.That(Ringed()).IsFalse();
+            var clicked = (ChatTurnOutlineEntry)list.Items[list.SelectedIndex - 1]!;
+            Click(host, list.ContainerFromIndex(list.SelectedIndex - 1)!);
+            await Assert.That(InRow(clicked.Destination!.Row)).IsTrue();
+            await Assert.That(Ringed()).IsFalse();
+            await Assert.That(latest.IsEffectivelyVisible).IsTrue();
+            Click(host, latest);
+            await Assert.That(latest.IsEffectivelyVisible).IsFalse();
+            await Assert.That(host.View.NavigatorTranscript.IsVisualAncestorOf(Focused())).IsTrue();
+            await Assert.That(Ringed()).IsFalse();
+
+            // Keyed: the same steps from the keyboard show where focus went.
+            OutlineToggle(navigator).Focus(NavigationMethod.Tab);
+            host.Press(PhysicalKey.Enter);
+            await Assert.That(list.IsKeyboardFocusWithin).IsTrue();
+            await Assert.That(Ringed()).IsTrue();
+            host.Press(PhysicalKey.Home);
+            var keyed = (ChatTurnOutlineEntry)list.SelectedItem!;
+            host.Press(PhysicalKey.Enter);
+            host.Settle();
+            await Assert.That(InRow(keyed.Destination!.Row)).IsTrue();
+            await Assert.That(Ringed()).IsTrue();
+            latest.Focus(NavigationMethod.Tab);
+            host.Press(PhysicalKey.Enter);
+            host.Settle();
+            await Assert.That(latest.IsEffectivelyVisible).IsFalse();
+            await Assert.That(host.View.NavigatorTranscript.IsVisualAncestorOf(Focused())).IsTrue();
+            await Assert.That(Ringed()).IsTrue();
+        } finally {
+            TurnPreview(false);
+            ReducedMotion.OverrideForTesting(null);
+            await host.CloseAsync();
+        }
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
     public Task Typing_in_the_outline_filters_the_turns_and_escape_clears_before_closing() => RunOnUiAsync(async () => {
         var host = new Host(marks: false);
         try {

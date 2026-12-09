@@ -67,13 +67,13 @@ public class RemoteSessionViewModelTests {
                 Func<AgentRow, HandoffComposerViewModel>? handoff = null, HandoffOutcomeReader? handoffOutcomes = null,
                 IPageContentSource? pageContent = null, IUrlOpener? opener = null, bool? webView = null, bool inAppPages = true,
                 IObservable<SessionModelCatalog>? models = null,
-                IHeldMessagesApi? heldMessages = null) {
+                IHeldMessagesApi? heldMessages = null, DesktopUsage? usage = null) {
             Directory.Rows.AddOrUpdate(row);
             return new RemoteSessionViewModel(row, Directory, Access, Permissions, Actions, Lane, FakeSessionEvents.Paged(_ => Task.FromResult(Detail)), opener ?? new RecordingOpener(), Time, WorkSource, () => new FakeTerminalSurface(), planArtifacts, commands, pullRequests: pullRequests, plans: plans, readSubagent: readSubagent, readings: readings,
                 remoteAgents: Remote, notifier: Notifier, serverSessions: Sessions, handoff: handoff, handoffOutcomes: handoffOutcomes,
                 pageContent: pageContent, pageLinks: webView is null ? null : new PageLinkRouter(() => "https://a.kcap.ai"),
                 webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages, heldMessages: heldMessages,
-                models: models);
+                models: models, usage: usage);
         }
 
         /// One chat poll: the pane reads its feed on the timer this harness owns.
@@ -1238,6 +1238,26 @@ public class RemoteSessionViewModelTests {
         });
     }
 
+    /// The app's own move to a tab, as when a session follows its row to this lane, sends nothing.
+    [Test]
+    public async Task Switching_tabs_reports_another_machines_session_and_a_programmatic_switch_sends_nothing() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            using var probe = new UsageProbe();
+            var vm = h.Build(Harness.Row(vendor: "claude"), usage: probe.Usage);
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+
+            vm.ShowTerminal();
+            await vm.ShowChatCommand.Execute();
+            await vm.ShowChatCommand.Execute();
+            await vm.ShowTerminalCommand.Execute();
+
+            await Assert.That(probe.Values("tab_viewed", "tab")).IsEquivalentTo(["chat", "terminal"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(probe.Values("tab_viewed", "origin")).IsEquivalentTo(["other_machine", "other_machine"]);
+            await vm.TeardownAsync();
+        });
+    }
+
     [Test]
     public async Task A_pty_harness_offers_a_terminal_tab_that_subscribes_when_first_shown_and_a_frame_harness_does_not() {
         await RunOnUiAsync(async () => {
@@ -2348,7 +2368,7 @@ public class RemoteSessionViewModelTests {
             var attached = h.Build(AttachedRow());
 
             await Assert.That(attached.StopLabel).IsEqualTo("Disconnect steering");
-            await Assert.That(attached.RepoLabelText).IsEqualTo("Terminal session");
+            await Assert.That(attached.RepoLabelText).IsEqualTo("Steered session");
             await Assert.That(attached.ShowsTerminalTab).IsFalse();
             await attached.StopCommand.Execute();
             await WaitUntilAsync(async () => (await h.Actions.StopsInFlight.FirstAsync()).Count == 0, what: "the stop settled");
@@ -2379,7 +2399,7 @@ public class RemoteSessionViewModelTests {
             await WaitUntilAsync(() => vm.Chat.Cards.HasPendingCards, what: "the card");
 
             var card = (PermissionCardViewModel)vm.Chat.PendingCards.Single();
-            await Assert.That(card.WaitingOn).IsEqualTo("Waiting for approval at the terminal");
+            await Assert.That(card.WaitingOn).IsEqualTo("Waiting for approval in the session");
             await Assert.That(card.CanAnswer).IsFalse();
             await Assert.That(card.OffersAnswers).IsFalse();
             await Assert.That(await card.AllowCommand.CanExecute.FirstAsync()).IsFalse();
@@ -2390,8 +2410,8 @@ public class RemoteSessionViewModelTests {
         });
     }
 
-    /// A permission record nothing resolved can outlive its prompt at the terminal, and a message is held until the turn
-    /// ends anyway, so a wait at the terminal shows beside a composer that still sends.
+    /// A permission record nothing resolved can outlive its prompt in the session, and a message is held until the turn
+    /// ends anyway, so a wait in the session shows beside a composer that still sends.
     [Test]
     public async Task A_wait_at_the_terminal_leaves_the_composer_open() {
         await RunOnUiAsync(async () => {
@@ -2409,7 +2429,7 @@ public class RemoteSessionViewModelTests {
             vm.Chat.ComposerText = "carry on";
 
             await Assert.That(vm.Chat.PendingCards.Select(c => c.WaitingOn ?? ""))
-                .IsEquivalentTo(["Waiting for approval at the terminal", "Waiting for an answer at the terminal"]);
+                .IsEquivalentTo(["Waiting for approval in the session", "Waiting for an answer in the session"]);
             await Assert.That(vm.Chat.ShowsComposer).IsTrue();
             await Assert.That(await vm.Chat.SendCommand.CanExecute.FirstAsync()).IsTrue();
             await vm.TeardownAsync();
@@ -2436,7 +2456,7 @@ public class RemoteSessionViewModelTests {
             var question = vm.Chat.PendingCards.OfType<QuestionCardViewModel>().Single();
             var acp = vm.Chat.PendingCards.OfType<AcpQuestionCardViewModel>().Single();
             foreach (var card in new PendingCardViewModel[] { question, acp }) {
-                await Assert.That(card.WaitingOn).IsEqualTo("Waiting for an answer at the terminal");
+                await Assert.That(card.WaitingOn).IsEqualTo("Waiting for an answer in the session");
                 await Assert.That(card.CanAnswer).IsFalse();
                 await Assert.That(card.OffersAnswers).IsFalse();
             }

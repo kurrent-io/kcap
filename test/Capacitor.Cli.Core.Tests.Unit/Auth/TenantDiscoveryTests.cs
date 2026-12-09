@@ -55,8 +55,7 @@ public class TenantDiscoveryTests {
 
         await Assert.That(outcome.Picked).IsNull();
         await Assert.That(outcome.ErrorMessage!).Contains("No kcap tenants");
-        // The genuine "authenticated but has no tenant" case — this is what should count toward
-        // the funnel's cli_setup_tenant_none denominator (see SetupCommand).
+        // The genuine "authenticated but has no tenant" case, which sign-in reports as has_workspace: false.
         await Assert.That(outcome.NoTenantsFound).IsTrue();
     }
 

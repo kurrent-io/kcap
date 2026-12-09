@@ -52,4 +52,17 @@ public class CliSetupReportTests {
         await Assert.That(CliSetupReport.Url("https://x.example/")).IsEqualTo("https://x.example/api/users/me/cli-setup");
         await Assert.That(CliSetupReport.Url("https://x.example")).IsEqualTo("https://x.example/api/users/me/cli-setup");
     }
+
+    /// <summary>
+    /// The assembly version is always four parts and MinVer fills only the major, so 9.9.12 would
+    /// read as 9.0.0.0; the reported version is the display one, without build metadata.
+    /// </summary>
+    [Test]
+    public async Task Reports_the_display_version_not_the_four_part_assembly_version() {
+        var reported = CliSetupReport.ReportedVersion();
+
+        await Assert.That(reported).IsEqualTo(CapacitorVersion.CurrentDisplay());
+        await Assert.That(reported).DoesNotContain("+");
+        await Assert.That(reported).IsNotEqualTo(typeof(CapacitorVersion).Assembly.GetName().Version!.ToString());
+    }
 }

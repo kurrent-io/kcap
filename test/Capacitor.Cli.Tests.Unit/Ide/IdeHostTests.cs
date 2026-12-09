@@ -1,7 +1,10 @@
 using System.Collections.Concurrent;
+using System.Collections.Frozen;
+using System.Reactive.Subjects;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Ide;
 using Capacitor.Client;
 using Capacitor.Remote.Models;
@@ -61,9 +64,10 @@ public class IdeHostTests {
         readonly IdeRpcLoop _loop;
         readonly Task _run;
 
-        public Host() {
+        /// <param name="origin">The origin remote of every git root the host resolves.</param>
+        public Host(string? origin = null) {
             Ide = new IdeHost(
-                Daemon, Lane, Sessions, Directory, new RepoIdentityResolver(_ => null),
+                Daemon, Lane, Sessions, Directory, WakeUps, new RepoIdentityResolver(_ => origin),
                 root => { OnResolveRoot?.Invoke(); return root; }, MachineHere, ServerUrl, () => Reconnect(), Time, CliVersion);
             _loop = new IdeRpcLoop(Input, Output);
             Ide.Attach(_loop);
@@ -74,6 +78,7 @@ public class IdeHostTests {
         public FakeServerLane Lane { get; } = new();
         public FakeServerSessionsService Sessions { get; } = new();
         public FakeAgentDirectory Directory { get; } = new();
+        public BehaviorSubject<IReadOnlyDictionary<string, SessionWakeUps>> WakeUps { get; } = new(FrozenDictionary<string, SessionWakeUps>.Empty);
         public FakeTimeProvider Time { get; } = new();
         public Requests Input { get; } = new();
         public Messages Output { get; } = new();
@@ -115,11 +120,22 @@ public class IdeHostTests {
         public async Task<JsonObject> SubscribeAsync(string subscriptionId, params string[] roots) {
             var reply = await CallAsync("sessions/subscribe", new JsonObject {
                 ["subscription_id"] = subscriptionId,
-                ["git_roots"]       = new JsonArray([.. roots.Select(r => (JsonNode?)JsonValue.Create(r))]),
+                ["git_roots"]       = Roots(roots),
             });
             await Assert.That(reply["result"]!.ToJsonString()).IsEqualTo("{}");
 
             return await UntilAsync(m => Method(m) == "sessions/snapshot" && Subscription(m) == subscriptionId, $"the snapshot of {subscriptionId}");
+        }
+
+        /// <summary>The agents subscription's snapshot.</summary>
+        public async Task<JsonObject> SubscribeAgentsAsync(string subscriptionId, params string[] roots) {
+            var reply = await CallAsync("agents/subscribe", new JsonObject {
+                ["subscription_id"] = subscriptionId,
+                ["git_roots"]       = Roots(roots),
+            });
+            await Assert.That(reply["result"]!.ToJsonString()).IsEqualTo("{}");
+
+            return await UntilAsync(m => Method(m) == "agents/snapshot" && Subscription(m) == subscriptionId, $"the agents snapshot of {subscriptionId}");
         }
 
         /// <summary>Everything the host queued before this call, written: a scope announcement goes through the same
@@ -145,11 +161,14 @@ public class IdeHostTests {
             _loop.Dispose();
             Directory.Dispose();
             Sessions.Dispose();
+            WakeUps.Dispose();
         }
     }
 
     static JsonObject Fixture(string name) =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "test-fixtures", "ide-protocol", name)))!.AsObject();
+
+    static JsonArray Roots(string[] roots) => new([.. roots.Select(JsonNode? (root) => JsonValue.Create(root))]);
 
     static string? Method(JsonObject message) => message["method"]?.GetValue<string>();
 
@@ -157,6 +176,9 @@ public class IdeHostTests {
 
     static IEnumerable<JsonObject> Changes(IEnumerable<JsonObject> messages, string subscriptionId) =>
         messages.Where(m => Method(m) == "sessions/changed" && Subscription(m) == subscriptionId);
+
+    static IEnumerable<JsonObject> AgentChanges(IEnumerable<JsonObject> messages, string subscriptionId) =>
+        messages.Where(m => Method(m) == "agents/changed" && Subscription(m) == subscriptionId);
 
     static string[] Ids(JsonNode? rows) => [.. rows!.AsArray().Select(r => r!["id"]!.GetValue<string>()).Order()];
 
@@ -708,5 +730,151 @@ public class IdeHostTests {
         await Assert.That(host.Output.AnyUnread).IsFalse();
         await Assert.That(host.Daemon.StatusSubject.HasObservers).IsFalse();
         await Assert.That(host.Lane.StatusSubject.HasObservers).IsFalse();
+    }
+
+    [Test]
+    public async Task Agents_subscribe_sends_a_snapshot_of_the_projects_agents_only() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate([
+            Row("a1", App), Row("l1", Lib), ServerRow("s1", $"path:{App}", App, recordedOn: MachineHere),
+            Row("p1", App) with { Key = "pending:p1", Origin = AgentOrigin.Pending, Status = "Starting", KcapSessionId = null },
+        ]);
+        await host.InitializeAsync();
+
+        var snapshot = await host.SubscribeAgentsAsync("agents-1", App);
+
+        await ShapedLikeAsync(snapshot, "agents.snapshot.json");
+        await Assert.That(Ids(snapshot["params"]!["agents"])).IsEquivalentTo(["a1", "p1"]);
+    }
+
+    /// <summary>A local agent runs on the viewer's own daemon; a remote one carries what the server grants. A remote agent's
+    /// checkout is on another machine, so it matches the project by its repository alone.</summary>
+    [Test]
+    public async Task An_agent_carries_its_attention_and_the_viewers_rights() {
+        using var host = new Host("git@github.com:acme/app.git");
+        var dialog = new TerminalDialogDto("Trust this MCP server?", "", ["Yes", "No"], 0, "");
+        host.Directory.Rows.AddOrUpdate([
+            Row("a1", App) with { AwaitingInput = false },
+            Row("r1", App) with {
+                Key = "remote:r1", Origin = AgentOrigin.Remote, RepoGroupKey = "repo:acme/app", TerminalDialog = dialog, DaemonName = "build-box",
+                ViewerRights = new AgentViewerRightsDto { Reaches = true, AnswerQuestions = true },
+            },
+            Row("r2", App) with { Key = "remote:r2", Origin = AgentOrigin.Remote, RepoGroupKey = "repo:acme/app", DaemonName = "build-box" },
+        ]);
+        await host.InitializeAsync();
+
+        var agents = (await host.SubscribeAgentsAsync("agents-1", App))["params"]!["agents"]!.AsArray()
+            .ToDictionary(a => a!["id"]!.GetValue<string>(), a => a!.AsObject());
+
+        await Assert.That(agents["a1"]["attention"]!.GetValue<string>()).IsEqualTo("working");
+        await Assert.That(agents["a1"]["daemon_name"]!.GetValue<string>()).IsEqualTo("daemon-a");
+        await Assert.That(agents["a1"]["viewer_rights"]!.AsObject().All(p => p.Value!.GetValue<bool>())).IsTrue();
+        await Assert.That(agents["r1"]["attention"]!.GetValue<string>()).IsEqualTo("needs_you");
+        await Assert.That(agents["r1"]["terminal_dialog"]!["options"]!.AsArray().Count).IsEqualTo(2);
+        await Assert.That(agents["r1"]["viewer_rights"]!["is_owner"]!.GetValue<bool>()).IsFalse();
+        await Assert.That(agents["r1"]["viewer_rights"]!["answer_questions"]!.GetValue<bool>()).IsTrue();
+        await Assert.That(agents["r2"].ContainsKey("viewer_rights")).IsFalse();
+    }
+
+    /// <summary>Until the twin is proven the directory lists one agent on both lanes.</summary>
+    [Test]
+    public async Task An_agent_on_both_lanes_is_one_entry_from_this_machine() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate([Row("a1", App), Row("a1", App) with { Key = "remote:a1", Origin = AgentOrigin.Remote }]);
+        await host.InitializeAsync();
+
+        var agents = (await host.SubscribeAgentsAsync("agents-1", App))["params"]!["agents"]!.AsArray();
+
+        await Assert.That(agents.Count).IsEqualTo(1);
+        await Assert.That(agents[0]!["origin"]!.GetValue<string>()).IsEqualTo("local");
+    }
+
+    /// <summary>The daemon spells a GUID id without dashes and the server with them.</summary>
+    [Test]
+    public async Task An_agent_whose_lanes_spell_its_id_differently_is_one_entry() {
+        using var host = new Host("git@github.com:acme/app.git");
+        var id = Guid.NewGuid();
+        host.Directory.Rows.AddOrUpdate([
+            Row(id.ToString("N"), App),
+            Row(id.ToString("D"), App) with { Key = $"remote:{id:D}", Origin = AgentOrigin.Remote, RepoGroupKey = "repo:acme/app" },
+        ]);
+        await host.InitializeAsync();
+
+        var agents = (await host.SubscribeAgentsAsync("agents-1", App))["params"]!["agents"]!.AsArray();
+
+        await Assert.That(agents.Count).IsEqualTo(1);
+        await Assert.That(agents[0]!["id"]!.GetValue<string>()).IsEqualTo(id.ToString("N"));
+    }
+
+    /// <summary>The same rule as a session's twin rows, so the two streams agree on the agent's status.</summary>
+    [Test]
+    public async Task A_live_claim_outranks_this_machines_ended_one() {
+        using var host = new Host("git@github.com:acme/app.git");
+        host.Directory.Rows.AddOrUpdate([
+            Row("a1", App) with { Status = "Completed" },
+            Row("a1", App) with { Key = "remote:a1", Origin = AgentOrigin.Remote, RepoGroupKey = "repo:acme/app" },
+        ]);
+        await host.InitializeAsync();
+
+        var agents = (await host.SubscribeAgentsAsync("agents-1", App))["params"]!["agents"]!.AsArray();
+        var sessions = (await host.SubscribeAsync("sub-1", App))["params"]!["rows"]!.AsArray();
+
+        await Assert.That(agents.Count).IsEqualTo(1);
+        await Assert.That(agents[0]!["origin"]!.GetValue<string>()).IsEqualTo("remote");
+        await Assert.That(agents[0]!["status"]!.GetValue<string>()).IsEqualTo(sessions[0]!["status"]!.GetValue<string>());
+    }
+
+    [Test]
+    public async Task An_agents_wake_ups_arrive_as_an_upsert() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        await host.InitializeAsync();
+        var snapshot = await host.SubscribeAgentsAsync("agents-1", App);
+        var fireAt = new DateTimeOffset(2026, 1, 2, 4, 0, 0, TimeSpan.Zero);
+
+        host.WakeUps.OnNext(new Dictionary<string, SessionWakeUps> {
+            ["a1"] = new([new PendingWakeUp(Guid.NewGuid(), fireAt, "Check CI", Claimed: false)], fireAt.AddHours(-1)),
+        });
+        host.Time.Advance(TimeSpan.FromMilliseconds(200));
+        var seen = await host.SettleAsync();
+        var upserts = AgentChanges(seen, "agents-1").SelectMany(c => c["params"]!["upserts"]!.AsArray()).ToList();
+
+        await Assert.That(snapshot["params"]!["agents"]![0]!.AsObject().ContainsKey("wake_ups")).IsFalse();
+        await Assert.That(upserts.Count).IsEqualTo(1);
+        await Assert.That(upserts[0]!["wake_ups"]![0]!["prompt"]!.GetValue<string>()).IsEqualTo("Check CI");
+        await Assert.That(seen.Where(m => Method(m) == "sessions/changed")).IsEmpty();
+    }
+
+    [Test]
+    public async Task An_updated_agent_arrives_as_an_upsert_and_an_unchanged_one_not_at_all() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate([Row("a1", App), Row("a2", App), Row("a3", App)]);
+        await host.InitializeAsync();
+        await host.SubscribeAgentsAsync("agents-1", App);
+
+        host.Directory.Rows.AddOrUpdate(Row("a1", App, title: "Renamed"));
+        host.Directory.Rows.AddOrUpdate(Row("a3", App));
+        host.Directory.Rows.RemoveKey("local:a2");
+        host.Time.Advance(TimeSpan.FromMilliseconds(100));
+        var changed = AgentChanges(await host.SettleAsync(), "agents-1").Single();
+
+        await ShapedLikeAsync(changed, "agents.changed.json");
+        await Assert.That(Ids(changed["params"]!["upserts"])).IsEquivalentTo(["a1"]);
+        await Assert.That(Strings(changed["params"]!["removes"])).IsEquivalentTo(["a2"]);
+    }
+
+    [Test]
+    public async Task An_ended_agents_subscription_hears_nothing_more() {
+        using var host = new Host();
+        await host.InitializeAsync();
+        await host.SubscribeAgentsAsync("agents-1", App);
+
+        var reply = await host.CallAsync("agents/unsubscribe", new JsonObject { ["subscription_id"] = "agents-1" });
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        host.Time.Advance(TimeSpan.FromMilliseconds(200));
+        var seen = await host.SettleAsync();
+
+        await Assert.That(reply["result"]).IsNotNull();
+        await Assert.That(AgentChanges(seen, "agents-1")).IsEmpty();
     }
 }

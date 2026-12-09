@@ -106,6 +106,18 @@ public class IdeProtocolFixtureTests {
     [Test]
     public Task Sessions_unsubscribe_request() => RoundTripsAsync("sessions.unsubscribe.request.json", Kind.Request, "sessions/unsubscribe", Params, IdeJsonContext.Default.UnsubscribeParams);
 
+    [Test]
+    public Task Agents_subscribe_request() => RoundTripsAsync("agents.subscribe.request.json", Kind.Request, "agents/subscribe", Params, IdeJsonContext.Default.SubscribeParams);
+
+    [Test]
+    public Task Agents_snapshot() => RoundTripsAsync("agents.snapshot.json", Kind.Notification, "agents/snapshot", Params, IdeJsonContext.Default.AgentsSnapshot);
+
+    [Test]
+    public Task Agents_changed() => RoundTripsAsync("agents.changed.json", Kind.Notification, "agents/changed", Params, IdeJsonContext.Default.AgentsChanged);
+
+    [Test]
+    public Task Agents_unsubscribe_request() => RoundTripsAsync("agents.unsubscribe.request.json", Kind.Request, "agents/unsubscribe", Params, IdeJsonContext.Default.UnsubscribeParams);
+
     /// <summary>No params, so no type to round-trip: the envelope is the whole message.</summary>
     [Test]
     public Task Connection_retry_request() =>

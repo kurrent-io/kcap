@@ -336,7 +336,7 @@ public class TrayAdapterTests {
                 var items = menu.Items.OfType<NativeMenuItem>().ToList();
                 var open = items.First(i => i.Header == "Open kcap");
                 var quit = items.First(i => i.Header == "Quit");
-                return (open.Header, ReferenceEquals(open.Command, vm.OpenMainWindowCommand),
+                return (open.Header, ReferenceEquals(open.Command, vm.OpenKcapCommand),
                     quit.Header, ReferenceEquals(quit.Command, vm.QuitCommand));
             });
 

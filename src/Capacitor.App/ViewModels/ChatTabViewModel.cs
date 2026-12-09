@@ -73,6 +73,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     readonly AvaloniaList<ChatItemViewModel> _items = new();
     ChatFindViewModel? _find;
     readonly ChatFindMemory? _findMemory;
+    readonly DesktopUsage _usage;
     readonly AvaloniaList<QueuedChatMessage> _queuedMessages = new();
     // Keep retired sends eligible for late echoes without letting them consume a later send's receipt.
     readonly List<(QueuedChatMessage Old, QueuedChatMessage Replacement)> _superseded = new();
@@ -236,7 +237,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public ChatFindViewModel Find => _find ??= CreateFind();
 
     ChatFindViewModel CreateFind() {
-        var find = new ChatFindViewModel(_items, state => _findMemory?.Set(_origin, _agentId, state));
+        var find = new ChatFindViewModel(_items, state => _findMemory?.Set(_origin, _agentId, state), _usage);
         if (_findMemory?.Get(_origin, _agentId) is { } state) find.Restore(state);
         return find;
     }
@@ -766,7 +767,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// the box leaves rather than sitting empty and greyed under the card.
     public bool ShowsComposerInput => ShowsComposer && !HasTerminalMenu;
 
-    /// A terminal session the daemon steers: the server refuses its Escape, so its interrupt shows disabled.
+    /// A session the daemon steers: the server refuses its Escape, so its interrupt shows disabled.
     public bool IsAttached {
         get;
         private set {
@@ -776,9 +777,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
     }
 
-    public string InterruptTip => IsAttached ? AttachedAgentCopy.InterruptAtTerminal : "Interrupt the current turn without ending the session";
+    public string InterruptTip => IsAttached ? AttachedAgentCopy.InterruptWhereItRuns : "Interrupt the current turn without ending the session";
 
-    /// An attached agent that has gone ended nothing in its terminal, so it never reads as a finished session.
+    /// An attached agent that has gone ended nothing in its session, so it never reads as a finished one.
     static readonly AgentStatusPresentation SteeringEnded = new(AgentStatusKind.Done, AttachedAgentCopy.SteeringEnded,
         AttachedAgentCopy.SteeringEnded, false, [new(AttachedAgentCopy.SteeringEnded, "Status")]) { Ended = true };
 
@@ -901,7 +902,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     bool _turnBaselined;
 
     void RefreshActivityNote() {
-        var inTurn = SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents);
+        var inTurn = AgentAttention.IsWorking(_status, _awaitingInput);
         var working = inTurn && !HasPendingCards && !HasTerminalMenu;
         if (!inTurn) {
             _workingSince = null;
@@ -943,8 +944,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// mid-turn send does not count, and neither does working without attestation: the submit alone
     /// clears the wait, even when its Enter only became a newline.
     void NoteTurnStarts() {
-        var working = !_ended && SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents);
-        var idle = !working || AgentPromptWaits;
+        var working = !_ended && AgentAttention.IsWorking(_status, _awaitingInput);
+        var idle = !working;
         var attested = working && _turnAttested;
         foreach (var queued in Tracked) {
             if (queued.IsForeign || queued.Acknowledged) continue;
@@ -953,10 +954,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
     }
 
-    /// The agent's own prompt waits for input; a live subagent does not make it busy.
-    bool AgentPromptWaits => !_ended && _awaitingInput == true;
-
-    bool AgentIsIdle => !_ended && !SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents);
+    bool AgentIsIdle => !_ended && !AgentAttention.IsWorking(_status, _awaitingInput);
 
     /// Idle, and the channel will take text: a queued prompt is not waiting on a step.
     /// A send still uploading keeps CanAcceptText true, so the busy flag closes that window too.
@@ -968,8 +966,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     bool CanSendBeforeSeed => HasSeed || _origin != AgentOrigin.Remote;
 
     void RefreshQueuedSend() {
-        bool? idle = _status == "Running" && _awaitingInput is null && !SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents)
-            ? null : AgentIsIdle;
+        bool? idle = _status == "Running" && _awaitingInput is null ? null : AgentIsIdle;
         // A discard in flight keeps its row from being sent again under it.
         var can = AgentCanTakeQueuedNow && !_discardBusy;
         var discard = !_discardBusy && !IsReadOnlyParticipant;
@@ -1055,7 +1052,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// attach-time ProtectionReason so the chat banner and the terminal banner name the same block
     /// identically.
     internal static string ParticipantNotice(AgentStatusDto dto) {
-        if (AgentActionService.AcceptsTypedInput(dto.Kind)) return "";
+        if (AgentAttention.AcceptsTypedInput(dto.Kind)) return "";
         var role = string.IsNullOrEmpty(dto.FlowRole) ? "" : $", role {dto.FlowRole}";
         var flow = string.IsNullOrEmpty(dto.FlowRunId) ? "" : $" (flow {dto.FlowRunId}{role})";
         return $"{dto.Kind} agent{flow}";
@@ -1112,14 +1109,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
             ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null,
-            ChatReadingPositions? readingPositions = null)
+            ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts, readingPositions), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
                findMemory: findMemory, models: models, wakeUps: wakeUps, chatMarks: chatMarks, promptImages: promptImages,
-               readingPositions: readingPositions) { }
+               readingPositions: readingPositions, usage: usage) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -1134,11 +1131,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
             ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null,
-            ChatReadingPositions? readingPositions = null) {
+            ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null) {
         ReadingPositions = readingPositions;
         Topics = new(_items, chatMarks);
         _promptImages = promptImages ?? PromptImageFiles.Local;
-        Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
+        _usage = usage ?? DesktopUsage.Off;
+        Bookmarks = new(Topics, chatMarks, _usage) { LoadOlder = LoadOlderForBookmark };
         ShowsMarks = chatMarks is not null;
         _tracksAccountReadings = accountReadings is not null;
         _drafts = drafts;
@@ -2098,7 +2096,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         var queued = new QueuedChatMessage(snapshot, ownsDraft ? edits : -1, _inputGeneration, CurrentOffset, chipIds) {
             SendOrder = ++_nextSendOrder,
             SentIdle = AgentIsIdle && _awaitingInput == true && !HasTerminalMenu,
-            SawIdle = AgentIsIdle || AgentPromptWaits,
+            SawIdle = AgentIsIdle,
             SenderIdentity = sender is null ? null : sender with { Ids = sender.Ids.ToArray() },
             Files = files,
         };
@@ -2155,7 +2153,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// queued behind a turn waits for that turn first. A row a turn has started after is left
     /// waiting: its Enter landed, and another would submit whatever is typed in the terminal.
     void CheckPickup() {
-        var idle = !_ended && _status == "Running" && !SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents)
+        var idle = !_ended && _status == "Running" && !AgentAttention.IsWorking(_status, _awaitingInput)
             && !HasTerminalMenu && !IsReadOnlyParticipant && _input.CanResubmit && _sending is null;
         var now = _time.GetTimestamp();
         var resubmit = false;

@@ -512,6 +512,27 @@ public class PullRequestPresentationTests {
     });
 
     [Test]
+    [Arguments("success,skipped,success,cancelled,success", "Checks finished with no failures.\n3 passed · 1 cancelled · 1 skipped")]
+    [Arguments("success,unknown,success", "No checks failed, but some have not reported an outcome.\n2 passed · 1 unknown")]
+    public Task A_complete_check_page_names_each_outcome_it_counts_and_leaves_out_the_zeros(string outcomeList, string expected) => RunOnUiAsync(async () => {
+        await using var h = new PullRequestViewTestHost();
+        var outcomes = outcomeList.Split(',');
+        var served = 0;
+        h.Source.TotalPages = outcomes.Length;
+        h.Source.PageItem = section => section == "checks"
+            ? new PullRequestCheckDto { Id = $"item-{served}", Availability = "available", Name = "test", Outcome = outcomes[served++ % outcomes.Length], HeadSha = new string('a', 40) } : null;
+        await h.ShowAsync();
+        h.Model.SelectedTabIndex = 1;
+        await h.SettleAsync();
+        for (var page = 1; page < outcomes.Length; page++) {
+            await h.Model.LoadMoreCommand.Execute();
+            await h.SettleAsync();
+        }
+        await Assert.That(h.Model.ChecksStatus.Text).IsEqualTo("Checks completed");
+        await Assert.That(h.Model.ChecksStatus.Tip).IsEqualTo(expected);
+    });
+
+    [Test]
     public Task An_incomplete_check_page_keeps_the_advisory_summary_and_its_provenance() => RunOnUiAsync(async () => {
         await using var h = new PullRequestViewTestHost();
         h.Source.TotalPages = 2;
@@ -623,6 +644,6 @@ public class PullRequestPresentationTests {
         h.Model.SelectedTabIndex = 1;
         await h.SettleAsync();
         await Assert.That(h.Model.ChecksStatus.Text).IsEqualTo("Checks pending · 0/1");
-        await Assert.That(h.Model.ChecksStatus.Detail).IsEqualTo("Checks are still running (0 failed · 1 pending · 0 passed).");
+        await Assert.That(h.Model.ChecksStatus.Detail).IsEqualTo("Checks are still running.\n1 pending");
     });
 }

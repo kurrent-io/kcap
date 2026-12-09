@@ -92,7 +92,7 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
         foreach (var row in rows) {
             NoteUsageLimit(row);
             if (!previous.TryGetValue(row.Key, out var before) || before.CreatedAt != row.CreatedAt ||
-                !SessionStatusDots.IsWorking(before.Status, before.AwaitingInput, before.LiveSubagents) || !Idle(row) ||
+                !AgentAttention.IsWorking(before.Status, before.AwaitingInput) || !Idle(row) ||
                 HasPending(row) || !_preferences.Idle || _isForeground()) continue;
             Show(new Notice(Guid.NewGuid().ToString("N"), null, row));
         }
@@ -154,7 +154,7 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
 
     bool HasPending(AgentRow row) => _pending.Any(p => RowFor(p, allowStale: true)?.Key == row.Key);
 
-    static bool Idle(AgentRow row) => row.Status == "Running" && SessionStatusDots.WaitsOnUser(row) && row.LiveSubagents is not > 0;
+    static bool Idle(AgentRow row) => row.Status == "Running" && AgentAttention.WaitsOnUser(row);
 
     static bool Question(PendingPermissionRequest request) => request.IsQuestion || request.ToolName == ClaudeElicitation.ToolName;
 

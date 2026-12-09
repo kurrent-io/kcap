@@ -1,5 +1,6 @@
 using System.Net.Http.Headers;
 using System.Text;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Telemetry;
 
@@ -8,18 +9,21 @@ namespace Capacitor.Cli.Core.Telemetry;
 /// A flush that fails for any reason spills to the spool instead of retrying inline — the
 /// caller is on a user's command path and must not wait on a broken network.
 /// </summary>
+/// <param name="optOuts">The saved opt-out count this sink was built under: stamped on what it spools, and the only
+/// count whose spooled lines it replays.</param>
 /// <param name="consent">The saved choice, asked before a send or a spill, for a process that outlives an opt-out
 /// saved by another: false withdraws the send and drops what is queued and spooled; null, a choice that cannot be
 /// read, sends and spools nothing but leaves the spool. Omitted for a process that never needs it.</param>
 public sealed class TelemetryClient(
         HttpMessageHandler handler, TelemetrySpool spool, string token, string endpoint,
-        TimeProvider timeProvider, Func<bool?>? consent = null) : ITelemetrySink {
+        TimeProvider timeProvider, int optOuts, Func<bool?>? consent = null) : ITelemetrySink {
     readonly List<TelemetryEvent> _queue = [];
     readonly Lock                 _flushLock = new();
     Task<bool>                    _lastFlush = Task.FromResult(true);
     readonly Lock                    _discardLock = new();
     volatile bool                    _discarded;
     CancellationTokenSource?         _sending;
+    bool                             _legacyCleared;
 
     readonly TimeProvider _clock = timeProvider;
 
@@ -46,6 +50,22 @@ public sealed class TelemetryClient(
     /// </summary>
     void Withdraw() => Drop(latch: false);
 
+    public async Task<bool> SendAlone(TelemetryEvent e, string distinctId, TimeSpan budget) {
+        try {
+            if (PostHogPayload.Build([e], token, distinctId, TelemetryCatalog.Current) is not { } body) return false;
+
+            using var http    = new HttpClient(handler, disposeHandler: false) { Timeout = budget };
+            using var cts     = new CancellationTokenSource(budget, _clock);
+            using var content = new StringContent(body, Encoding.UTF8);
+            content.Headers.ContentType = new MediaTypeHeaderValue("application/json");
+            using var response = await http.PostAsync($"{endpoint.TrimEnd('/')}/batch/", content, cts.Token);
+
+            return response.IsSuccessStatusCode;
+        } catch {
+            return false;
+        }
+    }
+
     void Drop(bool latch, bool clearSpool = true) {
         lock (_discardLock) {
             if (latch) _discarded = true;
@@ -71,7 +91,7 @@ public sealed class TelemetryClient(
                 case null when consent is not null:
                     return;
             }
-            spool.Append(queued);
+            spool.Append(queued, optOuts);
         }
     }
 
@@ -88,16 +108,16 @@ public sealed class TelemetryClient(
     /// Flushes run one at a time: each drains, appends to and clears the same spool, so an overlapping
     /// one could clear events another had just spilled. Waiting for an earlier flush counts against
     /// the budget, and a flush whose wait used it all spills its queue without draining the spool.</summary>
-    public Task<bool> FlushAsync(string distinctId, string? orgGroup, TimeSpan budget) {
+    public Task<bool> FlushAsync(string distinctId, TimeSpan budget) {
         var start = _clock.GetTimestamp();
 
         lock (_flushLock) {
             var prior = _lastFlush;
-            return _lastFlush = FlushAfterAsync(prior, start, distinctId, orgGroup, budget);
+            return _lastFlush = FlushAfterAsync(prior, start, distinctId, budget);
         }
     }
 
-    async Task<bool> FlushAfterAsync(Task<bool> prior, long start, string distinctId, string? orgGroup, TimeSpan budget) {
+    async Task<bool> FlushAfterAsync(Task<bool> prior, long start, string distinctId, TimeSpan budget) {
         try {
             await prior;
         } catch {
@@ -118,15 +138,10 @@ public sealed class TelemetryClient(
         }
 
         try {
-            // Drained OUTSIDE the lock: it is file I/O, and blocking a concurrent Enqueue on disk
-            // is not what the queue lock is for. Moved inside try as belt-and-braces: even if
-            // TelemetrySpool.DrainAll now catches broadly, a pathological config path can still
-            // escape a third category of exception, and we must never throw to the NativeAOT runtime.
-            //
-            // Spooled and queued events are kept apart deliberately. DrainAll is a read, not a take,
-            // so re-appending the spooled ones on failure would duplicate them on every retry, and
-            // the eventual success would ship the duplicates. Only the queued ones need spilling.
-            var spooled = spool.DrainAll();
+            // Drained outside the queue lock, so a concurrent Enqueue never waits on disk, and inside the try,
+            // since nothing here may throw to the NativeAOT runtime. DrainAll reads without taking, so only the
+            // queued events are spilled on failure; re-spilling the spooled ones would duplicate them.
+            var spooled = spool.DrainAll(optOuts);
             var pending = new List<TelemetryEvent>(spooled.Count + queued.Count);
             pending.AddRange(spooled);   // spool first: previously-failed events keep their place in the funnel
             pending.AddRange(queued);
@@ -139,7 +154,11 @@ public sealed class TelemetryClient(
                 return false;
             }
 
-            var body = PostHogPayload.Build(pending, token, distinctId, orgGroup);
+            // Nothing the catalog declares: nothing to send, and nothing worth keeping to retry.
+            if (PostHogPayload.Build(pending, token, distinctId, TelemetryCatalog.Current) is not { } body) {
+                spool.Clear();
+                return true;
+            }
 
             // Whatever the drain + build above already spent comes out of the budget before the
             // HTTP phase gets any of it. If that alone exhausted it, a request could not finish
@@ -193,6 +212,10 @@ public sealed class TelemetryClient(
 
             spool.Clear();
             spool.ClearUnreachable();
+            if (!_legacyCleared) {
+                _legacyCleared = true;
+                spool.ClearLegacy();
+            }
             return true;
         } catch {
             // Telemetry code must NEVER throw: under NativeAOT this becomes SIGABRT. Any exception —

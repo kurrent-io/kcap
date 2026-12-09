@@ -5,6 +5,7 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Plans;
+using Capacitor.Cli.Core.WakeUps;
 using Capacitor.Cli.Core.WorkItems;
 using Capacitor.Cli.Ide;
 using Capacitor.Client;
@@ -43,16 +44,19 @@ public sealed class IdeCommand(
         var sessions = new ServerSessionsService(
             lane, ServerSessionsService.HttpFetch(http, profiles), ServerSessionsService.HttpOwners(http, profiles), time,
             onUnauthorized: lane.ParkSignedOut);
+        var remoteAgents = new RemoteAgentsService(
+            lane, RemoteAgentsService.HttpFetch(http, profiles), time: time, onUnauthorized: lane.ParkSignedOut);
         var repoIdentity = new RepoIdentityResolver();
         var machineId = new MachineId(config).ReadPersisted();
         var directory = new AgentDirectory(
-            daemon, new NoRemoteAgents(), lane, repoIdentity, GitRepository.ResolveMainRepoRoot,
+            daemon, remoteAgents, lane, repoIdentity, GitRepository.ResolveMainRepoRoot,
             () => machineId, profiles.Resolution.ServerUrl, time, sessions);
+        var wakeUpSource = new ServerWakeUpSource(config, profiles, ClientsFrom<SessionWakeUpsClient>(http));
+        var wakeUps = new PendingWakeUps(directory, wakeUpSource, time, WakeUpLane.SignIns(lane.Status, wakeUpSource.InvalidateAuthentication));
         var reconnect = new HostReconnect(daemon.Status, daemon.RestartLoopAsync, lane.Status, () => lane.RestartAsync(), Console.Error);
         var host = new IdeHost(
-            daemon, lane, sessions, directory, repoIdentity, GitRepository.ResolveMainRepoRoot, machineId, profiles.Resolution.ServerUrl,
-            reconnect.ReconnectAsync, time,
-            CapacitorVersion.Current());
+            daemon, lane, sessions, directory, WakeUpLane.WhileSignedIn(wakeUps.Changes, lane.Status), repoIdentity, GitRepository.ResolveMainRepoRoot, machineId,
+            profiles.Resolution.ServerUrl, reconnect.ReconnectAsync, time, CapacitorVersion.Current());
         var workContext = new ServerWorkContextSource(config, profiles, ClientsFrom<WorkContextClient>(http), time);
         var plans = new ServerPlanSource(config, profiles, ClientsFrom<SessionPlansClient>(http));
         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
@@ -70,8 +74,11 @@ public sealed class IdeCommand(
                 ("host", () => Close(host)),
                 ("work item reads", workContext.DisposeAsync),
                 ("plan reads", plans.DisposeAsync),
+                ("wake-ups", () => Close(wakeUps)),
+                ("wake-up reads", wakeUpSource.DisposeAsync),
                 ("agent directory", () => Close(directory)),
                 ("server sessions", () => Close(sessions)),
+                ("remote agents", () => Close(remoteAgents)),
                 ("server connection", lane.DisposeAsync),
                 ("daemon client", daemon.DisposeAsync),
             ], CloseBudget, time, Console.Error);

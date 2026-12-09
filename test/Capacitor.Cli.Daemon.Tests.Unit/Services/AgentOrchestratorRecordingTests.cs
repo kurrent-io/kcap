@@ -7,6 +7,7 @@ using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Pty;
 using Capacitor.Cli.Daemon.Services;
 using Capacitor.Cli.Daemon.Tests.Unit.Pty;
+using Capacitor.Cli.Recording;
 using Microsoft.Extensions.Logging.Abstractions;
 
 namespace Capacitor.Cli.Daemon.Tests.Unit.Services;
@@ -122,6 +123,20 @@ public class AgentOrchestratorRecordingTests {
 
         public string[] ClaimFiles => Directory.Exists(ClaimsDirectory) ? Directory.GetFiles(ClaimsDirectory, "*.claim") : [];
 
+        public string LaunchedSession => SessionIds.Canonical(Factory.Context!.PinnedSessionId)!;
+
+        /// <summary>The launched session's own transcript, as the recorder keys it.</summary>
+        public RecordingSource LaunchedSource =>
+            new(LaunchedSession, null, TranscriptOf(LaunchedSession, null), "claude", Factory.Context!.Worktree.Path);
+
+        public string[] InputLogFiles {
+            get {
+                var logs = Path.Combine(Config.Store.StateDirectory(Config.Name), "input-logs");
+
+                return Directory.Exists(logs) ? Directory.GetFiles(logs) : [];
+            }
+        }
+
         public LaunchAgentCommand Launch(string? resumeSession = null) =>
             new(AgentId: AgentId, Prompt: "do work", Model: "", Effort: null, RepoPath: Checkout, Tools: null, AttachmentIds: null, Vendor: "claude") {
                 ResumeSessionId = resumeSession,
@@ -155,16 +170,49 @@ public class AgentOrchestratorRecordingTests {
             }
             """);
 
+    /// <summary>A daemon on the <c>work</c> profile, under an active profile that excludes <paramref name="path"/>.</summary>
+    static Action<ConfigRoot> ActiveExcluding(string path) => root =>
+        File.WriteAllText(root.Path("config.json"), $$"""
+            {
+              "version": 2,
+              "active_profile": "personal",
+              "profiles": { "work": {}, "personal": { "excluded_paths": ["{{path.Replace("\\", "/")}}"] } },
+              "profile_bindings": {}
+            }
+            """);
+
     /// <summary>A list that excludes the checkout a source left behind ran in.</summary>
-    static Action<ConfigRoot> Excluding(string path) => root =>
+    static Action<ConfigRoot> Excluding(string path) => Lists("excluded_paths", path);
+
+    /// <summary>The active profile, with <paramref name="entries"/> its only list.</summary>
+    static Action<ConfigRoot> Lists(string list, params string[] entries) => root =>
         File.WriteAllText(root.Path("config.json"), $$"""
             {
               "version": 2,
               "active_profile": "default",
-              "profiles": { "default": { "excluded_paths": ["{{path.Replace("\\", "/")}}"] } },
+              "profiles": { "default": { "{{list}}": [{{string.Join(", ", entries.Select(entry => $"\"{entry.Replace("\\", "/")}\""))}}] } },
               "profile_bindings": {}
             }
             """);
+
+    /// <summary>The checkout as a repository whose origin is <paramref name="origin"/>, ahead of the fixture that uses it.</summary>
+    static GitRepo Repository(TempDir tmp, string origin) {
+        var repo = GitRepo.InitIn(tmp.CreateDir("checkout"));
+        repo.CreateFile("README.md", "widgets");
+        repo.CommitAll("initial");
+        repo.AddRemote(origin);
+
+        return repo;
+    }
+
+    /// <summary>An origin only git can place: the config's spelling names no owner, and git rewrites it to one that does.
+    /// The hook's detection asks git, and falls back to the config when git gives nothing.</summary>
+    static GitRepo RewrittenRepository(TempDir tmp) {
+        var repo = Repository(tmp, "gh:acme/widgets");
+        repo.Config("url.git@github.com:.insteadOf", "gh:");
+
+        return repo;
+    }
 
     /// <summary>A resume names the session ahead of its process, so nothing but this keeps it from recording again.</summary>
     [Test]
@@ -304,7 +352,7 @@ public class AgentOrchestratorRecordingTests {
 
         var session = SessionIds.Canonical(f.Factory.Context!.PinnedSessionId)!;
         var logs    = Path.Combine(f.Config.Store.StateDirectory(f.Config.Name), "input-logs");
-        var source  = new Capacitor.Cli.Recording.RecordingSource(session, null, f.TranscriptOf(session, null), "claude", f.Factory.Context.Worktree.Path);
+        var source  = new RecordingSource(session, null, f.TranscriptOf(session, null), "claude", f.Factory.Context.Worktree.Path);
 
         await Assert.That(f.Factory.Context.InputLog is not null).IsEqualTo(recording);
         await Assert.That(Directory.Exists(logs) && Directory.GetFiles(logs).Length > 0).IsEqualTo(recording);
@@ -505,33 +553,61 @@ public class AgentOrchestratorRecordingTests {
     }
 
     [Test]
-    public async Task A_launch_under_a_scoped_active_profile_takes_no_claim_on_a_daemon_of_another_profile() {
+    public async Task A_launch_under_an_active_profile_that_excludes_elsewhere_is_claimed_on_a_daemon_of_another_profile() {
         await using var f = new Fixture(Tmp, new StartingFactory(), profile: ScopedActiveProfile, daemonProfile: "work");
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+
+        await Assert.That(f.ClaimFiles).IsNotEmpty();
+        await WaitHarness.PollUntilAsync(() => f.Connections == 1);
+    }
+
+    /// <summary>The active profile is what the hook's gate reads, whichever profile the daemon runs on.</summary>
+    [Test]
+    public async Task A_launch_the_active_profile_excludes_takes_no_claim_on_a_daemon_of_another_profile() {
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: ActiveExcluding(Tmp.PathTo("checkout")), daemonProfile: "work");
 
         await f.Orch.HandleLaunchAgentForTest(f.Launch());
 
         await Assert.That(f.ClaimFiles).IsEmpty();
         await Assert.That(f.Connections).IsEqualTo(0);
+        await Assert.That(f.Factory.Context!.InputLog).IsNull();
     }
 
+    /// <summary>A restart decides a source as a launch does.</summary>
     [Test]
-    public async Task The_boot_under_a_scoped_active_profile_picks_nothing_up_on_a_daemon_of_another_profile() {
+    public async Task The_boot_picks_up_what_an_active_profile_puts_in_scope_on_a_daemon_of_another_profile() {
         await using var f = new Fixture(Tmp, new StartingFactory(), profile: ScopedActiveProfile, daemonProfile: "work");
         f.LeaveBehind(f.Checkout);
 
         await f.Orch.ResumeOnBootAsync(CancellationToken.None).WithinDeadlineAsync("the boot's resumes");
 
-        await Assert.That(f.Connections).IsEqualTo(0);
+        await Assert.That(f.Connections).IsEqualTo(1);
+        await Assert.That(f.MarkedForImport).IsFalse();
     }
 
-    /// <summary>In scope with no agent back: the tail has no other way home.</summary>
     [Test]
-    public async Task The_boot_marks_an_in_scope_tail_for_import_under_a_scoped_profile() {
+    public async Task The_boot_picks_up_what_a_path_list_puts_in_scope() {
         await using var f = new Fixture(Tmp, new StartingFactory(), profile: ScopedProfile);
         f.LeaveBehind(f.Checkout);
 
         await f.Orch.ResumeOnBootAsync(CancellationToken.None).WithinDeadlineAsync("the boot's resumes");
 
+        await Assert.That(f.Connections).IsEqualTo(1);
+        await Assert.That(f.MarkedForImport).IsFalse();
+    }
+
+    /// <summary>Left to a hook that isn't coming, with no agent back: the tail has no other way home. A repository git
+    /// names no remote for is one the hook's detection may still place.</summary>
+    [Test]
+    public async Task The_boot_marks_a_tail_it_leaves_to_the_hook_for_import() {
+        string checkout = GitRepo.InitIn(Tmp.CreateDir("no-origin"));
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: Lists("excluded_repos", "acme/secrets"));
+        f.LeaveBehind(checkout);
+
+        await f.Orch.ResumeOnBootAsync(CancellationToken.None).WithinDeadlineAsync("the boot's resumes");
+
+        await Assert.That(f.Connections).IsEqualTo(0);
         await Assert.That(f.MarkedForImport).IsTrue();
     }
 
@@ -552,15 +628,7 @@ public class AgentOrchestratorRecordingTests {
     [Test]
     public async Task The_boot_marks_nothing_the_active_profile_excludes_on_a_daemon_of_another_profile() {
         string excluded = Tmp.CreateDir("excluded");
-        await using var f = new Fixture(Tmp, new StartingFactory(), daemonProfile: "work", profile: root =>
-            File.WriteAllText(root.Path("config.json"), $$"""
-                {
-                  "version": 2,
-                  "active_profile": "personal",
-                  "profiles": { "work": {}, "personal": { "excluded_paths": ["{{excluded.Replace("\\", "/")}}"] } },
-                  "profile_bindings": {}
-                }
-                """));
+        await using var f = new Fixture(Tmp, new StartingFactory(), daemonProfile: "work", profile: ActiveExcluding(excluded));
         f.LeaveBehind(excluded);
 
         await f.Orch.ResumeOnBootAsync(CancellationToken.None).WithinDeadlineAsync("the boot's resumes");
@@ -582,46 +650,155 @@ public class AgentOrchestratorRecordingTests {
         await Assert.That(f.ClaimFiles).IsEmpty();
     }
 
-    /// <summary>The daemon takes a session ahead of its hooks only where no hook could refuse it: with an exclusion
-    /// configured, this claim would upload a transcript the hook's gate keeps a watcher from ever seeing.</summary>
+    /// <summary>A path list settles at launch, so a session it puts in scope is taken ahead of its hooks and stamped.</summary>
     [Test]
-    public async Task A_launch_under_a_profile_that_scopes_capture_takes_no_claim() {
+    public async Task A_launch_under_a_path_list_that_excludes_elsewhere_is_claimed_with_an_input_log() {
         await using var f = new Fixture(Tmp, new StartingFactory(), profile: ScopedProfile);
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+        await WaitHarness.PollUntilAsync(() => f.Transport.Connects == 1);
+
+        await Assert.That(f.ClaimFiles).IsNotEmpty();
+        await Assert.That(f.Recorder.StamperFor(f.LaunchedSource) is InputLogStamper).IsTrue();
+    }
+
+    /// <summary>A claim here would upload a transcript the hook's gate keeps a watcher from ever seeing.</summary>
+    [Test]
+    public async Task A_launch_inside_an_excluded_path_takes_no_claim_and_no_input_log() {
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: Excluding(Tmp.PathTo("checkout")));
 
         await f.Orch.HandleLaunchAgentForTest(f.Launch());
 
         await Assert.That(f.ClaimFiles).IsEmpty();
         await Assert.That(f.Connections).IsEqualTo(0);
+        await Assert.That(f.Factory.Context!.InputLog).IsNull();
+        await Assert.That(f.InputLogFiles).IsEmpty();
     }
 
     [Test]
-    public async Task A_launch_under_a_profile_it_cannot_read_takes_no_claim() {
+    public async Task A_launch_inside_an_allowed_path_is_claimed() {
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: Lists("allowed_paths", Tmp.PathTo("checkout")));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+
+        await Assert.That(f.ClaimFiles).IsNotEmpty();
+        await WaitHarness.PollUntilAsync(() => f.Connections == 1);
+    }
+
+    /// <summary>The hook matches the keys the checkout's config gives as the daemon does, whatever its detection finds.</summary>
+    [Test]
+    public async Task A_launch_in_a_repository_the_deny_list_names_takes_no_claim() {
+        using var repo = Repository(Tmp, "git@github.com:acme/widgets.git");
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: Lists("excluded_repos", "acme/widgets"));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+
+        await Assert.That(f.ClaimFiles).IsEmpty();
+        await Assert.That(f.Factory.Context!.InputLog).IsNull();
+    }
+
+    [Test]
+    public async Task A_launch_in_a_repository_the_allowlist_names_is_claimed() {
+        using var repo = Repository(Tmp, "git@github.com:acme/widgets.git");
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: Lists("allowed_repos", "acme/widgets"));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+
+        await Assert.That(f.ClaimFiles).IsNotEmpty();
+        await WaitHarness.PollUntilAsync(() => f.Connections == 1);
+    }
+
+    [Test]
+    public async Task A_launch_in_a_repository_the_deny_list_does_not_name_is_claimed() {
+        using var repo = Repository(Tmp, "git@github.com:acme/widgets.git");
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: Lists("excluded_repos", "acme/secrets"));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+
+        await Assert.That(f.ClaimFiles).IsNotEmpty();
+        await WaitHarness.PollUntilAsync(() => f.Connections == 1);
+    }
+
+    /// <summary>Whether the hook's gate admits it turns on what the hook's git says, so the daemon takes nothing ahead of
+    /// the hook, and keeps the log its messages go to for the hand-over.</summary>
+    [Test]
+    public async Task A_launch_only_the_hooks_detection_can_place_is_left_to_the_hook() {
+        using var repo = RewrittenRepository(Tmp);
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: Lists("allowed_repos", "acme/widgets"));
+
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+
+        await Assert.That(f.ClaimFiles).IsEmpty();
+        await Assert.That(f.Connections).IsEqualTo(0);
+        await Assert.That(f.Factory.Context!.InputLog).IsNotNull();
+    }
+
+    [Test]
+    public async Task A_session_left_to_the_hook_is_stamped_once_the_hook_hands_it_over() {
+        using var repo = RewrittenRepository(Tmp);
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: Lists("allowed_repos", "acme/widgets"));
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+
+        var reply = await HandOverAsync(f, Handed(f, session: f.LaunchedSession, subagent: null));
+
+        await Assert.That(reply.Text).IsEqualTo(RecordingIpc.Recording);
+        await Assert.That(f.Recorder.StamperFor(f.LaunchedSource) is InputLogStamper).IsTrue();
+    }
+
+    /// <summary>The hook refused it, or recorded it with a watcher, so nothing stamps from the log.</summary>
+    [Test]
+    public async Task A_session_left_to_the_hook_that_never_hands_it_over_keeps_no_input_log() {
+        using var repo = RewrittenRepository(Tmp);
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: Lists("allowed_repos", "acme/widgets"));
+        await f.Orch.HandleLaunchAgentForTest(f.Launch());
+        await Assert.That(f.InputLogFiles).IsNotEmpty();
+
+        f.Factory.Runtime!.ExitGate.SetResult();
+
+        await WaitHarness.PollUntilAsync(() => f.InputLogFiles.Length == 0);
+    }
+
+    /// <summary>Unknown lists are not absent lists, so the hook decides.</summary>
+    [Test]
+    public async Task A_launch_under_a_profile_it_cannot_read_is_left_to_the_hook() {
         await using var f = new Fixture(Tmp, new StartingFactory(), profile: UnreadableProfile);
 
         await f.Orch.HandleLaunchAgentForTest(f.Launch());
 
         await Assert.That(f.ClaimFiles).IsEmpty();
         await Assert.That(f.Connections).IsEqualTo(0);
+        await Assert.That(f.Factory.Context!.InputLog).IsNotNull();
     }
 
     [Test]
-    public async Task A_resume_under_a_profile_that_scopes_capture_takes_no_claim() {
+    public async Task A_resume_under_a_path_list_that_excludes_elsewhere_is_claimed() {
         await using var f = new Fixture(Tmp, new StartingFactory(), profile: ScopedProfile);
 
         await f.Orch.HandleLaunchAgentForTest(f.Launch(resumeSession: Resumed));
 
-        await Assert.That(f.ClaimFiles).IsEmpty();
-        await Assert.That(f.Connections).IsEqualTo(0);
+        await Assert.That(f.ClaimFiles).IsNotEmpty();
+        await WaitHarness.PollUntilAsync(() => f.Connections == 1);
     }
 
     [Test]
-    public async Task A_local_spawn_under_a_profile_that_scopes_capture_takes_no_claim() {
-        await using var f = new Fixture(Tmp, new StartingFactory(), profile: ScopedProfile, localSession: Resumed);
+    public async Task A_local_spawn_under_a_path_list_that_excludes_elsewhere_is_claimed() {
+        var pty = new ClaimReadingPty();
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: ScopedProfile, pty: pty, localSession: Resumed);
+        pty.Read = () => f.Claims.Read(SessionIds.Canonical(Resumed)!);
+
+        await SpawnLocallyAsync(f);
+
+        await Assert.That(pty.AtSpawn).IsEqualTo(RecorderClaimState.DaemonFresh);
+    }
+
+    [Test]
+    public async Task A_local_spawn_inside_an_excluded_path_takes_no_claim() {
+        await using var f = new Fixture(Tmp, new StartingFactory(), profile: Excluding(Tmp.PathTo("checkout")), localSession: Resumed);
 
         await SpawnLocallyAsync(f);
 
         await Assert.That(f.ClaimFiles).IsEmpty();
-        await Assert.That(f.Connections).IsEqualTo(0);
+        await Assert.That(f.InputLogFiles).IsEmpty();
     }
 
     /// <summary>The hook's gate has passed by the time it hands a source over, which is how a scoped profile records.</summary>
@@ -635,8 +812,9 @@ public class AgentOrchestratorRecordingTests {
         await Assert.That(reply.Text).IsEqualTo(RecordingIpc.Recording);
     }
 
+    /// <summary>A source with no working directory is one no list can place.</summary>
     [Test]
-    public async Task The_boot_under_a_profile_that_scopes_capture_picks_nothing_up() {
+    public async Task The_boot_under_a_profile_that_scopes_capture_picks_up_no_source_without_a_directory() {
         await using var f = new Fixture(Tmp, new StartingFactory(), profile: ScopedProfile);
         var left = new RecordedSource("gone", "fedcba9876543210fedcba9876543210", null, Tmp.CreateFile("left.jsonl", ""), "claude", null, false);
         new RecordedSourceList(f.Config.Store.StateDirectory(f.Config.Name), NullLogger.Instance).TryAdd(left);

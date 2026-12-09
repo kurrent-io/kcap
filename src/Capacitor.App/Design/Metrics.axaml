@@ -8,10 +8,19 @@
     <Thickness x:Key="KcapSystemCardPadding">12,7</Thickness>
     <Thickness x:Key="KcapTranscriptGap">0,8,0,12</Thickness>
     <Thickness x:Key="KcapUserTurnPadding">14,11</Thickness>
-    <Thickness x:Key="KcapComposerPadding">13,8,13,12</Thickness>
+    <Thickness x:Key="KcapComposerPadding">8</Thickness>
     <Thickness x:Key="KcapSessionRowPadding">8,6</Thickness>
     <x:Int32 x:Key="KcapReadingLayout">0</x:Int32>
     <x:Double x:Key="KcapTranscriptSelectionOpacity">0.20</x:Double>
     <CornerRadius x:Key="KcapControlRadius">8</CornerRadius>
     <CornerRadius x:Key="KcapChatCardRadius">10</CornerRadius>
+    <!-- Concentric composer geometry: innerRadius = outerRadius - padding. -->
+    <CornerRadius x:Key="KcapComposerRadius">14</CornerRadius>
+    <CornerRadius x:Key="KcapComposerInnerRadius">6</CornerRadius>
+    <CornerRadius x:Key="KcapComposerSplitLeftRadius">6,0,0,6</CornerRadius>
+    <CornerRadius x:Key="KcapComposerSplitRightRadius">0,6,6,0</CornerRadius>
+    <CornerRadius x:Key="KcapModernComposerRadius">16</CornerRadius>
+    <CornerRadius x:Key="KcapModernComposerInnerRadius">8</CornerRadius>
+    <CornerRadius x:Key="KcapModernComposerSplitLeftRadius">8,0,0,8</CornerRadius>
+    <CornerRadius x:Key="KcapModernComposerSplitRightRadius">0,8,8,0</CornerRadius>
 </ResourceDictionary>
