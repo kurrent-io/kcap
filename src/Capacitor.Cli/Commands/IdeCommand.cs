@@ -1,5 +1,3 @@
-using System.Reactive;
-using System.Reactive.Linq;
 using System.Text;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
@@ -54,7 +52,7 @@ public sealed class IdeCommand(
             daemon, remoteAgents, lane, repoIdentity, GitRepository.ResolveMainRepoRoot,
             () => machineId, profiles.Resolution.ServerUrl, time, sessions);
         var wakeUpSource = new ServerWakeUpSource(config, profiles, ClientsFrom<SessionWakeUpsClient>(http));
-        var wakeUps = new PendingWakeUps(directory, wakeUpSource, time, SignIns(lane.Status, wakeUpSource));
+        var wakeUps = new PendingWakeUps(directory, wakeUpSource, time, WakeUpSignIns.Of(lane.Status, wakeUpSource.InvalidateAuthentication));
         var reconnect = new HostReconnect(daemon.Status, daemon.RestartLoopAsync, lane.Status, () => lane.RestartAsync(), Console.Error);
         var host = new IdeHost(
             daemon, lane, sessions, directory, wakeUps.Changes, repoIdentity, GitRepository.ResolveMainRepoRoot, machineId,
@@ -100,19 +98,6 @@ public sealed class IdeCommand(
 
             return (client, status);
         };
-
-    /// <summary>A connect after a sign-out: the store reads again, under the new credential, the wake-ups it stopped
-    /// reading while signed out or while the server had them switched off.</summary>
-    static IObservable<Unit> SignIns(IObservable<ServerLaneStatus> lane, ServerWakeUpSource source) =>
-        lane.Select(status => status.State)
-            .DistinctUntilChanged()
-            .Buffer(2, 1)
-            .Where(states => states is [ServerLaneState.SignedOut, ServerLaneState.Connected])
-            .Select(_ => {
-                source.InvalidateAuthentication();
-
-                return Unit.Default;
-            });
 
     static ValueTask Close(IDisposable disposable) {
         disposable.Dispose();
