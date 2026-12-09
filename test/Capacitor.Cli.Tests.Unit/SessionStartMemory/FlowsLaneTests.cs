@@ -106,6 +106,15 @@ public class FlowsLaneTests {
         await Assert.That(result.Fragment).IsEqualTo(SessionStartFlowsLane.BuildFragment(JsonNode.Parse(Catalog)));
     }
 
+    [Test]
+    public async Task Forgetting_a_server_forgets_its_wake_up_answer_too() {
+        Cache.WriteWakeUps("https://example.test", true);
+
+        Cache.Forget("https://example.test");
+
+        await Assert.That(Cache.ReadWakeUps("https://example.test")).IsNull();
+    }
+
     /// <summary>The probe has its own deadline: a stalled one leaves the catalogue to the last answer rather than
     /// holding it for the whole lane's budget.</summary>
     [Test]

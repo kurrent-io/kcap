@@ -64,6 +64,7 @@ internal sealed class SessionStartFlowsCatalogCache(string root) {
     public void Forget(string baseUrl) {
         try {
             File.Delete(PathFor(baseUrl));
+            File.Delete(PathFor(baseUrl, ".wakeups"));
         } catch (DirectoryNotFoundException) {
             // No cache was ever written.
         }
