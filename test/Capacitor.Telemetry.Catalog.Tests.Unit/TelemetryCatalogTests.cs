@@ -49,12 +49,23 @@ public partial class TelemetryCatalogTests {
     [Test]
     public async Task Every_shared_property_the_cli_stamps_is_declared() {
         string[] stamped = [
-            "source", "app_version", "build_channel", "os", "os_major", "arch", "edition", "logged_in", "is_ci", "is_headless",
+            "source", "app_version", "build_channel", "os", "os_major", "arch", "edition", "logged_in", "is_ci", "is_headless", "install_id",
             "org", "join_id", "site_variant", "web_device_id_capacitor", "web_device_id_www",
         ];
 
         await Assert.That(stamped.Except(TelemetryCatalog.Current.Shared.Select(p => p.Name))).IsEmpty();
     }
+
+    [Test]
+    public async Task Install_id_is_a_shared_32_hex_id() {
+        var spec = TelemetryCatalog.Current.Shared.Single(p => p.Name == "install_id");
+
+        await Assert.That(spec.Kind).IsEqualTo(PropertyKind.Id);
+        await Assert.That(spec.Pattern).IsEqualTo("^[0-9a-f]{32}$");
+    }
+
+    [Test]
+    public async Task The_version_differs_from_the_phones() => await Assert.That(TelemetryCatalog.Version).IsEqualTo("cli.1");
 
     [Test]
     [Arguments(0, "lt_1s")]

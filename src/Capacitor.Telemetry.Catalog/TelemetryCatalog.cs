@@ -5,6 +5,9 @@ namespace Capacitor.Telemetry.Catalog;
 
 /// <summary>Every event and property the payload may carry. Anything it does not declare is dropped before sending.</summary>
 public sealed class TelemetryCatalog(IReadOnlyList<PropertySpec> shared, IReadOnlyList<EventSpec> events) {
+    /// <summary>What a server's analytics config names when it accepts relayed CLI and desktop events; the phone's catalog is "1".</summary>
+    public const string Version = "cli.1";
+
     const string WebDeviceId = "^[A-Za-z0-9_-]{1,64}$";
 
     public static TelemetryCatalog Current { get; } = new(
@@ -20,6 +23,8 @@ public sealed class TelemetryCatalog(IReadOnlyList<PropertySpec> shared, IReadOn
             new("logged_in", PropertyKind.Bool, Description: "Whether the client holds a token for its server."),
             new("is_ci", PropertyKind.Bool, Description: "Whether the client runs in CI."),
             new("is_headless", PropertyKind.Bool, Description: "Whether the client runs without a display."),
+            new("install_id", PropertyKind.Id, Pattern: "^[0-9a-f]{32}$",
+                Description: "A stable random id per machine and config directory; never reset."),
             new("org", PropertyKind.Id, Pattern: "^[a-z0-9][a-z0-9-]{0,62}$",
                 Description: "The tenant slug of a *.kcap.ai server, also sent as the organization group."),
             new("join_id", PropertyKind.Id, Pattern: "^[0-9a-f]{32}$",
