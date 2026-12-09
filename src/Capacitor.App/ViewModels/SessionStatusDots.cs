@@ -45,10 +45,7 @@ public static class SessionStatusDots {
 
     public const string ParkedNextStep = "The flow resumes it for the next round.";
 
-    /// First match wins, so two surfaces cannot draw different marks for the same facts.
     /// <paramref name="usageLimitSummary"/> is set only for a question the user must answer.
-    /// <paramref name="stale"/> is the server's idle flag, which outranks only the bare "Running" that
-    /// claims nothing about the turn: anything the daemon actually reported is still shown.
     public static AgentStatusPresentation Present(
             string status, bool? awaitingInput, bool waitsOnUser, int? liveSubagents, bool pending,
             string? usageLimitSummary, string? launchStage, string? elapsed,
@@ -56,21 +53,8 @@ public static class SessionStatusDots {
             string? model = null, string? harness = null, bool ended = false, int liveCommands = 0,
             bool terminalDialog = false, string? interruption = null, string? agentId = null,
             bool turnAttested = false, string? wakeUp = null, bool stale = false) {
-        var kind =
-            status == "Failed" ? AgentStatusKind.Failed
-            // Nothing else the row says can be acted on while no daemon runs it.
-            : status == AgentRow.DaemonDownStatus ? AgentStatusKind.DaemonDown
-            : answerExpected ? AgentStatusKind.Answer
-            : pending || usageLimitSummary is not null || terminalDialog ? AgentStatusKind.NeedsYou
-            : status == "Interrupted" ? AgentStatusKind.Interrupted
-            : status == "Starting" ? AgentStatusKind.Starting
-            : status == "Resuming" ? AgentStatusKind.Resuming
-            : AgentAttention.IsWorking(status, awaitingInput) ? AgentStatusKind.Working
-            : waitsOnUser || status == "Idle" ? AgentStatusKind.Idle
-            : status == AgentRow.ParkedStatus ? AgentStatusKind.Parked
-            : stale && status == "Running" ? AgentStatusKind.Stale
-            : status == "Completed" ? AgentStatusKind.Done
-            : AgentStatusKind.Other;
+        var kind = AgentAttention.KindOf(
+            status, awaitingInput, waitsOnUser, pending, answerExpected, usageLimitSummary is not null, terminalDialog, stale);
         var label = kind switch {
             AgentStatusKind.Failed      => "Failed",
             AgentStatusKind.DaemonDown  => "Daemon not running",

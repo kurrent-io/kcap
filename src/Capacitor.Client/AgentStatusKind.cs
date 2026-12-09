@@ -1,4 +1,4 @@
-namespace Capacitor.App.ViewModels;
+namespace Capacitor.Client;
 
 /// One session status. Earlier values outrank later ones: a row resolves to exactly one of these.
 public enum AgentStatusKind {

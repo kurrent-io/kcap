@@ -47,6 +47,23 @@ public class AgentAttentionTests {
         await Assert.That(AgentAttention.NeedsAttention(Row(awaiting: false) with { UsageLimit = notice })).IsFalse();
     }
 
+    /// Each fact outranks every one below it, so a row resolves to the first that holds.
+    [Test]
+    public async Task The_first_kind_that_holds_wins() {
+        var dialog = new TerminalDialogDto("Trust this MCP server?", "", ["Yes", "No"], 0, "");
+        var row = Row(awaiting: true) with { TerminalDialog = dialog, IsStale = true };
+
+        await Assert.That(AgentAttention.KindOf(row with { Status = "Failed" }, pending: true, answerExpected: true)).IsEqualTo(AgentStatusKind.Failed);
+        await Assert.That(AgentAttention.KindOf(row with { Status = AgentRow.DaemonDownStatus }, answerExpected: true)).IsEqualTo(AgentStatusKind.DaemonDown);
+        await Assert.That(AgentAttention.KindOf(row, pending: true, answerExpected: true)).IsEqualTo(AgentStatusKind.Answer);
+        await Assert.That(AgentAttention.KindOf(row)).IsEqualTo(AgentStatusKind.NeedsYou);
+        await Assert.That(AgentAttention.KindOf(row with { TerminalDialog = null })).IsEqualTo(AgentStatusKind.Idle);
+        await Assert.That(AgentAttention.KindOf(row with { TerminalDialog = null, AwaitingInput = false })).IsEqualTo(AgentStatusKind.Working);
+        await Assert.That(AgentAttention.KindOf(row with { TerminalDialog = null, AwaitingInput = null })).IsEqualTo(AgentStatusKind.Stale);
+        await Assert.That(AgentAttention.KindOf(row with { TerminalDialog = null, AwaitingInput = null, IsStale = false }))
+            .IsEqualTo(AgentStatusKind.Other);
+    }
+
     [Test]
     public async Task A_terminal_dialog_needs_attention() {
         var row = Row(awaiting: false) with { TerminalDialog = new("Trust this MCP server?", "", ["Yes", "No"], 0, "") };
