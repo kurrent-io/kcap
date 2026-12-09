@@ -11,6 +11,9 @@ internal static class AcpPrReviewMcp {
     internal static AcpMcpServerSpec? Build(RuntimeStartContext ctx, LaunchIdentity identity) {
         if (ctx is not { IsReview: true, IsReviewFlow: false, Review: { } review }) return null;
 
+        if (string.IsNullOrWhiteSpace(ctx.CapacitorPath))
+            throw new InvalidOperationException("pr_review_launch_context_incomplete: a hosted PR review needs a kcap path to run kcap-review.");
+
         var server = ReviewLaunchBuilder.McpServer(ctx.CapacitorPath, ctx.ServerUrl ?? "", review.Owner, review.Repo, review.PrNumber);
 
         return new AcpMcpServerSpec(

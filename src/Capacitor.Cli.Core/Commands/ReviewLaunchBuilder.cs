@@ -15,6 +15,24 @@ public static class ReviewLaunchBuilder {
     /// <summary>The name the review MCP server is registered under, which its tools' names carry.</summary>
     public const string McpServerName = "kcap-review";
 
+    /// <summary>Binds a <c>kcap mcp review</c> started without PR arguments to one PR, as
+    /// <c>owner/repo#number</c>: a harness that runs kcap-review from the user's own config passes it on.</summary>
+    public const string BoundPrEnvVar = "KCAP_REVIEW_PR";
+
+    public static string BoundPr(string owner, string repo, int prNumber) =>
+        $"{owner}/{repo}#{prNumber.ToString(CultureInfo.InvariantCulture)}";
+
+    public static bool TryParseBoundPr(string? value, out string owner, out string repo, out int prNumber) {
+        owner = repo = "";
+        prNumber = 0;
+
+        if (value?.Split('#') is not [var slug, var number] || slug.Split('/') is not [{ Length: > 0 } o, { Length: > 0 } r]) return false;
+        if (!int.TryParse(number, NumberStyles.None, CultureInfo.InvariantCulture, out prNumber) || prNumber <= 0) return false;
+
+        (owner, repo) = (o, r);
+        return true;
+    }
+
     public record ReviewMcpServer(string Command, string[] Args, IReadOnlyDictionary<string, string> Env);
 
     /// <param name="SystemPrompt">The role for a person's own session that asks about the PR.</param>

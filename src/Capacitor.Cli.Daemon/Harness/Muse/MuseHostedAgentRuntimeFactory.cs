@@ -286,9 +286,16 @@ internal sealed partial class MuseHostedAgentRuntimeFactory : IHostedAgentRuntim
             : Guid.TryParse(resume, out var id) ? id.ToString("D")
             : throw new InvalidOperationException($"muse_resume_session_invalid: '{resume}' is not a Muse session id.");
 
-        if (!ctx.IsReviewFlow)
-            return new MuseLaunchPlan(false, ":ask-me", "onRequest", null, ctx.ResumeSessionId is null ? null : minted,
+        if (!ctx.IsReviewFlow) {
+            // Muse refuses a session server named like one of the user's, so the PR-bound copy goes under its
+            // underscored key beside the user's unbound kcap-review.
+            var prReview = AcpPrReviewMcp.Build(ctx, LaunchIdentity.ForLaunch(aliasResultChannel: false)) is { } review
+                ? RenderMcpServers([review], NonDefaultConfigDir(config), mode: "optional")
+                : null;
+
+            return new MuseLaunchPlan(false, ":ask-me", "onRequest", prReview, ctx.ResumeSessionId is null ? null : minted,
                 FrozenSet<string>.Empty, minted);
+        }
 
         // session/resume carries no permission profile, approval mode or MCP servers, so nothing would
         // re-apply the reviewer's posture to a resumed session.
@@ -320,13 +327,13 @@ internal sealed partial class MuseHostedAgentRuntimeFactory : IHostedAgentRuntim
 
         // Under denyUnmatched Muse resolves an MCP approval by policy before the daemon can answer it,
         // so the result channel could never be allowed; the daemon decides every approval itself.
-        return new MuseLaunchPlan(true, ":read-only", "onRequest", RenderMcpServers(servers, NonDefaultConfigDir(config)),
+        return new MuseLaunchPlan(true, ":read-only", "onRequest", RenderMcpServers(servers, NonDefaultConfigDir(config), mode: "required"),
             null, MuseUnattendedApprovals.AdmittedFor(servers, identity), minted);
     }
 
-    /// <summary>Each server under <see cref="MuseUnattendedApprovals.ServerKey"/>, <c>required</c> so a
-    /// reviewer that cannot reach its result channel fails at start instead of never reporting.</summary>
-    static JsonObject RenderMcpServers(IReadOnlyList<AcpMcpServerSpec> servers, string? configDir) {
+    /// <summary>Each server under <see cref="MuseUnattendedApprovals.ServerKey"/>. A reviewer's are <c>required</c>, so
+    /// one that cannot reach its result channel fails at start instead of never reporting.</summary>
+    static JsonObject RenderMcpServers(IReadOnlyList<AcpMcpServerSpec> servers, string? configDir, string mode) {
         var rendered = new JsonObject();
 
         foreach (var server in servers) {
@@ -339,7 +346,7 @@ internal sealed partial class MuseHostedAgentRuntimeFactory : IHostedAgentRuntim
                 ["command"]   = server.Command,
                 ["args"]      = new JsonArray(server.Args.Select(a => (JsonNode?)JsonValue.Create(a)).ToArray()),
                 ["env"]       = env,
-                ["mode"]      = "required",
+                ["mode"]      = mode,
             };
         }
 

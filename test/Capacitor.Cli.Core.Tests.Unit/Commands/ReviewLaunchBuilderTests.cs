@@ -4,6 +4,27 @@ namespace Capacitor.Cli.Core.Tests.Unit.Commands;
 
 public class ReviewLaunchBuilderTests {
     [Test]
+    public async Task A_bound_pr_reads_back_as_written() {
+        var parsed = ReviewLaunchBuilder.TryParseBoundPr(ReviewLaunchBuilder.BoundPr("acme", "widgets", 42), out var owner, out var repo, out var pr);
+
+        await Assert.That(parsed).IsTrue();
+        await Assert.That((owner, repo, pr)).IsEqualTo(("acme", "widgets", 42));
+    }
+
+    [Test]
+    [Arguments(null)]
+    [Arguments("")]
+    [Arguments("acme/widgets")]
+    [Arguments("acme#42")]
+    [Arguments("acme/widgets/x#42")]
+    [Arguments("/widgets#42")]
+    [Arguments("acme/widgets#0")]
+    [Arguments("acme/widgets#-1")]
+    [Arguments("acme/widgets#4#2")]
+    public async Task A_malformed_bound_pr_is_ignored(string? value) =>
+        await Assert.That(ReviewLaunchBuilder.TryParseBoundPr(value, out _, out _, out _)).IsFalse();
+
+    [Test]
     public async Task Claude_writes_mcp_config_file_and_populates_descriptor() {
         var launch = await ReviewLaunchBuilder.BuildAsync(
             vendor: "claude", cliPath: "/opt/kcap", baseUrl: "https://srv",

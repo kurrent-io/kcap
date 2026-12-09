@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text;
 using Capacitor.Cli.Core.Acp;
+using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Pi;
@@ -14,8 +15,8 @@ namespace Capacitor.Cli.Daemon.Harness.Pi;
 
 /// <summary>
 /// <see cref="IHostedAgentRuntimeFactory"/> for Pi's CLI (<c>pi --mode rpc</c>) over the long-lived
-/// <see cref="PiRpcHostedAgentRuntime"/>, as an interactive hosted agent and an unattended reviewer. A
-/// PR review and a borrowed workspace are refused.
+/// <see cref="PiRpcHostedAgentRuntime"/>, as an interactive hosted agent (a PR review among them) and an
+/// unattended reviewer. A borrowed workspace is refused.
 /// <para>Every launch carries <c>KCAP_PI_PURE=1</c> (<see cref="PiLaunchEnvironment.Apply"/>): kcap's
 /// global Pi extension loads in every <c>pi</c> process and would capture the session a second time.</para>
 /// <para>A reviewer keeps the daemon's <c>HOME</c>, so its result channel authenticates from the
@@ -427,6 +428,10 @@ internal sealed partial class PiRpcHostedAgentRuntimeFactory(
         if (reviewer is not null) PiLaunchEnvironment.ApplyReviewer(psi.Environment, reviewer.Manifest);
 
         if (!string.IsNullOrEmpty(ctx.ServerUrl)) psi.Environment[ProfileOverrides.UrlVar] = ctx.ServerUrl;
+
+        // kcap's Pi bridge starts kcap-review from the user's install, unbound, with this process's env.
+        if (ctx is { IsReview: true, IsReviewFlow: false, Review: { } review })
+            psi.Environment[ReviewLaunchBuilder.BoundPrEnvVar] = ReviewLaunchBuilder.BoundPr(review.Owner, review.Repo, review.PrNumber);
 
         psi.Environment[HostedAgent.AgentIdVar] = ctx.AgentId;
         HostedLaunchMarkers.Apply(psi.Environment, ctx);

@@ -622,6 +622,10 @@ switch (command) {
                     return await Run<McpReviewServer>().RunAsync(mcpOwner, mcpRepo, mcpPrNum);
                 }
 
+                if (Capacitor.Cli.Core.Commands.ReviewLaunchBuilder.TryParseBoundPr(Environment.GetEnvironmentVariable(Capacitor.Cli.Core.Commands.ReviewLaunchBuilder.BoundPrEnvVar),
+                        out var boundOwner, out var boundRepo, out var boundPr))
+                    return await Run<McpReviewServer>().RunAsync(boundOwner, boundRepo, boundPr);
+
                 // No args — auto-detect from git
                 return await Run<McpReviewServer>().RunAutoAsync();
             }
