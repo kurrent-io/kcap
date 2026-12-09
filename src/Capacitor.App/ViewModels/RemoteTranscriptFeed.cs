@@ -19,7 +19,7 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     /// Events in the seed and in each older page.
     internal const int Window = 300;
     /// The server's cap on one page.
-    const int MaxPage = 1000;
+    internal const int MaxPage = 1000;
     /// Corrections one page may take for events aging out while it is asked for, before its gap is accepted.
     const int MaxRealignments = 3;
 
@@ -126,6 +126,9 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
 
     /// Older lines fetched that the pane has not taken yet.
     internal bool HasUndrainedOlder { get { lock (_lock) return _older.Count > 0; } }
+
+    /// Earlier events few enough for the reader to take right after the seed, so a short session opens whole.
+    internal int ReadsAheadWithin { get; init; } = MaxPage;
 
     internal Task? PendingRunForTesting { get; private set; }
     internal Task? PendingOlderForTesting { get; private set; }

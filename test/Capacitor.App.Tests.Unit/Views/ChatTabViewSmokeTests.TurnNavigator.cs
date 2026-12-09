@@ -680,7 +680,7 @@ public partial class ChatTabViewSmokeTests {
         var chat = new ChatTabViewModel("remote", AgentOrigin.Remote,
             Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "s1")), Observable.Return<string[]?>(null),
             new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }),
+            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }) { ReadsAheadWithin = 0 },
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
         var view = new ChatTabView { DataContext = chat };
         var window = new Window { Content = view, Width = 800, Height = 600 };
@@ -697,7 +697,7 @@ public partial class ChatTabViewSmokeTests {
             var list = TurnOutline(navigator);
             await Assert.That(server.RequestCount).IsEqualTo(baseline);
             await Assert.That(list.Items.OfType<ChatTurnOutlineEntry>().First(entry => entry.Destination is not null).Title).IsEqualTo("Continued turn");
-            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("Latest 10 turns · Earlier history not loaded");
+            await Assert.That(navigator.FindControl<TextBlock>("HistoryStatus")!.Text).IsEqualTo("Latest 10 turns · Earlier turns not loaded");
             window.KeyPressQwerty(PhysicalKey.Home, RawInputModifiers.None);
             window.KeyPressQwerty(PhysicalKey.ArrowUp, RawInputModifiers.None);
             await Assert.That(((ChatTurnOutlineEntry)list.SelectedItem!).LoadsEarlier).IsTrue();
@@ -771,7 +771,7 @@ public partial class ChatTabViewSmokeTests {
             window.MouseMove(map.TranslatePoint(new Point(map.Bounds.Width / 2, map.Bounds.Height * 0.2), window)!.Value);
             Frames(2);
             await Assert.That(navigator.FindControl<Border>("TurnPeek")!.IsEffectivelyVisible).IsTrue();
-            await Assert.That(navigator.FindControl<TextBlock>("PeekTitle")!.Text).IsEqualTo("Earlier history");
+            await Assert.That(navigator.FindControl<TextBlock>("PeekTitle")!.Text).IsEqualTo("Earlier turns");
             await Assert.That(server.Requests.Count).IsEqualTo(1);
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             server.Gate = () => release.Task;

@@ -313,7 +313,7 @@ public partial class ChatTabViewSmokeTests {
         var chat = new ChatTabViewModel("agent", AgentOrigin.Remote,
             Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "session")), Observable.Return<string[]?>(null),
             new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, window: 100),
+            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, window: 100) { ReadsAheadWithin = 0 },
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), readingPositions: positions);
         var view = new ChatTabView { DataContext = chat };
         var window = new Window { Content = view, Width = 900, Height = 600 };

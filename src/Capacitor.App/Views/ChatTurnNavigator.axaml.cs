@@ -199,7 +199,7 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         TurnMap.Hovered = TurnOutline.IsVisible || onPill ? -1 : TurnMap.DestinationAt(point);
         TurnMap.InvalidateVisual();
         if (TurnMap.Hovered < 0 && !onPill && !TurnOutline.IsVisible && TurnMap.OverUnloaded(point))
-            ShowPeek("Earlier history", null, _chat?.IsLoadingEarlierTurns == true ? "Loading…" : "Not loaded yet. Click to load it.", point);
+            ShowPeek("Earlier turns", null, _chat?.IsLoadingEarlierTurns == true ? "Loading…" : "Not loaded yet. Click to load them.", point);
         else ShowPeek(TurnMap.Hovered, point);
         ToolTip.SetTip(TurnMap, onPill && !TurnOutline.IsVisible ? PillTip : null);
     }
@@ -485,7 +485,7 @@ internal sealed partial class ChatTurnNavigator : UserControl {
         };
         if (earlier) turns = turns.Length == 0 ? "" : $"Latest {turns} · ";
         else return turns.Length == 0 ? "No prompts yet" : turns;
-        return turns + (loading ? "Loading earlier history…" : "Earlier history not loaded");
+        return turns + (loading ? "Loading earlier turns…" : "Earlier turns not loaded");
     }
 
     void Select(int index, bool focus = true) {

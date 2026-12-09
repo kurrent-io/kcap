@@ -77,7 +77,7 @@ public partial class ChatTabViewModelTests {
         var server = new FakeSessionEvents([.. events]);
         RemoteTranscriptFeed? feed = null;
         var chat = new ChatTabViewModel("a1", AgentOrigin.Remote, Observable.Return(Ended("s1")), Observable.Return<string[]?>(null),
-            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }),
+            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }) { ReadsAheadWithin = 0 },
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
         try {
             await WaitUntilAsync(() => chat.Items.Count > 0, what: "the seed");
@@ -110,7 +110,7 @@ public partial class ChatTabViewModelTests {
         var marks = new ChatMarks();
         RemoteTranscriptFeed? feed = null;
         ChatTabViewModel Open() => new("a1", AgentOrigin.Remote, Observable.Return(Ended("s1")), Observable.Return<string[]?>(null),
-            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }),
+            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }) { ReadsAheadWithin = 0 },
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), chatMarks: marks);
         AssistantTextItem Row(ChatTabViewModel chat, string text) => chat.Items.OfType<AssistantTextItem>().Single(row => row.Text == text);
 
@@ -179,10 +179,12 @@ public partial class ChatTabViewModelTests {
     /// An ended session pages back only when asked, which is what most of these tests drive.
     static ChatTabViewModel RemoteChat(FakeSessionEvents server, Action<RemoteTranscriptFeed> opened, FakeTimeProvider time,
             BehaviorSubject<SessionAccessState> access, PlanActivity? planActivity = null, FakePermissionService? permissions = null, bool live = false,
-            string vendor = "gemini", SessionRuns? runs = null) =>
+            string vendor = "gemini", SessionRuns? runs = null, bool readsAhead = true) =>
         new("a1", AgentOrigin.Remote, Observable.Return(live ? Session("s1") : Ended("s1")), Observable.Return<string[]?>(null),
             new AcceptingChatInput(), new NoAttachmentUploader(), key => {
-                var feed = new RemoteTranscriptFeed(key, vendor, access, server.Reader, new FakeServerLane(), time, _ => { });
+                var feed = new RemoteTranscriptFeed(key, vendor, access, server.Reader, new FakeServerLane(), time, _ => { }) {
+                    ReadsAheadWithin = readsAhead ? RemoteTranscriptFeed.MaxPage : 0,
+                };
                 opened(feed);
                 return feed;
             },
@@ -221,7 +223,7 @@ public partial class ChatTabViewModelTests {
             _   => TextEvent(i),
         })]);
         RemoteTranscriptFeed? feed = null;
-        var chat = RemoteChat(server, f => feed = f, time, access);
+        var chat = RemoteChat(server, f => feed = f, time, access, readsAhead: false);
         try {
             await WaitUntilAsync(() => chat.Items.Count == 300, what: "the seed");
             await Assert.That(chat.RequestOlder()).IsTrue();
@@ -251,7 +253,7 @@ public partial class ChatTabViewModelTests {
         })]);
         RemoteTranscriptFeed? feed = null;
         var activity = new PlanActivity();
-        var chat = RemoteChat(server, f => feed = f, time, access, planActivity: activity);
+        var chat = RemoteChat(server, f => feed = f, time, access, readsAhead: false, planActivity: activity);
         try {
             await WaitUntilAsync(() => chat.Items.Count > 0, what: "the seed");
             await Assert.That(activity.PublishedPageIds).IsEmpty();
@@ -278,7 +280,7 @@ public partial class ChatTabViewModelTests {
             _   => TextEvent(i),
         })]);
         RemoteTranscriptFeed? feed = null;
-        var chat = RemoteChat(server, f => feed = f, time, access, permissions: permissions);
+        var chat = RemoteChat(server, f => feed = f, time, access, readsAhead: false, permissions: permissions);
         try {
             await WaitUntilAsync(() => chat.Items.OfType<AssistantTextItem>().Any(), what: "the seed");
             await Assert.That(permissions.Withdrawn).IsEmpty();
@@ -316,6 +318,22 @@ public partial class ChatTabViewModelTests {
             await feed.PendingOlderForTesting!;
             await WaitUntilAsync(() => chat.Items.Count == 2 * RemoteTranscriptFeed.Window + 1000, what: "the far page");
             await Assert.That(chat.UnloadedEvents).IsEqualTo(2500 - 2 * RemoteTranscriptFeed.Window - 1000);
+        } finally { await chat.TeardownAsync(); }
+    });
+
+    /// History that fits in one more read follows the tail at once, in a single read, so a short session opens whole.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task An_ended_session_whose_rest_fits_one_read_opens_whole() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var events = RemoteTranscriptFeed.Window + RemoteTranscriptFeed.MaxPage;
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, events).Select(TextEvent)]);
+        var chat = RemoteChat(server, _ => { }, time, access);
+        try {
+            await WaitUntilAsync(() => chat.Items.Count == events, what: "the whole session");
+            await Assert.That(chat.UnloadedEvents).IsEqualTo(0);
+            await Assert.That(server.Requests.Count).IsEqualTo(2);
         } finally { await chat.TeardownAsync(); }
     });
 
@@ -448,7 +466,7 @@ public partial class ChatTabViewModelTests {
             _   => TextEvent(i),
         })]);
         RemoteTranscriptFeed? feed = null;
-        var chat = RemoteChat(server, f => feed = f, time, access, vendor: "claude");
+        var chat = RemoteChat(server, f => feed = f, time, access, readsAhead: false, vendor: "claude");
         try {
             await WaitUntilAsync(() => chat.Items.OfType<AssistantTextItem>().Any(), what: "the seed");
             await Assert.That(chat.Items[0] is ShellCommandItem { HasCommand: false }).IsTrue();

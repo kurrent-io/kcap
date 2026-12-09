@@ -2721,10 +2721,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         if (read.Status == FeedStatus.Reset) RequestOlderUnasked();
     }
 
-    /// A seed whose events show no rows leaves nothing to scroll, so older pages are read until one does;
-    /// a live session's are read regardless, for the runs they start.
+    /// History that fits in one more read is read at once, so a short session opens whole. A seed whose
+    /// events show no rows leaves nothing to scroll, so older pages are read until one does; a live
+    /// session's are read regardless, for the runs they start.
     void RequestOlderUnasked() {
-        if (ShowsNoTranscriptRows() || !_ended) RequestOlder();
+        if (_lease?.Feed is RemoteTranscriptFeed { ReadsAheadWithin: var ahead } && UnloadedEvents > 0 && UnloadedEvents <= ahead) RequestOlder(far: true);
+        else if (ShowsNoTranscriptRows() || !_ended) RequestOlder();
     }
 
     /// A remote seed holds only the latest window, and a run started before it is learned only from
