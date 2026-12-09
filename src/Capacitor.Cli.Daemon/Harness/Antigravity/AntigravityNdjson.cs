@@ -24,13 +24,11 @@ internal enum AntigravityEventKind {
 /// the <see cref="Kind"/> it belongs to (see <see cref="AntigravityNdjson.TryParseLine"/>).
 ///
 /// The usage counters (<see cref="InputTokens"/>/<see cref="OutputTokens"/>/
-/// <see cref="ThinkingTokens"/>/<see cref="CacheReadTokens"/>/<see cref="TotalTokens"/>) are agy's
-/// per-step token breakdown, observed live on a <c>step_update</c> whose <c>state</c> is
-/// <c>DONE</c> — captured fixtures satisfy <c>input_tokens + output_tokens == total_tokens</c>, so
-/// <c>thinking_tokens</c> reads as a subset of <c>output_tokens</c> rather than additional to it.
-/// A terminal <c>result</c> carries the same shape of usage block; it is captured here too even
-/// though this task's mapping does not yet surface it (the runtime reads <see cref="Status"/> off
-/// this same event to drive logical-terminal state).
+/// <see cref="ThinkingTokens"/>/<see cref="CacheReadTokens"/>/<see cref="TotalTokens"/>) are one
+/// generation's, on the <c>DONE</c> <c>step_update</c> of the step it produced. <c>input_tokens</c>
+/// leaves out <c>cache_read_tokens</c>, and <c>thinking_tokens</c> is part of <c>output_tokens</c>:
+/// <c>total_tokens</c> is input plus output. A <c>result</c> carries the same block summed over the
+/// whole conversation, every earlier turn included, so it is never counted.
 ///
 /// The tool fields (<see cref="ToolName"/>/<see cref="ToolInputJson"/>/<see cref="ToolOutput"/>/
 /// <see cref="ToolErrorType"/>/<see cref="ToolErrorMessage"/>) belong to a <c>step_update</c> whose
@@ -213,7 +211,10 @@ internal sealed class AntigravityStepAccumulator {
         public string?  StepType;
         public string?  State;
         public bool     HasUsage;
-        public long?    InputTokens;
+        public long     InputTokens;
+        public long     CacheReadTokens;
+        public long     OutputTokens;
+        public long     ThinkingTokens;
         public bool     IsTool;
         public bool     ToolCallEmitted;
         public string?  ToolName;
@@ -242,8 +243,11 @@ internal sealed class AntigravityStepAccumulator {
 
         if (evt.InputTokens is not null || evt.OutputTokens is not null || evt.ThinkingTokens is not null
                 || evt.CacheReadTokens is not null || evt.TotalTokens is not null) {
-            buf.HasUsage    = true;
-            buf.InputTokens = evt.InputTokens;
+            buf.HasUsage        = true;
+            buf.InputTokens     = evt.InputTokens ?? 0;
+            buf.CacheReadTokens = evt.CacheReadTokens ?? 0;
+            buf.OutputTokens    = evt.OutputTokens ?? 0;
+            buf.ThinkingTokens  = evt.ThinkingTokens ?? 0;
         }
 
         if (buf.StepType == "tool") {
@@ -266,16 +270,10 @@ internal sealed class AntigravityStepAccumulator {
     /// <c>tool_result</c>: the error's <c>message</c> (prefixed with its <c>type</c>), or the output
     /// without its timestamp header, empty when there was none. It is an error for an <c>ERROR</c>
     /// step and for a command that exited non-zero or failed to run. Any other step contributes, only
-    /// once terminal, an <c>assistant_text</c> when it accumulated any text and a <c>usage</c> when
-    /// its terminal event carried a usage block — a content-free terminal step (e.g. a bare
-    /// <c>user_input</c> marker) yields neither. A step still <c>ACTIVE</c> (and not a tool call) is
-    /// left untouched for a later <see cref="Flush"/> call.
-    ///
-    /// <see cref="AcpEventEnvelope.ContextUsedTokens"/> is stamped from <c>input_tokens</c> — of
-    /// agy's counters it is the one that matches ACP's "context occupied so far" semantics (tokens
-    /// fed IN as context), unlike <c>output_tokens</c>/<c>total_tokens</c>, which are cost/billing
-    /// figures for the step rather than window occupancy. agy reports no window/size figure, so
-    /// <see cref="AcpEventEnvelope.ContextWindowTokens"/> is always left null here.
+    /// once terminal, an <c>assistant_text</c> when it accumulated any text and its
+    /// <see cref="AntigravityUsage"/> when its terminal event carried a usage block — a content-free
+    /// terminal step (e.g. a bare <c>user_input</c> marker) yields neither. A step still <c>ACTIVE</c>
+    /// (and not a tool call) is left untouched for a later <see cref="Flush"/> call.
     /// </summary>
     public IReadOnlyList<AcpEventEnvelope> Flush(string? model) {
         List<AcpEventEnvelope>? envelopes = null;
@@ -308,10 +306,8 @@ internal sealed class AntigravityStepAccumulator {
             }
 
             if (buf.HasUsage) {
-                (envelopes ??= []).Add(new AcpEventEnvelope(
-                    Kind: AcpEventKind.Usage,
-                    Model: model,
-                    ContextUsedTokens: buf.InputTokens));
+                (envelopes ??= []).AddRange(AntigravityUsage.Envelopes(
+                    model, buf.InputTokens, buf.CacheReadTokens, buf.OutputTokens, buf.ThinkingTokens));
             }
         }
 

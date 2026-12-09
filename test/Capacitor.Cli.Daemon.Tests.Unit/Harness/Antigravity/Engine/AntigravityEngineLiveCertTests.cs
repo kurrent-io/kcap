@@ -533,6 +533,7 @@ public partial class AntigravityEngineLiveCertTests {
                     AcpEventKind.ToolCall   => $"id={e.ToolCallId} name={e.ToolName} input={e.ToolInputJson}",
                     AcpEventKind.ToolResult => $"id={e.ToolCallId} error={e.ToolIsError} result={Quote(e.ToolResult)}",
                     AcpEventKind.Usage      => $"model={e.Model} context={e.ContextUsedTokens}",
+                    AcpEventKind.TokenUsage => $"model={e.Model} input={e.UsageInputTokens} cached={e.UsageCachedInputTokens} output={e.UsageOutputTokens}",
                     _                       => Quote(e.Text)
                 };
                 Log($"  {e.Kind}: {text}");
