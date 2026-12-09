@@ -1,8 +1,9 @@
-using Capacitor.Cli.Core;
+﻿using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.Setup;
 using Capacitor.Cli.Services;
+using Microsoft.Extensions.Time.Testing;
 
 namespace Capacitor.Cli.Tests.Unit.Services;
 
@@ -47,6 +48,9 @@ public class ServiceVerifyActivateTests {
         public bool Bootstrapped;
         public bool BootstrapStarts = true;
 
+        /// <summary>Set once the new unit is on disk, whether or not its daemon then starts.</summary>
+        public bool UnitWritten;
+
         /// <summary>The selection on disk when the new unit was written.</summary>
         public string? ActiveAtWrite;
         public Func<string?>? ReadActive;
@@ -68,6 +72,7 @@ public class ServiceVerifyActivateTests {
         public void WriteAndBootstrap(ServiceSpec spec, TimeSpan timeout) {
             Calls.Add($"writeAndBootstrap:{spec.ServiceId}");
             ActiveAtWrite = ReadActive?.Invoke();
+            UnitWritten = true;
             Bootstrapped = BootstrapStarts;
         }
 
@@ -119,14 +124,18 @@ public class ServiceVerifyActivateTests {
 
     ServiceVerify Sut(
             FakeServiceManager manager, string? oldPlist = null, Func<string, bool>? oldAnswers = null,
-            Func<string, bool>? newAnswersBeforeBoot = null, TimeSpan? forwardBudget = null) =>
+            Func<string, bool>? newAnswersBeforeBoot = null, TimeSpan? forwardBudget = null, TimeProvider? time = null,
+            Action<string>? onProbe = null) =>
         new(Daemons.Store, Config.Root, manager,
             id => id == NewId && manager.Bootstrapped ? 4242 : null,
-            (id, _) => Task.FromResult(
-                id == NewId && (manager.Bootstrapped || newAnswersBeforeBoot?.Invoke(id) == true) ? new HelloProbeResult(true, 1, ExpectedVersion, NewId)
-                : id == OldId && oldAnswers?.Invoke(id) == true ? new HelloProbeResult(true, 1, ExpectedVersion, OldId)
-                : new HelloProbeResult(false, null, null, null)),
-            TimeProvider.System,
+            (id, _) => {
+                onProbe?.Invoke(id);
+                return Task.FromResult(
+                    id == NewId && (manager.Bootstrapped || newAnswersBeforeBoot?.Invoke(id) == true) ? new HelloProbeResult(true, 1, ExpectedVersion, NewId)
+                    : id == OldId && oldAnswers?.Invoke(id) == true ? new HelloProbeResult(true, 1, ExpectedVersion, OldId)
+                    : new HelloProbeResult(false, null, null, null));
+            },
+            time ?? TimeProvider.System,
             forwardBudget: forwardBudget,
             readPlist: path => path == manager.UnitPath(OldId) ? oldPlist : OwnPlistContent,
             plistExists: path => path == manager.UnitPath(OldId) ? oldPlist is not null : true,
@@ -359,17 +368,31 @@ public class ServiceVerifyActivateTests {
         await Assert.That(Active()).IsEqualTo("previous");
     }
 
+    /// <summary>A clock this test spends itself: the steps before activation draw on the same forward
+    /// budget, so on the real one a loaded machine can run it out before the gate and refuse activation
+    /// as <c>activation_owner_alive</c> instead of timing readiness out.</summary>
     [Test]
     public async Task A_readiness_rollback_after_activation_keeps_the_new_selection() {
         SeedConfig();
         var manager = Manager();
         manager.BootstrapStarts = false;
         var spec = Spec();
+        var time = new FakeTimeProvider();
+        var readinessProbes = 0;
 
-        var exit = await Sut(manager, forwardBudget: TimeSpan.FromMilliseconds(600))
-            .InstallVerifiedAsync(spec, replace: true, ExpectedVersion, activation: Activation(spec));
+        // Only a probe after the write may spend the budget. Advancing the clock while the config write
+        // is still in flight would leave none for readiness, and this test would pass without reaching
+        // the wait it exists for.
+        var exit = await Sut(manager, forwardBudget: TimeSpan.FromSeconds(2), time: time, onProbe: _ => {
+                if (!manager.UnitWritten) return;
+                readinessProbes++;
+                time.Advance(TimeSpan.FromSeconds(5));
+            })
+            .InstallVerifiedAsync(spec, replace: true, ExpectedVersion, activation: Activation(spec))
+            .WithinDeadlineAsync("install, activation and the readiness rollback");
 
         await Assert.That(exit).IsEqualTo(VerifyExit.ReadinessTimeout);
+        await Assert.That(readinessProbes).IsGreaterThanOrEqualTo(1);
         await Assert.That(Active()).IsEqualTo("target");
     }
 
