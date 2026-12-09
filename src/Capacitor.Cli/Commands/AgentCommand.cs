@@ -531,7 +531,7 @@ internal sealed class AgentCommand(
     internal static string Activity(AgentStatusDto? detail) =>
         detail is not { Status: "Running" } ? ""
         : UsageLimitNoticeDto.IsQuestion(detail.UsageLimit) || detail.TerminalDialog is not null ? "needs you"
-        : detail.AwaitingInput == false || detail.LiveSubagents > 0 ? "working"
+        : detail.AwaitingInput == false ? "working"
         : detail.AwaitingInput == true ? "idle"
         : "";
 

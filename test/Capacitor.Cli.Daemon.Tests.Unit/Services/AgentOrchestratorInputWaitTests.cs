@@ -14,58 +14,34 @@ public class AgentOrchestratorInputWaitTests {
         var             agent = orch.SeedAgentForTest("relay-1", pty: new RecordingPtyProcess());
         var             relay = orch.PermissionBridgeForTest.InputWaitHandler!;
 
-        relay(agent.Id, true, false);
+        relay(agent.Id, true);
         await Assert.That(agent.ActivityClock.AwaitingInput).IsTrue();
 
-        relay(agent.Id, false, false);
+        relay(agent.Id, false);
         await Assert.That(agent.ActivityClock.AwaitingInput).IsFalse();
     }
 
-    /// A child's tool call moves the parent's wait, as a hint it is busy, but it is no turn of the parent's own: no turn
-    /// attestation and no turn start for a soft session end to be cleared by.
+    /// A Codex child's work holds a restart off its waiting parent, on the daemon's own gate and in the status row the app
+    /// reads, without reading the parent busy, until the parent's own turn ends.
     [Test]
-    public async Task A_childs_verdict_keeps_the_agent_busy_without_starting_its_turn() {
+    public async Task A_childs_work_holds_a_restart_off_a_waiting_agent_until_its_own_turn_ends() {
         await using var orch  = AgentOrchestratorHarness.BuildOrchestrator(new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>());
         var             agent = orch.SeedAgentForTest("relay-child", pty: new RecordingPtyProcess());
         var             relay = orch.PermissionBridgeForTest.InputWaitHandler!;
-        relay(agent.Id, true, false);
+        relay(agent.Id, true);
 
-        relay(agent.Id, false, true);
+        orch.PermissionBridgeForTest.SubagentWorkHandler!(agent.Id);
 
-        await Assert.That(agent.ActivityClock.NothingInFlight).IsFalse();
-        await Assert.That(agent.ActivityClock.LastTurnStartedUtcTicks).IsEqualTo(0L);
-        await Assert.That(agent.ActivityClock.TurnAttestations).IsEqualTo(0UL);
-        await Assert.That(agent.ActivityClock.TurnAttested).IsFalse();
+        var held = orch.SnapshotAgentsForStatus().Single(a => a.Id == agent.Id);
+        await Assert.That(held.AwaitingInput).IsTrue();
+        await Assert.That(held.TurnAttested).IsFalse();
+        await Assert.That(held.NothingInFlight).IsFalse();
+        await Assert.That(orch.InteractiveAgentsAtTurnBoundary).IsFalse();
 
-        relay(agent.Id, false, false);
-        await Assert.That(agent.ActivityClock.LastTurnStartedUtcTicks).IsGreaterThan(0L);
-    }
-
-    /// A background child's tool call is not the agent taking its prompt: the launch prompt stays unconfirmed.
-    [Test]
-    public async Task A_childs_verdict_does_not_confirm_the_agents_launch_prompt() {
-        var             pty     = new RecordingScriptedPtyProcess();
-        var             runtime = new PtyHostedAgentRuntime("claude", pty, TimeProvider.System, confirmsLaunchPrompt: true);
-        await using var orch    = AgentOrchestratorHarness.BuildOrchestrator(new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>());
-        var             agent   = orch.SeedAgentForTest("relay-child-prompt", vendor: "claude", runtime: runtime);
-
-        runtime.DeliverLaunchPrompt("build it");
-        _ = Task.Run(async () => { await foreach (var _ in runtime.ReadOutputAsync()) { } });
-        pty.Emit("banner");
-        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
-        while (pty.Writes.Count < 2 && DateTime.UtcNow < deadline) await Task.Delay(25);
-
-        orch.PermissionBridgeForTest.InputWaitHandler!(agent.Id, false, true);
-        using var settle           = new CancellationTokenSource();
-        var       confirmedByChild = await Task.WhenAny(runtime.LaunchPromptDelivery!, Task.Delay(TimeSpan.FromMilliseconds(500), settle.Token)) == runtime.LaunchPromptDelivery;
-        await settle.CancelAsync();
-
-        orch.PermissionBridgeForTest.InputWaitHandler!(agent.Id, false, false);
-        var outcome = await runtime.LaunchPromptDelivery!.WaitAsync(TimeSpan.FromSeconds(5));
-
-        await Assert.That(confirmedByChild).IsFalse();
-        await Assert.That(outcome).IsEqualTo(LaunchPromptOutcome.Confirmed);
-        pty.Exit();
+        relay(agent.Id, false);
+        relay(agent.Id, true);
+        await Assert.That(orch.SnapshotAgentsForStatus().Single(a => a.Id == agent.Id).NothingInFlight).IsTrue();
+        await Assert.That(orch.InteractiveAgentsAtTurnBoundary).IsTrue();
     }
 
     /// Only a submitted prompt starts a turn, so the relayed verdict is what confirms the launch
@@ -83,7 +59,7 @@ public class AgentOrchestratorInputWaitTests {
         var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(10);
         while (pty.Writes.Count < 2 && DateTime.UtcNow < deadline) await Task.Delay(25);
 
-        orch.PermissionBridgeForTest.InputWaitHandler!(agent.Id, false, false);
+        orch.PermissionBridgeForTest.InputWaitHandler!(agent.Id, false);
         var outcome = await runtime.LaunchPromptDelivery!.WaitAsync(TimeSpan.FromSeconds(5));
 
         await Assert.That(outcome).IsEqualTo(LaunchPromptOutcome.Confirmed);
@@ -160,7 +136,7 @@ public class AgentOrchestratorInputWaitTests {
         await using var orch  = AgentOrchestratorHarness.BuildOrchestrator(new CaptureServerConnection(), new SpyPtyProcessFactory(), new Dictionary<string, IHostedAgentLauncher>());
         var             agent = orch.SeedAgentForTest("relay-2", pty: new RecordingPtyProcess());
 
-        orch.PermissionBridgeForTest.InputWaitHandler!("somebody-else", true, false);
+        orch.PermissionBridgeForTest.InputWaitHandler!("somebody-else", true);
 
         await Assert.That(agent.ActivityClock.AwaitingInput).IsFalse();
     }

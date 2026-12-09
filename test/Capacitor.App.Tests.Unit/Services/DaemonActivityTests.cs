@@ -5,9 +5,10 @@ namespace Capacitor.App.Tests.Unit.Services;
 
 public class DaemonActivityTests {
     static AgentStatusDto Agent(
-            string status, bool? awaitingInput = true, int? liveSubagents = null, TerminalDialogDto? dialog = null) =>
+            string status, bool? awaitingInput = true, int? liveSubagents = null, TerminalDialogDto? dialog = null,
+            bool? nothingInFlight = null) =>
         new("a1", "agent", "claude", "/repo", status, null, null, null, DateTime.UtcNow, null, null,
-            AwaitingInput: awaitingInput, LiveSubagents: liveSubagents, TerminalDialog: dialog);
+            AwaitingInput: awaitingInput, LiveSubagents: liveSubagents, TerminalDialog: dialog, NothingInFlight: nothingInFlight);
 
     static DaemonStatusDto Snapshot(List<PendingLaunchDto>? pending, params AgentStatusDto[] agents) =>
         new(new DaemonInfoDto("daemon-a", "1.4.0", "https://cap.example.test", "connected", 4, agents.Length), [.. agents], pending, Busy: agents.Length > 0);
@@ -15,8 +16,10 @@ public class DaemonActivityTests {
     static readonly PendingLaunchDto Launch = new("p1", "claude", "/repo", null, DateTime.UtcNow, "starting");
 
     [Test]
-    public async Task An_agent_waiting_on_its_user_is_quiet() =>
+    public async Task An_agent_waiting_on_its_user_is_quiet() {
         await Assert.That(DaemonActivity.QuietIn(Snapshot([], Agent("Running"), Agent("Completed", awaitingInput: false)), keepsAgents: true)).IsTrue();
+        await Assert.That(DaemonActivity.QuietIn(Snapshot([], Agent("Running", liveSubagents: 0, nothingInFlight: true)), keepsAgents: true)).IsTrue();
+    }
 
     [Test]
     public async Task No_agents_and_no_launches_is_quiet_whether_or_not_agents_are_kept() {
@@ -45,6 +48,7 @@ public class DaemonActivityTests {
         yield return () => ("mid-turn", Snapshot([], Agent("Running", awaitingInput: false)));
         yield return () => ("turn unreported", Snapshot([], Agent("Running", awaitingInput: null)));
         yield return () => ("subagent running", Snapshot([], Agent("Running", liveSubagents: 1)));
+        yield return () => ("uncounted subagent working", Snapshot([], Agent("Running", nothingInFlight: false)));
         yield return () => ("question on screen", Snapshot([], Agent("Running", dialog: new TerminalDialogDto("Trust this folder?", "", ["Yes", "No"], 0, ""))));
         yield return () => ("starting", Snapshot([], Agent("Starting")));
         yield return () => ("resuming", Snapshot([], Agent("Resuming")));

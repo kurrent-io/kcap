@@ -901,7 +901,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     bool _turnBaselined;
 
     void RefreshActivityNote() {
-        var inTurn = SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents);
+        var inTurn = SessionStatusDots.IsWorking(_status, _awaitingInput);
         var working = inTurn && !HasPendingCards && !HasTerminalMenu;
         if (!inTurn) {
             _workingSince = null;
@@ -943,8 +943,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// mid-turn send does not count, and neither does working without attestation: the submit alone
     /// clears the wait, even when its Enter only became a newline.
     void NoteTurnStarts() {
-        var working = !_ended && SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents);
-        var idle = !working || AgentPromptWaits;
+        var working = !_ended && SessionStatusDots.IsWorking(_status, _awaitingInput);
+        var idle = !working;
         var attested = working && _turnAttested;
         foreach (var queued in Tracked) {
             if (queued.IsForeign || queued.Acknowledged) continue;
@@ -953,10 +953,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
     }
 
-    /// The agent's own prompt waits for input; a live subagent does not make it busy.
-    bool AgentPromptWaits => !_ended && _awaitingInput == true;
-
-    bool AgentIsIdle => !_ended && !SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents);
+    bool AgentIsIdle => !_ended && !SessionStatusDots.IsWorking(_status, _awaitingInput);
 
     /// Idle, and the channel will take text: a queued prompt is not waiting on a step.
     /// A send still uploading keeps CanAcceptText true, so the busy flag closes that window too.
@@ -968,8 +965,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     bool CanSendBeforeSeed => HasSeed || _origin != AgentOrigin.Remote;
 
     void RefreshQueuedSend() {
-        bool? idle = _status == "Running" && _awaitingInput is null && !SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents)
-            ? null : AgentIsIdle;
+        bool? idle = _status == "Running" && _awaitingInput is null ? null : AgentIsIdle;
         // A discard in flight keeps its row from being sent again under it.
         var can = AgentCanTakeQueuedNow && !_discardBusy;
         var discard = !_discardBusy && !IsReadOnlyParticipant;
@@ -2098,7 +2094,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         var queued = new QueuedChatMessage(snapshot, ownsDraft ? edits : -1, _inputGeneration, CurrentOffset, chipIds) {
             SendOrder = ++_nextSendOrder,
             SentIdle = AgentIsIdle && _awaitingInput == true && !HasTerminalMenu,
-            SawIdle = AgentIsIdle || AgentPromptWaits,
+            SawIdle = AgentIsIdle,
             SenderIdentity = sender is null ? null : sender with { Ids = sender.Ids.ToArray() },
             Files = files,
         };
@@ -2155,7 +2151,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// queued behind a turn waits for that turn first. A row a turn has started after is left
     /// waiting: its Enter landed, and another would submit whatever is typed in the terminal.
     void CheckPickup() {
-        var idle = !_ended && _status == "Running" && !SessionStatusDots.IsWorking(_status, _awaitingInput, _liveSubagents)
+        var idle = !_ended && _status == "Running" && !SessionStatusDots.IsWorking(_status, _awaitingInput)
             && !HasTerminalMenu && !IsReadOnlyParticipant && _input.CanResubmit && _sending is null;
         var now = _time.GetTimestamp();
         var resubmit = false;
