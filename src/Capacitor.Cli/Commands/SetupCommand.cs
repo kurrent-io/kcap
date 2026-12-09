@@ -583,7 +583,13 @@ sealed class SetupCommand(
     /// <summary>Null in production, which asks this machine's service manager and daemon store; set by a test.</summary>
     internal Func<string, bool>? DaemonPresent { get; init; }
 
-    /// <summary>A unit query runs the service manager's own tool; a stalled one must not hold setup at the daemon step.</summary>
+    /// <summary>Unit presence from the files and registrations the manager keeps, never its tool: a probe that
+    /// overruns is abandoned, and an abandoned <c>launchctl</c> or <c>schtasks</c> would keep running.</summary>
+    bool UnitInstalled(Services.IServiceManager manager, string daemonName) => manager is Services.WindowsScheduledTaskServiceManager
+        ? File.Exists(Services.WindowsTaskUnit.WrapperPath(config, daemonName))
+        : manager.ListInstalled().Contains(daemonName, StringComparer.Ordinal);
+
+    /// <summary>A slow home directory must not hold setup at the daemon step.</summary>
     static readonly TimeSpan DaemonProbeTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>A probe that fails or overruns <paramref name="timeout"/> counts as absent, which leaves the offer at
@@ -598,7 +604,7 @@ sealed class SetupCommand(
 
     bool DaemonPresentHere(string daemonName) {
         try {
-            if (Services.ServiceManagerFactory.ForCurrentOs(config, home, time).Query(daemonName).UnitPresent) return true;
+            if (UnitInstalled(Services.ServiceManagerFactory.ForCurrentOs(config, home, time), daemonName)) return true;
         } catch (Exception) {
             // An unreadable unit says nothing; the pid file may still show the daemon.
         }
