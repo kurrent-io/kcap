@@ -28,12 +28,13 @@ public class AcpElicitationTests {
     }
 
     [Test]
-    [Arguments("Yes", true)]
-    [Arguments("  ", false)]
-    [Arguments(null, false)]
-    public async Task A_question_without_options_takes_text(string? text, bool accepted) {
+    [Arguments(new string[0], "Yes", true)]
+    [Arguments(new string[0], "  ", false)]
+    [Arguments(new string[0], null, false)]
+    [Arguments(new[] { "z" }, "Yes", false)]
+    public async Task A_question_without_options_takes_text_and_no_options(string[] picked, string? text, bool accepted) {
         var question = new AcpElicitation("Why?", [], IsMultiSelect: false, null, null);
 
-        await Assert.That(question.Accepts(new AcpAnswer([], text))).IsEqualTo(accepted);
+        await Assert.That(question.Accepts(new AcpAnswer(picked, text))).IsEqualTo(accepted);
     }
 }

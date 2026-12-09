@@ -10,11 +10,11 @@ public sealed record AcpElicitation(string Prompt, IReadOnlyList<AcpInteractionO
 
     public int MaxPicks => IsMultiSelect ? Math.Max(MinPicks, MaxSelections ?? Math.Max(1, Options.Count)) : 1;
 
-    /// Whether the answer can be sent: offered options, each once, within the bounds; or text, when there are no options.
+    /// Whether the answer can be sent: offered options, each once, within the bounds; or text and no options, when there are none.
     public bool Accepts(AcpAnswer answer) {
-        if (Options.Count == 0) return !string.IsNullOrWhiteSpace(answer.FreeText);
-
         var picked = answer.SelectedOptionIds;
+        if (Options.Count == 0) return picked.Count == 0 && !string.IsNullOrWhiteSpace(answer.FreeText);
+
         return picked.Count >= MinPicks && picked.Count <= MaxPicks
             && picked.Distinct(StringComparer.Ordinal).Count() == picked.Count
             && picked.All(id => Options.Any(o => o.OptionId == id));
