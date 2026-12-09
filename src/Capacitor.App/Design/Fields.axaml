@@ -31,6 +31,11 @@
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
     </Style>
+    <Style Selector="TextBox.kcapEmbedded.composerInput">
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="Margin" Value="5,3,5,0" />
+        <Setter Property="VerticalContentAlignment" Value="Top" />
+    </Style>
     <Style Selector="TextBox.kcapField">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
@@ -82,7 +87,7 @@
     <Style Selector="Button.kcapField.kcapLauncher:pointerover /template/ ContentPresenter#PART_ContentPresenter,
                      Button.kcapField.kcapLauncher:pressed /template/ ContentPresenter#PART_ContentPresenter">
         <Setter Property="Background" Value="{StaticResource KcapFieldHoverBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapChipHoverRimBrush}" />
+        <Setter Property="BorderBrush" Value="{StaticResource KcapInputHoverRimBrush}" />
     </Style>
     <Style Selector="NumericUpDown.kcapField">
         <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />

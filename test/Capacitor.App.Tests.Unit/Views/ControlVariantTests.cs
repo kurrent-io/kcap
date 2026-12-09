@@ -554,4 +554,63 @@ public class ControlVariantTests {
             await Assert.That(Contrast(drawn, fill)).IsGreaterThanOrEqualTo(4.5);
         } finally { window.Close(); }
     });
+
+    [Test]
+    [Arguments(true, DesktopLookAndFeel.Classic, DesktopDensity.Comfortable)]
+    [Arguments(false, DesktopLookAndFeel.Classic, DesktopDensity.Comfortable)]
+    [Arguments(true, DesktopLookAndFeel.Modern, DesktopDensity.Comfortable)]
+    [Arguments(false, DesktopLookAndFeel.Modern, DesktopDensity.Comfortable)]
+    [Arguments(true, DesktopLookAndFeel.Classic, DesktopDensity.Compact)]
+    [Arguments(false, DesktopLookAndFeel.Modern, DesktopDensity.Compact)]
+    public Task A_composer_card_strengthens_its_border_on_hover_and_focus_with_concentric_inner_controls(
+            bool light, DesktopLookAndFeel lookAndFeel, DesktopDensity density) => AvaloniaSession.RunOnUiAsync(async () => {
+        var app = Application.Current!;
+        var palette = new DesktopPalette(app);
+        var reading = new DesktopReadingResources(app);
+        using var chrome = new DesktopModernChrome(app, () => false);
+        var input = new TextBox { Classes = { "kcapEmbedded", "composerInput" } };
+        var send = new Button { Content = "Send", Classes = { "kcapPrimary" } };
+        var card = new Border {
+            Classes = { "composerCard", "attachTarget" },
+            Child = new StackPanel { Children = { input, send } },
+        };
+        var window = new Window {
+            Width = 360, Height = 200,
+            Content = new StackPanel { Margin = new Thickness(24), Children = { new Button(), card } },
+        };
+        try {
+            Capacitor.App.Services.ReducedMotion.OverrideForTesting(true);
+            await Assert.That(palette.TryApply(light ? DesktopTheme.Light : DesktopTheme.Dark)).IsTrue();
+            chrome.Apply(lookAndFeel, highContrast: false);
+            reading.Apply(new(Density: density, LookAndFeel: lookAndFeel, ReduceMotion: true));
+            var pane = ((ISolidColorBrush)app.FindResource("KcapReadingPaneBrush")!).Color;
+            window.Background = new SolidColorBrush(pane);
+            window.Show();
+            AppearanceScope.Pump(window);
+
+            var expectedInner = card.CornerRadius.BottomRight - card.Padding.Right;
+            await Assert.That(expectedInner).IsGreaterThan(0);
+            await Assert.That(send.CornerRadius).IsEqualTo(new CornerRadius(expectedInner));
+
+            double RimContrast() => Contrast(Over(Solid(card.BorderBrush), pane), pane);
+            var rest = RimContrast();
+            await Assert.That(rest).IsGreaterThanOrEqualTo(3.0);
+
+            var centre = card.TranslatePoint(new Point(card.Bounds.Width / 2, card.Bounds.Height / 2), window)!.Value;
+            window.MouseMove(centre);
+            AppearanceScope.Pump(window);
+            var hover = RimContrast();
+            await Assert.That(hover).IsGreaterThan(rest);
+
+            input.Focus(NavigationMethod.Pointer);
+            AppearanceScope.Pump(window);
+            var focused = RimContrast();
+            await Assert.That(focused).IsGreaterThan(hover);
+        } finally {
+            window.Close();
+            Capacitor.App.Services.ReducedMotion.OverrideForTesting(null);
+            AppearanceScope.ResetReading(reading);
+            palette.TryApply(DesktopTheme.Light);
+        }
+    });
 }
