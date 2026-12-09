@@ -261,6 +261,16 @@ public class DesktopNotificationCoordinatorTests {
         await Assert.That(h.Permissions.Resolved.Single().RequestId).IsEqualTo("r1");
     }
 
+    /// <summary>A server copy named by the local prompt's id is the same request before any mapping arrives.</summary>
+    [Test]
+    public async Task A_server_copy_named_by_the_local_id_is_one_notification() {
+        using var h = new Harness();
+        h.Permissions.Add(PermissionEntries.Entry(requestId: "r1"));
+        h.Permissions.Add(PermissionEntries.ServerEntry(requestId: "r1"));
+
+        await Assert.That(h.Sink.Shown.Count(n => !h.Sink.Closed.Contains(n.Id))).IsEqualTo(1);
+    }
+
     [Test]
     public async Task A_handover_keeps_the_existing_notification_and_answers_through_the_surviving_lane() {
         using var h = new Harness();

@@ -1676,8 +1676,11 @@ sealed class FakeServerConnection(Func<string, string?, JsonElement?, JsonElemen
         return respond is null ? Task.FromResult(new PermissionDecision("allow", null, null)) : respond(sessionId, toolName, toolInput, suggestions, ct);
     }
 
-    public override Task<string> BeginPermissionRequestAsync(string sessionId, string? toolName, JsonElement? toolInput, JsonElement? suggestions, CancellationToken ct, Func<bool> abandoned) {
+    public List<string?> BegunWithIds { get; } = [];
+
+    public override Task<string> BeginPermissionRequestAsync(string sessionId, string? toolName, JsonElement? toolInput, JsonElement? suggestions, CancellationToken ct, Func<bool> abandoned, string? requestId = null) {
         Calls.Add(new Call(sessionId, toolName, toolInput, suggestions));
+        BegunWithIds.Add(requestId);
         if (BeginScript is not null) return BeginScript(ct, abandoned);
         if (abandoned()) throw new PermissionRequestAbandonedException();
         return Task.FromResult("srv-1");

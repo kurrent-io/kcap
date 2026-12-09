@@ -202,8 +202,8 @@ public sealed class DesktopNotificationCoordinator : IDisposable {
 
     IEnumerable<string> Aliases(PendingPermissionRequest request) {
         yield return request.Key;
-        if (_localOnAppServer && request is { Lane: PermissionLane.Local, ServerRequestId: { Length: > 0 } serverId })
-            yield return PendingPermissionRequest.KeyFor(PermissionLane.Server, serverId);
+        if (_localOnAppServer && request.Lane == PermissionLane.Local)
+            yield return PendingPermissionRequest.KeyFor(PermissionLane.Server, request.ServerTwinId);
     }
 
     bool SameRequest(PendingPermissionRequest left, PendingPermissionRequest right) =>

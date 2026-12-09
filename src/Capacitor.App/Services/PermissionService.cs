@@ -239,7 +239,8 @@ public sealed class PermissionService : IPermissionService {
             }
             var item = new PendingPermissionRequest(dto);
             _cache.AddOrUpdate(item);
-            Shadow(dto.ServerRequestId);
+            if (_cache.Lookup(PendingPermissionRequest.KeyFor(PermissionLane.Server, item.ServerTwinId)) is { HasValue: true, Value: var twin })
+                ShadowTwin(item, twin);
             ShadowMatchingServerQuestions(item);
         }
     }
@@ -252,9 +253,11 @@ public sealed class PermissionService : IPermissionService {
     }
 
     // Caller holds _lock.
-    bool IsClaimed(string serverRequestId) => _cache.Items.Any(i => i.Lane == PermissionLane.Local && i.ServerRequestId == serverRequestId);
+    PendingPermissionRequest? IdClaimant(string serverRequestId) =>
+        _cache.Items.FirstOrDefault(i => i.Lane == PermissionLane.Local && i.ServerTwinId == serverRequestId);
 
-    // Caller holds _lock. Prompt-text join: the daemon has not yet written ServerRequestId.
+    // Caller holds _lock. Prompt-text join, for a server older than kcap-server 1.4.3 before the daemon has
+    // written ServerRequestId.
     void ShadowMatchingServerQuestions(PendingPermissionRequest local) {
         if (!local.IsQuestion) return;
         foreach (var twin in _cache.Items.Where(i => i.Lane == PermissionLane.Server && local.SameQuestionAs(i)).ToList())
@@ -307,8 +310,8 @@ public sealed class PermissionService : IPermissionService {
             var key = PendingPermissionRequest.KeyFor(PermissionLane.Local, requestId);
             _tombstones.Add(key);
             // The daemon has answered the hook, so the server copy is moot even if its relay fails.
-            var cached = _cache.Lookup(key) is { HasValue: true, Value: var item } ? item.ServerRequestId : null;
-            if ((cached ?? claimedServerRequestId) is { } srid) ConcludeServerKey(srid);
+            var cached = _cache.Lookup(key) is { HasValue: true, Value: var item } ? item.ServerTwinId : null;
+            ConcludeServerKey(cached ?? claimedServerRequestId ?? requestId);
             _cache.Remove(key);
         }
     }
@@ -326,7 +329,8 @@ public sealed class PermissionService : IPermissionService {
             if (_disposed || item.Lane != PermissionLane.Server || _tombstones.Contains(item.Key)) return;
             item.AgentId = _sessionAgents.GetValueOrDefault(item.SessionId, "");
             item.LiveSequence = ++_liveSequence;
-            if (IsClaimed(item.RequestId)) { _shadowed[item.Key] = item; return; }
+            // The match is recorded as the mapping, so the question-text join cannot later hand this card another prompt's id.
+            if (IdClaimant(item.RequestId) is { } owner) { ShadowTwin(owner, item); return; }
             if (LocalQuestionClaimant(item) is { } claimant) { ShadowTwin(claimant, item); return; }
             if (_cache.Lookup(item.Key) is { HasValue: true, Value: var live }) {
                 live.LiveSequence = item.LiveSequence; // a live card keeps its instance, not its stamp
@@ -343,7 +347,7 @@ public sealed class PermissionService : IPermissionService {
             if (_disposed) return;
             if (requestId is { } rid) {
                 ConcludeServerKey(rid);
-                foreach (var local in _cache.Items.Where(i => i.Lane == PermissionLane.Local && i.ServerRequestId == rid).ToList()) {
+                foreach (var local in _cache.Items.Where(i => i.Lane == PermissionLane.Local && i.ServerTwinId == rid).ToList()) {
                     _tombstones.Add(local.Key);
                     _cache.Remove(local.Key);
                 }

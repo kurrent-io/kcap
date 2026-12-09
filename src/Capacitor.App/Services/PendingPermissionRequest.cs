@@ -5,10 +5,11 @@ using AcpInteractionOption = Capacitor.Remote.Models.AcpInteractionOption;
 
 namespace Capacitor.App.Services;
 
-/// One pending prompt, keyed by lane so the two lanes' independently allocated ids never
-/// collide. RequestId is the delivering lane's own id and the only id ever sent back on it.
+/// One pending prompt, keyed by lane. RequestId is the delivering lane's own id and the only id ever
+/// sent back on it. A server names a local prompt's copy by the daemon's id, so the two share one.
 /// ServerRequestId on a local item is the daemon's mapping, written in place when it arrives so
-/// the card built over this instance survives.
+/// the card built over this instance survives; it differs from RequestId only on a server older
+/// than kcap-server 1.4.3, which mints its own id.
 public sealed class PendingPermissionRequest {
     string? _serverRequestId;
     string _agentId;
@@ -107,10 +108,18 @@ public sealed class PendingPermissionRequest {
     internal long LiveSequence { get; set; }
     public bool IsQuestion => Questions is not null || AcpQuestion is not null;
 
-    /// Local AskUserQuestion and the hub elicitation share no id until the daemon maps them;
-    /// same session plus overlapping question text is the join. Permission prompts never match.
+    /// The id a local prompt's server copy goes by, known before the daemon's mapping arrives.
+    internal string ServerTwinId => ServerRequestId ?? RequestId;
+
+    bool IsDaemonNamedServerCopy => Lane == PermissionLane.Server && Guid.TryParseExact(RequestId, "N", out _);
+
+    /// For a server older than kcap-server 1.4.3: there a local AskUserQuestion and the hub elicitation share
+    /// no id until the daemon maps them, so same session plus overlapping question text is the join.
+    /// Permission prompts never match, and nor does a server copy named by a daemon's id: that copy
+    /// is the twin of the local prompt with its id, and two questions can ask the same thing.
     internal bool SameQuestionAs(PendingPermissionRequest other) {
         if (!IsQuestion || !other.IsQuestion) return false;
+        if (IsDaemonNamedServerCopy || other.IsDaemonNamedServerCopy) return false;
         if (!string.Equals(SessionId, other.SessionId, StringComparison.Ordinal)) return false;
         return QuestionFingerprints().ToHashSet(StringComparer.Ordinal).Overlaps(other.QuestionFingerprints());
     }
