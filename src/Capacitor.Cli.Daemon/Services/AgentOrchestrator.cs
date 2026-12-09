@@ -3675,6 +3675,21 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                     });
             }
 
+            if (start.Transcript is null && start.Runtime is IAcpInteractionSource interactions) {
+                if (agent.IsServerSilent) {
+                    interactions.ServerBindSettled(bound: false);
+                } else {
+                    var acpCts = CancellationTokenSource.CreateLinkedTokenSource(_shutdownCts.Token);
+                    agent.AcpCts = acpCts;
+                    _ = OnceRegisteredAsync(agent,
+                        registered: () => BindInteractionSessionAsync(agent, interactions, cmd.Vendor, acpCts),
+                        refused: () => {
+                            interactions.ServerBindSettled(bound: false);
+                            return Task.CompletedTask;
+                        });
+                }
+            }
+
             // Reconnect PID-record seam: a resume candidate's pid is
             // durably recorded at its spawn — before any handshake — through the SAME record + agent
             // identity machinery as the original launch (PersistPidRecordOrThrow refreshes
@@ -6149,6 +6164,37 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         agent.TranscriptBound = true;
         transcript.ServerBindSettled(bound: true);
+    }
+
+    /// <summary>Binds a hook-recorded session so its interactions are admitted, and registers the binding so a
+    /// reconnect binds it again. Failures are logged and swallowed, as for a transcript bind: the agent runs on,
+    /// and its interactions are declined.</summary>
+    async Task BindInteractionSessionAsync(AgentInstance agent, IAcpInteractionSource interactions, string vendor, CancellationTokenSource acpCts) {
+        var bound = false;
+
+        try {
+            await _server.AcpSessionStartedAsync(agent.Id, vendor, interactions.AcpSessionId, agent.Worktree.Path, interactions.ResolvedModel, null, acpCts.Token);
+
+            if (acpCts.IsCancellationRequested || !_agents.ContainsKey(agent.Id)) {
+                LogAcpBindAbortedAgentGone(agent.Id);
+                return;
+            }
+
+            _server.RegisterAcpBinding(agent.Id, new AcpBindInfo(vendor, interactions.AcpSessionId, agent.Worktree.Path, interactions.ResolvedModel));
+
+            // Finalize may have unregistered between the check above and the register.
+            if (acpCts.IsCancellationRequested || !_agents.ContainsKey(agent.Id)) {
+                _server.UnregisterAcpBinding(agent.Id);
+                LogAcpBindAbortedAgentGone(agent.Id);
+                return;
+            }
+
+            bound = true;
+        } catch (Exception ex) {
+            LogAcpBindFailed(ex, agent.Id);
+        } finally {
+            interactions.ServerBindSettled(bound);
+        }
     }
 
     static void SettleUnboundTranscript(AgentInstance agent, IAcpTranscriptSource transcript) {

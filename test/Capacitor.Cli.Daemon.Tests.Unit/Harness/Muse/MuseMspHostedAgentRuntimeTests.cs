@@ -52,7 +52,8 @@ public class MuseMspHostedAgentRuntimeTests {
             Action<MuseScriptedHost>? configure = null,
             TimeSpan? readyDeadline = null,
             string? requestedModel = "muse-spark-1.3",
-            ILogger? logger = null) {
+            ILogger? logger = null,
+            bool bound = true) {
         var host = new MuseScriptedHost();
         configure?.Invoke(host);
 
@@ -68,6 +69,7 @@ public class MuseMspHostedAgentRuntimeTests {
             plan ?? Plan(),
             "9.9.9",
             readyDeadline);
+        rt.ServerBindSettled(bound);
 
         return new Rig { Host = host, Runtime = rt, Time = time };
     }
@@ -76,8 +78,9 @@ public class MuseMspHostedAgentRuntimeTests {
             MuseLaunchPlan? plan = null,
             Func<AcpInteractionRequest, CancellationToken, Task<AcpInteractionDecision>>? interact = null,
             Action<MuseScriptedHost>? configure = null,
-            ILogger? logger = null) {
-        var rig = NewRig(plan, interact, configure, logger: logger);
+            ILogger? logger = null,
+            bool bound = true) {
+        var rig = NewRig(plan, interact, configure, logger: logger, bound: bound);
         await rig.Runtime.WaitForSessionReadyAsync(CancellationToken.None).WaitAsync(HangGuard);
         return rig;
     }
@@ -710,6 +713,22 @@ public class MuseMspHostedAgentRuntimeTests {
 
         await Assert.That(rig.Host.WritesOf("approval/decide").Count(d => (string?)Params(d)["approvalId"] == ApprovalId)).IsEqualTo(1);
         await Assert.That(Volatile.Read(ref asks)).IsEqualTo(2);
+    }
+
+    /// <summary>The server refuses an interaction for a session it has not bound, so nobody is asked.</summary>
+    [Test]
+    public async Task Approval_for_a_session_the_server_did_not_bind_is_declined_without_asking() {
+        var asked = 0;
+        await using var rig = await ReadyRig(bound: false, interact: (_, _) => {
+            Interlocked.Increment(ref asked);
+            return Task.FromResult(new AcpInteractionDecision("allow", "allow_once", null, null, null, null));
+        });
+
+        rig.Process.Push(MuseMspWire.ApprovalRequested);
+
+        var decide = Params(await rig.Host.WaitForWriteAsync("approval/decide"));
+        await Assert.That((string?)decide["feedback"]).IsEqualTo("kcap: declined");
+        await Assert.That(Volatile.Read(ref asked)).IsEqualTo(0);
     }
 
     [Test]
