@@ -14,8 +14,8 @@ namespace Capacitor.App.ViewModels;
 /// One session row of the rail, retaining commands and bindings across directory revisions.
 public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     public const string TerminalTooltip = "Started in a terminal, not hosted by a daemon";
-    public const string AttachedLabel = AttachedAgentCopy.TerminalSession;
-    public const string AttachedTooltip = AttachedAgentCopy.TerminalSessionTip;
+    public const string AttachedLabel = AttachedAgentCopy.SteeredSession;
+    public const string AttachedTooltip = AttachedAgentCopy.SteeredSessionTip;
 
     public string Id { get; }
     public string Key { get; }
@@ -48,7 +48,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     public bool IsServer { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     /// A live server row no daemon hosts: started in a terminal.
     public bool IsTerminalSession { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
-    /// A terminal session a daemon steers: labelled as one, never as an agent a daemon hosts.
+    /// A session a daemon steers: labelled as one, never as an agent a daemon hosts.
     public bool IsAttached { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     public bool IsEnded { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     /// Up to two initials of the owner's name, for a row that is not the signed-in user's.

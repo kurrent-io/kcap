@@ -179,7 +179,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     /// agent's liveness, and there is nothing to stop, attach to or message.
     public bool IsSessionOnly => _row.Origin == AgentOrigin.Server;
     public bool ShowsStop => !IsSessionOnly;
-    /// Stopping an attached agent removes the steering and leaves its session running in the terminal.
+    /// Stopping an attached agent removes the steering and leaves its session running.
     public string StopLabel => _row.IsAttached ? AttachedAgentCopy.DisconnectSteering : "Stop";
 
     /// Why the viewer may not stop this agent, when their rights are the reason.
@@ -430,7 +430,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                 _artefactsGrantSession = session;
             }).DisposeWith(_disposables);
         var viewer = _rows.Select(r => AgentViewerAccess.From(r.ViewerRights) with { AtTerminal = r.IsAttached }).DistinctUntilChanged();
-        // An attached agent has no terminal here: its session runs in its owner's.
+        // An attached agent has no terminal here: its session runs wherever its owner started it.
         var hasTerminal = !row.IsAttached && HostedHarnessCatalog.ShowsTerminal(null, row.Vendor);
         ChatInput input = row.Origin == AgentOrigin.Server
             ? new ReadOnlyChatInput()
@@ -628,7 +628,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
         _rows.OnNext(row);
         RepoLabelText = row.Origin == AgentOrigin.Server
             ? row.OwnerName is { Length: > 0 } owner ? $"{row.RepoGroupLabel} · {owner}" : row.RepoGroupLabel
-            : row.IsAttached ? AttachedAgentCopy.TerminalSession
+            : row.IsAttached ? AttachedAgentCopy.SteeredSession
             : $"{row.RepoGroupLabel} · on {row.MachineBadge}";
         if (row.Origin == AgentOrigin.Server) {
             // The lease follows the session: acquired whatever its status, never released on an end,
@@ -725,7 +725,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
     /// Only a session hosted by one of the signed-in account's daemons, which fetches the files with its
     /// owner's credential. The daemon listing is that proof: the server folds it through the account's
     /// aliases and the service empties it on an account switch, so a daemon kept under a merged older id
-    /// still qualifies. An attached terminal session submits text alone, and a review participant's daemon
+    /// still qualifies. An attached session submits text alone, and a review participant's daemon
     /// refuses files. A missing launch kind stays attachable: an older server does not send one.
     internal static bool AcceptsAttachments(AgentRow row, IReadOnlyList<DaemonInfo> daemons, string? viewer) =>
         !row.IsAttached && row.LaunchKind is null or "Default"

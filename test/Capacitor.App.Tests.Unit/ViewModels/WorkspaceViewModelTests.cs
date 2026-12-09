@@ -513,7 +513,7 @@ public class WorkspaceViewModelTests {
             await (vm.Terminal.PendingResolveWorkForTesting ?? Task.CompletedTask);
 
             await Assert.That(vm.StopLabel).IsEqualTo("Disconnect steering");
-            await Assert.That(vm.RepoLabelText).IsEqualTo("Terminal session");
+            await Assert.That(vm.RepoLabelText).IsEqualTo("Steered session");
             await Assert.That(vm.ShowsTerminalTab).IsFalse();
 
             ops.QueueStop(new StopAgentResult(true, "stopped", null));

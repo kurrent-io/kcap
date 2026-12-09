@@ -362,10 +362,10 @@ public sealed class TrayViewModel : ReactiveObject, IDisposable {
         return remoteRows.CombineLatest(laneConnected, attention, (rows, connected, sessions) => {
             var entries = rows.Where(r => r.SessionId is { } sid && sessions.Contains(sid))
                 .Select(r => new TrayAgentEntry(r.Id,
-                    $"{r.Title ?? r.Vendor} · {(r.IsAttached ? AttachedAgentCopy.TerminalSession : $"on {r.MachineBadge}")}", r.Kind,
+                    $"{r.Title ?? r.Vendor} · {(r.IsAttached ? AttachedAgentCopy.SteeredSession : $"on {r.MachineBadge}")}", r.Kind,
                     StopEnabled: AgentViewerAccess.From(r.ViewerRights).CanPressKeys, AgentOrigin.Remote))
                 .ToList();
-            // An attached agent runs in its owner's terminal, not on a daemon: the local daemon already counts the ones
+            // An attached agent runs where its owner started it, not on a daemon: the local daemon already counts the ones
             // this machine steers, and another machine's is no agent running anywhere.
             return new RemoteTraySummary(rows.Count(r => !r.IsAttached), connected, entries.Count, entries);
         });
@@ -473,7 +473,7 @@ public sealed class TrayViewModel : ReactiveObject, IDisposable {
 
     static string Label(AgentStatusDto agent) {
         var line = agent.Kind == AgentActionService.AttachedKind
-            ? AttachedAgentCopy.TerminalSession
+            ? AttachedAgentCopy.SteeredSession
             : $"{agent.Kind} · {agent.Vendor} · {RepoLabel.Leaf(agent.RepoPath)}";
         if (UsageLimitNoticeDto.IsQuestion(agent.UsageLimit)) line = $"{line} · usage limit";
 

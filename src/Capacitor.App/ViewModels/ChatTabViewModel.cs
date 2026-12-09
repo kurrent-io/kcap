@@ -767,7 +767,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// the box leaves rather than sitting empty and greyed under the card.
     public bool ShowsComposerInput => ShowsComposer && !HasTerminalMenu;
 
-    /// A terminal session the daemon steers: the server refuses its Escape, so its interrupt shows disabled.
+    /// A session the daemon steers: the server refuses its Escape, so its interrupt shows disabled.
     public bool IsAttached {
         get;
         private set {
@@ -777,9 +777,9 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
     }
 
-    public string InterruptTip => IsAttached ? AttachedAgentCopy.InterruptAtTerminal : "Interrupt the current turn without ending the session";
+    public string InterruptTip => IsAttached ? AttachedAgentCopy.InterruptWhereItRuns : "Interrupt the current turn without ending the session";
 
-    /// An attached agent that has gone ended nothing in its terminal, so it never reads as a finished session.
+    /// An attached agent that has gone ended nothing in its session, so it never reads as a finished one.
     static readonly AgentStatusPresentation SteeringEnded = new(AgentStatusKind.Done, AttachedAgentCopy.SteeringEnded,
         AttachedAgentCopy.SteeringEnded, false, [new(AttachedAgentCopy.SteeringEnded, "Status")]) { Ended = true };
 
