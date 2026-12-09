@@ -167,6 +167,29 @@ internal sealed class DaemonCommandsServiceInstallTests {
         await Assert.That(manager.InstallCalls).IsEqualTo(0);
     }
 
+    /// <summary>
+    /// What a unit bakes in: the flag, else the pinned profile's own <c>daemon.max_agents</c>, which is the
+    /// number Settings shows. The app installs and replaces the unit without the flag, so a unit left at the
+    /// daemon's default makes the app report one capacity and the daemon enforce another.
+    /// </summary>
+    [Test]
+    [Arguments("work", null, new[] { "--max-agents", "5" })]
+    [Arguments("work", "8", new[] { "--max-agents", "8" })]
+    [Arguments("zero", null, new[] { "--max-agents", "0" })]
+    [Arguments("plain", null, new string[0])]
+    [Arguments("missing", null, new string[0])]
+    public async Task A_unit_bakes_in_the_profiles_capacity_unless_the_flag_names_one(string? profile, string? flag, string[] expected) {
+        Config.CreateFile("config.json", """
+            {"version":3,"active_profile":"work","profiles":{"work":{"daemon":{"max_agents":5}},"zero":{"daemon":{"max_agents":0}},"plain":{}}}
+            """);
+        var commands = new DaemonServiceCommands(Daemons.Store, Config.Root, Resolutions.None(Config.Root),
+            new CountingManager(), "test-id", Home, TimeProvider.System);
+        var args = flag is null ? Array.Empty<string>() : new[] { "--max-agents", flag };
+
+        await Assert.That(commands.UnitCapacity(args, profile))
+            .IsEquivalentTo(expected, TUnit.Assertions.Enums.CollectionOrdering.Matching);
+    }
+
     /// <summary>A supervisor that does not answer is reported on stderr with exit 1, never thrown.</summary>
     [Test, NotInParallel]
     public async Task Status_reports_a_supervisor_that_does_not_answer() {

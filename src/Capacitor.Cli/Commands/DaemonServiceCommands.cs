@@ -379,6 +379,25 @@ sealed class DaemonServiceCommands(
         return ["--max-agents", maxAgents.ToString()];
     }
 
+    /// <summary>
+    /// The capacity a service unit bakes in: the flag when one is given, else the pinned profile's own
+    /// <c>daemon.max_agents</c>. The app installs or replaces the unit without the flag, so a unit left at the
+    /// daemon's default makes Settings report the profile's number beside the daemon's own — the reset the
+    /// take-over disclosure warns about.
+    /// </summary>
+    internal List<string> UnitCapacity(string[] args, string? profileName) =>
+        ExtraArgs(DaemonCommands.ExtractFlagValue(args, "--max-agents") ?? PinnedMaxAgents(profileName));
+
+    /// <summary>A profile's <c>daemon.max_agents</c> as the unit's flag value, or null when it sets none — the
+    /// daemon's own default then stands, so a later change of that default reaches this unit too.</summary>
+    string? PinnedMaxAgents(string? profileName) {
+        if (string.IsNullOrEmpty(profileName) || !ConfigMutator.TryLoadEffective(root, out var current)) return null;
+
+        return current.Profiles.TryGetValue(profileName, out var profile) && profile.Daemon?.MaxAgents is { } max
+            ? max.ToString()
+            : null;
+    }
+
     /// <summary>Above <see cref="LaunchdServiceManager.ReloadBudget"/> and short of the refresh step's own
     /// timeout, so the last reload it starts can finish.</summary>
     static readonly TimeSpan RefreshDeadline = TimeSpan.FromSeconds(85);
@@ -773,7 +792,7 @@ sealed class DaemonServiceCommands(
 
         List<string> extra;
         try {
-            extra = ExtraArgs(DaemonCommands.ExtractFlagValue(args, "--max-agents"));
+            extra = UnitCapacity(args, profileName);
         } catch (ArgumentException ex) {
             await Console.Error.WriteLineAsync(ex.Message);
 
