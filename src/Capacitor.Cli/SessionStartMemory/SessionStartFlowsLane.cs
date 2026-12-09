@@ -27,7 +27,8 @@ internal sealed class SessionStartFlowsLane(Func<CancellationToken, Task<HttpCli
         "naming what to check, then end your turn. Never wait with `sleep`, a background command or a polling loop, and " +
         "never end a turn promising to check back: kcap cannot see those, they end with your process, and nothing brings " +
         "you back unless you schedule it. When the wake-up fires and the thing is still not done, schedule another. If " +
-        "scheduling fails, fix what the error names and retry; only when it says this session cannot be woken, say what " +
+        "scheduling is refused for something you can correct, such as the time, correct it and retry; if the outcome is " +
+        "unknown, check `list_wakeups` before scheduling again; only when it says this session cannot be woken, say what " +
         "is pending and stop.";
 
     public async Task<SessionStartMemoryContextResult> FetchAsync(SessionStartMemoryContextRequest request, CancellationToken ct) {
