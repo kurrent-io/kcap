@@ -585,13 +585,13 @@ sealed class SetupCommand(
 
     /// <summary>Unit presence without the manager's unbounded tool calls: a probe that overruns is abandoned, and an
     /// abandoned <c>launchctl</c> or <c>schtasks</c> would keep running. A scheduled task's only record is its
-    /// registration, so it is asked through the bounded runner, which kills the child when time runs out. It is asked
-    /// beside a <c>kcap-service</c> enrollment too, which lists only the enrollment, not a task left from before it.</summary>
-    static bool UnitInstalled(Services.IServiceManager manager, string daemonName) =>
-        (manager is not Services.WindowsScheduledTaskServiceManager && manager.ListInstalled().Contains(daemonName, StringComparer.Ordinal))
-     || (OperatingSystem.IsWindows()
-         && Services.ServiceProcess.RunBounded("schtasks", Services.WindowsTaskUnit.QueryArgs(daemonName), DaemonProbeTimeout)
-             is { TimedOut: false, ExitCode: 0 });
+    /// registration, so it is asked through the bounded runner, which kills the child when time runs out. A task left
+    /// beside a <c>kcap-service</c> enrollment is not asked: adopting its name would send install down task retirement,
+    /// whose rollback does not restore the task it replaced.</summary>
+    static bool UnitInstalled(Services.IServiceManager manager, string daemonName) => manager is Services.WindowsScheduledTaskServiceManager
+        ? Services.ServiceProcess.RunBounded("schtasks", Services.WindowsTaskUnit.QueryArgs(daemonName), DaemonProbeTimeout)
+            is { TimedOut: false, ExitCode: 0 }
+        : manager.ListInstalled().Contains(daemonName, StringComparer.Ordinal);
 
     /// <summary>A slow home directory must not hold setup at the daemon step.</summary>
     static readonly TimeSpan DaemonProbeTimeout = TimeSpan.FromSeconds(5);
