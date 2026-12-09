@@ -32,7 +32,9 @@ internal sealed class DesktopReadingResources(Application application) {
         Set(resources, "KcapChoicePadding", compact ? new Thickness(11, 6) : null);
         Set(resources, "KcapTranscriptGap", compact ? new Thickness(0, 6, 0, 9) : null);
         Set(resources, "KcapUserTurnPadding", compact ? new Thickness(11, 8) : null);
-        Set(resources, "KcapComposerPadding", compact ? new Thickness(10, 6, 10, 9) : null);
+        Set(resources, "KcapComposerPadding", compact ? new Thickness(6) : null);
+        Set(resources, "KcapComposerRadius", compact ? new CornerRadius(12) : null);
+        Set(resources, "KcapModernComposerRadius", compact ? new CornerRadius(14) : null);
         Set(resources, "KcapSessionRowPadding", compact ? new Thickness(6, 4) : null);
         Set(resources, "KcapProseLineHeight", compact ? 22d : null);
         Set(resources, "KcapReadingFamily", mono ? new FontFamily(MonospaceReadingFamily) : null);

@@ -363,29 +363,25 @@
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
 
-    <!-- Floating Composer & Launcher Goal Card: 16-DIP outer (8-DIP inner controls) + atmospheric composer glow. -->
+    <!-- Floating Composer: concentric outer/inner radii + atmospheric composer glow. -->
     <Style Selector=":is(TopLevel).modernGlass Border.composerBand">
         <Setter Property="Background" Value="Transparent" />
         <Setter Property="BorderThickness" Value="0" />
     </Style>
-    <Style Selector=":is(TopLevel).modern Border.composerCard">
-        <Setter Property="CornerRadius" Value="16" />
+    <Style Selector=":is(TopLevel).modern Border.composerCard,
+                     :is(TopLevel).modern Border.goalNudgeRing">
+        <Setter Property="CornerRadius" Value="{DynamicResource KcapModernComposerRadius}" />
     </Style>
-    <Style Selector=":is(TopLevel).modernGlass Border.composerCard">
+    <Style Selector=":is(TopLevel).modernGlass Border.composerCard:not(.dragOver)">
         <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
         <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerShadow}" />
     </Style>
-    <!-- Input cards share their rims in both looks: hover strengthens it, focus outranks hover. -->
-    <Style Selector="Border.composerCard:not(.dragOver):pointerover,
-                     Border.launcherGoalCard:not(.dragOver):pointerover">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapChipHoverRimBrush}" />
-    </Style>
-    <Style Selector="Border.composerCard:not(.dragOver):focus-within,
-                     Border.launcherGoalCard:not(.dragOver):focus-within">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+    <Style Selector=":is(TopLevel).modernGlass Border.composerCard.launcherGoalCard:not(.dragOver)">
+        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernLauncherGlowShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.composerCard:not(.dragOver):pointerover">
+        <Setter Property="BorderBrush" Value="{StaticResource KcapInputHoverRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernLauncherHoverGlowShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.composerCard:not(.dragOver):focus-within">
@@ -393,8 +389,8 @@
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerFocusShadow}" />
     </Style>
     <Style Selector=":is(TopLevel).modern Border.endedComposerCard">
-        <Setter Property="CornerRadius" Value="16" />
-        <Setter Property="Padding" Value="16,12" />
+        <Setter Property="CornerRadius" Value="{DynamicResource KcapModernComposerRadius}" />
+        <Setter Property="Padding" Value="13,12" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.endedComposerCard">
         <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
@@ -417,52 +413,17 @@
         <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernCardShadow}" />
     </Style>
-
-    <Style Selector=":is(TopLevel).modern Border.launcherGoalCard,
-                     :is(TopLevel).modern Border.goalNudgeRing">
-        <Setter Property="CornerRadius" Value="16" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass Border.launcherGoalCard">
-        <Setter Property="Background" Value="{DynamicResource KcapModernElevatedGlassBrush}" />
-        <Setter Property="BorderBrush" Value="{StaticResource KcapInputRimBrush}" />
-        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernLauncherGlowShadow}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass Border.launcherGoalCard:not(.dragOver):pointerover">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapChipHoverRimBrush}" />
-        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernLauncherHoverGlowShadow}" />
-    </Style>
-    <Style Selector=":is(TopLevel).modernGlass Border.launcherGoalCard:not(.dragOver):focus-within">
-        <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
-        <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerFocusShadow}" />
-    </Style>
     <Style Selector=":is(TopLevel).modernGlass Border.attachTarget.dragOver">
         <Setter Property="BorderBrush" Value="{StaticResource KcapPrimaryBrush}" />
         <Setter Property="BoxShadow" Value="{DynamicResource KcapModernComposerFocusShadow}" />
     </Style>
 
-    <!-- Level 1 Cards (12-DIP outer - 4-DIP padding = 8-DIP inner controls) & User Bubbles (12-DIP). -->
+    <!-- Level 1 Cards (12-DIP outer) & User Bubbles (12-DIP). -->
     <Style Selector=":is(TopLevel).modern views|WorkContextView Border.card,
                      :is(TopLevel).modern Border.settingsCard,
                      :is(TopLevel).modern Border.chatPromptCard,
                      :is(TopLevel).modern Border.notice">
         <Setter Property="CornerRadius" Value="12" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern Border.settingsCard Button.kcapChip,
-                     :is(TopLevel).modern Border.settingsCard Button.kcapPrimary,
-                     :is(TopLevel).modern Border.settingsCard TextBox.kcapField,
-                     :is(TopLevel).modern Border.settingsCard ComboBox.kcapField,
-                     :is(TopLevel).modern Border.settingsCard NumericUpDown.kcapField,
-                     :is(TopLevel).modern Border.composerTrayCard Button.kcapChip,
-                     :is(TopLevel).modern Border.composerTrayCard Button.kcapPrimary,
-                     :is(TopLevel).modern Border.chatPromptCard Button.kcapChip,
-                     :is(TopLevel).modern Border.chatPromptCard Button.kcapPrimary,
-                     :is(TopLevel).modern Border.composerCard Button.kcapChip,
-                     :is(TopLevel).modern Border.launcherGoalCard Button.kcapChip">
-        <Setter Property="CornerRadius" Value="8" />
-    </Style>
-    <Style Selector=":is(TopLevel).modern Border.settingsCard TextBox.kcapField /template/ Border#PART_BorderElement,
-                     :is(TopLevel).modern Border.settingsCard ComboBox.kcapField /template/ Border#Background">
-        <Setter Property="CornerRadius" Value="8" />
     </Style>
     <Style Selector=":is(TopLevel).modernGlass views|WorkContextView Border.card,
                      :is(TopLevel).modernGlass Border.settingsCard,
@@ -620,6 +581,41 @@
                      :is(TopLevel).modern ComboBox.kcapField /template/ Border#Background">
         <Setter Property="CornerRadius" Value="10" />
     </Style>
+    <!-- Declared after standalone 10-DIP controls so nested cards and the composer keep concentric inner radii. -->
+    <Style Selector=":is(TopLevel).modern Border.settingsCard Button.kcapChip,
+                     :is(TopLevel).modern Border.settingsCard Button.kcapPrimary,
+                     :is(TopLevel).modern Border.settingsCard TextBox.kcapField,
+                     :is(TopLevel).modern Border.settingsCard ComboBox.kcapField,
+                     :is(TopLevel).modern Border.settingsCard NumericUpDown.kcapField,
+                     :is(TopLevel).modern Border.composerTrayCard Button.kcapChip,
+                     :is(TopLevel).modern Border.composerTrayCard Button.kcapPrimary,
+                     :is(TopLevel).modern Border.chatPromptCard Button.kcapChip,
+                     :is(TopLevel).modern Border.chatPromptCard Button.kcapPrimary">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.settingsCard TextBox.kcapField /template/ Border#PART_BorderElement,
+                     :is(TopLevel).modern Border.settingsCard ComboBox.kcapField /template/ Border#Background">
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.composerCard Button.kcapPrimary,
+                     :is(TopLevel).modern Border.composerCard Button.kcapChip,
+                     :is(TopLevel).modern Border.composerCard Button.kcapGhost,
+                     :is(TopLevel).modern Border.composerCard Button.kcapGhost.kcapIcon.composerIcon,
+                     :is(TopLevel).modern Button.launchOptionChip">
+        <Setter Property="CornerRadius" Value="{DynamicResource KcapModernComposerInnerRadius}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.composerCard Border.composerSubCard">
+        <Setter Property="CornerRadius" Value="{DynamicResource KcapModernComposerInnerRadius}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.composerCard Button.kcapPrimary#SendButton">
+        <Setter Property="CornerRadius" Value="{DynamicResource KcapModernComposerSplitLeftRadius}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.composerCard Button.kcapPrimary#SendButton.alone">
+        <Setter Property="CornerRadius" Value="{DynamicResource KcapModernComposerInnerRadius}" />
+    </Style>
+    <Style Selector=":is(TopLevel).modern Border.composerCard Button.kcapPrimary#SendModeButton">
+        <Setter Property="CornerRadius" Value="{DynamicResource KcapModernComposerSplitRightRadius}" />
+    </Style>
     <Style Selector=":is(TopLevel).modern Button:not(.acpOption),
                      :is(TopLevel).modern ToggleButton,
                      :is(TopLevel).modern TabItem.settingsNav">
@@ -753,8 +749,7 @@
             </Transitions>
         </Setter>
     </Style>
-    <Style Selector=":is(TopLevel).modernMotion Border.composerCard,
-                     :is(TopLevel).modernMotion Border.launcherGoalCard">
+    <Style Selector=":is(TopLevel).modernMotion Border.composerCard">
         <Setter Property="Transitions">
             <Transitions>
                 <BrushTransition Property="BorderBrush" Duration="0:0:0.18" Easing="CubicEaseOut" />

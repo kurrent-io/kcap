@@ -6,14 +6,11 @@
              x:DataType="vm:ILaunchChoices">
     <UserControl.Styles>
         <Style Selector="Button.launchOptionChip">
-            <Setter Property="CornerRadius" Value="999" />
-            <Setter Property="Padding" Value="11,5" />
-        </Style>
-        <Style Selector=":is(TopLevel).modern Button.launchOptionChip">
-            <Setter Property="CornerRadius" Value="8" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="10,4" />
         </Style>
     </UserControl.Styles>
-    <WrapPanel x:Name="ChipsPanel" ItemSpacing="8" LineSpacing="8" VerticalAlignment="Center">
+    <WrapPanel x:Name="ChipsPanel" ItemSpacing="6" LineSpacing="6" VerticalAlignment="Center">
         <!-- Harness + model picker: built per open in code-behind, like the repo menu. -->
         <Button x:Name="AgentChip" Classes="kcapChip launchOptionChip" Click="OnAgentChipClick"
                 ToolTip.Tip="Harness and model" AutomationProperties.Name="{Binding #AgentChipLabel.Text}">

@@ -1456,9 +1456,11 @@ public partial class ChatTabViewSmokeTests {
             try {
                 var path = Tmp.CreateFile("send-split.jsonl", Enumerable.Repeat(UserLine, 3).ToArray());
                 await host.AttachAsync(path);
+                var card = host.View.FindControl<Border>("ComposerCard")!;
+                var inner = card.CornerRadius.BottomRight - card.Padding.Right;
                 var buttons = host.View.GetVisualDescendants().OfType<Button>().ToList();
-                await Assert.That(buttons.Single(b => b.Name == "SendButton").CornerRadius).IsEqualTo(new CornerRadius(7, 0, 0, 7));
-                await Assert.That(buttons.Single(b => b.Name == "SendModeButton").CornerRadius).IsEqualTo(new CornerRadius(0, 7, 7, 0));
+                await Assert.That(buttons.Single(b => b.Name == "SendButton").CornerRadius).IsEqualTo(new CornerRadius(inner, 0, 0, inner));
+                await Assert.That(buttons.Single(b => b.Name == "SendModeButton").CornerRadius).IsEqualTo(new CornerRadius(0, inner, inner, 0));
             } finally { await host.CloseAsync(); }
         });
     }
@@ -1755,8 +1757,10 @@ public partial class ChatTabViewSmokeTests {
                 var buttons = host.View.GetVisualDescendants().OfType<Button>().ToList();
                 await Assert.That(buttons.Where(b => b.Classes.Contains("topicHere") || b.Classes.Contains("bookmarkHere"))
                     .Any(b => b.IsEffectivelyVisible)).IsFalse();
+                var card = host.View.FindControl<Border>("ComposerCard")!;
+                var inner = card.CornerRadius.BottomRight - card.Padding.Right;
                 await Assert.That(buttons.Single(b => b.Name == "SendModeButton").IsEffectivelyVisible).IsFalse();
-                await Assert.That(buttons.Single(b => b.Name == "SendButton").CornerRadius).IsEqualTo(new CornerRadius(7));
+                await Assert.That(buttons.Single(b => b.Name == "SendButton").CornerRadius).IsEqualTo(new CornerRadius(inner));
 
                 var reply = host.View.GetVisualDescendants().OfType<MarkdownView>().Single(v => v.DataContext is AssistantTextItem);
                 var item = reply.GetVisualDescendants().OfType<TextBlock>()

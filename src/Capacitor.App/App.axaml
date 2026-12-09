@@ -289,15 +289,70 @@
         <Style Selector="Border.composerCard">
             <Setter Property="Background" Value="{StaticResource KcapComposerBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
+            <Setter Property="CornerRadius" Value="{DynamicResource KcapComposerRadius}" />
+            <Setter Property="Padding" Value="{DynamicResource KcapComposerPadding}" />
+        </Style>
+        <Style Selector="Border.composerCard:not(.dragOver):pointerover">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapInputHoverRimBrush}" />
+        </Style>
+        <Style Selector="Border.composerCard:not(.dragOver):focus-within">
+            <Setter Property="BorderBrush" Value="{StaticResource KcapFocusRimBrush}" />
+        </Style>
+        <!-- Concentric controls inside the composer: innerRadius = outerRadius - padding. -->
+        <Style Selector="Border.composerCard Button.kcapPrimary,
+                         Border.composerCard Button.kcapChip,
+                         Border.composerCard Button.kcapGhost,
+                         Button.launchOptionChip">
+            <Setter Property="CornerRadius" Value="{DynamicResource KcapComposerInnerRadius}" />
+        </Style>
+        <Style Selector="Border.composerCard Border.composerSubCard">
+            <Setter Property="CornerRadius" Value="{DynamicResource KcapComposerInnerRadius}" />
+        </Style>
+        <Style Selector="Border.composerCard Button.kcapPrimary#SendButton">
+            <Setter Property="CornerRadius" Value="{DynamicResource KcapComposerSplitLeftRadius}" />
+        </Style>
+        <Style Selector="Border.composerCard Button.kcapPrimary#SendButton.alone">
+            <Setter Property="CornerRadius" Value="{DynamicResource KcapComposerInnerRadius}" />
+        </Style>
+        <Style Selector="Border.composerCard Button.kcapPrimary#SendModeButton">
+            <Setter Property="CornerRadius" Value="{DynamicResource KcapComposerSplitRightRadius}" />
+        </Style>
+        <Style Selector="Border.composerCard Button.kcapPrimary:disabled /template/ ContentPresenter#PART_ContentPresenter,
+                         Border.composerCard Button.kcapPrimary.sendIdle /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapChipBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapCardRimBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
+        </Style>
+        <Style Selector="Border.composerCard Button.kcapPrimary.sendIdle:pointerover /template/ ContentPresenter#PART_ContentPresenter">
+            <Setter Property="Background" Value="{StaticResource KcapChipHoverBrush}" />
+            <Setter Property="BorderBrush" Value="{StaticResource KcapChipRimBrush}" />
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector="Border.composerCard Button.kcapGhost.kcapIcon.composerIcon">
+            <Setter Property="Width" Value="28" />
+            <Setter Property="Height" Value="28" />
+            <Setter Property="MinWidth" Value="28" />
+            <Setter Property="MinHeight" Value="28" />
+            <Setter Property="Padding" Value="0" />
+            <Setter Property="CornerRadius" Value="{DynamicResource KcapComposerInnerRadius}" />
+        </Style>
+        <Style Selector="Border.composerCard Button.kcapGhost.kcapIcon.composerIcon views|AppIcon">
+            <Setter Property="Foreground" Value="{StaticResource KcapMutedBrush}" />
+        </Style>
+        <Style Selector="Border.composerCard Button.kcapGhost.kcapIcon.composerIcon:pointerover views|AppIcon,
+                         Border.composerCard Button.kcapGhost.kcapIcon.composerIcon:pressed views|AppIcon">
+            <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
+        </Style>
+        <Style Selector="Border.composerCard Button.kcapGhost.kcapIcon.composerIcon:disabled views|AppIcon">
+            <Setter Property="Foreground" Value="{StaticResource KcapFaintBrush}" />
         </Style>
         <!-- Stands in for the composer when nothing can be sent: its footprint, at rest, never an input rim. -->
         <Style Selector="Border.endedComposerCard">
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
             <Setter Property="BorderBrush" Value="{StaticResource KcapBorderBrush}" />
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="10" />
-            <Setter Property="Padding" Value="13,10" />
+            <Setter Property="CornerRadius" Value="{DynamicResource KcapComposerRadius}" />
+            <Setter Property="Padding" Value="13,11" />
         </Style>
         <Style Selector="Border.composerTrayCard">
             <Setter Property="Background" Value="{StaticResource KcapSurfaceRaisedBrush}" />
@@ -312,14 +367,9 @@
             <Setter Property="CornerRadius" Value="8" />
             <Setter Property="Padding" Value="12,7" />
         </Style>
-        <Style Selector="Border.launcherGoalCard">
-            <Setter Property="Background" Value="{StaticResource KcapComposerBrush}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="12" />
-        </Style>
         <Style Selector="Border#GoalNudgeRing">
             <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="12" />
+            <Setter Property="CornerRadius" Value="{DynamicResource KcapComposerRadius}" />
         </Style>
         <Style Selector="Border#SearchBackground">
             <Setter Property="Background" Value="{StaticResource KcapReadingPaneBrush}" />
