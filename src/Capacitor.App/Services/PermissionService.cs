@@ -256,7 +256,7 @@ public sealed class PermissionService : IPermissionService {
     PendingPermissionRequest? IdClaimant(string serverRequestId) =>
         _cache.Items.FirstOrDefault(i => i.Lane == PermissionLane.Local && i.ServerTwinId == serverRequestId);
 
-    // Caller holds _lock. Prompt-text join, for a server older than kcap-server 1.4.2 before the daemon has
+    // Caller holds _lock. Prompt-text join, for a server older than kcap-server 1.4.3 before the daemon has
     // written ServerRequestId.
     void ShadowMatchingServerQuestions(PendingPermissionRequest local) {
         if (!local.IsQuestion) return;

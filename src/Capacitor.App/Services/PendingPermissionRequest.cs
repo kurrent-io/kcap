@@ -9,7 +9,7 @@ namespace Capacitor.App.Services;
 /// sent back on it. A server names a local prompt's copy by the daemon's id, so the two share one.
 /// ServerRequestId on a local item is the daemon's mapping, written in place when it arrives so
 /// the card built over this instance survives; it differs from RequestId only on a server older
-/// than kcap-server 1.4.2, which mints its own id.
+/// than kcap-server 1.4.3, which mints its own id.
 public sealed class PendingPermissionRequest {
     string? _serverRequestId;
     string _agentId;
@@ -113,7 +113,7 @@ public sealed class PendingPermissionRequest {
 
     bool IsDaemonNamedServerCopy => Lane == PermissionLane.Server && Guid.TryParseExact(RequestId, "N", out _);
 
-    /// For a server older than kcap-server 1.4.2: there a local AskUserQuestion and the hub elicitation share
+    /// For a server older than kcap-server 1.4.3: there a local AskUserQuestion and the hub elicitation share
     /// no id until the daemon maps them, so same session plus overlapping question text is the join.
     /// Permission prompts never match, and nor does a server copy named by a daemon's id: that copy
     /// is the twin of the local prompt with its id, and two questions can ask the same thing.
