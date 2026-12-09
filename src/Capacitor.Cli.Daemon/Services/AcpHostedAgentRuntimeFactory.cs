@@ -1367,7 +1367,7 @@ internal sealed partial class AcpHostedAgentRuntimeFactory(
                 Path.GetDirectoryName(sandboxHome)
                 ?? throw new InvalidOperationException("borrowed_review_state_root_unresolved"));
 
-        var process = Process.Start(psi)
+        var process = ChildProcessLauncher.Start(psi)
          ?? throw new InvalidOperationException($"Failed to start '{psi.FileName} {string.Join(' ', psi.ArgumentList)}' (Process.Start returned null).");
 
         var processLogger = loggerFactory.CreateLogger<AcpChildProcess>();
