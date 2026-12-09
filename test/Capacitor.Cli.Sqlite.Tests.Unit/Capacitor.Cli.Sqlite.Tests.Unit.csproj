@@ -9,6 +9,7 @@
         <ProjectReference Include="..\..\src\Capacitor.Cli.Sqlite\Capacitor.Cli.Sqlite.csproj" />
     </ItemGroup>
     <ItemGroup>
+        <PackageReference Include="SQLite" />
         <PackageReference Include="TUnit" />
         <!-- The readers run here as kcap runs them, on the bundle's e_sqlite3; the resolver's pins are checked
              against the natives it restores. -->

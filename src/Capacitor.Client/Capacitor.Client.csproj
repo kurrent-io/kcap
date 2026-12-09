@@ -6,6 +6,8 @@
         <IsTrimmable>true</IsTrimmable>
     </PropertyGroup>
     <ItemGroup>
+        <PackageReference Include="Duende.IdentityModel.OidcClient" />
+        <PackageReference Include="Tomlyn" />
         <ProjectReference Include="..\Capacitor.Cli.Core\Capacitor.Cli.Core.csproj" />
         <ProjectReference Include="..\Capacitor.Remote.Models\Capacitor.Remote.Models.csproj" />
         <PackageReference Include="Microsoft.AspNetCore.SignalR.Client" />
