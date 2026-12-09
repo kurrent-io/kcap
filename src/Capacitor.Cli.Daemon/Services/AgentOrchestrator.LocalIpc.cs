@@ -680,7 +680,7 @@ internal partial class AgentOrchestrator {
         DateTime      spawnedAtUtc;
         WorktreeInfo? ownedWorktree = null; // tracked so a failure after creation cleans it up
         string?       permissionMode;
-        RecordedSource? recording   = null;
+        LaunchRecording? recording  = null;
 
         try {
             var worktree = work == WorkLocation.OwnedWorktree
@@ -724,12 +724,11 @@ internal partial class AgentOrchestrator {
                 : FrozenSet<string>.Empty;
 
             // The process's first hook can run before anything after the spawn has, so the claim comes first.
-            recording = await ClaimRecordingAsync(agentId, vendor, built.SessionId, isPrivate, worktree, resolution.Account, skipTitle: false);
-            var inputLog = recording is null ? null : _recorder!.InputLogForNewProcess(recording);
+            recording = await RecordLaunchAsync(agentId, vendor, built.SessionId, isPrivate, worktree, resolution.Account, skipTitle: false);
 
             spawnedAtUtc = _time.GetUtcNow().UtcDateTime;
             var pty     = _ptyFactory.Spawn(launcher.CliPath, built.Args, worktree.Path, env, cols, rows, removeEnv);
-            var runtime = new PtyHostedAgentRuntime(vendor, pty, _time, logger: _logger, inputLog: inputLog, agentId: agentId);
+            var runtime = new PtyHostedAgentRuntime(vendor, pty, _time, logger: _logger, inputLog: recording?.InputLog, agentId: agentId);
 
             var startedAtUtc = _time.GetUtcNow().UtcDateTime;
 
@@ -750,9 +749,9 @@ internal partial class AgentOrchestrator {
                     : AttachmentPlacement.Worktree
             };
             PublishAgent(agent);
-            if (recording is not null) _recorder!.StartForAgent(recording);
+            if (recording is { Claimed: true }) _recorder!.StartForAgent(recording.Source);
         } catch (Exception ex) {
-            if (recording is not null) _recorder!.ReleaseClaim(recording);
+            if (recording is not null) _recorder!.ReleaseLaunch(recording);
 
             // Don't leak a daemon-created worktree if Prepare / passthrough-arg building /
             // spawn fails after the worktree was created (mirrors the server launch path).

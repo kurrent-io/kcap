@@ -21,9 +21,10 @@ public class DaemonRecorderTests {
     const string Reply   = """{"type":"assistant","message":{"content":[{"type":"text","text":"Done."}]}}""";
     const string HeldLine = """{"type":"assistant","message":{"content":[{"type":"text","text":"key ghp_0123456789abcdefghijklmnopqrstuvwxyz"}]}}""";
 
-    static readonly Func<Task<RecordingScope>> InScope = () => Task.FromResult(new RecordingScope(false, _ => true));
+    static readonly Func<Task<RecordingScope>> InScope = () => Task.FromResult(RecordingScope.Open);
 
-    static Func<Task<RecordingScope>> LeftToHooks(bool mayImport = true) => () => Task.FromResult(new RecordingScope(true, _ => mayImport));
+    static Func<Task<RecordingScope>> LeftToHooks(bool mayImport = true) =>
+        () => Task.FromResult(new RecordingScope(_ => Task.FromResult(CaptureVerdict.LeftToHook), _ => mayImport));
 
     [TempConfigRoot] public required TempConfigRoot Config { get; init; }
 
@@ -1482,8 +1483,8 @@ public class DaemonRecorderTests {
         await Assert.That(Connections).IsEqualTo(0);
     }
 
-    /// <summary>A profile with an exclusion leaves every session to a hook's gate, and a source picked up here would
-    /// skip it. An in-scope session comes back when its next hook hands it over.</summary>
+    /// <summary>A source picked up here would skip the hook's gate the capture scope leaves it to. An in-scope session
+    /// comes back when its next hook hands it over.</summary>
     [Test]
     public async Task A_restart_under_a_profile_that_scopes_capture_records_nothing() {
         var source = Source(Transcript(Prompt, Reply));
@@ -1499,6 +1500,28 @@ public class DaemonRecorderTests {
         await Assert.That(Connections).IsEqualTo(0);
         await Assert.That(Claims.Read(source.Key)).IsEqualTo(RecorderClaimState.None);
         await Assert.That(List.Load()).IsEmpty();
+    }
+
+    /// <summary>A verdict can ask git, and a session's subagents share its checkout</summary>
+    [Test]
+    public async Task A_restart_asks_for_one_verdict_per_checkout() {
+        var session  = Source(Transcript(Prompt)) with { Cwd = "/work/widgets" };
+        var subagent = Source(Tmp.CreateFile("sub.jsonl", Prompt + "\n"), subagent: "a1") with { Cwd = "/work/widgets" };
+        var other    = Source(Tmp.CreateFile("other.jsonl", Prompt + "\n")) with { SessionId = "00112233445566778899aabbccddeeff", Cwd = "/work/gadgets" };
+        List.TryAdd(session);
+        List.TryAdd(subagent);
+        List.TryAdd(other);
+        Directory.CreateDirectory(Paths.Directory);
+        var asked = new ConcurrentQueue<string>();
+
+        await using var recorder = NewRecorder();
+        await recorder.RestoreAsync(() => Task.FromResult(new RecordingScope(cwd => {
+            asked.Enqueue(cwd ?? "");
+
+            return Task.FromResult(CaptureVerdict.LeftToHook);
+        }, _ => true)), CancellationToken.None);
+
+        await Assert.That(asked).IsEquivalentTo(["/work/widgets", "/work/gadgets"]);
     }
 
     /// <summary>A take reads the claim and writes it under the key's spawn lock, so a release reads and deletes under it
@@ -1661,6 +1684,35 @@ public class DaemonRecorderTests {
         await Assert.That(await recorder.TryRecordAsync(resumed, CancellationToken.None).WithinDeadlineAsync("the hand-over")).IsTrue();
         await Assert.That(recorder.ActiveKeys).IsEquivalentTo([source.Key]);
         await Assert.That(List.Load().Single().AgentId).IsEqualTo("agent-2");
+    }
+
+    /// <summary>The drain stamps its last rows from the session's log and deletes it as it settles. A launch left to its
+    /// hook meanwhile opens none: starting that log over would send those rows unstamped, and the settle would delete
+    /// the launch's.</summary>
+    [Test]
+    public async Task A_launch_behind_its_sessions_own_drain_leaves_the_drains_input_log_alone() {
+        await using var recorder = NewRecorder();
+        var source   = Source(Transcript(Prompt, Reply));
+        var resumed  = source with { AgentId = "agent-2" };
+        var dispatch = Guid.NewGuid();
+        var release  = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        Transport.OnDrainComplete = _ => release.Task;
+        await recorder.ClaimAsync(source, CancellationToken.None);
+        var log = recorder.InputLogForNewProcess(source);
+        log.MarkWritten(log.AppendPending(InputAuthor.Dispatch(dispatch, "agent-1"), "run the tests"));
+        recorder.StartForAgent(source);
+
+        var finishing = recorder.FinishAgentAsync("agent-1", TimeSpan.FromSeconds(30));
+
+        await Assert.That(await recorder.InputLogForUnclaimedLaunchAsync(resumed, CancellationToken.None).WithinDeadlineAsync("the launch's log")).IsNull();
+        await Assert.That(log.Match(2, "line 2", "run the tests")).IsEqualTo(new LineStamp(2, dispatch, "agent-1", IsLocal: false));
+
+        release.TrySetResult();
+        await finishing.WithinDeadlineAsync("the finish");
+        await WaitHarness.PollUntilAsync(() => List.Load().Count == 0);
+
+        await Assert.That(await recorder.InputLogForUnclaimedLaunchAsync(resumed, CancellationToken.None).WithinDeadlineAsync("the next launch's log")).IsNotNull();
+        await Assert.That(File.Exists(InputLogPath())).IsTrue();
     }
 
     /// <summary>A hook arriving between an exit and the end of that exit's drain would be told the source is held, and
