@@ -52,10 +52,10 @@ public sealed class IdeCommand(
             daemon, remoteAgents, lane, repoIdentity, GitRepository.ResolveMainRepoRoot,
             () => machineId, profiles.Resolution.ServerUrl, time, sessions);
         var wakeUpSource = new ServerWakeUpSource(config, profiles, ClientsFrom<SessionWakeUpsClient>(http));
-        var wakeUps = new PendingWakeUps(directory, wakeUpSource, time, WakeUpSignIns.Of(lane.Status, wakeUpSource.InvalidateAuthentication));
+        var wakeUps = new PendingWakeUps(directory, wakeUpSource, time, WakeUpLane.SignIns(lane.Status, wakeUpSource.InvalidateAuthentication));
         var reconnect = new HostReconnect(daemon.Status, daemon.RestartLoopAsync, lane.Status, () => lane.RestartAsync(), Console.Error);
         var host = new IdeHost(
-            daemon, lane, sessions, directory, wakeUps.Changes, repoIdentity, GitRepository.ResolveMainRepoRoot, machineId,
+            daemon, lane, sessions, directory, WakeUpLane.WhileSignedIn(wakeUps.Changes, lane.Status), repoIdentity, GitRepository.ResolveMainRepoRoot, machineId,
             profiles.Resolution.ServerUrl, reconnect.ReconnectAsync, time, CapacitorVersion.Current());
         var workContext = new ServerWorkContextSource(config, profiles, ClientsFrom<WorkContextClient>(http), time);
         var plans = new ServerPlanSource(config, profiles, ClientsFrom<SessionPlansClient>(http));
