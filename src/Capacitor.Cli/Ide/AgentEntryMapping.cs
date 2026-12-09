@@ -10,20 +10,23 @@ internal static class AgentEntryMapping {
     public static bool IsAgent(AgentRow row) => row.Origin is AgentOrigin.Local or AgentOrigin.Remote or AgentOrigin.Pending;
 
     /// <param name="wakeUps">Each session's pending wake-ups, by its vendor session id.</param>
+    /// <param name="interrupts">Each agent's pending interrupts, by its normalized id.</param>
     public static AgentEntry From(
             AgentRow row, string? localMachineId, string? localDaemonName, IReadOnlySet<string> viewerIds,
-            IReadOnlyDictionary<string, SessionWakeUps> wakeUps) {
+            IReadOnlyDictionary<string, SessionWakeUps> wakeUps, IReadOnlyDictionary<string, List<PendingPermissionRequest>> interrupts) {
         var local = SessionRowMapping.IsLocal(row);
+        var id = SessionRowMapping.AgentId(row);
+        var waiting = interrupts.GetValueOrDefault(id);
 
         return new(
-            Id: SessionRowMapping.AgentId(row),
+            Id: id,
             Session: SessionRowMapping.KcapId(row),
             Origin: SessionRowMapping.Origin(row.Origin),
             SessionId: SessionRowMapping.SessionId(row),
             Kind: SessionRowMapping.Kind(row.Kind),
             Vendor: row.Vendor,
             Status: SessionRowMapping.Status(row.Status),
-            Attention: Attention(AgentAttention.KindOf(row)),
+            Attention: Attention(AgentAttention.KindOf(row, pending: waiting is not null, answerExpected: waiting?.Any(request => request.IsQuestion) == true)),
             LaunchStage: row.LaunchStage,
             Title: row.Title,
             Model: row.Model,
@@ -54,7 +57,11 @@ internal static class AgentEntryMapping {
             ViewerRights: local ? Owner : Rights(row.ViewerRights),
             WakeUps: row.SessionId is { } session && wakeUps.TryGetValue(session, out var pending)
                 ? [.. pending.Items.Select(item => new AgentWakeUp(item.WakeUpId.ToString(), item.FireAt, item.Prompt, item.Claimed))]
-                : null);
+                : null,
+            Interrupts: waiting is null
+                ? null
+                : [.. waiting.OrderBy(request => request.RequestedAt).ThenBy(request => request.RequestId, StringComparer.Ordinal)
+                    .Select(AgentInterruptMapping.From)]);
     }
 
     static AgentViewerRights? Rights(AgentViewerRightsDto? rights) => rights is null

@@ -1,12 +1,19 @@
 using System.Reactive.Linq;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalIpc;
+using Capacitor.Client;
 using DynamicData;
 using AcpInteractionOption = Capacitor.Remote.Models.AcpInteractionOption;
 
-namespace Capacitor.App.Tests.Unit;
+namespace Capacitor.Tests.Helpers;
 
-static class PermissionEntries {
+public static class PermissionEntries {
+    /// Names the agent a server-lane entry belongs to, as the session-to-agent map would.
+    public static PendingPermissionRequest OnAgent(this PendingPermissionRequest entry, string agentId) {
+        entry.AgentId = agentId;
+        return entry;
+    }
+
     public static PendingPermissionRequest Entry(
             string requestId = "r1", string agentId = "a1", string vendor = "claude", string toolName = "Bash",
             string? toolInputJson = """{"command":"ls"}""", bool omitted = false, string requestedAt = "2026-08-28T10:00:00.0000000+00:00",
@@ -55,14 +62,14 @@ static class PermissionEntries {
 /// Scripted IPermissionService: a real SourceCache plus a per-call outcome queue, like
 /// FakeConsentService. A conclusive outcome evicts its target before the caller resumes; a
 /// transport failure keeps it.
-sealed class FakePermissionService : IPermissionService {
-    public readonly SourceCache<PendingPermissionRequest, string> Cache = new(p => p.Key);
+public sealed class FakePermissionService : IPermissionService {
+    public SourceCache<PendingPermissionRequest, string> Cache { get; } = new(p => p.Key);
     readonly Queue<TaskCompletionSource<PermissionResolveOutcome>> _outcomes = new();
-    public readonly List<(string RequestId, PermissionAnswer Answer)> Resolved = [];
-    public readonly List<(string RequestId, IReadOnlyList<ElicitationAnswer> Answers)> Answered = [];
-    public readonly List<(string RequestId, AcpAnswer Answer)> AcpAnswered = [];
-    public readonly List<(string RequestId, string OptionId)> Picked = [];
-    public readonly List<string> Withdrawn = [];
+    public List<(string RequestId, PermissionAnswer Answer)> Resolved { get; } = [];
+    public List<(string RequestId, IReadOnlyList<ElicitationAnswer> Answers)> Answered { get; } = [];
+    public List<(string RequestId, AcpAnswer Answer)> AcpAnswered { get; } = [];
+    public List<(string RequestId, string OptionId)> Picked { get; } = [];
+    public List<string> Withdrawn { get; } = [];
 
     // Null (the default) derives Summary from Cache; a caller that only needs to script Summary
     // values directly, without driving a live cache, supplies its own replay-shaped observable

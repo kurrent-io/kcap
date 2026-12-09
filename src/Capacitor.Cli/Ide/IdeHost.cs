@@ -1,6 +1,7 @@
 using System.Collections.Frozen;
 using System.Reactive.Disposables;
 using System.Reactive.Linq;
+using System.Reactive.Subjects;
 using System.Text.Json;
 using System.Text.Json.Nodes;
 using System.Text.Json.Serialization.Metadata;
@@ -18,7 +19,7 @@ namespace Capacitor.Cli.Ide;
 /// </summary>
 internal sealed class IdeHost : IDisposable {
     const int ProtocolVersion = 1;
-    static readonly string[] Capabilities = ["sessions/1", "context/1", "agents/1"];
+    static readonly string[] Capabilities = ["sessions/1", "context/1", "agents/1", "interrupts/1"];
     static readonly TimeSpan BatchWindow = TimeSpan.FromMilliseconds(100);
 
     readonly IDaemonClientService _daemon;
@@ -26,6 +27,7 @@ internal sealed class IdeHost : IDisposable {
     readonly IServerSessionsService _sessions;
     readonly IAgentDirectory _directory;
     readonly IObservable<IReadOnlyDictionary<string, SessionWakeUps>> _wakeUpFeed;
+    readonly IPermissionService _permissions;
     readonly RepoIdentityResolver _repoIdentity;
     readonly Func<string, string> _resolveMainRoot;
     readonly string? _localMachineId;
@@ -39,6 +41,8 @@ internal sealed class IdeHost : IDisposable {
     readonly Dictionary<string, IdeSubscription<JsonNode>> _agentSubscriptions = new(StringComparer.Ordinal);
     readonly IdeOutbox _outbox;
     readonly CompositeDisposable _feeds = new();
+    readonly Dictionary<string, PendingPermissionRequest> _pending = new(StringComparer.Ordinal);
+    readonly BehaviorSubject<IReadOnlySet<string>> _watched = new(FrozenSet<string>.Empty);
     IdeRpcLoop? _loop;
     ConnectionChanged? _connection;
     IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
@@ -47,7 +51,7 @@ internal sealed class IdeHost : IDisposable {
 
     public IdeHost(
             IDaemonClientService daemon, IServerLane lane, IServerSessionsService sessions, IAgentDirectory directory,
-            IObservable<IReadOnlyDictionary<string, SessionWakeUps>> wakeUps, RepoIdentityResolver repoIdentity,
+            IObservable<IReadOnlyDictionary<string, SessionWakeUps>> wakeUps, IPermissionService permissions, RepoIdentityResolver repoIdentity,
             Func<string, string> resolveMainRoot, string? localMachineId, string? serverUrl, Func<Task> reconnect, TimeProvider time,
             string cliVersion) {
         _daemon = daemon;
@@ -55,6 +59,7 @@ internal sealed class IdeHost : IDisposable {
         _sessions = sessions;
         _directory = directory;
         _wakeUpFeed = wakeUps;
+        _permissions = permissions;
         _repoIdentity = repoIdentity;
         _resolveMainRoot = resolveMainRoot;
         _localMachineId = localMachineId;
@@ -67,6 +72,10 @@ internal sealed class IdeHost : IDisposable {
 
     /// <summary>The one queue every notification of the process leaves through; disposed with this host.</summary>
     public IdeOutbox Outbox => _outbox;
+
+    /// <summary>The ids of the live agents some agents subscription shows: the agents whose interrupts are worth fetching.
+    /// Published outside the lock, distinct, and completed when the host is disposed.</summary>
+    public IObservable<IReadOnlySet<string>> WatchedAgents => _watched.DistinctUntilChanged(SetEquality.Instance);
 
     /// <summary>Whether the client has completed <c>initialize</c>. Read on the request loop, where it is set.</summary>
     public bool IsInitialized => _initialized;
@@ -82,10 +91,12 @@ internal sealed class IdeHost : IDisposable {
         loop.HandleThen("connection/retry", Retry);
         loop.HandleThen("agents/subscribe", SubscribeAgents);
         loop.Handle("agents/unsubscribe", UnsubscribeAgentsAsync);
+        loop.Handle("interrupts/answer", AnswerAsync);
 
         _feeds.Add(_directory.Rows.Connect().Subscribe(OnRows));
         _feeds.Add(_sessions.ViewerIds.Subscribe(OnViewerIds));
         _feeds.Add(_wakeUpFeed.Subscribe(OnWakeUps));
+        _feeds.Add(_permissions.Pending.Subscribe(OnPending));
         _feeds.Add(_daemon.Status
             .CombineLatest(_lane.Status, (daemon, lane) => ConnectionMapping.From(daemon, _daemon.DaemonName, lane, _serverUrl))
             .Subscribe(OnConnection));
@@ -103,6 +114,7 @@ internal sealed class IdeHost : IDisposable {
         }
 
         _feeds.Dispose();
+        _watched.OnCompleted();
     }
 
     Task<IdeReply> Initialize(JsonObject? parameters, CancellationToken ct) {
@@ -185,6 +197,8 @@ internal sealed class IdeHost : IDisposable {
                 IdeJsonContext.Default.AgentsSnapshot, () => Holds(_agentSubscriptions, subscription));
         }
 
+        PublishWatched();
+
         return _outbox.DrainAsync();
     }
 
@@ -198,6 +212,7 @@ internal sealed class IdeHost : IDisposable {
         if (string.IsNullOrEmpty(request.SubscriptionId)) throw InvalidParams("subscription_id is required");
 
         lock (_lock) subscriptions.Remove(request.SubscriptionId);
+        PublishWatched();
 
         // Whatever of it is still queued is dropped or written before this reply.
         await _outbox.DrainAsync();
@@ -272,6 +287,20 @@ internal sealed class IdeHost : IDisposable {
         }
     }
 
+    void OnPending(IChangeSet<PendingPermissionRequest, string> changes) {
+        lock (_lock) {
+            if (_disposed) return;
+
+            foreach (var change in changes) {
+                if (change.Reason == ChangeReason.Remove) _pending.Remove(change.Key);
+                else _pending[change.Key] = change.Current;
+            }
+
+            _changed |= _agentSubscriptions.Count > 0;
+            Arm();
+        }
+    }
+
     bool Subscribed => _subscriptions.Count > 0 || _agentSubscriptions.Count > 0;
 
     void Arm() {
@@ -323,6 +352,8 @@ internal sealed class IdeHost : IDisposable {
 
             _changed = false;
         }
+
+        PublishWatched();
     }
 
     /// <summary>The rows the subscription shows, one per id. Two rows claim one session when a resumed agent's
@@ -344,10 +375,12 @@ internal sealed class IdeHost : IDisposable {
 
     /// <summary>The agents the subscription shows, one per id, each with the JSON it is sent as, so an unchanged agent is
     /// not sent again. An unproven twin lists one agent on two lanes: the claim is settled as a session's is.</summary>
-    List<(AgentEntry Agent, JsonNode Node)> ShownAgents(IdeSubscription<JsonNode> subscription) =>
-        [.. _rows.Values
+    List<(AgentEntry Agent, JsonNode Node)> ShownAgents(IdeSubscription<JsonNode> subscription) {
+        var interrupts = PendingByAgent();
+
+        return [.. _rows.Values
             .Where(row => AgentEntryMapping.IsAgent(row) && subscription.Scope.Matches(row))
-            .Select(row => AgentEntryMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds, _wakeUps))
+            .Select(row => AgentEntryMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds, _wakeUps, interrupts))
             .GroupBy(agent => agent.Id, StringComparer.Ordinal)
             .Select(claims => claims
                 .OrderBy(agent => Liveness(agent.Status))
@@ -357,6 +390,63 @@ internal sealed class IdeHost : IDisposable {
             .OrderBy(agent => agent.CreatedAt)
             .ThenBy(agent => agent.Id, StringComparer.Ordinal)
             .Select(agent => (agent, JsonSerializer.SerializeToNode(agent, IdeJsonContext.Default.AgentEntry)!))];
+    }
+
+    /// <summary>A request whose session has no agent row yet names no agent, so it waits until one does.</summary>
+    Dictionary<string, List<PendingPermissionRequest>> PendingByAgent() {
+        var byAgent = new Dictionary<string, List<PendingPermissionRequest>>(StringComparer.Ordinal);
+        foreach (var request in _pending.Values) {
+            if (AgentIds.Normalize(request.AgentId) is not { } agent) continue;
+
+            if (!byAgent.TryGetValue(agent, out var list)) byAgent[agent] = list = [];
+            list.Add(request);
+        }
+
+        return byAgent;
+    }
+
+    /// <summary>Computed under the lock and published after it, so a subscriber that joins sessions never runs under it.</summary>
+    void PublishWatched() {
+        IReadOnlySet<string> watched;
+        lock (_lock) {
+            if (_disposed) return;
+
+            watched = _agentSubscriptions.Values
+                .SelectMany(ShownAgents)
+                .Where(shown => Liveness(shown.Agent.Status) == 0)
+                .Select(shown => shown.Agent.Id)
+                .ToFrozenSet(StringComparer.Ordinal);
+        }
+
+        _watched.OnNext(watched);
+    }
+
+    async Task<JsonNode?> AnswerAsync(JsonObject? parameters, CancellationToken ct) {
+        RequireInitialized();
+        var request = Read(parameters, IdeJsonContext.Default.AnswerInterruptParams);
+        if (string.IsNullOrEmpty(request.AgentId) || string.IsNullOrEmpty(request.InterruptId) || string.IsNullOrEmpty(request.Action))
+            throw InvalidParams("agent_id, interrupt_id and action are required");
+
+        PendingPermissionRequest? target;
+        lock (_lock) {
+            target = _pending.Values.FirstOrDefault(pending =>
+                pending.RequestId == request.InterruptId && AgentIds.Normalize(pending.AgentId) == request.AgentId);
+        }
+
+        if (target is null) throw new IdeRpcException(IdeErrorCodes.InterruptNotFound, "interrupt_not_found");
+
+        var outcome = await InterruptAnswers.SendAsync(_permissions, target, request, ct);
+
+        return outcome.Kind switch {
+            PermissionResolveKind.Applied        => Result("applied"),
+            PermissionResolveKind.AlreadyDecided => Result("already_decided"),
+            _ => throw new IdeRpcException(IdeErrorCodes.AnswerFailed, "answer_failed",
+                JsonSerializer.SerializeToNode(new AnswerFailure(outcome.Error ?? "unknown"), IdeJsonContext.Default.AnswerFailure)),
+        };
+
+        static JsonNode Result(string outcome) =>
+            JsonSerializer.SerializeToNode(new AnswerInterruptResult(outcome), IdeJsonContext.Default.AnswerInterruptResult)!;
+    }
 
     static int Liveness(string status) => status switch {
         "starting" or "running" or "idle" or "resuming" => 0,
@@ -407,4 +497,12 @@ internal sealed class IdeHost : IDisposable {
     }
 
     internal static IdeRpcException InvalidParams(string message) => new(IdeErrorCodes.InvalidParams, message);
+
+    sealed class SetEquality : IEqualityComparer<IReadOnlySet<string>> {
+        public static readonly SetEquality Instance = new();
+
+        public bool Equals(IReadOnlySet<string>? x, IReadOnlySet<string>? y) => x is not null && y is not null && x.SetEquals(y);
+
+        public int GetHashCode(IReadOnlySet<string> set) => set.Count;
+    }
 }

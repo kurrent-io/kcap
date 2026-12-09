@@ -1,11 +1,10 @@
 using System.Reactive.Concurrency;
 using System.Reactive.Disposables;
 using System.Reactive.Subjects;
-using Capacitor.App.Services.Notifications;
 
-namespace Capacitor.App.Tests.Unit.Services.Notifications;
+namespace Capacitor.Client.Tests.Unit;
 
-public class NotificationSessionSubscriptionsTests {
+public class SessionAccessLeasesTests {
     [Test]
     public async Task Tracks_current_sessions_without_rejoining_unchanged_entries_and_releases_every_lease() {
         using var sessions = new BehaviorSubject<IReadOnlyDictionary<string, string>>(new Dictionary<string, string> {
@@ -13,7 +12,7 @@ public class NotificationSessionSubscriptionsTests {
         });
         var acquired = new List<string>();
         var released = new List<string>();
-        var subscriptions = new NotificationSessionSubscriptions(sessions, id => {
+        var subscriptions = new SessionAccessLeases(sessions, id => {
             acquired.Add(id);
             return Disposable.Create(() => released.Add(id));
         }, ImmediateScheduler.Instance);

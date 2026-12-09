@@ -278,7 +278,7 @@ public partial class App : Application {
     /// Sessions with a workspace open in the main window; notification leases establish access
     /// to every session, so established access alone does not mean open.
     readonly BehaviorSubject<IReadOnlySet<string>> _openSessions = new(FrozenSet<string>.Empty);
-    NotificationSessionSubscriptions? _notificationSessions;
+    SessionAccessLeases? _notificationSessions;
     // The server lane's half of the permission graph. Disposed as a group with _permissions: the
     // feed and the tracker first (both push into the cache and hold timers), the access service
     // last, since its transitions are what the feed subscribes to.
@@ -1826,7 +1826,7 @@ public partial class App : Application {
                     _coordinator.ShowMainWindow(AppOpenEntry.Notification,
                         window => (window.DataContext as MainWindowViewModel)?.OpenSession(row.Id, row.Origin, AgentEntry.Notification));
                 }, notifier, RxSchedulers.MainThreadScheduler);
-            _notificationSessions = new NotificationSessionSubscriptions(
+            _notificationSessions = new SessionAccessLeases(
                 directory.SessionAgents, sessionAccess.Acquire,
                 RxSchedulers.MainThreadScheduler);
         }

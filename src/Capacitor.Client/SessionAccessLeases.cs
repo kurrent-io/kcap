@@ -1,13 +1,14 @@
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
 
-namespace Capacitor.App.Services.Notifications;
+namespace Capacitor.Client;
 
-public sealed class NotificationSessionSubscriptions : IDisposable {
+/// Holds a session access lease for every session in the latest map, and gives back each one that leaves it.
+public sealed class SessionAccessLeases : IDisposable {
     readonly Dictionary<string, IDisposable> _leases = new(StringComparer.Ordinal);
     readonly IDisposable _subscription;
 
-    public NotificationSessionSubscriptions(IObservable<IReadOnlyDictionary<string, string>> sessions,
+    public SessionAccessLeases(IObservable<IReadOnlyDictionary<string, string>> sessions,
             Func<string, IDisposable> acquire, IScheduler scheduler) {
         _subscription = sessions.ObserveOn(scheduler).Subscribe(current => {
             foreach (var id in _leases.Keys.Where(id => !current.ContainsKey(id)).ToArray()) {
