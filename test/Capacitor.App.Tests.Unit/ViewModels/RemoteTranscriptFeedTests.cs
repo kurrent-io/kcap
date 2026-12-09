@@ -737,6 +737,40 @@ public class RemoteTranscriptFeedTests {
         await Assert.That((await OlderAsync(feed)).Earlier).IsEqualTo(100);
     }
 
+    /// A tail the hub fails for a reason other than access leaves earlier events on the server to page in;
+    /// a refusal leaves none.
+    [Test]
+    [Arguments(false)]
+    [Arguments(true)]
+    public async Task A_failed_tail_counts_earlier_events_only_while_access_stands(bool refused) {
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(i => Text(i, $"m{i}"))]);
+        var lane = new FakeServerLane { TailHandler = (_, _) => new HubException(refused ? WireTokens.StreamNotAuthorized : "Method does not exist") };
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        using var feed = Open(server, lane, access);
+        await WaitUntilAsync(() => feed.PendingRunForTesting is { IsCompleted: true }, what: "the run");
+        feed.ReadAppended();
+
+        var read = feed.ReadAppended();
+        await Assert.That(read.Status).IsEqualTo(FeedStatus.Failed);
+        await Assert.That(read.Earlier).IsEqualTo(refused ? 0 : 400);
+        await Assert.That(feed.RequestOlder()).IsEqualTo(!refused);
+    }
+
+    /// Access denied after the seed leaves nothing to page in until it is granted again.
+    [Test]
+    public async Task Denied_access_withdraws_the_events_left_to_load() {
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(i => Text(i, $"m{i}"))]);
+        var lane = new FakeServerLane();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        using var feed = Open(server, lane, access);
+        await WaitUntilAsync(() => lane.Tails.Count == 1, what: "the tail");
+        await Assert.That(feed.ReadAppended().Earlier).IsEqualTo(400);
+        access.OnNext(SessionAccessState.Denied);
+
+        await Assert.That(feed.ReadAppended().Earlier).IsEqualTo(0);
+        await Assert.That(feed.RequestOlder()).IsFalse();
+    }
+
     /// A whole-session seed longer than one page projects every page it reads.
     [Test]
     public async Task A_whole_session_seed_projects_every_page() {

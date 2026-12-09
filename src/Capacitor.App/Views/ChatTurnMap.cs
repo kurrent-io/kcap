@@ -104,7 +104,7 @@ internal sealed class ChatTurnMap : Control {
     }
 
     // Moves a content offset between the live rows and the held ones, keeping its row and its place within it.
-    double Translate(double offset, bool toHeld) {
+    internal double Translate(double offset, bool toHeld) {
         if (Held() is not { } frozen || Panel is not { } panel || Scroll is not { } scroll
             || panel.TranslatePoint(default, scroll) is not { } origin) return offset;
         var inset = origin.Y + scroll.Offset.Y;
@@ -114,6 +114,8 @@ internal sealed class ChatTurnMap : Control {
         double To(int i) => toHeld ? frozen[i] : panel.ProjectedRowStart(i);
         var last = frozen.Length - 1;
         if (y >= From(last)) return inset + To(last) + (y - From(last));
+        // Above the first row lies only the space held for history not loaded yet, which no row measures.
+        if (y < From(0)) return inset + To(0) + (y - From(0));
         var row = toHeld ? panel.ProjectedRowAt(y) : RowAt(panel, y);
         var span = From(row + 1) - From(row);
         var within = span > 0 ? (y - From(row)) / span : 0;

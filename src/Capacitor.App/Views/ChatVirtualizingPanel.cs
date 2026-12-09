@@ -274,7 +274,8 @@ public sealed class ChatVirtualizingPanel : VirtualizingPanel {
 
     void ResetHeights(ChatTabView? view, ScrollViewer? scroll) {
         var reading = IndexAt(ViewTop);
-        var within = Math.Max(0, _viewport.Top - _starts[reading]);
+        // A reader straddling the reserve's end holds the first row where it is, below the top.
+        var within = Math.Max(-_starts[0], _viewport.Top - _starts[reading]);
         var item = Items[reading];
         var pending = _insertAnchor;
         // The reserve keeps its height, so a reader wholly inside it has no row to hold and stays put.

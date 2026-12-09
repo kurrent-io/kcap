@@ -317,6 +317,13 @@ public partial class ChatTabViewSmokeTests {
             Panel().ReadingLayout++;
             Settle();
             await Assert.That(Scroll().Offset.Y).IsEqualTo(held).Within(1);
+            // One straddling the held space's end keeps the first row where it was on the screen.
+            Scroll().Offset = new Vector(0, Panel().Reserve - Scroll().Viewport.Height / 2);
+            Settle();
+            var above = Panel().Reserve - Scroll().Offset.Y;
+            Panel().ReadingLayout++;
+            Settle();
+            await Assert.That(Panel().Reserve - Scroll().Offset.Y).IsEqualTo(above).Within(1);
             release.SetResult();
             await feed!.PendingOlderForTesting!;
             await WaitUntilAsync(() => chat.Items.Count == 700, what: "the last page");

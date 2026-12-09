@@ -810,6 +810,62 @@ public partial class ChatTabViewSmokeTests {
         }
     });
 
+    /// While the map holds its geometry, a place in the space held for history not loaded yet stays put
+    /// however the first loaded row measures since.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task A_held_map_keeps_places_above_the_first_row_as_that_row_measures() => RunOnUiAsync(async () => {
+        var time = new FakeTimeProvider();
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var paragraph = string.Join(' ', Enumerable.Repeat("a reply long enough to wrap", 40));
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 2500).Select(i =>
+            RemoteFixtures.Event(i, CanonicalEventTypes.AssistantTextGenerated, $$"""{"content":"{{(i == 2200 ? paragraph : $"Reply {i}")}}"}"""))]);
+        var chat = new ChatTabViewModel("remote", AgentOrigin.Remote,
+            Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "s1")), Observable.Return<string[]?>(null),
+            new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
+            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }),
+            new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
+        var view = new ChatTabView { DataContext = chat };
+        var window = new Window { Content = view, Width = 800, Height = 600 };
+        var list = view.FindControl<ItemsControl>("ChatItems")!;
+        ScrollViewer Scroll() => view.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "ChatScroll");
+        ChatVirtualizingPanel Panel() => (ChatVirtualizingPanel)list.ItemsPanelRoot!;
+        void Settle() {
+            for (var frame = 0; frame < 5; frame++) {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+            }
+        }
+        window.Show();
+        try {
+            TurnPreview(true);
+            await WaitUntilAsync(() => chat.Items.Count == RemoteTranscriptFeed.Window, what: "the loaded tail");
+            Settle();
+            var map = Navigator(view).FindControl<ChatTurnMap>("TurnMap")!;
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            server.Gate = () => release.Task;
+            map.Frozen = true;
+            var heldFirst = Panel().ProjectedRowStart(1) - Panel().ProjectedRowStart(0);
+            window.MouseWheel(list.TranslatePoint(new Point(list.Bounds.Width / 2, list.Bounds.Height / 2), window)!.Value, new Vector(0, 1));
+            Settle();
+            Scroll().Offset = new Vector(0, Panel().TranslatePoint(new Point(0, Panel().Reserve), Scroll())!.Value.Y + Scroll().Offset.Y);
+            Settle();
+            window.Width = 500;
+            Settle();
+            await Assert.That(Math.Abs(Panel().ProjectedRowStart(1) - Panel().ProjectedRowStart(0) - heldFirst)).IsGreaterThan(1);
+
+            var inset = Panel().TranslatePoint(default, Scroll())!.Value.Y + Scroll().Offset.Y;
+            var place = inset + Panel().Reserve / 2;
+            await Assert.That(map.Translate(place, toHeld: false)).IsEqualTo(place).Within(0.5);
+            await Assert.That(map.Translate(place, toHeld: true)).IsEqualTo(place).Within(0.5);
+            release.SetResult();
+        } finally {
+            TurnPreview(false);
+            window.Close();
+            await chat.TeardownAsync();
+        }
+    });
+
     [Test]
     [NotInParallel("AvaloniaSession")]
     public Task A_press_on_a_mark_jumps_even_when_the_pill_scrolls_under_it_before_release() => RunOnUiAsync(async () => {

@@ -2368,7 +2368,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
                 return false;
             case FeedStatus.Failed:
                 var reason = read.Failure ?? "read failed";
-                UnloadedEvents = 0;
+                UnloadedEvents = read.Earlier ?? 0;
                 LogOnce(reason);
                 var changed = !string.Equals(_failureNote, reason, StringComparison.Ordinal);
                 _failureNote = reason;

@@ -184,14 +184,15 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
             }
             if (_verdict is { } verdict) {
                 _verdictRead = true;
-                return new(verdict.Status, [], null, verdict.Failure);
+                return new(verdict.Status, [], null, verdict.Failure) { Earlier = earlier };
             }
             return new(FeedStatus.Ok, []) { CopyRevision = copyRevision, Earlier = earlier };
         }
     }
 
     // Read with the lines it goes out with: a page committed but not yet drained has not reached the pane.
-    long EarlierLocked() => _olderRefused ? 0 : Math.Max(0, _earliest ?? 0);
+    // Access refused leaves nothing the reader can page in, while another failure leaves it on the server.
+    long EarlierLocked() => _olderRefused || _accessRefused ? 0 : Math.Max(0, _earliest ?? 0);
 
     long? CurrentOffsetLocked() => _position is { } p ? p + 1 : null;
 
@@ -464,7 +465,7 @@ internal sealed class RemoteTranscriptFeed : IChatTranscriptFeed {
     /// is loaded, takes the server's largest page.
     internal bool RequestOlder(bool far = false) {
         lock (_lock) {
-            if (_disposed || _olderRun is not null || _olderRefused || _earliest is not (> 0 and var earliest)) return false;
+            if (_disposed || _olderRun is not null || _olderRefused || _accessRefused || _earliest is not (> 0 and var earliest)) return false;
             var token = _lifetime.Token;
             var oldest = _oldest;
             var attempt = _attempt;
