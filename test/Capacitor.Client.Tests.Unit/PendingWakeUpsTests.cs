@@ -1,10 +1,9 @@
 using ReactiveUnit = System.Reactive.Unit;
 using System.Reactive.Subjects;
-using Capacitor.App.Services;
 using Capacitor.Cli.Core.WakeUps;
 using DynamicData;
 
-namespace Capacitor.App.Tests.Unit.Services;
+namespace Capacitor.Client.Tests.Unit;
 
 /// The store reads a hosted agent's wake-ups only when something can have changed: the row appearing, a turn ending, a
 /// fire time, the settle after it, an overdue cadence, a sign-in, or a caller's refresh.
@@ -35,7 +34,7 @@ public class PendingWakeUpsTests {
     static AgentRow RemoteRow(string id, string sessionId, bool? ownerIsViewer = true) =>
         Row(id, sessionId) with { Key = $"remote:{id}", Origin = AgentOrigin.Remote, OwnerIsViewer = ownerIsViewer, AwaitingInput = null };
 
-    static Task WaitUntilAsync(Func<bool> condition, string what) => WorkspaceFixtures.WaitUntilAsync(condition, what: what);
+    static Task WaitUntilAsync(Func<bool> condition, string what) => BoundedWait.UntilAsync(condition, what);
 
     /// Lets anything scheduled settle, so a read that should not happen would have happened by now.
     static Task Quiet() => Task.Delay(50);

@@ -20,7 +20,6 @@ using Avalonia.Interactivity;
 using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Capacitor.App.Services;
-using Capacitor.App.Tests.Unit.Services;
 using Capacitor.App.ViewModels;
 using Capacitor.App.ViewModels.Composer;
 using Capacitor.App.Views;

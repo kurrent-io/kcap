@@ -4,7 +4,7 @@ using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.WakeUps;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 public sealed class ServerWakeUpSource : IWakeUpSource, IAsyncDisposable {
     readonly AuthenticatedServerReads<SessionWakeUpsClient> _reads;
@@ -13,6 +13,11 @@ public sealed class ServerWakeUpSource : IWakeUpSource, IAsyncDisposable {
             MachineAuth machine, AuthenticatedServerReads<SessionWakeUpsClient>.ClientFactory? factory = null,
             LocalRoot? localRoot = null) {
         _reads = new(config, profiles, env, machine, (http, url) => new SessionWakeUpsClient(http, url), factory, localRoot: localRoot);
+    }
+
+    public ServerWakeUpSource(ConfigRoot config, ProfileContext? profiles,
+            AuthenticatedServerReads<SessionWakeUpsClient>.ClientFactory factory) {
+        _reads = new(config, profiles, (http, url) => new SessionWakeUpsClient(http, url), factory);
     }
 
     public Task<SessionWakeUpsRead> ReadAsync(string sessionId, CancellationToken ct) =>

@@ -1,6 +1,6 @@
 using Microsoft.Extensions.Time.Testing;
 
-namespace Capacitor.App.Tests.Unit;
+namespace Capacitor.Tests.Helpers;
 
 /// <summary>
 /// A fake clock that records every due time armed on it, by a new timer or a timer's <c>Change</c>, so a test advances

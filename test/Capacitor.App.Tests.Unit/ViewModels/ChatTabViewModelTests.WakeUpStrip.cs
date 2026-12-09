@@ -1,6 +1,4 @@
 using System.Reactive.Subjects;
-using Capacitor.App.Services;
-using Capacitor.App.Tests.Unit.Services;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.WakeUps;
 using DynamicData;

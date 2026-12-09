@@ -7,7 +7,7 @@ using System.Reactive.Subjects;
 using Capacitor.Cli.Core.WakeUps;
 using DynamicData;
 
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 /// The pending wake-ups of every hosted agent the viewer owns, keyed by session id. A session is read only when
 /// something can have changed: it appears, its turn ends, a caller asks, one of its wake-ups reaches its fire time or
@@ -164,7 +164,7 @@ public sealed class PendingWakeUps : IDisposable {
     const int Idle = 0, Draining = 1, DrainAgain = 2;
     int _drainState;
 
-    /// One drain at a time, iterative, as <see cref="PullRequestToneCache"/> runs it: a read that finishes without
+    /// One drain at a time, iterative: a read that finishes without
     /// awaiting calls back in from its own stack, and a request made as the drain exits is never lost.
     void Tick() {
         while (true) {

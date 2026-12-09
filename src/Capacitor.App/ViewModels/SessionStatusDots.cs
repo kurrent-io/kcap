@@ -5,33 +5,9 @@ namespace Capacitor.App.ViewModels;
 
 /// The one session status every surface reads: a single kind, word, and tip.
 public static class SessionStatusDots {
-    /// The daemon's finished-turn verdict, for an agent the user can answer: a flow participant
-    /// between rounds waits on the flow, so nothing here may describe it as waiting on the user.
-    public static bool WaitsOnUser(AgentStatusDto dto) =>
-        dto.AwaitingInput == true && AgentActionService.AcceptsTypedInput(dto.Kind);
-
-    /// Failed, waiting on the user, a usage-limit question, or a terminal dialog. A pending
-    /// permission is the other source.
-    public static bool NeedsAttention(AgentStatusDto dto) =>
-        dto.Status is "Failed" or "Interrupted" || WaitsOnUser(dto) || UsageLimitNoticeDto.IsQuestion(dto.UsageLimit)
-     || dto.TerminalDialog is not null;
-
-    /// The merged-row twins of the two rules above, for rail rows from either lane.
-    public static bool WaitsOnUser(AgentRow row) =>
-        row.AwaitingInput == true && AgentActionService.AcceptsTypedInput(row.Kind);
-
-    public static bool NeedsAttention(AgentRow row) =>
-        row.Status is "Failed" or "Interrupted" || WaitsOnUser(row) || UsageLimitNoticeDto.IsQuestion(row.UsageLimit)
-     || row.TerminalDialog is not null;
-
     /// The daemon forgets a subagent at every pause, and a transcript hears of one a read later,
     /// or never where its feed cannot be read, so a session runs what either source still sees.
     public static int LiveSubagents(int? daemon, RunningWork work) => Math.Max(daemon ?? 0, work.Subagents);
-
-    /// Running and mid-turn. Background subagents and commands leave a waiting agent idle: it takes a
-    /// message, and work that hangs for days cannot pass for a busy agent.
-    public static bool IsWorking(string status, bool? awaitingInput) =>
-        status == "Running" && awaitingInput == false;
 
     public static string SubagentsRunning(int count) => $"{count} subagent{(count == 1 ? "" : "s")} running";
 
@@ -39,7 +15,7 @@ public static class SessionStatusDots {
 
     /// The short word every session surface shows. Detail lives on <see cref="Present"/>.
     public static string Label(AgentStatusDto dto) =>
-        Present(dto.Status, dto.AwaitingInput, WaitsOnUser(dto), dto.LiveSubagents,
+        Present(dto.Status, dto.AwaitingInput, AgentAttention.WaitsOnUser(dto), dto.LiveSubagents,
             pending: false, UsageLimitSummary(dto.UsageLimit), launchStage: null, elapsed: null,
             terminalDialog: dto.TerminalDialog is not null, interruption: dto.Interruption, agentId: dto.Id).Label;
 
@@ -51,7 +27,7 @@ public static class SessionStatusDots {
             AgentRow row, bool pending, bool answerExpected = false, RunningWork work = default, string? modelLabel = null,
             string? wakeUp = null) =>
         Present(
-            row.Status, row.AwaitingInput, WaitsOnUser(row), LiveSubagents(row.LiveSubagents, work), pending,
+            row.Status, row.AwaitingInput, AgentAttention.WaitsOnUser(row), LiveSubagents(row.LiveSubagents, work), pending,
             UsageLimitSummary(row.UsageLimit),
             row.Origin == AgentOrigin.Pending ? LaunchStages.Label(row.LaunchStage) : null,
             elapsed: null,
@@ -69,10 +45,7 @@ public static class SessionStatusDots {
 
     public const string ParkedNextStep = "The flow resumes it for the next round.";
 
-    /// First match wins, so two surfaces cannot draw different marks for the same facts.
     /// <paramref name="usageLimitSummary"/> is set only for a question the user must answer.
-    /// <paramref name="stale"/> is the server's idle flag, which outranks only the bare "Running" that
-    /// claims nothing about the turn: anything the daemon actually reported is still shown.
     public static AgentStatusPresentation Present(
             string status, bool? awaitingInput, bool waitsOnUser, int? liveSubagents, bool pending,
             string? usageLimitSummary, string? launchStage, string? elapsed,
@@ -80,21 +53,8 @@ public static class SessionStatusDots {
             string? model = null, string? harness = null, bool ended = false, int liveCommands = 0,
             bool terminalDialog = false, string? interruption = null, string? agentId = null,
             bool turnAttested = false, string? wakeUp = null, bool stale = false) {
-        var kind =
-            status == "Failed" ? AgentStatusKind.Failed
-            // Nothing else the row says can be acted on while no daemon runs it.
-            : status == AgentRow.DaemonDownStatus ? AgentStatusKind.DaemonDown
-            : answerExpected ? AgentStatusKind.Answer
-            : pending || usageLimitSummary is not null || terminalDialog ? AgentStatusKind.NeedsYou
-            : status == "Interrupted" ? AgentStatusKind.Interrupted
-            : status == "Starting" ? AgentStatusKind.Starting
-            : status == "Resuming" ? AgentStatusKind.Resuming
-            : IsWorking(status, awaitingInput) ? AgentStatusKind.Working
-            : waitsOnUser || status == "Idle" ? AgentStatusKind.Idle
-            : status == AgentRow.ParkedStatus ? AgentStatusKind.Parked
-            : stale && status == "Running" ? AgentStatusKind.Stale
-            : status == "Completed" ? AgentStatusKind.Done
-            : AgentStatusKind.Other;
+        var kind = AgentAttention.KindOf(
+            status, awaitingInput, waitsOnUser, pending, answerExpected, usageLimitSummary is not null, terminalDialog, stale);
         var label = kind switch {
             AgentStatusKind.Failed      => "Failed",
             AgentStatusKind.DaemonDown  => "Daemon not running",

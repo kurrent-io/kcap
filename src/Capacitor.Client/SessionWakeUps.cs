@@ -1,4 +1,4 @@
-namespace Capacitor.App.Services;
+namespace Capacitor.Client;
 
 /// A session's pending wake-ups as the last successful read listed them: never empty, soonest first.
 /// <paramref name="ReadAt"/> is when that read was sent, since the server answered at some point after it.
