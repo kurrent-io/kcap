@@ -17,6 +17,9 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
     ModAttachmentRecord _attachment = attachment;
     long _lastBeat = time.GetTimestamp();
     int _handingOver;
+    int _idle = Unpolled;
+
+    const int Unpolled = -1, Busy = 0, Idle = 1;
 
     public ModAttachmentRecord Attachment { get { lock (_gate) return _attachment; } }
 
@@ -85,6 +88,16 @@ internal sealed class ModAttachedAgentRuntime(ModAttachmentRecord attachment, Fu
     public void Beat() => Volatile.Write(ref _lastBeat, time.GetTimestamp());
 
     public TimeSpan SilentFor => time.GetElapsedTime(Volatile.Read(ref _lastBeat));
+
+    /// <summary>Whether the session is between turns, as its mod last polled; null before its first poll.</summary>
+    public bool? AwaitingInput => Volatile.Read(ref _idle) switch { Idle => true, Busy => false, _ => null };
+
+    /// <returns>Whether the poll changed it.</returns>
+    public bool NotePolled(bool idle) {
+        var now = idle ? Idle : Busy;
+
+        return Interlocked.Exchange(ref _idle, now) != now;
+    }
 
     /// <summary>The oldest dispatch held on <paramref name="current"/>; any held from another connection is dropped
     /// first, since the server rejected it with that connection.</summary>

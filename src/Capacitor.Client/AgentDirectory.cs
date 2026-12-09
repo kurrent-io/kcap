@@ -435,12 +435,18 @@ public sealed class AgentDirectory : IAgentDirectory, IDisposable {
             var hidden = _localConnected
                 ? FrozenDictionary<string, AgentStatusDto>.Empty
                 : _localAgents.Where(a => twinIds.Contains(a.Id)).ToFrozenDictionary(a => a.Id, StringComparer.Ordinal);
+            // The registry carries no turn verdict; the daemon steering an attached agent hears one from its mod.
+            var steeredHere = _localConnected && twinProven
+                ? _localAgents.Where(a => a.Kind == AgentKinds.Attached && twinIds.Contains(a.Id))
+                    .ToFrozenDictionary(a => a.Id, a => a.AwaitingInput, StringComparer.Ordinal)
+                : FrozenDictionary<string, bool?>.Empty;
             // The registry lists a dead daemon's agents live until the server notices the disconnect. Only a
             // daemon that cannot be reached is down: one the app rejects as incompatible still serves the server.
             var twinDown = twinProven && !_localConnected && !_localStarting && _localOutage == DaemonUnreachableReason;
             var remoteRows = remote.Select(a => {
                 var row = AgentRow.FromRemote(a);
                 if (twinDown && OnTwin(a)) row = row with { Status = AgentRow.DaemonDownStatus };
+                if (a.Attached && OnTwin(a) && steeredHere.TryGetValue(a.AgentId, out var waiting)) row = row with { AwaitingInput = waiting };
                 return OnTwin(a) && hidden.TryGetValue(a.AgentId, out var own)
                     ? row with { WorktreePath = own.WorktreePath, WorkLocation = own.WorkLocation, BorrowedFrom = own.BorrowedFrom }
                     : row;
