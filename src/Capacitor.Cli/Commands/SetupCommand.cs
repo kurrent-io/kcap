@@ -583,10 +583,12 @@ sealed class SetupCommand(
     /// <summary>Null in production, which asks this machine's service manager and daemon store; set by a test.</summary>
     internal Func<string, bool>? DaemonPresent { get; init; }
 
-    /// <summary>Unit presence from the files and registrations the manager keeps, never its tool: a probe that
-    /// overruns is abandoned, and an abandoned <c>launchctl</c> or <c>schtasks</c> would keep running.</summary>
-    bool UnitInstalled(Services.IServiceManager manager, string daemonName) => manager is Services.WindowsScheduledTaskServiceManager
-        ? File.Exists(Services.WindowsTaskUnit.WrapperPath(config, daemonName))
+    /// <summary>Unit presence without the manager's unbounded tool calls: a probe that overruns is abandoned, and an
+    /// abandoned <c>launchctl</c> or <c>schtasks</c> would keep running. A scheduled task's only record is its
+    /// registration, so it is asked through the bounded runner, which kills the child when time runs out.</summary>
+    static bool UnitInstalled(Services.IServiceManager manager, string daemonName) => manager is Services.WindowsScheduledTaskServiceManager
+        ? Services.ServiceProcess.RunBounded("schtasks", Services.WindowsTaskUnit.QueryArgs(daemonName), DaemonProbeTimeout)
+            is { TimedOut: false, ExitCode: 0 }
         : manager.ListInstalled().Contains(daemonName, StringComparer.Ordinal);
 
     /// <summary>A slow home directory must not hold setup at the daemon step.</summary>
