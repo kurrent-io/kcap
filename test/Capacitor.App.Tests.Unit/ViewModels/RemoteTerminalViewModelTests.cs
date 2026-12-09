@@ -80,8 +80,8 @@ public class RemoteTerminalViewModelTests {
         });
     }
 
-    /// <summary>Typed input reaches the terminal as typed, the emulator's own query replies stripped from it, while a
-    /// wheel report stays the bounded key it always was.</summary>
+    /// <summary>Typed input reaches the terminal as typed, the emulator's own query replies and the pointer's hovering
+    /// stripped from it, while a wheel report is still sent, as a wheel key.</summary>
     [Test]
     public async Task Where_the_server_takes_typing_keystrokes_go_out_as_typed() {
         await RunOnUiAsync(async () => {
@@ -91,7 +91,8 @@ public class RemoteTerminalViewModelTests {
 
             surface.RaiseInput("l"u8.ToArray());
             await WaitUntilAsync(() => h.Lane.TerminalInputs.Count == 1, what: "the first keystroke");
-            surface.RaiseInput("s\e[12;1R\r"u8.ToArray());
+            surface.RaiseInput("\e[<35;10;5M"u8.ToArray());
+            surface.RaiseInput("s\e[12;1R\e[<35;11;5M\r"u8.ToArray());
             surface.RaiseInput("\e[12;1R"u8.ToArray());
             surface.RaiseInput("\e[<64;10;5M"u8.ToArray());
             await WaitUntilAsync(() => h.Lane.SpecialKeys.Count == 1, what: "the wheel");
