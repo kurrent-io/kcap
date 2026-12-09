@@ -19,9 +19,6 @@ internal static class Program
     /// Read before the app is constructed, which is where its first config-root write would happen.
     internal static UninstallMode? Uninstall { get; private set; }
 
-    /// The Windows installer just put this copy here, possibly over settings an uninstall kept.
-    internal static bool FirstRunAfterInstall { get; private set; }
-
     static AppCrashLog? _crashLog;
     static AppStderrLog? _stderrLog;
 
@@ -45,7 +42,6 @@ internal static class Program
                 .OnRestarted(_ => updateRelaunch = true);
             if (OperatingSystem.IsWindows())
                 velopack = velopack
-                    .OnFirstRun(_ => FirstRunAfterInstall = true)
                     .OnBeforeUninstallFastCallback(_ => {
                         if (OperatingSystem.IsWindows()) WindowsUninstallCleanup.Run(AppContext.BaseDirectory, UserHome.FromEnvironment());
                     });

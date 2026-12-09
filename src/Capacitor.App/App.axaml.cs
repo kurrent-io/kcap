@@ -541,7 +541,7 @@ public partial class App : Application {
             var gateStarted = _time.GetTimestamp();
             var (gate, profiles) = await ResolveAndEvaluateGateAsync(_config, _foreignHttp.GetRequiredService<TokenStore>(), _serverEnv, _localRoot, _time, _shutdown.Token);
             var gateTook = _time.GetElapsedTime(gateStarted);
-            var showWizard = ShouldShowWizard(gate, desktop.Args, Program.FirstRunAfterInstall);
+            var showWizard = ShouldShowWizard(gate, desktop.Args);
             if (showWizard) SendAppLinksToTheWebDuringSetup();
             TimeSpan? graphTook = null;
             await RunWizardThenBuildGraphAsync(
@@ -1196,10 +1196,14 @@ public partial class App : Application {
     internal static bool LocalSetupCannotRetry(LocalInstallController? install) =>
         install?.Outcome is LocalInstallOutcome.Failed { Affordance: LocalInstallAffordance.Permanent or LocalInstallAffordance.Busy };
 
-    /// <param name="firstRunAfterInstall">A fresh install reopens setup over a profile that is already complete:
-    /// what it finds there was left by an earlier install, and setup is where it is confirmed or changed.</param>
-    internal static bool ShouldShowWizard(GateResult gate, string[]? args, bool firstRunAfterInstall = false) =>
-        gate is GateResult.Incomplete || firstRunAfterInstall || args?.Contains("--setup", StringComparer.Ordinal) == true;
+    /// <summary>
+    /// Setup opens for a profile that is not set up yet, and when asked for by name. A complete profile is not
+    /// reason enough, not even on the first run of a just-installed version: an update and a Repair are both
+    /// that, and both find the profile exactly where the user's own setup left it. What such a profile still
+    /// needs is the daemon-service offer and the adoption notices, which own that question.
+    /// </summary>
+    internal static bool ShouldShowWizard(GateResult gate, string[]? args) =>
+        gate is GateResult.Incomplete || args?.Contains("--setup", StringComparer.Ordinal) == true;
 
     void ConfigureDesktopAppearance() {
         var palette = new DesktopPalette(this);
