@@ -424,8 +424,10 @@
             </ItemsControl.Template>
             <ItemsControl.ItemsPanel>
                 <ItemsPanelTemplate>
-                    <views:ChatVirtualizingPanel LaneWidth="{Binding $parent[views:ChatTabView].LaneWidth}"
-                                                ReadingLayout="{DynamicResource KcapReadingLayout}" />
+                    <views:ChatVirtualizingPanel x:DataType="vm:ChatTabViewModel"
+                                                LaneWidth="{Binding $parent[views:ChatTabView].LaneWidth}"
+                                                ReadingLayout="{DynamicResource KcapReadingLayout}"
+                                                UnloadedEvents="{Binding UnloadedEvents}" />
                 </ItemsPanelTemplate>
             </ItemsControl.ItemsPanel>
             <ItemsControl.DataTemplates>

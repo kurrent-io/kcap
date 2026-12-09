@@ -5,7 +5,8 @@ using Capacitor.App.ViewModels;
 
 namespace Capacitor.App.Views;
 
-/// Marks where turns start along the loaded transcript, over a quiet track and a filled viewport pill.
+/// Marks where turns start along the loaded transcript, over a quiet track and a filled viewport pill. The
+/// stretch standing for history not loaded yet is dotted.
 internal sealed class ChatTurnMap : Control {
     internal const int MaxBuckets = 96;
     const double Inset = 5;
@@ -143,11 +144,7 @@ internal sealed class ChatTurnMap : Control {
 
         var hasMarks = HasMarks;
         var pill = Scrolls ? Viewport() : null;
-        if (TrackBrush is { } trackBrush) {
-            const double trackWidth = 3;
-            context.DrawRectangle(trackBrush, null,
-                new Rect((Bounds.Width - trackWidth) / 2, Inset, trackWidth, trackHeight), 1.5, 1.5);
-        }
+        if (TrackBrush is { } trackBrush) DrawTrack(context, trackBrush, trackHeight);
         if (!hasMarks) {
             if (pill is not { } thumb || ViewportBrush is not { } thumbBrush) return;
             var thumbWidth = Math.Min(IsWide ? 8 : 5, Math.Max(0, Bounds.Width - 8));
@@ -166,6 +163,28 @@ internal sealed class ChatTurnMap : Control {
         if (pillRect is { } rim && ViewportBrush is { } viewportBrush)
             context.DrawRectangle(null, new Pen(viewportBrush, 1), rim, radius, radius);
     }
+
+    void DrawTrack(DrawingContext context, IBrush brush, double trackHeight) {
+        const double width = 3;
+        const double dot = 2;
+        const double pitch = 5;
+        var x = (Bounds.Width - width) / 2;
+        var split = LoadedTop() is { } top ? Math.Clamp(top, Inset, Inset + trackHeight) : Inset;
+        for (var y = Inset; y + dot <= split; y += pitch)
+            context.DrawRectangle(brush, null, new Rect(x, y, width, dot), 1, 1);
+        if (Inset + trackHeight - split > 0)
+            context.DrawRectangle(brush, null, new Rect(x, split, width, Inset + trackHeight - split), 1.5, 1.5);
+    }
+
+    /// Where the rows loaded so far begin on the map, when history before them is not loaded yet.
+    internal double? LoadedTop() {
+        if (Panel is not { } panel || !GetScale(out var extent, out var height, out var inset)) return null;
+        var reserve = RowStart(panel, 0);
+        return reserve > 0 ? Edge + Math.Clamp((reserve + inset) / extent * height, 0, height) : null;
+    }
+
+    /// Whether the point is over the stretch that stands for history not loaded yet.
+    internal bool OverUnloaded(Point point) => LoadedTop() is { } top && point.Y < top - RimGap;
 
     readonly record struct Mark(double Y, double Length, bool Multiple, bool Folded, bool Hovered);
 
@@ -290,6 +309,19 @@ internal sealed class ChatTurnMap : Control {
             if (near >= 0 && near < buckets && MarkIn(near) is var at and >= 0) return at;
         }
         return -1;
+    }
+
+    /// How many starts the mark for this one stands for: itself and those after it in the same bucket.
+    internal int StartsInMark(int at) {
+        if (Index?.Starts is not { } starts || at < 0 || at >= starts.Count || Panel is not { } panel
+            || !GetScale(out var extent, out var height, out var inset)) return 1;
+        var buckets = Buckets(height);
+        var y = RowStart(panel, starts[at].ProjectedIndex) + inset;
+        var bucket = Math.Clamp((int)(y / extent * buckets), 0, buckets - 1);
+        var bottom = extent * (bucket + 1) / buckets - inset;
+        var end = at + 1;
+        while (end < starts.Count && RowStart(panel, starts[end].ProjectedIndex) < bottom) end++;
+        return end - at;
     }
 
     // A mark stands for the first turn that starts in its bucket, so pointing at it names that turn.

@@ -245,11 +245,12 @@ public partial class ChatTabViewSmokeTests {
         }
     }
 
-    /// A remote session opens on its last message, and the reader who scrolls to the top pages the
-    /// older events in above the row they were reading without that row moving, down to event zero.
+    /// A remote session opens on its last message with space held for the events before it. A reader who
+    /// scrolls up to the first loaded row pages the older events into that space: the row they were
+    /// reading stays put and the scroll range barely moves, down to event zero.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Scrolling_to_the_top_pages_older_rows_in_without_moving_the_reading_row() => RunOnUiAsync(async () => {
+    public Task Scrolling_up_pages_older_rows_into_held_space_without_moving_the_reading_row() => RunOnUiAsync(async () => {
         var time = new FakeTimeProvider();
         var lane = new FakeServerLane();
         using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
@@ -258,7 +259,7 @@ public partial class ChatTabViewSmokeTests {
         RemoteTranscriptFeed? feed = null;
         var chat = new ChatTabViewModel("a1", AgentOrigin.Remote,
             Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "s1")), Observable.Return<string[]?>(null),
-            new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, prefetch: 0),
+            new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }),
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time));
         var view = new ChatTabView { DataContext = chat };
         var window = new Window { Content = view, Width = 800, Height = 600 };
@@ -272,25 +273,31 @@ public partial class ChatTabViewSmokeTests {
         var list = view.FindControl<ItemsControl>("ChatItems")!;
         ScrollViewer Scroll() => view.GetVisualDescendants().OfType<ScrollViewer>().First(s => s.Name == "ChatScroll");
         string? TextOf(object? item) => (item as AssistantTextItem)?.Text;
+        ChatVirtualizingPanel Panel() => (ChatVirtualizingPanel)list.ItemsPanelRoot!;
         async Task PageAsync(int expected) {
             var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
             server.Gate = () => release.Task;
+            // The reader's own scroll stops following the tail; then the top half of the view is on the held
+            // space and the bottom half on the first loaded rows.
             var center = list.TranslatePoint(new Point(list.Bounds.Width / 2, list.Bounds.Height / 2), window)!.Value;
-            window.MouseWheel(center, new Vector(0, 100_000));
+            window.MouseWheel(center, new Vector(0, 1));
             Settle();
-            await Assert.That(Scroll().Offset.Y).IsLessThanOrEqualTo(Scroll().Viewport.Height);
-            var reading = list.GetRealizedContainers()
-                .Select(container => (container, top: container.TranslatePoint(default, Scroll())!.Value.Y))
-                .Where(row => row.top + row.container.Bounds.Height > 1)
-                .MinBy(row => row.top);
-            var item = reading.container.DataContext;
+            var firstRow = Panel().TranslatePoint(new Point(0, Panel().Reserve), Scroll())!.Value.Y + Scroll().Offset.Y;
+            Scroll().Offset = new Vector(0, firstRow - Scroll().Viewport.Height / 2);
+            Settle();
+            await Assert.That(feed!.IsLoadingOlder).IsTrue();
+            var item = chat.Items[0];
+            var top = list.ContainerFromItem(item)!.TranslatePoint(default, Scroll())!.Value.Y;
+            var extent = Scroll().Extent.Height;
             release.SetResult();
-            await feed!.PendingOlderForTesting!;
+            await feed.PendingOlderForTesting!;
             await WaitUntilAsync(() => chat.Items.Count == expected, what: $"{expected} rows");
             Settle();
-            var after = list.ContainerFromItem(item!)?.TranslatePoint(default, Scroll())?.Y;
+            var after = list.ContainerFromItem(item)?.TranslatePoint(default, Scroll())?.Y;
             await Assert.That(after).IsNotNull();
-            await Assert.That(Math.Abs(after!.Value - reading.top)).IsLessThan(2);
+            await Assert.That(Math.Abs(after!.Value - top)).IsLessThan(2);
+            // Only the estimate's error moves the range: the page fills space that was already there.
+            await Assert.That(Math.Abs(Scroll().Extent.Height - extent)).IsLessThan(extent * 0.02);
         }
         window.Show();
         try {
@@ -298,11 +305,25 @@ public partial class ChatTabViewSmokeTests {
             Settle();
             await Assert.That(TextOf(chat.Items[^1])).IsEqualTo("message 699");
             await Assert.That(Scroll().Offset.Y + Scroll().Viewport.Height).IsGreaterThanOrEqualTo(Scroll().Extent.Height - 2);
+            await Assert.That(Panel().Reserve).IsGreaterThan(Scroll().Viewport.Height);
 
             await PageAsync(600);
-            await PageAsync(700);
+            // A reader wholly inside the held space keeps their offset when the reading layout remeasures every row.
+            var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            server.Gate = () => release.Task;
+            Scroll().Offset = new Vector(0, Panel().Reserve / 4);
+            Settle();
+            var held = Scroll().Offset.Y;
+            Panel().ReadingLayout++;
+            Settle();
+            await Assert.That(Scroll().Offset.Y).IsEqualTo(held).Within(1);
+            release.SetResult();
+            await feed!.PendingOlderForTesting!;
+            await WaitUntilAsync(() => chat.Items.Count == 700, what: "the last page");
+            Settle();
             await Assert.That(TextOf(chat.Items[0])).IsEqualTo("message 0");
             await Assert.That(feed!.HasOlder).IsFalse();
+            await Assert.That(Panel().Reserve).IsEqualTo(0);
 
             // A scroll asked for right after rows go in above lands where it was asked to, not where the
             // insertion's pending correction would put it.

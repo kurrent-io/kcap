@@ -42,8 +42,9 @@ public sealed class ChatTurnIndexTests {
         var index = new ChatTurnIndex();
         index.Append(rows, hasOlder: true);
 
+        // A number counted from the first loaded prompt would change as older pages load.
         await Assert.That(index.Starts.Select(entry => entry.Title)).IsEquivalentTo(
-            ["Continued turn", "Turn 1", "Shell command", "Agent output", "Undelivered prompt", "Agent output"]);
+            ["Continued turn", "Prompt", "Shell command", "Agent output", "Undelivered prompt", "Agent output"]);
         await Assert.That(index.Starts.Select(entry => entry.Detail)).IsEquivalentTo(
             ["Reply from earlier history", "Review the patch", "git status", "Resumed reply", "Try again", "Final reply"]);
         await Assert.That(index.Prompts).IsEqualTo(1);

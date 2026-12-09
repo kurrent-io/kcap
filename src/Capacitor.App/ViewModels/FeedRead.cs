@@ -14,4 +14,6 @@ public sealed record FeedRead(FeedStatus Status, IReadOnlyList<ProjectedLine> Li
     public IReadOnlyList<RunSignal> Runs { get; init; } = [];
     /// Lines from before everything the feed delivered so far, oldest first; they go above the rows on screen.
     public IReadOnlyList<ProjectedLine> Older { get; init; } = [];
+    /// Events before the oldest one delivered that the reader can still page in; null for a feed that does not page.
+    internal long? Earlier { get; init; }
 }

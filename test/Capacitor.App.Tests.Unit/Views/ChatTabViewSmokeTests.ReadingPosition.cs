@@ -313,7 +313,7 @@ public partial class ChatTabViewSmokeTests {
         var chat = new ChatTabViewModel("agent", AgentOrigin.Remote,
             Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "session")), Observable.Return<string[]?>(null),
             new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, window: 100, prefetch: 0),
+            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, window: 100),
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), readingPositions: positions);
         var view = new ChatTabView { DataContext = chat };
         var window = new Window { Content = view, Width = 900, Height = 600 };
@@ -325,6 +325,11 @@ public partial class ChatTabViewSmokeTests {
                 window.UpdateLayout();
                 return list.ItemsPanelRoot is ChatVirtualizingPanel panel && panel.GetReadingAnchor()?.Key.Line == 70;
             }, what: "nearest loaded event");
+            // A position restored onto the first loaded row reads nothing more once layout settles.
+            for (var frame = 0; frame < 10; frame++) {
+                Dispatcher.UIThread.RunJobs();
+                window.UpdateLayout();
+            }
             await Assert.That(server.RequestCount).IsEqualTo(1);
             await Assert.That(await positions.ReadAsync(scope)).IsEqualTo(saved);
 
@@ -383,7 +388,7 @@ public partial class ChatTabViewSmokeTests {
         var chat = new ChatTabViewModel("agent", AgentOrigin.Remote,
             Observable.Return(new ChatSessionInfo("Ended", "Ended", "gemini", null, null, null, true, "", "session")), Observable.Return<string[]?>(null),
             new ViewModels.AcceptingChatPromptInput(), new NoAttachmentUploader(),
-            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }, prefetch: 0),
+            key => new RemoteTranscriptFeed(key, "gemini", access, server.Reader, lane, time, _ => { }),
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), readingPositions: positions);
         var view = new ChatTabView { DataContext = chat };
         var window = new Window { Content = view, Width = 900, Height = 600 };

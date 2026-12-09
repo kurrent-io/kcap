@@ -742,15 +742,23 @@ public partial class ChatTabView : UserControl {
     // fold button so a second click undoes the first.
     static bool KeepsPlace(Button button) => button.Classes.Contains("toolSummary") || button.Classes.Contains("topicHere");
 
+    /// The viewport is in or near the space held for history not loaded yet; a restore still landing is not the reader there.
+    internal void RequestEarlierRows(bool far) {
+        if (_readingPending || _readingApplying) return;
+        (DataContext as ChatTabViewModel)?.RequestOlder(far);
+    }
+
     void OnScrollChanged(object? sender, ScrollChangedEventArgs e) {
         if (_readingPending || _readingApplying) return;
         if (_readingKey is not null) QueueReadingCapture();
         if (ChatItems.ItemsPanelRoot is ChatVirtualizingPanel { ReadingLayoutAnchorPending: true }) return;
-        // Only the reader's own scrolling asks for older rows: the offset an insertion moves is still
-        // near the top until the panel shifts it. A transcript shorter than the view pages until it fills.
-        if (sender is ScrollViewer reading && reading.Offset.Y <= reading.Viewport.Height
+        // Only the reader's own scrolling asks for older rows as it nears them: the offset an insertion moves
+        // is still near the top until the panel shifts it. A transcript shorter than the view pages until it fills.
+        var held = ChatItems.ItemsPanelRoot as ChatVirtualizingPanel;
+        if (sender is ScrollViewer reading
+            && (held is { Reserve: > 0 } ? held.NearsUnloaded : reading.Offset.Y <= reading.Viewport.Height)
             && (_readerGesture || reading.Extent.Height <= reading.Viewport.Height)
-            && DataContext is ChatTabViewModel { Items.Count: > 0 } chat) chat.RequestOlder();
+            && DataContext is ChatTabViewModel { Items.Count: > 0 } chat) chat.RequestOlder(held?.FarAboveRows == true);
         if (_restoringAnchor || _anchorItem is not null) return;
         if (sender is not ScrollViewer scroll) return;
         // A dragged thumb owns its position even when discovering row heights changes the range.
