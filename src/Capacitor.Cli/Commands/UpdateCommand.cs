@@ -88,10 +88,29 @@ public sealed class UpdateCommand(
             return 0;
         }
 
-        // Persist an explicit channel switch onto the active profile so future
-        // auto-updates track it. Update the profile inside ProfileConfig and save
-        // the whole v2 config via ConfigMutator — NEVER write a flat
-        // LegacyV1Config, which would overwrite the user's v2 profile config.
+        // The cap reads a cached server version that only an authenticated response refreshes, so a
+        // server upgraded since the last one would otherwise hold this update back.
+        var probe             = channel == "latest" ? ServerProbe.SendAsync(server, http, time) : Task.CompletedTask;
+        var checkResult       = await CheckForUpdateAsync(forceCheck: true, channel, root, Feed, time);
+        await probe;
+        var advisory          = UpdateAdvisoryResolver.Resolve(checkResult, channel, profiles.Resolution.ServerUrl, profiles.Resolution.Endpoint, root);
+        var (latest, current) = (advisory.Target, advisory.Current);
+        // A forced check reads the cache only when the feed did not answer.
+        var stale             = checkResult.FromCache;
+
+        if (stale && latest is not null) await Console.Error.WriteLineAsync(StaleNotice);
+
+        if (checkOnly) {
+            // One JSON line for the npm launcher (kcap.js); exit 1 only when the check itself failed.
+            await Console.Out.WriteLineAsync(CheckJson(advisory, channel, stale));
+
+            return latest is null ? 1 : 0;
+        }
+
+        // Persist an explicit channel switch onto the active profile so future auto-updates track it. Below
+        // the check's own return: a check installs nothing, so it must not switch the channel of an install
+        // that goes on tracking the one it had. Saved through ConfigMutator, which owns the v2 file — a flat
+        // LegacyV1Config write would drop the user's profiles.
         if (args.Contains("--beta") || args.Contains("--stable")) {
             if (_kind == InstallKind.Script && ScriptLayout is { } switched && switched.RecordedChannel() != channel)
                 ScriptUpdater.TryWriteMarker(switched, channel, Console.Error);
@@ -115,25 +134,6 @@ public sealed class UpdateCommand(
                     };
                 });
             }
-        }
-
-        // The cap reads a cached server version that only an authenticated response refreshes, so a
-        // server upgraded since the last one would otherwise hold this update back.
-        var probe             = channel == "latest" ? ServerProbe.SendAsync(server, http, time) : Task.CompletedTask;
-        var checkResult       = await CheckForUpdateAsync(forceCheck: true, channel, root, Feed, time);
-        await probe;
-        var advisory          = UpdateAdvisoryResolver.Resolve(checkResult, channel, profiles.Resolution.ServerUrl, profiles.Resolution.Endpoint, root);
-        var (latest, current) = (advisory.Target, advisory.Current);
-        // A forced check reads the cache only when the feed did not answer.
-        var stale             = checkResult.FromCache;
-
-        if (stale && latest is not null) await Console.Error.WriteLineAsync(StaleNotice);
-
-        if (checkOnly) {
-            // One JSON line for the npm launcher (kcap.js); exit 1 only when the check itself failed.
-            await Console.Out.WriteLineAsync(CheckJson(advisory, channel, stale));
-
-            return latest is null ? 1 : 0;
         }
 
         if (latest is null) {
