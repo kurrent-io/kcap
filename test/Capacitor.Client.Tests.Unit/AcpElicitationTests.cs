@@ -16,6 +16,15 @@ public class AcpElicitationTests {
         await Assert.That(question.Accepts(new AcpAnswer(picked, null))).IsEqualTo(accepted);
     }
 
+    /// <summary>Bounds copied onto a single-select question do not change that it takes exactly one.</summary>
+    [Test]
+    public async Task A_single_select_question_takes_one_option_whatever_bounds_it_carries() {
+        var question = new AcpElicitation("Pick", Three, IsMultiSelect: false, MinSelections: 2, MaxSelections: 3);
+
+        await Assert.That(question.Accepts(new AcpAnswer(["a"], null))).IsTrue();
+        await Assert.That(question.Accepts(new AcpAnswer(["a", "b"], null))).IsFalse();
+    }
+
     [Test]
     [Arguments(new[] { "a", "b" }, true)]
     [Arguments(new[] { "a" }, false)]

@@ -1,6 +1,6 @@
 using System.Reactive.Concurrency;
 using System.Reactive.Linq;
-using System.Runtime.CompilerServices;
+using System.Reactive.Subjects;
 using System.Text;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Auth;
@@ -58,10 +58,10 @@ public sealed class IdeCommand(
         var wakeUpSource = new ServerWakeUpSource(config, profiles, ClientsFrom<SessionWakeUpsClient>(http));
         var wakeUps = new PendingWakeUps(directory, wakeUpSource, time, WakeUpLane.SignIns(lane.Status, wakeUpSource.InvalidateAuthentication));
         using var shutdown = new CancellationTokenSource();
-        var showing = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var shown = new BehaviorSubject<bool>(false);
         var permissions = new PermissionService(
             daemon, new LocalControlOps(daemons, daemon.DaemonName, time),
-            ct => OnceShowingAsync(showing.Task, PermissionSubscription.RunAsync(daemons, daemon.DaemonName, ct), ct),
+            ct => WhileShown.PermissionEventsAsync(shown, subscribed => PermissionSubscription.RunAsync(daemons, daemon.DaemonName, subscribed), ct),
             time, shutdown.Token, ServerSessionHttp.Responder(http, profiles), sessionAgents: directory.SessionAgents);
         var access = new SessionAccessService(lane, time);
         var interrupts = new SessionInterruptLog(
@@ -76,7 +76,7 @@ public sealed class IdeCommand(
         // A pending prompt reaches the server lane only for a session it has joined, so it joins those of the agents shown.
         var joins = new SessionAccessLeases(
             directory.SessionAgents.CombineLatest(host.WatchedAgents, Watched), access.Acquire, TaskPoolScheduler.Default);
-        using var shown = host.WatchedAgents.Where(agents => agents.Count > 0).Take(1).Subscribe(_ => showing.TrySetResult());
+        using var showing = host.WatchedAgents.Subscribe(agents => shown.OnNext(agents.Count > 0));
         var context = new ContextHost(workContext, plans, lane.Status, profiles.Resolution.ServerUrl, time, host.Outbox, () => host.IsInitialized);
 
         try {
@@ -121,14 +121,6 @@ public sealed class IdeCommand(
 
             return (client, status);
         };
-
-    /// <summary>The daemon denies a prompt itself while no UI listens for it, so the local lane listens only once an agent is
-    /// shown: until then the daemon's own fallback still applies.</summary>
-    static async IAsyncEnumerable<PermissionStreamEvent> OnceShowingAsync(
-            Task showing, IAsyncEnumerable<PermissionStreamEvent> events, [EnumeratorCancellation] CancellationToken ct) {
-        await showing.WaitAsync(ct);
-        await foreach (var evt in events.WithCancellation(ct)) yield return evt;
-    }
 
     static IReadOnlyDictionary<string, string> Watched(IReadOnlyDictionary<string, string> sessionAgents, IReadOnlySet<string> agents) =>
         sessionAgents.Where(pair => AgentIds.Normalize(pair.Value) is { } agent && agents.Contains(agent))

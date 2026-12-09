@@ -5,8 +5,8 @@ namespace Capacitor.Client;
 /// An ACP question: options are identified by OptionId (labels may repeat), and a multi-select
 /// answer must pick between MinSelections and MaxSelections of them. No options means free text.
 public sealed record AcpElicitation(string Prompt, IReadOnlyList<AcpInteractionOption> Options, bool IsMultiSelect, int? MinSelections, int? MaxSelections) {
-    /// The fewest options an answer picks; a single-select question takes exactly one.
-    public int MinPicks => Math.Max(1, MinSelections ?? 1);
+    /// The fewest options an answer picks; a single-select question takes exactly one, whatever bounds it carries.
+    public int MinPicks => IsMultiSelect ? Math.Max(1, MinSelections ?? 1) : 1;
 
     public int MaxPicks => IsMultiSelect ? Math.Max(MinPicks, MaxSelections ?? Math.Max(1, Options.Count)) : 1;
 
