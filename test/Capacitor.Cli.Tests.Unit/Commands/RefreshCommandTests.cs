@@ -1,5 +1,6 @@
 using Capacitor.Cli.Commands;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Harness.Codex;
 
 namespace Capacitor.Cli.Tests.Unit.Commands;
 
@@ -88,6 +89,25 @@ public class RefreshCommandTests {
         var expected = OperatingSystem.IsWindows() ? new[] { "daemon service refresh" } : Array.Empty<string>();
         var daemon = runner.Calls.Where(c => c.Args[0] == "daemon").Select(c => string.Join(' ', c.Args)).ToArray();
         await Assert.That(daemon).IsEquivalentTo(expected);
+    }
+
+    /// <summary>A refresh that rewrote Codex's hooks leaves Codex refusing them until the user trusts them,
+    /// and nothing else says so at that moment. The line names the harness and the action, after the
+    /// refresh's own, and the run still succeeds: it did what it was asked.</summary>
+    [Test]
+    [Arguments(CodexHooksTrust.Untrusted, true)]
+    [Arguments(CodexHooksTrust.Trusted, false)]
+    [Arguments(CodexHooksTrust.Unknown, false)]
+    public async Task An_untrusted_codex_is_named_after_the_refresh(CodexHooksTrust trust, bool named) {
+        var stdout = new StringWriter();
+
+        var exit = await new RefreshCommand(new RecordingRunner(), () => trust)
+            .RunAsync("/x/bin/kcap", InstallKind.Unknown, () => null, stdout, TextWriter.Null);
+
+        await Assert.That(exit).IsEqualTo(0);
+        await Assert.That(stdout.ToString().Split('\n', StringSplitOptions.RemoveEmptyEntries).Length).IsEqualTo(named ? 2 : 1);
+        await Assert.That(stdout.ToString().Contains("kcap plugin install --codex")).IsEqualTo(named);
+        await Assert.That(stdout.ToString().StartsWith("Refreshed agent integrations.")).IsTrue();
     }
 
     [Test]

@@ -1,4 +1,7 @@
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Accounts;
+using Capacitor.Cli.Core.Harness;
+using Capacitor.Cli.Core.Harness.Codex;
 using Capacitor.Cli.Core.Install;
 using Capacitor.Cli.Core.Mcp;
 
@@ -13,8 +16,13 @@ namespace Capacitor.Cli.Commands;
 /// stops the others. Every step is a no-op unless the user opted in earlier: the plugin steps carry
 /// <c>--if-installed</c>, and the daemon step acts only on service units that are already installed.</para>
 /// </summary>
-public sealed class RefreshCommand(IProcessRunner runner) {
-    public RefreshCommand(TimeProvider time) : this(new ProcessRunner(time)) { }
+public sealed class RefreshCommand(IProcessRunner runner, Func<CodexHooksTrust>? codexTrust = null) {
+    /// <summary>The install's own runner, with the trust answer that needs no network and no <c>codex</c>
+    /// child, so the refresh keeps its budget.</summary>
+    public static RefreshCommand ForInstall(TimeProvider time, HarnessRegistry harnesses, AccountStore accounts) =>
+        new(new ProcessRunner(time), () => harnesses.ById(HarnessId.Codex) is CodexHarness codex
+            ? CodexHooksTrustCheck.Offline(accounts.TryLoad(), codex.Paths)
+            : CodexHooksTrust.Unknown);
 
     internal static readonly IReadOnlyList<string[]> Steps = [
         ["plugin", "install", "--skills",      "--if-installed"],
@@ -81,13 +89,18 @@ public sealed class RefreshCommand(IProcessRunner runner) {
 
         if (failed.Count == 0) {
             await stdout.WriteLineAsync("Refreshed agent integrations.");
-            return 0;
+        } else {
+            await stderr.WriteLineAsync("Some agent integrations were not refreshed:");
+            foreach (var f in failed) await stderr.WriteLineAsync($"  {f}");
         }
 
-        await stderr.WriteLineAsync("Some agent integrations were not refreshed:");
-        foreach (var f in failed) await stderr.WriteLineAsync($"  {f}");
+        // A refresh that rewrote Codex's hooks leaves them untrusted, which Codex reports as nothing being
+        // recorded and nothing else at this moment says. Failing steps still get the line: it is about what
+        // the harness now does, not about whether the refresh itself succeeded.
+        if (codexTrust?.Invoke() == CodexHooksTrust.Untrusted)
+            await stdout.WriteLineAsync(StatusGlyphs.ForConsole(StatusCommand.CodexUntrustedLine()));
 
-        return 1;
+        return failed.Count == 0 ? 0 : 1;
     }
 
     /// <summary>

@@ -200,7 +200,8 @@ public static class CommandServices {
         services.AddSingleton(sp => KcapLinkRemover.For(sp.GetRequiredService<UserHome>(), sp.GetRequiredService<ConfigRoot>(), Environment.ProcessPath ?? ""));
         services.AddTransient<UninstallCommand>();
         services.AddTransient<UpdateCommand>();
-        services.AddTransient<RefreshCommand>();
+        services.AddTransient(sp => RefreshCommand.ForInstall(
+            sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<HarnessRegistry>(), sp.GetRequiredService<AccountStore>()));
         // A script install checks the installer's channel manifest; every other install checks npm.
         services.AddTransient<IReleaseFeed>(sp => InstallProvenance.Kind() == InstallKind.Script
             ? sp.GetRequiredService<KcapReleaseClient>()
