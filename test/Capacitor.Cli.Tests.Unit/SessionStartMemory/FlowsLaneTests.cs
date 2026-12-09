@@ -70,28 +70,54 @@ public class FlowsLaneTests {
     }
 
     /// <summary>The server registers the routes only with its wake-up feature on, so a 404 means off, and a probe
-    /// that gets no answer cannot say on.</summary>
+    /// that gets no answer cannot say on by itself.</summary>
     [Test]
     [Arguments(HttpStatusCode.NotFound)]
     [Arguments(HttpStatusCode.Unauthorized)]
     [Arguments(HttpStatusCode.ServiceUnavailable)]
     [Arguments(null)]
-    public async Task A_server_that_does_not_take_wake_ups_gets_no_nudge(HttpStatusCode? probe) {
+    public async Task A_server_that_has_not_said_it_takes_wake_ups_gets_no_nudge(HttpStatusCode? probe) {
         var result = await Lane(new Routes(HttpStatusCode.OK, Catalog, probe)).FetchAsync(Hosted(), CancellationToken.None);
 
         await Assert.That(result.Fragment).IsEqualTo(SessionStartFlowsLane.BuildFragment(JsonNode.Parse(Catalog)));
     }
 
-    /// <summary>The probe has its own short deadline: a stalled one leaves the catalogue as it was rather than holding
-    /// it for the whole lane's budget.</summary>
+    /// <summary>A probe that gets no answer in time falls back to the server's last one, so a slow tenant does not
+    /// drop the nudge; a definite answer replaces it.</summary>
     [Test]
-    public async Task A_stalled_probe_gives_up_and_leaves_the_catalogue() {
+    [Arguments(HttpStatusCode.Unauthorized, true)]
+    [Arguments(HttpStatusCode.ServiceUnavailable, true)]
+    [Arguments(null, true)]
+    [Arguments(HttpStatusCode.NotFound, false)]
+    public async Task Without_an_answer_the_last_one_decides(HttpStatusCode? probe, bool nudged) {
+        await Lane(new Routes(HttpStatusCode.OK, Catalog, HttpStatusCode.BadRequest)).FetchAsync(Hosted(), CancellationToken.None);
+
+        var result = await Lane(new Routes(HttpStatusCode.OK, Catalog, probe)).FetchAsync(Hosted(), CancellationToken.None);
+
+        await Assert.That(result.Fragment!.Contains(SessionStartFlowsLane.WakeUpNudge)).IsEqualTo(nudged);
+    }
+
+    [Test]
+    public async Task A_server_that_turned_wake_ups_off_stays_off_without_an_answer() {
+        await Lane(new Routes(HttpStatusCode.OK, Catalog, HttpStatusCode.NotFound)).FetchAsync(Hosted(), CancellationToken.None);
+
+        var result = await Lane(new Routes(HttpStatusCode.OK, Catalog, null)).FetchAsync(Hosted(), CancellationToken.None);
+
+        await Assert.That(result.Fragment).IsEqualTo(SessionStartFlowsLane.BuildFragment(JsonNode.Parse(Catalog)));
+    }
+
+    /// <summary>The probe has its own deadline: a stalled one leaves the catalogue to the last answer rather than
+    /// holding it for the whole lane's budget.</summary>
+    [Test]
+    public async Task A_stalled_probe_gives_up_and_falls_back_to_the_last_answer() {
+        Cache.WriteWakeUps("https://example.test", true);
         var started = Stopwatch.StartNew();
 
         var result = await Lane(new Routes(HttpStatusCode.OK, Catalog, HttpStatusCode.BadRequest, stallWakeUps: true))
             .FetchAsync(Hosted() with { Budget = TimeSpan.FromSeconds(30) }, CancellationToken.None).WaitAsync(TimeSpan.FromSeconds(10));
 
-        await Assert.That(result.Fragment).IsEqualTo(SessionStartFlowsLane.BuildFragment(JsonNode.Parse(Catalog)));
+        await Assert.That(result.Fragment).IsEqualTo(
+            SessionStartFlowsLane.BuildFragment(JsonNode.Parse(Catalog)) + "\n\n" + SessionStartFlowsLane.WakeUpNudge);
         await Assert.That(started.Elapsed).IsLessThan(TimeSpan.FromSeconds(10));
     }
 

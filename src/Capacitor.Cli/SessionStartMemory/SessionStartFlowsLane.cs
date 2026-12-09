@@ -21,16 +21,20 @@ internal sealed class SessionStartFlowsLane(Func<CancellationToken, Task<HttpCli
 
     public const string WakeUpNudge =
         "## Waiting\n" +
-        "This session is a hosted agent. When its next step is due later, with nothing to do until then (CI or the " +
-        "reviewers' findings after a push, or a request to check back in a few minutes), call `schedule_wakeup` from " +
-        "kcap-flows with what to check, then end your turn. Do not wait with `sleep`, a background command or a " +
-        "polling loop: kcap cannot see those, and they end with your process.";
+        "This session is a hosted agent: it keeps running between turns but acts only when input arrives. Whenever your " +
+        "next step waits on something that finishes later (CI or the reviewers' findings after a push, a deploy, a long " +
+        "build, a request to check back), call `schedule_wakeup` from kcap-flows, 1 minute to 7 days ahead, with a prompt " +
+        "naming what to check, then end your turn. Never wait with `sleep`, a background command or a polling loop, and " +
+        "never end a turn promising to check back: kcap cannot see those, they end with your process, and nothing brings " +
+        "you back unless you schedule it. When the wake-up fires and the thing is still not done, schedule another. If " +
+        "scheduling fails, fix what the error names and retry; only when it says this session cannot be woken, say what " +
+        "is pending and stop.";
 
     public async Task<SessionStartMemoryContextResult> FetchAsync(SessionStartMemoryContextRequest request, CancellationToken ct) {
         var wakeUps = request.WakeUpsWanted ? WakeUpsSupportedAsync(request.BaseUrl, ct) : null;
         var catalog = await FetchCatalogAsync(request, ct);
 
-        if (wakeUps is null || !await wakeUps) return catalog;
+        if (wakeUps is null || (await wakeUps ?? cache.ReadWakeUps(request.BaseUrl)) is not true) return catalog;
 
         // The nudge is marker-less and safe to deliver again, so it rides on a catalogue retry too.
         return catalog.Disposition switch {
@@ -40,11 +44,10 @@ internal sealed class SessionStartFlowsLane(Func<CancellationToken, Task<HttpCli
         };
     }
 
-    /// <summary>The routes are registered only while the server's wake-up feature is on, so an unknown route is
-    /// the answer. A request without a session id reaches the handler's own 400 when they are there. Anything
-    /// else, a failure included, reads as unsupported: pointing an agent at a tool that refuses it is worse than
-    /// leaving it to its harness's own scheduling.</summary>
-    async Task<bool> WakeUpsSupportedAsync(string baseUrl, CancellationToken ct) {
+    /// <summary>The routes are registered only while the server's wake-up feature is on, so an unknown route says off
+    /// and a request without a session id reaching the handler's own 400 says on. Either is remembered. Anything else,
+    /// a slow or failed probe included, is no answer, and the caller falls back to the last one.</summary>
+    async Task<bool?> WakeUpsSupportedAsync(string baseUrl, CancellationToken ct) {
         try {
             // Its own deadline, shorter than the lane's, so a stalled probe cannot hold back a catalogue already fetched.
             using var deadline = new CancellationTokenSource(ProbeTimeout, time);
@@ -52,9 +55,16 @@ internal sealed class SessionStartFlowsLane(Func<CancellationToken, Task<HttpCli
             using var response = await (await client(linked.Token)).GetAsync(
                 baseUrl.TrimEnd('/') + Commands.WakeUpTools.Route, HttpCompletionOption.ResponseHeadersRead, linked.Token);
 
-            return response.StatusCode == HttpStatusCode.BadRequest;
+            bool? supported = response.StatusCode switch {
+                HttpStatusCode.BadRequest                                  => true,
+                HttpStatusCode.NotFound or HttpStatusCode.MethodNotAllowed => false,
+                _                                                          => null
+            };
+            if (supported is { } answer) cache.WriteWakeUps(baseUrl, answer);
+
+            return supported;
         } catch (Exception ex) when (ex is HttpRequestException or IOException or OperationCanceledException or InvalidDataException) {
-            return false;
+            return null;
         }
     }
 
@@ -155,7 +165,8 @@ internal sealed class SessionStartFlowsLane(Func<CancellationToken, Task<HttpCli
         static string? Str(JsonObject o, string key) => o[key] is JsonValue v && v.TryGetValue(out string? s) ? s : null;
     }
 
-    static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(1);
+    /// <summary>A cold authenticated request to a hosted tenant takes 0.5–1 s before the server answers.</summary>
+    static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(3);
 
     const int    OverflowReserve   = 400;
     const int    MoreSuffixReserve = 16;
