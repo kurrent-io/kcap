@@ -133,6 +133,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     int _inputGeneration;
     int _baselineVersion;
     int _readInFlight;
+    /// An older page taken from the feed that has not gone above the rows shown yet.
+    bool _preparingOlder;
     string? _feedKey;
     bool _feedReleased;
     long _feedLines;
@@ -2277,6 +2279,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             var read = lease.Feed is RemoteTranscriptFeed
                 ? lease.Feed.ReadAppended()
                 : await Task.Run(lease.Feed.ReadAppended).ConfigureAwait(false);
+            if (read.Older.Count > 0) Volatile.Write(ref _preparingOlder, true);
             if (read.Status != FeedStatus.Failed) Volatile.Write(ref _settledEpoch, settleEpoch);
             if (canSkipEmpty && read is { Status: FeedStatus.Ok, Lines.Count: 0, Runs.Count: 0, Older.Count: 0 }
                 && (read.CopyRevision is not { } access || access == Volatile.Read(ref _selectionAccess))
@@ -2292,6 +2295,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         } catch (Exception ex) {
             LogOnce($"read: {ex.Message}");
         } finally {
+            Volatile.Write(ref _preparingOlder, false);
             Volatile.Write(ref _readInFlight, 0);
             if (_lease is { } current && (Volatile.Read(ref current.Pending) != 0
                 || current.Feed is RemoteTranscriptFeed { HasPendingChanges: true }))
@@ -2317,6 +2321,8 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             var history = new HashSet<(long Offset, string Text)>(_literalInputHistory);
             var older = await Task.Run(() => ProjectLines(read with { Lines = read.Older }, LineCursor.Empty(), matchSends: false, history));
             if (generation != Volatile.Read(ref _generation)) return;
+            // Cleared as the rows go in, so a bookmark they do not reach asks for the next page.
+            Volatile.Write(ref _preparingOlder, false);
             InsertOlder(older, candidates, read.Earlier ?? 0);
         }
         if (read.Lines.Count == 0) {
@@ -2566,6 +2572,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     // through the bookmarks' outline.
     bool LoadOlderForBookmark() {
         if (_lease?.Feed is not RemoteTranscriptFeed remote) return false;
+        if (Volatile.Read(ref _preparingOlder)) return true;
         if (!remote.HasOlder) return remote.HasUndrainedOlder;
         remote.RequestOlder();
         return true;

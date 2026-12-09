@@ -145,14 +145,18 @@ public partial class ChatTabViewModelTests {
     /// the chat lays out again and shows it: the seek must not end while that page is on its way.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public Task Going_to_a_bookmark_on_an_unloaded_page_pages_back_to_it() => RunOnUiAsync(async () => {
+    [Arguments(true)]
+    [Arguments(false)]
+    public Task Going_to_a_bookmark_on_an_unloaded_page_pages_back_to_it(bool readsAhead) => RunOnUiAsync(async () => {
         using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
         var time = new FakeTimeProvider();
         var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(TextEvent)]);
         var marks = new ChatMarks();
         RemoteTranscriptFeed? feed = null;
         ChatTabViewModel Open() => new("a1", AgentOrigin.Remote, Observable.Return(Ended("s1")), Observable.Return<string[]?>(null),
-            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }),
+            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }) {
+                ReadsAheadWithin = readsAhead ? RemoteTranscriptFeed.MaxPage : 0,
+            },
             new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), chatMarks: marks);
 
         var first = Open();
@@ -170,6 +174,39 @@ public partial class ChatTabViewModelTests {
             second.Topics.Laid += () => feed!.PendingOlderForTesting?.Wait(TimeSpan.FromSeconds(5));
             second.Bookmarks.RevealCommand.Execute(bookmark).Subscribe();
             await WaitUntilAsync(() => second.Items.OfType<AssistantTextItem>().Any(static row => row.Text == "m5"), what: "the bookmark's page");
+            await Assert.That(second.Topics.TakeReveal()?.Row).IsSameReferenceAs(second.Items.OfType<AssistantTextItem>().Single(static row => row.Text == "m5"));
+        } finally { await second.TeardownAsync(); }
+    });
+
+    /// A bookmark asked for while the read that follows the tail is on its way is revealed when that read lands.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Going_to_a_bookmark_while_the_rest_is_on_its_way_reveals_it_when_it_lands() => RunOnUiAsync(async () => {
+        using var access = new BehaviorSubject<SessionAccessState>(SessionAccessState.Established);
+        var time = new FakeTimeProvider();
+        var server = new FakeSessionEvents([.. Enumerable.Range(0, 700).Select(TextEvent)]);
+        var marks = new ChatMarks();
+        RemoteTranscriptFeed? feed = null;
+        ChatTabViewModel Open() => new("a1", AgentOrigin.Remote, Observable.Return(Ended("s1")), Observable.Return<string[]?>(null),
+            new AcceptingChatInput(), new NoAttachmentUploader(), key => feed = new RemoteTranscriptFeed(key, "gemini", access, server.Reader, new FakeServerLane(), time, _ => { }),
+            new RecordingOpener(), time, new FakePermissionService(), new SessionRuns(time), chatMarks: marks);
+
+        var first = Open();
+        try {
+            await WaitUntilAsync(() => first.Items.OfType<AssistantTextItem>().Any(static row => row.Text == "m5"), what: "the whole session");
+            first.Bookmarks.ToggleMessageCommand.Execute(first.Items.OfType<AssistantTextItem>().Single(static row => row.Text == "m5")).Subscribe();
+        } finally { await first.TeardownAsync(); }
+
+        var release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var reads = 0;
+        server.Gate = () => Interlocked.Increment(ref reads) == 1 ? Task.CompletedTask : release.Task;
+        var second = Open();
+        try {
+            await WaitUntilAsync(() => second.Items.Count > 0 && feed!.IsLoadingOlder, what: "the tail, with the rest on its way");
+            second.Bookmarks.RevealCommand.Execute(second.Bookmarks.All.Single()).Subscribe();
+            await Assert.That(second.Topics.TakeReveal()).IsNull();
+            release.SetResult();
+            await WaitUntilAsync(() => second.Items.OfType<AssistantTextItem>().Any(static row => row.Text == "m5"), what: "the rest");
             await Assert.That(second.Topics.TakeReveal()?.Row).IsSameReferenceAs(second.Items.OfType<AssistantTextItem>().Single(static row => row.Text == "m5"));
         } finally { await second.TeardownAsync(); }
     });
