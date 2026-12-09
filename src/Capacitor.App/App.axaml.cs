@@ -402,6 +402,7 @@ public partial class App : Application {
         ProgressiveDisclosureViewModel.Shared.Restore(_progressiveDisclosure, _appState);
         LineSelection.Install();
         ToolTipFocusGate.Install();
+        InputModality.Install();
         FullOpacityPlaceholder.Install();
         PlatformTextRendering.Install(Program.Host.TextRendering);
         ReducedMotion.Install();
