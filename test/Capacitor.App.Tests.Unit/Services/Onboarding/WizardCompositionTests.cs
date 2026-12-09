@@ -306,6 +306,32 @@ public class WizardDaemonNamePickTests {
     }
 
     [Test]
+    public async Task A_status_read_that_fails_reads_as_absent() {
+        var present = await WizardComposition.DaemonPresentAsync(
+            (_, _) => throw new InvalidOperationException("kcap is gone"), "tony", CancellationToken.None);
+
+        await Assert.That(present).IsFalse();
+    }
+
+    [Test]
+    public async Task A_cancelled_status_read_is_not_taken_for_absent() {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.That(async () => await WizardComposition.DaemonPresentAsync(
+            (_, ct) => Task.FromCanceled<ServiceSnapshot?>(ct), "tony", cts.Token)).Throws<OperationCanceledException>();
+    }
+
+    [Test]
+    public async Task A_running_daemon_without_a_service_counts_as_present() {
+        var present = await WizardComposition.DaemonPresentAsync(
+            (name, _) => Task.FromResult<ServiceSnapshot?>(new(name, false, "not_installed", null, null, null, 4242, false, false)),
+            "tony", CancellationToken.None);
+
+        await Assert.That(present).IsTrue();
+    }
+
+    [Test]
     public async Task A_configured_name_is_kept_without_asking_what_runs_here() {
         var asked = false;
 

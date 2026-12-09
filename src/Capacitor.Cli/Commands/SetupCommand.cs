@@ -580,24 +580,30 @@ sealed class SetupCommand(
         init;
     }
 
-    /// <summary>Null in production, which asks this machine's service manager and daemon store; set by a test.</summary>
-    internal Func<string, CancellationToken, Task<bool>>? DaemonPresent { get; init; }
+    /// <summary>Null in production, which reads this machine's service unit and daemon store; set by a test.</summary>
+    internal Func<string, bool>? DaemonPresent { get; init; }
 
-    /// <summary>A probe that cannot run counts as absent, which leaves the offer at this machine's name.</summary>
-    bool ServiceUnitPresent(string daemonName) {
+    /// <summary>A Windows task query runs <c>schtasks</c>; a stalled one must not hold setup at the daemon step.</summary>
+    static readonly TimeSpan DaemonProbeTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>A probe that fails or overruns <paramref name="timeout"/> counts as absent, which leaves the offer at
+    /// this machine's name.</summary>
+    internal static async Task<bool> BoundedProbeAsync(Func<bool> probe, TimeSpan timeout, TimeProvider time) {
         try {
-            return Services.ServiceManagerFactory.ForCurrentOs(config, home, time).Query(daemonName).UnitPresent;
+            return await Task.Run(probe).WaitAsync(timeout, time).ConfigureAwait(false);
         } catch (Exception) {
             return false;
         }
     }
 
-    static bool DaemonRunning(string daemonName) {
+    bool DaemonPresentHere(string daemonName) {
         try {
-            return Services.DaemonPidProbe.ValidatedPid(DaemonStore.FromEnvironment(), daemonName) is not null;
+            if (Services.ServiceManagerFactory.ForCurrentOs(config, home, time).UnitEnvironment(daemonName) is not null) return true;
         } catch (Exception) {
-            return false;
+            // An unreadable unit says nothing; the pid file may still show the daemon.
         }
+
+        return Services.DaemonPidProbe.ValidatedPid(DaemonStore.FromEnvironment(), daemonName) is not null;
     }
 
     /// <summary>Whether the edition choice offers the local edition on this machine.</summary>
@@ -1424,7 +1430,8 @@ sealed class SetupCommand(
         var offeredName   = DaemonNameHolder.FirstFree(
             requestedName ?? (string.IsNullOrEmpty(envName) ? null : envName)
                           ?? selected?.Daemon?.Name ?? await DaemonNameHolder.SetupDefaultAsync(
-                              DaemonPresent ?? ((name, _) => Task.FromResult(ServiceUnitPresent(name) || DaemonRunning(name))), CancellationToken.None),
+                              (name, _) => BoundedProbeAsync(() => (DaemonPresent ?? DaemonPresentHere)(name), DaemonProbeTimeout, time),
+                              CancellationToken.None),
             held);
         string daemonName;
 

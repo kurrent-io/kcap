@@ -362,7 +362,7 @@ internal static class WizardComposition {
             claims,
             options.ResolveConsentFlipIdentity, options.Surface, options.Probe.TerminalPathAsync, options.Time,
             machineName,
-            ct => PickDaemonNameAsync(options.ConfiguredDaemonName?.Invoke(), options.HeldDaemonNames, ct, (name, c) => DaemonPresentAsync(cli, name, c)));
+            ct => PickDaemonNameAsync(options.ConfiguredDaemonName?.Invoke(), options.HeldDaemonNames, ct, (name, c) => DaemonPresentAsync(cli.ServiceStatusAsync, name, c)));
 
         // Not a question: the daemon is part of setup, and enabled the moment there is an identity to enable.
         signIn.WhenAnyValue(x => x.Satisfied)
@@ -495,9 +495,16 @@ internal static class WizardComposition {
         return name == configured ? null : name;
     }
 
-    /// An unknown status counts as absent, which leaves the offer at this machine's name.
-    internal static async Task<bool> DaemonPresentAsync(IKcapCli cli, string daemonName, CancellationToken ct) =>
-        await cli.ServiceStatusAsync(daemonName, ct).ConfigureAwait(true) is { UnitPresent: true } or { DaemonPid: not null };
+    /// An unknown status, or a status read that fails, counts as absent, which leaves the offer at this machine's name.
+    internal static async Task<bool> DaemonPresentAsync(
+            Func<string, CancellationToken, Task<ServiceSnapshot?>> status, string daemonName, CancellationToken ct) {
+        try {
+            return await status(daemonName, ct).ConfigureAwait(true) is { UnitPresent: true } or { DaemonPid: not null };
+        } catch (Exception ex) when (ex is not OperationCanceledException) {
+            Console.Error.WriteLine($"kcap: daemon status for '{daemonName}' failed, offering this machine's name: {ex.Message}");
+            return false;
+        }
+    }
 
     internal const string UnnamedMachine = "this machine";
 
