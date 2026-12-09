@@ -1540,7 +1540,7 @@ public partial class App : Application {
         _menuBar?.SetFeedbackAction(openFeedback is null ? null : category => openFeedback(category, null));
 
         var readingPositions = _chatReadingPositions =
-            profiles is { Name: { Length: > 0 } readingProfile, Resolution.ServerUrl: { Length: > 0 } readingServer }
+            profiles?.Resolution is { ProfileName: { Length: > 0 } readingProfile, ServerUrl: { Length: > 0 } readingServer }
                 ? new ChatReadingPositions(_appState, RailPreferencesStore.ProfileKey(ServerIdentity.Canonicalize(readingServer) ?? readingServer, readingProfile),
                     ChatReadingPositions.Readers(profiles.Resolution.SendsNoBearer, readingSubject))
                 : null;
@@ -1558,13 +1558,13 @@ public partial class App : Application {
         var pageLinks = new PageLinkRouter(() => profiles?.Resolution.ServerUrl);
         var webView = new WebViewAvailability();
         // Desktop-only switches used to be saved per profile; the profile the app opened on sets them for all.
-        if (profiles?.Name is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
-        WatchDesktopExperiment(ExperimentalFeatures.ChatTurnNavigator, profiles?.Name, ChatTabView.TurnNavigatorResource);
-        var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Name, ExperimentalFeatures.InAppPages);
-        var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Name, ExperimentalFeatures.LauncherNextWork);
-        var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Name, ExperimentalFeatures.SimplifiedSidebar);
+        if (profiles?.Resolution.ProfileName is { Length: > 0 } openedProfile) _ = AdoptAppWideExperimentsAsync(openedProfile);
+        WatchDesktopExperiment(ExperimentalFeatures.ChatTurnNavigator, profiles?.Resolution.ProfileName, ChatTabView.TurnNavigatorResource);
+        var inAppPages = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.InAppPages);
+        var launcherNextWork = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.LauncherNextWork);
+        var simplifiedSidebar = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.SimplifiedSidebar);
         var drafts = new ComposerDrafts();
-        var chatMarksOn = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Name, ExperimentalFeatures.ChatMarks);
+        var chatMarksOn = new ExperimentalSwitch(new ExperimentalSettingsStore(_config), profiles?.Resolution.ProfileName, ExperimentalFeatures.ChatMarks);
         _chatMarksFiles = new ChatMarksFiles(_config.Path("chat-marks"));
         var chatMarks = new ChatMarks(_chatMarksFiles);
         // Off, a chat shows no topic or bookmark controls and its saved marks stay on disk unread.
@@ -1663,7 +1663,7 @@ public partial class App : Application {
                 _shutdown.Token, activity, launch, _time, lifecycle.StartActionAsync,
                 lifecycleStatus, _navigation, _workspaceTeardown.Track, BuildWorkspace,
                 // The tenant slug the rail footer shows — profiles are named after it at sign-in.
-                tenantName: ProfileOnResolvedServer(profiles), agentsWithPending: agentsWithPending,
+                tenantName: profiles?.Resolution?.ProfileName, agentsWithPending: agentsWithPending,
                 agentsAwaitingAnswer: permissions.AgentsAwaitingAnswer, agentsRunningWork: commands.Running,
                 requestSignIn: requestSignIn,
                 lifecycleAttention: lifecycleAttention, identityReport: lifecycle.IdentityReport,
@@ -1811,7 +1811,7 @@ public partial class App : Application {
                 RxSchedulers.MainThreadScheduler);
         }
 
-        Func<SettingsTab, bool>? openSettingsOn = (ProfileOnResolvedServer(profiles), profiles?.Resolution.ServerUrl) is ({ Length: > 0 } profileName, { Length: > 0 } serverUrl)
+        Func<SettingsTab, bool>? openSettingsOn = profiles?.Resolution is { ProfileName: { Length: > 0 } profileName, ServerUrl: { Length: > 0 } serverUrl }
             ? page => OpenSettings(desktop, new SettingsProfileStore(_config, profileName, serverUrl), service, ops, lane, notifier,
                 lifecycle.PhaseClosed, lifecycle.InstallWindowsServiceAsync, lifecycleCli.ServiceStatusAsync, lifecycleCli.ServiceStatusAsync,
                 page, serverLane.Status)
@@ -2107,7 +2107,6 @@ public partial class App : Application {
                     async (name, ct) => (await LocalControlProbe.ProbeAsync(_daemonStore, name, _time, OneShotProbeTimeout, ct)).Reachable,
                     namedServiceStatus, lane.CanRetireAsync, () => lane.RestartRequired,
                     ProfileOverridden: Environment.GetEnvironmentVariable(ProfileOverrides.ProfileVar) is { Length: > 0 },
-                    UrlOverridden: _serverEnv.Url is not null,
                     PlatformSupported: AttachedIdentity.SupportsVerifiedReplace));
 
             vm = new SettingsViewModel(settings, service, ops,
@@ -2115,7 +2114,6 @@ public partial class App : Application {
                 lane.RunAsync, (prompt, ct) => ShowLifecyclePromptDialogAsync(_settingsWindow, prompt, ct),
                 ct => RelaunchForSettingsAsync(desktop, _time, ct), Program.Host.CanRelaunchNow, startupSettled, lane.CanRetireAsync,
                 nameOverridden: Environment.GetEnvironmentVariable("KCAP_DAEMON_NAME") is { Length: > 0 },
-                urlOverridden: _serverEnv.Url is not null,
                 needsAppRestart: lane.IsRetired(service.DaemonName) || lane.RestartRequired, appLifetime: _shutdown.Token,
                 notificationSettings: _notificationSettings, notificationAccess: _notificationAccess,
                 profiles: profilesVm, moveToWindowsService: moveToWindowsService, serviceStatus: serviceStatus,
@@ -3191,14 +3189,6 @@ public partial class App : Application {
     // Delegates to the ONE shared validator: must agree with OnboardingGate on what counts as a
     // valid server_url (e.g. both reject file://), or a gate-incomplete machine could still pass
     // this precondition into the normal daemon graph.
-    /// <summary>The profile on the server this app talks to: the one the resolver selected, or under a URL override
-    /// the profile the user is on when it names that same server. Null when the override points elsewhere, since
-    /// that profile's settings and name belong to another server.</summary>
-    internal static string? ProfileOnResolvedServer(ProfileContext? profiles) =>
-        profiles?.Resolution.ProfileName is { Length: > 0 } selected ? selected
-        : profiles?.Effective is { } effective && ServerIdentity.Matches(effective.ServerUrl, profiles.Resolution.ServerUrl) ? profiles.Name
-        : null;
-
     internal static string? ValidProfileName(ResolvedProfile? profile) =>
         OnboardingGate.ValidServerUrl(profile?.ServerUrl)
             ? profile!.ProfileName

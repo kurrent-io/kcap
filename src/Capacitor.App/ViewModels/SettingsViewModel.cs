@@ -25,7 +25,6 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     readonly bool _canRenameOnPlatform;
     readonly Task _startupSettled;
     readonly bool _nameOverridden;
-    readonly bool _urlOverridden;
     readonly Func<MutationRequest, CancellationToken, Task<bool>> _canRetire;
     readonly NotificationSettingsService? _notificationSettings;
     readonly IDesktopNotificationAccess? _notificationAccess;
@@ -62,7 +61,6 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
             Func<CancellationToken, Task<MutationOutcome?>>? moveToWindowsService = null,
             Func<CancellationToken, Task<ServiceSnapshot?>>? serviceStatus = null,
             HarnessesSettingsViewModel? harnesses = null, CaptureSettingsViewModel? capture = null,
-            bool urlOverridden = false,
             Func<bool>? localServerInstalled = null) {
         Capture = capture ?? new CaptureSettingsViewModel(settings, appLifetime);
         Harnesses = harnesses;
@@ -82,7 +80,6 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
         _notificationAccess = notificationAccess;
         Profiles = profiles;
         _nameOverridden = nameOverridden;
-        _urlOverridden = urlOverridden;
         _needsAppRestart = needsAppRestart;
         _lifetime = CancellationTokenSource.CreateLinkedTokenSource(appLifetime);
 
@@ -284,7 +281,7 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
 
     public bool CanEdit => !IsBusy && !Capture.Busy && Harnesses?.Busy != true && Intelligence?.Busy != true && !_needsAppRestart;
     public bool CanSave => CanEdit && CapacityError is null && Capacity != _savedCapacity;
-    public bool CanRename => CanEdit && _canRenameOnPlatform && !_nameOverridden && !_urlOverridden && _startupSettled.IsCompletedSuccessfully &&
+    public bool CanRename => CanEdit && _canRenameOnPlatform && !_nameOverridden && _startupSettled.IsCompletedSuccessfully &&
         NameError is null && Name != DaemonStore.Sanitize(_runningName) && Idle;
     bool Idle => _status.State == AttachState.Unreachable ||
         (_status.State == AttachState.Connected && _snapshot?.Daemon.ActiveAgents == 0);
@@ -296,8 +293,6 @@ public sealed class SettingsViewModel : ReactiveObject, IDisposable {
     public string? RenameHint => !_canRenameOnPlatform ? "Renaming is available on macOS and Windows."
         : _needsAppRestart ? "Restart this app to manage the renamed daemon."
         : _nameOverridden ? "The name is set by KCAP_DAEMON_NAME. Remove that environment override and restart the app before renaming."
-        // A relaunch under KCAP_URL selects no profile, so it would attach to the old name the rename just retired.
-        : _urlOverridden ? "KCAP_URL is set, so the relaunched app would not find the renamed daemon. Remove it and restart the app before renaming."
         : !_startupSettled.IsCompletedSuccessfully ? "Waiting for daemon startup to finish…"
         : Name == DaemonStore.Sanitize(_runningName) ? "The running daemon already uses this service ID. Change the name to rename it."
         : _status.State == AttachState.Connected && _snapshot?.Daemon.ActiveAgents > 0

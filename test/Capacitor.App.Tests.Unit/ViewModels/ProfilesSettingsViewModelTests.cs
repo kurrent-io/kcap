@@ -297,7 +297,7 @@ public class ProfilesSettingsViewModelTests {
 
         public Func<Task<bool>>? RelaunchBehavior;
 
-        public ProfileSwitchServices Services(bool profileOverridden = false, bool platformSupported = true, bool urlOverridden = false) => new(
+        public ProfileSwitchServices Services(bool profileOverridden = false, bool platformSupported = true) => new(
             "daemon-a",
             (request, _) => { Requests.Add(request); return Task.FromResult(Outcome(request)); },
             (text, _) => { Prompts.Add(text); return Task.FromResult(Confirms); },
@@ -307,7 +307,7 @@ public class ProfilesSettingsViewModelTests {
             (_, _) => Task.FromResult(BoundService),
             (_, _) => { DuringProbe?.Invoke(); return Task.FromResult(CanActivate); },
             () => RestartRequired,
-            profileOverridden, urlOverridden, platformSupported);
+            profileOverridden, platformSupported);
     }
 
     async Task<TokenStore> SeedSwitch() {
@@ -361,7 +361,6 @@ public class ProfilesSettingsViewModelTests {
     [Test]
     [Arguments("signed_out", "Sign in to out before switching to it.")]
     [Arguments("profile_overridden", "KCAP_PROFILE is set")]
-    [Arguments("url_overridden", "KCAP_URL is set")]
     [Arguments("platform", "not available on this platform")]
     [Arguments("restart", "Restart this app before switching again.")]
     [Arguments("startup", "Waiting for daemon startup to finish")]
@@ -375,7 +374,7 @@ public class ProfilesSettingsViewModelTests {
             "count_unknown" => new FakeDaemonClientService(),
             _               => IdleDaemon(),
         };
-        using var vm = MakeSwitching(await SeedSwitch(), fake.Services(gate == "profile_overridden", gate != "platform", gate == "url_overridden"), daemon);
+        using var vm = MakeSwitching(await SeedSwitch(), fake.Services(gate == "profile_overridden", gate != "platform"), daemon);
 
         var row = await Row(vm, gate == "signed_out" ? "out" : "target");
 
