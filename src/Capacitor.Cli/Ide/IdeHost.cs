@@ -159,8 +159,12 @@ internal sealed class IdeHost : IDisposable {
     IdeSubscription<TRow> ReadSubscription<TRow>(JsonObject? parameters) {
         RequireInitialized();
         var request = Read(parameters, IdeJsonContext.Default.SubscribeParams);
-        if (string.IsNullOrEmpty(request.SubscriptionId) || request.GitRoots is null || request.GitRoots.Any(root => root is null))
-            throw InvalidParams("subscription_id and git_roots are required");
+        if (string.IsNullOrEmpty(request.SubscriptionId))
+            throw InvalidParams("subscription_id is required");
+        if (request.GitRoots is null)
+            return new(request.SubscriptionId, null);
+        if (request.GitRoots.Any(root => root is null))
+            throw InvalidParams("git_roots must not hold null");
         // A relative root would resolve against this process's working directory, which is not the client's.
         // A blank one selects nothing, as ProjectScope already treats it.
         if (request.GitRoots.Any(root => !string.IsNullOrWhiteSpace(root) && !Path.IsPathFullyQualified(root)))
@@ -363,7 +367,7 @@ internal sealed class IdeHost : IDisposable {
     /// over another's, then the most recently active.</summary>
     List<SessionRow> Shown(IdeSubscription<SessionRow> subscription) =>
         [.. _rows.Values
-            .Where(subscription.Scope.Matches)
+            .Where(subscription.Selects)
             .Select(row => SessionRowMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds))
             .GroupBy(row => row.Id, StringComparer.Ordinal)
             .Select(claims => claims
@@ -381,7 +385,7 @@ internal sealed class IdeHost : IDisposable {
         var interrupts = PendingByAgent();
 
         return [.. _rows.Values
-            .Where(row => AgentEntryMapping.IsAgent(row) && subscription.Scope.Matches(row))
+            .Where(row => AgentEntryMapping.IsAgent(row) && subscription.Selects(row))
             .Select(row => AgentEntryMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds, _wakeUps, interrupts))
             .GroupBy(agent => agent.Id, StringComparer.Ordinal)
             .Select(claims => claims
