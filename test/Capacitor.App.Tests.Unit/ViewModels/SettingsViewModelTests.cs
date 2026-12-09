@@ -33,12 +33,13 @@ public class SettingsViewModelTests {
             Task? startup = null, bool nameOverride = false, bool needsRestart = false,
             Func<MutationRequest, CancellationToken, Task<bool>>? canRetire = null,
             NotificationSettingsService? notificationSettings = null,
-            IDesktopNotificationAccess? notificationAccess = null, BackgroundIntelligenceSettingsViewModel? intelligence = null) =>
+            IDesktopNotificationAccess? notificationAccess = null, bool urlOverride = false,
+            BackgroundIntelligenceSettingsViewModel? intelligence = null) =>
         new(store, service, ops ?? new ScriptedLocalControlOps(), target ?? ((_, _) => Task.FromResult(false)),
             run ?? ((_, _) => Task.FromResult<MutationOutcome>(new MutationOutcome.Succeeded())),
             confirm ?? ((_, _) => Task.FromResult(true)), relaunch ?? (_ => Task.FromResult(false)), mac,
             startup ?? Task.CompletedTask, canRetire ?? ((_, _) => Task.FromResult(true)), nameOverride, needsRestart,
-            notificationSettings: notificationSettings, notificationAccess: notificationAccess) { Intelligence = intelligence };
+            notificationSettings: notificationSettings, notificationAccess: notificationAccess, urlOverridden: urlOverride) { Intelligence = intelligence };
 
     static FakeDaemonClientService Connected(int active = 0, bool supportsSettings = true) {
         var service = new FakeDaemonClientService();
@@ -209,6 +210,16 @@ public class SettingsViewModelTests {
         await Assert.That(vm.CanRename).IsFalse();
         await Assert.That(vm.CanSave).IsTrue();
         await Assert.That(vm.RenameHint!).Contains("KCAP_DAEMON_NAME");
+    });
+
+    [Test]
+    public Task A_url_override_blocks_only_rename() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var vm = Make(Seed(), Connected(), urlOverride: true);
+        vm.Name = "renamed";
+        vm.Capacity = 8;
+        await Assert.That(vm.CanRename).IsFalse();
+        await Assert.That(vm.CanSave).IsTrue();
+        await Assert.That(vm.RenameHint!).Contains("KCAP_URL");
     });
 
     [Test]

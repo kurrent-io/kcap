@@ -2115,6 +2115,7 @@ public partial class App : Application {
                 lane.RunAsync, (prompt, ct) => ShowLifecyclePromptDialogAsync(_settingsWindow, prompt, ct),
                 ct => RelaunchForSettingsAsync(desktop, _time, ct), Program.Host.CanRelaunchNow, startupSettled, lane.CanRetireAsync,
                 nameOverridden: Environment.GetEnvironmentVariable("KCAP_DAEMON_NAME") is { Length: > 0 },
+                urlOverridden: _serverEnv.Url is not null,
                 needsAppRestart: lane.IsRetired(service.DaemonName) || lane.RestartRequired, appLifetime: _shutdown.Token,
                 notificationSettings: _notificationSettings, notificationAccess: _notificationAccess,
                 profiles: profilesVm, moveToWindowsService: moveToWindowsService, serviceStatus: serviceStatus,
