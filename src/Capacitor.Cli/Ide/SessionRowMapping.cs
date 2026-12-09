@@ -10,7 +10,7 @@ internal static class SessionRowMapping {
     public static SessionRow From(AgentRow row, string? localMachineId, string? localDaemonName, IReadOnlySet<string> viewerIds) => new(
         Id: KcapId(row) ?? row.Key,
         Origin: Origin(row.Origin),
-        AgentId: row.Origin == AgentOrigin.Server ? null : row.Id,
+        AgentId: row.Origin == AgentOrigin.Server ? null : AgentId(row),
         SessionId: SessionId(row),
         Continues: row.ContinuesKcapSessionId,
         Kind: Kind(row.Kind),
@@ -44,6 +44,9 @@ internal static class SessionRowMapping {
 
     /// <summary>The session's kcap id, once a daemon or the listing names it or its vendor id derives it.</summary>
     public static string? KcapId(AgentRow row) => row.KcapSessionId ?? KcapSessionIds.Derive(row.SessionId);
+
+    /// <summary>The daemon spells a GUID agent id without dashes and the server with them; both name one agent.</summary>
+    public static string AgentId(AgentRow row) => AgentIds.Normalize(row.Id) ?? row.Id;
 
     /// <summary>The vendor's session, spelled as the server lists it once it does.</summary>
     public static string? SessionId(AgentRow row) => row.ListedSessionId ?? SessionIds.Canonical(row.SessionId);

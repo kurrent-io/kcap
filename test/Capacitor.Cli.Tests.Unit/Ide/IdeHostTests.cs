@@ -4,6 +4,7 @@ using System.Reactive.Subjects;
 using System.Text;
 using System.Text.Json.Nodes;
 using System.Threading.Channels;
+using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Ide;
 using Capacitor.Client;
 using Capacitor.Remote.Models;
@@ -119,7 +120,7 @@ public class IdeHostTests {
         public async Task<JsonObject> SubscribeAsync(string subscriptionId, params string[] roots) {
             var reply = await CallAsync("sessions/subscribe", new JsonObject {
                 ["subscription_id"] = subscriptionId,
-                ["git_roots"]       = new JsonArray([.. roots.Select(r => (JsonNode?)JsonValue.Create(r))]),
+                ["git_roots"]       = Roots(roots),
             });
             await Assert.That(reply["result"]!.ToJsonString()).IsEqualTo("{}");
 
@@ -130,7 +131,7 @@ public class IdeHostTests {
         public async Task<JsonObject> SubscribeAgentsAsync(string subscriptionId, params string[] roots) {
             var reply = await CallAsync("agents/subscribe", new JsonObject {
                 ["subscription_id"] = subscriptionId,
-                ["git_roots"]       = new JsonArray([.. roots.Select(r => (JsonNode?)JsonValue.Create(r))]),
+                ["git_roots"]       = Roots(roots),
             });
             await Assert.That(reply["result"]!.ToJsonString()).IsEqualTo("{}");
 
@@ -166,6 +167,8 @@ public class IdeHostTests {
 
     static JsonObject Fixture(string name) =>
         JsonNode.Parse(File.ReadAllText(Path.Combine(AppContext.BaseDirectory, "test-fixtures", "ide-protocol", name)))!.AsObject();
+
+    static JsonArray Roots(string[] roots) => new([.. roots.Select(JsonNode? (root) => JsonValue.Create(root))]);
 
     static string? Method(JsonObject message) => message["method"]?.GetValue<string>();
 
@@ -749,7 +752,7 @@ public class IdeHostTests {
     [Test]
     public async Task An_agent_carries_its_attention_and_the_viewers_rights() {
         using var host = new Host("git@github.com:acme/app.git");
-        var dialog = new Cli.Core.LocalIpc.TerminalDialogDto("Trust this MCP server?", "", ["Yes", "No"], 0, "");
+        var dialog = new TerminalDialogDto("Trust this MCP server?", "", ["Yes", "No"], 0, "");
         host.Directory.Rows.AddOrUpdate([
             Row("a1", App) with { AwaitingInput = false },
             Row("r1", App) with {
@@ -789,11 +792,11 @@ public class IdeHostTests {
     /// <summary>The daemon spells a GUID id without dashes and the server with them.</summary>
     [Test]
     public async Task An_agent_whose_lanes_spell_its_id_differently_is_one_entry() {
-        using var host = new Host();
+        using var host = new Host("git@github.com:acme/app.git");
         var id = Guid.NewGuid();
         host.Directory.Rows.AddOrUpdate([
             Row(id.ToString("N"), App),
-            Row(id.ToString("D"), App) with { Key = $"remote:{id:D}", Origin = AgentOrigin.Remote },
+            Row(id.ToString("D"), App) with { Key = $"remote:{id:D}", Origin = AgentOrigin.Remote, RepoGroupKey = "repo:acme/app" },
         ]);
         await host.InitializeAsync();
 

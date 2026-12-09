@@ -16,7 +16,7 @@ internal static class AgentEntryMapping {
         var local = SessionRowMapping.IsLocal(row);
 
         return new(
-            Id: Id(row),
+            Id: SessionRowMapping.AgentId(row),
             Session: SessionRowMapping.KcapId(row),
             Origin: SessionRowMapping.Origin(row.Origin),
             SessionId: SessionRowMapping.SessionId(row),
@@ -56,9 +56,6 @@ internal static class AgentEntryMapping {
                 ? [.. pending.Items.Select(item => new AgentWakeUp(item.WakeUpId.ToString(), item.FireAt, item.Prompt, item.Claimed))]
                 : null);
     }
-
-    /// <summary>The daemon spells an agent id without dashes and the server with them; both name one agent.</summary>
-    public static string Id(AgentRow row) => AgentIds.Normalize(row.Id) ?? row.Id;
 
     static AgentViewerRights? Rights(AgentViewerRightsDto? rights) => rights is null
         ? null

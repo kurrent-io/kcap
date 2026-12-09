@@ -179,6 +179,14 @@ public class SessionRowMappingTests {
         await Assert.That(Map(Row(AgentOrigin.Server)).AgentId).IsNull();
     }
 
+    /// The server spells a GUID agent id with dashes, and the agents stream names that agent without them.
+    [Test]
+    public async Task A_guid_agent_id_goes_out_without_dashes() {
+        var id = Guid.NewGuid();
+
+        await Assert.That(Map(Row(AgentOrigin.Remote) with { Id = id.ToString("D") }).AgentId).IsEqualTo(id.ToString("N"));
+    }
+
     /// An unlisted row's session id goes out in the server's canonical form, as a listed one does.
     [Test]
     public async Task An_unlisted_session_id_is_canonical() =>
