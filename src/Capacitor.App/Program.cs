@@ -42,7 +42,10 @@ internal static class Program
                 .OnRestarted(_ => updateRelaunch = true);
             if (OperatingSystem.IsWindows())
                 velopack = velopack
-                    .OnFirstRun(_ => InstallPathEntry.Add(AppContext.BaseDirectory))
+                    .OnFirstRun(_ => {
+                        InstallPathEntry.Add(AppContext.BaseDirectory);
+                        PreviousCliPath.Restore(AppContext.BaseDirectory);
+                    })
                     .OnBeforeUninstallFastCallback(_ => {
                         if (OperatingSystem.IsWindows()) WindowsUninstallCleanup.Run(AppContext.BaseDirectory, UserHome.FromEnvironment());
                     });
