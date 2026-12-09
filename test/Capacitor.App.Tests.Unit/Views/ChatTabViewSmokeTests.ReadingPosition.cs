@@ -434,7 +434,7 @@ public partial class ChatTabViewSmokeTests {
                 (_, _, from, _) => Task.FromResult(new StreamEventsFetch(new Capacitor.Remote.Models.StreamEventsPage {
                     Events = events.Skip((int)from).ToArray(), LastEventNumber = events[^1].EventNumber,
                 })), () => true, time, _ => { }, account: () => account),
-            new RecordingOpener(), time, new FakePermissionService(), () => { }, positions);
+            new RecordingOpener(), time, new FakePermissionService(), () => { }, readingPositions: positions);
         var view = new ChatTabView { DataContext = pane.Chat };
         var window = new Window { Content = view, Width = 900, Height = 600 };
         try {

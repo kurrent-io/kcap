@@ -73,6 +73,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     readonly AvaloniaList<ChatItemViewModel> _items = new();
     ChatFindViewModel? _find;
     readonly ChatFindMemory? _findMemory;
+    readonly DesktopUsage _usage;
     readonly AvaloniaList<QueuedChatMessage> _queuedMessages = new();
     // Keep retired sends eligible for late echoes without letting them consume a later send's receipt.
     readonly List<(QueuedChatMessage Old, QueuedChatMessage Replacement)> _superseded = new();
@@ -236,7 +237,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     public ChatFindViewModel Find => _find ??= CreateFind();
 
     ChatFindViewModel CreateFind() {
-        var find = new ChatFindViewModel(_items, state => _findMemory?.Set(_origin, _agentId, state));
+        var find = new ChatFindViewModel(_items, state => _findMemory?.Set(_origin, _agentId, state), _usage);
         if (_findMemory?.Get(_origin, _agentId) is { } state) find.Restore(state);
         return find;
     }
@@ -1108,14 +1109,14 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             IObservable<AgentViewerAccess>? viewerAccess = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
             ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null,
-            ChatReadingPositions? readingPositions = null)
+            ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null)
         : this(agentId, AgentOrigin.Local, LocalSession(agentId, daemon), daemon.Snapshots.Select(s => s.Daemon.SupportedVendors),
                input, uploader, projection is null ? null : LocalFeed(agentId, projection, time, transcripts, readingPositions), opener, time, permissions,
                runs, unavailableNote, null, sessionId, localDaemonOnAppServer, planActivity: planActivity, openCard: openCard,
                drafts: drafts, senders: senders, accountReadings: accountReadings, usageClock: usageClock,
                signInCompleted: signInCompleted, handoffOutcome: handoffOutcome, openLink: openLink, viewerAccess: viewerAccess,
                findMemory: findMemory, models: models, wakeUps: wakeUps, chatMarks: chatMarks, promptImages: promptImages,
-               readingPositions: readingPositions) { }
+               readingPositions: readingPositions, usage: usage) { }
 
     public ChatTabViewModel(
             string agentId, AgentOrigin origin, IObservable<ChatSessionInfo> session, IObservable<string[]?> supportedVendors,
@@ -1130,11 +1131,12 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
             HeldMessagesViewModel? heldMessages = null, ChatFindMemory? findMemory = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null,
             ChatMarks? chatMarks = null, PromptImageFiles? promptImages = null,
-            ChatReadingPositions? readingPositions = null) {
+            ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null) {
         ReadingPositions = readingPositions;
         Topics = new(_items, chatMarks);
         _promptImages = promptImages ?? PromptImageFiles.Local;
-        Bookmarks = new(Topics, chatMarks) { LoadOlder = LoadOlderForBookmark };
+        _usage = usage ?? DesktopUsage.Off;
+        Bookmarks = new(Topics, chatMarks, _usage) { LoadOlder = LoadOlderForBookmark };
         ShowsMarks = chatMarks is not null;
         _tracksAccountReadings = accountReadings is not null;
         _drafts = drafts;

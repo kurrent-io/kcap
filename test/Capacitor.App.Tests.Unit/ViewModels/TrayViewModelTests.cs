@@ -1420,4 +1420,46 @@ public class TrayViewModelTests {
         await Assert.That(model.ToolTip).StartsWith(CloseToTrayHint.TrayText + "\nkcap — ");
         await Assert.That(model.ToolTip.Length).IsEqualTo(127);
     }
+
+    /// The icon and "Open kcap" both open the window; only the menu item is a menu choice.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Each_menu_item_reports_itself_and_the_icon_click_reports_nothing() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var probe = new UsageProbe();
+            var service = new FakeDaemonClientService();
+            var update = new BehaviorSubject<UpdateMenuItem>(new UpdateMenuItem(true, UpdateCoordinator.CheckLabel));
+            var opened = 0;
+            using var vm = new TrayViewModel(service, new FakePauseController(), NewActions(service), new FakeConsentService(),
+                openMainWindow: () => opened++, quit: () => { }, openReviewPrompts: () => { }, installShim: () => Task.CompletedTask,
+                updateMenu: update, updateAction: () => Task.CompletedTask, openSettings: () => { },
+                finishSwitch: () => Task.CompletedTask, openLaunchApprovals: () => { }, usage: probe.Usage);
+            service.StatusSubject.OnNext(new AttachStatus(AttachState.Connected, null, []));
+            service.SnapshotsSubject.OnNext(Snap());
+
+            await vm.OpenMainWindowCommand.Execute().ToTask();
+            await Assert.That(probe.Sent("tray_action")).IsEmpty();
+            await vm.OpenKcapCommand.Execute().ToTask();
+            await vm.StopAgentCommand.Execute("Local:a").ToTask();
+            await vm.OpenInWebCommand.Execute("Local:a").ToTask();
+            await vm.ReviewPendingCommand.Execute().ToTask();
+            await vm.OpenLaunchApprovalsCommand.Execute().ToTask();
+            await vm.TogglePauseCommand.Execute(true).ToTask();
+            await vm.TogglePauseCommand.Execute(false).ToTask();
+            await vm.OpenSettingsCommand.Execute().ToTask();
+            await vm.InstallShimCommand.Execute().ToTask();
+            await vm.FinishSwitchCommand.Execute().ToTask();
+            await vm.UpdateActionCommand.Execute().ToTask();
+            update.OnNext(new UpdateMenuItem(true, "Restart to update to 9.9.9"));
+            await vm.UpdateActionCommand.Execute().ToTask();
+            await vm.QuitCommand.Execute().ToTask();
+
+            await Assert.That(opened).IsEqualTo(2);
+            await Assert.That(probe.Values("tray_action", "action")).IsEquivalentTo([
+                "open_kcap", "stop_agent", "open_in_web", "review_pending", "launch_approvals", "pause_launches", "resume_launches",
+                "settings", "install_cli", "finish_switching", "check_updates", "restart_to_update", "quit",
+            ], CollectionOrdering.Matching);
+        });
+    }
 }
+

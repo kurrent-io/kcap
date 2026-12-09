@@ -11,6 +11,7 @@ using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
 using Capacitor.Cli.Core.Resume;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using DynamicData;
 using ReactiveUI.Reactive;
 
@@ -204,7 +205,24 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
         if (!PullRequests.IsReading) PullRequests.Refresh();
     }
 
-    void ShowArtefacts() { if (ShowsArtefactsTab) ActiveTab = WorkspaceTab.Artefacts; }
+    /// The app's own move to the tab, which reports nothing; the tab commands are the user's.
+    public void ShowArtefacts() { if (ShowsArtefactsTab) ActiveTab = WorkspaceTab.Artefacts; }
+
+    /// <inheritdoc cref="ShowArtefacts"/>
+    public void ShowTerminal() => ActiveTab = WorkspaceTab.Terminal;
+
+    readonly DesktopUsage _usage;
+
+    void Choose(WorkspaceTab tab) {
+        if (ActiveTab == tab) return;
+        ActiveTab = tab;
+        _usage.TabViewed(tab switch {
+            WorkspaceTab.Chat        => SessionTab.Chat,
+            WorkspaceTab.Terminal    => SessionTab.Terminal,
+            WorkspaceTab.PullRequest => SessionTab.PullRequest,
+            _                        => SessionTab.Artefacts,
+        }, AgentOpenOrigin.ThisMachine);
+    }
 
     void PrefillComposer(string prompt) {
         if (Chat is not { } chat) return;
@@ -261,8 +279,10 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             IPageContentSource? pageContent = null, PageLinkRouter? pageLinks = null, IWebViewAvailability? webView = null,
             ComposerPickers? pickers = null,
             Func<bool>? inAppPages = null, IObservable<SessionModelCatalog>? models = null,
-            PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null, ChatReadingPositions? readingPositions = null) {
+            PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null, ChatReadingPositions? readingPositions = null,
+            DesktopUsage? usage = null) {
         AgentId = agentId;
+        _usage = usage ?? DesktopUsage.Off;
         _drafts = drafts;
         _opener = opener;
         _time = time;
@@ -497,7 +517,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
                     senders, readings?.Local, readings?.Clock, signInCompleted,
                     handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(sessionIds
                         .Select(sid => HandoffOutcomeReader.CardFor(handoffOutcomes, sid))),
-                    openLink: Artefacts.OpenLink, findMemory: finds, models: models, wakeUps: wakeUps, chatMarks: chatMarks, readingPositions: readingPositions,
+                    openLink: Artefacts.OpenLink, findMemory: finds, models: models, wakeUps: wakeUps, chatMarks: chatMarks, readingPositions: readingPositions, usage: _usage,
                     viewerAccess: presence.Select(p => AgentViewerAccess.Unrestricted with { AtTerminal = p.Dto?.Kind == AgentActionService.AttachedKind })
                         .DistinctUntilChanged()) {
                     ShowTerminal = hasTerminal ? () => ActiveTab = WorkspaceTab.Terminal : null,
@@ -523,13 +543,13 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             })
             .DisposeWith(_disposables);
 
-        ShowChatCommand = ReactiveCommand.Create(() => { ActiveTab = WorkspaceTab.Chat; });
-        ShowTerminalCommand = ReactiveCommand.Create(() => { ActiveTab = WorkspaceTab.Terminal; });
-        ShowPullRequestCommand = ReactiveCommand.Create(() => { if (ShowsPullRequestTab) ActiveTab = WorkspaceTab.PullRequest; });
+        ShowChatCommand = ReactiveCommand.Create(() => Choose(WorkspaceTab.Chat));
+        ShowTerminalCommand = ReactiveCommand.Create(() => Choose(WorkspaceTab.Terminal));
+        ShowPullRequestCommand = ReactiveCommand.Create(() => { if (ShowsPullRequestTab) Choose(WorkspaceTab.PullRequest); });
         _disposables.Add(ShowChatCommand);
         _disposables.Add(ShowTerminalCommand);
         _disposables.Add(ShowPullRequestCommand);
-        ShowArtefactsCommand = ReactiveCommand.Create(ShowArtefacts);
+        ShowArtefactsCommand = ReactiveCommand.Create(() => { if (ShowsArtefactsTab) Choose(WorkspaceTab.Artefacts); });
         _disposables.Add(ShowArtefactsCommand);
 
         OpenInWebCommand = ReactiveCommand.Create(() => actions.OpenInWeb(agentId));
@@ -610,7 +630,7 @@ public sealed class WorkspaceViewModel : ReactiveObject, ISessionWorkspace {
             _runs, row, Title, AgentOrigin.Local, AgentId, dto.Vendor, path,
             key => new LocalTranscriptFeed(key, projection, subagentId, _time,
                 reason => { if (logged.TryAdd(reason, 0)) Console.Error.WriteLine($"kcap: subagent transcript: {reason}"); }, Chat?.ReadingPositions),
-            _opener, _time, _permissions, CloseSubagent, Chat?.ReadingPositions));
+            _opener, _time, _permissions, CloseSubagent, _usage, Chat?.ReadingPositions));
         ActiveTab = WorkspaceTab.Chat;
     }
 

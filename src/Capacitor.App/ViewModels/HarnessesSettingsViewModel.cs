@@ -5,6 +5,7 @@ using Capacitor.App.Services;
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Setup;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using Capacitor.App.ViewModels.Onboarding;
 using ReactiveUI.Reactive;
 
@@ -21,6 +22,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
     readonly Action<HistoryImportRun>? _showImport;
     readonly Action<Action> _post;
     readonly Func<bool>? _grokBotFound;
+    readonly DesktopUsage _usage;
     readonly CancellationTokenSource _lifetime;
 
     public HarnessesSettingsViewModel(SettingsProfileStore store, IKcapCli cli,
@@ -29,8 +31,9 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
             Func<CancellationToken, Task<string?>>? ensureTerminalCommand = null, IAppStateStore? toolsMemory = null,
             Func<HarnessId, bool, bool>? isUntrusted = null, Action<HistoryImportRun>? showImport = null,
             Func<bool>? grokBotFound = null,
-            Action<Action>? post = null) {
+            Action<Action>? post = null, DesktopUsage? usage = null) {
         _store = store;
+        _usage = usage ?? DesktopUsage.Off;
         _cli = cli;
         _isWired = isWired;
         _isUntrusted = isUntrusted;
@@ -157,6 +160,7 @@ public sealed class HarnessesSettingsViewModel : ReactiveObject, IDisposable {
             }
             await _store.SaveGrokBotRecordAsync(record, _lifetime.Token);
             GrokBotRecording = record;
+            _usage.SettingChanged(SettingId.GrokBot, record);
             GrokBotMessage = record ? GrokBotOn : GrokBotOff;
         } catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) {
         } catch (Exception ex) {

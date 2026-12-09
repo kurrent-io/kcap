@@ -1,6 +1,7 @@
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.App.Services.Onboarding;
 
@@ -127,32 +128,25 @@ public sealed class WizardBridges {
 /// carries <see cref="OnboardingGate"/> to Complete.
 /// </summary>
 public static class WizardSignInOperation {
-    /// <param name="funnel">Where a paste sign-in's outcome is recorded; discovery records its own.</param>
+    /// <param name="funnel">Where each sign-in's start and outcome are recorded; set, a pasted server's sign-in is also
+    /// reported, by the facade on its own telemetry once the server names its provider.</param>
     public static Func<ConnectIntent, CancellationToken, Task<AuthResult>> For(
             OnboardingFacade facade, string profile, CommitPrecondition? precondition = null, SetupFunnel? funnel = null) =>
-        async (intent, ct) => intent switch {
-            ConnectIntent.Paste paste => Recorded(await facade.LoginAsync(
-                ResolveServer(paste.ServerInput), forceDevice: false, profile, ct, adoptServer: true, precondition: precondition), funnel),
-            ConnectIntent.Discover discover =>
-                await facade.DiscoverAsync(AuthProvider.WorkOS, discover.ForceDevice, ct, discover.ConfirmPick),
-            _ => new AuthResult.Failed("No connection was chosen.")
+        async (intent, ct) => {
+            switch (intent) {
+                case ConnectIntent.Paste paste:
+                    return await facade.LoginAsync(
+                        ResolveServer(paste.ServerInput), forceDevice: false, profile, ct, adoptServer: true, precondition: precondition,
+                        signin: funnel is null ? SigninReport.None : SigninReport.Paste);
+                case ConnectIntent.Discover discover:
+                    funnel?.SigninStarted(discover.ForceDevice ? SigninMode.Device : SigninMode.Browser, SigninProvider.WorkOS);
+                    var discovered = await facade.DiscoverAsync(AuthProvider.WorkOS, discover.ForceDevice, ct, discover.ConfirmPick);
+                    if (funnel is not null) DiscoverySigninOutcome.Settle(funnel, SigninProvider.WorkOS, discovered);
+                    return discovered;
+                default:
+                    return new AuthResult.Failed("No connection was chosen.");
+            }
         };
-
-    /// A paste outcome as the CLI's funnel counts one: only a real sign-in completes and only a refused one
-    /// fails. A server that could not be reached, that needs no sign-in, or whose credential could not be
-    /// saved records nothing: the wizard does not count that last one as signed in either.
-    internal static AuthResult Recorded(AuthResult result, SetupFunnel? funnel) {
-        switch (result) {
-            case AuthResult.Committed { Provider: not AuthProvider.None, CredentialSaved: true } committed:
-                funnel?.SigninCompleted(committed.Provider);
-                break;
-            case AuthResult.Failed { Reason: AuthFailureReason.SigninDenied }:
-                funnel?.SigninFailed("signin_denied");
-                break;
-        }
-
-        return result;
-    }
 
     /// <summary>
     /// Origin first, then slug expansion: a pasted page URL must lose its path before

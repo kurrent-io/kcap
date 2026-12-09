@@ -1,5 +1,6 @@
 using Avalonia.Collections;
 using Capacitor.App.ViewModels;
+using TUnit.Assertions.Enums;
 using static Capacitor.App.Tests.Unit.AvaloniaSession;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
@@ -127,5 +128,39 @@ public class ChatFindViewModelTests {
 
         find.Close();
         await Assert.That(remembered[^1]).IsNull();
+    });
+
+    /// Typing sends nothing: the find reports once, as it closes.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Closing_a_find_reports_whether_it_matched() => RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        var find = new ChatFindViewModel(new AvaloniaList<ChatItemViewModel> { new AssistantTextItem("alpha") }, usage: probe.Usage);
+        find.Open(0);
+        find.Query = "al";
+        find.Query = "alpha";
+        await Assert.That(probe.Sent("transcript_tool_used")).IsEmpty();
+        find.Close();
+        find.Open(0);
+        find.Query = "omega";
+        find.Close();
+
+        await Assert.That(probe.Values("transcript_tool_used", "result")).IsEquivalentTo(["success", "empty"], CollectionOrdering.Matching);
+        await Assert.That(probe.Values("transcript_tool_used", "via")).IsEquivalentTo(["keyboard", "keyboard"]);
+        await Assert.That(probe.Values("transcript_tool_used", "tool")).IsEquivalentTo(["find", "find"]);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Closing_an_empty_find_sends_nothing() => RunOnUiAsync(async () => {
+        using var probe = new UsageProbe();
+        var find = new ChatFindViewModel(new AvaloniaList<ChatItemViewModel> { new AssistantTextItem("alpha") }, usage: probe.Usage);
+        find.Open(0);
+        find.Query = "alpha";
+        find.Query = "  ";
+        find.Close();
+        find.Close();
+
+        await Assert.That(probe.Sent("transcript_tool_used")).IsEmpty();
     });
 }

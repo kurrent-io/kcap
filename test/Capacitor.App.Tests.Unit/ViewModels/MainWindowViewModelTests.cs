@@ -11,9 +11,11 @@ using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.PullRequests;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using Capacitor.Remote.Models;
 using DynamicData;
 using Microsoft.Extensions.Time.Testing;
+using TUnit.Assertions.Enums;
 using static Capacitor.Tests.Helpers.FakeDaemonClientService;
 
 namespace Capacitor.App.Tests.Unit.ViewModels;
@@ -47,13 +49,14 @@ public class MainWindowViewModelTests {
             Action<Func<Task>>? trackWorkspaceTeardown = null, IAgentDirectory? directory = null,
             Action<FeedbackCategory>? openFeedback = null, IUrlOpener? opener = null,
             Func<string, RemoteSessionViewModel?>? serverWorkspaceFactory = null, TimeProvider? time = null,
-            IServerSessionsService? sessions = null) {
+            IServerSessionsService? sessions = null, DesktopUsage? usage = null) {
         return new MainWindowViewModel(
             service, CancellationToken.None, TestActivity.New(), time ?? TimeProvider.System,
             trackWorkspaceTeardown: trackWorkspaceTeardown,
             workspaceFactory: workspaceFactory, rail: rail,
             originOf: originOf, remoteWorkspaceFactory: remoteWorkspaceFactory, directory: directory,
-            openFeedback: openFeedback, opener: opener, serverWorkspaceFactory: serverWorkspaceFactory, sessions: sessions);
+            openFeedback: openFeedback, opener: opener, serverWorkspaceFactory: serverWorkspaceFactory, sessions: sessions,
+            usage: usage);
     }
 
     /// A real WorkspaceViewModel over the fake service and scripted attach/surface fakes — same
@@ -1629,6 +1632,49 @@ public class MainWindowViewModelTests {
             await Assert.That(rail.Groups.Single(repo => repo.Sessions.Any(session => session.Id == id)).IsExpanded).IsTrue();
             vm.CloseWorkspace();
             await workspace!.TeardownAsync();
+        });
+    }
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Opening_a_session_reports_its_lane_owner_liveness_vendor_and_entry() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var host = new RemoteHost();
+            using var probe = new UsageProbe();
+            var service = new FakeDaemonClientService();
+            host.Directory.Rows.AddOrUpdate(AgentRow.FromLocal(WorkspaceFixtures.Agent("a1", "codex", false, "/repos/alpha"),
+                new RepoIdentity("path:/repos/alpha", "alpha")) with { OwnerIsViewer = true });
+            host.Directory.Rows.AddOrUpdate(AgentRow.FromLocal(WorkspaceFixtures.Agent("a2", "something-new", false, "/repos/alpha"),
+                new RepoIdentity("path:/repos/alpha", "alpha")));
+            var vm = NewVm(service, id => NewWorkspace(service, id), directory: host.Directory, usage: probe.Usage);
+
+            vm.OpenSession("a1", AgentOrigin.Local, AgentEntry.Rail);
+            vm.OpenSession("a2", AgentOrigin.Local, AgentEntry.Notification);
+
+            await Assert.That(probe.Values("agent_attached", "origin")).IsEquivalentTo(["this_machine", "this_machine"]);
+            await Assert.That(probe.Values("agent_attached", "is_own")).IsEquivalentTo(["true", UsageProbe.Absent], CollectionOrdering.Matching);
+            await Assert.That(probe.Values("agent_attached", "is_live")).IsEquivalentTo(["true", "true"]);
+            await Assert.That(probe.Values("agent_attached", "vendor")).IsEquivalentTo(["codex", "other"], CollectionOrdering.Matching);
+            await Assert.That(probe.Values("agent_attached", "entry")).IsEquivalentTo(["rail", "notification"], CollectionOrdering.Matching);
+        });
+    }
+
+    /// A step through the history goes back to a session already opened once, which is no new open.
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public async Task Reopening_the_open_session_sends_nothing() {
+        await AvaloniaSession.WithImmediateRxScheduler(async () => {
+            using var probe = new UsageProbe();
+            var service = new FakeDaemonClientService();
+            var vm = NewVm(service, id => NewWorkspace(service, id), usage: probe.Usage);
+
+            vm.OpenSession("a1");
+            vm.OpenSession("a1");
+            vm.OpenSession("a2");
+            await vm.GoBackCommand.Execute().ToTask();
+
+            await Assert.That(vm.CurrentWorkspace!.AgentId).IsEqualTo("a1");
+            await Assert.That(probe.Sent("agent_attached")).Count().IsEqualTo(2);
         });
     }
 

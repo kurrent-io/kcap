@@ -7,6 +7,7 @@ using System.Reactive.Subjects;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.PullRequests;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using Capacitor.Remote.Models;
 using DynamicData;
 using ReactiveUI.Reactive;
@@ -109,7 +110,24 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
 
     bool CanPrefillComposer() => Chat.ShowsComposer;
 
-    void ShowArtefacts() { if (ShowsArtefactsTab) ActiveTab = RemoteTab.Artefacts; }
+    /// The app's own move to the tab, which reports nothing; the tab commands are the user's.
+    public void ShowArtefacts() { if (ShowsArtefactsTab) ActiveTab = RemoteTab.Artefacts; }
+
+    /// <inheritdoc cref="ShowArtefacts"/>
+    public void ShowTerminal() { if (ShowsTerminalTab) ActiveTab = RemoteTab.Terminal; }
+
+    readonly DesktopUsage _usage;
+
+    void Choose(RemoteTab tab) {
+        if (ActiveTab == tab) return;
+        ActiveTab = tab;
+        _usage.TabViewed(tab switch {
+            RemoteTab.Chat        => SessionTab.Chat,
+            RemoteTab.Terminal    => SessionTab.Terminal,
+            RemoteTab.PullRequest => SessionTab.PullRequest,
+            _                     => SessionTab.Artefacts,
+        }, IsSessionOnly ? AgentOpenOrigin.Server : AgentOpenOrigin.OtherMachine);
+    }
 
     /// A chat card's Open: a declared document selects in the tab, a page link goes where the tab sends it.
     internal void OpenCard(ToolCard card) {
@@ -335,7 +353,8 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             Func<bool>? inAppPages = null, Func<Task>? retryConnection = null, LocalServerRecoveryViewModel? localServer = null,
             IAttachmentUploader? uploader = null, RemoteTranscriptCache? transcripts = null,
             IObservable<SessionModelCatalog>? models = null, PendingWakeUps? wakeUps = null, ChatMarks? chatMarks = null,
-            PromptImageFiles? promptImages = null, ChatReadingPositions? readingPositions = null) {
+            PromptImageFiles? promptImages = null, ChatReadingPositions? readingPositions = null, DesktopUsage? usage = null) {
+        _usage = usage ?? DesktopUsage.Off;
         _drafts = drafts;
         _localMachine = localMachine;
         _handoffFactory = handoff;
@@ -439,7 +458,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             signInCompleted: signInCompleted,
             handoffOutcome: handoffOutcomes is null ? null : Observable.Switch(_sessionIds.DistinctUntilChanged()
                 .Select(sid => HandoffOutcomeReader.CardFor(handoffOutcomes, sid))),
-            openLink: Artefacts.OpenLink, viewerAccess: viewer, heldMessages: _held, findMemory: finds, wakeUps: wakeUps) { InputSending = inputSending, Reclaimer = HeapReclaimer.Shared };
+            openLink: Artefacts.OpenLink, viewerAccess: viewer, heldMessages: _held, findMemory: finds, wakeUps: wakeUps, usage: _usage) { InputSending = inputSending, Reclaimer = HeapReclaimer.Shared };
         WorkContext.Topics = Chat.Topics;
         WorkContext.Bookmarks = Chat.Bookmarks;
         Chat.Topics.Revealing += ShowTopic;
@@ -560,15 +579,15 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
                     if (SessionEnded) _ended.OnNext(Unit.Default);
                 })),
             canStop);
-        ShowPullRequestCommand = ReactiveCommand.Create(() => { if (ShowsPullRequestTab) ActiveTab = RemoteTab.PullRequest; });
+        ShowPullRequestCommand = ReactiveCommand.Create(() => { if (ShowsPullRequestTab) Choose(RemoteTab.PullRequest); });
         _disposables.Add(ShowPullRequestCommand);
-        ShowChatCommand = ReactiveCommand.Create(() => { ActiveTab = RemoteTab.Chat; });
-        ShowTerminalCommand = ReactiveCommand.Create(() => { if (ShowsTerminalTab) ActiveTab = RemoteTab.Terminal; });
+        ShowChatCommand = ReactiveCommand.Create(() => Choose(RemoteTab.Chat));
+        ShowTerminalCommand = ReactiveCommand.Create(() => { if (ShowsTerminalTab) Choose(RemoteTab.Terminal); });
         _disposables.Add(OpenInWebCommand);
         _disposables.Add(StopCommand);
         _disposables.Add(ShowChatCommand);
         _disposables.Add(ShowTerminalCommand);
-        ShowArtefactsCommand = ReactiveCommand.Create(ShowArtefacts);
+        ShowArtefactsCommand = ReactiveCommand.Create(() => { if (ShowsArtefactsTab) Choose(RemoteTab.Artefacts); });
         _disposables.Add(ShowArtefactsCommand);
         _disposables.Add(_lease);
         RaiseConnectionNotice();
@@ -770,7 +789,7 @@ public sealed class RemoteSessionViewModel : ReactiveObject, ISessionWorkspace {
             _runs, row, Title, AgentOrigin.Remote, AgentId, vendor, $"{sessionId}/{subagentId}",
             _ => new RemoteSubagentFeed(sessionId, subagentId, vendor, read, () => pane?.IsRunning ?? row.IsRunning, _time, Log,
                 _accessStates, () => CanCopyTranscript(sessionId), _transcripts is { } cache ? () => cache.Stamp(sessionId).Generation : null),
-            _opener, _time, _permissions, CloseSubagent, Chat?.ReadingPositions);
+            _opener, _time, _permissions, CloseSubagent, _usage, Chat?.ReadingPositions);
         ReplaceSubagent(pane);
         ActiveTab = RemoteTab.Chat;
     }

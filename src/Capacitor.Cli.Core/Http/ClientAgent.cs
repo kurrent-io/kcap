@@ -10,6 +10,10 @@ namespace Capacitor.Cli.Core.Http;
 public sealed record ClientAgent(ClientSurface Surface) {
     public static readonly ClientAgent Cli     = new(ClientSurface.Cli);
     public static readonly ClientAgent Desktop = new(ClientSurface.Desktop);
+    public static readonly ClientAgent Mcp     = new(ClientSurface.Mcp);
+
+    /// <summary>The agent this process sends to the kcap server: the CLI's, unless the host sets another once at startup.</summary>
+    public static ClientAgent Process { get; set; } = Cli;
 
     // The machine's architecture, not the process's: a translated x64 build on an arm64 Mac is still an arm64 machine.
     public string UserAgent { get; } = Format(

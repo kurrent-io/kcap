@@ -14,6 +14,7 @@ using Capacitor.App.Views;
 using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.PullRequests;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using DynamicData;
 using ReactiveUI.Reactive;
 
@@ -177,6 +178,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     readonly Func<string, RemoteSessionViewModel?>? _remoteFactory;
     readonly Func<string, RemoteSessionViewModel?>? _serverFactory;
     readonly IAgentDirectory? _directory;
+    readonly DesktopUsage _usage;
     readonly IServerSessionsService? _sessions;
     /// The session of the last pin search asked for; it may still be reading while nothing is held.
     string? _searchPin;
@@ -363,8 +365,9 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
             IObservable<bool>? movingToWindowsService = null,
             Func<string, RemoteSessionViewModel?>? serverWorkspaceFactory = null,
             Func<Func<string, PinPresentation, CancellationToken, Task<SearchOpenOutcome>>, SessionSearchViewModel>? searchFactory = null,
-            IServerSessionsService? sessions = null, string? appServerUrl = null) {
+            IServerSessionsService? sessions = null, string? appServerUrl = null, DesktopUsage? usage = null) {
         _service = service;
+        _usage = usage ?? DesktopUsage.Off;
         _appServerUrl = appServerUrl ?? "";
         _serverFactory = serverWorkspaceFactory;
         Time = time;
@@ -748,22 +751,24 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
     /// so; without an origin the id is resolved, and a same-id pair on both lanes resolves local.
     /// Refused once shutdown has latched — a new workspace is a new attach, and quiesce is already
     /// running. True when the session is the open workspace afterwards.
-    public bool OpenSession(string agentId, AgentOrigin? origin = null) => Navigate(agentId, origin, sessionId: null);
+    public bool OpenSession(string agentId, AgentOrigin? origin = null, AgentEntry entry = AgentEntry.Other) =>
+        Navigate(agentId, origin, sessionId: null, entry: entry);
 
     // Long enough for a freshly built workspace's first daemon and listing reads to settle.
     static readonly TimeSpan RenameEligibilityWait = TimeSpan.FromSeconds(5);
 
     /// Opens the session and puts its header title into edit mode.
     public void RenameSession(string agentId, AgentOrigin origin) {
-        if (!OpenSession(agentId, origin) || CurrentWorkspace is not { } open) return;
+        if (!OpenSession(agentId, origin, AgentEntry.Rail) || CurrentWorkspace is not { } open) return;
         open.TitleEditor.RequestEdit(Time, RenameEligibilityWait);
     }
 
     /// `sessionId` is the session the caller asked for; without one it is read off what opened.
-    /// A step through the history passes `record: false`, since it moves along the history itself.
-    bool Navigate(string agentId, AgentOrigin? origin, string? sessionId, bool record = true) {
+    /// A step through the history passes `record: false`, since it moves along the history itself; it is no
+    /// new open, so it reports none.
+    bool Navigate(string agentId, AgentOrigin? origin, string? sessionId, bool record = true, AgentEntry entry = AgentEntry.Other) {
         var from = Here();
-        if (!OpenSessionCore(agentId, origin, revealInRail: true)) return false;
+        if (!OpenSessionCore(agentId, origin, revealInRail: true, record ? entry : null)) return false;
         CloseSearch();
         ReleasePinUnless(sessionId ?? SessionOfOpen());
         if (record) RecordLeaving(from);
@@ -864,7 +869,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         if (_directory is null) return SearchOpenOutcome.Failed;
         if (_directory.RowForSession(sessionId) is { } listed) {
             // Set after Navigate, whose release of an earlier pin would otherwise clear it.
-            if (!Navigate(listed.Id, listed.Origin, sessionId, record)) return SearchOpenOutcome.Failed;
+            if (!Navigate(listed.Id, listed.Origin, sessionId, record, AgentEntry.Search)) return SearchOpenOutcome.Failed;
             _searchPin = sessionId;
             _searchPinPresentation = presentation;
             // A failed pin only costs the session its exemption from the rail's filters later.
@@ -891,7 +896,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
             ReleaseUnopenedPin(sessionId, restore);
             return current ? SearchOpenOutcome.Failed : SearchOpenOutcome.Superseded;
         }
-        if (Navigate(found.Id, found.Origin, sessionId, record)) return SearchOpenOutcome.Opened;
+        if (Navigate(found.Id, found.Origin, sessionId, record, AgentEntry.Search)) return SearchOpenOutcome.Opened;
         ReleaseUnopenedPin(sessionId, restore);
         return SearchOpenOutcome.Failed;
     }
@@ -909,7 +914,8 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         _ = _sessions.PinAsync(previous.Id, previous.Presentation, CancellationToken.None);
     }
 
-    bool OpenSessionCore(string agentId, AgentOrigin? origin, bool revealInRail) {
+    /// `entry` is null for an open that is no new one, such as a hand-off to another lane.
+    bool OpenSessionCore(string agentId, AgentOrigin? origin, bool revealInRail, AgentEntry? entry = null) {
         if (_navigation.ShutdownLatched) return false;
 
         // Neither lane holds the id: opening the local workspace for it would attach a terminal to
@@ -934,12 +940,20 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
 
         SwapTo(next);
         if (revealInRail) Rail?.NotifySessionOpened(agentId, lane);
+        if (entry is { } opened) _usage.AgentAttached(lane, () => RowOf(next), opened);
         return true;
     }
 
+    /// A local agent still starting is listed as pending.
+    AgentRow? RowOf(ISessionWorkspace open) =>
+        _directory is null ? null
+        : _directory.Rows.Lookup(KeyOf(open)!) is { HasValue: true } row ? row.Value
+        : open is WorkspaceViewModel && _directory.Rows.Lookup($"pending:{open.AgentId}") is { HasValue: true } pending ? pending.Value
+        : null;
+
     public void OpenSessionPullRequest(string agentId, AgentOrigin origin, PullRequestSubjectDto? subject = null) {
         if (_navigation.ShutdownLatched) return;
-        OpenSession(agentId, origin);
+        OpenSession(agentId, origin, AgentEntry.PullRequest);
         if (CurrentWorkspace?.AgentId != agentId || Superseded(CurrentWorkspace, origin)) return;
         CurrentWorkspace.OpenPullRequest(subject);
     }
@@ -996,7 +1010,7 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         _parked = null;
         if (parked.Generation != _navigation.Generation || CurrentWorkspace is not null) return;
         var agentId = parked.Entry.AgentId!;
-        if (_originOf(agentId) is not { } lane || !OpenSessionCore(agentId, lane, revealInRail: true)) {
+        if (_originOf(agentId) is not { } lane || !OpenSessionCore(agentId, lane, revealInRail: true, AgentEntry.Restore)) {
             if (!IsSearchOpen) ReleasePinUnless(null);
             return;
         }
@@ -1019,10 +1033,10 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
 
     void ShowTab(NavigationEntry entry) {
         switch (CurrentWorkspace) {
-            case WorkspaceViewModel local when entry.Terminal: local.ShowTerminalCommand.Execute().Subscribe(); break;
-            case RemoteSessionViewModel remote when entry.Terminal: remote.ShowTerminalCommand.Execute().Subscribe(); break;
-            case WorkspaceViewModel local when entry.Artefacts: local.ShowArtefactsCommand.Execute().Subscribe(); break;
-            case RemoteSessionViewModel remote when entry.Artefacts: remote.ShowArtefactsCommand.Execute().Subscribe(); break;
+            case WorkspaceViewModel local when entry.Terminal: local.ShowTerminal(); break;
+            case RemoteSessionViewModel remote when entry.Terminal: remote.ShowTerminal(); break;
+            case WorkspaceViewModel local when entry.Artefacts: local.ShowArtefacts(); break;
+            case RemoteSessionViewModel remote when entry.Artefacts: remote.ShowArtefacts(); break;
             case { } open when entry.PullRequest: open.OpenPullRequest(entry.Subject); break;
         }
     }
@@ -1303,8 +1317,8 @@ public sealed class MainWindowViewModel : ReactiveObject, IActivatableViewModel 
         if (origin != AgentOrigin.Server) open.HandDraftTo(origin);
         if (terminal) {
             switch (CurrentWorkspace) {
-                case WorkspaceViewModel local: local.ShowTerminalCommand.Execute().Subscribe(); break;
-                case RemoteSessionViewModel remote: remote.ShowTerminalCommand.Execute().Subscribe(); break;
+                case WorkspaceViewModel local: local.ShowTerminal(); break;
+                case RemoteSessionViewModel remote: remote.ShowTerminal(); break;
             }
         } else if (pullRequest) CurrentWorkspace?.OpenPullRequest(subject);
     }

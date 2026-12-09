@@ -67,13 +67,13 @@ public class RemoteSessionViewModelTests {
                 Func<AgentRow, HandoffComposerViewModel>? handoff = null, HandoffOutcomeReader? handoffOutcomes = null,
                 IPageContentSource? pageContent = null, IUrlOpener? opener = null, bool? webView = null, bool inAppPages = true,
                 IObservable<SessionModelCatalog>? models = null,
-                IHeldMessagesApi? heldMessages = null) {
+                IHeldMessagesApi? heldMessages = null, DesktopUsage? usage = null) {
             Directory.Rows.AddOrUpdate(row);
             return new RemoteSessionViewModel(row, Directory, Access, Permissions, Actions, Lane, FakeSessionEvents.Paged(_ => Task.FromResult(Detail)), opener ?? new RecordingOpener(), Time, WorkSource, () => new FakeTerminalSurface(), planArtifacts, commands, pullRequests: pullRequests, plans: plans, readSubagent: readSubagent, readings: readings,
                 remoteAgents: Remote, notifier: Notifier, serverSessions: Sessions, handoff: handoff, handoffOutcomes: handoffOutcomes,
                 pageContent: pageContent, pageLinks: webView is null ? null : new PageLinkRouter(() => "https://a.kcap.ai"),
                 webView: webView is { } available ? new FixedWebViewAvailability(available) : null, inAppPages: () => inAppPages, heldMessages: heldMessages,
-                models: models);
+                models: models, usage: usage);
         }
 
         /// One chat poll: the pane reads its feed on the timer this harness owns.
@@ -1234,6 +1234,26 @@ public class RemoteSessionViewModelTests {
             // than replacing them, so a dropped lane does not blank the transcript.
             await Assert.That(vm.ShowsChatPane).IsTrue();
             await Assert.That(vm.AccessNote).IsEqualTo("Not connected to the server");
+            await vm.TeardownAsync();
+        });
+    }
+
+    /// The app's own move to a tab, as when a session follows its row to this lane, sends nothing.
+    [Test]
+    public async Task Switching_tabs_reports_another_machines_session_and_a_programmatic_switch_sends_nothing() {
+        await RunOnUiAsync(async () => {
+            using var h = new Harness();
+            using var probe = new UsageProbe();
+            var vm = h.Build(Harness.Row(vendor: "claude"), usage: probe.Usage);
+            await WaitUntilAsync(() => vm.Access == RemoteSessionAccess.Ready, what: "ready");
+
+            vm.ShowTerminal();
+            await vm.ShowChatCommand.Execute();
+            await vm.ShowChatCommand.Execute();
+            await vm.ShowTerminalCommand.Execute();
+
+            await Assert.That(probe.Values("tab_viewed", "tab")).IsEquivalentTo(["chat", "terminal"], TUnit.Assertions.Enums.CollectionOrdering.Matching);
+            await Assert.That(probe.Values("tab_viewed", "origin")).IsEquivalentTo(["other_machine", "other_machine"]);
             await vm.TeardownAsync();
         });
     }

@@ -23,7 +23,7 @@ public sealed class TrayMenuBuilder(TrayViewModel vm) {
         if (model.PendingConsent > 0)
             menu.Items.Add(new NativeMenuItem("Review pending launches…") { Command = vm.ReviewPendingCommand });
 
-        menu.Items.Add(new NativeMenuItem("Open kcap") { Command = vm.OpenMainWindowCommand });
+        menu.Items.Add(new NativeMenuItem("Open kcap") { Command = vm.OpenKcapCommand });
         menu.Items.Add(new NativeMenuItem("Launch approvals…") { Command = vm.OpenLaunchApprovalsCommand });
         menu.Items.Add(new NativeMenuItemSeparator());
         menu.Items.Add(BuildPauseItem(model.Pause));

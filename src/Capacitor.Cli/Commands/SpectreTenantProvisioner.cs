@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using Spectre.Console;
 
 namespace Capacitor.Cli.Commands;
@@ -72,7 +73,7 @@ public sealed class SpectreTenantProvisioner(
 
         if (choice == CancelChoice) {
             AnsiConsole.MarkupLine("  [dim]No tenant created.[/]");
-            telemetry.Funnel.WorkspaceDeclined();
+            telemetry.Funnel.WorkspaceAnswered(WorkspaceChoice.Decline);
             return ProvisionOffer.Declined;
         }
 
@@ -83,7 +84,7 @@ public sealed class SpectreTenantProvisioner(
                         ? ValidationResult.Error("Enter a workspace slug (e.g. acme) or a full server URL")
                         : ValidationResult.Success()));
 
-            telemetry.Funnel.WorkspaceRedirected();
+            telemetry.Funnel.WorkspaceAnswered(WorkspaceChoice.Existing);
             return ProvisionOffer.ExistingWorkspace(workspace.Trim());
         }
 
@@ -93,7 +94,7 @@ public sealed class SpectreTenantProvisioner(
 
         var slug = await PromptSlugAsync(orgName, tokens, ct);
         if (slug is null) {
-            telemetry.Funnel.WorkspaceDeclined();
+            telemetry.Funnel.WorkspaceAnswered(WorkspaceChoice.Decline);
             return ProvisionOffer.Declined;
         }
 
@@ -108,7 +109,7 @@ public sealed class SpectreTenantProvisioner(
             new ConfirmationPrompt($"  Create tenant [cyan]{Markup.Escape(orgName)}[/] at [cyan]{origin}[/] on {PlanName(tier)}?") { DefaultValue = true });
         if (!confirm) {
             AnsiConsole.MarkupLine("  [dim]No tenant created.[/]");
-            telemetry.Funnel.WorkspaceDeclined();
+            telemetry.Funnel.WorkspaceAnswered(WorkspaceChoice.Decline);
             return ProvisionOffer.Declined;
         }
 
@@ -184,7 +185,7 @@ public sealed class SpectreTenantProvisioner(
         if (Scripted) Console.Error.WriteLine($"  ✗ {plain}");
         else          AnsiConsole.MarkupLine($"  [red]✗[/] {markup ?? Markup.Escape(plain)}");
 
-        telemetry.Funnel.WorkspaceFailed(funnelReason);
+        telemetry.Funnel.WorkspaceFinished(EventResult.Error, WorkspaceErrors.From(funnelReason));
     }
 
     void Note(string plain, string? markup = null) {
@@ -204,7 +205,7 @@ public sealed class SpectreTenantProvisioner(
     async Task<ProvisionOffer> ProvisionAsync(
             string orgName, string slug, string origin, WorkspaceTier tier, WorkOSTokenSource tokens, CancellationToken ct,
             bool tierChosen) {
-        telemetry.Funnel.WorkspaceRequested();
+        telemetry.Funnel.WorkspaceAnswered(WorkspaceChoice.Create);
 
         var code       = requested?.InviteCode;
         var wrongCodes = 0;
@@ -234,7 +235,7 @@ public sealed class SpectreTenantProvisioner(
 
             switch (outcome.StatusCode) {
                 case 200 when outcome.Body?.WorkosOrgId is { Length: > 0 } orgId:
-                    telemetry.Funnel.WorkspaceProvisioned();
+                    telemetry.Funnel.WorkspaceFinished(EventResult.Success, null);
                     return ProvisionOffer.Created(new ProvisionedTenant(orgId, slug, orgName, outcome.Body.Url ?? origin));
                 case 202 or 200:
                     return await PollAsync(tokens, slug, orgName, origin, tier, ct);
@@ -313,7 +314,7 @@ public sealed class SpectreTenantProvisioner(
                     Fail("Couldn't reach the provisioning service. Check your connection and try again.", "unreachable");
                     return ProvisionOffer.Failed;
                 default:
-                    Fail($"Provisioning failed (HTTP {outcome.StatusCode}). Try again later.", $"http_{outcome.StatusCode}");
+                    Fail($"Provisioning failed (HTTP {outcome.StatusCode}). Try again later.", $"http_{outcome.StatusCode / 100}xx");
                     return ProvisionOffer.Failed;
             }
         }
@@ -398,7 +399,7 @@ public sealed class SpectreTenantProvisioner(
 
                 switch (ProvisioningPoll.Classify(status.StatusCode, status.Body?.State, status.Body?.WorkosOrgId)) {
                     case PollVerdict.Active:
-                        telemetry.Funnel.WorkspaceProvisioned();
+                        telemetry.Funnel.WorkspaceFinished(EventResult.Success, null);
                         return ProvisionOffer.Created(new ProvisionedTenant(status.Body!.WorkosOrgId!, slug, orgName, status.Body.Url ?? origin));
                     case PollVerdict.ActiveNoOrg:
                         Fail($"{slug}.kcap.ai is live but isn't linked to an organization. Contact support.", "active_no_org");
@@ -423,7 +424,7 @@ public sealed class SpectreTenantProvisioner(
             }
             Retry($"Still provisioning. {waitPlain} once it's ready.",
                   markup: $"Still provisioning. {waitMarkup} once it's ready.");
-            telemetry.Funnel.WorkspaceFailed("poll_timeout");
+            telemetry.Funnel.WorkspaceFinished(EventResult.Error, WorkspaceErrorKind.Timeout);
             return ProvisionOffer.InProgress(slug);
         }
     }

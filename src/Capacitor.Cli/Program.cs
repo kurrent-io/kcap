@@ -12,6 +12,7 @@ using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Claude;
 using Capacitor.Cli.Core.Harness.Grok;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 using Capacitor.Cli.Harness.Claude;
 using Capacitor.Cli.Core.Http;
 using Capacitor.Cli.Core.LocalEdition;
@@ -211,9 +212,10 @@ var serverEnv = museHook.Apply(ProfileOverrides.FromEnvironment());
 var machineEnv = MachineAuth.FromEnvironment();
 var endpoints  = AuthEndpoints.FromEnvironment();
 
-var localRoot = LocalRoot.FromEnvironment(home);
+var localRoot      = LocalRoot.FromEnvironment(home);
+var localEndpoints = LocalEndpoints.Read(localRoot);
 
-var profiles = museHook.Bind(await AppConfig.ResolveForRepo(args, config, serverEnv, LocalEndpoints.Read(localRoot), workdir, gitTimeoutMs: isHook || isRefreshHandoff ? 1000 : 5000));
+var profiles = museHook.Bind(await AppConfig.ResolveForRepo(args, config, serverEnv, localEndpoints, workdir, gitTimeoutMs: isHook || isRefreshHandoff ? 1000 : 5000));
 HookTiming.Mark("profile");
 
 if (museHook.MissingProfileWarning(profiles) is { } missingProfile) {
@@ -230,6 +232,7 @@ var baseUrl  = profiles.Resolution.ServerUrl;
 var telemetryStartup = TelemetryStartup.FromEnvironment(command, baseUrl, endpoints.SignupUrl) with {
     Unsaved  = CommandUsageData.For(command, args, config, localRoot, Capacitor.Cli.LocalEdition.LocalPlatform.Current().SupportsLocalEdition),
     Endpoint = HostsSettings.EffectiveTelemetry(profiles.Effective?.Hosts),
+    Edition  = TelemetryEditions.For(baseUrl, localEndpoints),
 };
 
 // Composition root. Every context resolved above is registered once here; the dispatch switch below
@@ -260,19 +263,15 @@ ISessionsApi Api() => sp.GetRequiredService<ISessionsApi>();
 // ProcessExit handler outlives that block anyway.
 var commandStart = time.GetTimestamp();
 
-// `kcap config set telemetry off` must never activate telemetry for the very invocation that
-// opts out: without this, the facade resolves enabled from the not-yet-updated persisted
-// flag, mints a device id, shows the first-run notice, and queues cli_first_run — all before
-// ConfigCommand ever runs. Pre-apply the "off" to disk here so the facade sees it already
-// persisted. Value recognition only (no throw on garbage — an invalid value is reported
-// normally once ConfigCommand actually dispatches); KCAP_TELEMETRY=1 still overrides a persisted
-// "off" exactly as it does everywhere else, since Resolve checks the env var first regardless of
-// what's on disk. ConfigCommand.TryApplyTelemetry re-applies the same (idempotent) change and
-// covers that override case with its own DiscardAndDisable.
-if (args.Length >= 4 && command == "config" && args[1] == "set" && args[2] == "telemetry"
- && ConfigCommand.TryParseTelemetryToggle(args[3]) == false) {
-    TelemetryState.SetEnabled(false, config);
-}
+var commandHelp = args.Skip(1).Any(a => a is "--help" or "-h");
+
+// An unrecognised value is left for ConfigCommand to report; a help request, or a managed setting the command refuses,
+// saves nothing.
+var telemetryToggle = !commandHelp && args.Length >= 4 && command == "config" && args[1] == "set" && args[2] == "telemetry"
+                      && TelemetryConfigured.From(config).Managed is null
+    ? ConfigCommand.TryParseTelemetryToggle(args[3])
+    : null;
+var switchedOn = telemetryToggle is { } toggle && ConfigCommand.PreApplyTelemetry(toggle, config);
 
 var telemetry = sp.GetRequiredService<CliTelemetry>();
 
@@ -287,8 +286,11 @@ if (telemetry.Enabled) {
 }
 
 // After the bag is complete and before dispatch: this shows the one-time privacy notice and queues
-// cli_first_run, which is once per device — a property missing from it is missing for good.
+// first_run, which is once per device — a property missing from it is missing for good.
 telemetry.Announce(config);
+if (switchedOn) telemetry.SwitchedOn(UsageDataVia.CliConfig);
+// MCP use recorded before an opt-out must not go out with the run that saves it.
+if (telemetryToggle != false) McpTelemetry.SendDue(telemetry, config, time);
 HookTiming.Mark("services");
 
 AppDomain.CurrentDomain.ProcessExit += (_, _) => {
@@ -298,6 +300,7 @@ AppDomain.CurrentDomain.ProcessExit += (_, _) => {
     // once, so a leg that already sent stays silent and a process with none armed is a no-op.
     FirstRunInterruptRelinquish.RunBeforeExit(InteractiveLifetime.ExitNoticeBudget);
 
+    telemetry.Funnel.Interrupted(Environment.ExitCode);
     telemetry.RecordCommand(command, args, Environment.ExitCode, CommandTiming.ElapsedMs(commandStart, time));
     telemetry.FlushAndClose().GetAwaiter().GetResult();
     HookTiming.Mark("telemetry-flush");
@@ -319,7 +322,7 @@ if (command is "--help" or "-h" or "help") {
 }
 
 // Per-command help: kcap <command> --help / -h
-if (args.Skip(1).Any(a => a is "--help" or "-h")) {
+if (commandHelp) {
     return await PrintCommandHelp(command == "artefact" ? "page" : command);
 }
 
@@ -589,6 +592,7 @@ switch (command) {
         return await Run<ReviewCommand>().HandleReview(args[1]);
     }
     case "mcp": {
+        ClientAgent.Process = ClientAgent.Mcp;
         if (args.Length < 2) {
             Console.Error.WriteLine("Usage: kcap mcp review|judge|sessions|flows|flow-result|memory|workitems|plans|analytics|pages|knowledge|pass …");
             Console.Error.WriteLine("  kcap mcp review [--owner <owner> --repo <repo> --pr <number>]");
@@ -658,7 +662,13 @@ switch (command) {
             case "knowledge":
                 return await Run<McpKnowledgeServer>().RunAsync();
             case "pass":
-                return await Run<McpPassServer>().RunAsync(config, telemetryStartup);
+            {
+                // The local read, as for `logged_in` on every other run: never a request on the start-up path.
+                var loggedIn = false;
+                try { loggedIn = await sp.GetRequiredService<TokenStore>().LoadForProfileAsync(profiles.Name) is not null; } catch { /* ignored */ }
+
+                return await Run<McpPassServer>().RunAsync(config, telemetryStartup, loggedIn);
+            }
             default:
                 Console.Error.WriteLine($"Unknown mcp subcommand: {args[1]}");
 

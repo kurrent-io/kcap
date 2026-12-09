@@ -19,6 +19,7 @@ using DynamicData;
 using TUnit.Assertions.Enums;
 using AppUnderTest = Capacitor.App.App;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.App.Tests.Unit;
 
@@ -719,7 +720,7 @@ public class AppStartupTests {
     public async Task Close_hides_window() {
         var (visibleAfterClose, stillTracked, builds) = await AvaloniaSession.DispatchAsync(() => {
             var (coordinator, buildCount) = NewCoordinator();
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             var window = coordinator.Window!;
 
             window.Close();
@@ -744,7 +745,7 @@ public class AppStartupTests {
     public async Task Quit_lets_close_through() {
         var (interceptRequested, visibleAfterClose, stillTracked) = await AvaloniaSession.DispatchAsync(() => {
             var (coordinator, _) = NewCoordinator();
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             var window = coordinator.Window!;
 
             coordinator.QuitInProgress = true;
@@ -766,12 +767,12 @@ public class AppStartupTests {
     public async Task ShowMainWindow_reshows_same_instance() {
         var (same, visible, builds) = await AvaloniaSession.DispatchAsync(() => {
             var (coordinator, buildCount) = NewCoordinator();
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             var window = coordinator.Window!;
             window.Close(); // hidden
             Dispatcher.UIThread.RunJobs();
 
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             Dispatcher.UIThread.RunJobs();
 
             var result = (ReferenceEquals(coordinator.Window, window), window.IsVisible, buildCount());
@@ -794,7 +795,7 @@ public class AppStartupTests {
     public async Task ShowMainWindow_builds_fresh_after_real_close() {
         var (different, visible, builds) = await AvaloniaSession.DispatchAsync(() => {
             var (coordinator, buildCount) = NewCoordinator();
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             var window = coordinator.Window!;
 
             coordinator.QuitInProgress = true;
@@ -802,7 +803,7 @@ public class AppStartupTests {
             Dispatcher.UIThread.RunJobs();
 
             coordinator.QuitInProgress = false;
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             Dispatcher.UIThread.RunJobs();
 
             var fresh = coordinator.Window!;
@@ -841,7 +842,7 @@ public class AppStartupTests {
             // deliberately NOT applied here: this test pins the guard ordering,
             // so the coordinator arrives unflagged and only pass 2 can save the shutdown.
             var (coordinator, _) = NewCoordinator();
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             var window = coordinator.Window!;
 
             // The deferred pass completes: dispose, confirm, TryShutdown(exitCode).
@@ -894,7 +895,7 @@ public class AppStartupTests {
         await AvaloniaSession.RunOnUiAsync(async () => {
             var (desktop, fake) = FakeClassicDesktopLifetime.Create();
             var (coordinator, _) = NewCoordinator();
-            coordinator.ShowMainWindow();
+            coordinator.ShowMainWindow(AppOpenEntry.Other);
             var main = coordinator.Window!;
             desktop.MainWindow = main;
             var bar = new AppMenuBar(new RecordingOpener(), () => [], () => null);
@@ -910,8 +911,8 @@ public class AppStartupTests {
 
             try {
                 await Assert.That(coordinator.Window).IsNull();
-                await Assert.That((object?)AppUnderTest.MainWindowAction(coordinator)).IsNull();
-                coordinator.ShowMainWindow();
+                await Assert.That((object?)AppUnderTest.MainWindowAction(coordinator, AppOpenEntry.Other)).IsNull();
+                coordinator.ShowMainWindow(AppOpenEntry.Other);
                 await Assert.That(coordinator.Window).IsNull();
                 await Assert.That(main.IsVisible).IsFalse();
                 await Assert.That(approvals.IsEnabled).IsFalse();

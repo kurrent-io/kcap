@@ -1,4 +1,8 @@
+using System.Globalization;
+using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Telemetry;
 
@@ -28,37 +32,34 @@ public static class PostHogPayload {
         return slug.Length == 0 || slug.Contains('.') ? null : slug;
     }
 
-    public static string Build(
-            IReadOnlyList<TelemetryEvent> events, string token, string distinctId, string? orgGroup) {
+    /// <summary>
+    /// The batch body, holding only what <paramref name="catalog"/> declares: an undeclared event or property is
+    /// dropped, an enum value outside its list becomes <c>other</c>, and an int out of range, an id of the wrong
+    /// shape or a non-scalar value is dropped. Null when no event survives.
+    /// </summary>
+    public static string? Build(
+            IReadOnlyList<TelemetryEvent> events, string token, string distinctId, TelemetryCatalog catalog) {
         var batch = new JsonArray();
 
         foreach (var e in events) {
-            var props = (JsonObject)e.Properties.DeepClone();
-            props["distinct_id"] = distinctId;
+            if (!catalog.TryGet(e.Name, out var spec)) continue;
 
-            // `$ip: null` alone does NOT suppress PostHog's GeoIP enrichment: $ip is populated
-            // from the connecting IP regardless of this property, and the GeoIP transform falls
-            // back to that request IP whenever $ip is falsy. `$geoip_disable: true` is PostHog's
-            // documented switch for the enrichment itself. Both are set — $ip null is belt,
-            // $geoip_disable is braces — because leaving only the former ships every event with
-            // the developer's real-IP-derived $geoip_country_name/city/lat/long, on an EU-hosted
-            // project whose privacy policy states an IP-discard posture.
-            props["$ip"]            = null;
-            props["$geoip_disable"] = true;
-
-            // Group and property travel together, and only for SaaS. Deriving an `org` from a
-            // self-hosted host label would put an internal hostname fragment in the data for no
-            // analytical gain — it has no relationship to the server's own Tenant:Name.
-            if (orgGroup is not null) {
-                props["$groups"] = new JsonObject { ["organization"] = orgGroup };
-                props["org"]     = orgGroup;
+            var props = new JsonObject();
+            foreach (var (name, value) in e.Properties) {
+                if (catalog.Property(spec, name) is { } declared && Allowed(declared, value) is { } kept)
+                    props[name] = kept;
             }
 
-            // Not batch.Add(new JsonObject {...}) directly: JsonArray.Add<T>(T) binds whenever the
-            // argument's static type is narrower than JsonNode? — JsonObject qualifies even though
-            // it IS a JsonNode, because exact-type overload betterness still prefers the generic
-            // over the widening conversion to Add(JsonNode?). Only a JsonNode?-typed local selects
-            // the AOT-safe non-generic overload.
+            // Derived from the checked org, so the group never carries a value the property could not.
+            if (props["org"] is { } org) props["$groups"] = new JsonObject { ["organization"] = org.DeepClone() };
+
+            props["distinct_id"]             = distinctId;
+            props["$process_person_profile"] = false;
+            // $ip: null alone does not stop GeoIP enrichment, which falls back to the connecting IP; $geoip_disable does.
+            props["$ip"]                     = null;
+            props["$geoip_disable"]          = true;
+
+            // A JsonNode?-typed local: Add(new JsonObject …) binds the generic Add<T>, which is not AOT-safe.
             JsonNode? entry = new JsonObject {
                 ["event"]      = e.Name,
                 ["properties"] = props,
@@ -67,9 +68,40 @@ public static class PostHogPayload {
             batch.Add(entry);
         }
 
+        if (batch.Count == 0) return null;
+
         return new JsonObject {
             ["api_key"] = token,
             ["batch"]   = batch,
         }.ToJsonString();
+    }
+
+    static JsonNode? Allowed(PropertySpec spec, JsonNode? value) {
+        if (value is not JsonValue scalar) return null;
+
+        var kind = scalar.GetValueKind();
+
+        switch (spec.Kind) {
+            case PropertyKind.Bool when kind is JsonValueKind.True or JsonValueKind.False:
+                return JsonValue.Create(kind == JsonValueKind.True);
+
+            case PropertyKind.Int when kind == JsonValueKind.Number
+                                    && long.TryParse(scalar.ToJsonString(), NumberStyles.AllowLeadingSign, CultureInfo.InvariantCulture, out var n)
+                                    && n >= spec.Min && n <= spec.Max:
+                return JsonValue.Create(n);
+
+            case PropertyKind.Id when kind == JsonValueKind.String && spec.Pattern is { } pattern
+                                   && scalar.GetValue<string>() is var id && Regex.Match(id, pattern) is { Success: true } m
+                                   && m.Index == 0 && m.Length == id.Length:
+                return JsonValue.Create(id);
+
+            case PropertyKind.Enum when spec.Values is { } values:
+                var text = kind == JsonValueKind.String ? scalar.GetValue<string>() : null;
+                if (text is not null && values.Contains(text)) return JsonValue.Create(text);
+                return values.Contains("other") ? JsonValue.Create("other") : null;
+
+            default:
+                return null;
+        }
     }
 }

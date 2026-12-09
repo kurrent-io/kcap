@@ -1,5 +1,6 @@
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
+using Capacitor.Cli.Core.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 
@@ -27,10 +28,10 @@ public class UnsavedConsentTests {
 
         await Assert.That(probe.Telemetry.AwaitingChoice).IsTrue();
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(0);
-        await Assert.That(probe.Names).Contains("cli_setup_edition_offered");
-        await Assert.That(probe.Names).DoesNotContain("cli_first_run");
+        await Assert.That(probe.Names).Contains("setup_edition_offered");
+        await Assert.That(probe.Names).DoesNotContain("first_run");
         await Assert.That(probe.Telemetry.NoticeDue(Config.Root)).IsFalse();
-        await Assert.That(TelemetryState.Read(Config.Root)).IsEqualTo(default(TelemetryStateFile));
+        await Assert.That(TelemetryState.Read(Config.Root)).IsEqualTo(new TelemetryStateFile(null, false, 0));
     }
 
     /// <summary>A run that cannot ask, such as <c>kcap setup --local --yes --no-prompt</c>, never settles: what it
@@ -56,8 +57,8 @@ public class UnsavedConsentTests {
 
         await Assert.That(probe.Telemetry.AwaitingChoice).IsFalse();
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(1);
-        await Assert.That(probe.Names).Contains("cli_setup_edition_offered");
-        await Assert.That(probe.Names).Contains("cli_first_run");
+        await Assert.That(probe.Names).Contains("setup_edition_offered");
+        await Assert.That(probe.Names).Contains("first_run");
     }
 
     [Test]
@@ -78,7 +79,7 @@ public class UnsavedConsentTests {
         var probe = Start(UnsavedConsent.Pending);
         probe.Telemetry.SettleEdition(local: false);
         probe.Telemetry.SettleEdition(local: true);
-        probe.Funnel.LocalInstallStarted();
+        probe.Funnel.LocalInstallFinished(EventResult.Success, LocalInstallPlan.Fresh, null, false, 1, TimeSpan.Zero);
 
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(0);
 
@@ -86,7 +87,7 @@ public class UnsavedConsentTests {
 
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(1);
         await Assert.That(probe.Telemetry.AwaitingChoice).IsFalse();
-        await Assert.That(probe.Names).Contains("cli_setup_local_install_started");
+        await Assert.That(probe.Names).Contains("setup_local_install_finished");
     }
 
     [Test]
@@ -99,6 +100,21 @@ public class UnsavedConsentTests {
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(0);
         await Assert.That(probe.Sink.Discarded).IsTrue();
         await Assert.That(probe.Telemetry.Enabled).IsFalse();
+    }
+
+    /// <summary>An opt-in saved after an opt-out ends the wait, but what was held before the opt-out stays unsent. The
+    /// spool stays: the opt-in cleared it, so what is there now other processes spooled since.</summary>
+    [Test]
+    public async Task An_opt_out_and_opt_in_saved_while_waiting_drop_what_waited() {
+        var probe = Start(UnsavedConsent.Pending);
+        probe.Funnel.EditionOffered();
+
+        TelemetryState.SetEnabled(false, Config.Root);
+        TelemetryState.SetEnabled(true, Config.Root);
+
+        await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(0);
+        await Assert.That(probe.Sink.Abandoned).IsTrue();
+        await Assert.That(probe.Sink.Discarded).IsFalse();
     }
 
     [Test]
@@ -136,7 +152,7 @@ public class UnsavedConsentTests {
         probe.Telemetry.OptedIn(Config.Root);
 
         await Assert.That(probe.Telemetry.AwaitingChoice).IsFalse();
-        await Assert.That(probe.Names).Contains("cli_first_run");
+        await Assert.That(probe.Names).Contains("first_run");
         await Assert.That(await FlushesAfterFlushing(probe)).IsEqualTo(1);
     }
 }

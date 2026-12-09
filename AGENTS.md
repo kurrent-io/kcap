@@ -19,6 +19,8 @@ The `kcap` CLI records coding-agent sessions by forwarding hook payloads and tra
 kcap server. It also hosts an agent daemon for remote agent management and provides PR
 review context via MCP tools.
 
+`docs/telemetry/events.md` — every usage-data event and property; regenerate with `KCAP_UPDATE_EVENTS_FILE=1` and the test.
+
 ## Invariants
 
 Deliberate choices a change can silently undo — each looks like a bug until you know why.
