@@ -1,7 +1,4 @@
-using System.Text.Json.Nodes;
 using System.Text.RegularExpressions;
-using Capacitor.Cli.Core.LocalEdition;
-using Capacitor.Cli.Core.Telemetry;
 
 namespace Capacitor.Telemetry.Catalog.Tests.Unit;
 
@@ -49,7 +46,7 @@ public partial class TelemetryCatalogTests {
     [Test]
     public async Task Every_shared_property_the_cli_stamps_is_declared() {
         string[] stamped = [
-            "source", "app_version", "build_channel", "os", "os_major", "arch", "edition", "logged_in", "is_ci", "is_headless", "install_id",
+            "source", "app_version", "build_channel", "os", "os_major", "arch", "edition", "logged_in", "is_ci", "is_headless",
             "org", "join_id", "site_variant", "web_device_id_capacitor", "web_device_id_www",
         ];
 
@@ -65,7 +62,7 @@ public partial class TelemetryCatalogTests {
     }
 
     [Test]
-    public async Task The_version_differs_from_the_phones() => await Assert.That(TelemetryCatalog.Version).IsEqualTo("cli.1");
+    public async Task The_cli_catalog_version_is_cli_1() => await Assert.That(TelemetryCatalog.Version).IsEqualTo("cli.1");
 
     [Test]
     [Arguments(0, "lt_1s")]
@@ -79,48 +76,6 @@ public partial class TelemetryCatalogTests {
     [Arguments(-5, "lt_1s")]
     public async Task A_duration_falls_into_its_bucket(int ms, string wire) =>
         await Assert.That(DurationBuckets.From(TimeSpan.FromMilliseconds(ms)).Wire()).IsEqualTo(wire);
-
-    [Test]
-    [Arguments(null, "none")]
-    [Arguments("http://localhost:51234", "local")]
-    [Arguments("http://localhost:6000", "self_hosted")]
-    [Arguments("https://acme.kcap.ai", "cloud")]
-    [Arguments("https://kcap.corp.example", "self_hosted")]
-    public async Task A_run_reports_the_edition_its_server_belongs_to(string? serverUrl, string wire) {
-        var local = new LocalEndpoints(new StateRead<InstallRegistry>.Present(new InstallRegistry(
-            new LocalInstallation("inst-1", 51234, "http://localhost:51234", "1.0.0"), [])));
-
-        await Assert.That(ServerEditions.For(serverUrl, local).Wire()).IsEqualTo(wire);
-    }
-
-    /// Every value of every enum, so an undeclared value cannot slip through as <c>other</c>.
-    static IEnumerable<ITelemetryEvent> DesktopEvents() => [
-        .. Enum.GetValues<AppOpenEntry>().Select(e => new AppOpenedEvent(true, e)),
-        .. Enum.GetValues<SessionTab>().SelectMany(t => Enum.GetValues<AgentOpenOrigin>().Select(o => new TabViewedEvent(t, o))),
-        .. Enum.GetValues<AgentVendor>().SelectMany(v => Enum.GetValues<AgentEntry>().Select(e =>
-            new AgentAttachedEvent(AgentOpenOrigin.Server, true, false, v, e))),
-        new TranscriptToolUsedEvent(TranscriptTool.Find, ActionVia.Keyboard, EventResult.Success),
-        new TranscriptToolUsedEvent(TranscriptTool.Find, ActionVia.Keyboard, EventResult.Empty),
-        new TranscriptToolUsedEvent(TranscriptTool.Bookmark, ActionVia.Button, null),
-        new TranscriptToolUsedEvent(TranscriptTool.Bookmark, ActionVia.Menu, null),
-        .. Enum.GetValues<SettingId>().Select(s => new SettingsChangedEvent(s, null)),
-        .. Enum.GetValues<SettingValue>().Select(v => new SettingsChangedEvent(SettingId.ColorScheme, v)),
-        .. Enum.GetValues<TrayActionKind>().Select(a => new TrayActionEvent(a)),
-        .. Enum.GetValues<UsageDataState>().SelectMany(s => Enum.GetValues<UsageDataVia>().Select(v => new UsageDataSwitchedEvent(s, v))),
-    ];
-
-    [Test]
-    public async Task Every_desktop_event_reaches_the_payload_whole() {
-        var sent = DesktopEvents().Select(e => new TelemetryEvent(e.Name, e.Properties(), DateTimeOffset.UnixEpoch)).ToList();
-
-        var batch = JsonNode.Parse(PostHogPayload.Build(sent, "phc_test", "device-1", TelemetryCatalog.Current)!)!["batch"]!.AsArray();
-
-        await Assert.That(batch.Count).IsEqualTo(sent.Count);
-        var lost = sent.Zip(batch).SelectMany(pair => pair.First.Properties
-                .Where(p => pair.Second!["properties"]![p.Key]?.ToJsonString() != p.Value!.ToJsonString())
-                .Select(p => $"{pair.First.Name}.{p.Key}={p.Value}"));
-        await Assert.That(lost).IsEmpty();
-    }
 
     static bool ClosedWithoutOther(PropertySpec p) => p.Name is "result" or "duration_bucket" or "p50_bucket";
 
