@@ -580,10 +580,10 @@ sealed class SetupCommand(
         init;
     }
 
-    /// <summary>Null in production, which reads this machine's service unit and daemon store; set by a test.</summary>
+    /// <summary>Null in production, which asks this machine's service manager and daemon store; set by a test.</summary>
     internal Func<string, bool>? DaemonPresent { get; init; }
 
-    /// <summary>A Windows task query runs <c>schtasks</c>; a stalled one must not hold setup at the daemon step.</summary>
+    /// <summary>A unit query runs the service manager's own tool; a stalled one must not hold setup at the daemon step.</summary>
     static readonly TimeSpan DaemonProbeTimeout = TimeSpan.FromSeconds(5);
 
     /// <summary>A probe that fails or overruns <paramref name="timeout"/> counts as absent, which leaves the offer at
@@ -598,7 +598,7 @@ sealed class SetupCommand(
 
     bool DaemonPresentHere(string daemonName) {
         try {
-            if (Services.ServiceManagerFactory.ForCurrentOs(config, home, time).UnitEnvironment(daemonName) is not null) return true;
+            if (Services.ServiceManagerFactory.ForCurrentOs(config, home, time).Query(daemonName).UnitPresent) return true;
         } catch (Exception) {
             // An unreadable unit says nothing; the pid file may still show the daemon.
         }
