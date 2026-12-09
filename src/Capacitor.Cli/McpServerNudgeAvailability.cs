@@ -53,7 +53,8 @@ static class McpServerNudgeAvailability {
                 HarnessId.OpenCode    => JsonBlockHasServer(harnesses.Of<OpenCodeHarness>().Paths.McpConfigJson, "mcp", serverName),
                 HarnessId.Antigravity => JsonBlockHasServer(harnesses.Of<AntigravityHarness>().Paths.McpConfigJson, "mcpServers", serverName),
                 HarnessId.Pi          => PiHas(harnesses, PiToken(serverName)),
-                HarnessId.Muse        => JsonBlockHasServer(harnesses.Of<MuseHarness>().Paths.SettingsJson, "mcp_servers", serverName),
+                HarnessId.Muse        => JsonBlockHasServer(harnesses.Of<MuseHarness>().Paths.SettingsJson, "mcpServers", serverName)
+                                      || JsonBlockHasServer(harnesses.Of<MuseHarness>().Paths.SettingsJson, "mcp_servers", serverName),
                 _ => false
             };
         } catch {

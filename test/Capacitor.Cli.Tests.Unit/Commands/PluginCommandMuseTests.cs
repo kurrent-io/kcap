@@ -111,13 +111,13 @@ public class PluginCommandMuseTests {
         await Run(env, "plugin", "install", "--muse");
         var root = (JsonObject)JsonNode.Parse(await File.ReadAllTextAsync(settings))!;
         root["hooks"]!["Stop"] = "nope";
-        root["mcp_servers"]!.AsObject().Remove("kcap-sessions");
+        root["mcpServers"]!.AsObject().Remove("kcap-sessions");
         await File.WriteAllTextAsync(settings, root.ToJsonString());
 
         await Assert.That(await Run(env, "plugin", "install", "--muse", "--if-installed")).IsEqualTo(0);
 
         await Assert.That(stderr.ToString()).Contains("could not refresh Muse hooks");
-        await Assert.That(((JsonObject)JsonNode.Parse(await File.ReadAllTextAsync(settings))!)["mcp_servers"]!["kcap-sessions"]).IsNull();
+        await Assert.That(((JsonObject)JsonNode.Parse(await File.ReadAllTextAsync(settings))!)["mcpServers"]!["kcap-sessions"]).IsNull();
     }
 
     [Test]

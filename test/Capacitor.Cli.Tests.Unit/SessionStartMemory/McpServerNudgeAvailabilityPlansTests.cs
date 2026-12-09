@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Harness;
 using Capacitor.Cli.Core.Harness.Kiro;
+using Capacitor.Cli.Core.Harness.Muse;
 using Capacitor.Cli.Core.Harness.Pi;
 
 namespace Capacitor.Cli.Tests.Unit.SessionStartMemory;
@@ -36,6 +37,16 @@ public class McpServerNudgeAvailabilityPlansTests {
 
         Home.CreateFile(settings, """{"mcpServers":{"kcap-plans":{"command":"kcap","args":["mcp","plans"],"disabled":false}}}""");
         await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Kiro, Harnesses, "kcap-plans")).IsTrue();
+    }
+
+    [Test]
+    [Arguments("mcpServers")]
+    [Arguments("mcp_servers")]
+    public async Task Muse_reads_either_spelling_of_its_server_block(string blockKey) {
+        Home.CreateFile(Path.GetRelativePath(Home.Path, Harnesses.Of<MuseHarness>().Paths.SettingsJson),
+            $$"""{"schema_version":1,"{{blockKey}}":{"kcap-plans":{"command":"kcap","args":["mcp","plans"]} } }""");
+
+        await Assert.That(McpServerNudgeAvailability.IsRegisteredFor(HarnessId.Muse, Harnesses, "kcap-plans")).IsTrue();
     }
 
     /// <summary>An enabled plugin whose materialized .mcp.json predates kcap-plans must not nudge
