@@ -59,7 +59,7 @@ jobs:
         run: |
           set -euo pipefail
           source scripts/lib/hash.sh
-          if [ -n "$EXE" ]; then unzip -q "trio/kcap-$RID.zip" -d trio; else tar -xzf "trio/kcap-$RID.tar.gz" -C trio; fi
+          if [ -n "$EXE" ]; then pwsh -NoProfile -Command "Expand-Archive -LiteralPath 'trio/kcap-$RID.zip' -DestinationPath trio -Force"; else tar -xzf "trio/kcap-$RID.tar.gz" -C trio; fi
           if [ "$RUNNER_OS" = macOS ]; then
             test -f trio/bin/daemon.sha256 && test -f trio/bin/kcap.sha256
           else
