@@ -361,6 +361,11 @@
         <Style Selector="Border.sectionBody">
             <Setter Property="Padding" Value="8,2,0,2" />
         </Style>
+        <Style Selector="Border.railLiveCountBadge">
+            <Setter Property="Background" Value="{StaticResource KcapSideFieldBrush}" />
+            <Setter Property="CornerRadius" Value="999" />
+            <Setter Property="Padding" Value="6,1" />
+        </Style>
         <!-- Folder paths run long; a tighter eyebrow than the work context's keeps them to fewer, shorter lines. -->
         <Style Selector="TextBlock.eyebrow.classicGroupLabel">
             <Setter Property="FontSize" Value="{StaticResource KcapFontSizeCaption}" />
