@@ -118,25 +118,26 @@ public class IdeHostTests {
         }
 
         /// <summary>The subscription's snapshot.</summary>
-        public async Task<JsonObject> SubscribeAsync(string subscriptionId, params string[] roots) {
-            var reply = await CallAsync("sessions/subscribe", new JsonObject {
-                ["subscription_id"] = subscriptionId,
-                ["git_roots"]       = Roots(roots),
-            });
-            await Assert.That(reply["result"]!.ToJsonString()).IsEqualTo("{}");
+        public Task<JsonObject> SubscribeAsync(string subscriptionId, params string[] roots) =>
+            SubscribeToAsync("sessions", subscriptionId, Roots(roots));
 
-            return await UntilAsync(m => Method(m) == "sessions/snapshot" && Subscription(m) == subscriptionId, $"the snapshot of {subscriptionId}");
-        }
+        /// <summary>The snapshot of a subscription naming no git roots.</summary>
+        public Task<JsonObject> SubscribeToEveryRootAsync(string subscriptionId) => SubscribeToAsync("sessions", subscriptionId, null);
 
         /// <summary>The agents subscription's snapshot.</summary>
-        public async Task<JsonObject> SubscribeAgentsAsync(string subscriptionId, params string[] roots) {
-            var reply = await CallAsync("agents/subscribe", new JsonObject {
-                ["subscription_id"] = subscriptionId,
-                ["git_roots"]       = Roots(roots),
-            });
+        public Task<JsonObject> SubscribeAgentsAsync(string subscriptionId, params string[] roots) =>
+            SubscribeToAsync("agents", subscriptionId, Roots(roots));
+
+        /// <summary>The snapshot of an agents subscription naming no git roots.</summary>
+        public Task<JsonObject> SubscribeAgentsToEveryRootAsync(string subscriptionId) => SubscribeToAsync("agents", subscriptionId, null);
+
+        async Task<JsonObject> SubscribeToAsync(string stream, string subscriptionId, JsonArray? roots) {
+            var parameters = new JsonObject { ["subscription_id"] = subscriptionId };
+            if (roots is not null) parameters["git_roots"] = roots;
+            var reply = await CallAsync($"{stream}/subscribe", parameters);
             await Assert.That(reply["result"]!.ToJsonString()).IsEqualTo("{}");
 
-            return await UntilAsync(m => Method(m) == "agents/snapshot" && Subscription(m) == subscriptionId, $"the agents snapshot of {subscriptionId}");
+            return await UntilAsync(m => Method(m) == $"{stream}/snapshot" && Subscription(m) == subscriptionId, $"the {stream} snapshot of {subscriptionId}");
         }
 
         /// <summary>Everything the host queued before this call, written: a scope announcement goes through the same
@@ -574,6 +575,21 @@ public class IdeHostTests {
     }
 
     [Test]
+    public async Task Subscribe_naming_no_git_roots_sends_every_root() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate([Row("a1", App), Row("l1", Lib)]);
+        await host.InitializeAsync();
+
+        var snapshot = await host.SubscribeToEveryRootAsync("sub-1");
+        host.Directory.Rows.AddOrUpdate(Row("l2", Lib));
+        host.Time.Advance(TimeSpan.FromMilliseconds(100));
+        var changed = Changes(await host.SettleAsync(), "sub-1").Single();
+
+        await Assert.That(Ids(snapshot["params"]!["rows"])).IsEquivalentTo(["a1", "l1"]);
+        await Assert.That(Ids(changed["params"]!["upserts"])).IsEquivalentTo(["l2"]);
+    }
+
+    [Test]
     public async Task Subscribing_again_under_the_same_id_replaces_the_subscription() {
         using var host = new Host();
         host.Directory.Rows.AddOrUpdate([Row("a1", App), Row("l1", Lib)]);
@@ -592,7 +608,6 @@ public class IdeHostTests {
     [Test]
     [Arguments(null)]
     [Arguments("""{"git_roots":["/src/app"]}""")]
-    [Arguments("""{"subscription_id":"sub-1"}""")]
     [Arguments("""{"subscription_id":1,"git_roots":[]}""")]
     [Arguments("""{"subscription_id":"sub-1","git_roots":"/src/app"}""")]
     [Arguments("""{"subscription_id":"sub-1","git_roots":[null]}""")]
@@ -747,6 +762,17 @@ public class IdeHostTests {
 
         await ShapedLikeAsync(snapshot, "agents.snapshot.json");
         await Assert.That(Ids(snapshot["params"]!["agents"])).IsEquivalentTo(["a1", "p1"]);
+    }
+
+    [Test]
+    public async Task Agents_subscribe_naming_no_git_roots_sends_every_projects_agents() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate([Row("a1", App), Row("l1", Lib)]);
+        await host.InitializeAsync();
+
+        var snapshot = await host.SubscribeAgentsToEveryRootAsync("agents-1");
+
+        await Assert.That(Ids(snapshot["params"]!["agents"])).IsEquivalentTo(["a1", "l1"]);
     }
 
     /// <summary>A local agent runs on the viewer's own daemon; a remote one carries what the server grants. A remote agent's
