@@ -22,12 +22,13 @@ static partial class WakeUpTools {
 
     internal static IEnumerable<McpTool> Describe() => [
         new(Schedule,
-            "Schedule a wake-up for this hosted agent: after the delay, kcap delivers the prompt to you as your next input, waking you if you are idle. " +
-            "Use it when the next step is due later, with nothing to do in between, such as reading CI and the reviewers' findings after a push. " +
-            "After scheduling, END YOUR TURN: do not wait, sleep or poll. " +
+            "The only way a hosted agent comes back to its work later: after the delay, kcap delivers the prompt to you as your next input, waking you if you are idle. " +
+            "Use it whenever your next step depends on something that finishes later, such as CI and the reviewers' findings after a push, a deploy or a long build, " +
+            "instead of sleeping, polling, or ending your turn with a promise to check back, which nothing will keep. " +
+            "After scheduling, END YOUR TURN. When it fires and the thing is still not done, schedule another. " +
             "Give exactly one of delay_minutes and at; a wake-up fires between 1 minute and 7 days from now. " +
             "The prompt is delivered exactly as written, so name what to check; the task itself is already in your context. " +
-            "Only a running hosted agent can be woken: a terminal session is refused and should use its harness's own scheduling. A flow participant is refused too. " +
+            "Only a running hosted agent can be woken: a terminal session or a flow participant is refused, and should say what is pending and stop. " +
             "A wake-up is not re-sent: if it ends unconfirmed or dropped, list_wakeups shows it, and you decide whether to schedule again.",
             new("object", new() {
                 ["delay_minutes"] = new("integer", "Minutes from now until the wake-up fires."),

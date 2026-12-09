@@ -5,8 +5,8 @@ using Capacitor.Cli.Core.Harness;
 namespace Capacitor.Cli;
 
 /// <summary>The SessionStart nudges every harness composes in one place: work items, plans, the line
-/// that states the session id when neither of those does, and relative worktree links for
-/// the session's repository.</summary>
+/// that states the session id when neither of those does, wake-ups for a hosted agent, and relative
+/// worktree links for the session's repository.</summary>
 static class SessionNudges {
     public static string? Resolve(HarnessId harness, string? sessionId, Profile? profile, HarnessRegistry harnesses,
                                   PlanEntitlements plan, SessionStartAudience audience, string? cwd, UserHome home,
@@ -19,6 +19,7 @@ static class SessionNudges {
         return HarnessNudgeEmitter.Combine(
             workItems, plans,
             SessionIdLineEmitter.Resolve(harness, sessionId, harnesses, workItems, plans, codexConfigPath, audience),
+            WakeUpsNudgeEmitter.Resolve(harness, harnesses, audience, codexConfigPath),
             worktrees);
     }
 }
