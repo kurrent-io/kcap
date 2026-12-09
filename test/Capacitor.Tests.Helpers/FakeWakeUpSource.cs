@@ -1,7 +1,7 @@
-using Capacitor.App.Services;
+using Capacitor.Client;
 using Capacitor.Cli.Core.WakeUps;
 
-namespace Capacitor.App.Tests.Unit.Services;
+namespace Capacitor.Tests.Helpers;
 
 /// Answers every read with <see cref="Respond"/> and records which session each read named.
 public sealed class FakeWakeUpSource : IWakeUpSource {
