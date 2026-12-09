@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Capacitor.Models.Transcripts.Harness.Pi;
 
 namespace Capacitor.Cli.Export;
 
@@ -50,6 +51,10 @@ internal static class AtifExporter {
                     repo["start_source"] = "codex.session_meta";
                 }
             }
+            // The export omits SessionStarted, so a Pi child session's link to its parent is lifted here.
+            if (type == "SessionStarted" && body["extensions"]?["pi"] is JsonObject pi
+             && Text(pi, "parent_session") is { } parentFile && PiSessionFile.SessionIdOf(parentFile) is { } parentId)
+                kcap["parent_session_id"] ??= parentId;
             if (type == "RepositoryDetected") {
                 if (repo["url"] is null && Text(body, "owner") == Text(repo, "owner") && Text(body, "repo_name") == Text(repo, "name"))
                     Copy(body, repo, "remote_url", "url");
