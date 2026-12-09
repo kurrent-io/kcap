@@ -483,7 +483,7 @@ public class PermissionServiceTests {
         await h.StartAsync();
         var local = await h.EmitAsync(QuestionDto("q1"));
         h.Service.UpsertServer(ServerQuestion("q1"));
-        await Assert.That(local.ServerRequestId).IsEqualTo("q1");
+        await WaitUntilAsync(() => local.ServerRequestId == "q1", what: "shared-id mapping");
 
         h.Service.UpsertServer(ServerQuestion("srv-other"));
         h.Service.SettleServer("s1", "srv-other");
@@ -501,7 +501,7 @@ public class PermissionServiceTests {
         h.Service.UpsertServer(ServerQuestion(second));
         var local = await h.EmitAsync(QuestionDto(first));
 
-        await Assert.That(local.ServerRequestId).IsEqualTo(first);
+        await WaitUntilAsync(() => local.ServerRequestId == first, what: "shared-id mapping");
         await Assert.That(h.View.Lookup($"server:{second}").HasValue).IsTrue();
 
         h.Service.SettleServer("s1", second);
