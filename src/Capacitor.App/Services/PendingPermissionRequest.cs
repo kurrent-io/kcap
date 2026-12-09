@@ -111,11 +111,15 @@ public sealed class PendingPermissionRequest {
     /// The id a local prompt's server copy goes by, known before the daemon's mapping arrives.
     internal string ServerTwinId => ServerRequestId ?? RequestId;
 
+    bool IsDaemonNamedServerCopy => Lane == PermissionLane.Server && Guid.TryParseExact(RequestId, "N", out _);
+
     /// For a server older than kcap-server 1.4.2: there a local AskUserQuestion and the hub elicitation share
     /// no id until the daemon maps them, so same session plus overlapping question text is the join.
-    /// Permission prompts never match.
+    /// Permission prompts never match, and nor does a server copy named by a daemon's id: that copy
+    /// is the twin of the local prompt with its id, and two questions can ask the same thing.
     internal bool SameQuestionAs(PendingPermissionRequest other) {
         if (!IsQuestion || !other.IsQuestion) return false;
+        if (IsDaemonNamedServerCopy || other.IsDaemonNamedServerCopy) return false;
         if (!string.Equals(SessionId, other.SessionId, StringComparison.Ordinal)) return false;
         return QuestionFingerprints().ToHashSet(StringComparer.Ordinal).Overlaps(other.QuestionFingerprints());
     }

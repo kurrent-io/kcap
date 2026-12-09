@@ -239,7 +239,8 @@ public sealed class PermissionService : IPermissionService {
             }
             var item = new PendingPermissionRequest(dto);
             _cache.AddOrUpdate(item);
-            Shadow(item.ServerTwinId);
+            if (_cache.Lookup(PendingPermissionRequest.KeyFor(PermissionLane.Server, item.ServerTwinId)) is { HasValue: true, Value: var twin })
+                ShadowTwin(item, twin);
             ShadowMatchingServerQuestions(item);
         }
     }
@@ -252,7 +253,8 @@ public sealed class PermissionService : IPermissionService {
     }
 
     // Caller holds _lock.
-    bool IsClaimed(string serverRequestId) => _cache.Items.Any(i => i.Lane == PermissionLane.Local && i.ServerTwinId == serverRequestId);
+    PendingPermissionRequest? IdClaimant(string serverRequestId) =>
+        _cache.Items.FirstOrDefault(i => i.Lane == PermissionLane.Local && i.ServerTwinId == serverRequestId);
 
     // Caller holds _lock. Prompt-text join, for a server older than kcap-server 1.4.2 before the daemon has
     // written ServerRequestId.
@@ -327,7 +329,8 @@ public sealed class PermissionService : IPermissionService {
             if (_disposed || item.Lane != PermissionLane.Server || _tombstones.Contains(item.Key)) return;
             item.AgentId = _sessionAgents.GetValueOrDefault(item.SessionId, "");
             item.LiveSequence = ++_liveSequence;
-            if (IsClaimed(item.RequestId)) { _shadowed[item.Key] = item; return; }
+            // The match is recorded as the mapping, so the question-text join cannot later hand this card another prompt's id.
+            if (IdClaimant(item.RequestId) is { } owner) { ShadowTwin(owner, item); return; }
             if (LocalQuestionClaimant(item) is { } claimant) { ShadowTwin(claimant, item); return; }
             if (_cache.Lookup(item.Key) is { HasValue: true, Value: var live }) {
                 live.LiveSequence = item.LiveSequence; // a live card keeps its instance, not its stamp

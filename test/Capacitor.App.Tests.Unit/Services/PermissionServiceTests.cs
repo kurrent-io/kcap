@@ -475,6 +475,39 @@ public class PermissionServiceTests {
         await Assert.That(ReferenceEquals(h.View.Lookup("local:l2").Value, later)).IsTrue();
     }
 
+    /// <summary>A shared-id match is the card's mapping, so another server question with the same text is not taken
+    /// for it, and settling that question leaves the card.</summary>
+    [Test]
+    public async Task A_shared_id_match_is_not_replaced_by_a_later_question_with_the_same_text() {
+        using var h = new Harness();
+        await h.StartAsync();
+        var local = await h.EmitAsync(QuestionDto("q1"));
+        h.Service.UpsertServer(ServerQuestion("q1"));
+        await Assert.That(local.ServerRequestId).IsEqualTo("q1");
+
+        h.Service.UpsertServer(ServerQuestion("srv-other"));
+        h.Service.SettleServer("s1", "srv-other");
+
+        await Assert.That(h.View.Lookup("local:q1").HasValue).IsTrue();
+    }
+
+    /// <summary>Two questions asking the same thing pair by id, never across by their text.</summary>
+    [Test]
+    public async Task Identical_questions_named_by_daemon_ids_pair_by_id_not_by_text() {
+        const string first = "0123456789abcdef0123456789abcdef", second = "fedcba9876543210fedcba9876543210";
+        using var h = new Harness();
+        await h.StartAsync();
+        h.Service.UpsertServer(ServerQuestion(first));
+        h.Service.UpsertServer(ServerQuestion(second));
+        var local = await h.EmitAsync(QuestionDto(first));
+
+        await Assert.That(local.ServerRequestId).IsEqualTo(first);
+        await Assert.That(h.View.Lookup($"server:{second}").HasValue).IsTrue();
+
+        h.Service.SettleServer("s1", second);
+        await Assert.That(h.View.Lookup($"local:{first}").HasValue).IsTrue();
+    }
+
     [Test]
     public async Task Server_settlement_by_the_shared_id_clears_the_local_item_before_the_mapping() {
         using var h = new Harness();
