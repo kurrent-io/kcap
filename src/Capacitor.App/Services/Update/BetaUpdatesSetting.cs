@@ -22,6 +22,14 @@ public sealed class BetaUpdatesSetting {
         }
     }
 
+    /// <summary>
+    /// Records what the install derives for itself while no choice is recorded, so it outlives the version
+    /// the derivation read. An install that follows stable records nothing: a stored <c>false</c> would then
+    /// read as a choice the user made, and a later beta install would never offer prereleases again.
+    /// </summary>
+    public Task RecordDerivedAsync(bool followsBeta) =>
+        followsBeta && Choice is null ? SetAsync(true) : Task.CompletedTask;
+
     /// A failed write keeps the choice for this run. Each write stores the choice current when it
     /// runs, so overlapping changes cannot leave an older one on disk.
     public Task SetAsync(bool enabled) {

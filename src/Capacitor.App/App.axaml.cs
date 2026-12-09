@@ -514,6 +514,7 @@ public partial class App : Application {
                 if (await RunLegacyInstallGuardAsync(desktop)) return;
             }
             _updater = CreateUpdater(_betaUpdates, UpdateSettings);
+            await _betaUpdates.RecordDerivedAsync(_updater.AllowsPrerelease);
             if (UpdateCoordinator.TryApplyPendingAtStartup(_updater, Program.Host.UpdateRelaunch,
                     HandOver(AppUpdateTransition.PendingAtStartup), LifecycleLog)) return; // the process is being replaced
             TakeUpdateTransition();
