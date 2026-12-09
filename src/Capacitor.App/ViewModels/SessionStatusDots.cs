@@ -28,10 +28,14 @@ public static class SessionStatusDots {
     /// or never where its feed cannot be read, so a session runs what either source still sees.
     public static int LiveSubagents(int? daemon, RunningWork work) => Math.Max(daemon ?? 0, work.Subagents);
 
-    /// Running, and either mid-turn or with subagents or background commands still live. A parent
-    /// that is also waiting still counts as working; the wait is a line on the status tip.
-    public static bool IsWorking(string status, bool? awaitingInput, int? liveSubagents, int liveCommands = 0) =>
-        status == "Running" && (awaitingInput == false || liveSubagents > 0 || liveCommands > 0);
+    /// Running and mid-turn. Background subagents and commands leave a waiting agent idle: it takes a
+    /// message, and work that hangs for days cannot pass for a busy agent.
+    public static bool IsWorking(string status, bool? awaitingInput) =>
+        status == "Running" && awaitingInput == false;
+
+    public static string SubagentsRunning(int count) => $"{count} subagent{(count == 1 ? "" : "s")} running";
+
+    public static string CommandsRunning(int count) => $"{count} command{(count == 1 ? "" : "s")} running";
 
     /// The short word every session surface shows. Detail lives on <see cref="Present"/>.
     public static string Label(AgentStatusDto dto) =>
@@ -85,7 +89,7 @@ public static class SessionStatusDots {
             : status == "Interrupted" ? AgentStatusKind.Interrupted
             : status == "Starting" ? AgentStatusKind.Starting
             : status == "Resuming" ? AgentStatusKind.Resuming
-            : IsWorking(status, awaitingInput, liveSubagents, liveCommands) ? AgentStatusKind.Working
+            : IsWorking(status, awaitingInput) ? AgentStatusKind.Working
             : waitsOnUser || status == "Idle" ? AgentStatusKind.Idle
             : status == AgentRow.ParkedStatus ? AgentStatusKind.Parked
             : stale && status == "Running" ? AgentStatusKind.Stale
@@ -135,10 +139,8 @@ public static class SessionStatusDots {
         if (pending && kind != AgentStatusKind.Answer) Add(facts, "Pending response");
         if (waitsOnUser && kind is not AgentStatusKind.Idle and not AgentStatusKind.Answer)
             Add(facts, "Waiting for input.");
-        if (liveSubagents is { } live and > 0)
-            Add(facts, $"{live} subagent{(live == 1 ? "" : "s")} running");
-        if (liveCommands > 0)
-            Add(facts, $"{liveCommands} command{(liveCommands == 1 ? "" : "s")} running");
+        if (liveSubagents is { } live and > 0) Add(facts, SubagentsRunning(live));
+        if (liveCommands > 0) Add(facts, CommandsRunning(liveCommands));
         if (kind == AgentStatusKind.Starting && sentence == "Starting") Add(facts, launchStage, "Launch");
         Add(facts, requester, "Requester");
         Add(facts, borrowedFrom, "Borrowed from");

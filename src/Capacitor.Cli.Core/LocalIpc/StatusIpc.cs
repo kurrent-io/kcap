@@ -136,7 +136,14 @@ public sealed record AgentStatusDto(
     bool? IsPrivate = null,
     // The launch prompt was pasted and submitted but no turn was reported after it, so it may still
     // sit unsent in the agent's composer. Cleared by the next reported turn. Null = older daemon.
-    bool? LaunchPromptUnconfirmed = null);
+    bool? LaunchPromptUnconfirmed = null,
+    // The kcap session id: the same on every lane for the session's whole life. Null from an older daemon, and for an
+    // agent that reopened a session without being handed its id.
+    string? KcapSessionId = null,
+    // Stopping the agent now interrupts no work: it waits on the user, and no subagent the daemon knows of, counted or
+    // not, may still run. True only while Running. Null from an older daemon, which a client reads from AwaitingInput
+    // and LiveSubagents instead.
+    bool? NothingInFlight = null);
 
 /// Wire tokens for <see cref="AgentStatusDto.WorkLocation"/>, compared literally by every
 /// client, so they never change.

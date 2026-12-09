@@ -192,6 +192,7 @@ public class RemoteTranscriptFeedTests {
         await Assert.That(read.Status).IsEqualTo(FeedStatus.Failed);
         await Assert.That(read.Failure).Contains("not signed in");
         await Assert.That(h.Lane.Tails).IsEmpty();
+        await Assert.That(h.Feed.ReadingAccessRevoked).IsTrue();
     }
 
     /// A hub that answers the subscribe with anything else — a method it does not have, say — is

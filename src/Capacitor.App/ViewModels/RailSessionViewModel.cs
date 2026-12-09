@@ -105,6 +105,12 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
     readonly ObservableAsPropertyHelper<bool> _hasWakeUp;
     public bool HasWakeUp => _hasWakeUp.Value;
 
+    /// Background work still running beside the status, null when none; a live row only.
+    public string? RunningSubagentsTip { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+    public bool HasRunningSubagents { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+    public string? RunningCommandsTip { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+    public bool HasRunningCommands { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
+
     /// What a remote or server row says while the server lane is down: it cannot update, so it is
     /// the last state the server reported. The window's connection notice says how to reconnect.
     public const string LaneStaleNote = "Not connected to the server, so this is the last known state";
@@ -203,7 +209,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
             .Select(state => SessionStatusDots.ForRow(state.Row, state.Pending, state.Asked, state.Work, state.Model, state.WakeUp))
             .ToProperty(this, x => x.Status, initialValue: SessionStatusDots.ForRow(row, pending: false))
             .DisposeWith(_disposables);
-        this.WhenAnyValue(x => x.Status)
+        this.WhenAnyValue(x => x.Status, x => x.HasWakeUp, (_, _) => Unit.Default)
             .Subscribe(_ => {
                 this.RaisePropertyChanged(nameof(ShowsActiveStatus));
                 this.RaisePropertyChanged(nameof(HasSimplifiedSubline));
@@ -323,7 +329,8 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
 
     public bool ShowsActiveStatus => Status is { HasLabel: true, IsDone: false };
 
-    public bool HasSimplifiedSubline => ShowsActiveStatus || !string.IsNullOrEmpty(CompactSubtleMeta);
+    public bool HasSimplifiedSubline => ShowsActiveStatus || HasWakeUp || HasRunningSubagents || HasRunningCommands
+        || !string.IsNullOrEmpty(CompactSubtleMeta);
 
     public bool ShowsInlinePullRequest => HasPullRequest && !HasSimplifiedSubline;
 
@@ -333,6 +340,12 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         Meta = IsStarting ? LaunchStages.Label(row.LaunchStage) : MetaFor(row);
         CompactAge = IsStarting || row.Origin == AgentOrigin.Remote ? "" : CompactAgeFor(row);
         CompactSubtleMeta = SubtleMetaFor(row);
+        var subagents = row.IsEndedSession ? 0 : SessionStatusDots.LiveSubagents(row.LiveSubagents, _work);
+        var commands = row.IsEndedSession ? 0 : _work.Commands;
+        RunningSubagentsTip = subagents > 0 ? SessionStatusDots.SubagentsRunning(subagents) : null;
+        HasRunningSubagents = subagents > 0;
+        RunningCommandsTip = commands > 0 ? SessionStatusDots.CommandsRunning(commands) : null;
+        HasRunningCommands = commands > 0;
         this.RaisePropertyChanged(nameof(HasSimplifiedSubline));
         this.RaisePropertyChanged(nameof(ShowsInlinePullRequest));
     }
@@ -361,15 +374,12 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         if (row.IsEndedSession) return Join(repo, machine, terminal, attached);
         var kind = row.Kind is "agent" or "session" or AgentActionService.AttachedKind ? null : row.Kind;
         var borrowed = row.WorkLocation == WorkLocationText.Borrowed ? "borrowed" : null;
-        var live = SessionStatusDots.LiveSubagents(row.LiveSubagents, _work);
-        var subagents = live > 0 ? $"{live} subagent{(live == 1 ? "" : "s")}" : null;
-        return Join(repo, machine, terminal, attached, kind, borrowed, subagents);
+        return Join(repo, machine, terminal, attached, kind, borrowed);
     }
 
     /// Every row shows the time the rail sorts by, in one format: when the session started under
     /// Created, when it was last active otherwise. An ended row adds how long it ran; a live one its
-    /// kind and borrow notes, and its subagents. A remote registry row's registration time is neither,
-    /// so it shows no time.
+    /// kind and borrow notes. A remote registry row's registration time is neither, so it shows no time.
     string MetaFor(AgentRow row) {
         var created = AsUtc(row.CreatedAt);
         if (row is { IsEndedSession: true, EndedAt: { } endedRaw }) {
@@ -381,9 +391,7 @@ public sealed class RailSessionViewModel : ReactiveObject, IDisposable {
         var borrowed = row.WorkLocation == WorkLocationText.Borrowed ? "borrowed" : null;
         var age = row.Origin == AgentOrigin.Remote ? null
             : Since(_sort == RailSort.Created ? created : AsUtc(row.LastActivityAt ?? row.CreatedAt));
-        var live = SessionStatusDots.LiveSubagents(row.LiveSubagents, _work);
-        var subagents = live > 0 ? $"{live} subagent{(live == 1 ? "" : "s")}" : null;
-        return Join(kind, borrowed, age, subagents);
+        return Join(kind, borrowed, age);
     }
 
     /// Exact to the minute under a day and to the hour under a week, so neighbouring rows a few

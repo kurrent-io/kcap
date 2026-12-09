@@ -685,6 +685,7 @@ public class WorktreeManagerTests {
     /// </summary>
     [Test]
     public async Task BorrowedSnapshot_RefusesSubmodulePathThatIsASymlink() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var repo = MakeUpstreamWithSideRef("refs/pull/93/head", out _);
         using var tmp = new TempDir();
         var outside = tmp.CreateDir("outside");

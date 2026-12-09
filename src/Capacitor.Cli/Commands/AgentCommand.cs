@@ -315,10 +315,10 @@ internal sealed class AgentCommand(
 
             if (targets.Length == 0) {
                 if (review.Count == 0 && steered.Count == 0) console.Out.WriteLine("No agents.");
-                else if (review.Count == 0) console.Out.WriteLine($"No agents to stop. {steered.Count} steered terminal session(s) left alone — {ForceDisconnects}.");
+                else if (review.Count == 0) console.Out.WriteLine($"No agents to stop. {steered.Count} steered session(s) left alone — {ForceDisconnects}.");
                 else {
                     console.Out.WriteLine($"No agents to stop. {review.Count} review agent(s) skipped — pass --force to include them.");
-                    if (steered.Count > 0) console.Out.WriteLine($"{steered.Count} steered terminal session(s) left alone — {ForceDisconnects}.");
+                    if (steered.Count > 0) console.Out.WriteLine($"{steered.Count} steered session(s) left alone — {ForceDisconnects}.");
                 }
 
                 return 0;
@@ -341,8 +341,8 @@ internal sealed class AgentCommand(
 
             if (steered.Count > 0) {
                 console.Out.WriteLine(force
-                    ? $"Will disconnect steering from {steered.Count} terminal session(s); their Claude Code sessions keep running:"
-                    : $"Leaving {steered.Count} steered terminal session(s) alone — {ForceDisconnects}:");
+                    ? $"Will disconnect steering from {steered.Count} session(s); their Claude Code sessions keep running:"
+                    : $"Leaving {steered.Count} steered session(s) alone — {ForceDisconnects}:");
                 foreach (var id in agents.Select(a => a.Id).Where(steered.Contains))
                     console.Out.WriteLine($"  • {id}");
             }
@@ -453,9 +453,9 @@ internal sealed class AgentCommand(
     /// steering, never stopped: its process is the person's.</summary>
     internal static (string Line, bool Error) StopLine(StopAckOutcome outcome, string id, bool steered) => (outcome, steered) switch {
         (StopAckOutcome.Stopped, false)        => ($"Stopped {id}.", false),
-        (StopAckOutcome.Stopped, true)         => ($"Disconnected steering from {id}. Its Claude Code session keeps running in its terminal.", false),
+        (StopAckOutcome.Stopped, true)         => ($"Disconnected steering from {id}. Its Claude Code session keeps running.", false),
         (StopAckOutcome.Skipped, false)        => ($"Skipped {id} — review agent; pass --force to stop it.", false),
-        (StopAckOutcome.Skipped, true)         => ($"Left {id} alone — steered terminal session; pass --force to disconnect steering from it.", false),
+        (StopAckOutcome.Skipped, true)         => ($"Left {id} alone — steered session; pass --force to disconnect steering from it.", false),
         (StopAckOutcome.AlreadyStopped, false) => ($"Already stopped {id}.", false),
         (StopAckOutcome.AlreadyStopped, true)  => ($"Steering was already disconnected from {id}.", false),
         (StopAckOutcome.NoSuchAgent, _)        => ($"kcap: no such agent {id}", true),
@@ -531,7 +531,7 @@ internal sealed class AgentCommand(
     internal static string Activity(AgentStatusDto? detail) =>
         detail is not { Status: "Running" } ? ""
         : UsageLimitNoticeDto.IsQuestion(detail.UsageLimit) || detail.TerminalDialog is not null ? "needs you"
-        : detail.AwaitingInput == false || detail.LiveSubagents > 0 ? "working"
+        : detail.AwaitingInput == false ? "working"
         : detail.AwaitingInput == true ? "idle"
         : "";
 

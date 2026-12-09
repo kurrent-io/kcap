@@ -271,7 +271,7 @@ public class McpSessionsServerTests : IDisposable {
 
         _server.Given(Request.Create().WithPath($"/api/repositories/{hash}/sessions").UsingGet().WithParam("state", "active"))
             .RespondWith(Response.Create().WithStatusCode(200).WithBody(
-                """{"items":[{"session_id":"s-1","slug":null,"title":"Fix","owner":null,"vendor":"claude","status":"active","access_level":"full","stale":false,"started_at":"2026-09-02T09:00:00+00:00","ended_at":null,"last_activity_at":"2026-09-02T10:00:00+00:00","primary_repo_hash":null,"is_primary":true,"branch":"main","cwd":"/w","last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0}],"total":1,"limit":20,"offset":0}"""));
+                """{"items":[{"session_id":"s-1","slug":null,"title":"Fix","owner":null,"vendor":"claude","status":"active","stale":false,"started_at":"2026-09-02T09:00:00+00:00","ended_at":null,"last_activity_at":"2026-09-02T10:00:00+00:00","primary_repo_hash":null,"is_primary":true,"branch":"main","cwd":"/w","last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0}],"total":1,"limit":20,"offset":0}"""));
 
         using var proc = SpawnMcpServer(workingDirectory: repo.Path);
         try {
@@ -290,7 +290,7 @@ public class McpSessionsServerTests : IDisposable {
     [Test]
     public async Task List_repo_sessions_with_a_period_across_repositories_returns_the_page() {
         const string page =
-            """{"items":[{"session_id":"s-9","slug":null,"title":"Ship the window","owner":null,"vendor":"claude","status":"ended","access_level":"full","stale":false,"started_at":"2026-09-20T09:00:00+00:00","ended_at":"2026-09-20T11:00:00+00:00","last_activity_at":"2026-09-20T11:00:00+00:00","primary_repo_hash":"x","is_primary":true,"branch":"main","cwd":"/w","last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0,"repo":{"hash":"x","owner":"acme","name":"widgets"}}],"total":2,"limit":20,"offset":0,"since":"2026-09-14T00:00:00+00:00","until":null,"next_cursor":"eyJ2IjoxfQ"}""";
+            """{"items":[{"session_id":"s-9","slug":null,"title":"Ship the window","owner":null,"vendor":"claude","status":"ended","stale":false,"started_at":"2026-09-20T09:00:00+00:00","ended_at":"2026-09-20T11:00:00+00:00","last_activity_at":"2026-09-20T11:00:00+00:00","primary_repo_hash":"x","is_primary":true,"branch":"main","cwd":"/w","last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0,"repo":{"hash":"x","owner":"acme","name":"widgets"}}],"total":2,"limit":20,"offset":0,"since":"2026-09-14T00:00:00+00:00","until":null,"next_cursor":"eyJ2IjoxfQ"}""";
 
         _server.Given(Request.Create().WithPath("/api/sessions/listing").UsingGet()
                 .WithParam("since", "2026-09-14T00:00:00Z").WithParam("state", "all").WithParam("owner", "me"))
@@ -319,7 +319,7 @@ public class McpSessionsServerTests : IDisposable {
 
         _server.Given(Request.Create().WithPath($"/api/repositories/{hash}/sessions").UsingGet())
             .RespondWith(Response.Create().WithStatusCode(200).WithBody(
-                """{"items":[{"session_id":"s-1","slug":null,"title":"Fix","owner":null,"vendor":"claude","status":"active","access_level":"full","stale":false,"started_at":"2026-09-02T09:00:00+00:00","ended_at":null,"last_activity_at":"2026-09-02T10:00:00+00:00","primary_repo_hash":null,"is_primary":true,"branch":"main","cwd":"/w","last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0}],"total":1,"limit":20,"offset":0}"""));
+                """{"items":[{"session_id":"s-1","slug":null,"title":"Fix","owner":null,"vendor":"claude","status":"active","stale":false,"started_at":"2026-09-02T09:00:00+00:00","ended_at":null,"last_activity_at":"2026-09-02T10:00:00+00:00","primary_repo_hash":null,"is_primary":true,"branch":"main","cwd":"/w","last_prompt":null,"write_attempt_paths":[],"write_attempt_count":0}],"total":1,"limit":20,"offset":0}"""));
 
         using var proc = SpawnMcpServer(workingDirectory: repo.Path);
         try {

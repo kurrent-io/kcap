@@ -17,6 +17,7 @@ public class SessionRowMappingTests {
         LastActivityAt: new DateTime(2026, 1, 3, 4, 5, 6, DateTimeKind.Utc), EndedAt: new DateTime(2026, 1, 4, 5, 6, 7, DateTimeKind.Utc),
         IsStale: true, IsTerminalSession: false, Branch: "branch-1",
         OwnerUserId: "user-1", AccountId: "account-1", AccountLabel: "account-label-1", DaemonName: "remote-daemon-1",
+        KcapSessionId: "kcap-1", ContinuesKcapSessionId: "kcap-0", ListedSessionId: "listed-session-1",
         ListedPullRequests: new RepoSessionPullRequests([Pull(42)]),
         Recording: new RepoSessionRecordingDto { MachineId = "recorded-machine-1", DaemonName = "recorded-daemon-1", AccountId = "recorded-account-1" });
 
@@ -32,10 +33,11 @@ public class SessionRowMappingTests {
     public async Task Every_row_field_maps() {
         var expected = JsonNode.Parse("""
             {
-              "key": "key-1",
+              "id": "kcap-1",
               "origin": "local",
-              "id": "id-1",
-              "session_id": "session-1",
+              "agent_id": "id-1",
+              "session_id": "listed-session-1",
+              "continues": "kcap-0",
               "kind": "agent",
               "vendor": "vendor-1",
               "status": "running",
@@ -128,7 +130,7 @@ public class SessionRowMappingTests {
     [Test]
     public async Task A_server_row_names_the_daemon_machine_and_account_it_was_recorded_by() {
         var row = Map(AgentRow.FromServer(new RepoSessionDto {
-            SessionId = "session-1", Status = "active", AccessLevel = "full", StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
+            SessionId = "session-1", Status = "active", StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
             Recording = new RepoSessionRecordingDto { MachineId = "recorded-machine-1", DaemonName = "recorded-daemon-1", AccountId = "recorded-account-1" },
         }, hostedPresentation: false));
 
@@ -161,6 +163,27 @@ public class SessionRowMappingTests {
         await Assert.That(Wire(Row() with { ListedPullRequests = null }).AsObject().ContainsKey("pull_requests")).IsFalse();
         await Assert.That(Wire(Row() with { ListedPullRequests = new RepoSessionPullRequests([]) })["pull_requests"]!.AsArray().Count).IsEqualTo(0);
     }
+
+    /// A row whose lanes name no kcap id takes the one the server derives for its session, and a launch from a daemon too
+    /// old to name one keeps its lane key until its session is known.
+    [Test]
+    public async Task The_id_falls_back_to_the_derived_one_then_the_lane_key() {
+        var unnamed = Row() with { KcapSessionId = null, SessionId = "sess-1" };
+        await Assert.That(Map(unnamed).Id).IsEqualTo("86000527-687b-5a3e-9323-dae0236b30ea");
+        await Assert.That(Map(unnamed with { SessionId = null }).Id).IsEqualTo("key-1");
+    }
+
+    [Test]
+    public async Task A_server_row_names_no_agent() {
+        await Assert.That(Map(Row()).AgentId).IsEqualTo("id-1");
+        await Assert.That(Map(Row(AgentOrigin.Server)).AgentId).IsNull();
+    }
+
+    /// An unlisted row's session id goes out in the server's canonical form, as a listed one does.
+    [Test]
+    public async Task An_unlisted_session_id_is_canonical() =>
+        await Assert.That(Map(Row() with { ListedSessionId = null, SessionId = "8BC7255F-2453-4EFD-A733-0AF4B6AE9F20" }).SessionId)
+            .IsEqualTo("8bc7255f24534efda7330af4b6ae9f20");
 
     /// The host sends a row only when it differs from the one last sent, so equality has to see into the pull requests.
     [Test]

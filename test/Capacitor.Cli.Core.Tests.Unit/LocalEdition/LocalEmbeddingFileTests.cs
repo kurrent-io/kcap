@@ -20,7 +20,9 @@ public class LocalEmbeddingFileTests {
     [Arguments("""{"provider":"none"}""", LocalEmbeddingProvider.None, null, null, false)]
     [Arguments("""{"provider":"none","builtin":{"model_set":"abc","pending":true}}""", LocalEmbeddingProvider.Builtin, null, "abc", true)]
     [Arguments("""{"provider":"none","builtin":{"model_set":"abc"}}""", LocalEmbeddingProvider.Builtin, null, "abc", false)]
-    [Arguments("""{"provider":"cohere"}""", LocalEmbeddingProvider.Unknown, null, null, false)]
+    [Arguments("""{"provider":"cohere"}""", LocalEmbeddingProvider.Cohere, null, null, false)]
+    [Arguments("""{"provider":"cohere","pending":true}""", LocalEmbeddingProvider.Cohere, null, null, true)]
+    [Arguments("""{"provider":"voyage"}""", LocalEmbeddingProvider.Unknown, null, null, false)]
     public async Task Reads_the_recorded_setting(string text, LocalEmbeddingProvider provider, string? model, string? set, bool pending) {
         Record(text);
 
@@ -55,6 +57,17 @@ public class LocalEmbeddingFileTests {
     }
 
     [Test]
+    public async Task Cohere_round_trips_under_its_own_name() {
+        var setting = LocalEmbeddingSetting.Cohere with { Pending = true };
+
+        await Assert.That(LocalEmbeddingFile.Write(Root, setting)).IsTrue();
+
+        await Assert.That(LocalEmbeddingFile.Read(Root)).IsEqualTo(setting);
+        using var json = JsonDocument.Parse(File.ReadAllBytes(LocalEmbeddingFile.PathFor(Root)));
+        await Assert.That(json.RootElement.GetProperty("provider").GetString()).IsEqualTo("cohere");
+    }
+
+    [Test]
     public async Task Old_reader_sees_a_non_pending_decline() {
         LocalEmbeddingFile.Write(Root, LocalEmbeddingSetting.Builtin("abc") with { Pending = true });
 
@@ -65,11 +78,11 @@ public class LocalEmbeddingFileTests {
 
     [Test]
     public async Task Write_refuses_to_overwrite_an_unknown_provider() {
-        Record("""{"provider":"cohere"}""");
+        Record("""{"provider":"voyage"}""");
 
         await Assert.That(LocalEmbeddingFile.Write(Root, LocalEmbeddingSetting.Ollama("m"))).IsFalse();
 
-        await Assert.That(File.ReadAllText(LocalEmbeddingFile.PathFor(Root))).IsEqualTo("""{"provider":"cohere"}""");
+        await Assert.That(File.ReadAllText(LocalEmbeddingFile.PathFor(Root))).IsEqualTo("""{"provider":"voyage"}""");
     }
 
     [Test]

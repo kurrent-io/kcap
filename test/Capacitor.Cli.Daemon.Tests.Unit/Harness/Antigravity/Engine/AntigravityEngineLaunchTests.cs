@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Text.Json;
 using Capacitor.Cli.Core;
+using Capacitor.Cli.Core.Acp;
 using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Antigravity.Engine;
@@ -89,11 +90,15 @@ public class AntigravityEngineLaunchTests {
         Name                                 = "test-daemon",
         DaemonEpoch                          = "epoch-1",
         Store                                = Daemons.Store,
+        ConfigRoot                           = OperatorConfig,
         AntigravityUnattendedReviewerEnabled = true
     };
 
+    static readonly ConfigRoot OperatorConfig = ConfigRoot.UnderHome("/tmp/kcap-antigravity-operator");
+
     static RuntimeStartContext Ctx(
-            bool isReviewFlow = false, string? model = null, string? effort = null, string? resume = null) => new(
+            bool isReviewFlow = false, string? model = null, string? effort = null, string? resume = null,
+            IReadOnlyList<AcpMcpServerSpec>? mcpServers = null) => new(
         AgentId: "agent-1", Vendor: "antigravity", SourceRepoPath: "/repo",
         Worktree: new WorktreeInfo(Path: "/abs/wt", Branch: "b", SourceRepo: "/repo"),
         Prompt: "do the work",
@@ -104,7 +109,8 @@ public class AntigravityEngineLaunchTests {
         DaemonId: "daemon-1", DaemonEpoch: "epoch-1",
         RequiresBrokeredResultDelivery: isReviewFlow,
         FlowResultCapabilityUrl: "http://127.0.0.1:1234/0123456789abcdef0123456789abcdef",
-        ResumeSessionId: resume);
+        ResumeSessionId: resume,
+        McpServers: mcpServers);
 
     /// <summary>Advances fake time until the launch settles, so the engine's settle delay and polls elapse.</summary>
     static async Task<T> Drive<T>(FakeTimeProvider time, Task<T> task) {
@@ -140,6 +146,49 @@ public class AntigravityEngineLaunchTests {
         var start = rig.Starts.Single();
         await Assert.That(start.Home).StartsWith(AntigravityReviewerHome.RootFor(AntigravityHostedAgentRuntimeFactory.ReviewerStateDir(Config())));
         await Assert.That(File.Exists(Path.Combine(start.Home, ".gemini", "config", "mcp_config.json"))).IsTrue();
+    }
+
+    /// <summary>The engine lists only the reviewer's channel, so a launch that waited on kcap's own servers would fail.</summary>
+    [Test]
+    public async Task Hosted_launch_offers_kcaps_servers_without_waiting_for_them() {
+        await using var rig = new Rig();
+        await using var rt = await Launch(rig, Config(), Ctx());
+
+        var config = await File.ReadAllTextAsync(Path.Combine(rig.Starts.Single().Home, ".gemini", "config", "mcp_config.json"));
+
+        await Assert.That(config).Contains("\"kcap-sessions\"");
+    }
+
+    [Test]
+    public async Task Hosted_launch_waits_for_a_server_its_caller_supplied() {
+        await using var rig = new Rig();
+
+        var ex = await Assert.ThrowsAsync<AppEngineLaunchException>(() => Launch(rig, Config(),
+            Ctx(mcpServers: [new AcpMcpServerSpec("caller-supplied", "/bin/echo", ["hi"], null)])));
+
+        await Assert.That(ex!.Message).Contains("did not list every MCP server");
+    }
+
+    [Test]
+    public async Task Hosted_engine_reads_the_operators_kcap_config_and_daemons() {
+        await using var rig = new Rig();
+        await using var rt = await Launch(rig, Config(), Ctx());
+
+        var env = rig.Starts.Single().Env;
+
+        await Assert.That(env[ConfigRoot.ConfigDirEnvVar]).IsEqualTo(OperatorConfig.Directory);
+        await Assert.That(env[DaemonStore.DaemonsDirEnvVar]).IsEqualTo(Daemons.Store.Directory);
+        await Assert.That(env[HostedAgent.SkipVar]).IsEqualTo("1");
+    }
+
+    [Test]
+    public async Task Reviewer_engine_keeps_its_config_root_inside_its_home() {
+        await using var rig = new Rig();
+        await using var rt = await Launch(rig, Config(), Ctx(isReviewFlow: true));
+
+        var start = rig.Starts.Single();
+
+        await Assert.That(start.Env[ConfigRoot.ConfigDirEnvVar]).IsEqualTo(ConfigRoot.UnderHome(start.Home).Directory);
     }
 
     [Test]

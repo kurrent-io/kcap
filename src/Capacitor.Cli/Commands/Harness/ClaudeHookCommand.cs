@@ -297,19 +297,38 @@ public sealed class ClaudeHookCommand(
             if (evt.Open is { } mode) await spans.OpenAsync(evt.SessionId, evt.Dir, mode, budget.Remaining, drain: false);
             else await spans.CloseAsync(evt.SessionId, budget.Remaining);
 
+            // After the open: a baseline missed now cannot be taken once the turn edits, while a watcher
+            // this prompt runs out of time for is started by the next one.
+            if (evt.Open is WorkspaceOpen.Turn) await EnsurePromptWatcherAsync(evt, body, budget);
+
             return 0;
         } catch {
             return 0;
         }
     }
 
+    /// <summary>Starts the session's watcher when none records it. A SessionStart the host cancels before
+    /// it reaches its watcher leaves the session unrecorded, and the prompt is the next hook to see it.
+    /// A watcher whose process is up, even one gone quiet, is left to the turn's Stop: reaping it can
+    /// outlast the prompt's budget, and a cancel between the stop and the respawn leaves no watcher.</summary>
+    async Task EnsurePromptWatcherAsync(ClaudeWorkspaceSpanEvent evt, string body, HookBudget budget) {
+        if (ClaudeHelperRun.IsHelperRun(evt.SessionId, evt.Dir) || watchers.PidAlive(evt.SessionId)) return;
+
+        try {
+            if (JsonNode.Parse(body)?["transcript_path"]?.GetValue<string>() is not { Length: > 0 } transcriptPath) return;
+
+            await watchers.EnsureWatcherRunning(evt.SessionId, transcriptPath, agentId: null, cwd: evt.Dir, handOffWithin: budget.Remaining);
+        } catch { /* fail-open: the next prompt tries again */ }
+        HookTiming.Mark("watcher");
+    }
+
     /// <summary>
-    /// <c>kcap hook --claude --task-list</c>: a synchronous PostToolUse on Claude's own task tools, on
-    /// writes that may touch a workflow ledger, on subagent dispatches, and on the kcap-plans writes.
-    /// While the session has written no kcap plan tasks it reminds the agent to keep them, once when the
-    /// list or ledger is started and once when a task is first recorded finished; once it has, each
-    /// ledger line or dispatch the plan's last reported state lags is pointed out once. Local only: it
-    /// blocks the agent's tool call, so it never waits on the server.
+    /// <c>kcap hook --claude --task-list</c>: a synchronous PostToolUse on writes that may touch a workflow
+    /// ledger, on subagent dispatches, and on the kcap-plans writes. While the session has written no kcap
+    /// plan tasks a ledger write reminds the agent to keep them, once when the ledger is started and once
+    /// when a task is first recorded finished; once it has, each ledger line or dispatch the plan's last
+    /// reported state lags is pointed out once. Local only: it blocks the agent's tool call, so it never
+    /// waits on the server.
     /// </summary>
     public async Task<int> HandleTaskList(TextReader stdin, TextWriter? stdout = null) {
         try {

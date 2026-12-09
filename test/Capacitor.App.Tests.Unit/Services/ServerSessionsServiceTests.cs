@@ -127,7 +127,7 @@ public class ServerSessionsServiceTests {
     }
 
     static RepoSessionDto Row(string id, string status = "ended", string owner = "me", DateTimeOffset? lastActivity = null) => new() {
-        SessionId = id, Status = status, AccessLevel = "full", Vendor = "claude", Title = id,
+        SessionId = id, Status = status, Vendor = "claude", Title = id,
         Owner = new() { UserId = owner, DisplayName = owner },
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = lastActivity ?? DateTimeOffset.UnixEpoch,
         EndedAt = status == "ended" ? DateTimeOffset.UnixEpoch : null,

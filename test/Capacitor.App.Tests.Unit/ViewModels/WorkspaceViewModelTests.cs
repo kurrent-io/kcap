@@ -1143,14 +1143,14 @@ public class WorkspaceViewModelTests {
 
     /// The rail reads a session's running commands from here; the subagent beside it is left
     /// out, since the daemon already counts that one. A closed workspace hands its feed and runs on, so the
-    /// count carries on without the transcript being read again. The header reads them too, so a finished
-    /// turn with a command still running is Working there as well.
+    /// count carries on without the transcript being read again. A finished turn with a command still
+    /// running is Idle in the header and on the rail, and both name the command.
     [Test]
     [Arguments("command")]
     [Arguments("session")]
     [Arguments("removed")]
     [NotInParallel("AvaloniaSession")]
-    public async Task Running_background_commands_remain_working_after_navigation_and_settle_when_finished(string finish) {
+    public async Task Running_background_commands_stay_counted_after_navigation_and_clear_when_finished(string finish) {
         await RunOnUiAsync(async () => {
             var daemon = new FakeDaemonClientService();
             using var directory = new FakeAgentDirectory();
@@ -1175,7 +1175,7 @@ public class WorkspaceViewModelTests {
             await (vm.Chat!.PendingReadForTesting ?? Task.CompletedTask);
 
             await Assert.That(latest.GetValueOrDefault("local:a1").Commands).IsEqualTo(1);
-            await Assert.That(vm.Chat.AgentStatus.Kind).IsEqualTo(AgentStatusKind.Working);
+            await Assert.That(vm.Chat.AgentStatus.Kind).IsEqualTo(AgentStatusKind.Idle);
             await Assert.That(vm.Chat.AgentStatus.Tip).Contains("1 command running");
             selected.OnNext("another-agent");
             // Blanked in place, same length: a monitor that carries on from the chat's feed reads none of it,
@@ -1184,8 +1184,8 @@ public class WorkspaceViewModelTests {
             await vm.TeardownAsync();
             await (monitor!.PendingReadForTesting ?? Task.CompletedTask);
             await Assert.That(latest.GetValueOrDefault("local:a1").Commands).IsEqualTo(1);
-            await Assert.That(railRow.Status.Kind).IsEqualTo(AgentStatusKind.Working);
-            await Assert.That(railRow.Status.Pulses).IsTrue();
+            await Assert.That(railRow.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(railRow.RunningCommandsTip).IsEqualTo("1 command running");
 
             if (finish == "session") daemon.Agents.AddOrUpdate(daemon.Agents.Lookup("a1").Value with { Status = "Completed" });
             else if (finish == "removed") daemon.Agents.RemoveKey("a1");
@@ -1193,7 +1193,7 @@ public class WorkspaceViewModelTests {
             time.Advance(ChatTabViewModel.PollInterval);
             await WaitUntilAsync(() => !latest.ContainsKey("local:a1"), what: "background command completion");
             await Assert.That(latest.ContainsKey("local:a1")).IsFalse();
-            await Assert.That(railRow.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(railRow.HasRunningCommands).IsFalse();
         });
     }
 
@@ -1237,26 +1237,24 @@ public class WorkspaceViewModelTests {
     /// workspace closes, until the subagent ends.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task A_paused_subagent_keeps_the_chat_and_the_rail_working_after_navigation() {
+    public async Task A_paused_subagent_stays_counted_in_the_chat_and_the_rail_after_navigation() {
         string[] transcript = [AgentCallLine, AgentLaunchLine,
             Notification("s1", "toolu_A", "Agent is waiting on its own background work").TrimEnd()];
         await OnTrackedRail(transcript, async rail => {
             await Assert.That(rail.Latest().GetValueOrDefault("local:a1")).IsEqualTo(new RunningWork(0, 1));
-            await Assert.That(rail.Vm.Chat!.AgentStatus.Kind).IsEqualTo(AgentStatusKind.Working);
+            await Assert.That(rail.Vm.Chat!.AgentStatus.Kind).IsEqualTo(AgentStatusKind.Idle);
             await Assert.That(rail.Vm.Chat.AgentStatus.Tip).Contains("1 subagent running");
-            await Assert.That(rail.Row.Status.Kind).IsEqualTo(AgentStatusKind.Working);
-            await Assert.That(rail.Row.Meta).EndsWith(" · 1 subagent");
+            await Assert.That(rail.Row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
+            await Assert.That(rail.Row.RunningSubagentsTip).IsEqualTo("1 subagent running");
 
             await rail.Vm.TeardownAsync();
             await (rail.Monitor().PendingReadForTesting ?? Task.CompletedTask);
-            await Assert.That(rail.Row.Status.Kind).IsEqualTo(AgentStatusKind.Working);
-            await Assert.That(rail.Row.Meta).EndsWith(" · 1 subagent");
+            await Assert.That(rail.Row.RunningSubagentsTip).IsEqualTo("1 subagent running");
 
             File.AppendAllText(rail.Path, Notification("s1", "toolu_A", "done"));
             rail.Time.Advance(ChatTabViewModel.PollInterval);
             await WaitUntilAsync(() => !rail.Latest().ContainsKey("local:a1"), what: "subagent completion");
-            await Assert.That(rail.Row.Status.Kind).IsEqualTo(AgentStatusKind.Idle);
-            await Assert.That(rail.Row.Meta).DoesNotContain("subagent");
+            await Assert.That(rail.Row.HasRunningSubagents).IsFalse();
         });
     }
 

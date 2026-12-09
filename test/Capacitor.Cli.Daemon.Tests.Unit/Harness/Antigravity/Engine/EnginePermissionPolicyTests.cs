@@ -47,6 +47,7 @@ public class EnginePermissionPolicyTests {
 
     [Test]
     public async Task Reviewer_schema_read_through_a_symlink_out_of_the_server_dir_is_denied() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var home = new TempDir("eppol");
         var outside = home.CreateFile("outside.json", "{}");
         var dir     = home.CreateDir(".gemini", "antigravity-ide", "mcp", "kcap-flow-result");
@@ -60,6 +61,7 @@ public class EnginePermissionPolicyTests {
 
     [Test]
     public async Task Reviewer_schema_directory_linked_out_of_the_home_is_not_read() {
+        Skip.When(OperatingSystem.IsWindows(), "symlinks need a privilege on Windows");
         using var home    = new TempDir("eppol");
         using var outside = new TempDir("eppol-out");
         outside.CreateFile("submit_review_result.json", "{}");

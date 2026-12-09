@@ -1,3 +1,4 @@
+using System.Reactive.Disposables;
 using System.Text.Json;
 using Capacitor.App.Services;
 using Capacitor.Cli.Core;
@@ -10,7 +11,58 @@ namespace Capacitor.App.ViewModels;
 /// more slowly still.
 internal sealed class RemoteSubagentFeed(
         string sessionId, string agentId, string vendor, SubagentEventsReader read, Func<bool> running,
-        TimeProvider time, Action<string> log) : IChatTranscriptFeed {
+        TimeProvider time, Action<string> log, IObservable<SessionAccessState>? access = null,
+        Func<bool>? isCurrentSession = null, Func<int>? account = null) : IChatTranscriptFeed {
+    readonly Lock _copyLock = new();
+    /// The signed-in account the loaded rows were admitted under; another account cannot copy or navigate them.
+    int? _admittedAccount;
+    /// Set until a read from the start under the current account replaces rows another account loaded.
+    bool _replay;
+    readonly SingleAssignmentDisposable _accessSubscription = new();
+    int _observingAccess;
+    int _copyRevision;
+    bool _parentDenied;
+    /// The server refused this subagent to the reader, as opposed to a read that failed.
+    bool _refused;
+    bool _copyAllowed;
+
+    internal bool ReadingAccessRevoked { get { lock (_copyLock) return _parentDenied || _refused || !(isCurrentSession?.Invoke() ?? true); } }
+
+    internal bool CanCopy(int revision) {
+        lock (_copyLock)
+            return _copyAllowed && revision == _copyRevision && (isCurrentSession?.Invoke() ?? true)
+                && _admittedAccount == account?.Invoke();
+    }
+
+    void ObserveAccess() {
+        if (access is null || Interlocked.Exchange(ref _observingAccess, 1) != 0) return;
+        _accessSubscription.Disposable = access.Subscribe(state => {
+            lock (_copyLock) {
+                _parentDenied = state == SessionAccessState.Denied
+                    || _parentDenied && state != SessionAccessState.Established;
+                if (_parentDenied) DenyCopyLocked();
+            }
+        });
+    }
+
+    void DenyCopy() {
+        lock (_copyLock) DenyCopyLocked();
+    }
+
+    void DenyCopyLocked() {
+        _copyAllowed = false;
+        _copyRevision++;
+    }
+
+    int? AdmitCopy(int revision, int? readAs) {
+        lock (_copyLock) {
+            if (_accessSubscription.IsDisposed || _parentDenied || revision != _copyRevision) return null;
+            _refused = false;
+            _copyAllowed = true;
+            _admittedAccount = readAs;
+            return revision;
+        }
+    }
     internal static readonly TimeSpan PollInterval = TimeSpan.FromSeconds(2);
     /// Once its subagent has ended the feed still looks now and then: nothing bounds how long its last
     /// events can trail the parent's word that it ended.
@@ -18,7 +70,7 @@ internal sealed class RemoteSubagentFeed(
     const int MaxPagesPerRead = 20;
 
     readonly IChatDisplayRules? _rules = TranscriptChat.SubagentRulesFor(vendor);
-    readonly ScheduledPrompts _scheduled = new();
+    ScheduledPrompts _scheduled = new();
     readonly CancellationTokenSource _lifetime = new();
     /// The server's `from` counts the events already received, not an event number: a stream whose oldest
     /// events have aged out starts above zero.
@@ -41,6 +93,7 @@ internal sealed class RemoteSubagentFeed(
         CancellationToken token;
         try { token = _lifetime.Token; } catch (ObjectDisposedException) { return new(FeedStatus.Ok, []); }
         if (token.IsCancellationRequested) return new(FeedStatus.Ok, []);
+        ObserveAccess();
         var now = time.GetUtcNow();
         if (_fetchedAt is { } last && now - last < (_complete ? EndedPollInterval : PollInterval)) return _standing;
         _fetchedAt = now;
@@ -52,22 +105,53 @@ internal sealed class RemoteSubagentFeed(
     FeedRead Fetch(CancellationToken token) {
         // Read before fetching: a subagent that ended before this fetch began is complete once it lands.
         var ended = !running();
+        // Taken with the revision: an account change during the fetch leaves its page under the account it began with.
+        var readAs = account?.Invoke();
+        int revision;
+        lock (_copyLock) {
+            // Rows another account loaded are not this one's to copy, so the stream is read again from the start
+            // and replaces them.
+            if (!_replay && _admittedAccount is { } loadedAs && loadedAs != readAs && _lastEvent >= 0) {
+                _replay = true;
+                _readsSinceEnded = 0;
+                _complete = false;
+                DenyCopyLocked();
+            }
+            revision = _copyRevision;
+        }
+        if (_replay) Rewind();
+        var status = _replay ? FeedStatus.Reset : FeedStatus.Ok;
+        int? admitted = null;
         var lines = new List<ProjectedLine>();
         try {
             for (var page = 0; page < MaxPagesPerRead; page++) {
                 var fetch = read(sessionId, agentId, _next, token).GetAwaiter().GetResult();
                 // The server admits the route once its subagent row projects, which can trail the start record.
                 if (fetch.NotFound) {
+                    DenyCopy();
                     // An ended subagent the server still cannot find counts toward completion, so its polls slow down.
                     if (ended) Settle(ended);
+                    if (_replay) return new(FeedStatus.Ok, []);
+                    KeepUnadmitted(lines, admitted: null);
                     return new(lines.Count > 0 || !ended ? FeedStatus.Ok : FeedStatus.Missing, lines);
                 }
-                if (fetch.Unauthorized) return Failed(lines, "not authorized to read this subagent");
+                if (fetch.Unauthorized) {
+                    lock (_copyLock) {
+                        _refused = true;
+                        DenyCopyLocked();
+                    }
+                    if (_replay) lines.Clear();
+                    KeepUnadmitted(lines, admitted: null);
+                    return Failed(lines, "not authorized to read this subagent");
+                }
                 if (fetch.Page is not { } dto) {
                     if (fetch.Failure is { } why && why != _loggedFailure) log($"subagent read: {why}");
                     _loggedFailure = fetch.Failure;
-                    return Failed(lines, fetch.Failure is null ? "could not reach the server" : "could not read this subagent");
+                    if (_replay) lines.Clear();
+                    KeepUnadmitted(lines, admitted);
+                    return Failed(lines, fetch.Failure is null ? "could not reach the server" : "could not read this subagent", admitted);
                 }
+                admitted = AdmitCopy(revision, readAs);
                 _loggedFailure = null;
                 var from = _next;
                 var received = 0;
@@ -90,9 +174,26 @@ internal sealed class RemoteSubagentFeed(
             return new(FeedStatus.Ok, []);
         } catch (Exception ex) {
             log($"subagent read: {ex.Message}");
-            return Failed(lines, "could not read this subagent");
+            if (_replay) lines.Clear();
+            KeepUnadmitted(lines, admitted);
+            return Failed(lines, "could not read this subagent", admitted);
         }
-        return new(FeedStatus.Ok, lines);
+        // Only an admitted page ends a replay; rows shown without one are replaced by the next read that is.
+        _replay = admitted is null && (_replay || lines.Count > 0);
+        return new(status, lines) { CopyRevision = admitted };
+    }
+
+    // Rows that reach the chat without an admitted grant must not become copyable under a later one.
+    void KeepUnadmitted(List<ProjectedLine> lines, int? admitted) {
+        if (lines.Count > 0 && admitted is null) _replay = true;
+    }
+
+    // A replay that stops short starts over, so the rows it replaces are never followed by part of the stream.
+    void Rewind() {
+        _next = 0;
+        _lastEvent = -1;
+        _position = null;
+        _scheduled = new();
     }
 
     void Settle(bool ended) {
@@ -101,9 +202,9 @@ internal sealed class RemoteSubagentFeed(
     }
 
     // A failure past a page already read keeps that page: the chat drops a failed read's lines, and the
-    // next poll resumes after them.
-    static FeedRead Failed(List<ProjectedLine> lines, string failure) =>
-        lines.Count > 0 ? new(FeedStatus.Ok, lines) : new(FeedStatus.Failed, lines, Failure: failure);
+    // next poll resumes after them. A transient failure keeps the grant that admitted them; a refusal passes none.
+    static FeedRead Failed(List<ProjectedLine> lines, string failure, int? admitted = null) =>
+        lines.Count > 0 ? new(FeedStatus.Ok, lines) { CopyRevision = admitted } : new(FeedStatus.Failed, lines, Failure: failure);
 
     ProjectedLine? Project(string eventType, string json, JsonElement? vendors, long offset, DateTimeOffset? timestamp) {
         var payload = CanonicalEventJson.TryParse(eventType, json);
@@ -118,6 +219,8 @@ internal sealed class RemoteSubagentFeed(
     }
 
     public void Dispose() {
+        _accessSubscription.Dispose();
+        DenyCopy();
         _lifetime.Cancel();
         _lifetime.Dispose();
     }

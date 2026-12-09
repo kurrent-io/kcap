@@ -11,6 +11,16 @@ public static class DaemonNameHolder {
     /// <summary>This machine's name, in the form a daemon name takes.</summary>
     public static string MachineDefault() => DaemonStore.Sanitize(Environment.MachineName);
 
+    /// <summary>The name setup offers a profile that saves none. A daemon already on this machine under
+    /// <see cref="DaemonNameResolver.Default"/> — its service installed, or it running — keeps that name:
+    /// offering the machine's name beside it would install a second daemon for the same profile.</summary>
+    /// <param name="present">Whether a daemon of that name has its service installed or is running here.</param>
+    public static async Task<string> SetupDefaultAsync(Func<string, CancellationToken, Task<bool>>? present, CancellationToken ct) {
+        var runtime = DaemonStore.Sanitize(DaemonNameResolver.Default());
+
+        return present is not null && await present(runtime, ct).ConfigureAwait(false) ? runtime : MachineDefault();
+    }
+
     /// <summary><paramref name="preferred"/> when no other machine holds it, else the first of
     /// <c>preferred-1</c>, <c>preferred-2</c>, … that none does.</summary>
     public static string FirstFree(string preferred, IReadOnlyDictionary<string, DaemonNameHolding> held) {

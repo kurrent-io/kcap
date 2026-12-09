@@ -64,6 +64,13 @@ Options:
   --builtin-embeddings        With --local: embed with the built-in model for
                               search by meaning, downloading it if it is not in
                               place. Needs nothing else installed.
+  --cohere-embeddings         With --local: embed with Cohere for search by
+                              meaning, through the key and endpoint the
+                              background intelligence answer gives Cohere. Not
+                              checked at setup: while Cohere cannot embed, the
+                              server searches by keyword. Refused with an
+                              --intelligence answer other than cohere; asked
+                              about only when --intelligence cohere is given.
   --no-embeddings             With --local: search by keyword only, removing a
                               model an earlier setup configured and deleting a
                               downloaded built-in model, which it reports with the
@@ -99,6 +106,9 @@ Options:
                               refused or unreachable answer never fails setup.
   --intelligence-model <m>    With --intelligence <provider>: the model to run.
                               Without it the server's default runs.
+  --intelligence-base-url <u> With --intelligence cohere: your own Cohere
+                              endpoint instead of the hosted API. The key is
+                              then optional, read only from COHERE_API_KEY.
   --import-outcomes           With --local: imported sessions also get a summary
                               of what each achieved (the default).
                               --no-import-outcomes turns it off.
@@ -115,15 +125,15 @@ Options:
                               (Ctrl+C or SIGTERM) was received, whichever line
                               came last. Takes only --single-user, --yes,
                               --no-update-check, --embedding-model,
-                              --no-embeddings, --builtin-embeddings and
-                              --windows-service, and
-                              without one of the last three chooses as
-                              --no-prompt does. With --discover: the workspace
+                              --no-embeddings, --builtin-embeddings,
+                              --cohere-embeddings and --windows-service, and
+                              without an embedding flag chooses as --no-prompt
+                              does. With --discover: the workspace
                               report.
   --daemon-name <name>        Daemon name. With --no-prompt, a name another
                               machine's daemon holds fails (exit 1); otherwise it is the
                               prompt's suggestion, moved to a free variant if held
-  --steering <on|off>         Answer the terminal steering question. On runs
+  --steering <on|off>         Answer the steering question. On runs
                               `kcap daemon steering on` for this daemon once its
                               service is up, which installs the kcap-steering
                               Claude Code plugin the first time, wherever kcap's
@@ -289,12 +299,14 @@ changes.
   One user on this machine (local)      --single-user           required*
   Install kcap local (local)            --yes                   required*
   Search by meaning (local)             --builtin-embeddings,   chosen**
+                                        --cohere-embeddings,
                                         --embedding-model,
                                         --no-embeddings
   Share usage data (local)              - (kcap config set      not shared,
                                         telemetry on first)     nothing saved
   Who runs background intelligence      --intelligence,         kept; none on
-  (local)                               --intelligence-model    a new install
+  (local)                               --intelligence-model,   a new install
+                                        --intelligence-base-url
   Summarise what imported sessions      --import-outcomes,      the server's
   achieved (local)                      --no-import-outcomes    choice (yes)
   Default visibility                    --default-visibility    the workspace's
@@ -312,8 +324,7 @@ changes.
                                         grok_bot.record true)
   Keep provider API keys                --use-provider-api-key  kept
   Daemon name                           --daemon-name           suggested
-  Turn on terminal steering (not on     --steering              as it stands
-  Windows)
+  Turn on steering (not on Windows)     --steering              as it stands
   Import past sessions                  --skip-import           yes***
   Which projects to import              --skip-import-repo,     every one***
                                         --skip-import-folder
@@ -380,8 +391,9 @@ kcap command and the desktop app; a saved choice is not asked again. A run that
 cannot ask shares nothing and saves no choice; kcap config set telemetry on|off
 changes it later.
 Search by meaning uses Ollama on http://localhost:11434 with mxbai-embed-large
-(1024 dimensions, about 670 MB), pulled if missing, or the built-in model, which
-setup downloads and kcap runs itself. With no embedding flag, an earlier choice
+(1024 dimensions, about 670 MB), pulled if missing, the built-in model, which
+setup downloads and kcap runs itself, or Cohere's embed-v4.0 through the
+background intelligence connection to Cohere. With no embedding flag, an earlier choice
 stands; with none recorded, setup uses Ollama when it is running and the built-in
 model otherwise, asking first unless --no-prompt. When neither is available, or
 the download or pull fails, setup carries on and search works by keyword. A
@@ -448,8 +460,9 @@ on that screen becomes your default visibility, and the Import screen's answer
 runs the import from this machine, so the terminal does not ask either again.
 
 The daemon step asks for a name. It suggests --daemon-name, else
-KCAP_DAEMON_NAME, else the profile's daemon name, else this machine's name;
-when a daemon on another machine of your account holds it, the first free
+KCAP_DAEMON_NAME, else the profile's daemon name, else your username when a
+daemon of that name is already installed or running here, else this machine's
+name; when a daemon on another machine of your account holds it, the first free
 of name-1, name-2, and so on. Setup then installs the daemon as a background
 service and starts it, so it runs after a restart and the service manager
 restarts it if it dies. When the name differs from the one the profile had,
@@ -458,7 +471,7 @@ the machine keeps one daemon; one that belongs to another profile, or whose
 daemon is busy, or any when the new name already had a service, is left in
 place, as it is on Linux, and setup prints the `kcap daemon service uninstall
 --name` command that removes it. With the service up, and kcap's Claude Code
-plugin installed, it then asks whether to turn on terminal steering,
+plugin installed, it then asks whether to turn on steering,
 suggesting steering as it stands (no unless it is on): a yes runs `kcap daemon
 steering on` for this daemon, which installs the kcap-steering Claude Code
 plugin the first time, and a no while it is on runs `kcap daemon steering off`.

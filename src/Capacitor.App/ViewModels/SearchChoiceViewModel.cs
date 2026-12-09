@@ -7,7 +7,8 @@ using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;
 
-/// Keyword search, or search by meaning through the built-in model or Ollama, with an Ollama model choice beneath the latter.
+/// Keyword search, or search by meaning through the built-in model, Ollama or Cohere, with an Ollama model choice beneath
+/// Ollama. Cohere is offered only while background intelligence runs on Cohere, whose connection it embeds through.
 public sealed class SearchChoiceViewModel : ReactiveObject {
     public const string Explainer = "Choose how to find information saved in kcap.";
     public static readonly string BuiltinDetail = BuiltinDetailFor("about 320 MB");
@@ -18,9 +19,10 @@ public sealed class SearchChoiceViewModel : ReactiveObject {
     public const string DefaultLabel = $"{LocalEmbeddingChoice.DefaultModel} (about 670 MB)";
     public const string DefaultDetail = "Downloaded into Ollama if it is not there yet.";
     public const string OllamaDownloadUrl = "https://ollama.com/download";
+    public const string CohereDetail = "Finds related information even when you use different words. Uses Cohere with the key and endpoint background intelligence uses.";
     public const string ModelChangeDetail = "Changing the model rebuilds the search index in the background. Your saved information is kept.";
 
-    enum Mode { Keyword, Builtin, Ollama }
+    enum Mode { Keyword, Builtin, Ollama, Cohere }
 
     readonly Func<CancellationToken, Task<bool>> _ollamaAvailable;
     readonly Func<CancellationToken, Task<bool>> _ollamaInstalled;
@@ -33,6 +35,8 @@ public sealed class SearchChoiceViewModel : ReactiveObject {
     bool _followRecommendation = true;
     bool _recordedOllama;
     bool _recordedBuiltin;
+    bool _recordedCohere;
+    bool _cohereOffered;
     // Null until looked up, and not offered meanwhile: a stack without the model would refuse the flag.
     bool? _builtinOffered;
     long? _builtinBytes;
@@ -65,6 +69,24 @@ public sealed class SearchChoiceViewModel : ReactiveObject {
     public bool UseOllama {
         get => _mode == Mode.Ollama;
         set { if (value && _mode != Mode.Ollama) Pick(Mode.Ollama); }
+    }
+
+    public bool UseCohere {
+        get => _mode == Mode.Cohere;
+        set { if (value && _mode != Mode.Cohere && CohereEnabled) Pick(Mode.Cohere); }
+    }
+
+    /// A recorded Cohere choice stays selectable, so a switch away from it can be undone.
+    public bool CohereEnabled => _cohereOffered || _recordedCohere;
+
+    /// Background intelligence runs on Cohere. A pick it can no longer honour goes back to following the recommendation.
+    public void OfferCohere(bool offered) {
+        _cohereOffered = offered;
+        if (_mode == Mode.Cohere && !CohereEnabled) {
+            _followRecommendation = true;
+            Select(Recommendation);
+        }
+        this.RaisePropertyChanged(nameof(CohereEnabled));
     }
 
     /// Picking a model is a pick of Ollama, so it stops the selection following the recommendation too.
@@ -200,6 +222,7 @@ public sealed class SearchChoiceViewModel : ReactiveObject {
         }),
         Mode.Keyword                => LocalEmbeddingChoice.KeywordOnly,
         Mode.Builtin                => LocalEmbeddingChoice.Builtin,
+        Mode.Cohere                 => LocalEmbeddingChoice.Cohere,
         _                           => UseOther && NamedValid ? new LocalEmbeddingChoice(Named) : LocalEmbeddingChoice.Default,
     };
 
@@ -209,7 +232,9 @@ public sealed class SearchChoiceViewModel : ReactiveObject {
         _followRecommendation = recorded is null;
         _recordedOllama       = recorded?.Model is not null;
         _recordedBuiltin      = recorded?.Provider == LocalEmbeddingProvider.Builtin;
+        _recordedCohere       = recorded?.Provider == LocalEmbeddingProvider.Cohere;
         this.RaisePropertyChanged(nameof(BuiltinEnabled));
+        this.RaisePropertyChanged(nameof(CohereEnabled));
         this.RaisePropertyChanged(nameof(BuiltinStatus));
         switch (recorded) {
             case null:
@@ -219,6 +244,10 @@ public sealed class SearchChoiceViewModel : ReactiveObject {
             case { Provider: LocalEmbeddingProvider.Builtin }:
                 _useOther = false;
                 Select(Mode.Builtin);
+                break;
+            case { Provider: LocalEmbeddingProvider.Cohere }:
+                _useOther = false;
+                Select(Mode.Cohere);
                 break;
             case { Model: null }:
                 Select(Mode.Keyword);
@@ -258,6 +287,7 @@ public sealed class SearchChoiceViewModel : ReactiveObject {
         this.RaisePropertyChanged(nameof(UseKeyword));
         this.RaisePropertyChanged(nameof(UseBuiltin));
         this.RaisePropertyChanged(nameof(UseOllama));
+        this.RaisePropertyChanged(nameof(UseCohere));
         this.RaisePropertyChanged(nameof(UseDefault));
         this.RaisePropertyChanged(nameof(UseOther));
         this.RaisePropertyChanged(nameof(OllamaEnabled));

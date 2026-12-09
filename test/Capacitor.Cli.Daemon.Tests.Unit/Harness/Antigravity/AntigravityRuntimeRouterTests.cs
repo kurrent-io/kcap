@@ -1,3 +1,4 @@
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.Harness.Antigravity;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
@@ -44,6 +45,7 @@ public class AntigravityRuntimeRouterTests {
         var config = new DaemonConfig {
             Name            = "test-daemon",
             Store           = Daemons.Store,
+            ConfigRoot      = ConfigRoot.UnderHome(Tmp.PathTo("operator")),
             Binaries        = TestBinaries.None,
             AntigravityPath = "agy"
         };

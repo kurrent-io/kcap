@@ -380,7 +380,7 @@ public class RemoteSessionViewSmokeTests {
     // ── the ended session's hand-off composer ──────────────────────────────────────────────────
 
     static AgentRow EndedServerRow() => AgentRow.FromServer(new RepoSessionDto {
-        SessionId = "s1", Status = "ended", AccessLevel = "full", Vendor = "claude", Title = "Widgets",
+        SessionId = "s1", Status = "ended", Vendor = "claude", Title = "Widgets",
         Owner = new() { UserId = "u1", DisplayName = "Alexey" }, Branch = "feature/x",
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch.AddHours(1),
         EndedAt = DateTimeOffset.UnixEpoch.AddHours(1),
@@ -390,7 +390,7 @@ public class RemoteSessionViewSmokeTests {
     const string Machine = "machine-1";
 
     static AgentRow ResumableServerRow(string? cwd = null) => AgentRow.FromServer(new RepoSessionDto {
-        SessionId = "s1", Status = "ended", AccessLevel = "full", Vendor = "claude", Title = "Widgets",
+        SessionId = "s1", Status = "ended", Vendor = "claude", Title = "Widgets",
         Owner = new() { UserId = "u1", DisplayName = "Alexey" }, Branch = "feature/x", Cwd = cwd ?? HandoffComposerFixture.Checkout,
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch.AddHours(1),
         EndedAt = DateTimeOffset.UnixEpoch.AddHours(1),
@@ -456,6 +456,28 @@ public class RemoteSessionViewSmokeTests {
         await host.SettleUntilAsync(() => fixture.Launch.Requests.Count == 1, "the launch");
 
         await Assert.That(fixture.Launch.Requests.Single().Resume).IsEqualTo(new ResumeLaunchPayload("s1", HandoffComposerFixture.Checkout));
+    }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
+
+    /// <summary>Each choice explains itself without a pointer: screen readers read it from the button, and Shift+F1
+    /// on the focused button shows it until Escape.</summary>
+    [Test]
+    public Task Resume_and_Hand_off_each_explain_what_they_do_from_the_keyboard() => WithHandoffAsync(async (host, _, view) => {
+        await host.SettleUntilAsync(() => host.Vm.Chat.Handoff!.ResumeOffered, "resume offered");
+
+        foreach (var (name, says) in new[] { ("ResumeButton", "Carry on in this session"), ("HandoffButton", "agent, model and permissions") }) {
+            var button = Named<Button>(view, name);
+            await Assert.That(ControlAutomationPeer.CreatePeerForElement(button).GetHelpText()).Contains(says);
+
+            button.Focus(NavigationMethod.Tab);
+            host.Window.KeyPressQwerty(PhysicalKey.F1, RawInputModifiers.Shift);
+            host.Window.KeyReleaseQwerty(PhysicalKey.F1, RawInputModifiers.Shift);
+            host.Settle();
+            await Assert.That(ToolTip.GetIsOpen(button)).IsTrue();
+
+            host.Window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            host.Settle();
+            await Assert.That(ToolTip.GetIsOpen(button)).IsFalse();
+        }
     }, fixture => fixture.OfferResume(Machine), ResumableServerRow());
 
     const string ManagedWorktree = HandoffComposerFixture.Checkout + "/.capacitor/worktrees/warm-drum";

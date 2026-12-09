@@ -2764,13 +2764,14 @@ sealed class FakeKcapCli : IKcapCli {
         return DiscoverBehavior(vendorFlags);
     }
 
-    public readonly List<(Cli.Core.Setup.Intelligence.IntelligenceAnswer Answer, string? Model, string? Key, bool? ImportOutcomes)> IntelligenceCalls = [];
+    public readonly List<(Cli.Core.Setup.Intelligence.IntelligenceAnswer Answer, string? Model, string? Key, bool? ImportOutcomes, string? BaseUrl)> IntelligenceCalls = [];
     public Func<Cli.Core.Setup.Intelligence.IntelligenceAnswer, Task<Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome>> IntelligenceBehavior =
         answer => Task.FromResult<Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome>(new Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome.Applied(
             new(answer.Mode, answer.Harness, answer.Vendor?.Id, true, 200, answer.Mode == "none" ? [] : ["titles", "outcomes"])));
     public Task<Cli.Core.Setup.Intelligence.IntelligenceSetupOutcome> LocalIntelligenceAsync(
-            Cli.Core.Setup.Intelligence.IntelligenceAnswer answer, string? model, string? apiKey, bool? importOutcomes, CancellationToken ct) {
-        IntelligenceCalls.Add((answer, model, apiKey, importOutcomes));
+            Cli.Core.Setup.Intelligence.IntelligenceAnswer answer, string? model, string? apiKey, string? baseUrl, bool? importOutcomes,
+            CancellationToken ct) {
+        IntelligenceCalls.Add((answer, model, apiKey, importOutcomes, baseUrl));
         return IntelligenceBehavior(answer);
     }
 

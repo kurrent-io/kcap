@@ -135,6 +135,29 @@ internal sealed class LocalSetupArgsTests {
         var (builtin, builtinError) = LocalSetupArgs.Parse(["setup", "--local", "--json", "--builtin-embeddings"], kcapUrlEnv: null);
         await Assert.That(builtinError).IsNull();
         await Assert.That(builtin!.Embeddings).IsEqualTo(new LocalEmbeddingAnswer.Builtin());
+
+        var (cohere, cohereError) = LocalSetupArgs.Parse(["setup", "--local", "--json", "--cohere-embeddings"], kcapUrlEnv: null);
+        await Assert.That(cohereError).IsNull();
+        await Assert.That(cohere!.Embeddings).IsEqualTo(new LocalEmbeddingAnswer.Cohere());
+    }
+
+    /// <summary>Cohere embeds through the Cohere connection, so it is refused beside an answer that sets up another one.</summary>
+    [Test]
+    [Arguments("cohere", null)]
+    [Arguments("openai", "needs --intelligence cohere, not openai")]
+    [Arguments("claude", "needs --intelligence cohere, not claude")]
+    [Arguments("none", "needs --intelligence cohere, not none")]
+    public async Task Cohere_embeddings_go_only_with_a_cohere_intelligence_answer(string intelligence, string? refusal) {
+        var (parsed, error) = LocalSetupArgs.Parse(
+            ["setup", "--local", "--cohere-embeddings", "--intelligence", intelligence], kcapUrlEnv: null, variable: _ => "key");
+
+        if (refusal is null) {
+            await Assert.That(error).IsNull();
+            await Assert.That(parsed!.Embeddings).IsEqualTo(new LocalEmbeddingAnswer.Cohere());
+        } else {
+            await Assert.That(parsed).IsNull();
+            await Assert.That(error).Contains(refusal);
+        }
     }
 
     [Test]
@@ -177,6 +200,8 @@ internal sealed class LocalSetupArgsTests {
     [Arguments("--no-embeddings", "--embedding-model", "mxbai-embed-large")]
     [Arguments("--builtin-embeddings", "--embedding-model", "mxbai-embed-large")]
     [Arguments("--builtin-embeddings", "--no-embeddings")]
+    [Arguments("--cohere-embeddings", "--builtin-embeddings")]
+    [Arguments("--cohere-embeddings", "--embedding-model", "mxbai-embed-large")]
     public async Task Two_embedding_answers_contradict_each_other(params string[] flags) {
         var (parsed, error) = LocalSetupArgs.Parse(["setup", "--local", .. flags], kcapUrlEnv: null);
 
@@ -237,11 +262,36 @@ internal sealed class LocalSetupArgsTests {
     [Arguments(new[] { "--intelligence", "claude", "--intelligence-model", "x" }, "--intelligence-model is for a provider")]
     [Arguments(new[] { "--intelligence", "claude", "--import-outcomes", "--no-import-outcomes" }, "contradict")]
     [Arguments(new[] { "--intelligence", "anthropic" }, "ANTHROPIC_API_KEY")]
+    [Arguments(new[] { "--intelligence", "openai", "--intelligence-base-url", "https://x.internal" }, "runs on your own endpoint: cohere")]
+    [Arguments(new[] { "--intelligence-base-url", "https://x.internal" }, "runs on your own endpoint: cohere")]
+    [Arguments(new[] { "--intelligence", "cohere", "--intelligence-base-url" }, "--intelligence-base-url needs the endpoint's URL")]
+    [Arguments(new[] { "--intelligence", "cohere", "--intelligence-base-url=" }, "--intelligence-base-url needs the endpoint's URL")]
+    [Arguments(new[] { "--intelligence", "cohere", "--intelligence-base-url", "  " }, "--intelligence-base-url needs the endpoint's URL")]
     public async Task Intelligence_flags_that_cannot_work_are_refused(string[] flags, string reason) {
         var (parsed, error) = LocalSetupArgs.Parse(["setup", "--local", "--no-prompt", .. flags], kcapUrlEnv: null, variable: _ => null);
 
         await Assert.That(parsed).IsNull();
         await Assert.That(error).Contains(reason);
+    }
+
+    /// <summary>An on-premises Cohere authenticates at its network boundary, so a run that cannot ask needs no key</summary>
+    [Test]
+    public async Task A_blank_model_leaves_the_provider_default() {
+        var (parsed, error) = LocalSetupArgs.Parse(
+            ["setup", "--local", "--no-prompt", "--intelligence", "openai", "--intelligence-model", ""], kcapUrlEnv: null, variable: _ => "sk");
+
+        await Assert.That(error).IsNull();
+        await Assert.That(parsed).IsNotNull();
+    }
+
+    [Test]
+    public async Task Cohere_on_its_own_endpoint_needs_no_key_where_setup_cannot_ask() {
+        var (parsed, error) = LocalSetupArgs.Parse(
+            ["setup", "--local", "--no-prompt", "--intelligence", "cohere", "--intelligence-base-url=https://cohere.internal"],
+            kcapUrlEnv: null, variable: _ => null);
+
+        await Assert.That(error).IsNull();
+        await Assert.That(parsed!.IntelligenceBaseUrl).IsEqualTo("https://cohere.internal");
     }
 
     [Test]

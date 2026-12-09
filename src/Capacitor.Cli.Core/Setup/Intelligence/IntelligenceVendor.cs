@@ -7,11 +7,12 @@ namespace Capacitor.Cli.Core.Setup.Intelligence;
 /// <param name="DefaultModel">The server's own default for its evals, offered as the model to run.</param>
 /// <param name="ServerHasDefault">False where the server has no default model for some feature, so a model must be
 /// sent.</param>
-public sealed record IntelligenceVendor(string Id, string Label, string KeyVariable, string DefaultModel, bool ServerHasDefault) {
+/// <param name="OnPremises">The vendor also runs on the user's own endpoint, where the key is optional.</param>
+public sealed record IntelligenceVendor(string Id, string Label, string KeyVariable, string DefaultModel, bool ServerHasDefault, bool OnPremises = false) {
     public static readonly IntelligenceVendor Anthropic  = new("anthropic", "Anthropic", "ANTHROPIC_API_KEY", "claude-sonnet-4-6", true);
     public static readonly IntelligenceVendor OpenAI     = new("openai", "OpenAI", "OPENAI_API_KEY", "gpt-6-luna", false);
     public static readonly IntelligenceVendor OpenRouter = new("openrouter", "OpenRouter", "OPENROUTER_API_KEY", "google/gemini-2.5-flash", true);
-    public static readonly IntelligenceVendor Cohere     = new("cohere", "Cohere", "COHERE_API_KEY", "command-a-03-2025", true);
+    public static readonly IntelligenceVendor Cohere     = new("cohere", "Cohere", "COHERE_API_KEY", "command-a-03-2025", true, OnPremises: true);
 
     public static IReadOnlyList<IntelligenceVendor> All { get; } = [Anthropic, OpenAI, OpenRouter, Cohere];
 }

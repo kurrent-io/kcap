@@ -367,6 +367,11 @@ public partial class MainWindow : ReactiveWindow<MainWindowViewModel> {
         }
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.F3), Command = new UnlessTerminalFocused(this, next) });
         KeyBindings.Add(new KeyBinding { Gesture = new KeyGesture(Key.F3, KeyModifiers.Shift), Command = new UnlessTerminalFocused(this, previous) });
+        // The turn navigator's outline: ⌘⇧O, or Ctrl+Shift+O unless a terminal has focus.
+        var outline = ReactiveCommand.Create(() => FindTarget()?.OpenTurnOutline());
+        KeyBindings.Add(ShortcutLabels.UsesCommandKey
+            ? new KeyBinding { Gesture = new KeyGesture(Key.O, KeyModifiers.Meta | KeyModifiers.Shift), Command = outline }
+            : new KeyBinding { Gesture = new KeyGesture(Key.O, KeyModifiers.Control | KeyModifiers.Shift), Command = new UnlessTerminalFocused(this, outline) });
     }
 
     /// The chat holding focus, else the first one showing: a subagent pane opens beside its parent's.

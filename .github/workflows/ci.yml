@@ -71,10 +71,12 @@ jobs:
     needs: changes
     if: needs.changes.outputs.scope == 'code'
     # A leg naming a runner-var runs on the label in that repository variable while it is set, so moving
-    # it between GitHub, GetMac and self-hosted runners needs no commit. A fork's PR always gets
+    # it between GitHub, GetMac and self-hosted runners needs no commit. A queue-runner-var does the same
+    # for merge-queue runs only, so merges can keep a pool of their own. A fork's PR always gets
     # matrix.os: its code must never reach a self-hosted runner.
     runs-on: >-
-      ${{ matrix.runner-var && vars[matrix.runner-var]
+      ${{ github.event_name == 'merge_group' && matrix.queue-runner-var && vars[matrix.queue-runner-var]
+          || matrix.runner-var && vars[matrix.runner-var]
           && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
           && vars[matrix.runner-var] || matrix.os }}
     # About 1.4x the longest observed leg (Windows, 28m); this only has to catch a wedge, and GitHub's
@@ -89,8 +91,9 @@ jobs:
           # nothing is compiled per OS, so a third full analysis on the metered macOS runner finds nothing new.
           - { leg: ubuntu-latest, os: ubuntu-latest,  shard: all, modules: 3, tests: 4, build: all,       analyzers: true }
           # `daemon-lane` gives the Daemon suite, the leg's critical path, one module slot from the start
-          # instead of whenever the scheduler reaches it.
-          - { leg: macos,         os: macos-latest,   runner-var: MACOS_RUNNER, shard: all, modules: 3, tests: 4, build: selection, analyzers: false, daemon-lane: true }
+          # instead of whenever the scheduler reaches it. `queue-tested` skips the build and tests on a
+          # push to main: the merge queue ran them on that same commit, and macOS runners are scarce.
+          - { leg: macos,         os: macos-latest,   runner-var: MACOS_RUNNER, queue-runner-var: MACOS_QUEUE_RUNNER, shard: all, modules: 3, tests: 4, build: selection, analyzers: false, daemon-lane: true, queue-tested: true }
           # Narrower: at three-by-four this leg spent a 20s service-readiness budget and a 1s
           # memory-fetch budget inside the code under test with nothing actually slow.
           # Split in two because at two modules the Windows test step took the sum of every suite
@@ -112,8 +115,13 @@ jobs:
           SHARD: ${{ matrix.shard }}
           DAEMON_LANE: ${{ matrix.daemon-lane == true }}
           DAEMON: test/Capacitor.Cli.Daemon.Tests.Unit/Capacitor.Cli.Daemon.Tests.Unit.csproj
+          QUEUE_TESTED: ${{ matrix.queue-tested == true && github.event_name == 'push' && github.ref == 'refs/heads/main' }}
         run: |
           set -euo pipefail
+          if [ "$QUEUE_TESTED" = true ]; then
+            echo 'Build and tests skipped: the merge queue ran them on this commit.' >> "$GITHUB_STEP_SUMMARY"
+            echo "solution=" >> "$GITHUB_OUTPUT"; exit 0
+          fi
           if [ "$PROJECTS" = all ]; then
             if [ "$SHARD" = all ] && [ "$DAEMON_LANE" != true ]; then
               echo "solution=Capacitor.slnx" >> "$GITHUB_OUTPUT"; exit 0

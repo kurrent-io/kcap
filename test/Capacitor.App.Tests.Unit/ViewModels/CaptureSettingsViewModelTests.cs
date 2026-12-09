@@ -46,6 +46,50 @@ public class CaptureSettingsViewModelTests {
         await Assert.That(new SettingsProfileStore(Config.Root, "other", "https://other.example").LoadProfile().DefaultVisibility).IsEqualTo("org_public");
     });
 
+    /// <summary>A managed audience and list are locked: changing the audience is no edit, a managed list the page
+    /// would reject does not block a save, and the save leaves the user's own values for managed fields on disk.</summary>
+    [Test]
+    public Task Managed_fields_are_locked_and_a_save_keeps_the_users_own_values() => AvaloniaSession.RunOnUiAsync(async () => {
+        var store = Seed();
+        await store.SaveCaptureAsync(new Profile { DefaultVisibility = "private", AllowedRepos = ["me/own"] }, CancellationToken.None);
+        Config.Manage("""{"profiles":{"work":{"default_visibility":"project","allowed_repos":["corp/app","corp/app","not a repo"]}}}""");
+        using var vm = new CaptureSettingsViewModel(store);
+
+        await Assert.That(vm.VisibilityManaged).IsTrue();
+        await Assert.That(vm.VisibilityChangeable).IsFalse();
+        await Assert.That(vm.RepositoriesManaged).IsTrue();
+        await Assert.That(vm.FoldersManaged).IsFalse();
+        await Assert.That(vm.Visibility).IsEqualTo("project");
+        await Assert.That(vm.AllowedRepos).IsEqualTo("corp/app\ncorp/app\nnot a repo");
+
+        vm.Visibility = "public";
+        await Assert.That(vm.HasChanges).IsFalse();
+
+        vm.ExcludedPaths = "~/secret";
+        await vm.SaveAsync();
+        await Assert.That(vm.Saved).IsTrue();
+        var onDisk = ConfigMutator.LoadPure(AppConfig.GetConfigPath(Config.Root)).Profiles["work"];
+        await Assert.That(onDisk.DefaultVisibility).IsEqualTo("private");
+        await Assert.That(onDisk.AllowedRepos).IsEquivalentTo(new[] { "me/own" });
+        await Assert.That(onDisk.ExcludedPaths).IsEquivalentTo(new[] { "~/secret" });
+    });
+
+    /// <summary>Management removed while the page is open still never saves what a locked field displayed.</summary>
+    [Test]
+    public Task A_field_locked_at_open_is_not_saved_after_management_goes() => AvaloniaSession.RunOnUiAsync(async () => {
+        var store = Seed();
+        await store.SaveCaptureAsync(new Profile { DefaultVisibility = "private", AllowedRepos = ["me/own"] }, CancellationToken.None);
+        Config.Manage("""{"profiles":{"work":{"allowed_repos":["corp/app"]}}}""");
+        using var vm = new CaptureSettingsViewModel(store);
+        File.Delete(Config.PathTo("system", ManagedSource.FileName));
+
+        vm.ExcludedPaths = "~/secret";
+        await vm.SaveAsync();
+
+        await Assert.That(vm.Saved).IsTrue();
+        await Assert.That(store.LoadProfile().AllowedRepos).IsEquivalentTo(new[] { "me/own" });
+    });
+
     /// Save writes normalised lines, so reformatting a list without changing its entries is not an edit.
     [Test]
     public Task Save_is_enabled_only_while_the_page_differs_from_the_profile() => AvaloniaSession.RunOnUiAsync(async () => {

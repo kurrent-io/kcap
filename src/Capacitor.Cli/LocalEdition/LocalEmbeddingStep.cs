@@ -30,6 +30,9 @@ static class LocalEmbeddingStep {
             case LocalEmbeddingAnswer.Builtin:
                 return await BuiltinAsync(models, manifest, current, progress, ct);
 
+            case LocalEmbeddingAnswer.Cohere:
+                return Cohere(current, progress);
+
             case LocalEmbeddingAnswer.Ollama { Model: { } named }:
                 return await OllamaAsync(ollama, named, current, null, progress, ct);
         }
@@ -42,6 +45,9 @@ static class LocalEmbeddingStep {
 
             case LocalEmbeddingProvider.Builtin when answer is LocalEmbeddingAnswer.Default:
                 return await BuiltinAsync(models, manifest, current, progress, ct);
+
+            case LocalEmbeddingProvider.Cohere when answer is LocalEmbeddingAnswer.Default:
+                return Cohere(current, progress);
 
             case LocalEmbeddingProvider.Ollama:
                 return await OllamaAsync(ollama, null, current, null, progress, ct);
@@ -70,6 +76,13 @@ static class LocalEmbeddingStep {
         }
 
         return LocalEmbeddingSetting.Builtin(manifest.ModelSet);
+    }
+
+    static LocalEmbeddingSetting? Cohere(LocalEmbeddingSetting? current, IProgress<LocalInstallEvent> progress) {
+        if (current is not { Provider: LocalEmbeddingProvider.Cohere }) return LocalEmbeddingSetting.Cohere;
+
+        progress.Report(new LocalInstallEvent.EmbeddingCohereConfigured());
+        return null;
     }
 
     /// <summary>Downloads <paramref name="manifest"/>'s model set unless it is already in place and verifies.</summary>
@@ -153,16 +166,22 @@ static class LocalEmbeddingStep {
             return;
         }
 
+        if (setting.Provider == LocalEmbeddingProvider.Cohere) {
+            progress.Report(new LocalInstallEvent.EmbeddingCohereConfigured(
+                previous is { Provider: LocalEmbeddingProvider.Builtin } ? "the built-in model" : previous?.Model));
+            return;
+        }
+
         if (setting.Model is not { } model) return;
 
         progress.Report(new LocalInstallEvent.EmbeddingsConfigured(model, previous?.Model is { } old && old != model ? old : null));
     }
 
-    /// <summary>The setting chooses keyword search or Ollama outright and its unit is written, so a model set on disk
+    /// <summary>The setting chooses keyword search, Ollama or Cohere outright and its unit is written, so a model set on disk
     /// serves nothing. No setting, a pending one, or a provider this release does not know proves nothing about what the
     /// unit serves.</summary>
     public static bool ModelsUnused(LocalEmbeddingSetting? setting) =>
-        setting is { Pending: false, Provider: LocalEmbeddingProvider.None or LocalEmbeddingProvider.Ollama };
+        setting is { Pending: false, Provider: LocalEmbeddingProvider.None or LocalEmbeddingProvider.Ollama or LocalEmbeddingProvider.Cohere };
 
     /// <summary>Deletes every model set and reports the space that came back. Call it under the lifecycle lease, once
     /// this installation's own server answers from a unit written without the built-in model.</summary>
@@ -188,6 +207,7 @@ static class LocalEmbeddingStep {
         var outcome = current switch {
             { Model: { } model }                          => $"the server keeps embedding with {model}, and searches by keyword while that fails.",
             { Provider: LocalEmbeddingProvider.Builtin } => "the server keeps the built-in model, and searches by keyword while it is missing.",
+            { Provider: LocalEmbeddingProvider.Cohere }  => "the server keeps embedding with Cohere, and searches by keyword while that fails.",
             _                                             => "search works by keyword.",
         };
 

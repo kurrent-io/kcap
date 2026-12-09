@@ -38,6 +38,8 @@ internal sealed class AgentActivityClock(TimeProvider time, ulong initialSeq = 1
     // A relayed prompt submit or tool call with no turn end since. Output and a cleared wait also
     // describe an idle prompt, so this is a PTY vendor's only proof a turn is running.
     bool    _hookTurn;
+    // A subagent the daemon cannot count, a Codex child, used a tool since the agent's own last turn end.
+    bool    _uncountedSubagentWork;
     ulong   _turnAttestations;
     ulong   _waitGeneration;
     // When the flag last became false. Silence is measured from here as well as from the last
@@ -80,9 +82,9 @@ internal sealed class AgentActivityClock(TimeProvider time, ulong initialSeq = 1
         get { lock (_gate) return _awaitingInput; }
     }
 
-    /// <summary>Waiting, with every reported subagent known to have stopped. A turn's end says nothing
-    /// about a background subagent, and stopping the agent kills it, so only this means a stop
-    /// interrupts no work.</summary>
+    /// <summary>Waiting, with every reported subagent known to have stopped and no uncounted one working since the
+    /// turn ended. A turn's end says nothing about a background subagent, and stopping the agent kills it, so only this
+    /// means a stop interrupts no work.</summary>
     public bool NothingInFlight {
         get { lock (_gate) return NothingInFlightLocked(); }
     }
@@ -91,8 +93,8 @@ internal sealed class AgentActivityClock(TimeProvider time, ulong initialSeq = 1
     /// change, with the new value.</summary>
     public Action<bool>? OnAwaitingInputChanged { get; set; }
 
-    /// <summary>Fires outside <see cref="_gate"/> when a subagent report changes
-    /// <see cref="NothingInFlight"/>; an age retirement never does, since the id stays unsettled.</summary>
+    /// <summary>Fires outside <see cref="_gate"/> when <see cref="NothingInFlight"/> changes and
+    /// <see cref="AwaitingInput"/> does not; an age retirement never does, since the id stays unsettled.</summary>
     public Action? OnSubagentsSettledChanged { get; set; }
 
     /// <summary>Positive evidence that a turn is running now: the ACP turn gate held, or a PTY
@@ -293,8 +295,9 @@ internal sealed class AgentActivityClock(TimeProvider time, ulong initialSeq = 1
     /// <summary>Turn start/end — also counts as activity, independent of accompanying envelope
     /// traffic.</summary>
     public void SetTurnInFlight(bool value) {
-        bool ended, awaitingChanged, attestedChanged;
+        bool ended, awaitingChanged, attestedChanged, settledChanged;
         lock (_gate) {
+            var settled = NothingInFlightLocked();
             var attested = _turnInFlight || _hookTurn;
             ended = _turnInFlight && !value;
             _turnInFlight = value;
@@ -303,7 +306,10 @@ internal sealed class AgentActivityClock(TimeProvider time, ulong initialSeq = 1
             var awaiting = value ? false : ended || _awaitingInput;
             _silenceWait = false;
             awaitingChanged = awaiting != _awaitingInput;
-            if (ended) _waitGeneration++;
+            if (ended) {
+                _waitGeneration++;
+                _uncountedSubagentWork = false;
+            }
             if (value) {
                 _turnAttestations++;
                 _lastTurnStartedUtcTicks = time.GetUtcNow().UtcTicks;
@@ -313,41 +319,49 @@ internal sealed class AgentActivityClock(TimeProvider time, ulong initialSeq = 1
             _awaitingInput = awaiting;
             _hookTurn = false;
             attestedChanged = attested != value;
+            settledChanged = !awaitingChanged && NothingInFlightLocked() != settled;
             AdvanceLocked();
         }
         // Outside the lock, same rule as OnLaunchStageChanged: the callback's send reads this
         // clock's own (independently guarded) properties.
         if (ended) OnTurnEnded?.Invoke();
         if (awaitingChanged) OnAwaitingInputChanged?.Invoke(!value);
+        else if (settledChanged) OnSubagentsSettledChanged?.Invoke();
         if (attestedChanged) OnTurnAttestedChanged?.Invoke();
     }
 
     /// <summary>A PTY vendor's relayed hook verdict: Stop is true, a prompt submit or tool call
     /// false. Moves the wait and <see cref="TurnAttested"/> alone — see <see cref="AwaitingInput"/>.</summary>
-    /// <param name="attestsTurn">False for a child's verdict: it moves the wait and nothing else. No turn of the agent's own
-    /// began, so it is no turn attestation, no proof a prompt reached the agent, and no turn start.</param>
-    public void SetAwaitingInput(bool value, bool attestsTurn = true) {
-        bool changed, attestedChanged;
+    public void SetAwaitingInput(bool value) {
+        bool changed, attestedChanged, settledChanged;
         lock (_gate) {
+            var settled = NothingInFlightLocked();
             // A hook verdict replaces a silence wait, so later output cannot clear a real stop.
             _silenceWait = false;
             changed = _awaitingInput != value;
-            attestedChanged = attestsTurn && !_turnInFlight && _hookTurn == value;
-            if (value) _waitGeneration++;
-            else {
-                if (attestsTurn) {
-                    _turnAttestations++;
-                    _lastTurnStartedUtcTicks = time.GetUtcNow().UtcTicks;
-                }
+            attestedChanged = !_turnInFlight && _hookTurn == value;
+            if (value) {
+                _waitGeneration++;
+                _uncountedSubagentWork = false;
+            } else {
+                _turnAttestations++;
+                _lastTurnStartedUtcTicks = time.GetUtcNow().UtcTicks;
                 _notAwaitingSince = time.GetTimestamp();
                 if (changed) _workingSince = _notAwaitingSince;
             }
             _awaitingInput = value;
-            if (attestsTurn) _hookTurn = !value;
+            _hookTurn = !value;
+            settledChanged = !changed && NothingInFlightLocked() != settled;
         }
         if (changed) OnAwaitingInputChanged?.Invoke(value);
+        else if (settledChanged) OnSubagentsSettledChanged?.Invoke();
         if (attestedChanged) OnTurnAttestedChanged?.Invoke();
     }
+
+    /// <summary>A subagent the daemon cannot count, such as a Codex child, used a tool. Stopping the agent would kill it,
+    /// so this holds <see cref="NothingInFlight"/> until the agent's own next turn end. The wait it leaves alone: a
+    /// waiting agent still reads idle and takes a message.</summary>
+    public void NoteUncountedSubagentWork() => WithSettledChange(() => _uncountedSubagentWork = true);
 
     /// <summary>Clears the wait a delivery answered, unless a newer one began since the caller
     /// sampled <see cref="WaitGeneration"/> — that one is the agent's latest word.</summary>
@@ -506,7 +520,8 @@ internal sealed class AgentActivityClock(TimeProvider time, ulong initialSeq = 1
     }
 
     // Caller must hold _gate.
-    bool NothingInFlightLocked() => _awaitingInput && CountLiveLocked() == 0 && _unsettledSubagents.Count == 0;
+    bool NothingInFlightLocked() =>
+        _awaitingInput && !_uncountedSubagentWork && CountLiveLocked() == 0 && _unsettledSubagents.Count == 0;
 
     // Caller must hold _gate.
     bool StampHonoured(SubagentRecord record) =>

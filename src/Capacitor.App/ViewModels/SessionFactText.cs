@@ -55,12 +55,9 @@ public static class SessionFactText {
             ? 100.0 * stats.CurrentContextTokens.Value / stats.CurrentContextWindow.Value
             : null);
 
-    /// Who sees the session, and how much of it when anyone else does.
-    public static string SessionSharing(SessionSummaryDto summary) {
-        var audience = summary.Visibility ?? DefaultAudience(summary.DefaultVisibility);
-        if (audience == "none") return Audience(audience);
-        return Level(summary.DetailLevel) is { } level ? $"{Audience(audience)} · {level}" : Audience(audience);
-    }
+    /// Who sees the session.
+    public static string SessionSharing(SessionSummaryDto summary) =>
+        Audience(summary.Visibility ?? DefaultAudience(summary.DefaultVisibility));
 
     public static string AgentSharing(string? visibility) => visibility is null ? Unknown : Audience(visibility);
 
@@ -84,12 +81,5 @@ public static class SessionFactText {
         "project" => "Project members",
         "public"  => "Public link",
         _         => visibility,
-    };
-
-    static string? Level(string? detailLevel) => detailLevel switch {
-        "overview" => "Overview",
-        "activity" => "Activity",
-        "full"     => "Full",
-        _          => null,
     };
 }

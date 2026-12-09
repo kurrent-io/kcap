@@ -1,13 +1,31 @@
 using System.Globalization;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Capacitor.Models.Transcripts.Harness.Pi;
 
 namespace Capacitor.Cli.Export;
 
 internal static class AtifExporter {
     public static JsonObject Convert(string sessionId, JsonObject metadata, JsonArray events, string? agentId = null) {
         var steps = new JsonArray();
-        var calls = new Dictionary<string, JsonObject>(StringComparer.Ordinal);
+        // A provider may number calls within each message, so an id can return once its result has arrived.
+        // The export must still give every call its own tool_call_id, so a repeated id is suffixed.
+        var calls = new Dictionary<string, (JsonObject Step, string CallId)>(StringComparer.Ordinal);
+        var exportedIds = new HashSet<string>(StringComparer.Ordinal);
+        // Each id resumes its own suffix count, so a session that reuses one id pays one candidate per call.
+        var nextSuffix = new Dictionary<string, int>(StringComparer.Ordinal);
+        string CallIdFor(string recordedId) {
+            if (exportedIds.Add(recordedId)) {
+                nextSuffix[recordedId] = 2;
+                return recordedId;
+            }
+            for (var suffix = nextSuffix.GetValueOrDefault(recordedId, 2); ; suffix++) {
+                var candidate = string.Concat(recordedId, "#", suffix.ToString(CultureInfo.InvariantCulture));
+                if (!exportedIds.Add(candidate)) continue;
+                nextSuffix[recordedId] = suffix + 1;
+                return candidate;
+            }
+        }
         var kcap = new JsonObject { ["session_id"] = sessionId };
         var repo = new JsonObject();
         Copy(metadata, repo, "repo_owner", "owner");
@@ -33,6 +51,10 @@ internal static class AtifExporter {
                     repo["start_source"] = "codex.session_meta";
                 }
             }
+            // The export omits SessionStarted, so a Pi child session's link to its parent is lifted here.
+            if (type == "SessionStarted" && body["extensions"]?["pi"] is JsonObject pi
+             && Text(pi, "parent_session") is { } parentFile && PiSessionFile.SessionIdOf(parentFile) is { } parentId)
+                kcap["parent_session_id"] ??= parentId;
             if (type == "RepositoryDetected") {
                 if (repo["url"] is null && Text(body, "owner") == Text(repo, "owner") && Text(body, "repo_name") == Text(repo, "name"))
                     Copy(body, repo, "remote_url", "url");
@@ -44,11 +66,12 @@ internal static class AtifExporter {
             }
             if (type == "ToolResultReceived") {
                 var id = Text(body, "call_id") ?? throw new JsonException("Tool result has no call id.");
-                if (!calls.TryGetValue(id, out var callStep)) throw new JsonException($"Tool result has no preceding call: {id}.");
+                if (!calls.Remove(id, out var call)) throw new JsonException($"Tool result has no preceding call: {id}.");
+                var callStep = call.Step;
                 var observation = callStep["observation"] as JsonObject;
                 if (observation is null) callStep["observation"] = observation = new JsonObject { ["results"] = new JsonArray() };
                 var result = new JsonObject {
-                    ["source_call_id"] = id,
+                    ["source_call_id"] = call.CallId,
                     ["content"] = Text(body, "result") ?? "",
                     ["extra"] = new JsonObject { ["kcap"] = body.DeepClone() }
                 };
@@ -97,9 +120,11 @@ internal static class AtifExporter {
                 foreach (var callNode in toolCalls) {
                     var call = callNode as JsonObject ?? throw new JsonException("Invalid tool call.");
                     var id = Text(call, "call_id") ?? throw new JsonException("Missing tool call id.");
-                    if (!calls.TryAdd(id, step)) throw new JsonException($"Duplicate tool call id: {id}.");
+                    if (calls.ContainsKey(id)) throw new JsonException($"Duplicate tool call id: {id}.");
+                    var callId = CallIdFor(id);
+                    calls[id] = (step, callId);
                     mapped.Add((JsonNode)new JsonObject {
-                        ["tool_call_id"] = id,
+                        ["tool_call_id"] = callId,
                         ["function_name"] = Text(call, "tool_name") ?? throw new JsonException("Missing tool name."),
                         ["arguments"] = call["arguments"]?.DeepClone() ?? new JsonObject(),
                         ["extra"] = new JsonObject { ["kcap"] = call.DeepClone() }
@@ -117,7 +142,7 @@ internal static class AtifExporter {
                 if (total is not null && output is not null && total >= output) metrics["prompt_tokens"] = total - output;
                 if (output is not null) metrics["completion_tokens"] = output;
                 if (Count(usage, "cached_input_tokens") is { } cached) metrics["cached_tokens"] = cached;
-                metrics["extra"] = new JsonObject { ["kcap_usage"] = usage.DeepClone(), ["cache_creation_input_tokens"] = evt["cache_creation_tokens"]?.DeepClone() };
+                metrics["extra"] = new JsonObject { ["kcap_usage"] = UsageEcho(usage), ["cache_creation_input_tokens"] = evt["cache_creation_tokens"]?.DeepClone() };
                 step["metrics"] = metrics;
                 Copy(usage, step, "model", "model_name");
             }
@@ -138,6 +163,19 @@ internal static class AtifExporter {
             ["notes"] = "Canonical event boundaries are preserved; they are not guaranteed to be LLM inference boundaries. Unrecorded harness versions and repository snapshots are unknown. Non-conversation event counts are in extra.kcap. Deferred usage lacking event-id correlation is preserved in extra.kcap.unattributed_usage_backfills, outside step metrics.",
             ["extra"] = new JsonObject { ["kcap"] = kcap }
         };
+    }
+
+    /// The usage message's own count fields. proto3 JSON writes an int64 as a string, so echoed verbatim a
+    /// count is digit text under a name the export's secret redaction reads as a credential.
+    static readonly HashSet<string> UsageCountKeys = new(StringComparer.Ordinal) {
+        "input_tokens", "output_tokens", "total_tokens", "cached_input_tokens", "reasoning_tokens"
+    };
+
+    static JsonObject UsageEcho(JsonObject usage) {
+        var echo = new JsonObject();
+        foreach (var (name, value) in usage)
+            echo[name] = UsageCountKeys.Contains(name) && Count(usage, name) is { } count ? count : value?.DeepClone();
+        return echo;
     }
 
     internal static string? Text(JsonObject obj, string key) => obj[key] is JsonValue value && value.TryGetValue<string>(out var text) ? text : null;

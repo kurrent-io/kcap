@@ -183,6 +183,16 @@ running notes file that every PR edits.
   `Equals`, because the host only sends a section when it differs from the last one it sent. A user
   id on the wire carries whether it is the viewer: the host matches the viewer's aliases, so a
   client never has to.
+- **A session row's `id` is the session's kcap id, the same on every lane and across restarts.** A
+  launch mints it (the server for a launch it accepts, the daemon for one it starts with no id);
+  every other session's is a UUIDv5 of the id the server files it under, derived the same way by
+  `KcapSessionIds` here and `KcapSessionId` on the server, which pin the same literals. A resume
+  carries the session's id and never mints. A row that leaves one lane and reaches another comes
+  back under the same id, even when the two lanes report it apart, and two lanes listing one
+  session are one row.
+- **What a `kcap ide` client chooses or sets belongs to its connection.** Subscription ids and the
+  scope are per connection: a host that ever serves several keeps them per connection, and the wire
+  carries no connection handle.
 
 ## Tech stack
 

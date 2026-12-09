@@ -23,7 +23,6 @@ namespace Capacitor.App.ViewModels;
 /// refs; origin is contacted only once the user starts the hand-off, since showing the composer is no
 /// request to reach off the machine.
 public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, IComposer {
-    public const string NeedsFullAccess = "You need full access to this session to hand it off";
     public const string ServerTooOld = "Your kcap server doesn't support hand-off yet";
     public const string DaemonTooOld = "Your local kcap daemon doesn't support hand-off yet. Update kcap to use it.";
     public const string ServerUnreachable = "Couldn't reach your kcap server";
@@ -50,7 +49,6 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     public const string ResumeSendsTextOnly = "Resume sends only your message. Hand off to send files too.";
     const string StripPrefix = "New session in a fresh worktree";
     public const string OriginDecidesLabel = StripPrefix + "; where it starts is checked with origin when you start the hand-off";
-    const string FullAccess = "full";
 
     public static string NoCheckout(string owner, string name) => $"There's no checkout of {owner}/{name} on this machine";
     static string NotAllowed(string path) => $"Your local kcap daemon isn't allowed to work in {path}";
@@ -362,8 +360,14 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     public bool StartVisible => IsStripOpen && DisabledReason is null;
 
     public string Placeholder => ResumeVisible
-        ? "What should this session do next? Resume carries on here; Hand off starts a new session."
+        ? "What should this session do next?"
         : "What should the new session do next?";
+
+    public static KcapTip ResumeTip { get; } =
+        new("Resume", Details: [new("Carry on in this session. Your message becomes its next prompt.")]);
+
+    public static KcapTip HandOffTip { get; } = new("Hand off", Details: [new(
+        "Start a new session in a fresh worktree that picks up this one's context. You pick its agent, model and permissions before it starts.")]);
 
     /// A resume was accepted and is being judged; the view turns live on success, the draft comes back on failure.
     public bool IsResuming {
@@ -540,11 +544,6 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     }
 
     async Task<Evaluation> EvaluateAsync(CancellationToken ct) {
-        // A pinned row carries no level until a listing holds it, so the context read decides.
-        var accessUnknown = string.IsNullOrEmpty(_session.AccessLevel);
-        if (!accessUnknown && !string.Equals(_session.AccessLevel, FullAccess, StringComparison.OrdinalIgnoreCase))
-            return new(NeedsFullAccess);
-
         if (!_serverConnected) return new(_signedOut ? SignInToHandOff : ServerUnreachable);
         // Null is no answer at all, which says nothing about the server's version.
         if (await FeaturesAsync(ct) is not { } features) return new(ServerUnreachable);
@@ -564,7 +563,6 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
             if (read is not { Outcome: ServerReadOutcome.Ok, Context: { } fetched })
                 return new(read.Outcome switch {
                     ServerReadOutcome.Unauthorized => SignInToHandOff,
-                    ServerReadOutcome.Unavailable when accessUnknown => NeedsFullAccess,
                     _ => ContextUnavailable,
                 });
             _context = fetched;
@@ -949,7 +947,7 @@ public sealed class HandoffComposerViewModel : ReactiveObject, IDisposable, ICom
     /// The listing row a session-only workspace was built from, as the composer reads it.
     public static RepoSessionDto SourceOf(AgentRow row) => new() {
         SessionId = row.SessionId ?? row.Id, Status = row.IsEndedSession ? "ended" : "active",
-        AccessLevel = row.AccessLevel ?? "", Vendor = row.Vendor, Title = row.Title, Cwd = row.WorktreePath ?? row.RepoPath, Branch = row.Branch,
+        Vendor = row.Vendor, Title = row.Title, Cwd = row.WorktreePath ?? row.RepoPath, Branch = row.Branch,
         Owner = row.OwnerUserId is { } owner ? new() { UserId = owner, DisplayName = row.OwnerName, AvatarUrl = row.OwnerAvatarUrl } : null,
         StartedAt = row.CreatedAt, LastActivityAt = row.LastActivityAt ?? row.CreatedAt, EndedAt = row.EndedAt,
         Recording = row.Recording,

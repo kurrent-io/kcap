@@ -158,7 +158,7 @@ public class IdeHostTests {
     static IEnumerable<JsonObject> Changes(IEnumerable<JsonObject> messages, string subscriptionId) =>
         messages.Where(m => Method(m) == "sessions/changed" && Subscription(m) == subscriptionId);
 
-    static string[] Keys(JsonNode? rows) => [.. rows!.AsArray().Select(r => r!["key"]!.GetValue<string>()).Order()];
+    static string[] Ids(JsonNode? rows) => [.. rows!.AsArray().Select(r => r!["id"]!.GetValue<string>()).Order()];
 
     static string[] Strings(JsonNode? values) => [.. values!.AsArray().Select(v => v!.GetValue<string>()).Order()];
 
@@ -166,7 +166,8 @@ public class IdeHostTests {
         Key: $"local:{id}", Origin: AgentOrigin.Local, Id: id, SessionId: id, Kind: "agent", Vendor: "claude", Status: "Running",
         CreatedAt: new DateTime(2026, 1, 2, 3, 4, 5, DateTimeKind.Utc), RepoPath: repoPath, Title: title, Model: null,
         RequesterDisplay: null, WorktreePath: null, WorkLocation: null, BorrowedFrom: null, MachineBadge: null,
-        RepoGroupKey: $"path:{repoPath}", RepoGroupLabel: Path.GetFileName(repoPath), CheckoutKey: repoPath, CheckoutLabel: "");
+        RepoGroupKey: $"path:{repoPath}", RepoGroupLabel: Path.GetFileName(repoPath), CheckoutKey: repoPath, CheckoutLabel: "",
+        KcapSessionId: id);
 
     static AgentRow ServerRow(string id, string repoGroupKey, string repoPath, string recordedOn) => Row(id, repoPath) with {
         Key = $"server:{id}", Origin = AgentOrigin.Server, Kind = "session", RepoGroupKey = repoGroupKey,
@@ -279,7 +280,7 @@ public class IdeHostTests {
         var snapshot = await host.SubscribeAsync("sub-1", App);
 
         await ShapedLikeAsync(snapshot, "sessions.snapshot.json");
-        await Assert.That(Keys(snapshot["params"]!["rows"])).IsEquivalentTo(["local:a1", "local:a2"]);
+        await Assert.That(Ids(snapshot["params"]!["rows"])).IsEquivalentTo(["a1", "a2"]);
     }
 
     /// <summary>A row the server has not listed names its owner, and only the viewer's ids say whether that is the viewer.</summary>
@@ -324,7 +325,7 @@ public class IdeHostTests {
 
         var snapshot = await host.SubscribeAsync("sub-1", App);
 
-        await Assert.That(Keys(snapshot["params"]!["rows"])).IsEquivalentTo(["server:here"]);
+        await Assert.That(Ids(snapshot["params"]!["rows"])).IsEquivalentTo(["here"]);
     }
 
     [Test]
@@ -340,9 +341,47 @@ public class IdeHostTests {
         var changed = Changes(await host.SettleAsync(), "sub-1").Single();
 
         await ShapedLikeAsync(changed, "sessions.changed.json");
-        await Assert.That(Keys(changed["params"]!["upserts"])).IsEquivalentTo(["local:a1"]);
+        await Assert.That(Ids(changed["params"]!["upserts"])).IsEquivalentTo(["a1"]);
         await Assert.That(changed["params"]!["upserts"]![0]!["title"]!.GetValue<string>()).IsEqualTo("Renamed");
-        await Assert.That(Strings(changed["params"]!["removes"])).IsEquivalentTo(["local:a2"]);
+        await Assert.That(Strings(changed["params"]!["removes"])).IsEquivalentTo(["a2"]);
+    }
+
+    /// A session that moves lane, as a finished agent's row gives way to the server's, is the same row to the client.
+    [Test]
+    public async Task A_session_that_changes_lane_keeps_its_id() {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate(Row("a1", App));
+        await host.InitializeAsync();
+        await host.SubscribeAsync("sub-1", App);
+
+        host.Directory.Rows.RemoveKey("local:a1");
+        host.Directory.Rows.AddOrUpdate(Row("a1", App) with { Key = "server:a1", Origin = AgentOrigin.Server, Status = "Completed" });
+        host.Time.Advance(TimeSpan.FromMilliseconds(100));
+        var changed = Changes(await host.SettleAsync(), "sub-1").Single();
+
+        await Assert.That(Ids(changed["params"]!["upserts"])).IsEquivalentTo(["a1"]);
+        await Assert.That(changed["params"]!["upserts"]![0]!["origin"]!.GetValue<string>()).IsEqualTo("server");
+        await Assert.That(changed["params"]!["removes"]!.AsArray().Count).IsEqualTo(0);
+    }
+
+    /// Two agents can claim one session: a resumed one beside the failed agent it replaced, or a twin the merge could not
+    /// prove. The client gets one row: a live agent over an ended one, then this machine's over another's.
+    [Test]
+    [Arguments("Failed", "Running", AgentOrigin.Local, AgentOrigin.Local, "after")]
+    [Arguments("Running", "Running", AgentOrigin.Remote, AgentOrigin.Local, "after")]
+    [Arguments("Running", "Completed", AgentOrigin.Local, AgentOrigin.Local, "before")]
+    public async Task Rows_that_claim_one_session_show_once(string firstStatus, string secondStatus, AgentOrigin firstOrigin, AgentOrigin secondOrigin, string shown) {
+        using var host = new Host();
+        host.Directory.Rows.AddOrUpdate([
+            Row("before", App) with { KcapSessionId = "s1", Status = firstStatus, Origin = firstOrigin, Key = "first" },
+            Row("after", App) with { KcapSessionId = "s1", Status = secondStatus, Origin = secondOrigin, Key = "second" },
+        ]);
+        await host.InitializeAsync();
+        var snapshot = await host.SubscribeAsync("sub-1", App);
+
+        var rows = snapshot["params"]!["rows"]!.AsArray();
+        await Assert.That(rows.Count).IsEqualTo(1);
+        await Assert.That(rows[0]!["agent_id"]!.GetValue<string>()).IsEqualTo(shown);
     }
 
     [Test]
@@ -357,7 +396,7 @@ public class IdeHostTests {
         var changed = Changes(await host.SettleAsync(), "sub-1").Single();
 
         await Assert.That(changed["params"]!["upserts"]!.AsArray()).IsEmpty();
-        await Assert.That(Strings(changed["params"]!["removes"])).IsEquivalentTo(["local:a1"]);
+        await Assert.That(Strings(changed["params"]!["removes"])).IsEquivalentTo(["a1"]);
     }
 
     [Test]
@@ -385,10 +424,10 @@ public class IdeHostTests {
         host.Time.Advance(TimeSpan.FromMilliseconds(100));
         var seen = await host.SettleAsync();
 
-        await Assert.That(Keys(app["params"]!["rows"])).IsEquivalentTo(["local:a1"]);
-        await Assert.That(Keys(lib["params"]!["rows"])).IsEquivalentTo(["local:l1"]);
-        await Assert.That(Keys(Changes(seen, "sub-app").Single()["params"]!["upserts"])).IsEquivalentTo(["local:a2"]);
-        await Assert.That(Keys(Changes(seen, "sub-lib").Single()["params"]!["upserts"])).IsEquivalentTo(["local:l2"]);
+        await Assert.That(Ids(app["params"]!["rows"])).IsEquivalentTo(["a1"]);
+        await Assert.That(Ids(lib["params"]!["rows"])).IsEquivalentTo(["l1"]);
+        await Assert.That(Ids(Changes(seen, "sub-app").Single()["params"]!["upserts"])).IsEquivalentTo(["a2"]);
+        await Assert.That(Ids(Changes(seen, "sub-lib").Single()["params"]!["upserts"])).IsEquivalentTo(["l2"]);
     }
 
     [Test]
@@ -444,7 +483,7 @@ public class IdeHostTests {
 
         var snapshot = await host.SubscribeAsync("sub-1", "", "  ", App);
 
-        await Assert.That(Keys(snapshot["params"]!["rows"])).IsEquivalentTo(["local:a1"]);
+        await Assert.That(Ids(snapshot["params"]!["rows"])).IsEquivalentTo(["a1"]);
     }
 
     [Test, RunOn(OS.Windows)]
@@ -455,7 +494,7 @@ public class IdeHostTests {
 
         var snapshot = await host.SubscribeAsync("sub-1", App.Replace('\\', '/'));
 
-        await Assert.That(Keys(snapshot["params"]!["rows"])).IsEquivalentTo(["local:a1"]);
+        await Assert.That(Ids(snapshot["params"]!["rows"])).IsEquivalentTo(["a1"]);
     }
 
     [Test]
@@ -482,7 +521,7 @@ public class IdeHostTests {
         var changed = Changes(await host.SettleAsync(), "sub-1").Single();
 
         await Assert.That(Changes(early, "sub-1")).IsEmpty();
-        await Assert.That(Keys(changed["params"]!["upserts"])).IsEquivalentTo(["local:a1", "local:a2"]);
+        await Assert.That(Ids(changed["params"]!["upserts"])).IsEquivalentTo(["a1", "a2"]);
     }
 
     [Test]
@@ -495,7 +534,7 @@ public class IdeHostTests {
         var snapshot   = await host.SubscribeAsync("sub-1", App);
 
         await Assert.That(connection["params"]!["server"]!["state"]!.GetValue<string>()).IsEqualTo("signed_out");
-        await Assert.That(Keys(snapshot["params"]!["rows"])).IsEquivalentTo(["local:a1"]);
+        await Assert.That(Ids(snapshot["params"]!["rows"])).IsEquivalentTo(["a1"]);
         await Assert.That(snapshot["params"]!["rows"]![0]!["origin"]!.GetValue<string>()).IsEqualTo("local");
     }
 
@@ -522,8 +561,8 @@ public class IdeHostTests {
         host.Time.Advance(TimeSpan.FromMilliseconds(100));
         var changed = Changes(await host.SettleAsync(), "sub-1").Single();
 
-        await Assert.That(Keys(again["params"]!["rows"])).IsEquivalentTo(["local:l1"]);
-        await Assert.That(Keys(changed["params"]!["upserts"])).IsEquivalentTo(["local:l2"]);
+        await Assert.That(Ids(again["params"]!["rows"])).IsEquivalentTo(["l1"]);
+        await Assert.That(Ids(changed["params"]!["upserts"])).IsEquivalentTo(["l2"]);
     }
 
     [Test]
@@ -584,11 +623,11 @@ public class IdeHostTests {
         var seen = await host.SettleAsync();
 
         string[] sent = [
-            .. Keys(snapshot["params"]!["rows"]),
-            .. Changes(seen, "sub-1").SelectMany(m => Keys(m["params"]!["upserts"])),
+            .. Ids(snapshot["params"]!["rows"]),
+            .. Changes(seen, "sub-1").SelectMany(m => Ids(m["params"]!["upserts"])),
         ];
-        await Assert.That(sent).Contains("local:during-resolve");
-        await Assert.That(sent).Contains("local:during-reply");
+        await Assert.That(sent).Contains("during-resolve");
+        await Assert.That(sent).Contains("during-reply");
     }
 
     [Test]

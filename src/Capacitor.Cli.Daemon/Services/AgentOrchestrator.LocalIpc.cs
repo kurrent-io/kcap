@@ -85,7 +85,7 @@ internal partial class AgentOrchestrator {
             .OrderBy(p => p.CreatedAt)
             .ThenBy(p => p.Id, StringComparer.Ordinal)
             .Select(p => new PendingLaunchDto(
-                p.Id, p.Vendor ?? "", p.RepoPath, p.Title, p.CreatedAt, p.ActivityClock.LaunchStage, KindText(p.Kind)))];
+                p.Id, p.Vendor ?? "", p.RepoPath, p.Title, p.CreatedAt, p.ActivityClock.LaunchStage, KindText(p.Kind), p.KcapSessionId))];
 
     /// <summary>Whether any agent is running or starting, as one observation: an admitted launch still before its
     /// runtime starts (consent, worktree, attachments), a pending one, or a published one. A launch is admitted before
@@ -200,7 +200,9 @@ internal partial class AgentOrchestrator {
                 AccountDirectory: a.Account?.Directory, AccountId: a.Account?.AccountId, AccountLabel: CurrentAccountLabel(a.Account?.AccountId, a.Account?.Label),
                 TurnAttested: a is { Status: "Running", ActivityClock.TurnAttested: true },
                 IsPrivate: a.IsPrivate,
-                LaunchPromptUnconfirmed: a is { Status: "Running", Runtime.LaunchPromptUnconfirmed: true }))];
+                LaunchPromptUnconfirmed: a is { Status: "Running", Runtime.LaunchPromptUnconfirmed: true },
+                KcapSessionId: a.KcapSessionId,
+                NothingInFlight: a is { Status: "Running", ActivityClock.NothingInFlight: true }))];
 
     /// The checkout is resolved as the live agent's is, so a row keeps its rail group across the handoff.
     AgentStatusDto LedgerStatusRow(ResumeLedgerEntry entry, string status) {
@@ -219,7 +221,8 @@ internal partial class AgentOrchestrator {
             TranscriptFormat: entry.TranscriptFormat,
             TranscriptPath: entry.TranscriptPath,
             Interruption: entry.State == ResumeState.Interrupted ? entry.LastError : null,
-            AccountDirectory: entry.Launch.AccountDirectory, AccountId: entry.Launch.AccountId, AccountLabel: CurrentAccountLabel(entry.Launch.AccountId, entry.Launch.AccountLabel));
+            AccountDirectory: entry.Launch.AccountDirectory, AccountId: entry.Launch.AccountId, AccountLabel: CurrentAccountLabel(entry.Launch.AccountId, entry.Launch.AccountLabel),
+            KcapSessionId: entry.KcapSessionId);
     }
 
     /// <summary>

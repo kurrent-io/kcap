@@ -47,7 +47,6 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     readonly BehaviorSubject<RailState> _stateChanges;
     HashSet<string> _hiddenHarnesses;
     readonly Subject<Unit> _regroup = new();
-    IReadOnlyDictionary<string, RunningWork> _work = FrozenDictionary<string, RunningWork>.Empty;
     readonly BehaviorSubject<IComparer<RailSessionViewModel>> _rowComparer;
     readonly BehaviorSubject<IComparer<RailGroupViewModel>> _groupComparer;
     readonly BehaviorSubject<RailGrouping> _groupingChanges;
@@ -503,10 +502,6 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
                 foreach (var option in Harnesses) option.Count = counts.GetValueOrDefault(option.Vendor);
             })
             .DisposeWith(_disposables);
-        work.Subscribe(next => {
-            _work = next;
-            if (_grouping == RailGrouping.Status) _regroup.OnNext(Unit.Default);
-        }).DisposeWith(_disposables);
         // The groups, not the directory: a state filter that leaves nothing is an empty rail too.
         _isEmpty = Observable.FromEventPattern<NotifyCollectionChangedEventHandler, NotifyCollectionChangedEventArgs>(
                 handler => _groupsSource.CollectionChanged += handler, handler => _groupsSource.CollectionChanged -= handler)
@@ -648,23 +643,21 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         _ => true,
     };
 
-    string GroupKeyOf(AgentRow row) => GroupKey(row, _grouping, _time.LocalTimeZone, _work.GetValueOrDefault(row.Key));
+    string GroupKeyOf(AgentRow row) => GroupKey(row, _grouping, _time.LocalTimeZone);
 
-    internal static string GroupKey(AgentRow row, RailGrouping grouping, TimeZoneInfo zone, RunningWork work = default) => grouping switch {
+    internal static string GroupKey(AgentRow row, RailGrouping grouping, TimeZoneInfo zone) => grouping switch {
         RailGrouping.Repository => row.RepoGroupKey,
         // Invariant: a Buddhist or Hijri culture would write its own year into a key the label parses
         // back as Gregorian and the preferences persist.
         RailGrouping.Date => $"day:{LocalDay(row.LastActivityAt ?? row.CreatedAt, zone).ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)}",
-        RailGrouping.Status => $"status:{StatusBucket(row, work)}",
+        RailGrouping.Status => $"status:{StatusBucket(row)}",
         _ => "all",
     };
 
-    /// Waiting on you, Running, Failed, Ended: the order the status groups keep. A row whose chip
-    /// says Working is Running even when its parent turn is waiting, or the group contradicts the chip.
-    static int StatusBucket(AgentRow row, RunningWork work) {
+    /// Waiting on you, Running, Failed, Ended: the order the status groups keep.
+    static int StatusBucket(AgentRow row) {
         if (row.IsEndedSession) return 3;
         if (row.Status == "Failed") return 2;
-        if (SessionStatusDots.ForRow(row, pending: false, work: work).Kind == AgentStatusKind.Working) return 1;
         return SessionStatusDots.NeedsAttention(row) ? 0 : 1;
     }
 

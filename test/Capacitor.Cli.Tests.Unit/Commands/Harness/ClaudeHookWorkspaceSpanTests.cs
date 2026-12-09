@@ -38,11 +38,12 @@ public class ClaudeHookWorkspaceSpanTests : IDisposable {
         Repo.CommitAll("seed");
     }
 
-    Task<int> HookAsync(string payload, ProfileContext? profiles = null) {
+    Task<int> HookAsync(string payload, ProfileContext? profiles = null, IWatcherSpawner? spawner = null) {
         profiles ??= Resolutions.At(_server.Url!, Config.Root);
         var http     = new FixedCapacitorHttpClient();
+        var watchers = spawner is null ? TestWatchers.For(Config.Root, profiles, http) : TestWatchers.For(Config.Root, profiles, http, spawner);
         return new ClaudeHookCommand(Config.Root, profiles, new HookClock(_time), Home, TestHarnesses.Under(Home), HostedAgent.Terminal, http,
-                TestWatchers.For(Config.Root, profiles, http), SystemProcessStarter.Instance, router: new GitProviderRouter(),
+                watchers, SystemProcessStarter.Instance, router: new GitProviderRouter(),
                 workdir: new WorkingDirectory(AppContext.BaseDirectory), accounts: TestAccounts.None)
             .HandleWorkspaceSpanCore(new StringReader(payload), new WorkspaceSpanHook(Config.Root, profiles, http, _time));
     }
@@ -152,6 +153,58 @@ public class ClaudeHookWorkspaceSpanTests : IDisposable {
         await Assert.That(posts).Contains("/hooks/session-end");
         await Assert.That(posts).DoesNotContain("/hooks/workspace-changes");
         await Assert.That(new WorkspaceSpool(Config.Root, _server.Url, _time).HasPending).IsTrue();
+    }
+
+    /// <summary>A session whose SessionStart was cancelled before it started a watcher has none; its prompt
+    /// starts one, so the session is still recorded.</summary>
+    [Test]
+    public async Task A_prompt_starts_the_watcher_a_cancelled_session_start_never_did() {
+        var spawner    = new FakeWatcherSpawner();
+        var transcript = Repo.PathTo("transcript.jsonl");
+
+        await HookAsync(Hook("UserPromptSubmit", Repo.Path, $$""","transcript_path":{{JsonSerializer.Serialize(transcript)}}"""), spawner: spawner);
+
+        var spawned = spawner.Spawned.Single();
+        await Assert.That(spawned.Key).IsEqualTo(Session.Replace("-", ""));
+        await Assert.That(spawned.TranscriptPath).IsEqualTo(transcript);
+    }
+
+    [Test]
+    public async Task A_prompt_in_an_excluded_path_starts_no_watcher() {
+        var spawner  = new FakeWatcherSpawner();
+        var profiles = Resolutions.Of(new Profile { ServerUrl = _server.Url!, ExcludedPaths = [Repo.Path] });
+
+        await HookAsync(Hook("UserPromptSubmit", Repo.Path, $$""","transcript_path":{{JsonSerializer.Serialize(Repo.PathTo("transcript.jsonl"))}}"""), profiles, spawner);
+
+        await Assert.That(spawner.Spawned).IsEmpty();
+    }
+
+    /// <summary>A kcap helper run is known by its working directory alone when its session id is untagged.</summary>
+    [Test]
+    public async Task A_prompt_from_a_helper_runs_working_directory_starts_no_watcher() {
+        var spawner = new FakeWatcherSpawner();
+        var helper  = Repo.PathTo("..", "kcap-claude-" + Guid.NewGuid().ToString("N"));
+
+        await HookAsync(Hook("UserPromptSubmit", helper, $$""","transcript_path":{{JsonSerializer.Serialize(Repo.PathTo("transcript.jsonl"))}}"""), spawner: spawner);
+
+        await Assert.That(spawner.Spawned).IsEmpty();
+    }
+
+    /// <summary>A watcher process with no heartbeat an hour after it started is wedged; the prompt neither stops it
+    /// nor starts another.</summary>
+    [Test]
+    public async Task A_prompt_leaves_a_watcher_that_went_quiet_running() {
+        var spawner = new FakeWatcherSpawner();
+        var paths   = WatcherPaths.FromEnvironment(Config.Root);
+        Directory.CreateDirectory(paths.Directory);
+        using var wedged = DummyProcess.StartSleep(30);
+        WatcherHeartbeat.Touch(paths.StartedFile(Session.Replace("-", "")), DateTimeOffset.UtcNow.AddHours(-1));
+        await File.WriteAllTextAsync(paths.PidFile(Session.Replace("-", "")), $"{wedged.Pid}\n{PidIdentity.Capture(wedged.Pid)}");
+
+        await HookAsync(Hook("UserPromptSubmit", Repo.Path, $$""","transcript_path":{{JsonSerializer.Serialize(Repo.PathTo("transcript.jsonl"))}}"""), spawner: spawner);
+
+        await Assert.That(spawner.Spawned).IsEmpty();
+        await Assert.That(wedged.HasExited).IsFalse();
     }
 
     static string JsonEncoded(string path) => JsonSerializer.Serialize(path)[1..^1];

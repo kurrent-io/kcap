@@ -224,7 +224,7 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
     }
 
     static JsonObject Sent(StartPassResponseDto pass) =>
-        KcapOnly(Outcome("sent", pass.PassId, pass.KcapOnly ? "Sent. The recipient hasn't connected Slack, so they'll see this in kcap only." : "Sent.", pass.Grants),
+        KcapOnly(Outcome("sent", pass.PassId, pass.KcapOnly ? "Sent. The recipient hasn't connected Slack or Teams, so they'll see this in kcap only." : "Sent.", pass.Grants),
                  pass.KcapOnly);
 
     static JsonObject KcapOnly(JsonObject result, bool kcapOnly) {
@@ -343,7 +343,7 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
                         "Ask the user the question below, quoted exactly, with your question tool (AskUserQuestion in Claude Code, plain chat " +
                         "elsewhere). Only on their explicit yes, call approve_pass with this approval_id. Until they answer, the pass waits for " +
                         $"them, here or in kcap: {SentLink}" +
-                        (pass.KcapOnly ? " Once approved, the recipient will see it in kcap only, since they haven't connected Slack." : "");
+                        (pass.KcapOnly ? " Once approved, the recipient will see it in kcap only, since they haven't connected Slack or Teams." : "");
 
         var result = KcapOnly(Outcome(pass.State, pass.PassId, message, pass.Grants), pass.KcapOnly);
 
@@ -566,7 +566,7 @@ sealed class McpPassServer(IPassesApi passes, string serverUrl, TimeProvider tim
 
         new("pass_status",
             "Read where a pass or message stands: sent, awaiting approval, declined, expired, voided or accepted, the sharing it made, "
-          + "and where it reached the recipient: their kcap inbox, a Slack DM and their coding agent, each delivered, waiting or skipped with why.",
+          + "and where it reached the recipient: their kcap inbox, a chat DM and their coding agent, each delivered, waiting or skipped with why.",
             new("object", new() {
                 ["pass_id"] = new("string", "The pass_id pass or message returned.")
             }, ["pass_id"]), McpToolAnnotations.Read),

@@ -69,6 +69,10 @@ internal record AgentInstance(
     ) {
     public string?              SessionId         { get; set; }
 
+    /// <summary>The kcap session id the launch carried or minted for the session it started in. Null for a launch that
+    /// reopens a session it was not handed the id of: the server's listing supplies that one.</summary>
+    public string?              KcapSessionId     { get; init; }
+
     /// <summary>Sessions the agent moved to after its launch, as its hooks handed them over: <see cref="SessionId"/> is
     /// the one discovery found, and a clear leaves it behind.</summary>
     public ConcurrentDictionary<string, byte> MovedTo { get; } = new(StringComparer.Ordinal);
@@ -920,7 +924,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             AccountReadingSink?                               readings = null,
             // Null outside DaemonRunner: hosted sessions stay on their watchers.
             DaemonRecorder?                                   recorder = null,
-            // Null outside DaemonRunner: no terminal session is steered.
+            // Null outside DaemonRunner: no session is steered through the mod.
             ModAttachments?                                   attachments = null
         ) {
         _recorder        = recorder;
@@ -1031,6 +1035,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         _server.FindRepoForRemoteHandler      =  HandleFindRepoForRemote;
         _permissionBridge.AttributeHandler    =  HandleAttributePermission;
         _permissionBridge.InputWaitHandler    =  HandleInputWait;
+        _permissionBridge.SubagentWorkHandler =  HandleSubagentWork;
         _permissionBridge.SessionStartHandler =  HandleSessionStart;
         _permissionBridge.ToolSettledHandler  =  HandleToolSettled;
         _permissionBridge.SubagentHandler     =  HandleSubagent;
@@ -1298,19 +1303,21 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
     /// The bridge's attributed turn-boundary verdict for a PTY-hosted agent, whose runtime cannot
     /// attest its own turns. Lands on the live agent's clock; an id the daemon does not hold
-    /// (torn down since the hook fired) is dropped. Either verdict of the agent's own proves a prompt reached it. A child's
-    /// verdict moves the wait alone, as a hint the agent is busy: it is no turn of the agent's, so it confirms no prompt and
-    /// clears no soft session end. It does not track the child: Codex children have no liveness relay.
-    void HandleInputWait(string agentId, bool waiting, bool fromSubagent) {
+    /// (torn down since the hook fired) is dropped. Either verdict proves a prompt reached it.
+    void HandleInputWait(string agentId, bool waiting) {
         if (!_agents.TryGetValue(agentId, out var agent)) return;
 
-        agent.ActivityClock.SetAwaitingInput(waiting, attestsTurn: !fromSubagent);
-
-        if (fromSubagent) return;
+        agent.ActivityClock.SetAwaitingInput(waiting);
 
         var unconfirmed = agent.Runtime.LaunchPromptUnconfirmed;
         agent.Runtime.NoteTurnRelayed();
         if (unconfirmed) _statusNotifier.Pulse();
+    }
+
+    /// The bridge's attributed notice that a subagent the daemon cannot count, a Codex child, is working. An id the
+    /// daemon does not hold is dropped.
+    void HandleSubagentWork(string agentId) {
+        if (_agents.TryGetValue(agentId, out var agent)) agent.ActivityClock.NoteUncountedSubagentWork();
     }
 
     /// The bridge's attributed notice that a hosted agent's session started. An id the daemon does
@@ -2386,7 +2393,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         string?            Vendor,
         string?            RepoPath,
         string?            Title,
-        ResolvedAccount?   Account);
+        ResolvedAccount?   Account,
+        string?            KcapSessionId = null);
 
     readonly ConcurrentDictionary<string, PendingLaunch> _pendingLaunches = new(StringComparer.Ordinal);
 
@@ -2476,10 +2484,11 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
     internal IDisposable TrackPendingLaunch(
             string agentId, LaunchKind kind, string? flowRunId, string? flowRole, AgentActivityClock clock,
             string? vendor = null, string? repoPath = null, string? title = null, DateTime? createdAt = null,
-            ResolvedAccount? account = null) {
+            ResolvedAccount? account = null, string? kcapSessionId = null) {
         lock (_membership) {
             _pendingLaunches[agentId] = new PendingLaunch(
-                agentId, kind, createdAt ?? _time.GetUtcNow().UtcDateTime, flowRunId, flowRole, clock, vendor, repoPath, title, account);
+                agentId, kind, createdAt ?? _time.GetUtcNow().UtcDateTime, flowRunId, flowRole, clock, vendor, repoPath, title, account,
+                kcapSessionId);
         }
         _statusNotifier.Pulse();
 
@@ -2535,7 +2544,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             string vendor = "codex",
             string? borrowedSnapshotSource = null,
             bool bridgedSinceStart = false,
-            IHostedAgentRuntime? runtime = null) {
+            IHostedAgentRuntime? runtime = null, string? kcapSessionId = null) {
         var agent = new AgentInstance(
             id, prompt, model, null, "/repo", vendor,
             runtime ?? new PtyHostedAgentRuntime(vendor, pty ?? NoopPtyProcess.Instance, _time),
@@ -2550,7 +2559,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             ActivityClock = activityClock ?? CreateActivityClock(),
             Work = work,
             BorrowedSnapshotSource = borrowedSnapshotSource,
-            BridgedSinceStart = bridgedSinceStart
+            BridgedSinceStart = bridgedSinceStart, KcapSessionId = kcapSessionId
         };
         agent.Status = status;
         if (lastOutputAt is { } lo) agent.LastOutputAt = lo;
@@ -3330,6 +3339,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             journal = TranscriptJournal.ForAgent(_pidRecordRoot, agentId, _logger, _time);
 
             var pinnedSessionId = cmd.ResumeSessionId is null ? MintPinnedSessionId(cmd) : null;
+            var kcapSessionId = cmd.KcapSessionId
+                ?? (cmd.ResumeSessionId is null && cmd.ResumeInPlace is null && resume is null ? KcapSessionIds.Mint() : null);
 
             var runtimeCtx = new RuntimeStartContext(
                 AgentId: agentId,
@@ -3396,7 +3407,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // written by THIS agent's process, not the user's earlier sessions.
             var spawnedAtUtc = _time.GetUtcNow().UtcDateTime;
 
-            if (resume is null) WritePreStartLedger(cmd, prompt, effectiveModel, effort, worktree, work, consent, pinnedSessionId, account);
+            if (resume is null) WritePreStartLedger(cmd, prompt, effectiveModel, effort, worktree, work, consent, pinnedSessionId, kcapSessionId, account);
 
             // The process's first hook can run before anything after the start has, so the claim comes first.
             var knownSession = pinnedSessionId ?? cmd.ResumeSessionId ?? resume?.Entry.VendorSession;
@@ -3408,7 +3419,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
             // SetLaunchStage fires would omit the very agent it is reporting a stage for.
             using var pendingLaunch = isPrivate ? null : TrackPendingLaunch(
                 agentId, cmd.Kind, cmd.FlowRunId, cmd.FlowRole, activityClock,
-                vendor: cmd.Vendor, repoPath: repoPath, title: startTitle?.Text ?? AgentStartTitle.Shorten(prompt), account: account);
+                vendor: cmd.Vendor, repoPath: repoPath, title: startTitle?.Text ?? AgentStartTitle.Shorten(prompt), account: account,
+                kcapSessionId: kcapSessionId);
 
             try {
                 // A resume's start also ends with its attempt, so a stop during the handshake does not wait for the vendor.
@@ -3505,7 +3517,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 resumedSessionId = null;
 
             var agent = new AgentInstance(agentId, prompt, registeredModel, effort, repoPath, cmd.Vendor, runtime, worktree, cts, account) {
-                CreatedAt = startedAtUtc, LastOutputAt = startedAtUtc,
+                CreatedAt = startedAtUtc, LastOutputAt = startedAtUtc, KcapSessionId = kcapSessionId,
                 // Set in the initializer, not after: PublishAgent below is the first snapshot anyone
                 // reads, and RegisterAgentAsync after it can stall on a server outage.
                 SessionId           = start.Transcript is { } t ? SessionIds.Canonical(t.AcpSessionId) : resumedSessionId,
@@ -5092,10 +5104,16 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 UseShellExecute        = false,
                 CreateNoWindow         = true,
                 Environment = {
-                    [ProfileOverrides.UrlVar] = _config.ServerUrl,
                     [ConfigRoot.ConfigDirEnvVar] = _config.ConfigRoot.Directory
                 }
             };
+            // The child applies its profile's settings, so it travels by name; a URL would leave it on the active profile.
+            if (_config.Profiles.Resolution.ProfileName is { Length: > 0 } profile) {
+                psi.Environment[ProfileOverrides.ProfileVar] = profile;
+                psi.Environment.Remove(ProfileOverrides.UrlVar);
+            } else {
+                psi.Environment[ProfileOverrides.UrlVar] = _config.ServerUrl;
+            }
             psi.ArgumentList.Add("generate-whats-done");
             psi.ArgumentList.Add(sessionId);
 
@@ -5863,7 +5881,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
         var resumed      = agent.AnnouncedResumedSessionId;
         var registration = await _server.AgentRegisteredAsync(agent.Id, agent.Prompt, agent.Model, agent.Effort, agent.RepoPath, agent.SandboxPolicy, agent.ApprovalPolicy, agent.PermissionPreset, agent.RuntimeTransport, agent.Vendor, agent.StartTitle, agent.ContinuesAgentId,
             agent.Account?.Directory, agent.Account?.AccountId, CurrentAccountLabel(agent.Account?.AccountId, agent.Account?.Label),
-            resumed, resumeFirstAnnounce: resumed is not null && !agent.ResumeAnswered);
+            resumed, resumeFirstAnnounce: resumed is not null && !agent.ResumeAnswered, kcapSessionId: agent.KcapSessionId);
 
         // The agent stays reported, so the registration that follows the connection's recovery sends it again.
         if (registration.RefusesConnection) {
@@ -6413,7 +6431,8 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                 try {
                     var registration = await _server.AgentRegisteredAsync(agent.Id, agent.Prompt, agent.Model, agent.Effort, agent.RepoPath, agent.SandboxPolicy, agent.ApprovalPolicy, agent.PermissionPreset, agent.RuntimeTransport, agent.Vendor, agent.StartTitle, agent.ContinuesAgentId,
                         agent.Account?.Directory, agent.Account?.AccountId, CurrentAccountLabel(agent.Account?.AccountId, agent.Account?.Label),
-                        agent.AnnouncedResumedSessionId, resumeFirstAnnounce: agent.AnnouncedResumedSessionId is not null && !agent.ResumeAnswered);
+                        agent.AnnouncedResumedSessionId, resumeFirstAnnounce: agent.AnnouncedResumedSessionId is not null && !agent.ResumeAnswered,
+                        kcapSessionId: agent.KcapSessionId);
 
                     // Silencing the agent here would leave it out of the next DaemonConnect, and the server would
                     // fail it as gone while it runs. The registration that follows the slot's recovery sends it again.
@@ -6668,7 +6687,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
                     LogSessionIdDetected(agent.Id, winner.SessionId);
 
                     if (agent.IsServerSilent || cts.IsCancellationRequested || agent.Status is "Completed" or "Failed") return;
-                    await _server.AppendAgentRunEventAsync(agent.Id, new AgentRunHeartbeat(winner.SessionId));
+                    await _server.AppendAgentRunEventAsync(agent.Id, new AgentRunHeartbeat(winner.SessionId, agent.KcapSessionId));
                     if (TrySendAgentStatus(agent, agent.Status, winner.SessionId, out var detected)) await detected;
                 }, cts.Token);
             } finally {
@@ -6766,7 +6785,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
                 _ = _server.AppendAgentRunEventAsync(
                     agent.Id,
-                    new AgentRunHeartbeat(agent.SessionId)
+                    new AgentRunHeartbeat(agent.SessionId, agent.KcapSessionId)
                 );
             }
         }
@@ -6913,7 +6932,7 @@ internal partial class AgentOrchestrator : IAsyncDisposable {
 
         var result = await TitleGeneration.GenerateAsync(
             agent.Prompt!, null, _time, msg => _logger.LogDebug("Title generation ({AgentId}): {Message}", agent.Id, msg),
-            _config.Profiles.Resolution.Profile, _harnesses, _configRoot,
+            _config.Profiles.Effective, _harnesses, _configRoot,
             vendor: agent.Vendor, ct: ct);
 
         return result?.Result;

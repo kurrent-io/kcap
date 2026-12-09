@@ -152,9 +152,10 @@ public interface IKcapCli {
 
     /// <summary><c>local intelligence &lt;answer&gt; --json</c>: tells the local server who runs its background model
     /// calls. A provider's key goes in the child's environment, never its arguments, which any local user can read.
-    /// <paramref name="importOutcomes"/> null leaves the server's choice as it is.</summary>
+    /// <paramref name="importOutcomes"/> null leaves the server's choice as it is; <paramref name="baseUrl"/> null means
+    /// the provider's hosted API.</summary>
     Task<IntelligenceSetupOutcome> LocalIntelligenceAsync(
-        IntelligenceAnswer answer, string? model, string? apiKey, bool? importOutcomes, CancellationToken ct);
+        IntelligenceAnswer answer, string? model, string? apiKey, string? baseUrl, bool? importOutcomes, CancellationToken ct);
 
     /// <summary><c>local intelligence status --json</c>: the local server's background intelligence settings.</summary>
     Task<IntelligenceSettingsOutcome> LocalIntelligenceStatusAsync(CancellationToken ct);
@@ -519,16 +520,17 @@ public sealed class KcapCli : IKcapCli {
     }
 
     public async Task<IntelligenceSetupOutcome> LocalIntelligenceAsync(
-            IntelligenceAnswer answer, string? model, string? apiKey, bool? importOutcomes, CancellationToken ct) {
+            IntelligenceAnswer answer, string? model, string? apiKey, string? baseUrl, bool? importOutcomes, CancellationToken ct) {
         if (CliPath is not { } cliPath) return new IntelligenceSetupOutcome.Failed("kcap CLI not found");
 
         List<string> args = ["local", "intelligence", answer.Token];
         if (answer.Vendor is not null && !string.IsNullOrWhiteSpace(model)) args.AddRange(["--model", model.Trim()]);
+        if (answer.Vendor is { OnPremises: true } && !string.IsNullOrWhiteSpace(baseUrl)) args.AddRange(["--base-url", baseUrl.Trim()]);
         if (importOutcomes is { } outcomes) args.Add(outcomes ? "--import-outcomes" : "--no-import-outcomes");
         args.AddRange(["--json", "--no-update-check"]);
 
         var env = await SpawnEnvAsync(ct).ConfigureAwait(false);
-        if (answer.Vendor is { } vendor && apiKey is not null) env[vendor.KeyVariable] = apiKey;
+        if (answer.Vendor is { } vendor && !string.IsNullOrWhiteSpace(apiKey)) env[vendor.KeyVariable] = apiKey;
 
         var result = await Run(cliPath, [.. args], new RunOptions(EnvOverlay: env, Timeout: IntelligenceTimeout), ct).ConfigureAwait(false);
 

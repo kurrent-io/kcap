@@ -27,7 +27,7 @@ public class AgentDirectoryStatusLabelTests {
     }
 
     static RepoSessionDto Listed(string id, string status = "ended", string owner = "me", string ownerName = "Alexey") => new() {
-        SessionId = id, Status = status, AccessLevel = "full", Vendor = "claude", Title = id,
+        SessionId = id, Status = status, Vendor = "claude", Title = id,
         Owner = new() { UserId = owner, DisplayName = ownerName, AvatarUrl = $"https://avatars.example/{owner}" },
         StartedAt = DateTimeOffset.UnixEpoch, LastActivityAt = DateTimeOffset.UnixEpoch,
         EndedAt = status == "ended" ? DateTimeOffset.UnixEpoch : null,

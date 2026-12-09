@@ -86,6 +86,24 @@ public class BackgroundIntelligenceSettingsViewModelTests {
         await Assert.That(rig.Vm.ApiKey).IsEqualTo("");
     }, Provider());
 
+    /// <summary>An on-premises Cohere authenticates at its network boundary, so a changed endpoint saves without a key</summary>
+    [Test]
+    public Task Cohere_on_its_own_endpoint_reads_back_and_saves_without_a_key() => Run(async rig => {
+        await rig.Vm.ShownAsync();
+
+        await Assert.That(rig.Vm.OffersBaseUrl).IsTrue();
+        await Assert.That(rig.Vm.BaseUrl).IsEqualTo("https://cohere.internal");
+        await Assert.That(rig.Vm.CanSaveMode).IsFalse();
+
+        rig.Vm.BaseUrl = "https://cohere.other.internal";
+        await Assert.That(rig.Vm.CanSaveMode).IsTrue();
+        await rig.Vm.SaveModeAsync();
+
+        var call = rig.Cli.IntelligenceCalls.Single();
+        await Assert.That(call.BaseUrl).IsEqualTo("https://cohere.other.internal");
+        await Assert.That(call.Key).IsEqualTo("");
+    }, Provider("cohere", "command-r") with { BaseUrl = "https://cohere.internal" });
+
     [Test]
     public Task Custom_selects_nothing_and_says_where_it_was_set() => Run(async rig => {
         await rig.Vm.ShownAsync();

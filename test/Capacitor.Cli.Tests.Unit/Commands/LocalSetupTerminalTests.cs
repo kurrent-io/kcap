@@ -79,4 +79,19 @@ public class LocalSetupTerminalTests {
         await Assert.That(LocalSetupJsonLines.Exit(failure.Code)).IsEqualTo(SetupExit.Refused);
         await Assert.That(bundle.Requests).IsEmpty();
     }
+
+    /// <summary>Cohere is offered only beside an answer that sets up the Cohere connection it embeds through.</summary>
+    [Test]
+    [Arguments(new[] { "--intelligence", "cohere" }, true)]
+    [Arguments(new[] { "--intelligence", "openai" }, false)]
+    [Arguments(new[] { "--intelligence", "claude" }, false)]
+    [Arguments(new string[0], false)]
+    public async Task Cohere_is_offered_only_with_a_cohere_intelligence_answer(string[] flags, bool offered) {
+        var (args, _) = LocalSetupArgs.Parse(["setup", "--local", .. flags], kcapUrlEnv: null, variable: _ => "key");
+
+        var choices = LocalSetupTerminal.SearchChoices("Ollama", null, args!);
+
+        await Assert.That(choices.Contains(LocalSetupTerminal.CohereChoice)).IsEqualTo(offered);
+        await Assert.That(choices[^1]).IsEqualTo(LocalSetupTerminal.KeywordChoice);
+    }
 }

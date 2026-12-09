@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using Capacitor.Cli.Core;
 using Capacitor.Cli.Daemon.Acp;
 using Capacitor.Cli.Daemon.Harness.Antigravity;
 using Capacitor.Cli.Daemon.Harness.Codex;
@@ -28,7 +29,11 @@ public class SeededLaunchEnvironmentTests {
         "pi"          => PiRpcHostedAgentRuntimeFactory.BuildPsi(new DaemonConfig(), Ctx("pi")).Environment,
         "muse"        => MuseHostedAgentRuntimeFactory.BuildPsi(new DaemonConfig(), Ctx("muse"), reviewer: false).Environment,
         "antigravity" => AntigravityHostedAgentRuntimeFactory.BuildTurnPsi(
-                             new DaemonConfig(), Ctx("antigravity"), conversationId: null, home: "/tmp/kcap-antigravity-home").Environment,
+                             new DaemonConfig {
+                                 ConfigRoot = ConfigRoot.UnderHome("/tmp/kcap-operator"),
+                                 Store      = new DaemonStore("/tmp/kcap-operator/daemons")
+                             },
+                             Ctx("antigravity"), conversationId: null, home: "/tmp/kcap-antigravity-home").Environment,
         "codex"       => CodexChildEnvironment(),
         _             => throw new ArgumentOutOfRangeException(nameof(runtime), runtime, null),
     };

@@ -6,6 +6,8 @@ const ENTRY = 'process:'
 const POLL_MS = 1000
 const SLOW_ATTACH_MS = 10_000
 const LOOK_AGAIN_MS = 30_000
+// What Claude Desktop launches its Code tab's sessions with as CLAUDE_CODE_ENTRYPOINT, its third-party-provider build too.
+const DESKTOP = new Set(['claude-desktop', 'claude-desktop-3p'])
 // Above the daemon's own budgets, so the mod never abandons a call the daemon still answers: a poll spends at most 8 s
 // on the server however many handovers it confirms, and an attach 1 s on whether the server steers and 15 s on the
 // registration.
@@ -83,8 +85,8 @@ export const register: Register = on => {
     live?.retire()
     live = undefined
 
-    // A headless run (`claude -p`) takes no message after its first, so it has nothing to steer.
-    if (!e.isInteractive) return started
+    // `claude -p` and every SDK host report non-interactive; of those only Claude Desktop's Code tab takes more messages.
+    if (!e.isInteractive && !DESKTOP.has((await $.env.get('CLAUDE_CODE_ENTRYPOINT')) ?? '')) return started
 
     const pid = (await $.process.run(['sh', '-c', 'echo $PPID'], { timeoutMs: 2000 })).stdout.trim()
     if (!/^\d+$/.test(pid)) return started

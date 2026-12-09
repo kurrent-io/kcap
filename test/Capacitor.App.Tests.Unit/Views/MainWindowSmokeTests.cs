@@ -4,9 +4,9 @@ using System.Reactive.Subjects;
 using System.Reactive.Threading.Tasks;
 using Avalonia;
 using Avalonia.Automation;
+using Avalonia.Automation.Peers;
 using Avalonia.Controls;
 using Avalonia.Controls.Documents;
-using Avalonia.Controls.Shapes;
 using Avalonia.Controls.Presenters;
 using Avalonia.Controls.Primitives;
 using Avalonia.Interactivity;
@@ -1255,23 +1255,36 @@ public class MainWindowSmokeTests {
         });
     }
 
-    /// A parent that stopped to wait for the user while its subagents run keeps the pulsing dot
-    /// visible beside the attention badge — the one state the pulse exists to show.
+    /// A parent that stopped to wait for the user while its subagents run is Idle: nothing pulses,
+    /// and a mark beside the status names the subagents still running, to a screen reader and to the
+    /// pointer over it rather than the row under it.
     [Test]
     [NotInParallel("AvaloniaSession")]
-    public async Task Rail_dot_stays_visible_beside_the_wait_badge_while_subagents_run() {
+    public async Task Rail_row_of_a_waiting_parent_names_its_running_subagents_without_a_pulse() {
         await AvaloniaSession.WithImmediateRxScheduler(async () => {
-            var (visible, pulses) = await AvaloniaSession.DispatchAsync(() => {
+            var (pulses, name, tip) = await AvaloniaSession.DispatchAsync(() => {
                 var (_, window) = RailWindow(awaitingInput: true, liveSubagents: 2);
-                var row = RailRow(window, "Fix the flaky test");
-                var dot = row.GetVisualDescendants().OfType<Ellipse>().First();
-                var result = (dot.IsVisible, row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible));
+                var row  = RailRow(window, "Fix the flaky test");
+                var mark = row.GetVisualDescendants().OfType<Control>()
+                    .Single(c => c.Name is "SessionSubagentsMark" or "SimplifiedSubagentsMark" && c.IsEffectivelyVisible);
+                // Hit testing reads the last rendered frame, which a headless window has only once a render tick ran.
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                Dispatcher.UIThread.RunJobs();
+                AvaloniaHeadlessPlatform.ForceRenderTimerTick();
+                var centre = mark.TranslatePoint(new Point(mark.Bounds.Width / 2, mark.Bounds.Height / 2), window)!.Value;
+                var hit    = window.InputHitTest(centre) as Visual;
+                var peer   = ControlAutomationPeer.CreatePeerForElement(mark);
+                var result = (
+                    row.GetVisualDescendants().OfType<Visual>().Any(v => PulseClock.GetIsActive(v) && v.IsEffectivelyVisible),
+                    peer.IsControlElement() && peer.IsContentElement() ? peer.GetName() : null,
+                    hit?.GetSelfAndVisualAncestors().OfType<Control>().Select(ToolTip.GetTip).FirstOrDefault(t => t is not null) as string);
                 window.Close();
                 Dispatcher.UIThread.RunJobs();
                 return result;
             });
-            await Assert.That(visible).IsTrue();
-            await Assert.That(pulses).IsTrue();
+            await Assert.That(pulses).IsFalse();
+            await Assert.That(name).IsEqualTo("2 subagents running");
+            await Assert.That(tip).IsEqualTo("2 subagents running");
         });
     }
 
@@ -2589,6 +2602,68 @@ public class MainWindowSmokeTests {
         await Assert.That(host.Window.InputHitTest(gap)).IsSameReferenceAs(strip);
         await Assert.That((host.Window.InputHitTest(backCentre) as Visual)?.FindAncestorOfType<Button>(includeSelf: true)).IsSameReferenceAs(back);
         await Assert.That(header.TranslatePoint(default, host.Window)!.Value.Y).IsGreaterThanOrEqualTo(strip.Bounds.Height - 0.5);
+    });
+
+    [Test]
+    [NotInParallel("AvaloniaSession")]
+    public Task Modern_glass_keeps_the_turn_navigator_between_the_header_and_the_composer() => AvaloniaSession.RunOnUiAsync(async () => {
+        using var tmp = new TempDir();
+        var transcript = tmp.CreateFile("session.jsonl", Enumerable.Range(0, 30).SelectMany(i => new[] {
+            $$$"""{"type":"user","message":{"role":"user","content":"question {{{i}}}"}}""",
+            $$$"""{"type":"assistant","message":{"content":[{"type":"text","text":"answer {{{i}}}"}]}}""",
+        }).ToArray());
+        using var appearance = new AppearanceScope();
+        FakeDaemonClientService? service = null;
+        using var host = new SearchWindowHost(workspaceFactory: id => NewWorkspace(service!, NewActions(service!).Actions, id));
+        service = host.Service;
+        var resources = Application.Current!.Resources;
+        try {
+            const string id = "0123456789abcdef0123456789abcdef";
+            host.Vm.OpenSession(id);
+            service.Agents.AddOrUpdate(WorkspaceFixtures.Agent(id, "claude", true, "/repo/myproj", sessionId: id) with {
+                TranscriptPath = transcript,
+            });
+            var workspace = (WorkspaceViewModel)host.Vm.CurrentWorkspace!;
+            await (workspace.Chat.PendingReadForTesting ?? Task.CompletedTask);
+            appearance.Apply(DesktopTheme.Light, DesktopLookAndFeel.Modern);
+            AppearanceScope.Pump(host.Window);
+            resources[ChatTabView.TurnNavigatorResource] = true;
+            host.Settle();
+
+            var view = host.Window.GetVisualDescendants().OfType<WorkspaceView>().Single();
+            var header = view.FindControl<Border>("SessionHeader")!;
+            var chat = view.FindControl<ChatTabView>("ChatHost")!;
+            var composerBand = chat.FindControl<Border>("ComposerBand")!;
+            // The transcript's rows arrive from a background read, and the navigator shows once they do.
+            await WorkspaceFixtures.WaitUntilAsync(() => {
+                host.Settle();
+                return chat.GetVisualDescendants().OfType<ChatTurnNavigator>().Any(n => n.IsVisible);
+            }, what: "the turn navigator over the loaded transcript");
+            var navigator = chat.GetVisualDescendants().OfType<ChatTurnNavigator>().Single();
+            await Assert.That(host.Window.Classes.Contains(DesktopModernChrome.GlassClass)).IsTrue();
+
+            var gutter = navigator.FindControl<Border>("GutterChrome")!;
+            var headerBottom = header.TranslatePoint(new Point(0, header.Bounds.Height), host.Window)!.Value.Y;
+            var composerTop = composerBand.TranslatePoint(default, host.Window)!.Value.Y;
+            await Assert.That(gutter.TranslatePoint(default, host.Window)!.Value.Y).IsGreaterThanOrEqualTo(headerBottom - 0.5);
+            await Assert.That(gutter.TranslatePoint(new Point(0, gutter.Bounds.Height), host.Window)!.Value.Y)
+                .IsLessThanOrEqualTo(composerTop + 0.5);
+
+            // The window shortcut opens the outline from the composer, and Escape returns there.
+            var composer = chat.FindControl<TextBox>("ComposerInput")!;
+            composer.Focus();
+            var outline = navigator.FindControl<ListBox>("TurnList")!;
+            host.Window.KeyPressQwerty(PhysicalKey.O, (ShortcutLabels.UsesCommandKey ? RawInputModifiers.Meta : RawInputModifiers.Control)
+                | RawInputModifiers.Shift);
+            host.Settle();
+            await Assert.That(outline.IsKeyboardFocusWithin).IsTrue();
+            host.Window.KeyPressQwerty(PhysicalKey.Escape, RawInputModifiers.None);
+            host.Settle();
+            await Assert.That(outline.IsEffectivelyVisible).IsFalse();
+            await Assert.That(composer.IsFocused).IsTrue();
+        } finally {
+            resources.Remove(ChatTabView.TurnNavigatorResource);
+        }
     });
 
     [Test]

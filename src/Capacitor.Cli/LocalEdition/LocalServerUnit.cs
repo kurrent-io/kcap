@@ -35,7 +35,7 @@ sealed record LocalServerUnit(string ServerBinary, LocalRoot Root, int Port) {
     public bool Serves(LocalEmbeddingSetting? setting) => Served(Embedding) == Served(setting);
 
     static (LocalEmbeddingProvider, string?, string?)? Served(LocalEmbeddingSetting? setting) =>
-        setting is { Provider: LocalEmbeddingProvider.Ollama or LocalEmbeddingProvider.Builtin } ? (setting.Provider, setting.Model, setting.ModelSetId) : null;
+        setting is { Provider: LocalEmbeddingProvider.Ollama or LocalEmbeddingProvider.Builtin or LocalEmbeddingProvider.Cohere } ? (setting.Provider, setting.Model, setting.ModelSetId) : null;
 
     public string BaseUrl => $"http://localhost:{Port}";
 
@@ -65,6 +65,7 @@ sealed record LocalServerUnit(string ServerBinary, LocalRoot Root, int Port) {
         new("Local__Port", Port.ToString(System.Globalization.CultureInfo.InvariantCulture)),
         .. Embedding switch {
             { Provider: LocalEmbeddingProvider.Builtin } => new KeyValuePair<string, string>[] { new("Embedding__Provider", "builtin") },
+            { Provider: LocalEmbeddingProvider.Cohere }  => [new("Embedding__Provider", "cohere")],
             { Provider: LocalEmbeddingProvider.Ollama, Model: { } model } => [
                 new("Embedding__Provider", "ollama"),
                 new("Embedding__Ollama__Model", model),

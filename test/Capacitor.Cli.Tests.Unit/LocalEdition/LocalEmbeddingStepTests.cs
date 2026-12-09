@@ -64,20 +64,21 @@ public class LocalEmbeddingStepTests {
         return setting is not null;
     }
 
-    public enum Recorded { Nothing, Declined, Ollama, Builtin, Unknown }
+    public enum Recorded { Nothing, Declined, Ollama, Builtin, Cohere, Unknown }
 
-    public enum Given { Default, Builtin, Ollama, Skip }
+    public enum Given { Default, Builtin, Ollama, Skip, Cohere }
 
-    public enum Decided { Stands, Ollama, Builtin, Declined }
+    public enum Decided { Stands, Ollama, Builtin, Declined, Cohere }
 
     void Write(Recorded recorded) {
         switch (recorded) {
             case Recorded.Declined: LocalEmbeddingFile.Write(Root, LocalEmbeddingSetting.Declined); break;
             case Recorded.Ollama:   LocalEmbeddingFile.Write(Root, LocalEmbeddingSetting.Ollama(Model)); break;
             case Recorded.Builtin:  LocalEmbeddingFile.Write(Root, LocalEmbeddingSetting.Builtin(Manifest.ModelSet)); break;
+            case Recorded.Cohere:   LocalEmbeddingFile.Write(Root, LocalEmbeddingSetting.Cohere); break;
             case Recorded.Unknown:
                 Directory.CreateDirectory(Path.GetDirectoryName(LocalEmbeddingFile.PathFor(Root))!);
-                File.WriteAllText(LocalEmbeddingFile.PathFor(Root), """{"provider":"cohere"}""");
+                File.WriteAllText(LocalEmbeddingFile.PathFor(Root), """{"provider":"voyage"}""");
                 break;
         }
     }
@@ -93,6 +94,7 @@ public class LocalEmbeddingStepTests {
         Given.Default => new LocalEmbeddingAnswer.Default(),
         Given.Builtin => new LocalEmbeddingAnswer.Builtin(),
         Given.Ollama  => new LocalEmbeddingAnswer.Ollama(Model),
+        Given.Cohere  => new LocalEmbeddingAnswer.Cohere(),
         _             => new LocalEmbeddingAnswer.Skip(),
     };
 
@@ -100,6 +102,7 @@ public class LocalEmbeddingStepTests {
         Decided.Ollama   => LocalEmbeddingSetting.Ollama(Model),
         Decided.Builtin  => LocalEmbeddingSetting.Builtin(Manifest.ModelSet),
         Decided.Declined => LocalEmbeddingSetting.Declined,
+        Decided.Cohere   => LocalEmbeddingSetting.Cohere,
         _                => null,
     };
 
@@ -124,6 +127,14 @@ public class LocalEmbeddingStepTests {
     [Arguments(Recorded.Nothing,  Given.Builtin, true,  false, false, Decided.Stands,   false, "builtin_unavailable")]
     [Arguments(Recorded.Nothing,  Given.Builtin, true,  true,  false, Decided.Builtin,  true,  null)]
     [Arguments(Recorded.Declined, Given.Builtin, false, true,  true,  Decided.Builtin,  false, null)]
+    [Arguments(Recorded.Nothing,  Given.Cohere,  false, false, false, Decided.Cohere,   false, null)]
+    [Arguments(Recorded.Builtin,  Given.Cohere,  true,  true,  true,  Decided.Cohere,   false, null)]
+    [Arguments(Recorded.Ollama,   Given.Cohere,  true,  true,  false, Decided.Cohere,   false, null)]
+    [Arguments(Recorded.Cohere,   Given.Cohere,  false, false, false, Decided.Stands,   false, null)]
+    [Arguments(Recorded.Cohere,   Given.Default, true,  true,  false, Decided.Stands,   false, null)]
+    [Arguments(Recorded.Cohere,   Given.Skip,    false, true,  false, Decided.Declined, false, "declined")]
+    [Arguments(Recorded.Cohere,   Given.Builtin, false, true,  false, Decided.Builtin,  true,  null)]
+    [Arguments(Recorded.Unknown,  Given.Cohere,  false, true,  false, Decided.Stands,   false, "unrecognised_provider")]
     public async Task The_decision_follows_the_record_the_answer_and_what_is_available(
         Recorded recorded, Given given, bool ollamaUp, bool offered, bool present, Decided decided, bool downloads, string? skip) {
         Write(recorded);
@@ -174,6 +185,38 @@ public class LocalEmbeddingStepTests {
 
         await Assert.That(Single<LocalInstallEvent.EmbeddingBuiltinConfigured>()).IsNotNull();
         await Assert.That(_events.Reports.OfType<LocalInstallEvent.EmbeddingBuiltinDownloading>()).IsEmpty();
+    }
+
+    /// <summary>Cohere is not probed, so a choice of it is reported configured once applied, naming what it replaced, and
+    /// a recorded one is reported configured again.</summary>
+    [Test]
+    [Arguments(Recorded.Nothing, null)]
+    [Arguments(Recorded.Ollama, Model)]
+    [Arguments(Recorded.Builtin, "the built-in model")]
+    public async Task Cohere_is_reported_configured_naming_what_it_replaced(Recorded recorded, string? replaced) {
+        Write(recorded);
+        using var ollama = new FakeOllama();
+
+        await Assert.That(await Run(ollama, new LocalEmbeddingAnswer.Cohere())).IsTrue();
+        await Assert.That(_events.Reports.ToArray()).IsEquivalentTo(new LocalInstallEvent[] { new LocalInstallEvent.EmbeddingCohereConfigured(replaced) });
+        await Assert.That(LocalEmbeddingFile.Read(Root)).IsEqualTo(LocalEmbeddingSetting.Cohere);
+
+        await Assert.That(await Run(ollama, new LocalEmbeddingAnswer.Default())).IsFalse();
+        await Assert.That(_events.Reports.Last()).IsEqualTo(new LocalInstallEvent.EmbeddingCohereConfigured());
+    }
+
+    /// <summary>Only an applied choice that leaves the built-in model out proves a model set on disk serves nothing.</summary>
+    [Test]
+    [Arguments(LocalEmbeddingProvider.None, false, true)]
+    [Arguments(LocalEmbeddingProvider.Ollama, false, true)]
+    [Arguments(LocalEmbeddingProvider.Cohere, false, true)]
+    [Arguments(LocalEmbeddingProvider.Cohere, true, false)]
+    [Arguments(LocalEmbeddingProvider.Builtin, false, false)]
+    [Arguments(LocalEmbeddingProvider.Unknown, false, false)]
+    public async Task Models_are_unused_only_under_an_applied_choice_without_them(LocalEmbeddingProvider provider, bool pending, bool unused) {
+        var setting = new LocalEmbeddingSetting(provider, provider == LocalEmbeddingProvider.Ollama ? Model : null, null) { Pending = pending };
+
+        await Assert.That(LocalEmbeddingStep.ModelsUnused(setting)).IsEqualTo(unused);
     }
 
     /// <summary>A publication of <see cref="Manifest"/>'s files; <see cref="Missing"/> answers 404 for every one.</summary>
@@ -361,13 +404,13 @@ public class LocalEmbeddingStepTests {
     public async Task An_unrecognised_recorded_provider_is_kept_and_reported() {
         var path = LocalEmbeddingFile.PathFor(Root);
         Directory.CreateDirectory(Path.GetDirectoryName(path)!);
-        File.WriteAllText(path, """{"provider":"cohere"}""");
+        File.WriteAllText(path, """{"provider":"voyage"}""");
         using var ollama = new FakeOllama().Running($"{Model}:latest").Embeds(1024);
 
         var changed = await Run(ollama, UseOllama);
 
         await Assert.That(changed).IsFalse();
-        await Assert.That(File.ReadAllText(path)).IsEqualTo("""{"provider":"cohere"}""");
+        await Assert.That(File.ReadAllText(path)).IsEqualTo("""{"provider":"voyage"}""");
         await Assert.That(Single<LocalInstallEvent.EmbeddingsSkipped>().Code).IsEqualTo(LocalEmbeddingSkipCode.UnrecognisedProvider);
         await Assert.That(_events.Reports.OfType<LocalInstallEvent.EmbeddingsConfigured>()).IsEmpty();
     }

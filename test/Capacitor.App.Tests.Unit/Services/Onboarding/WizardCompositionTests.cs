@@ -292,6 +292,55 @@ public class WizardDaemonNamePickTests {
 
         await Assert.That(picked).IsEqualTo($"{machine}-1");
     }
+
+    /// <summary>A profile that saves no name, beside a daemon already installed under the runtime default,
+    /// keeps that daemon's name rather than installing a second one under the machine's.</summary>
+    [Test]
+    public async Task Without_a_configured_name_a_daemon_already_under_the_default_keeps_its_name() {
+        var runtime = DaemonStore.Sanitize(DaemonNameResolver.Default());
+
+        var picked = await WizardComposition.PickDaemonNameAsync(
+            null, heldDaemonNames: null, CancellationToken.None, (name, _) => Task.FromResult(name == runtime));
+
+        await Assert.That(picked).IsEqualTo(runtime);
+    }
+
+    [Test]
+    public async Task A_status_read_that_fails_reads_as_absent() {
+        var present = await WizardComposition.DaemonPresentAsync(
+            (_, _) => throw new InvalidOperationException("kcap is gone"), "tony", CancellationToken.None);
+
+        await Assert.That(present).IsFalse();
+    }
+
+    [Test]
+    public async Task A_cancelled_status_read_is_not_taken_for_absent() {
+        using var cts = new CancellationTokenSource();
+        await cts.CancelAsync();
+
+        await Assert.That(async () => await WizardComposition.DaemonPresentAsync(
+            (_, ct) => Task.FromCanceled<ServiceSnapshot?>(ct), "tony", cts.Token)).Throws<OperationCanceledException>();
+    }
+
+    [Test]
+    public async Task A_running_daemon_without_a_service_counts_as_present() {
+        var present = await WizardComposition.DaemonPresentAsync(
+            (name, _) => Task.FromResult<ServiceSnapshot?>(new(name, false, "not_installed", null, null, null, 4242, false, false)),
+            "tony", CancellationToken.None);
+
+        await Assert.That(present).IsTrue();
+    }
+
+    [Test]
+    public async Task A_configured_name_is_kept_without_asking_what_runs_here() {
+        var asked = false;
+
+        var picked = await WizardComposition.PickDaemonNameAsync(
+            "studio", heldDaemonNames: null, CancellationToken.None, (_, _) => { asked = true; return Task.FromResult(true); });
+
+        await Assert.That(picked).IsNull();
+        await Assert.That(asked).IsFalse();
+    }
 }
 
 /// The Paste arm is the one the re-auth dialog runs, and it is the only arm that can carry a

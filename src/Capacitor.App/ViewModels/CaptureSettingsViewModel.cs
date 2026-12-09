@@ -1,3 +1,4 @@
+using System.Collections.Frozen;
 using System.Reactive;
 using System.Reactive.Linq;
 using Capacitor.App.Services;
@@ -28,6 +29,9 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     (string?, string, string, string, string) _typedAtSave;
     // The page is changing the selection itself, which is no edit of the user's.
     bool _pageSelects;
+    static readonly string[] CaptureKeys = ["default_visibility", "allowed_repos", "excluded_repos", "allowed_paths", "excluded_paths"];
+    // The fields shown as managed when the page opened; a save never writes what they display.
+    readonly FrozenSet<string> _locked;
 
     public CaptureSettingsViewModel(SettingsProfileStore store, CancellationToken appLifetime = default,
             bool isLocal = false, Func<CancellationToken, Task<VisibilityOptionsRead?>>? visibilityOptions = null,
@@ -45,6 +49,12 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
         _allowedPaths = string.Join('\n', profile.AllowedPaths);
         _excludedPaths = string.Join('\n', profile.ExcludedPaths);
         _savedLists = EditedLists();
+        _locked = CaptureKeys.Where(profile.ManagedKeys.Contains).ToFrozenSet();
+        VisibilityManaged    = _locked.Contains("default_visibility");
+        AllowedReposManaged  = _locked.Contains("allowed_repos");
+        ExcludedReposManaged = _locked.Contains("excluded_repos");
+        AllowedPathsManaged  = _locked.Contains("allowed_paths");
+        ExcludedPathsManaged = _locked.Contains("excluded_paths");
         this.WhenAnyValue(x => x.Visibility, x => x.AllowedRepos, x => x.ExcludedRepos, x => x.AllowedPaths, x => x.ExcludedPaths,
                 x => x.VisibilityEditable, (_, _, _, _, _, _) => Unit.Default)
             .Subscribe(_ => Restate());
@@ -53,6 +63,15 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     }
 
     public string ProfileName => _store.ProfileName;
+    public static string ManagedNote => PrivacySettingsViewModel.ManagedByOrganization;
+    public bool VisibilityManaged { get; }
+    public bool AllowedReposManaged { get; }
+    public bool ExcludedReposManaged { get; }
+    public bool AllowedPathsManaged { get; }
+    public bool ExcludedPathsManaged { get; }
+    public bool RepositoriesManaged => AllowedReposManaged || ExcludedReposManaged;
+    public bool FoldersManaged => AllowedPathsManaged || ExcludedPathsManaged;
+    public bool VisibilityChangeable => VisibilityEditable && !VisibilityManaged;
     public bool VisibilityVisible { get; }
     public IReadOnlyList<VisibilityOption> VisibilityOptions { get; private set; } = HarnessesStepViewModel.AllVisibilityOptions;
     public string? Visibility { get => _visibility; set => this.RaiseAndSetIfChanged(ref _visibility, value); }
@@ -78,7 +97,13 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     /// Reading the server's sharing options: read-only, so closing may abandon it.
     public bool Loading { get; private set => this.RaiseAndSetIfChanged(ref field, value); }
     /// False when the server's options could not be read; the stored choice is then kept as it is.
-    public bool VisibilityEditable { get; private set => this.RaiseAndSetIfChanged(ref field, value); } = true;
+    public bool VisibilityEditable {
+        get;
+        private set {
+            this.RaiseAndSetIfChanged(ref field, value);
+            this.RaisePropertyChanged(nameof(VisibilityChangeable));
+        }
+    } = true;
     public ReactiveCommand<Unit, Unit> SaveCommand { get; }
 
     public async Task RefreshVisibilityOptionsAsync() {
@@ -142,7 +167,7 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     }
 
     void Restate() {
-        var visibilityChanged = VisibilityVisible && VisibilityEditable && Visibility is not null && Visibility != _storedVisibility;
+        var visibilityChanged = VisibilityVisible && VisibilityChangeable && Visibility is not null && Visibility != _storedVisibility;
         HasChanges = visibilityChanged || !EditedLists().Zip(_savedLists).All(pair => pair.First.SequenceEqual(pair.Second));
         if (Saved && !_pageSelects && Typed() != _typedAtSave) Message = null;
     }
@@ -178,7 +203,7 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
     internal async Task SaveAsync() {
         if (Busy || Loading) return;
         // No choice on screen saves none: a local server shares every session with its one user.
-        var keepVisibility = !VisibilityVisible || !VisibilityEditable;
+        var keepVisibility = !VisibilityVisible || !VisibilityChangeable;
         var visibility = keepVisibility ? _storedVisibility : Visibility;
         if (visibility is null || (!keepVisibility && !VisibilityOptions.Any(o => o.Value == visibility))) {
             Message = "Choose who can read new sessions.";
@@ -186,13 +211,14 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
         }
         var allowedRepos = Lines(AllowedRepos);
         var excludedRepos = Lines(ExcludedRepos);
-        if (allowedRepos.Concat(excludedRepos).Any(r => r.Split('/') is not [ { Length: > 0 }, { Length: > 0 } ] || r.Any(char.IsWhiteSpace))) {
+        // A managed list is the organization's, and the save leaves it alone.
+        if ((AllowedReposManaged ? [] : allowedRepos).Concat(ExcludedReposManaged ? [] : excludedRepos).Any(r => r.Split('/') is not [ { Length: > 0 }, { Length: > 0 } ] || r.Any(char.IsWhiteSpace))) {
             Message = "Enter repositories as owner/repo, one per line.";
             return;
         }
         var allowedPaths = Lines(AllowedPaths);
         var excludedPaths = Lines(ExcludedPaths);
-        if (allowedPaths.Concat(excludedPaths).Any(p => !Path.IsPathFullyQualified(p) && !IsHomeRelative(p))) {
+        if ((AllowedPathsManaged ? [] : allowedPaths).Concat(ExcludedPathsManaged ? [] : excludedPaths).Any(p => !Path.IsPathFullyQualified(p) && !IsHomeRelative(p))) {
             Message = "Enter absolute folder paths or paths starting with ~/, one per line.";
             return;
         }
@@ -201,7 +227,7 @@ public sealed class CaptureSettingsViewModel : ReactiveObject, IDisposable {
             await _store.SaveCaptureAsync(new Profile {
                 DefaultVisibility = visibility, AllowedRepos = allowedRepos, ExcludedRepos = excludedRepos,
                 AllowedPaths = allowedPaths, ExcludedPaths = excludedPaths,
-            }, _lifetime.Token, keepVisibility);
+            }, _lifetime.Token, keepVisibility, _locked);
             Report(keepVisibility ? null : visibility, [allowedRepos, excludedRepos, allowedPaths, excludedPaths]);
             if (!keepVisibility) {
                 _storedVisibility = visibility;

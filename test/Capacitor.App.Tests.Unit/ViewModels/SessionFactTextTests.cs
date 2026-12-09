@@ -66,12 +66,12 @@ public class SessionFactTextTests {
     }
 
     [Test]
-    [Arguments(null, "private", "activity", "Private")]
-    [Arguments(null, null, "full", "Org members · Full")]
-    [Arguments("scoped", "private", null, "People & teams")]
-    [Arguments("none", "org_public", "full", "Private")]
-    public async Task Session_sharing_reads_the_override_else_the_default(string? visibility, string? defaultVisibility, string? level, string expected) {
-        var summary = new SessionSummaryDto { SessionId = "s1", Visibility = visibility, DefaultVisibility = defaultVisibility, DetailLevel = level };
+    [Arguments(null, "private", "Private")]
+    [Arguments(null, null, "Org members")]
+    [Arguments("scoped", "private", "People & teams")]
+    [Arguments("none", "org_public", "Private")]
+    public async Task Session_sharing_is_the_audience_alone(string? visibility, string? defaultVisibility, string expected) {
+        var summary = new SessionSummaryDto { SessionId = "s1", Visibility = visibility, DefaultVisibility = defaultVisibility };
 
         await Assert.That(SessionFactText.SessionSharing(summary)).IsEqualTo(expected);
     }

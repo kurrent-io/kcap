@@ -11,6 +11,7 @@ using Capacitor.Cli.Recording.PrDetection;
 using Capacitor.Cli.Recording;
 using Capacitor.Cli.Workspace;
 using Capacitor.Cli.Core.Workspace;
+using Capacitor.Models.Transcripts.Harness.Pi;
 
 namespace Capacitor.Cli.Commands.Harness;
 
@@ -260,10 +261,7 @@ sealed class PiHookCommand(
         if (headerUuid is { Length: > 0 } h && Guid.TryParse(h, out _))
             return h.Replace("-", "");
 
-        var stem      = Path.GetFileNameWithoutExtension(file);
-        var candidate = stem.Contains('_') ? stem[(stem.LastIndexOf('_') + 1)..] : stem;
-
-        return Guid.TryParse(candidate, out _) ? candidate.Replace("-", "") : null;
+        return PiSessionFile.SessionIdOf(file);
     }
 
     static async Task<PiHeader?> TryReadHeaderAsync(string path) {

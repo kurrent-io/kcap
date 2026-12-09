@@ -228,11 +228,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         // meaninglessly, and validating that channel's inputs would refuse a hosted launch for a
         // channel it never needed. The allowlist is the review-flow DEFINITION's, so its rejection is
         // review-only for the same reason.
-        //
-        // The hosted arm forwards ctx.McpServers, mirroring the ACP factory's hosted arm. No caller
-        // populates that field today (see its comment on RuntimeStartContext), so a hosted launch's
-        // surface is empty — deliberately, because nothing is offered, rather than by a drop here.
-        var injected = ctx.IsReviewFlow ? BuildReviewFlowMcp(ctx) : ctx.McpServers ?? [];
+        var injected = ctx.IsReviewFlow ? BuildReviewFlowMcp(ctx) : AntigravityHostedKcap.McpServers(ctx);
 
         LogLaunching(ctx.AgentId, ctx.Worktree.Path, ctx.IsReviewFlow);
 
@@ -628,9 +624,7 @@ internal sealed partial class AntigravityHostedAgentRuntimeFactory(
         // writes are removed with the home rather than left in the operator's tree.
         RedirectUserDirectories(psi.Environment, home, windowsHost ?? OperatingSystem.IsWindows());
 
-        // The home is only where a nested kcap would DERIVE its root, so an operator with
-        // KCAP_CONFIG_DIR exported had agy's own hooks reading the real profile by inheritance.
-        psi.Environment[ConfigRoot.ConfigDirEnvVar] = ConfigRoot.UnderHome(home).Directory;
+        AntigravityHostedKcap.ApplyRoots(psi.Environment, config, ctx.IsReviewFlow, home);
 
         // GEMINI_CLI_HOME replaces the Gemini root agy derives from HOME, so an inherited one points
         // its config, MCP servers and result channel at the operator's profile, not this home.

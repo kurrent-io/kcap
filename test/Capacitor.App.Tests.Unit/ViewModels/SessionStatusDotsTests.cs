@@ -6,18 +6,15 @@ namespace Capacitor.App.Tests.Unit.ViewModels;
 
 /// The shared session verdict: who counts as working, and the one status word every surface shows.
 public class SessionStatusDotsTests {
+    /// Only a running turn is Working; background subagents and commands never stand in for one.
     [Test]
-    [Arguments("Running", false, null, true)]
-    [Arguments("Running", false, 0, true)]
-    [Arguments("Running", true, null, false)]
-    [Arguments("Running", true, 0, false)]
-    [Arguments("Running", true, 1, true)]
-    [Arguments("Running", null, null, false)]
-    [Arguments("Running", null, 2, true)]
-    [Arguments("Starting", false, 2, false)]
-    [Arguments("Completed", false, 2, false)]
-    public async Task Is_working_across_the_verdict_and_the_count(string status, bool? awaitingInput, int? liveSubagents, bool expected) {
-        await Assert.That(SessionStatusDots.IsWorking(status, awaitingInput, liveSubagents)).IsEqualTo(expected);
+    [Arguments("Running", false, true)]
+    [Arguments("Running", true, false)]
+    [Arguments("Running", null, false)]
+    [Arguments("Starting", false, false)]
+    [Arguments("Completed", false, false)]
+    public async Task Only_a_running_turn_is_working(string status, bool? awaitingInput, bool working) {
+        await Assert.That(SessionStatusDots.IsWorking(status, awaitingInput)).IsEqualTo(working);
     }
 
     /// Working is not a foreground turn on its own; it takes the daemon's attestation, and a
@@ -36,13 +33,12 @@ public class SessionStatusDotsTests {
     }
 
     [Test]
-    public async Task A_remote_row_carries_no_count_and_never_works_by_it() {
+    public async Task A_remote_row_carries_no_subagent_count() {
         var row = AgentRow.FromRemote(new AgentInstanceDto {
             AgentId = "r1", Status = "Running", DaemonName = "d", OwnerUserId = "u", Vendor = "claude", RepoOwner = "o", RepoName = "r",
         });
 
         await Assert.That(row.LiveSubagents).IsNull();
-        await Assert.That(SessionStatusDots.IsWorking(row.Status, row.AwaitingInput, row.LiveSubagents)).IsFalse();
     }
 
     [Test]
@@ -195,9 +191,8 @@ public class SessionStatusDotsTests {
         await Assert.That(pending.Tip).Contains("2 subagents running");
         await Assert.That(pending.Pulses).IsFalse();
 
-        var working = SessionStatusDots.ForRow(Local("a", awaiting: true, subagents: 1), pending: false);
+        var working = SessionStatusDots.ForRow(Local("a", awaiting: false), pending: false);
         await Assert.That(working.Kind).IsEqualTo(AgentStatusKind.Working);
-        await Assert.That(working.Tip).Contains("Waiting for input.");
         await Assert.That(working.Pulses).IsTrue();
 
         var idle = SessionStatusDots.ForRow(Local("a", awaiting: true), pending: false);
@@ -226,15 +221,27 @@ public class SessionStatusDotsTests {
         await Assert.That(ended.ShowsSettledMark).IsTrue();
     }
 
+    /// Background work under a waiting agent is no turn: it reads Idle, so a command that hangs
+    /// never passes for a busy agent, and the tip still names what runs.
     [Test]
-    public async Task A_collapsed_group_counts_a_subagent_only_the_transcript_sees() {
+    public async Task A_waiting_agent_with_background_work_reads_idle_and_names_the_work() {
+        var status = SessionStatusDots.ForRow(Local("a", awaiting: true, subagents: 1), pending: false, work: new(Commands: 2, Subagents: 0));
+
+        await Assert.That(status.Kind).IsEqualTo(AgentStatusKind.Idle);
+        await Assert.That(status.Pulses).IsFalse();
+        await Assert.That(status.Tip).Contains("1 subagent running");
+        await Assert.That(status.Tip).Contains("2 commands running");
+    }
+
+    [Test]
+    public async Task A_collapsed_group_reads_a_waiting_session_with_background_work_as_idle() {
         var row = Local("a", awaiting: true, subagents: 0, title: "Paused");
 
         var rollup = SessionStatusDots.Rollup([row], new HashSet<string>(),
             work: new Dictionary<string, RunningWork> { [row.Key] = new(0, 1) });
 
-        await Assert.That(rollup!.Label).IsEqualTo("Working");
-        await Assert.That(rollup.AccessibleName).IsEqualTo("1 session working");
+        await Assert.That(rollup!.Label).IsEqualTo("Idle");
+        await Assert.That(rollup.AccessibleName).IsEqualTo("1 session idle");
     }
 
     [Test]

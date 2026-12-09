@@ -41,6 +41,7 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
         nameof(ImportOutcomes), nameof(CanToggleOutcomes), nameof(OutcomesPinnedNote), nameof(OutcomesError),
         nameof(DailyLimitText), nameof(LimitReadOnly), nameof(CanEditLimit), nameof(LimitHint), nameof(LimitPinnedNote),
         nameof(LimitChangedText), nameof(LimitError), nameof(CanSaveLimit), nameof(Model), nameof(ApiKey), nameof(SelectedVendor),
+        nameof(BaseUrl), nameof(OffersBaseUrl), nameof(BaseUrlHint),
     ];
 
     readonly IKcapCli                                _cli;
@@ -64,6 +65,7 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
     IntelligenceVendor    _vendor = IntelligenceVendor.Anthropic;
     string                _model  = IntelligenceVendor.Anthropic.DefaultModel;
     string                _apiKey = "";
+    string                _baseUrl = "";
     string                _limitText = "";
     string?               _readError, _modeError, _modeNotice, _modeChanged, _outcomesError, _limitChanged, _limitError;
     readonly DesktopUsage _usage;
@@ -165,8 +167,9 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
         set {
             if (value == _vendor || _applying) return;
             _vendor = value;
-            _model  = value.DefaultModel;
-            _apiKey = "";
+            _model   = value.DefaultModel;
+            _apiKey  = "";
+            _baseUrl = "";
             Refresh();
         }
     }
@@ -189,7 +192,26 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
         }
     }
 
-    public string KeyHint => $"Your {SelectedVendor.Label} API key. The local server stores it and sends it only to {SelectedVendor.Label}";
+    public bool OffersBaseUrl => SelectedVendor.OnPremises;
+
+    /// The vendor's own endpoint, blank for its hosted API; one there makes the key optional.
+    public string BaseUrl {
+        get => _baseUrl;
+        set {
+            if (value == _baseUrl || _applying) return;
+            _baseUrl = value;
+            Refresh();
+        }
+    }
+
+    public string BaseUrlHint =>
+        $"Leave blank for {SelectedVendor.Label}'s hosted API, or give your own {SelectedVendor.Label} endpoint, such as https://cohere.internal";
+
+    bool OnPremises => SelectedVendor.OnPremises && _baseUrl.Trim().Length > 0;
+
+    public string KeyHint => OnPremises
+        ? $"Optional for your own endpoint. The local server stores it and sends it only to {_baseUrl.Trim()}"
+        : $"Your {SelectedVendor.Label} API key. The local server stores it and sends it only to {SelectedVendor.Label}";
 
     public string? ModeError => _modeError;
 
@@ -198,7 +220,7 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
     public string? ModeChangedText => ModeDirty(_server) ? _modeChanged : null;
 
     public bool CanSaveMode =>
-        CanEditMode && Selected is { CanSelect: true } && ModeDirty(_server) && (!ProviderSelected || !string.IsNullOrWhiteSpace(ApiKey));
+        CanEditMode && Selected is { CanSelect: true } && ModeDirty(_server) && (!ProviderSelected || OnPremises || !string.IsNullOrWhiteSpace(ApiKey));
 
     public bool ImportOutcomes {
         get => _pendingOutcomes ?? _server?.ImportOutcomes ?? false;
@@ -293,6 +315,7 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
             : IntelligenceAnswer.None;
         var model = answer.Vendor is { } vendor && _model.Trim() is { Length: > 0 } typed && typed != vendor.DefaultModel ? typed : null;
         var key   = answer.Vendor is null ? null : _apiKey.Trim();
+        var url   = answer.Vendor is { OnPremises: true } && _baseUrl.Trim() is { Length: > 0 } given ? given : null;
 
         Begin(write: true);
         _modeError  = null;
@@ -312,7 +335,7 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
                     return;
             }
 
-            switch (await _cli.LocalIntelligenceAsync(answer, model, key, null, ct).ConfigureAwait(true)) {
+            switch (await _cli.LocalIntelligenceAsync(answer, model, key, url, null, ct).ConfigureAwait(true)) {
                 case IntelligenceSetupOutcome.Applied { Response: var applied }:
                     if (answer.Mode != shown.Mode) _usage.SettingChanged(SettingId.BackgroundMode, answer.Mode switch {
                         IntelligenceModes.LocalAgent => SettingValue.LocalAgent,
@@ -327,6 +350,7 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
                         Apply(_server! with {
                             Mode = applied.Mode, Harness = applied.Harness, Vendor = applied.Vendor,
                             Model = applied.Vendor is null ? null : model ?? answer.Vendor?.DefaultModel,
+                            BaseUrl = url,
                         }, resetMode: true);
                         _fresh     = false;
                         _readError = ReadBackFailed;
@@ -441,8 +465,9 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
         }
 
         _vendor = IntelligenceVendor.All.FirstOrDefault(v => v.Id == settings.Vendor) ?? IntelligenceVendor.Anthropic;
-        _model  = settings.Model ?? _vendor.DefaultModel;
-        _apiKey = "";
+        _model   = settings.Model ?? _vendor.DefaultModel;
+        _apiKey  = "";
+        _baseUrl = settings.BaseUrl ?? "";
     }
 
     void RevertMode() {
@@ -480,7 +505,8 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
         if (selected.Token != ServerToken(server)) return true;
 
         return selected.Token == BackgroundIntelligenceOption.ProviderToken
-            && (_vendor.Id != server.Vendor || _model.Trim() != (server.Model ?? _vendor.DefaultModel) || _apiKey.Trim().Length > 0);
+            && (_vendor.Id != server.Vendor || _model.Trim() != (server.Model ?? _vendor.DefaultModel) || _apiKey.Trim().Length > 0
+             || _baseUrl.Trim() != (server.BaseUrl ?? ""));
     }
 
     bool LimitDirty(IntelligenceSettings? server) =>
@@ -494,11 +520,13 @@ public sealed class BackgroundIntelligenceSettingsViewModel : ReactiveObject, ID
     };
 
     static bool SameMode(IntelligenceSettings a, IntelligenceSettings b) =>
-        a.Mode == b.Mode && a.Harness == b.Harness && a.Vendor == b.Vendor && (a.Mode != IntelligenceModes.Provider || a.Model == b.Model);
+        a.Mode == b.Mode && a.Harness == b.Harness && a.Vendor == b.Vendor
+     && (a.Mode != IntelligenceModes.Provider || (a.Model == b.Model && a.BaseUrl == b.BaseUrl));
 
     static string Describe(IntelligenceSettings settings) => settings.Mode switch {
         IntelligenceModes.LocalAgent => Onboarding.IntelligenceOption.AgentLabel(settings.Harness ?? ""),
-        IntelligenceModes.Provider   => $"{IntelligenceVendor.All.FirstOrDefault(v => v.Id == settings.Vendor)?.Label ?? settings.Vendor} ({settings.Model})",
+        IntelligenceModes.Provider   => $"{IntelligenceVendor.All.FirstOrDefault(v => v.Id == settings.Vendor)?.Label ?? settings.Vendor} ({settings.Model})"
+                                      + (settings.BaseUrl is null ? "" : $" at {settings.BaseUrl}"),
         IntelligenceModes.None       => "None",
         _                            => "an arrangement the server's web settings made",
     };
