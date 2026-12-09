@@ -1,0 +1,39 @@
+using Capacitor.Remote.Models;
+
+namespace Capacitor.Client.Tests.Unit;
+
+public class AcpElicitationTests {
+    static readonly AcpInteractionOption[] Three = [new() { OptionId = "a", Label = "A" }, new() { OptionId = "b", Label = "B" }, new() { OptionId = "c", Label = "C" }];
+
+    [Test]
+    [Arguments(new[] { "a" }, true)]
+    [Arguments(new string[0], false)]
+    [Arguments(new[] { "a", "b" }, false)]
+    [Arguments(new[] { "z" }, false)]
+    public async Task A_single_select_question_takes_one_offered_option(string[] picked, bool accepted) {
+        var question = new AcpElicitation("Pick", Three, IsMultiSelect: false, null, null);
+
+        await Assert.That(question.Accepts(new AcpAnswer(picked, null))).IsEqualTo(accepted);
+    }
+
+    [Test]
+    [Arguments(new[] { "a", "b" }, true)]
+    [Arguments(new[] { "a" }, false)]
+    [Arguments(new[] { "a", "b", "c" }, false)]
+    [Arguments(new[] { "a", "a" }, false)]
+    public async Task A_multi_select_question_takes_offered_options_within_its_bounds(string[] picked, bool accepted) {
+        var question = new AcpElicitation("Pick", Three, IsMultiSelect: true, MinSelections: 2, MaxSelections: 2);
+
+        await Assert.That(question.Accepts(new AcpAnswer(picked, null))).IsEqualTo(accepted);
+    }
+
+    [Test]
+    [Arguments("Yes", true)]
+    [Arguments("  ", false)]
+    [Arguments(null, false)]
+    public async Task A_question_without_options_takes_text(string? text, bool accepted) {
+        var question = new AcpElicitation("Why?", [], IsMultiSelect: false, null, null);
+
+        await Assert.That(question.Accepts(new AcpAnswer([], text))).IsEqualTo(accepted);
+    }
+}

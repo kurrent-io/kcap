@@ -107,6 +107,7 @@ public sealed class PermissionService : IPermissionService {
     public Task<PermissionResolveOutcome> AnswerAcpAsync(PendingPermissionRequest target, AcpAnswer answer, CancellationToken ct) {
         if (target.AcpQuestion is not { } question) throw new ArgumentException("not an ACP question", nameof(target));
         if (target.Lane != PermissionLane.Server) throw new ArgumentException("ACP questions are server-lane items", nameof(target));
+        if (!question.Accepts(answer)) throw new ArgumentException("the answer picks options the question does not take", nameof(answer));
         var labels = answer.SelectedOptionIds.Select(id => question.Options.FirstOrDefault(o => o.OptionId == id)?.Label ?? id).ToArray();
         var payload = answer.SelectedOptionIds.Count switch {
             0 => new PermissionResponsePayload { Behavior = PermissionBehaviors.Answered, FreeText = answer.FreeText },

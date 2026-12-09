@@ -995,6 +995,35 @@ public class IdeHostTests {
         await Assert.That(host.Permissions.Picked).IsEquivalentTo([("o1", "allow")]);
     }
 
+    [Test]
+    public async Task An_acp_answer_the_question_does_not_take_is_refused_before_it_is_sent() {
+        using var host = new Host();
+        host.Permissions.Add(PermissionEntries.AcpQuestion(requestId: "q1").OnAgent("a1"));
+        await host.InitializeAsync();
+        var answer = Answer("a1", "q1", "answer");
+        answer["option_ids"] = new JsonArray("a", "b");
+
+        var error = (await host.CallAsync("interrupts/answer", answer))["error"]!;
+
+        await Assert.That(error["code"]!.GetValue<int>()).IsEqualTo(IdeErrorCodes.InvalidParams);
+        await Assert.That(host.Permissions.AcpAnswered).IsEmpty();
+    }
+
+    [Test]
+    public async Task An_offered_option_with_an_empty_id_can_be_chosen() {
+        using var host = new Host();
+        host.Permissions.Add(PermissionEntries.AcpPermission(requestId: "o1", options: [new() { OptionId = "", Label = "Allow" }]).OnAgent("a1"));
+        host.Permissions.Queue(PermissionResolveKind.Applied);
+        await host.InitializeAsync();
+        var choice = Answer("a1", "o1", "choose");
+        choice["option_id"] = "";
+
+        var reply = await host.CallAsync("interrupts/answer", choice);
+
+        await Assert.That(reply["result"]!["outcome"]!.GetValue<string>()).IsEqualTo("applied");
+        await Assert.That(host.Permissions.Picked).IsEquivalentTo([("o1", "")]);
+    }
+
     /// <summary>Only the live agents a subscription shows are worth joining on the server, and none once it ends.</summary>
     [Test]
     public async Task The_watched_agents_are_the_live_ones_a_subscription_shows() {

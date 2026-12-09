@@ -43,6 +43,8 @@ internal sealed class IdeHost : IDisposable {
     readonly CompositeDisposable _feeds = new();
     readonly Dictionary<string, PendingPermissionRequest> _pending = new(StringComparer.Ordinal);
     readonly BehaviorSubject<IReadOnlySet<string>> _watched = new(FrozenSet<string>.Empty);
+    readonly Lock _publishLock = new();
+    long _watchedVersion, _publishedVersion;
     IdeRpcLoop? _loop;
     ConnectionChanged? _connection;
     IReadOnlySet<string> _viewerIds = FrozenSet<string>.Empty;
@@ -405,9 +407,12 @@ internal sealed class IdeHost : IDisposable {
         return byAgent;
     }
 
-    /// <summary>Computed under the lock and published after it, so a subscriber that joins sessions never runs under it.</summary>
+    /// <summary>Computed under the lock and published after it, so a subscriber that joins sessions never runs under it. Each
+    /// set is numbered as it is computed, and one computed before a set already published is dropped: the timer and a request
+    /// can publish at once, and the joins follow whichever set comes last.</summary>
     void PublishWatched() {
         IReadOnlySet<string> watched;
+        long version;
         lock (_lock) {
             if (_disposed) return;
 
@@ -416,9 +421,15 @@ internal sealed class IdeHost : IDisposable {
                 .Where(shown => Liveness(shown.Agent.Status) == 0)
                 .Select(shown => shown.Agent.Id)
                 .ToFrozenSet(StringComparer.Ordinal);
+            version = ++_watchedVersion;
         }
 
-        _watched.OnNext(watched);
+        lock (_publishLock) {
+            if (version < _publishedVersion) return;
+
+            _publishedVersion = version;
+            _watched.OnNext(watched);
+        }
     }
 
     async Task<JsonNode?> AnswerAsync(JsonObject? parameters, CancellationToken ct) {

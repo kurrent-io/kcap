@@ -41,7 +41,8 @@ public interface IPermissionService : IDisposable {
     /// as for an invalid answer set — both thrown before anything reaches the wire).
     Task<PermissionResolveOutcome> AnswerAsync(PendingPermissionRequest target, IReadOnlyList<ElicitationAnswer> answers, CancellationToken ct);
     /// Answers an ACP elicitation by option id. Server-lane only: the local permission wire has no
-    /// frame for a multi-select or free-text answer, so ArgumentException guards both mismatches.
+    /// frame for a multi-select or free-text answer, so ArgumentException guards both mismatches, and
+    /// an answer the question does not accept (AcpElicitation.Accepts).
     Task<PermissionResolveOutcome> AnswerAcpAsync(PendingPermissionRequest target, AcpAnswer answer, CancellationToken ct);
     /// Picks one of an ACP permission's own options. Server-lane only, for the same reason.
     Task<PermissionResolveOutcome> PickOptionAsync(PendingPermissionRequest target, string optionId, CancellationToken ct);

@@ -114,7 +114,8 @@ public sealed class FakePermissionService : IPermissionService {
     }
 
     public async Task<PermissionResolveOutcome> AnswerAcpAsync(PendingPermissionRequest target, AcpAnswer answer, CancellationToken ct) {
-        if (target.AcpQuestion is null) throw new ArgumentException("not an ACP question", nameof(target));
+        if (target.AcpQuestion is not { } question) throw new ArgumentException("not an ACP question", nameof(target));
+        if (!question.Accepts(answer)) throw new ArgumentException("not an accepted answer", nameof(answer));
         AcpAnswered.Add((target.RequestId, answer));
         return await SettleAsync(target, "ACP answer");
     }
