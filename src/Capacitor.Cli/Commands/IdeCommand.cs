@@ -43,10 +43,12 @@ public sealed class IdeCommand(
         var sessions = new ServerSessionsService(
             lane, ServerSessionsService.HttpFetch(http, profiles), ServerSessionsService.HttpOwners(http, profiles), time,
             onUnauthorized: lane.ParkSignedOut);
+        var remoteAgents = new RemoteAgentsService(
+            lane, RemoteAgentsService.HttpFetch(http, profiles), time: time, onUnauthorized: lane.ParkSignedOut);
         var repoIdentity = new RepoIdentityResolver();
         var machineId = new MachineId(config).ReadPersisted();
         var directory = new AgentDirectory(
-            daemon, new NoRemoteAgents(), lane, repoIdentity, GitRepository.ResolveMainRepoRoot,
+            daemon, remoteAgents, lane, repoIdentity, GitRepository.ResolveMainRepoRoot,
             () => machineId, profiles.Resolution.ServerUrl, time, sessions);
         var reconnect = new HostReconnect(daemon.Status, daemon.RestartLoopAsync, lane.Status, () => lane.RestartAsync(), Console.Error);
         var host = new IdeHost(
@@ -72,6 +74,7 @@ public sealed class IdeCommand(
                 ("plan reads", plans.DisposeAsync),
                 ("agent directory", () => Close(directory)),
                 ("server sessions", () => Close(sessions)),
+                ("remote agents", () => Close(remoteAgents)),
                 ("server connection", lane.DisposeAsync),
                 ("daemon client", daemon.DisposeAsync),
             ], CloseBudget, time, Console.Error);
