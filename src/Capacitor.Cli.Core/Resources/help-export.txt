@@ -21,7 +21,9 @@ never writes, so the two stay distinguishable; the command prints how many spans
 
 Unknown harness versions and repository starting snapshots are not inferred. Non-chat
 event counts are recorded in extra.kcap. Missing tool calls or unreadable child streams
-fail the export. The export contains recorded text, not downloadable image attachments.
+fail the export. An id a provider repeats for a later call gets its own tool_call_id,
+with the recorded id left in extra.kcap.call_id. The export contains recorded text,
+not downloadable image attachments.
 
 A tool call gains extra.kcap.action when the event stored a tool kind, a shell command,
 a path, or a working directory. A result gains extra.kcap.status when the event stored
