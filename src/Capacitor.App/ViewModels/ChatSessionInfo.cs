@@ -58,7 +58,7 @@ public sealed record ChatSessionInfo(
         ended || SessionStatusDots.IsTerminal(dto.Status), ChatTabViewModel.ParticipantNotice(dto), dto.TranscriptPath,
         dto.LiveSubagents, dto.UsageLimit, dto.TerminalDialog, dto.Interruption, dto.WorkingSince,
         dto.AccountDirectory, dto.AccountId, dto.AccountLabel, dto.TurnAttested, dto.LaunchPromptUnconfirmed) {
-        WaitsOnUser = SessionStatusDots.WaitsOnUser(dto), TakesAttachments = dto.Kind == "agent",
+        WaitsOnUser = AgentAttention.WaitsOnUser(dto), TakesAttachments = dto.Kind == "agent",
         IsAttached = dto.Kind == AgentActionService.AttachedKind, Host = ModelHost.Local,
     };
 
@@ -68,7 +68,7 @@ public sealed record ChatSessionInfo(
         row.WorktreePath ?? row.RepoPath, row.AwaitingInput, ended || SessionStatusDots.IsTerminal(row.Status), readOnlyNotice, row.SessionId,
         TerminalDialog: row.TerminalDialog,
         AccountDirectory: row.AccountDirectory, AccountId: row.AccountId, AccountLabel: row.AccountLabel) {
-        WaitsOnUser = SessionStatusDots.WaitsOnUser(row), TakesAttachments = row.Kind == "agent",
+        WaitsOnUser = AgentAttention.WaitsOnUser(row), TakesAttachments = row.Kind == "agent",
         IsAttached = row.IsAttached, Host = ModelHost.Of(row),
     };
 }

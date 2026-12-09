@@ -414,7 +414,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
         var answering = (agentsAwaitingAnswer ?? Observable.Return<IReadOnlySet<string>>(FrozenSet<string>.Empty))
             .ObserveOn(RxSchedulers.MainThreadScheduler).Replay(1).RefCount();
         var attentionFilter = pending.CombineLatest(answering, (permissions, answers) =>
-            (Func<AgentRow, bool>)(row => SessionStatusDots.NeedsAttention(row) || permissions.Contains(row.Id) || answers.Contains(row.Id)));
+            (Func<AgentRow, bool>)(row => AgentAttention.NeedsAttention(row) || permissions.Contains(row.Id) || answers.Contains(row.Id)));
         _attention = directory.Rows.Connect()
             .Filter(attentionFilter)
             .QueryWhenChanged(rows => (rows.Count, Failed: rows.Items.Count(row => row.Status == "Failed")))
@@ -658,7 +658,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     static int StatusBucket(AgentRow row) {
         if (row.IsEndedSession) return 3;
         if (row.Status == "Failed") return 2;
-        return SessionStatusDots.NeedsAttention(row) ? 0 : 1;
+        return AgentAttention.NeedsAttention(row) ? 0 : 1;
     }
 
     string LabelFor(string key, RailGrouping grouping, IGroup<AgentRow, string, string>? group = null) => grouping switch {
@@ -726,7 +726,7 @@ public sealed class SessionRailViewModel : ReactiveObject, IDisposable {
     /// so only a live Idle or Working row's wait counts.
     internal static int AttentionRank(RailSessionViewModel row) => row.Status.Kind switch {
         AgentStatusKind.NeedsYou or AgentStatusKind.Answer => 0,
-        AgentStatusKind.Idle or AgentStatusKind.Working when SessionStatusDots.WaitsOnUser(row.Row) => 0,
+        AgentStatusKind.Idle or AgentStatusKind.Working when AgentAttention.WaitsOnUser(row.Row) => 0,
         AgentStatusKind.Failed or AgentStatusKind.DaemonDown or AgentStatusKind.Interrupted => 1,
         _ => 2,
     };

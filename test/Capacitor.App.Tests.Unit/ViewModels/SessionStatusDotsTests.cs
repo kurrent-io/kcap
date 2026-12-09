@@ -6,17 +6,6 @@ namespace Capacitor.App.Tests.Unit.ViewModels;
 
 /// The shared session verdict: who counts as working, and the one status word every surface shows.
 public class SessionStatusDotsTests {
-    /// Only a running turn is Working; background subagents and commands never stand in for one.
-    [Test]
-    [Arguments("Running", false, true)]
-    [Arguments("Running", true, false)]
-    [Arguments("Running", null, false)]
-    [Arguments("Starting", false, false)]
-    [Arguments("Completed", false, false)]
-    public async Task Only_a_running_turn_is_working(string status, bool? awaitingInput, bool working) {
-        await Assert.That(SessionStatusDots.IsWorking(status, awaitingInput)).IsEqualTo(working);
-    }
-
     /// Working is not a foreground turn on its own; it takes the daemon's attestation, and a
     /// pending card outranks both.
     [Test]
@@ -73,7 +62,7 @@ public class SessionStatusDotsTests {
         await Assert.That(remote.IsWarning).IsTrue();
         // Presentation parity does not fabricate the local daemon's input/attention facts.
         await Assert.That(row.AwaitingInput).IsNull();
-        await Assert.That(SessionStatusDots.NeedsAttention(row)).IsFalse();
+        await Assert.That(AgentAttention.NeedsAttention(row)).IsFalse();
         await Assert.That(SessionStatusDots.ForRow(row, pending: true).Kind).IsEqualTo(AgentStatusKind.NeedsYou);
         await Assert.That(SessionStatusDots.ForRow(row, pending: false, answerExpected: true).Kind).IsEqualTo(AgentStatusKind.Answer);
     }
@@ -173,8 +162,8 @@ public class SessionStatusDotsTests {
         await Assert.That(status.Kind).IsEqualTo(AgentStatusKind.NeedsYou);
         await Assert.That(status.Tip).Contains("Waiting for you in Terminal");
         await Assert.That(status.Tip).DoesNotContain("Pending response");
-        await Assert.That(SessionStatusDots.NeedsAttention(row)).IsTrue();
-        await Assert.That(SessionStatusDots.NeedsAttention(row with { TerminalDialog = null })).IsFalse();
+        await Assert.That(AgentAttention.NeedsAttention(row)).IsTrue();
+        await Assert.That(AgentAttention.NeedsAttention(row with { TerminalDialog = null })).IsFalse();
     }
 
     [Test]
@@ -344,7 +333,7 @@ public class SessionStatusDotsTests {
         await Assert.That(status.IsInFlight).IsFalse();
         await Assert.That(status.Pulses).IsFalse();
         await Assert.That(status.Facts.Select(f => (f.Text, f.Caption))).Contains(("It was idle too long to resume", "Reason"));
-        await Assert.That(SessionStatusDots.NeedsAttention(row)).IsTrue();
+        await Assert.That(AgentAttention.NeedsAttention(row)).IsTrue();
     }
 
     [Test]

@@ -902,7 +902,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     bool _turnBaselined;
 
     void RefreshActivityNote() {
-        var inTurn = SessionStatusDots.IsWorking(_status, _awaitingInput);
+        var inTurn = AgentAttention.IsWorking(_status, _awaitingInput);
         var working = inTurn && !HasPendingCards && !HasTerminalMenu;
         if (!inTurn) {
             _workingSince = null;
@@ -944,7 +944,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// mid-turn send does not count, and neither does working without attestation: the submit alone
     /// clears the wait, even when its Enter only became a newline.
     void NoteTurnStarts() {
-        var working = !_ended && SessionStatusDots.IsWorking(_status, _awaitingInput);
+        var working = !_ended && AgentAttention.IsWorking(_status, _awaitingInput);
         var idle = !working;
         var attested = working && _turnAttested;
         foreach (var queued in Tracked) {
@@ -954,7 +954,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
         }
     }
 
-    bool AgentIsIdle => !_ended && !SessionStatusDots.IsWorking(_status, _awaitingInput);
+    bool AgentIsIdle => !_ended && !AgentAttention.IsWorking(_status, _awaitingInput);
 
     /// Idle, and the channel will take text: a queued prompt is not waiting on a step.
     /// A send still uploading keeps CanAcceptText true, so the busy flag closes that window too.
@@ -1052,7 +1052,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// attach-time ProtectionReason so the chat banner and the terminal banner name the same block
     /// identically.
     internal static string ParticipantNotice(AgentStatusDto dto) {
-        if (AgentActionService.AcceptsTypedInput(dto.Kind)) return "";
+        if (AgentAttention.AcceptsTypedInput(dto.Kind)) return "";
         var role = string.IsNullOrEmpty(dto.FlowRole) ? "" : $", role {dto.FlowRole}";
         var flow = string.IsNullOrEmpty(dto.FlowRunId) ? "" : $" (flow {dto.FlowRunId}{role})";
         return $"{dto.Kind} agent{flow}";
@@ -2153,7 +2153,7 @@ public sealed class ChatTabViewModel : ReactiveObject, IComposer {
     /// queued behind a turn waits for that turn first. A row a turn has started after is left
     /// waiting: its Enter landed, and another would submit whatever is typed in the terminal.
     void CheckPickup() {
-        var idle = !_ended && _status == "Running" && !SessionStatusDots.IsWorking(_status, _awaitingInput)
+        var idle = !_ended && _status == "Running" && !AgentAttention.IsWorking(_status, _awaitingInput)
             && !HasTerminalMenu && !IsReadOnlyParticipant && _input.CanResubmit && _sending is null;
         var now = _time.GetTimestamp();
         var resubmit = false;
