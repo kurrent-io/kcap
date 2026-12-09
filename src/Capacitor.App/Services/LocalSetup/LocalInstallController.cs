@@ -1,7 +1,7 @@
 using Capacitor.Cli.Core;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.Telemetry;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.Services.LocalSetup;

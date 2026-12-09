@@ -3,7 +3,7 @@ using System.Reactive.Linq;
 using System.Reactive.Subjects;
 using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.Cli.Core.Telemetry;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.Services.Onboarding;
 

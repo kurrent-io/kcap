@@ -11,7 +11,7 @@ using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.LocalIpc;
 using Capacitor.Cli.Core.LocalEdition;
 using Capacitor.Cli.Core.PullRequests;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using Capacitor.Remote.Models;
 using DynamicData;
 using Microsoft.Extensions.Time.Testing;

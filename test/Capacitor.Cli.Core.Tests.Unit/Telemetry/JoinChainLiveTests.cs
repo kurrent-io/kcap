@@ -6,7 +6,7 @@ using System.Text.RegularExpressions;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Telemetry;
 using Duende.IdentityModel.OidcClient.Browser;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Telemetry;
 

@@ -4,7 +4,7 @@ using Avalonia.Threading;
 using Capacitor.App.Services;
 using Capacitor.App.Views;
 using TUnit.Assertions.Enums;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.App.Tests.Unit.Services;
 

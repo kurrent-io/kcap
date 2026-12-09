@@ -2,7 +2,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Skills;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Telemetry;
 

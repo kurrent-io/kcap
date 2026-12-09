@@ -1,6 +1,6 @@
 using DynamicData;
 using Capacitor.Cli.Core.Telemetry;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using System.Collections.Frozen;
 using System.ComponentModel;
 using System.Diagnostics;

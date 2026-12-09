@@ -6,7 +6,7 @@ using System.Reactive.Linq;
 using Capacitor.App.Services;
 using Capacitor.App.Services.Update;
 using Capacitor.Cli.Core.LocalIpc;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using DynamicData;
 using ReactiveUI.Reactive;
 

@@ -4,7 +4,7 @@ using System.Reactive.Threading.Tasks;
 using Capacitor.App.Services.Onboarding;
 using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.Cli.Core.Telemetry;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using TUnit.Assertions.Enums;
 
 namespace Capacitor.App.Tests.Unit.Services.Onboarding;

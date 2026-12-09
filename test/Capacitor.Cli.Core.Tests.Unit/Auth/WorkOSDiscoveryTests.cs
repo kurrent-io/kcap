@@ -1,7 +1,7 @@
 using System.Text;
 using Capacitor.Cli.Core.Auth;
 using Capacitor.Cli.Core.Config;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using NSubstitute;
 
 namespace Capacitor.Cli.Core.Tests.Unit.Auth;

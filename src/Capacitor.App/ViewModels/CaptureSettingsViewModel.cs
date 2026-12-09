@@ -5,7 +5,7 @@ using Capacitor.App.Services;
 using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.Cli.Core.Config;
 using Capacitor.Cli.Core.Setup;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using ReactiveUI.Reactive;
 
 namespace Capacitor.App.ViewModels;

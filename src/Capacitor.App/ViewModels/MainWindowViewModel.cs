@@ -14,7 +14,7 @@ using Capacitor.App.Views;
 using Capacitor.App.ViewModels.Onboarding;
 using Capacitor.Cli.Core.Commands;
 using Capacitor.Cli.Core.PullRequests;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 using DynamicData;
 using ReactiveUI.Reactive;
 

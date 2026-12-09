@@ -1,5 +1,5 @@
 using Capacitor.Cli.Core.Config;
-using Capacitor.Cli.Core.Telemetry.Catalog;
+using Capacitor.Telemetry.Catalog;
 
 namespace Capacitor.Cli.Core.Telemetry;
 
