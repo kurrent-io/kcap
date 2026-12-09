@@ -343,13 +343,17 @@ internal sealed class IdeHost : IDisposable {
             .ThenBy(row => row.Id, StringComparer.Ordinal)];
 
     /// <summary>The agents the subscription shows, one per id, each with the JSON it is sent as, so an unchanged agent is
-    /// not sent again. An unproven twin lists one agent on both lanes: this machine's row wins.</summary>
+    /// not sent again. An unproven twin lists one agent on two lanes: the claim is settled as a session's is.</summary>
     List<(AgentEntry Agent, JsonNode Node)> ShownAgents(IdeSubscription<JsonNode> subscription) =>
         [.. _rows.Values
             .Where(row => AgentEntryMapping.IsAgent(row) && subscription.Scope.Matches(row))
-            .GroupBy(row => row.Id, StringComparer.Ordinal)
-            .Select(claims => claims.OrderBy(row => row.Origin == AgentOrigin.Local ? 0 : 1).First())
             .Select(row => AgentEntryMapping.From(row, _localMachineId, _daemon.DaemonName, _viewerIds, _wakeUps))
+            .GroupBy(agent => agent.Id, StringComparer.Ordinal)
+            .Select(claims => claims
+                .OrderBy(agent => Liveness(agent.Status))
+                .ThenBy(agent => Lane(agent.Origin))
+                .ThenByDescending(agent => agent.LastActivityAt ?? agent.CreatedAt)
+                .First())
             .OrderBy(agent => agent.CreatedAt)
             .ThenBy(agent => agent.Id, StringComparer.Ordinal)
             .Select(agent => (agent, JsonSerializer.SerializeToNode(agent, IdeJsonContext.Default.AgentEntry)!))];

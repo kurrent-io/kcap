@@ -11,7 +11,7 @@ internal static class SessionRowMapping {
         Id: KcapId(row) ?? row.Key,
         Origin: Origin(row.Origin),
         AgentId: row.Origin == AgentOrigin.Server ? null : row.Id,
-        SessionId: row.ListedSessionId ?? SessionIds.Canonical(row.SessionId),
+        SessionId: SessionId(row),
         Continues: row.ContinuesKcapSessionId,
         Kind: Kind(row.Kind),
         Vendor: row.Vendor,
@@ -44,6 +44,9 @@ internal static class SessionRowMapping {
 
     /// <summary>The session's kcap id, once a daemon or the listing names it or its vendor id derives it.</summary>
     public static string? KcapId(AgentRow row) => row.KcapSessionId ?? KcapSessionIds.Derive(row.SessionId);
+
+    /// <summary>The vendor's session, spelled as the server lists it once it does.</summary>
+    public static string? SessionId(AgentRow row) => row.ListedSessionId ?? SessionIds.Canonical(row.SessionId);
 
     /// <summary>A remote row the server has not listed names its owner but not whether that is the viewer.</summary>
     public static bool? OwnerIsViewer(AgentRow row, IReadOnlySet<string> viewerIds) =>

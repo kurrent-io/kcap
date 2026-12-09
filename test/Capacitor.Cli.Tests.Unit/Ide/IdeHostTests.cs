@@ -786,6 +786,41 @@ public class IdeHostTests {
         await Assert.That(agents[0]!["origin"]!.GetValue<string>()).IsEqualTo("local");
     }
 
+    /// <summary>The daemon spells a GUID id without dashes and the server with them.</summary>
+    [Test]
+    public async Task An_agent_whose_lanes_spell_its_id_differently_is_one_entry() {
+        using var host = new Host();
+        var id = Guid.NewGuid();
+        host.Directory.Rows.AddOrUpdate([
+            Row(id.ToString("N"), App),
+            Row(id.ToString("D"), App) with { Key = $"remote:{id:D}", Origin = AgentOrigin.Remote },
+        ]);
+        await host.InitializeAsync();
+
+        var agents = (await host.SubscribeAgentsAsync("agents-1", App))["params"]!["agents"]!.AsArray();
+
+        await Assert.That(agents.Count).IsEqualTo(1);
+        await Assert.That(agents[0]!["id"]!.GetValue<string>()).IsEqualTo(id.ToString("N"));
+    }
+
+    /// <summary>The same rule as a session's twin rows, so the two streams agree on the agent's status.</summary>
+    [Test]
+    public async Task A_live_claim_outranks_this_machines_ended_one() {
+        using var host = new Host("git@github.com:acme/app.git");
+        host.Directory.Rows.AddOrUpdate([
+            Row("a1", App) with { Status = "Completed" },
+            Row("a1", App) with { Key = "remote:a1", Origin = AgentOrigin.Remote, RepoGroupKey = "repo:acme/app" },
+        ]);
+        await host.InitializeAsync();
+
+        var agents = (await host.SubscribeAgentsAsync("agents-1", App))["params"]!["agents"]!.AsArray();
+        var sessions = (await host.SubscribeAsync("sub-1", App))["params"]!["rows"]!.AsArray();
+
+        await Assert.That(agents.Count).IsEqualTo(1);
+        await Assert.That(agents[0]!["origin"]!.GetValue<string>()).IsEqualTo("remote");
+        await Assert.That(agents[0]!["status"]!.GetValue<string>()).IsEqualTo(sessions[0]!["status"]!.GetValue<string>());
+    }
+
     [Test]
     public async Task An_agents_wake_ups_arrive_as_an_upsert() {
         using var host = new Host();
