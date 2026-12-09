@@ -580,6 +580,42 @@ sealed class SetupCommand(
         init;
     }
 
+    /// <summary>Null in production, which asks this machine's service manager and daemon store; set by a test.</summary>
+    internal Func<string, bool>? DaemonPresent { get; init; }
+
+    /// <summary>Unit presence without the manager's unbounded tool calls: a probe that overruns is abandoned, and an
+    /// abandoned <c>launchctl</c> or <c>schtasks</c> would keep running. A scheduled task's only record is its
+    /// registration, so it is asked through the bounded runner, which kills the child when time runs out. A task left
+    /// beside a <c>kcap-service</c> enrollment is not asked: adopting its name would send install down task retirement,
+    /// whose rollback does not restore the task it replaced.</summary>
+    static bool UnitInstalled(Services.IServiceManager manager, string daemonName) => manager is Services.WindowsScheduledTaskServiceManager
+        ? Services.ServiceProcess.RunBounded("schtasks", Services.WindowsTaskUnit.QueryArgs(daemonName), DaemonProbeTimeout)
+            is { TimedOut: false, ExitCode: 0 }
+        : manager.ListInstalled().Contains(daemonName, StringComparer.Ordinal);
+
+    /// <summary>A slow home directory must not hold setup at the daemon step.</summary>
+    static readonly TimeSpan DaemonProbeTimeout = TimeSpan.FromSeconds(5);
+
+    /// <summary>A probe that fails or overruns <paramref name="timeout"/> counts as absent, which leaves the offer at
+    /// this machine's name.</summary>
+    internal static async Task<bool> BoundedProbeAsync(Func<bool> probe, TimeSpan timeout, TimeProvider time) {
+        try {
+            return await Task.Run(probe).WaitAsync(timeout, time).ConfigureAwait(false);
+        } catch (Exception) {
+            return false;
+        }
+    }
+
+    bool DaemonPresentHere(string daemonName) {
+        try {
+            if (UnitInstalled(Services.ServiceManagerFactory.ForCurrentOs(config, home, time), daemonName)) return true;
+        } catch (Exception) {
+            // An unreadable unit says nothing; the pid file may still show the daemon.
+        }
+
+        return Services.DaemonPidProbe.ValidatedPid(DaemonStore.FromEnvironment(), daemonName) is not null;
+    }
+
     /// <summary>Whether the edition choice offers the local edition on this machine.</summary>
     internal bool LocalEditionAvailable { get; init; } = LocalPlatform.Current().SupportsLocalEdition;
 
@@ -1403,7 +1439,9 @@ sealed class SetupCommand(
         // The profile's own name comes before the machine's so a re-run never renames a daemon in use.
         var offeredName   = DaemonNameHolder.FirstFree(
             requestedName ?? (string.IsNullOrEmpty(envName) ? null : envName)
-                          ?? selected?.Daemon?.Name ?? DaemonNameHolder.MachineDefault(),
+                          ?? selected?.Daemon?.Name ?? await DaemonNameHolder.SetupDefaultAsync(
+                              (name, _) => BoundedProbeAsync(() => (DaemonPresent ?? DaemonPresentHere)(name), DaemonProbeTimeout, time),
+                              CancellationToken.None),
             held);
         string daemonName;
 
