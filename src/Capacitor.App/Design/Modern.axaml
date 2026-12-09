@@ -153,7 +153,7 @@
     <Style Selector="views|SessionRailView.simplified Button.railRepoHeader:pointerover views|AppIcon.chevron">
         <Setter Property="Foreground" Value="{StaticResource KcapTextBrush}" />
     </Style>
-    <Style Selector=":is(TopLevel).modern views|SessionRailView.simplified Border.railLiveCountBadge">
+    <Style Selector=":is(TopLevel).modern Border.railLiveCountBadge">
         <Setter Property="Background" Value="{StaticResource KcapSideFieldBrush}" />
         <Setter Property="CornerRadius" Value="999" />
         <Setter Property="Padding" Value="6,1" />
